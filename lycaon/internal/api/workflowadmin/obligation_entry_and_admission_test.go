@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowlifecycle "github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,7 +34,9 @@ type gatedFullRequester struct {
 	armedInside     bool
 	insideObserved  chan struct{}
 	insideRelease   chan struct{}
+	guardReached    chan struct{}
 	beforeAdmitHook func(context.Context)
+	afterAdmitHook  func()
 	sawGuardOnEnter bool
 }
 
@@ -52,12 +55,22 @@ func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string,
 	}
 	beforeObserved, beforeRelease := g.beforeObserved, g.beforeRelease
 	insideObserved, insideRelease := g.insideObserved, g.insideRelease
+	guardReached := g.guardReached
+	g.guardReached = nil
 	beforeAdmitHook := g.beforeAdmitHook
+	afterAdmitHook := g.afterAdmitHook
 	g.mu.Unlock()
 
 	if armedBefore {
 		close(beforeObserved)
 		<-beforeRelease
+	}
+	if guardReached != nil && bind.GuardAdmission != nil {
+		orig := bind.GuardAdmission
+		bind.GuardAdmission = func(admitCtx context.Context, admit func(context.Context) error) (bool, error) {
+			close(guardReached)
+			return orig(admitCtx, admit)
+		}
 	}
 	if armedInside && bind.GuardAdmission != nil {
 		orig := bind.GuardAdmission
@@ -68,7 +81,11 @@ func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string,
 				if beforeAdmitHook != nil {
 					beforeAdmitHook(innerCtx)
 				}
-				return admit(innerCtx)
+				err := admit(innerCtx)
+				if err == nil && afterAdmitHook != nil {
+					afterAdmitHook()
+				}
+				return err
 			})
 		}
 	}
@@ -555,7 +572,12 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 
 		close(gated.insideRelease)
 		testutil.FailErr(t, "EnsureOnEnter", <-admitDone)
-		testutil.FailErr(t, "Cancel", <-cancelDone)
+		cancelErr := <-cancelDone
+		if errors.Is(cancelErr, runstate.ErrRevisionConflict) {
+			// Post-admission summary stamping can bump revision between Cancel's initial read and tree cancel.
+			_, cancelErr = wfMgr.Controls.Cancel(ctx, run.ID, "")
+		}
+		testutil.FailErr(t, "Cancel", cancelErr)
 
 		finalRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload final run", err)
@@ -651,6 +673,41 @@ func (r *failOnceScaffoldVarsRepo) GetScaffoldVars(ctx context.Context, runID st
 		return nil, err
 	}
 	return r.RunsRepository.GetScaffoldVars(ctx, runID)
+}
+
+type recordingTreeCanceler struct {
+	workflowlifecycle.TreeCancellation
+	onEnter func(target *wire.WorkflowRun)
+}
+
+func (r *recordingTreeCanceler) CancelActiveTree(
+	ctx context.Context,
+	target *wire.WorkflowRun,
+	reason string,
+	posture wire.SessionPosture,
+	teardowns map[string]*runstate.TeardownIntent,
+) ([]wire.WorkflowRun, error) {
+	if r.onEnter != nil {
+		r.onEnter(target)
+	}
+	return r.TreeCancellation.CancelActiveTree(ctx, target, reason, posture, teardowns)
+}
+
+type recordingStartActivator struct {
+	workflowlifecycle.StartRepository
+	onEnter func(active *wire.WorkflowRun)
+}
+
+func (r *recordingStartActivator) ActivateStart(
+	ctx context.Context,
+	operationID, inputDigest string,
+	active, replacement *wire.WorkflowRun,
+	mutation runstate.StartMutation,
+) ([]wire.WorkflowRun, error) {
+	if r.onEnter != nil {
+		r.onEnter(active)
+	}
+	return r.StartRepository.ActivateStart(ctx, operationID, inputDigest, active, replacement, mutation)
 }
 
 func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
@@ -768,6 +825,25 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 		})
 		testutil.FailErr(t, "commit child entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
 
+		var eventsMu sync.Mutex
+		var events []string
+		recordEvent := func(ev string) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		}
+
+		origTrees := wfMgr.Controls.Trees
+		wfMgr.Controls.Trees = &recordingTreeCanceler{
+			TreeCancellation: origTrees,
+			onEnter: func(target *wire.WorkflowRun) {
+				if target != nil && target.ID == parent.ID {
+					recordEvent("cancel_db_write_entered")
+				}
+			},
+		}
+		defer func() { wfMgr.Controls.Trees = origTrees }()
+
 		var observedStatusBeforeAdmit wire.WorkflowRunStatus
 		gated.mu.Lock()
 		gated.armedInside = true
@@ -776,6 +852,9 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 			if getErr == nil && cur != nil {
 				observedStatusBeforeAdmit = cur.Status
 			}
+		}
+		gated.afterAdmitHook = func() {
+			recordEvent("child_admit_committed")
 		}
 		gated.mu.Unlock()
 
@@ -796,22 +875,23 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 			t.Fatalf("unrelated parent status = %s, want canceled", otherCanceled.Status)
 		}
 
-		// Parent tree cancel in the same session must serialize behind child's GuardAdmission.
+		// Parent tree cancel in the same session must enter its DB write strictly after child admission commits.
 		cancelDone := make(chan error, 1)
 		go func() {
 			_, cErr := wfMgr.Controls.Cancel(ctx, parent.ID, "parent canceled")
 			cancelDone <- cErr
 		}()
-		select {
-		case err := <-cancelDone:
-			t.Fatalf("parent tree Cancel completed while child GuardAdmission still held session lock (err=%v)", err)
-		default:
-		}
 
 		close(gated.insideRelease)
 		testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
 		testutil.FailErr(t, "parent Cancel", <-cancelDone)
 
+		eventsMu.Lock()
+		gotEvents := append([]string(nil), events...)
+		eventsMu.Unlock()
+		if len(gotEvents) != 2 || gotEvents[0] != "child_admit_committed" || gotEvents[1] != "cancel_db_write_entered" {
+			t.Fatalf("event order = %v, want [child_admit_committed cancel_db_write_entered]", gotEvents)
+		}
 		if observedStatusBeforeAdmit != wire.WorkflowRunStatusRunning {
 			t.Fatalf("child status inside admit = %s, want running", observedStatusBeforeAdmit)
 		}
@@ -824,6 +904,73 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 		testutil.FailErr(t, "child passes", err)
 		if len(passes) != 1 {
 			t.Fatalf("admission-first child passes = %d, want 1", len(passes))
+		}
+	})
+
+	t.Run("child_run_refused_when_parent_tree_cancel_holds_db_write", func(t *testing.T) {
+		f, scanStore, gated, parent, child, def := setupParentChild(t, "child-tree-cancel-first")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		child, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload child", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, child.ID)
+		testutil.FailErr(t, "GetScaffoldVars child", err)
+		entry2 := child.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit child entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
+
+		dbEntered := make(chan struct{})
+		dbRelease := make(chan struct{})
+		origTrees := wfMgr.Controls.Trees
+		wfMgr.Controls.Trees = &recordingTreeCanceler{
+			TreeCancellation: origTrees,
+			onEnter: func(target *wire.WorkflowRun) {
+				if target != nil && target.ID == parent.ID {
+					close(dbEntered)
+					<-dbRelease
+				}
+			},
+		}
+		defer func() { wfMgr.Controls.Trees = origTrees }()
+
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, cErr := wfMgr.Controls.Cancel(ctx, parent.ID, "parent canceled first")
+			cancelDone <- cErr
+		}()
+		select {
+		case <-dbEntered:
+		case err := <-cancelDone:
+			t.Fatalf("parent Cancel returned before entering DB write: %v", err)
+		}
+
+		guardReached := make(chan struct{})
+		gated.mu.Lock()
+		gated.guardReached = guardReached
+		gated.mu.Unlock()
+
+		admitDone := make(chan error, 1)
+		go func() {
+			admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, child, entry2, f.workDir, def)
+		}()
+		select {
+		case <-guardReached:
+		case err := <-admitDone:
+			t.Fatalf("child EnsureOnEnter returned before reaching GuardAdmission: %v", err)
+		}
+
+		// Release the held tree cancel; child must wait for it and then be refused as stale.
+		close(dbRelease)
+		testutil.FailErr(t, "parent Cancel", <-cancelDone)
+		testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
+
+		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, child.ID, entry2)
+		testutil.FailErr(t, "child passes", err)
+		if len(passes) != 0 {
+			t.Fatalf("cancel-first child passes = %d, want 0", len(passes))
 		}
 	})
 
@@ -842,6 +989,25 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 		})
 		testutil.FailErr(t, "commit child entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
 
+		var eventsMu sync.Mutex
+		var events []string
+		recordEvent := func(ev string) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		}
+
+		origStarts := wfMgr.Starts.Starts
+		wfMgr.Starts.Starts = &recordingStartActivator{
+			StartRepository: origStarts,
+			onEnter: func(active *wire.WorkflowRun) {
+				if active != nil && active.ID == parent.ID {
+					recordEvent("replace_db_write_entered")
+				}
+			},
+		}
+		defer func() { wfMgr.Starts.Starts = origStarts }()
+
 		var observedStatusBeforeAdmit wire.WorkflowRunStatus
 		gated.mu.Lock()
 		gated.armedInside = true
@@ -850,6 +1016,9 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 			if getErr == nil && cur != nil {
 				observedStatusBeforeAdmit = cur.Status
 			}
+		}
+		gated.afterAdmitHook = func() {
+			recordEvent("child_admit_committed")
 		}
 		gated.mu.Unlock()
 
@@ -863,7 +1032,7 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 			t.Fatalf("child EnsureOnEnter returned early: %v", err)
 		}
 
-		// Replacement workflow start on the same session must serialize behind child's GuardAdmission.
+		// Replacement workflow start on the same session must enter ActivateStart strictly after child admission commits.
 		parentCur, err := wfMgr.Store.Runs.Get(ctx, parent.ID)
 		testutil.FailErr(t, "reload parent for replacement", err)
 		replaceDone := make(chan error, 1)
@@ -874,16 +1043,17 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 			})
 			replaceDone <- rErr
 		}()
-		select {
-		case err := <-replaceDone:
-			t.Fatalf("replacement StartHuman completed while child GuardAdmission still held session lock (err=%v)", err)
-		default:
-		}
 
 		close(gated.insideRelease)
 		testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
 		testutil.FailErr(t, "replacement StartHuman", <-replaceDone)
 
+		eventsMu.Lock()
+		gotEvents := append([]string(nil), events...)
+		eventsMu.Unlock()
+		if len(gotEvents) != 2 || gotEvents[0] != "child_admit_committed" || gotEvents[1] != "replace_db_write_entered" {
+			t.Fatalf("event order = %v, want [child_admit_committed replace_db_write_entered]", gotEvents)
+		}
 		if observedStatusBeforeAdmit != wire.WorkflowRunStatusRunning {
 			t.Fatalf("child status inside admit = %s, want running", observedStatusBeforeAdmit)
 		}
@@ -896,6 +1066,78 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 		testutil.FailErr(t, "child passes", err)
 		if len(passes) != 1 {
 			t.Fatalf("admission-first replaced child passes = %d, want 1", len(passes))
+		}
+	})
+
+	t.Run("child_run_refused_when_replacement_start_holds_db_write", func(t *testing.T) {
+		f, scanStore, gated, parent, child, def := setupParentChild(t, "child-replace-cancel-first")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		child, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload child", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, child.ID)
+		testutil.FailErr(t, "GetScaffoldVars child", err)
+		entry2 := child.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit child entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
+
+		dbEntered := make(chan struct{})
+		dbRelease := make(chan struct{})
+		origStarts := wfMgr.Starts.Starts
+		wfMgr.Starts.Starts = &recordingStartActivator{
+			StartRepository: origStarts,
+			onEnter: func(active *wire.WorkflowRun) {
+				if active != nil && active.ID == parent.ID {
+					close(dbEntered)
+					<-dbRelease
+				}
+			},
+		}
+		defer func() { wfMgr.Starts.Starts = origStarts }()
+
+		parentCur, err := wfMgr.Store.Runs.Get(ctx, parent.ID)
+		testutil.FailErr(t, "reload parent for replacement", err)
+		replaceDone := make(chan error, 1)
+		go func() {
+			_, rErr := wfMgr.Starts.StartHuman(ctx, parentCur.SessionID, wire.StartWorkflowRunRequest{
+				WorkflowID: "child-replace-cancel-first-parent", WorkflowVersion: "1.0.0", Request: "replacement",
+				ReplaceRunID: parentCur.ID, ExpectedRevision: parentCur.Revision,
+			})
+			replaceDone <- rErr
+		}()
+		select {
+		case <-dbEntered:
+		case err := <-replaceDone:
+			t.Fatalf("replacement StartHuman returned before entering ActivateStart: %v", err)
+		}
+
+		guardReached := make(chan struct{})
+		gated.mu.Lock()
+		gated.guardReached = guardReached
+		gated.mu.Unlock()
+
+		admitDone := make(chan error, 1)
+		go func() {
+			admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, child, entry2, f.workDir, def)
+		}()
+		select {
+		case <-guardReached:
+		case err := <-admitDone:
+			t.Fatalf("child EnsureOnEnter returned before reaching GuardAdmission: %v", err)
+		}
+
+		// Release the held replacement start; child must wait for it and then be refused as stale.
+		close(dbRelease)
+		testutil.FailErr(t, "replacement StartHuman", <-replaceDone)
+		testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
+
+		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, child.ID, entry2)
+		testutil.FailErr(t, "child passes", err)
+		if len(passes) != 0 {
+			t.Fatalf("replacement-first child passes = %d, want 0", len(passes))
 		}
 	})
 

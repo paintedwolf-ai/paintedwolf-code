@@ -1013,7 +1013,6 @@ var ErrSecurityScannersOff = errors.New("security scanners are off")
 // ErrNoScannerAvailable means no selected scanner can run a full pass for the root.
 var ErrNoScannerAvailable = errors.New("no selected scanner is available for this project")
 
-// FullScanContext binds a full pass to who asked for it.
 type staleWorkflowAdmissionError struct{}
 
 func (staleWorkflowAdmissionError) Error() string                  { return "workflow full pass admission stale" }
@@ -1049,6 +1048,7 @@ func workflowAdmissionGuardFromContext(ctx context.Context) WorkflowAdmissionGua
 	return guard
 }
 
+// FullScanContext binds a full pass to who asked for it.
 type FullScanContext struct {
 	SessionID           string
 	WorkflowRunID       string
