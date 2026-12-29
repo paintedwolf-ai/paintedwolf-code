@@ -92,10 +92,7 @@ func (s *ReviewStore) loadLayerLocked(scope llm.SettingsScope, projectDir string
 	if s.global != nil {
 		inherited = mergeReviewConfig(inherited, *s.global)
 	}
-	if cached, ok := s.projectCache[projectDir]; ok {
-		return normalizeReviewConfig(cached), normalizeReviewConfig(inherited), nil
-	}
-	proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+	proj, ok, rejected := s.readProject(projectDir)
 	if rejected != nil {
 		return ReviewConfig{}, ReviewConfig{}, ErrProjectSettingsNeedRepair
 	}
@@ -182,7 +179,6 @@ func (s *ReviewStore) SkipPath(
 		if err := writeSettingsFile(projectReviewPath(projectDir), data); err != nil {
 			return err
 		}
-		s.projectCache[projectDir] = next
 	default:
 		if err := writeSettingsFile(s.globalPath, data); err != nil {
 			return err
