@@ -5,7 +5,10 @@ import { pendingCheckpointsForSession, sessionWorkers } from "../../chat/actions
 import { reviewPendingApproval } from "../../chat/checkpoint/approval-review.ts";
 import { isSessionNotFoundError } from "../../chat/session/session-not-found.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
-import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
+import type {
+  TranscriptRevealAnchor,
+  TranscriptRevealTarget,
+} from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { flushWorkerTranscriptCoalesce } from "../../chat/worker/worker-transcript-coalesce.ts";
 import { latestWorkerForChildSession } from "../../chat/worker/worker-transcript.ts";
 import {
@@ -271,6 +274,26 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
     });
   };
 
+  const revealWorkerAnchor = (opts: {
+    parentSessionId: string;
+    workerId: string;
+    childSessionId: string;
+    anchor: TranscriptRevealAnchor;
+  }): Promise<boolean> => {
+    openWorkers(opts.workerId);
+    return revealChicklet(
+      () => document.querySelector<HTMLElement>(".den-worker-transcript-pane"),
+      { sessionId: opts.childSessionId, anchor: opts.anchor },
+      {
+        waitForMount: true,
+        isCurrent: () =>
+          workersOpen() &&
+          selectedWorkerId() === opts.workerId &&
+          activeChat()?.sessionId === opts.parentSessionId,
+      },
+    );
+  };
+
   const revealInTranscript = (projectId: string | null, target: TranscriptRevealTarget) => {
     if (!projectId) return;
     void (async () => {
@@ -287,21 +310,20 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
       }
       if (target.checkpointId && !target.workerId && target.anchor) revealFromSearch(target.anchor, projectId, target.sessionId);
       if (!target.workerId || activeChat()?.sessionId !== target.sessionId) return;
-      openWorkers(target.workerId);
       const worker = findSessionWorker(
         sessionWorkers(appStore, target.sessionId),
         workerJobRef(target.workerId),
         appStore.state.workers,
       );
       if (target.anchor && worker?.child_session_id) {
-        await revealChicklet(() => document.querySelector<HTMLElement>(".den-worker-transcript-pane"),
-          { sessionId: worker.child_session_id, anchor: target.anchor }, {
-            waitForMount: true,
-          isCurrent: () =>
-            workersOpen() &&
-            selectedWorkerId() === (worker?.id ?? target.workerId) &&
-            activeChat()?.sessionId === target.sessionId
+        await revealWorkerAnchor({
+          parentSessionId: target.sessionId,
+          workerId: worker.id,
+          childSessionId: worker.child_session_id,
+          anchor: target.anchor,
         });
+      } else {
+        openWorkers(target.workerId);
       }
     })().catch((error) => {
       noticeReporterFor(sessionScope(projectId, target.sessionId)).reportError(error);
@@ -310,7 +332,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
 
   return {
     drawerContent, workersOpen, worklogOpen, selectedWorkerId, workerDrawerFocus, observeActiveChat,
-    openWorkers, openWorklog, closeDrawer, openNotificationSession, revealInTranscript,
+    openWorkers, openWorklog, closeDrawer, openNotificationSession, revealInTranscript, revealWorkerAnchor,
     acknowledgeDrawerFocus: () => setWorkerDrawerFocus(null)
   };
 }

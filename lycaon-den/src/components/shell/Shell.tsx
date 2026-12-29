@@ -145,7 +145,7 @@ export function Shell(props: ShellProps) {
     revealFromSearch: (reveal, projectId, sessionId) => revealFromSearch(reveal, projectId, sessionId),
   });
   const { observeActiveChat,
-    openWorkers, closeDrawer, openNotificationSession, revealInTranscript} = sessionDrawer;
+    openWorkers, closeDrawer, openNotificationSession, revealInTranscript, revealWorkerAnchor } = sessionDrawer;
   const { modelsChecked, showOnboardingGate, suppressShellForFirstRun,
     providerGap, showNoProviderBanner, observeProviders, observeBootFallback } =
     createShellOnboarding(props.appStore, props.projects, props.settingsStore);
@@ -154,7 +154,7 @@ export function Shell(props: ShellProps) {
     ...scope, openStageWithPlacement: (stage, arrival, open) => openStageWithPlacement(stage, arrival, open),
     openRunningForProject: (projectId) => openRunningForProject(projectId),
     openSearch, openNotificationSession, revealConversation,
-    resumeSession: (row, options) => resumeSession(row, options), openWorkers,
+    resumeSession: (row, options) => resumeSession(row, options), revealWorkerAnchor,
     closeSearch, closeCrossbar, setNav, openSettings,
     selectContextSection: (section) => selectContextSection(section), showNoProviderBanner,
   });

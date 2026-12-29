@@ -1,7 +1,12 @@
-import { Show, createMemo, onCleanup, type Accessor } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { Message } from "../../api/types.ts";
+import { commitStreamScroll } from "../../chat/stream/stream-scroll.ts";
+import {
+  registerTranscriptViewport,
+  useTranscriptViewport,
+} from "../../chat/stream/transcript-viewport.tsx";
 import { TOOL_CONTENT_REVEAL_EVENT } from "../../chat/tool/tool-part-find.ts";
 import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spacing.ts";
 import {
@@ -64,7 +69,41 @@ export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
 }
 
 function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
-  const disclosures = createTranscriptDisclosureStore();
+  const viewport = useTranscriptViewport();
+  const disclosures = viewport?.disclosures ?? createTranscriptDisclosureStore();
+  const [revealKey, setRevealKey] = createSignal<((key: string) => void) | undefined>();
+  createEffect(
+    () => props.sessionId?.trim() ?? "",
+    () => {
+      if (!viewport) return;
+      const detachView = untrack(
+        () =>
+          viewport.attachVirtualWindow({
+            measureOrigin: () => {},
+            items: () => props.items,
+            readingPosition: () => null,
+            offsetForPosition: () => null,
+            scrollToIndex: (index) => {
+              const item = props.items[index];
+              if (item) revealKey()?.(item.key);
+            },
+            scrollToOffset: (offset, opts) => {
+              const target = viewport.stream();
+              if (target) commitStreamScroll(target, offset, "reveal", { glide: opts.glide });
+            },
+            ensureAnchorLoaded: async () => {},
+            ensureRowLoaded: async () => {},
+            readingDay: () => null,
+          }),
+        false,
+      );
+      const unregister = untrack(() => registerTranscriptViewport(viewport), false);
+      return () => {
+        unregister();
+        detachView();
+      };
+    },
+  );
   onCleanup(() => props.workerListRef?.(undefined));
   return (
     <TranscriptDisclosureProvider value={disclosures}>
@@ -82,6 +121,7 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
             estimateSize={120}
             scroll="ancestor"
             keepReadingPosition
+            onReveal={(reveal) => setRevealKey(() => reveal)}
             externalFind={workerItemHasExternalFind}
             search={(item, query, sensitive, signal) =>
               searchWorkerItem(
