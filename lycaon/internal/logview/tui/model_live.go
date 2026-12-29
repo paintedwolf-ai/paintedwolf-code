@@ -47,8 +47,18 @@ func (m modelLive) attachLive() {
 	newest, err := logview.NewestCapture()
 	if err != nil {
 		m.liveCapt = nil
+		m.liveDir = ""
+		m.liveTailLLM = nil
 		m.liveTailSess = nil
 		return
+	}
+	m.attachCapture(newest)
+}
+
+func (m modelLive) attachCapture(newest *logview.Capture) {
+	if m.liveDir != "" && newest.Dir != m.liveDir {
+		m.liveEvents = nil
+		m.liveList.SetItems(nil)
 	}
 	m.liveCapt = newest
 	m.liveDir = newest.Dir
@@ -64,7 +74,7 @@ func (m modelLive) liveFollowing() bool { return !m.livePaused }
 // can drill in and return to a still-live feed.
 func (m modelLive) poll() {
 	if newest, err := logview.NewestCapture(); err == nil && newest.Dir != m.liveDir {
-		m.attachLive()
+		m.attachCapture(newest)
 	}
 	if m.liveTailSess == nil {
 		return

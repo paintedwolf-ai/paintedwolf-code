@@ -68,3 +68,33 @@ func TestRenderProblemsEmpty(t *testing.T) {
 		t.Errorf("empty render = %q", buf.String())
 	}
 }
+
+func TestToolExitFailureReadsSnakeCaseExitCode(t *testing.T) {
+	if code, bad := toolExitFailure(`[tool#1] {"exit_code":2,"stdout":"boom"}`); !bad || code != "2" {
+		t.Fatalf("snake_case exit_code 2 -> code=%q bad=%v", code, bad)
+	}
+	if _, bad := toolExitFailure(`{"exit_code":0}`); bad {
+		t.Fatal("snake_case exit_code 0 should not be a failure")
+	}
+}
+
+func TestCollectProblemsHidesOnly404ForPendingSession(t *testing.T) {
+	httpRecs := []HTTPRecord{
+		{Method: "GET", Path: "/api/sessions/__session_create_pending__/events", Status: 404},
+		{Method: "GET", Path: "/api/sessions/__session_create_pending__/events", Status: 500},
+	}
+	got := CollectProblems(nil, httpRecs, nil)
+	if len(got) != 1 || !strings.Contains(got[0].Summary, "500") {
+		t.Fatalf("problems = %+v, want only the 500 error", got)
+	}
+}
+
+func TestConfigSetFieldDoesNotMutateOnValidationError(t *testing.T) {
+	cfg := DefaultConfig()
+	if err := cfg.SetField("color", "bogus"); err == nil {
+		t.Fatal("expected validation error for bogus color")
+	}
+	if cfg.Color != "auto" {
+		t.Fatalf("cfg.Color mutated to %q after validation error, want %q", cfg.Color, "auto")
+	}
+}

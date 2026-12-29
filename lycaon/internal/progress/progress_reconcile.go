@@ -20,6 +20,9 @@ func (m Mutation) IsSynthesisReconcileOnly(current Snapshot) bool {
 		if !ok {
 			return false
 		}
+		if u.Objective != nil {
+			return false
+		}
 		if u.Label != nil && strings.TrimSpace(*u.Label) != prev.Label {
 			return false
 		}

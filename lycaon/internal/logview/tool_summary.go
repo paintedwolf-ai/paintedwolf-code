@@ -29,7 +29,7 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 		return s, false
 	case "command":
 		cmd := truncate(argStr(a, "command"), 48)
-		code := objInt(r, "ExitCode", "exit_code")
+		code, _ := exitCodeFromObj(r)
 		return "`" + cmd + "`" + dimDot(fmt.Sprintf("exit %d", code)), code != 0
 	case "grep":
 		return quoteArg(a, "pattern", "query") + dimDot(countLabel(r, "matches")), false
@@ -125,13 +125,17 @@ func quoteArg(m map[string]any, keys ...string) string {
 	return "—"
 }
 
-func objInt(m map[string]any, keys ...string) int {
-	for _, k := range keys {
+func exitCodeFromObj(m map[string]any) (int, bool) {
+	for _, k := range []string{"ExitCode", "exit_code"} {
 		if v, ok := m[k].(float64); ok {
-			return int(v)
+			return int(v), true
 		}
 	}
-	return 0
+	return 0, false
+}
+
+func toolExitCode(result string) (int, bool) {
+	return exitCodeFromObj(parseObj(stripToolTag(result)))
 }
 
 func arrLen(m map[string]any, key string) (int, bool) {

@@ -39,6 +39,18 @@ func TestBuildMaterialReturnsImmediatePreviewAndBoundedPrompt(t *testing.T) {
 	}
 }
 
+func TestNumberedHeaderLimitBetweenLinesMarksIncomplete(t *testing.T) {
+	// Line 1 ("1: abcd\n") uses 8 chars; maxTokens=3 gives remaining=12, leaving 4 chars
+	// before line 2 ("2: " prefix length 3 => 3+1=4 => remaining <= 4 triggers break).
+	got := numberedHeader("abcd\nefgh\n", 10, 3)
+	if got.EndLine != 1 {
+		t.Fatalf("EndLine = %d, want 1", got.EndLine)
+	}
+	if got.Complete {
+		t.Fatalf("Complete = true when line 2 was omitted at line boundary: %+v", got)
+	}
+}
+
 func TestBuildMaterialCarriesExactOutlineLocationsOutsideThePrompt(t *testing.T) {
 	cfg := testConfig(t)
 	material, err := BuildMaterial(context.Background(), Input{

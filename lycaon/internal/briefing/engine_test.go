@@ -533,3 +533,80 @@ func TestBriefingReasoningExcerptAndPurposeManifestForSignedSummary(t *testing.T
 		t.Fatalf("purpose result without text = %+v, want [%s]", doneEmpty.Sections[0].Result, QualityReasoningUnavailable)
 	}
 }
+
+type barrierStartStore struct {
+	*memStore
+	arrivals atomic.Int64
+	gate     chan struct{}
+	starts   atomic.Int64
+	fails    atomic.Int64
+}
+
+func (s *barrierStartStore) GetResults(ctx context.Context, projectID string, hashes []string) (map[string]Result, error) {
+	res, err := s.memStore.GetResults(ctx, projectID, hashes)
+	if err != nil {
+		return nil, err
+	}
+	if len(hashes) > 0 {
+		switch s.arrivals.Add(1) {
+		case 1:
+			<-s.gate
+		case 2:
+			close(s.gate)
+		}
+	}
+	return res, nil
+}
+
+func (s *barrierStartStore) StartAttempt(ctx context.Context, request Request, epoch int64, hashes []SectionHash) (Attempt, error) {
+	att, err := s.memStore.StartAttempt(ctx, request, epoch, hashes)
+	if err == nil && !att.Joined {
+		s.starts.Add(1)
+	}
+	return att, err
+}
+
+func (s *barrierStartStore) FailAttempt(ctx context.Context, request Request, attempt string, failure Failure) (Settled, error) {
+	s.fails.Add(1)
+	return s.memStore.FailAttempt(ctx, request, attempt, failure)
+}
+
+func TestEngineConcurrentIdenticalRequestsDoNotInterruptEachOther(t *testing.T) {
+	for round := range 20 {
+		store := &barrierStartStore{
+			memStore: newMemStore(),
+			gate:     make(chan struct{}),
+		}
+		gen := &countingGenerator{text: "ok", release: make(chan struct{})}
+		sched := NewScheduler(context.Background())
+		engine := NewEngine(sched, store, gen, nil, slog.New(slog.DiscardHandler))
+		target := fmt.Sprintf("same-target-%d", round)
+		req := request(target, false, purposeSection(fmt.Sprintf("prompt-%d", round), Generated))
+
+		var snap1, snap2 Snapshot
+		var err1, err2 error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			snap1, err1 = engine.Request(t.Context(), req)
+		}()
+		go func() {
+			defer wg.Done()
+			snap2, err2 = engine.Request(t.Context(), req)
+		}()
+		wg.Wait()
+		close(gen.release)
+		sched.Stop()
+		sched.Wait(context.Background())
+
+		testutil.FailErr(t, "request 1", err1)
+		testutil.FailErr(t, "request 2", err2)
+		if store.starts.Load() != 1 || store.fails.Load() != 0 {
+			t.Fatalf("round %d: starts=%d fails=%d, want 1 start and 0 interruptions", round, store.starts.Load(), store.fails.Load())
+		}
+		if snap1.AttemptID == "" || snap1.AttemptID != snap2.AttemptID {
+			t.Fatalf("round %d: attempts diverged: %q vs %q", round, snap1.AttemptID, snap2.AttemptID)
+		}
+	}
+}

@@ -36,6 +36,9 @@ func TestSynthesisReconcileOnly(t *testing.T) {
 	if (Mutation{Update: []UpdateRowSpec{{ID: "p1", State: &done, Label: &relabeled}}}).IsSynthesisReconcileOnly(current) {
 		t.Fatal("relabeling row on synthesis must be rejected")
 	}
+	if (Mutation{Update: []UpdateRowSpec{{ID: "p1", State: &done, Objective: &ObjectiveSpec{}}}}).IsSynthesisReconcileOnly(current) {
+		t.Fatal("setting a new objective on synthesis must be rejected")
+	}
 	if (Mutation{Update: []UpdateRowSpec{{ID: "p99", State: &done}}}).IsSynthesisReconcileOnly(current) {
 		t.Fatal("unknown row ID on synthesis must be rejected")
 	}

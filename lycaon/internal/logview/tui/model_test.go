@@ -737,3 +737,62 @@ func TestTurnDetailSystemToggle(t *testing.T) {
 		t.Error("toggling s should hide the system prompt")
 	}
 }
+
+func TestBackspaceDeletesWholeMultibyteRuneInSearchAndPipe(t *testing.T) {
+	m := newSized(t)
+
+	m.searching = true
+	m.search = "aé"
+	_, _ = m.filter().handleSearchKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.search != "a" {
+		t.Fatalf("search after backspace = %q (%x), want %q", m.search, m.search, "a")
+	}
+
+	m.piping = true
+	m.pipeCmd = "aé"
+	_, _ = m.pipe().handlePipeKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.pipeCmd != "a" {
+		t.Fatalf("pipeCmd after backspace = %q (%x), want %q", m.pipeCmd, m.pipeCmd, "a")
+	}
+}
+
+func TestDetailSiblingSyncsParentCursorOnPop(t *testing.T) {
+	m := newSized(t)
+	m.list.Select(0) // coordinator (has 2 turns)
+	enter(m)
+	m.list.Select(0)
+	enter(m) // turn 0 detail
+	m.nav().detailSibling(1)
+	if m.turnIdx != 1 {
+		t.Fatalf("turnIdx = %d, want 1", m.turnIdx)
+	}
+	m.nav().pop()
+	if m.list.Index() != 1 {
+		t.Fatalf("parent list cursor after pop = %d, want 1", m.list.Index())
+	}
+}
+
+func TestLiveCaptureSwitchClearsPriorCaptureEvents(t *testing.T) {
+	dir1 := writeCapture(t)
+	dir2 := writeCapture(t)
+	m := newSized(t)
+
+	m.live().enterLive()
+	capt1, err := logview.Resolve(dir1)
+	testutil.FailErr(t, "resolve cap1", err)
+	capt2, err := logview.Resolve(dir2)
+	testutil.FailErr(t, "resolve cap2", err)
+
+	m.liveCapt = capt1
+	m.liveDir = capt1.Dir
+	m.liveEvents = []logview.Event{{SessionID: "old-session"}}
+	m.liveList.InsertItem(0, navItem{title: "old", filter: "old", kind: kindEvent, idx: 0})
+
+	m.live().attachCapture(capt2)
+	if len(m.liveEvents) != 0 || len(m.liveList.Items()) != 0 {
+		t.Fatalf("prior capture events leaked after switch: events=%d items=%d", len(m.liveEvents), len(m.liveList.Items()))
+	}
+	if m.liveDir != capt2.Dir {
+		t.Fatalf("liveDir = %q, want %q", m.liveDir, capt2.Dir)
+	}
+}
