@@ -583,8 +583,11 @@ it("a readiness wait on a detached view makes no request while the host lease ho
     await session.ready();
     const again = session.attach();
     await session.open();
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(reads).toBe(1);
+    // Once one lease renewal period elapses on the reopened ready view, renewal fires.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toBe(2);
     again();
   } finally { await session.close(); vi.useRealTimers(); }
 });

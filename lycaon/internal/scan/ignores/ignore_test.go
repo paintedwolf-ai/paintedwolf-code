@@ -258,6 +258,13 @@ func TestIgnorePathPreservesRecordedSpaces(t *testing.T) {
 	if entry.Matches(IgnoreSubject{Path: "a "}) {
 		t.Fatal("expected recorded path with trailing space 'a ' not to match 'a'")
 	}
+	spaceEntry := IgnoreEntry{Path: "a ", Reason: "fixture"}
+	if !spaceEntry.Matches(IgnoreSubject{Path: "a "}) {
+		t.Fatal("expected rule for 'a ' to match recorded path 'a '")
+	}
+	if spaceEntry.Matches(IgnoreSubject{Path: "a"}) {
+		t.Fatal("expected rule for 'a ' not to match recorded path 'a'")
+	}
 	dirEntry := IgnoreEntry{Path: "dir/a", Reason: "fixture"}
 	if dirEntry.Matches(IgnoreSubject{Path: "dir/a "}) {
 		t.Fatal("expected recorded path 'dir/a ' not to match 'dir/a'")

@@ -89,4 +89,11 @@ func TestInventoryPreservesRecordedSpaces(t *testing.T) {
 	if !sa.Selects(onlyExact) {
 		t.Fatal("set-aside for 'a' should select group at 'a'")
 	}
+	saSpace := SetAside{Scanner: "semgrep", Paths: []string{"a "}}
+	if !saSpace.Selects(onlySpace) {
+		t.Fatal("set-aside for 'a ' should select group at 'a '")
+	}
+	if saSpace.Selects(onlyExact) {
+		t.Fatal("set-aside for 'a ' must not select group at 'a'")
+	}
 }

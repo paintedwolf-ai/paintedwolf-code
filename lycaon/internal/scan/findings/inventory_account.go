@@ -54,7 +54,7 @@ func anyGlobCovers(globs []string, path string) bool {
 		return false
 	}
 	for _, g := range globs {
-		if pathglob.CoversRecorded(strings.TrimSpace(g), rel) {
+		if pathglob.CoversRecorded(g, rel) {
 			return true
 		}
 	}

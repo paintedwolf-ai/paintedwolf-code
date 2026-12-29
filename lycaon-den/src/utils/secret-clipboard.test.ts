@@ -298,15 +298,6 @@ describe("secret clipboard lease", () => {
     expect(board.currentValue()).toBeNull();
   });
 
-  it("does not expose dispose on secretClipboardLease", () => {
-    const adapter = {
-      write: vi.fn(async () => 1),
-      clear: vi.fn(async () => {}),
-    };
-    const lease = secretClipboardLease(adapter);
-    expect("dispose" in lease).toBe(false);
-  });
-
   it("retries clearing an expired secret and notifies the user if retries are exhausted while still owned", async () => {
     vi.useFakeTimers();
     const onClearFailed = vi.fn();

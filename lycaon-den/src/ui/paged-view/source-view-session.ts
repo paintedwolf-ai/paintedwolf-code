@@ -224,7 +224,7 @@ export class SourceViewSession<K extends Kind> {
     if (!this.mutating) this.frames.attach();
     if (first && this.leaseLapsed()) this.dirty = true;
     void (first && this.dirty ? this.refresh() : this.open()).catch(error => this.report(error));
-    if (first && !this.dirty && this.value?.state === SOURCE_VIEW_STATE.PREPARING) this.scheduleRefresh();
+    if (first && this.value && !this.dirty) this.scheduleRefresh();
     let attached = true;
     return () => {
       if (!attached) return;

@@ -28,7 +28,10 @@ impl<O: WindowsClipboardOps> Drop for OpenGuard<'_, O> {
 fn write_with_ops(ops: &mut impl WindowsClipboardOps, text: &str) -> Result<u64, ClipboardError> {
     let guard = OpenGuard::acquire(ops)?;
     guard.ops.empty()?;
-    guard.ops.write_secret_formats(text)?;
+    if let Err(err) = guard.ops.write_secret_formats(text) {
+        let _ = guard.ops.empty();
+        return Err(err);
+    }
     // Read the change counter while still holding the clipboard open so no
     // other application can write between our write and reading the counter.
     let seq = guard.ops.sequence_number();
@@ -178,6 +181,7 @@ mod tests {
         is_open: bool,
         seq: u32,
         counter_unavailable: bool,
+        fail_after_text: bool,
         content: Option<String>,
         events: Vec<&'static str>,
     }
@@ -188,6 +192,7 @@ mod tests {
                 is_open: false,
                 seq,
                 counter_unavailable: false,
+                fail_after_text: false,
                 content: None,
                 events: Vec::new(),
             }
@@ -225,6 +230,9 @@ mod tests {
                 self.seq = self.seq.wrapping_add(1).max(1);
             }
             self.events.push("write");
+            if self.fail_after_text {
+                return Err(ClipboardError::Backend("privacy marker failed".into()));
+            }
             Ok(())
         }
 
@@ -254,6 +262,18 @@ mod tests {
         fake.counter_unavailable = true;
         let err = write_with_ops(&mut fake, "secret-value").expect_err("zero counter must fail");
         assert!(err.to_string().contains("unavailable"));
+        assert_eq!(fake.content, None);
+        assert!(!fake.is_open);
+        assert_eq!(fake.events, vec!["open", "empty", "write", "empty", "close"]);
+    }
+
+    #[test]
+    fn write_empties_clipboard_when_privacy_marker_fails_after_text_is_set() {
+        let mut fake = FakeWinClipboard::new(10);
+        fake.fail_after_text = true;
+        let err = write_with_ops(&mut fake, "secret-value")
+            .expect_err("privacy marker failure must error");
+        assert!(err.to_string().contains("privacy marker failed"));
         assert_eq!(fake.content, None);
         assert!(!fake.is_open);
         assert_eq!(fake.events, vec!["open", "empty", "write", "empty", "close"]);
