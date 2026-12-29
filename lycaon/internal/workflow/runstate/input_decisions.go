@@ -106,13 +106,14 @@ func SetDecisionPending(vars map[string]any, phaseID, prompt string, options []s
 		bucket = map[string]any{}
 		vars["user_decision"] = bucket
 	}
+	_, hadPriorEntry := bucket[phaseID]
 	bucket[phaseID] = map[string]any{
 		"prompt":       prompt,
 		"options":      append([]string(nil), options...),
 		"pending":      true,
 		"requested_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	bumpFeedbackAnnouncementSeq(vars, phaseID)
+	bumpFeedbackAnnouncementSeq(vars, phaseID, hadPriorEntry)
 	delete(vars, "feedback_announced:"+phaseID)
 	return vars
 }

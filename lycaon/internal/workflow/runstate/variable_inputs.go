@@ -199,8 +199,15 @@ func feedbackAnnouncementSeq(vars map[string]any, phaseID string) int {
 	return 0
 }
 
-func bumpFeedbackAnnouncementSeq(vars map[string]any, phaseID string) {
-	vars["feedback_announced_seq:"+phaseID] = feedbackAnnouncementSeq(vars, phaseID) + 1
+func bumpFeedbackAnnouncementSeq(vars map[string]any, phaseID string, hadPriorEntry bool) {
+	seq := feedbackAnnouncementSeq(vars, phaseID)
+	if seq == 0 {
+		announced, _ := vars["feedback_announced:"+phaseID].(bool)
+		if hadPriorEntry || announced {
+			seq = 1
+		}
+	}
+	vars["feedback_announced_seq:"+phaseID] = seq + 1
 }
 
 func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]any {
@@ -209,12 +216,13 @@ func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]
 		bucket = map[string]any{}
 		vars["user_feedback"] = bucket
 	}
+	_, hadPriorEntry := bucket[phaseID]
 	bucket[phaseID] = map[string]any{
 		"prompt":       prompt,
 		"pending":      true,
 		"requested_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	bumpFeedbackAnnouncementSeq(vars, phaseID)
+	bumpFeedbackAnnouncementSeq(vars, phaseID, hadPriorEntry)
 	delete(vars, "feedback_announced:"+phaseID)
 	return vars
 }

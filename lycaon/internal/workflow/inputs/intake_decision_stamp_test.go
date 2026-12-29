@@ -204,149 +204,222 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 }
 
 func TestFeedbackCardPhaseReentryPreservesPriorAnswerAndRetryIdempotency(t *testing.T) {
-	t.Run("StampPendingAnnouncement assigns distinct IDs per occurrence while exact retry yields one card", func(t *testing.T) {
-		mgr, store, _, _ := testManager(t)
-		ctx := workflowCaller(t, store)
-		run := &api.WorkflowRun{ID: "run-reentry-seq", SessionID: "sess-1", CurrentPhase: "choose"}
+	mgr, store, _, _ := testManager(t)
+	ctx := workflowCaller(t, store)
+	run := &api.WorkflowRun{ID: "run-reentry-seq", SessionID: "sess-1", CurrentPhase: "choose"}
 
-		vars := runstate.SetDecisionPending(map[string]any{}, "choose", "Pick direction", []string{"alpha", "beta"})
-		vars, card1 := runstate.StampPendingAnnouncement(run, vars)
-		if card1 == nil {
-			t.Fatal("first StampPendingAnnouncement returned nil card")
-		}
-		// Exact-retry control: repeated announcement append with the same card yields one transcript row.
-		mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card1)
-		mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card1)
-		msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
-		testutil.FailErr(t, "GetMessages after visit 1 retry", err)
-		if fb := feedbackMessages(msgs); len(fb) != 1 || fb[0].ID != card1.ID || fb[0].WorkflowFeedback.Answer != "" {
-			t.Fatalf("visit 1 retry cards = %+v want 1 open card %s", fb, card1.ID)
-		}
+	vars := runstate.SetDecisionPending(map[string]any{}, "choose", "Pick direction", []string{"alpha", "beta"})
+	vars, card1 := runstate.StampPendingAnnouncement(run, vars)
+	if card1 == nil {
+		t.Fatal("first StampPendingAnnouncement returned nil card")
+	}
+	// Exact-retry control: repeated announcement append with the same card yields one transcript row.
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card1)
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card1)
+	msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages after visit 1 retry", err)
+	if fb := feedbackMessages(msgs); len(fb) != 1 || fb[0].ID != card1.ID || fb[0].WorkflowFeedback.Answer != "" {
+		t.Fatalf("visit 1 retry cards = %+v want 1 open card %s", fb, card1.ID)
+	}
 
-		mgr.Feedback.Cards.StampFeedbackAnswer(ctx, "sess-1", run.ID, "choose", "alpha — first note", "person-1")
+	mgr.Feedback.Cards.StampFeedbackAnswer(ctx, "sess-1", run.ID, "choose", "alpha — first note", "person-1")
 
-		// Re-latching the same phase produces a new card ID; repeated stamp before re-latch is a no-op.
-		vars = runstate.SetDecisionPending(vars, "choose", "Pick direction", []string{"alpha", "beta"})
-		vars, card2 := runstate.StampPendingAnnouncement(run, vars)
-		if card2 == nil {
-			t.Fatal("second StampPendingAnnouncement returned nil card")
-		}
-		if card2.ID == card1.ID {
-			t.Fatalf("re-entry reused first card ID %q", card1.ID)
-		}
-		if _, dup := runstate.StampPendingAnnouncement(run, vars); dup != nil {
-			t.Fatalf("duplicate StampPendingAnnouncement emitted extra card %+v", dup)
-		}
+	// Re-latching the same phase produces a new card ID; repeated stamp before re-latch is a no-op.
+	vars = runstate.SetDecisionPending(vars, "choose", "Pick direction", []string{"alpha", "beta"})
+	vars, card2 := runstate.StampPendingAnnouncement(run, vars)
+	if card2 == nil {
+		t.Fatal("second StampPendingAnnouncement returned nil card")
+	}
+	if card2.ID == card1.ID {
+		t.Fatalf("re-entry reused first card ID %q", card1.ID)
+	}
+	if _, dup := runstate.StampPendingAnnouncement(run, vars); dup != nil {
+		t.Fatalf("duplicate StampPendingAnnouncement emitted extra card %+v", dup)
+	}
 
-		// Exact-retry control on visit 2 still yields one new card (2 total).
-		mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card2)
-		mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card2)
-		msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
-		testutil.FailErr(t, "GetMessages before visit 2 answer", err)
-		fb := feedbackMessages(msgs)
-		if len(fb) != 2 {
-			t.Fatalf("before visit 2 answer: got %d cards want 2", len(fb))
-		}
-		if fb[0].ID != card1.ID || fb[0].WorkflowFeedback.Answer != "alpha — first note" {
-			t.Fatalf("card[0] before visit 2 answer = %+v", fb[0].WorkflowFeedback)
-		}
-		if fb[1].ID != card2.ID || fb[1].WorkflowFeedback.Answer != "" {
-			t.Fatalf("card[1] before visit 2 answer = %+v want open card %s", fb[1].WorkflowFeedback, card2.ID)
-		}
+	// Exact-retry control on visit 2 still yields one new card (2 total).
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card2)
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card2)
+	msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages before visit 2 answer", err)
+	fb := feedbackMessages(msgs)
+	if len(fb) != 2 {
+		t.Fatalf("before visit 2 answer: got %d cards want 2", len(fb))
+	}
+	if fb[0].ID != card1.ID || fb[0].WorkflowFeedback.Answer != "alpha — first note" {
+		t.Fatalf("card[0] before visit 2 answer = %+v", fb[0].WorkflowFeedback)
+	}
+	if fb[1].ID != card2.ID || fb[1].WorkflowFeedback.Answer != "" {
+		t.Fatalf("card[1] before visit 2 answer = %+v want open card %s", fb[1].WorkflowFeedback, card2.ID)
+	}
 
-		// Second answer lands on card 2 without altering card 1.
-		mgr.Feedback.Cards.StampFeedbackAnswer(ctx, "sess-1", run.ID, "choose", "beta — second note", "person-1")
-		msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
-		testutil.FailErr(t, "GetMessages after visit 2 answer", err)
-		fb = feedbackMessages(msgs)
-		if len(fb) != 2 {
-			t.Fatalf("after visit 2 answer: got %d cards want 2", len(fb))
-		}
-		if fb[0].ID != card1.ID || fb[0].WorkflowFeedback.Answer != "alpha — first note" {
-			t.Fatalf("card[0] altered after visit 2 answer: %+v", fb[0].WorkflowFeedback)
-		}
-		if fb[1].ID != card2.ID || fb[1].WorkflowFeedback.Answer != "beta — second note" {
-			t.Fatalf("card[1] after visit 2 answer = %+v want beta — second note", fb[1].WorkflowFeedback)
-		}
-	})
+	// Second answer lands on card 2 without altering card 1.
+	mgr.Feedback.Cards.StampFeedbackAnswer(ctx, "sess-1", run.ID, "choose", "beta — second note", "person-1")
+	msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages after visit 2 answer", err)
+	fb = feedbackMessages(msgs)
+	if len(fb) != 2 {
+		t.Fatalf("after visit 2 answer: got %d cards want 2", len(fb))
+	}
+	if fb[0].ID != card1.ID || fb[0].WorkflowFeedback.Answer != "alpha — first note" {
+		t.Fatalf("card[0] altered after visit 2 answer: %+v", fb[0].WorkflowFeedback)
+	}
+	if fb[1].ID != card2.ID || fb[1].WorkflowFeedback.Answer != "beta — second note" {
+		t.Fatalf("card[1] after visit 2 answer = %+v want beta — second note", fb[1].WorkflowFeedback)
+	}
+}
 
-	t.Run("end-to-end phase re-entry shows open second card and lands second answer without altering first", func(t *testing.T) {
-		mgr, store, _, _ := testManager(t)
-		reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
-		testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
-		mgr.SetConditionRegistry(reg)
-		manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
-			ID:      "reenter-choice-phase",
-			Version: "1.0.0",
-			PhaseDefs: []workflowdef.PhaseDef{
-				{
-					ID: "choose",
-					OnEnter: workflowdef.PhaseOnEnter{
-						RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
-							Prompt:       "Pick direction",
-							ResponseType: api.FeedbackResponseSingleChoice,
-							Options:      []string{"alpha", "beta"},
-						},
-					},
-					CompleteWhen:       "gates_satisfied",
-					Gates:              []string{"user_decision_received:choose"},
-					AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
-					Next:               "review",
-				},
-				{
-					ID:           "review",
-					CompleteWhen: "gates_satisfied",
-					Next:         "choose",
-				},
+func TestFeedbackCardPreUpgradeReentryPreservesPriorAnswer(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	ctx := workflowCaller(t, store)
+	run := &api.WorkflowRun{ID: "run-pre-upgrade-reentry", SessionID: "sess-1", CurrentPhase: "choose"}
+
+	// Simulate a run saved before sequence tracking: answered decision entry and legacy card ID, no sequence key.
+	legacyID := runstate.AnnouncementMessageID(run.ID, "choose")
+	legacyVars := map[string]any{
+		"user_decision": map[string]any{
+			"choose": map[string]any{
+				"prompt":  "Pick direction",
+				"options": []string{"alpha", "beta"},
+				"pending": false,
+				"choice":  "alpha",
 			},
-		})
-		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"reenter-choice-phase@1.0.0": manifest})
-		ctx := workflowCaller(t, store)
-		run, err := startRun(ctx, mgr, "sess-1", "reenter-choice-phase", "1.0.0")
-		testutil.FailErr(t, "startRun", err)
+		},
+		"feedback_announced:choose": true,
+	}
+	legacyCard := &api.Message{
+		ID:            legacyID,
+		Role:          api.MessageRoleSystem,
+		Kind:          api.MessageKindWorkflowFeedback,
+		Visibility:    api.MessageVisibilityTranscript,
+		Content:       "Pick direction",
+		WorkflowRunID: run.ID,
+		WorkflowFeedback: &api.WorkflowFeedbackMeta{
+			PhaseID:      "choose",
+			Prompt:       "Pick direction",
+			ResponseType: api.FeedbackResponseSingleChoice,
+			Options:      []string{"alpha", "beta"},
+			Answer:       "alpha — pre-upgrade",
+			ResolvedBy:   "user",
+		},
+	}
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", legacyCard)
 
-		// Visit 1: answer choose -> advances to review.
-		run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "choose", []string{"alpha"}, "visit-1")
-		testutil.FailErr(t, "visit 1 ResolveUserDecision", err)
-		if run.CurrentPhase != "review" {
-			t.Fatalf("after visit 1 phase = %q want review", run.CurrentPhase)
-		}
+	// Re-entering choose after upgrade must treat the existing entry as seq 1 and emit seq 2.
+	vars := runstate.SetDecisionPending(legacyVars, "choose", "Pick direction", []string{"alpha", "beta"})
+	_, card2 := runstate.StampPendingAnnouncement(run, vars)
+	if card2 == nil {
+		t.Fatal("re-entry StampPendingAnnouncement returned nil card")
+	}
+	if card2.ID == legacyID {
+		t.Fatalf("pre-upgrade re-entry reused answered card ID %q", legacyID)
+	}
 
-		// Re-enter choose from review.
-		run, err = mgr.Phases.Advance(ctx, run.ID)
-		testutil.FailErr(t, "re-enter choose", err)
-		if run.CurrentPhase != "choose" {
-			t.Fatalf("re-entered phase = %q want choose", run.CurrentPhase)
-		}
+	// Exact-retry control on upgraded re-entry yields one new open card (2 total).
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card2)
+	mgr.Feedback.Cards.AppendAnnouncement(ctx, "sess-1", card2)
+	msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages before upgraded re-entry answer", err)
+	fb := feedbackMessages(msgs)
+	if len(fb) != 2 || fb[0].ID != legacyID || fb[0].WorkflowFeedback.Answer != "alpha — pre-upgrade" {
+		t.Fatalf("cards before upgraded answer = %+v", fb)
+	}
+	if fb[1].ID != card2.ID || fb[1].WorkflowFeedback.Answer != "" {
+		t.Fatalf("card[1] before upgraded answer = %+v want open card %s", fb[1].WorkflowFeedback, card2.ID)
+	}
 
-		// Real transcript shows visit 1 answered and visit 2 open with a distinct ID.
-		msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
-		testutil.FailErr(t, "GetMessages on re-entry", err)
-		fb := feedbackMessages(msgs)
-		if len(fb) != 2 || fb[0].ID == fb[1].ID {
-			t.Fatalf("on re-entry cards = %+v want 2 distinct cards", fb)
-		}
-		if fb[0].WorkflowFeedback.Answer != "alpha — visit-1" || fb[1].WorkflowFeedback.Answer != "" {
-			t.Fatalf("on re-entry answers = [%q, %q] want [alpha — visit-1, \"\"]", fb[0].WorkflowFeedback.Answer, fb[1].WorkflowFeedback.Answer)
-		}
+	// Answering lands on the new card without altering the pre-upgrade answered card.
+	mgr.Feedback.Cards.StampFeedbackAnswer(ctx, "sess-1", run.ID, "choose", "beta — post-upgrade", "person-1")
+	msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages after upgraded re-entry answer", err)
+	fb = feedbackMessages(msgs)
+	if len(fb) != 2 {
+		t.Fatalf("after upgraded answer: got %d cards want 2", len(fb))
+	}
+	if fb[0].ID != legacyID || fb[0].WorkflowFeedback.Answer != "alpha — pre-upgrade" {
+		t.Fatalf("pre-upgrade card altered: %+v", fb[0].WorkflowFeedback)
+	}
+	if fb[1].ID != card2.ID || fb[1].WorkflowFeedback.Answer != "beta — post-upgrade" {
+		t.Fatalf("post-upgrade card = %+v want beta — post-upgrade", fb[1].WorkflowFeedback)
+	}
+}
 
-		// Visit 2: answer choose -> lands on second card without altering first card.
-		run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "choose", []string{"beta"}, "visit-2")
-		testutil.FailErr(t, "visit 2 ResolveUserDecision", err)
-		if run.CurrentPhase != "review" {
-			t.Fatalf("after visit 2 phase = %q want review", run.CurrentPhase)
-		}
-		msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
-		testutil.FailErr(t, "GetMessages after visit 2", err)
-		fb = feedbackMessages(msgs)
-		if len(fb) != 2 || fb[0].ID == fb[1].ID {
-			t.Fatalf("after visit 2 cards = %+v want 2 distinct cards", fb)
-		}
-		if fb[0].WorkflowFeedback.Answer != "alpha — visit-1" {
-			t.Fatalf("visit 1 card altered: %+v", fb[0].WorkflowFeedback)
-		}
-		if fb[1].WorkflowFeedback.Answer != "beta — visit-2" {
-			t.Fatalf("visit 2 card answer = %q want beta — visit-2", fb[1].WorkflowFeedback.Answer)
-		}
+func TestFeedbackCardEndToEndPhaseReentry(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "reenter-choice-phase",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "choose",
+				OnEnter: workflowdef.PhaseOnEnter{
+					RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
+						Prompt:       "Pick direction",
+						ResponseType: api.FeedbackResponseSingleChoice,
+						Options:      []string{"alpha", "beta"},
+					},
+				},
+				CompleteWhen:       "gates_satisfied",
+				Gates:              []string{"user_decision_received:choose"},
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+				Next:               "review",
+			},
+			{
+				ID:           "review",
+				CompleteWhen: "gates_satisfied",
+				Next:         "choose",
+			},
+		},
 	})
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"reenter-choice-phase@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "reenter-choice-phase", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	// Visit 1: answer choose -> advances to review.
+	run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "choose", []string{"alpha"}, "visit-1")
+	testutil.FailErr(t, "visit 1 ResolveUserDecision", err)
+	if run.CurrentPhase != "review" {
+		t.Fatalf("after visit 1 phase = %q want review", run.CurrentPhase)
+	}
+
+	// Re-enter choose from review.
+	run, err = mgr.Phases.Advance(ctx, run.ID)
+	testutil.FailErr(t, "re-enter choose", err)
+	if run.CurrentPhase != "choose" {
+		t.Fatalf("re-entered phase = %q want choose", run.CurrentPhase)
+	}
+
+	// Real transcript shows visit 1 answered and visit 2 open with a distinct ID.
+	msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages on re-entry", err)
+	fb := feedbackMessages(msgs)
+	if len(fb) != 2 || fb[0].ID == fb[1].ID {
+		t.Fatalf("on re-entry cards = %+v want 2 distinct cards", fb)
+	}
+	if fb[0].WorkflowFeedback.Answer != "alpha — visit-1" || fb[1].WorkflowFeedback.Answer != "" {
+		t.Fatalf("on re-entry answers = [%q, %q] want [alpha — visit-1, \"\"]", fb[0].WorkflowFeedback.Answer, fb[1].WorkflowFeedback.Answer)
+	}
+
+	// Visit 2: answer choose -> lands on second card without altering first card.
+	run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "choose", []string{"beta"}, "visit-2")
+	testutil.FailErr(t, "visit 2 ResolveUserDecision", err)
+	if run.CurrentPhase != "review" {
+		t.Fatalf("after visit 2 phase = %q want review", run.CurrentPhase)
+	}
+	msgs, err = store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages after visit 2", err)
+	fb = feedbackMessages(msgs)
+	if len(fb) != 2 || fb[0].ID == fb[1].ID {
+		t.Fatalf("after visit 2 cards = %+v want 2 distinct cards", fb)
+	}
+	if fb[0].WorkflowFeedback.Answer != "alpha — visit-1" {
+		t.Fatalf("visit 1 card altered: %+v", fb[0].WorkflowFeedback)
+	}
+	if fb[1].WorkflowFeedback.Answer != "beta — visit-2" {
+		t.Fatalf("visit 2 card answer = %q want beta — visit-2", fb[1].WorkflowFeedback.Answer)
+	}
 }
