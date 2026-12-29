@@ -22,7 +22,7 @@ const trustRoundtripShipYAML = `providers:
     base_url: https://api.anthropic.com
     endpoint_style: url
     api_key_env: ANTHROPIC_API_KEY
-    ambient_auth: none
+    ambient_auth: aws-sdk-chain
     local_free: true
     platforms: [darwin, linux]
     http_retry_profile: hosted
@@ -86,7 +86,7 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 		AdaptiveOrchestrationEffort: "high",
 		APIKeyEnv:                   "CUSTOM_ANTHROPIC_API_KEY",
 		RequiresAPIKey:              &reqKey,
-		AmbientAuth:                 "none",
+		AmbientAuth:                 "aws-sdk-chain",
 		Models:                      []modelinfo.Entry{{ID: "claude-sonnet-4-6"}},
 		LocalFree:                   true,
 		Platforms:                   []string{"darwin", "linux"},
