@@ -191,6 +191,7 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	}
 	f.publish.mark(out.PublicationEligible)
 	f.state.pipeStatus = out.PipeStatuses
+	f.state.hasSinglePipe = false
 	f.state.vars.SetPipeStatus(out.PipeStatuses)
 	cause := InterruptProgramStopped
 	if stop, ok := f.state.latch.Stop(); ok && stop.Kind == StopInterrupted {

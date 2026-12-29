@@ -102,13 +102,21 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if err != nil {
 		return out, err
 	}
-	out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum, includePending)
-	if err != nil {
-		return out, err
+	if out.CompletedEffects > 0 {
+		out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum, includePending)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.Effects = []ExecutionProjection{}
 	}
-	out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum, includePending)
-	if err != nil {
-		return out, err
+	if out.UncertainEffects > 0 {
+		out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum, includePending)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.Unknown = []ExecutionProjection{}
 	}
 	stopped, err := selectExecutionProjection(ctx, tx, programID, "stopped", 1, includePending)
 	if err != nil {
@@ -117,9 +125,13 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if len(stopped) > 0 {
 		out.Stopped = &stopped[0]
 	}
-	out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum, includePending)
-	if err != nil {
-		return out, err
+	if out.NonzeroExecutions > 0 {
+		out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum, includePending)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.Nonzero = []ExecutionProjection{}
 	}
 	out.OmittedNonzero = out.NonzeroExecutions - len(out.Nonzero)
 	out.OmittedEffects = out.CompletedEffects - len(out.Effects)

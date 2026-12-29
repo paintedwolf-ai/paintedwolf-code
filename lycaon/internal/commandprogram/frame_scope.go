@@ -62,6 +62,9 @@ func (s frameScope) PipeStatus() []int {
 	if len(s.frame.state.pipeStatus) > 0 {
 		return s.frame.state.pipeStatus
 	}
+	if s.frame.state.hasSinglePipe {
+		return []int{s.frame.state.singlePipeStatus}
+	}
 	return []int{s.frame.state.control.Status()}
 }
 func (s frameScope) LastBackground() (string, bool) {

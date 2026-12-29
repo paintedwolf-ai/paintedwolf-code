@@ -515,7 +515,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
-	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins))
+	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
 		builtins[name] = bind(jobs, run.commands[name], r.clock())
 	}
@@ -543,25 +543,37 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			builtins[name] = builtin
 		}
 	}
-	active := []toolcontract.OperationDefinition{external}
+	active := make([]toolcontract.OperationDefinition, 0, len(natives)+len(run.catalog.Commands)+2)
+	active = append(active, external)
 	if write, ok := r.Registry.Operation(programPublicationTool); ok {
 		active = append(active, offeredProgramDefinition(programPublicationTool, write.Operation, nil))
 	}
-	seen := map[string]bool{external.ReadOnlyFacts().Identity: true, programPublicationTool: true}
-	for _, operation := range natives {
-		for _, tool := range append([]string{operation.Tool}, operation.Tools...) {
-			if tool == "" || seen[tool] {
-				continue
+	seen := make(map[string]bool, len(natives)+4)
+	seen[external.ReadOnlyFacts().Identity] = true
+	seen[programPublicationTool] = true
+	addActiveTool := func(tool string, secretSlots []string) error {
+		if tool == "" || seen[tool] {
+			return nil
+		}
+		seen[tool] = true
+		if definition, ok := r.Registry.Operation(tool); ok {
+			active = append(active, offeredProgramDefinition(tool, definition.Operation, secretSlots))
+		} else if spec, ok := run.catalogCommand(tool); ok {
+			definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
+			if err != nil {
+				return err
 			}
-			seen[tool] = true
-			if definition, ok := r.Registry.Operation(tool); ok {
-				active = append(active, offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots))
-			} else if spec, ok := run.catalogCommand(tool); ok {
-				definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
-				if err != nil {
-					return nil, nil, err
-				}
-				active = append(active, definition)
+			active = append(active, definition)
+		}
+		return nil
+	}
+	for _, operation := range natives {
+		if err := addActiveTool(operation.Tool, operation.SecretSlots); err != nil {
+			return nil, nil, err
+		}
+		for _, tool := range operation.Tools {
+			if err := addActiveTool(tool, operation.SecretSlots); err != nil {
+				return nil, nil, err
 			}
 		}
 	}

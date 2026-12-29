@@ -473,3 +473,16 @@ func (e *descriptorOpenFailure) Error() string {
 func (e *descriptorOpenFailure) ProducerResult() toolcontract.ProducerResult {
 	return ordinaryResult(e.Status)
 }
+
+// settle either defers an eligible redirect scope to an enclosing pipeline
+// fence or finishes it immediately with publication or abandonment.
+func (d *descriptorScope) settle(ctx context.Context, eligible bool, pipelineRedirects *[]*descriptorScope) error {
+	if eligible && pipelineRedirects != nil {
+		*pipelineRedirects = append(*pipelineRedirects, d)
+		return nil
+	}
+	if !eligible {
+		ctx = context.WithoutCancel(ctx)
+	}
+	return d.finish(ctx, eligible)
+}
