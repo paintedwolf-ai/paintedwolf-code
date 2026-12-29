@@ -15,7 +15,7 @@ import { requestWalkRefresh } from "../../files/walk/walk-store.ts";
 import { watchWindowExit } from "../windows/watch-window-exit.ts";
 import { refreshWalkPreviews } from "../../files/walk/walk-preview.ts";
 import { refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
-import { subscribeEvents, type EventOpenReason, type EventSubscription } from "../../api/events.ts";
+import { reconnectDelayMs, subscribeEvents, type EventOpenReason, type EventSubscription } from "../../api/events.ts";
 import { requestSourceProjectionResync } from "../../files/source/source-events.ts";
 import { resyncSourceOperations } from "../../store/source-operations.ts";
 import { requestFileBriefingResync } from "../../files/components/file-briefing-live.ts";
@@ -40,7 +40,7 @@ import { connectionSessionEvents } from "./connection-session-events.ts";
 import { PROJECT_EVENT_ACTION, SESSION_EVENT_ACTION } from "../../api/vocab.generated.ts";
 
 type EventPorts = {
-  host: Pick<ConnectionHost, "connection" | "client" | "generation" | "assertCurrent" | "getClient">;
+  host: Pick<ConnectionHost, "connection" | "client" | "generation" | "assertCurrent" | "getClient" | "handshake">;
   invalidation: Pick<ConnectionInvalidation, "bind" | "cancel" | "settingsEvent" | "invalidate" | "scheduleProgress">;
   reconcile: Pick<ReturnType<typeof createConnectionReconcile>, "reconcileActiveShellProject" | "handleSessionGone" | "reconnect">;
   projects(): ProjectsStore | null;
@@ -54,6 +54,13 @@ export function createConnectionEvents(ports: EventPorts) {
   let sseSubscribedProjectId: string | null = null;
   let stopVisibilityResume: (() => void) | undefined;
   let stopWindowExit: (() => void) | undefined;
+  let reconnectRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearReconnectRetry = () => {
+    if (reconnectRetryTimer !== null) {
+      clearTimeout(reconnectRetryTimer);
+      reconnectRetryTimer = null;
+    }
+  };
   const projectEventListeners = new Set<(ev: ProjectEvent) => void>();
   const attentionEventListeners = new Set<(view: AttentionView) => void>();
   const attentionResyncListeners = new Set<() => void>();
@@ -121,6 +128,7 @@ export function createConnectionEvents(ports: EventPorts) {
   }
 
   function reset(): void {
+    clearReconnectRetry();
     setWalkLoadSubscription(null);
     stopWindowExit?.();
     stopWindowExit = undefined;
@@ -146,6 +154,7 @@ export function createConnectionEvents(ports: EventPorts) {
     setWalkLoadSubscription(null);
 
     void eventSubscription?.close();
+    clearReconnectRetry();
     stopWindowExit?.();
     stopWindowExit = undefined;
     sseSubscribedProjectId = null;
@@ -172,12 +181,17 @@ export function createConnectionEvents(ports: EventPorts) {
     let sourceResyncedBeforeOpen = false;
     const reconcileEventState = async () => {
       sourceResyncedBeforeOpen = false;
-      requestSourceProjectionResync(projectId);
-      resyncSourceViews(projectId);
-      resyncPresence(true);
       const client = ports.host.client;
       if (!client) return;
       const generation = ports.host.generation;
+      const hostInfo = await ports.host.handshake(client, generation);
+      if (!hostInfo.compatible) {
+        reset();
+        return;
+      }
+      requestSourceProjectionResync(projectId);
+      resyncSourceViews(projectId);
+      resyncPresence(true);
       const registry = ports.projects();
       const projects = registry
         ? await registry.refresh(client)
@@ -256,33 +270,78 @@ export function createConnectionEvents(ports: EventPorts) {
       appStore,
       storeActions: appStore.actions,
       onReconcile: reconcileEventState,
-      onError: () => setWalkLoadSubscription(null),
-      onReconnectAttempt: () => setWalkLoadSubscription(null),
+      onError: () => {
+        clearReconnectRetry();
+        setWalkLoadSubscription(null);
+      },
+      onReconnectAttempt: () => {
+        clearReconnectRetry();
+        setWalkLoadSubscription(null);
+      },
       onOpen: (reason: EventOpenReason) => {
-        setWalkLoadSubscription(projectId);
-        if (!sourceResyncedBeforeOpen) {
-          requestSourceProjectionResync(projectId);
-          resyncSourceViews(projectId);
+        const applyOpenRefresh = (isReconnect: boolean) => {
+          setWalkLoadSubscription(projectId);
+          if (!sourceResyncedBeforeOpen) {
+            requestSourceProjectionResync(projectId);
+            resyncSourceViews(projectId);
+          }
+          // Transitions before this stream opened reached no handler.
+          if (reason !== "resume") resyncSourceOperations();
+          sourceResyncedBeforeOpen = false;
+          requestWalkRefresh(projectId);
+          refreshWalkPreviews(projectId);
+          if (reason === "resume") return;
+          requestArtifactResync(projectId);
+          // Presence is held in host memory, so a fresh stream may follow a host restart.
+          resyncPresence(isReconnect);
+          appStore.actions.setSidecarStatus("connected");
+          requestFileBriefingResync();
+          requestBriefingResync();
+          for (const listener of attentionResyncListeners) listener();
+          void (isReconnect
+            ? invalidateContributionFrame()
+            : ensureContributionFrame());
+          if (isReconnect) void refreshPreflight();
+        };
+        if (reason === "reconnect") {
+          const client = ports.host.client;
+          if (!client) return;
+          const generation = ports.host.generation;
+          const subscription = eventSubscription;
+          const runReconnectCheck = (attempt: number) => {
+            void ports.reconcile.reconnect(appStore).then((result) => {
+              if (
+                generation !== ports.host.generation ||
+                ports.host.client !== client ||
+                eventSubscription !== subscription
+              ) {
+                return;
+              }
+              if (result === "compatible") {
+                applyOpenRefresh(true);
+                return;
+              }
+              if (result === "unknown") {
+                clearReconnectRetry();
+                reconnectRetryTimer = setTimeout(() => {
+                  reconnectRetryTimer = null;
+                  if (
+                    generation !== ports.host.generation ||
+                    ports.host.client !== client ||
+                    eventSubscription !== subscription
+                  ) {
+                    return;
+                  }
+                  runReconnectCheck(attempt + 1);
+                }, reconnectDelayMs(attempt));
+              }
+            });
+          };
+          clearReconnectRetry();
+          runReconnectCheck(1);
+          return;
         }
-        // Transitions before this stream opened reached no handler.
-        if (reason !== "resume") resyncSourceOperations();
-        sourceResyncedBeforeOpen = false;
-        requestWalkRefresh(projectId);
-        refreshWalkPreviews(projectId);
-        if (reason === "resume") return;
-        requestArtifactResync(projectId);
-        // Presence is held in host memory, so a fresh stream may follow a host restart.
-        resyncPresence(reason === "reconnect");
-        appStore.actions.setSidecarStatus("connected");
-        requestFileBriefingResync();
-        requestBriefingResync();
-        for (const listener of attentionResyncListeners) listener();
-        void (reason === "reconnect"
-          ? invalidateContributionFrame()
-          : ensureContributionFrame());
-        if (reason !== "reconnect" || !ports.host.client) return;
-        void refreshPreflight();
-        void ports.reconcile.reconnect(appStore);
+        applyOpenRefresh(false);
       },
       onSettingsEvent: event => ports.invalidation.settingsEvent(appStore, event),
       onInvalidate: (keys, scope) => ports.invalidation.invalidate(appStore, keys, scope),

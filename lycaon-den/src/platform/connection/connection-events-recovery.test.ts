@@ -106,9 +106,16 @@ describe("connection events post-boundary source recovery", () => {
     });
 
     const events = createConnectionEvents({
-      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
       invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
-      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => "compatible" },
       projects: () => null,
       recents: () => null,
       retire: () => null,
@@ -185,9 +192,16 @@ describe("connection events post-boundary source recovery", () => {
     });
 
     const events = createConnectionEvents({
-      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
       invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
-      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => "compatible" },
       projects: () => null,
       recents: () => null,
       retire: () => null,
@@ -259,9 +273,16 @@ describe("connection events post-boundary source recovery", () => {
     });
 
     const events = createConnectionEvents({
-      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
       invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
-      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => "compatible" },
       projects: () => null,
       recents: () => null,
       retire: () => null,
