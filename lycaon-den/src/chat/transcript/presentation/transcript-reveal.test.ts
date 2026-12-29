@@ -273,7 +273,10 @@ describe("transcript reveal", () => {
     controller.attachStream(stream);
     const releaseController = registerTranscriptViewport(controller);
     const releaseView = controller.attachVirtualWindow({
-      items: () => [{ kind: "user", key: "m1", text: "first" }],
+      items: () => [
+        { kind: "user", key: "m1", text: "first" },
+        { kind: "user", key: "missing-row", text: "unmounted" },
+      ],
       readingPosition: () => null,
       offsetForPosition: () => null,
       scrollToIndex: vi.fn(),
@@ -294,11 +297,13 @@ describe("transcript reveal", () => {
       await expect(firstReveal).resolves.toBe(true);
       expect(controller.disclosures.isOpen(cardA)).toBe(true);
 
-      // A second reveal for a missing anchor fails without opening any disclosures.
+      // A second reveal for an unmounted row fails before opening any disclosures.
       const failedSecond = revealChicklet(stream, {
         sessionId: "s-failed-second",
         anchor: { chicklet: "message", anchorId: "missing-row" },
       }, { timeoutMs: 200 });
+      await Promise.resolve();
+      await Promise.resolve();
       await vi.advanceTimersByTimeAsync(250);
       await expect(failedSecond).resolves.toBe(false);
       expect(controller.disclosures.isOpen(cardA)).toBe(true);
