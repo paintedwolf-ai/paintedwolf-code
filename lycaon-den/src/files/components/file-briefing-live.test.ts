@@ -147,6 +147,32 @@ describe("file briefing live store", () => {
       updated_at: "2026-08-14T00:00:02Z",
     });
     expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(true);
+
+    receiveFileBriefingSnapshot("p1", {
+      ...briefingFields,
+      attempt_id: "22222222-2222-4222-8222-222222222222",
+      root_id: "r1",
+      path: "main.go",
+      source_sha256: "sha-1",
+      status: "complete",
+      preview,
+      locations: [],
+      updated_at: "2026-08-14T00:00:03Z",
+    }, currentRequest);
+    expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(true);
+
+    receiveFileBriefingSnapshot("p1", {
+      ...briefingFields,
+      attempt_id: "33333333-3333-4333-8333-333333333333",
+      root_id: "r1",
+      path: "main.go",
+      source_sha256: "sha-2",
+      status: "complete",
+      preview,
+      locations: [],
+      updated_at: "2026-08-14T00:00:04Z",
+    }, currentRequest);
+    expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(false);
   });
 
   it("does not stale immutable document or retained-version briefings", () => {

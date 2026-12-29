@@ -2,6 +2,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorDocument } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { isApiErrorCodeDocumentCommandUnsettled } from "../../api/vocab-groups.generated.ts";
 import { deliverDocumentCommand, documentCommand, type PendingDocumentCommand } from "./document-command.ts";
 import { outboxDocument, type OutboxDocument, type DocumentOutbox, type OutboxRecord } from "./document-outbox.ts";
 
@@ -72,12 +73,20 @@ export class DocumentFormatQueue {
           receive(await deliverDocumentCommand(client, command, this.outbox));
           break;
         } catch (error) {
-          if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.EDITOR_REVISION_CONFLICT) throw error;
-          await this.outbox.remove(command);
-          delete record.command;
-          await this.outbox.put(record);
-          if (attempt >= 2) throw error;
-          await synchronize();
+          if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_REVISION_CONFLICT) {
+            await this.outbox.remove(command);
+            delete record.command;
+            await this.outbox.put(record);
+            if (attempt >= 2) throw error;
+            await synchronize();
+            continue;
+          }
+          if (error instanceof LycaonApiError && !isApiErrorCodeDocumentCommandUnsettled(error.code)) {
+            await this.outbox.remove(record);
+            this.records.delete(record.operationId);
+            this.unpreservedIds.delete(record.operationId);
+          }
+          throw error;
         }
       }
       await this.outbox.remove(record);

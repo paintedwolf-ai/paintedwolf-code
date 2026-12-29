@@ -38,7 +38,8 @@ function changedLines(transaction: Transaction, limit: number): Array<{ from: nu
   const out = new Map<number, LandedLine["kind"]>();
   transaction.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
     const kind = fromB === toB ? "del" : "add";
-    const last = doc.lineAt(toB).number;
+    const end = toB > fromB && doc.lineAt(toB).from === toB ? toB - 1 : toB;
+    const last = doc.lineAt(end).number;
     for (let number = doc.lineAt(fromB).number; number <= last && out.size < limit; number++) {
       out.set(doc.line(number).from, kind);
     }

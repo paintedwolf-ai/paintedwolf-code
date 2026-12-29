@@ -133,7 +133,8 @@ export function receiveFileBriefingSnapshot(
   ) {
     return prior;
   }
-  const next: LiveFileBriefing = { ...response, stale: false };
+  const stale = prior?.stale === true && prior.source_sha256 === response.source_sha256;
+  const next: LiveFileBriefing = { ...response, stale };
   storeBriefing(entryKey, next);
   notify(id, response.root_id, response.path, next);
   return next;
@@ -156,8 +157,9 @@ export function applyFileBriefingEvent(event: FileBriefingEvent): void {
   )) return;
   const preview = event.preview ?? prior?.preview;
   if (!preview) return;
+  const sameSource = prior?.source_sha256 === event.source_sha256;
   const sameAttempt = prior?.attempt_id === event.attempt_id;
-  const sameRevision = sameAttempt && prior?.source_sha256 === event.source_sha256;
+  const sameRevision = sameAttempt && sameSource;
   const sections = event.sections ?? (sameRevision ? prior?.sections : undefined) ?? [];
   const fallbackText = event.fallback_text;
   const next: LiveFileBriefing = {
@@ -175,7 +177,7 @@ export function applyFileBriefingEvent(event: FileBriefingEvent): void {
     fallback_text: fallbackText,
     truncated: event.truncated,
     error: event.error,
-    stale: sameRevision ? (prior?.stale ?? false) : false,
+    stale: sameSource ? (prior?.stale ?? false) : false,
     updated_at: event.updated_at,
     ...(event.evidence_ref ? { evidence_ref: event.evidence_ref } : {}),
   };

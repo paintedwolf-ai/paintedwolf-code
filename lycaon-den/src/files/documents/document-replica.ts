@@ -11,7 +11,7 @@ import { documentReplacementChanges } from "./document-replacement-changes.ts";
 import { documentEditorBinding, documentDeltaChanges, documentSynchronization, synchronizeEditor } from "./document-editor-binding.ts";
 import { isolateHistory } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
-import { EditorState, Transaction, type ChangeSpec, type EditorSelection, type Extension } from "@codemirror/state";
+import { ChangeSet, EditorState, Transaction, type ChangeSpec, type EditorSelection, type Extension } from "@codemirror/state";
 import { DocumentByteBudget } from "./document-size.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -432,6 +432,14 @@ export class DocumentReplica {
   }
 
   setFormat(format: DocumentFormat): boolean {
+    const current = this.format;
+    if (current.eol === format.eol && current.mixedEol === format.mixedEol) return false;
+    const doc = this.history.state.doc;
+    if (!this.budget.admits(doc, doc, ChangeSet.empty(doc.length), { encoding: this.accepted.encoding, eol: format.eol })) {
+      this.refusal = "Changing line endings would take the file past the 4 MiB editor limit.";
+      this.notify();
+      return false;
+    }
     if (!this.formats.stage(this.accepted, this.clientId, format, this.authorContext())) return false;
     this.scheduleDelivery();
     return true;
@@ -771,10 +779,33 @@ export class DocumentReplica {
       this.unpreserved.delete(record.operationId);
       this.retiredRecords.delete(record.operationId);
     }
-    if (refused.length) {
-      void this.persist(() => this.outbox.commit([], refused)).catch((error: unknown) => this.fail(error));
-    }
     this.resetToConfirmed(reason);
+    if (refused.length || this.checkpoint) {
+      const replacement = this.replicaId
+        ? { checkpoint: this.captureCheckpoint(), revision: this.history.revision, bytes: this.checkpointBytes, sequence: this.sequence }
+        : undefined;
+      const writes = replacement ? [replacement.checkpoint] : [];
+      const removals = replacement || !this.checkpoint ? refused : [...refused, this.checkpoint];
+      const retention = !replacement && this.checkpoint
+        ? { document: this.outboxAddress(), clientId: this.clientId, retained: false }
+        : undefined;
+      void this.persist(async () => {
+        if (writes.length || removals.length || retention) {
+          await this.outbox.commit(writes, removals, retention);
+        }
+        if (replacement) {
+          this.checkpoint = replacement.checkpoint;
+          this.preservedHistoryRevision = replacement.revision;
+          this.checkpointBytes -= replacement.bytes;
+          this.coveredSequence = replacement.sequence;
+          clearTimeout(this.checkpointTimer);
+          this.checkpointTimer = undefined;
+        } else if (this.checkpoint) {
+          this.retentionEstablished = false;
+          this.checkpoint = undefined;
+        }
+      }).catch((error: unknown) => this.fail(error));
+    }
   }
 
   /** Rebuilds the local document from the host's accepted state under the same replica identity. */

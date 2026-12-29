@@ -25,7 +25,10 @@ vi.mock("../../platform/runtime.ts", async (original) => ({
 
 vi.mock("../../utils/clipboard.ts", () => ({
   copyTextToClipboard: (...args: unknown[]) => hoisted.copyTextToClipboard(...args),
-  writeClipboardText: (...args: [string]) => hoisted.writeClipboardText(...args),
+  writeClipboardText: async (...args: [string]) => {
+    await hoisted.writeClipboardText(...args);
+    await hoisted.copyTextToClipboard(...args);
+  },
 }));
 
 export function setupFilesEditorTests() {

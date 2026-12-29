@@ -13,7 +13,7 @@ import { openFind } from "../../find/find-controller.ts";
 import { findBarDisclosure, gotoLineBarDisclosure } from "../../find/command-bar-disclosure.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
-import { copyTextToClipboard, writeClipboardText } from "../../utils/clipboard.ts";
+import { writeClipboardText } from "../../utils/clipboard.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
@@ -99,6 +99,22 @@ const FILES_COPY_CONTENTS_FAILURE = {
   suggestedAction: "Wait for the file to load or try copying again.",
 };
 
+/** Copies a worker's formatted path or a project file's absolute path. */
+export function copyPathForBuffer(
+  buffer: Pick<FileBuffer, "rootId" | "path" | "workspaceKey" | "workerLabel" | "workerDisplayPrefix">,
+  roots: readonly Pick<ProjectRoot, "id" | "path">[],
+): string | undefined {
+  if (buffer.workspaceKey) {
+    return formatWorkerCopyPath(
+      buffer.workerLabel?.trim() || "Worker",
+      buffer.workerDisplayPrefix,
+      buffer.path,
+    );
+  }
+  const root = roots.find((r) => r.id === buffer.rootId);
+  return root ? absolutePathForBuffer(root.path, buffer.path) : undefined;
+}
+
 /** The toolbar's find, go-to and copy menus, their buttons' command bar disclosures, and path copy. */
 export function createEditorToolbarMenus(options: {
   projectId?: () => string;
@@ -109,42 +125,28 @@ export function createEditorToolbarMenus(options: {
   activeEditorView: () => EditorView | undefined;
 }) {
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
   const [copiedPath, setCopiedPath] = createSignal(false);
-  const root = () => options.roots().find((r) => r.id === options.buffer().rootId);
-  const absolutePath = (): string | undefined => {
-    const r = root();
-    return r ? absolutePathForBuffer(r.path, options.buffer().path) : undefined;
-  };
+  const resolvedCopyPath = (): string | undefined => copyPathForBuffer(options.buffer(), options.roots());
   const flashCopied = () => {
+    if (disposed) return;
     setCopiedPath(true);
     if (copiedTimer) clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => setCopiedPath(false), 1400);
   };
+  const copyAndFlash = (text: string) => {
+    void writeClipboardText(text).then(flashCopied, () => undefined);
+  };
   const onCopy = () => {
-    const buffer = options.buffer();
-    if (buffer.workspaceKey) {
-      void copyTextToClipboard(
-        formatWorkerCopyPath(
-          buffer.workerLabel?.trim() || "Worker",
-          buffer.workerDisplayPrefix,
-          buffer.path,
-        ),
-      );
-      flashCopied();
-      return;
-    }
-    const abs = absolutePath();
-    if (!abs) return;
-    void copyTextToClipboard(abs);
-    flashCopied();
+    const path = resolvedCopyPath();
+    if (!path) return;
+    copyAndFlash(path);
   };
   const onCopyRelative = () => {
-    void copyTextToClipboard(options.buffer().path);
-    flashCopied();
+    copyAndFlash(options.buffer().path);
   };
   const onCopyFileName = () => {
-    void copyTextToClipboard(options.buffer().name);
-    flashCopied();
+    copyAndFlash(options.buffer().name);
   };
   const reportCopyFailure = (cause: unknown) => {
     const projectId = options.projectId?.();
@@ -171,7 +173,7 @@ export function createEditorToolbarMenus(options: {
     const view = options.activeEditorView();
     return copyPathMenuItems({
       copyAsShown: options.activeReaderHandle() || view?.dom.closest("[inert]") ? undefined : prettyCopyAction(view?.state, "document"),
-      copyAbsolute: absolutePath() ? onCopy : null,
+      copyAbsolute: resolvedCopyPath() ? onCopy : null,
       copyRelative: onCopyRelative,
       copyFileName: onCopyFileName,
       copyContents: buffer.kind === "text" && (!buffer.deleted || buffer.deleted.previous.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE) ? onCopyContents : null,
@@ -181,7 +183,10 @@ export function createEditorToolbarMenus(options: {
       contentsTestId: "files-editor-copy-contents",
     });
   };
-  onCleanup(() => { if (copiedTimer) clearTimeout(copiedTimer); });
+  onCleanup(() => {
+    disposed = true;
+    if (copiedTimer) clearTimeout(copiedTimer);
+  });
   const openToolbarMenu = (kind: FilesEditorToolbarMenuKind, anchor: ContextMenuAnchor) => options.setToolbarMenu({ kind, anchor });
   const findMenuBind = bindChromeContextMenu((anchor) => openToolbarMenu("find", anchor));
   const gotoMenuBind = bindChromeContextMenu((anchor) => openToolbarMenu("goto", anchor));
