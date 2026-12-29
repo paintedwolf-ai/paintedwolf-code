@@ -133,7 +133,7 @@ class QueueReplayTests(unittest.TestCase):
             self.assertEqual([row[key] is not None for row in rows], [True, True, False])
         self.assertEqual([row["after"] is not None for row in rows], [False, False, False])
 
-    def test_identical_schedulers_reproduce_admission_order_when_an_older_request_is_blocked(self):
+    def test_differing_schedulers_diverge_when_an_older_request_is_blocked(self):
         busy = dict(stage("occupied", "active", "work"), state="running", started_at=1, order=1)
         first = dict(stage("r", "a", "wait"), order=2)
         second = dict(stage("s", "b", "independent"), order=3, locks=[])

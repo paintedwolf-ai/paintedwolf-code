@@ -84,13 +84,17 @@ printf '=== RUN   TestFixture\\n'
 # Popen waits for exec. Only the orphan retains the package descriptor.
 if [ "$FIXTURE_MODE" = orphan ] || [ "$FIXTURE_MODE" = daemon ]; then
   python3 -c '
-import os, subprocess
-subprocess.Popen(["/bin/sleep", "300"], close_fds=os.environ["FIXTURE_MODE"] == "daemon",
+import os, subprocess, sys
+subprocess.Popen([sys.executable, "-c", "import signal\nwhile True:\n    signal.pause()\n"],
+                 close_fds=os.environ["FIXTURE_MODE"] == "daemon",
                  start_new_session=True, stdin=subprocess.DEVNULL,
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '
 fi
-if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
+if [ "$FIXTURE_MODE" = holder ]; then python3 -c 'import signal
+while True:
+    signal.pause()
+' & fi
 if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; printf 'LEAD %s\\n' "${PW_TEST_REPORT_SECONDS:-unset}"; fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
@@ -213,7 +217,7 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
         self.assertNotIn("PW_TEST_STAGE_STARTED_MONOTONIC", environment)
 
     def assert_leaked_child_gone(self, stdout):
-        match = re.search(rb"package left child processes: fixture/pkg: sleep \(pid (\d+)\)", stdout)
+        match = re.search(rb"package left child processes: fixture/pkg: [^(\n]+ \(pid (\d+)\)", stdout)
         self.assertIsNotNone(match, f"missing leaked child pid in stdout: {stdout!r}")
         pid = int(match.group(1))
         while True:
