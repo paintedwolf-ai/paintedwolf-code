@@ -97,7 +97,7 @@ func runTurn(t *testing.T, tr turn) turnResult {
 				return append([]api.Message{instruction}, history...), nil
 			},
 			LoadedTools:      func(string) map[string]bool { return map[string]bool{} },
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Tools: promptloop.ToolsDeps{Invocations: receipts, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
 			return policycode.Resolve(id)
@@ -159,8 +159,8 @@ func (p boundaryPolicy) Evaluate(context.Context, platform.PolicyContext) (*plat
 // projectedPolicy lists the tools the projection put on the request.
 type projectedPolicy struct{ metas []tools.ToolMeta }
 
-func (p projectedPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return slices.Clone(p.metas)
+func (p projectedPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return slices.Clone(p.metas), nil
 }
 
 func (projectedPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

@@ -266,7 +266,7 @@ func TestDeferredToolPreLoadSchemaMatchesPostLoadRequestUnderNarrowing(t *testin
 				{Name: "task", Deferred: true, ArgsSchema: rawTaskSchema},
 			}},
 			LoadedTools:      func(string) map[string]bool { return active },
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},

@@ -69,7 +69,10 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 	if err != nil {
 		return workercompletion.WorkerSummaryEvalInput{}, err
 	}
-	projectRoots := manager.Workspace.ProjectRoots(ctx, task.ProjectID)
+	projectRoots, err := manager.Workspace.ProjectRoots(ctx, task.ProjectID)
+	if err != nil {
+		return workercompletion.WorkerSummaryEvalInput{}, err
+	}
 	var workspaceChanges *workercompletion.WorkspaceChangeObservation
 	if session.OverlayWorkspaceAvailable(task) {
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")

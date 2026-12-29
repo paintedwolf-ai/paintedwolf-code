@@ -43,8 +43,8 @@ func TestListingCapturesFactsOnceAndInvocationReadsAgain(t *testing.T) {
 		}),
 	})
 	sess := &api.Session{ID: "session"}
-	if listed := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != 2 {
-		t.Fatalf("listed tools=%v", listed)
+	if listed, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); err != nil || len(listed) != 2 {
+		t.Fatalf("listed tools=%v err=%v", listed, err)
 	}
 	want := []string{"guard:read", "capture", "rules:read", "guard:write", "rules:write"}
 	if !reflect.DeepEqual(events, want) || captures != 1 {
@@ -63,7 +63,9 @@ func TestListingCapturesFactsOnceAndInvocationReadsAgain(t *testing.T) {
 	if captures != 2 || last.Phase != "changed" || last.ToolName != "write" || last.ToolArgs["path"] != "current" {
 		t.Fatalf("stale invocation facts: captures=%d eval=%+v", captures, last)
 	}
-	eng.ListForPrompt(t.Context(), sess, "coordinator")
+	if _, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); err != nil {
+		t.Fatalf("second listing: %v", err)
+	}
 	if captures != 3 {
 		t.Fatalf("second listing reused capture: %d", captures)
 	}
@@ -89,7 +91,9 @@ func TestListingIsolatesMutableFactsBetweenTools(t *testing.T) {
 			return nil, nil
 		}),
 	})
-	eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator")
+	if _, err := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator"); err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	if seen != 2 {
 		t.Fatalf("evaluated=%d", seen)
 	}
@@ -103,8 +107,8 @@ func TestListingDoesNotCaptureForBypassedOrRejectedTools(t *testing.T) {
 		PreInvoke:  func(context.Context, *api.Session, string, map[string]any) error { return errors.New("guard rejected") },
 		Rules:      staticRuleEvaluator{},
 	})
-	if listed := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator"); len(listed) != 2 || captures != 0 {
-		t.Fatalf("listed=%v captures=%d", listed, captures)
+	if listed, err := eng.ListForPrompt(t.Context(), &api.Session{ID: "session"}, "coordinator"); err != nil || len(listed) != 2 || captures != 0 {
+		t.Fatalf("listed=%v err=%v captures=%d", listed, err, captures)
 	}
 }
 
@@ -116,8 +120,8 @@ func TestWorkflowCaptureFailureDoesNotBecomeAbsentState(t *testing.T) {
 			Rules:      staticRuleEvaluator{},
 		})
 		sess := &api.Session{ID: "session"}
-		if listed := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != 0 {
-			t.Fatalf("failed capture listed=%v", listed)
+		if listed, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); !errors.Is(err, captureErr) || len(listed) != 0 {
+			t.Fatalf("failed capture listed=%v err=%v want %v", listed, err, captureErr)
 		}
 		if err := eng.EvaluateInvoke(t.Context(), sess, "read", nil); !errors.Is(err, captureErr) {
 			t.Fatalf("capture error lost: %v", err)
@@ -162,7 +166,9 @@ func TestListingDetachesSourceBeforeLaterPreInvoke(t *testing.T) {
 		}),
 	})
 	sess := &api.Session{ID: "session"}
-	eng.ListForPrompt(t.Context(), sess, "coordinator")
+	if _, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); err != nil {
+		t.Fatalf("second listing: %v", err)
+	}
 	if err := eng.EvaluateInvoke(t.Context(), sess, "read", nil); err != nil {
 		t.Fatalf("invoke current facts: %v", err)
 	}
@@ -190,7 +196,9 @@ func TestListingAndInvocationHonorBoundFrame(t *testing.T) {
 	})
 	ctx := WithCoordinatorTurnFrame(t.Context(), frame)
 	sess := &api.Session{ID: "session"}
-	eng.ListForPrompt(ctx, sess, "coordinator")
+	if _, err := eng.ListForPrompt(ctx, sess, "coordinator"); err != nil {
+		t.Fatalf("bound listing: %v", err)
+	}
 	if err := eng.EvaluateInvoke(ctx, sess, "read", map[string]any{"path": "x"}); err != nil {
 		t.Fatalf("bound invocation: %v", err)
 	}

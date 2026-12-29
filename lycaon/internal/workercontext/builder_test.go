@@ -2,6 +2,7 @@ package workercontext_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -114,11 +115,11 @@ func TestCompositeWorkerContextToolsAndChecklists(t *testing.T) {
 
 	want := []string{"command", "edit", "grep", "list_dir", "read", "scan_pack", "write"}
 	c := &workercontext.CompositeWorkerContext{
-		Tools: workercontext.LegToolListerFunc(func(_ context.Context, _ *api.Session, profileID string) []string {
+		Tools: workercontext.LegToolListerFunc(func(_ context.Context, _ *api.Session, profileID string) ([]string, error) {
 			if profileID != "implement" {
-				return nil
+				return nil, nil
 			}
-			return append([]string(nil), want...)
+			return append([]string(nil), want...), nil
 		}),
 		AgentsFor:  func(*api.Session) profiles.AgentProfileResolver { return agents },
 		MatcherFor: func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
@@ -180,8 +181,8 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 				t.Fatalf("scan context lost job: %q", sessionworkercontext.Job(got))
 			}
 		}},
-		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
-			return []string{"scan_query"}
+		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
+			return []string{"scan_query"}, nil
 		}),
 		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
 		AgentsMDChain: func(got context.Context, childID, _ string, _ []string) (api.Message, error) {
@@ -218,8 +219,8 @@ func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
 		calls := 0
 		builder := &workercontext.CompositeWorkerContext{
 			Scans: digestScans{check: func(context.Context) { calls++ }},
-			Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
-				return offered
+			Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
+				return offered, nil
 			}),
 			AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
 		}
@@ -243,5 +244,21 @@ func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
 	}
 	if inspectors == 0 {
 		t.Fatal("no scan drilldown accepts scan IDs")
+	}
+}
+
+func TestBuildWorkerPromptContextPropagatesLegToolListerError(t *testing.T) {
+	agents := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
+	listErr := errors.New("project root count unreadable")
+	builder := &workercontext.CompositeWorkerContext{
+		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
+			return nil, listErr
+		}),
+		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
+	}
+	sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer", WorkspacePath: t.TempDir()}
+	if _, err := builder.BuildWorkerPromptContext(t.Context(), sess.ID, sess); !errors.Is(err, listErr) {
+		t.Fatalf("BuildWorkerPromptContext err = %v, want %v", err, listErr)
 	}
 }

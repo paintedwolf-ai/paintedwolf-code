@@ -27,7 +27,7 @@ func TestPrependTransitionInjectExplicitCause(t *testing.T) {
 	turn := &TurnAssemblyScratch{PromptTurnSeq: 1}
 	turn.ModeTransitionCauses = []surface.ModeTransitionCause{{Kind: surface.ModeTransitionCauseWorkflowDefault, Mode: surfacecatalog.ExecutionModeOrchestrate}}
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
-	_, ok := testTurnContext(eng).prependTransitionInject(context.Background(), sess, inject.CoordinatorTurnFrame{}, []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}, turn)
+	_, ok, _ := testTurnContext(eng).prependTransitionInject(context.Background(), sess, inject.CoordinatorTurnFrame{}, []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}, turn)
 	if !ok {
 		t.Fatal("prependTransitionInject returned false")
 	}

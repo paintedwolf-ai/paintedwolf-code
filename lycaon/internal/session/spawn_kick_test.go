@@ -123,7 +123,10 @@ func TestSpawnChildMissingKickTemplateSoftFails(t *testing.T) {
 func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	listed, listErr := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
 	if hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
 		t.Fatalf("spec posture must hide delegation tools, got %v", toolNames(listed))
 	}
@@ -145,7 +148,10 @@ func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
 func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	listed, listErr := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
 	if !hasTool(listed, "plan_from_blueprint") {
 		t.Fatalf("build posture must show plan_from_blueprint, got %v", toolNames(listed))
 	}
@@ -157,7 +163,10 @@ func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
 func TestListToolsForPromptCoordinatorCeiling(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	listed := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	listed, listErr := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
 	assertPromptCommand(t, listed)
 	for _, name := range []string{"plan_from_blueprint", "task"} {
 		if !hasTool(listed, name) {

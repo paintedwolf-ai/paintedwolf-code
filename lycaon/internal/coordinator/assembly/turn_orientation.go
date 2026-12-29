@@ -32,7 +32,11 @@ func (e *turnContextAssembler) prependCoordinatorRunInject(
 	var out []api.Message
 	runCtx := frame.RunContext
 	if frame.Roster == nil {
-		frame.Roster = e.surface.resolveTurnRoster(ctx, sess, frame, history, turn)
+		roster, err := e.surface.resolveTurnRoster(ctx, sess, frame, history, turn)
+		if err != nil {
+			return nil, err
+		}
+		frame.Roster = roster
 	}
 
 	// Workflow state is request-local and must accompany every bound request.
@@ -95,21 +99,28 @@ func (e *turnContextAssembler) workerBoard(
 	sess *api.Session,
 	frame inject.CoordinatorTurnFrame,
 	turn *TurnAssemblyScratch,
-) (string, bool) {
+) (string, bool, error) {
 	if e == nil || e.deps.Board == nil {
-		return "", false
+		return "", false, nil
 	}
 	var reader prompts.Reader
 	if e.surface != nil {
-		reader, _ = e.surface.workerTurnReader(ctx, sess, frame, turn)
+		var err error
+		reader, err = e.surface.workerTurnReader(ctx, sess, frame, turn)
+		if err != nil {
+			return "", false, err
+		}
 	}
-	block, ok := e.deps.Board.WorkerBoard(ctx, sess, reader)
+	block, ok, err := e.deps.Board.WorkerBoard(ctx, sess, reader)
+	if err != nil {
+		return "", false, err
+	}
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	turn.BoardBlock = block
 	turn.BoardKey = e.deps.Board.BoardInjectHash(sess.ID)
-	return block, true
+	return block, true, nil
 }
 func (e *turnContextAssembler) prependTransitionInject(
 	ctx context.Context,
@@ -117,35 +128,39 @@ func (e *turnContextAssembler) prependTransitionInject(
 	frame inject.CoordinatorTurnFrame,
 	history []api.Message,
 	turn *TurnAssemblyScratch,
-) (string, bool) {
+) (string, bool, error) {
 	if e == nil || !e.deps.PromptConfigured || sess == nil || turn == nil {
-		return "", false
+		return "", false, nil
 	}
 	profile, implState := e.surface.coordinatorProfile(ctx, sess, frame, history, turn)
 	previous := e.surface.loadExecutionModeState(sess.ID).LastFamily
 	current := surfacecatalog.ExecutionMode(profile.SurfaceID)
 	transition := surface.ComputeModeTransition(previous, current, turn.ModeTransitionCauses)
 	if !inject.ShouldRenderTransitionInject(transition) {
-		return "", false
+		return "", false, nil
 	}
 	key := inject.TransitionInjectKey(sess.ID, turn.PromptTurnSeq, transition)
 	if turn.Iteration > 0 && key == turn.TransitionInjectKey && strings.TrimSpace(turn.TransitionInjectBlock) != "" {
-		return turn.TransitionInjectBlock, true
+		return turn.TransitionInjectBlock, true, nil
 	}
 	if turn.Iteration > 0 && key == turn.TransitionInjectKey {
-		return "", false
+		return "", false, nil
 	}
 
 	inj := e.deps.Injects
 	if inj == nil {
-		return "", false
+		return "", false, nil
 	}
 	reader, err := e.surface.turnReader(ctx, sess, frame, history, turn)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	occ := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := e.surface.workspaceRootsForTurn(ctx, sess, turn); ok {
+	roots, _, activePath, omitted, ok, err := e.surface.workspaceRootsForTurn(ctx, sess, turn)
+	if err != nil {
+		return "", false, err
+	}
+	if ok {
 		mergeWorkspaceRootTurnVars(occ, roots, activePath, omitted)
 	}
 	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
@@ -161,13 +176,13 @@ func (e *turnContextAssembler) prependTransitionInject(
 		implState.VerifyCommand,
 		occ,
 	); err != nil {
-		return "", false
+		return "", false, err
 	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectTransition, anchor.MatchContext{Surface: "coordinator", SessionID: sess.ID}, inj, reader, occ)
 	if err != nil || strings.TrimSpace(block) == "" {
-		return "", false
+		return "", false, err
 	}
 	turn.TransitionInjectKey = key
 	turn.TransitionInjectBlock = strings.TrimSpace(block)
-	return turn.TransitionInjectBlock, true
+	return turn.TransitionInjectBlock, true, nil
 }

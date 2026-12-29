@@ -29,7 +29,7 @@ func TestBoardEngineConcurrentWakePrediction(t *testing.T) {
 	testutil.FailErr(t, "NewReader coordinator", err)
 	sess := &api.Session{ID: "s1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator"}
 	run := api.CoordinatorRunContext{RunID: "initial", CurrentPhase: "boot"}
-	if _, ok := engine.PrependBoardIfChanged(ctx, sess, reader, run); !ok {
+	if _, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, run); !ok {
 		t.Fatal("initial board was not injected")
 	}
 	start := make(chan struct{})

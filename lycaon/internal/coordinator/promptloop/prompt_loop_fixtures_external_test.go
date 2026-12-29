@@ -33,9 +33,9 @@ type recordingToolPolicy struct {
 	listCalls []string
 }
 
-func (p *recordingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (p *recordingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	p.listCalls = append(p.listCalls, profileID)
-	return promptLoopFixtureTools()
+	return promptLoopFixtureTools(), nil
 }
 
 func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -44,8 +44,8 @@ func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Sess
 
 type denyToolPolicy struct{}
 
-func (denyToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return []tools.ToolMeta{{Name: "read"}}
+func (denyToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "read"}}, nil
 }
 
 func promptLoopFixtureTools() []tools.ToolMeta {
@@ -82,8 +82,8 @@ func investigateCoordinatorContext() staticCoordinatorContext {
 	}}
 }
 
-func (p *fixedToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p *fixedToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (p *fixedToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -195,8 +195,8 @@ type listedEvaluatingPolicy struct {
 	evaluator toolpolicy.Engine
 }
 
-func (p listedEvaluatingPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p listedEvaluatingPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (p listedEvaluatingPolicy) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
