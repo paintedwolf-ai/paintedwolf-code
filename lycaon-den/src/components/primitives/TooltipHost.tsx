@@ -96,7 +96,9 @@ export function TooltipHost() {
     showTimer = window.setTimeout(() => {
       showTimer = undefined;
       if ((focused ?? hovered ?? probed) !== anchor || !anchor.isConnected) return;
-      setOpen({ anchor, label, ...tooltipPlacement(anchor) });
+      const currentLabel = anchor.dataset.tip?.trim() ?? "";
+      if (!currentLabel || !tooltipIsUseful(anchor)) return;
+      setOpen({ anchor, label: currentLabel, ...tooltipPlacement(anchor) });
     }, TOOLTIP_DELAY_MS);
   };
 
