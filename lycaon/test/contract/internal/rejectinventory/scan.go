@@ -248,14 +248,12 @@ func (s *scan) inventory() Inventory {
 			continue
 		}
 		ast.Inspect(d.decl.Body, func(n ast.Node) bool {
-			em, ok := s.emissionOf(d.pkg, n)
-			if !ok {
-				return true
+			for _, em := range s.emissionsOf(d.pkg, n) {
+				if _, isParam := paramIndex(d.pkg, d.decl, em.code); isParam && isForwarder {
+					continue
+				}
+				s.record(&inv, d, key, rel, n, em)
 			}
-			if _, isParam := paramIndex(d.pkg, d.decl, em.code); isParam && isForwarder {
-				return true
-			}
-			s.record(&inv, d, key, rel, n, em)
 			return true
 		})
 	}

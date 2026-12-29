@@ -28,8 +28,7 @@ type GraphStats struct {
 
 // UnresolvedEdge records a dynamic map key or indirect/interface call target
 // encountered during SSA producer def-use traversal. It carries no pre-filled
-// witness string; closure requires joining EdgeID to an ExecutedEdgeAssertion
-// or an ApprovedEdgeExclusion in InteractionLedger.
+// witness string.
 type UnresolvedEdge struct {
 	EdgeID           string `json:"edge_id"`
 	Fact             string `json:"fact"`
