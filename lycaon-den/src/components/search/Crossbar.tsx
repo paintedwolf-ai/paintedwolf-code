@@ -377,13 +377,29 @@ export function Crossbar(props: CrossbarProps) {
     setFlowCommand(command);
   };
 
-  const activateSourceResult = (source: ContributionSearchSource, result: ContributionSearchResult) => {
+  const activateSourceResult = (
+    source: ContributionSearchSource,
+    result: ContributionSearchResult,
+  ): boolean => {
+    const prefix = sourcePrefixForQuery(latestQuery);
+    const currentSource = prefix
+      ? searchSources().find((item) => item.prefix === prefix) ?? null
+      : null;
+    const sourceQuery = sourceQueryText(latestQuery);
+    if (
+      !currentSource ||
+      currentSource.id !== source.id ||
+      !sourceResultsMatch(source.id, sourceQuery)
+    ) {
+      return false;
+    }
     const command = contributionFrame()?.commands.find((row) => row.id === source.activation_command);
-    if (!command || !contributionCommandEnabled(command)) return;
+    if (!command || !contributionCommandEnabled(command)) return false;
     recordRecentAction(command.id);
     setFlowInitialAnswers((result.arguments ?? {}) as Record<string, unknown>);
     setFlowAutoSubmit(true);
     setFlowCommand(command);
+    return true;
   };
 
   const openInventoryFile = (file: InventoryFile) => {
@@ -507,15 +523,18 @@ export function Crossbar(props: CrossbarProps) {
     const prefix = sourcePrefixForQuery(latestQuery);
     const source = prefix ? searchSources().find((item) => item.prefix === prefix) ?? null : null;
     if (source) {
-      const sourceQuery = sourceQueryText(latestQuery);
-      if (!sourceResultsMatch(source.id, sourceQuery)) {
-        if (source.ready && projectId() && getLycaonClient() && sourceQuery.length >= source.min_query_length) {
-          setAwaitingActivation(true);
-        }
-        return;
-      }
       const result = sourceResults()[activeIndex()];
-      if (result) activateSourceResult(source, result);
+      if (result && activateSourceResult(source, result)) return;
+      const sourceQuery = sourceQueryText(latestQuery);
+      if (
+        !sourceResultsMatch(source.id, sourceQuery) &&
+        source.ready &&
+        projectId() &&
+        getLycaonClient() &&
+        sourceQuery.length >= source.min_query_length
+      ) {
+        setAwaitingActivation(true);
+      }
       return;
     }
     const currentRows = selectable();
