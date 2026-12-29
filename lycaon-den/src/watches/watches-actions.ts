@@ -34,7 +34,7 @@ export async function keepSessionWatchAction(
         state: "terminal",
         terminal_outcome: "kept",
         final_receipt: res.receipt,
-        revision: existing.revision + 1,
+        revision: existing.state === "terminal" ? existing.revision : existing.revision + 1,
       },
       res.receipt,
     );

@@ -139,15 +139,17 @@ struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
                                         const struct wl_interface *interface, uint32_t version,
                                         uint32_t flags, ...)
 {
+    /* Return before touching variadic arguments when no libwayland delegate exists. */
+    marshal_flags_fn real = real_marshal();
+    if (!real)
+        return NULL;
+    /* Enabled forwarding still reads SLOTS slots via va_arg until GTK4 native xdg_toplevel_drag_v1. */
     uintptr_t slot[SLOTS];
     va_list ap;
     va_start(ap, flags);
     for (int i = 0; i < SLOTS; i++)
         slot[i] = va_arg(ap, uintptr_t);
     va_end(ap);
-    marshal_flags_fn real = real_marshal();
-    if (!real)
-        return NULL;
     if (!state.disabled)
         observe(proxy, opcode, slot[0]);
     return real(proxy, opcode, interface, version, flags, slot[0], slot[1], slot[2], slot[3], slot[4],

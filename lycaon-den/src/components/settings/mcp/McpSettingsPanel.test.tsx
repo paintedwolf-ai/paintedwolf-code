@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -1110,5 +1110,361 @@ describe("McpSettingsPanel", () => {
         undefined,
       );
     });
+  });
+
+  it("preserves exact stdio argument arrays through untouched and edited saves without shell interpretation", async () => {
+    const initialArgs = ["--dir", "/tmp/my folder", "", 'hello "world"', "$LITERAL"];
+    let stored: McpProvider = {
+      id: "local-stdio",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "stdio",
+      command: "mcp-server",
+      args: [...initialArgs],
+    };
+    const updateMcpProvider = vi.fn(async (_id: string, body: { command?: string; args?: string[] }) => {
+      stored = {
+        ...stored,
+        command: body.command ?? stored.command,
+        args: body.args ? [...body.args] : stored.args,
+      };
+      return stored;
+    });
+    const client = mockClient({
+      listMcpProviders: vi.fn(async () => [stored]),
+      updateMcpProvider,
+    });
+
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-local-stdio"));
+    flush();
+
+    // Untouched args save: editing command alone keeps every argument byte-for-byte.
+    const cmdInput = (await screen.findByTestId("mcp-editor-command")) as HTMLInputElement;
+    cmdInput.value = "mcp-server-v2";
+    fireEvent.input(cmdInput);
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-local-stdio"));
+    flush();
+
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
+    expect(updateMcpProvider.mock.calls[0]?.[1]).toMatchObject({
+      command: "mcp-server-v2",
+      args: initialArgs,
+    });
+
+    // Edited args save: add an argument with spaces/quotes, remove index 2 (""), edit index 1.
+    fireEvent.click(screen.getByTestId("mcp-editor-arg-add"));
+    flush();
+    const addedInput = screen.getByTestId("mcp-editor-arg-5") as HTMLInputElement;
+    addedInput.value = "arg with 'single' & spaces";
+    fireEvent.input(addedInput);
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-editor-arg-remove-2"));
+    flush();
+    const arg1Input = screen.getByTestId("mcp-editor-arg-1") as HTMLInputElement;
+    arg1Input.value = "/var/data/two words";
+    fireEvent.input(arg1Input);
+    flush();
+
+    fireEvent.click(screen.getByTestId("mcp-save-connection-local-stdio"));
+    flush();
+
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
+    expect(updateMcpProvider.mock.calls[1]?.[1]).toMatchObject({
+      command: "mcp-server-v2",
+      args: [
+        "--dir",
+        "/var/data/two words",
+        'hello "world"',
+        "$LITERAL",
+        "arg with 'single' & spaces",
+      ],
+    });
+  });
+
+  it("ignores stale connection save settlements across A-to-B and A-B-A provider switches", async () => {
+    let resolveFirstSave!: (value: McpProvider) => void;
+    const firstSave = new Promise<McpProvider>((resolve) => {
+      resolveFirstSave = resolve;
+    });
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "web",
+      tool_loading: "auto",
+      transport: "http",
+      url: "https://a-initial.example/mcp",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "web",
+      tool_loading: "auto",
+      transport: "http",
+      url: "https://b-initial.example/mcp",
+    };
+    const updateMcpProvider = vi.fn().mockReturnValueOnce(firstSave);
+    const client = mockClient({
+      listMcpProviders: vi.fn().mockResolvedValue([provA, provB]),
+      updateMcpProvider,
+    });
+
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-prov-a"));
+    flush();
+
+    const urlInputA = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    urlInputA.value = "https://a-v1.example/mcp";
+    fireEvent.input(urlInputA);
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-prov-a"));
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
+
+    // Switch A -> B and type unsaved draft on B.
+    fireEvent.click(screen.getByTestId("mcp-back"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-provider-prov-b"));
+    flush();
+    const urlInputB = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    urlInputB.value = "https://b-unsaved.example/mcp";
+    fireEvent.input(urlInputB);
+    flush();
+
+    // Switch B -> A (ABA) and type a newer unsaved draft on A before firstSave settles.
+    fireEvent.click(screen.getByTestId("mcp-back"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-provider-prov-a"));
+    flush();
+    const urlInputA2 = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    urlInputA2.value = "https://a-newer-draft.example/mcp";
+    fireEvent.input(urlInputA2);
+    flush();
+
+    // Now the stale firstSave settles.
+    resolveFirstSave({ ...provA, url: "https://a-v1.example/mcp" });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    // A's newer unsaved draft must remain intact (not overwritten by stale v1).
+    expect((screen.getByTestId("mcp-editor-url") as HTMLInputElement).value).toBe(
+      "https://a-newer-draft.example/mcp",
+    );
+  });
+
+  it("reloads persisted state after partial project override failure and preserves primary error if reload also fails", async () => {
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4101/mcp",
+      source: "override",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4102/mcp",
+      source: "override",
+    };
+
+    // Case 1: Partial failure followed by successful reconciliation reload.
+    let store: McpProvider[] = [provA, provB];
+    const listMcpProviders = vi.fn(async () => store.map((p) => ({ ...p })));
+    const deleteMcpProvider = vi.fn(async (id: string) => {
+      if (id === "prov-a") {
+        store = store.map((p) => (p.id === "prov-a" ? { ...p, source: "default" } : p));
+        return;
+      }
+      throw new Error("delete-b-failed");
+    });
+    const client = mockClient({ listMcpProviders, deleteMcpProvider });
+
+    const { unmount } = render(() => (
+      <McpSettingsPanel client={client as never} projectId="proj-1" alwaysProjectScope />
+    ));
+    await screen.findByTestId("mcp-provider-prov-a");
+    const overrideToggle = screen.getByTestId("project-override-toggle") as HTMLInputElement;
+    fireEvent.click(overrideToggle);
+    flush();
+
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(overrideToggle.disabled).toBe(false));
+    expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
+    unmount();
+
+    // Case 2: Partial failure where reconciliation reload ALSO fails.
+    const listReloadFail = vi.fn()
+      .mockResolvedValueOnce([provA, provB])
+      .mockRejectedValueOnce(new Error("reload-also-failed"));
+    const deletePartialFail = vi.fn(async (id: string) => {
+      if (id === "prov-a") return;
+      throw new Error("primary-delete-failure");
+    });
+    const client2 = mockClient({
+      listMcpProviders: listReloadFail,
+      deleteMcpProvider: deletePartialFail,
+    });
+
+    render(() => (
+      <McpSettingsPanel client={client2 as never} projectId="proj-1" alwaysProjectScope />
+    ));
+    await screen.findByTestId("mcp-provider-prov-a");
+    const toggle2 = screen.getByTestId("project-override-toggle") as HTMLInputElement;
+    fireEvent.click(toggle2);
+    flush();
+
+    await waitFor(() => expect(listReloadFail).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(toggle2.disabled).toBe(false));
+    expect(deletePartialFail).toHaveBeenCalledWith("prov-a", "proj-1");
+    expect(deletePartialFail).toHaveBeenCalledWith("prov-b", "proj-1");
+    expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
+  });
+
+  it("stops remaining project override writes when project changes mid-await", async () => {
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4101/mcp",
+      source: "override",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4102/mcp",
+      source: "override",
+    };
+    let resolveFirstDelete!: () => void;
+    const firstDelete = new Promise<void>((resolve) => {
+      resolveFirstDelete = resolve;
+    });
+    const deleteMcpProvider = vi.fn().mockReturnValueOnce(firstDelete).mockResolvedValue(undefined);
+    const listMcpProviders = vi.fn(async (pid?: string) =>
+      pid === "proj-1" ? [provA, provB] : [{ ...provB, source: "override" as const }],
+    );
+    const client = mockClient({ listMcpProviders, deleteMcpProvider });
+
+    const [activeProjectId, setActiveProjectId] = createSignal("proj-1");
+    render(() => (
+      <McpSettingsPanel
+        client={client as never}
+        projectId={activeProjectId()}
+        alwaysProjectScope
+      />
+    ));
+    await screen.findByTestId("mcp-provider-prov-a");
+    fireEvent.click(screen.getByTestId("project-override-toggle"));
+    flush();
+
+    await waitFor(() =>
+      expect(deleteMcpProvider).toHaveBeenCalledWith("prov-a", "proj-1"),
+    );
+
+    // Switch project mid-await before prov-a's delete settles.
+    flush(() => setActiveProjectId("proj-2"));
+    resolveFirstDelete();
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    // Remaining write for prov-b must NOT retarget proj-2 (or continue after transition).
+    expect(deleteMcpProvider).toHaveBeenCalledTimes(1);
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-2");
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-1");
+  });
+
+  it("invalidates stale project override writes and busy cleanup across A-B-A return with a fresh save", async () => {
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4101/mcp",
+      source: "override",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4102/mcp",
+      source: "override",
+    };
+    let resolveFirstA!: () => void;
+    const firstA = new Promise<void>((resolve) => {
+      resolveFirstA = resolve;
+    });
+    let resolveSecondA!: () => void;
+    const secondA = new Promise<void>((resolve) => {
+      resolveSecondA = resolve;
+    });
+    const deleteMcpProvider = vi.fn()
+      .mockReturnValueOnce(firstA)
+      .mockReturnValueOnce(secondA)
+      .mockResolvedValue(undefined);
+    const listMcpProviders = vi.fn(async (pid?: string) =>
+      pid === "proj-1" ? [provA, provB] : [{ ...provB, source: "override" as const }],
+    );
+    const client = mockClient({ listMcpProviders, deleteMcpProvider });
+
+    const [activeProjectId, setActiveProjectId] = createSignal("proj-1");
+    render(() => (
+      <McpSettingsPanel
+        client={client as never}
+        projectId={activeProjectId()}
+        alwaysProjectScope
+      />
+    ));
+    await screen.findByTestId("mcp-provider-prov-a");
+
+    // 1. Start first override operation on proj-1.
+    fireEvent.click(screen.getByTestId("project-override-toggle"));
+    flush();
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledTimes(1));
+
+    // 2. Transition proj-1 -> proj-2 -> proj-1 (A -> B -> A).
+    flush(() => setActiveProjectId("proj-2"));
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledWith("proj-2"));
+    flush(() => setActiveProjectId("proj-1"));
+    await screen.findByTestId("mcp-provider-prov-a");
+
+    // 3. Start a fresh override operation on proj-1 while firstA is still pending.
+    const toggle = screen.getByTestId("project-override-toggle") as HTMLInputElement;
+    fireEvent.click(toggle);
+    flush();
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledTimes(2));
+    expect(toggle.disabled).toBe(true);
+
+    // 4. Stale firstA resolves while secondA is still pending:
+    //    must NOT issue a stale prov-b write or prematurely release busy.
+    resolveFirstA();
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(deleteMcpProvider).toHaveBeenCalledTimes(2);
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-1");
+    expect(toggle.disabled).toBe(true);
+
+    // 5. Now secondA resolves and completes prov-b cleanly.
+    resolveSecondA();
+    await waitFor(() =>
+      expect(deleteMcpProvider).toHaveBeenCalledWith("prov-b", "proj-1"),
+    );
+    await waitFor(() => expect(toggle.disabled).toBe(false));
   });
 });

@@ -11,13 +11,33 @@ import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "catchNotice">;
 
 export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, catchNotice }: McpConnectionEditorOptions) {
-  const [connectionDraft, setConnectionDraft] = createSignal<ConnectionDraft>(
+  const [connectionDraft, setConnectionDraftSignal] = createSignal<ConnectionDraft>(
     emptyConnectionDraft(),
   );
   const [connectionBusy, setConnectionBusy] = createSignal(false);
   const [connectionError, setConnectionError] = createSignal<
     AppNotice | undefined
   >();
+  let draftEpoch = 0;
+  let activeSaveEpoch: number | null = null;
+
+  const setConnectionDraft = (
+    next: ConnectionDraft | ((prev: ConnectionDraft) => ConnectionDraft),
+  ) => {
+    draftEpoch += 1;
+    setConnectionDraftSignal(next);
+  };
+
+  const resetConnectionDraft = (provider?: McpProvider) => {
+    draftEpoch += 1;
+    activeSaveEpoch = null;
+    setConnectionBusy(false);
+    setConnectionError(undefined);
+    if (provider) {
+      setConnectionDraftSignal(draftFromProvider(provider));
+    }
+  };
+
   const saveConnection = async (provider: McpProvider) => {
     const setProviders = providerWriter();
     const draft = connectionDraft();
@@ -29,6 +49,8 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
       }
       httpURL = classified.url;
     }
+    const saveEpoch = draftEpoch;
+    activeSaveEpoch = saveEpoch;
     setConnectionBusy(true);
     setConnectionError(undefined);
     try {
@@ -44,13 +66,20 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
-      setConnectionDraft(draftFromProvider(updated));
+      if (draftEpoch === saveEpoch) {
+        setConnectionDraftSignal(draftFromProvider(updated));
+      }
     } catch (err) {
-      setConnectionError(catchNotice(err));
+      if (draftEpoch === saveEpoch) {
+        setConnectionError(catchNotice(err));
+      }
     } finally {
-      setConnectionBusy(false);
+      if (activeSaveEpoch === saveEpoch) {
+        activeSaveEpoch = null;
+        setConnectionBusy(false);
+      }
     }
   };
 
-  return { connectionDraft, setConnectionDraft, connectionBusy, connectionError, setConnectionError, saveConnection };
+  return { connectionDraft, setConnectionDraft, resetConnectionDraft, connectionBusy, connectionError, saveConnection };
 }
