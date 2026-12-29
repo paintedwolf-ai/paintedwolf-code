@@ -889,6 +889,37 @@ func TestGitengineWeightMeasurementOutcomes(t *testing.T) {
 			t.Fatal("expected report to fail when over size budget")
 		}
 	})
+
+	t.Run("two files summing to exact size boundary are clean", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		firstHalf := int64(gitengineMaxBytes) / 2
+		secondHalf := int64(gitengineMaxBytes) - firstHalf
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "bin", "part-a"), firstHalf)
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "libexec", "git-core", "part-b"), secondHalf)
+		report := runVerify(t, app, false, signedOK())
+		if hits := findingsWithCode(report, CodeGitengineBloated); len(hits) != 0 {
+			t.Fatalf("two files summing to exact limit must not trip GITENGINE_BLOATED: %+v", hits)
+		}
+	})
+
+	t.Run("two files individually under budget summing over budget report GITENGINE_BLOATED", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		partA := int64(gitengineMaxBytes)/2 + 1
+		partB := int64(gitengineMaxBytes) - int64(gitengineMaxBytes)/2
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "bin", "part-a"), partA)
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "libexec", "git-core", "part-b"), partB)
+		report := runVerify(t, app, false, signedOK())
+		hits := findingsWithCode(report, CodeGitengineBloated)
+		if len(hits) != 1 {
+			t.Fatalf("expected 1 GITENGINE_BLOATED finding, got %+v", hits)
+		}
+		if hits[0].Severity != SeverityError || hits[0].Path != engineGitRelPath || hits[0].Detail["reason"] != "over size budget" {
+			t.Fatalf("unexpected finding metadata: %+v", hits[0])
+		}
+		if !report.Failed() {
+			t.Fatal("expected report to fail when combined size exceeds budget")
+		}
+	})
 }
 
 func TestGitengineBloatedRejectsMaterializedAlias(t *testing.T) {

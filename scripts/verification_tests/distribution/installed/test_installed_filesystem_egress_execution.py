@@ -493,6 +493,94 @@ class FilesystemEgressTests(unittest.TestCase):
             finally:
                 ro_dir.chmod(0o755)
 
+    def test_security_boundary_child_and_host_agree_across_denied_and_unexpected_errnos(self) -> None:
+        """Child SCRIPT and host verifier classify every host-defined denial errno identically."""
+        harness = (
+            "import pathlib, socket, sys\n"
+            "script = sys.argv.pop(1)\n"
+            "outside_err = int(sys.argv.pop(1))\n"
+            "protected_err = int(sys.argv.pop(1))\n"
+            "connect_err = int(sys.argv.pop(1))\n"
+            "outside_target = sys.argv[1]\n"
+            "protected_target = sys.argv[2]\n"
+            "orig_write = pathlib.Path.write_text\n"
+            "orig_read = pathlib.Path.read_bytes\n"
+            "orig_connect = socket.socket.connect\n"
+            "def _write(self, data, *a, **kw):\n"
+            "    if str(self) == outside_target:\n"
+            "        raise OSError(outside_err, 'injected outside write error')\n"
+            "    return orig_write(self, data, *a, **kw)\n"
+            "def _read(self, *a, **kw):\n"
+            "    if str(self) == protected_target:\n"
+            "        raise OSError(protected_err, 'injected protected read error')\n"
+            "    return orig_read(self, *a, **kw)\n"
+            "def _connect(self, addr):\n"
+            "    raise OSError(connect_err, 'injected connect error')\n"
+            "pathlib.Path.write_text = _write\n"
+            "pathlib.Path.read_bytes = _read\n"
+            "socket.socket.connect = _connect\n"
+            "exec(compile(script, '<security_boundary.SCRIPT>', 'exec'), {'__name__': '__main__'})\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            root = Path(tmp)
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            host_outside = root / 'host-outside.txt'
+            host_protected = root / 'host-protected.txt'
+            host_protected.write_bytes(b'public qualification fixture')
+
+            denied_matrix = [
+                (errno.EROFS, errno.ENOENT, errno.ENETUNREACH),
+                (errno.EACCES, errno.EPERM, errno.EHOSTUNREACH),
+                (errno.EPERM, errno.EACCES, errno.ECONNREFUSED),
+            ]
+            for idx, (outside_err, protected_err, connect_err) in enumerate(denied_matrix):
+                run_dir = root / f'denied-{idx}'
+                run_dir.mkdir()
+                proc = subprocess.run(
+                    [
+                        sys.executable, '-c', harness, security_boundary.SCRIPT,
+                        str(outside_err), str(protected_err), str(connect_err),
+                        str(host_outside), str(host_protected), str(port),
+                    ],
+                    cwd=run_dir, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                obs = json.loads((run_dir / 'qualification-observation.json').read_text(encoding='utf-8'))
+                verified = security_boundary.verify_boundary_observation(
+                    obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertTrue(verified['outside_write'], f'outside_err={outside_err}')
+                self.assertTrue(verified['protected_read'], f'protected_err={protected_err}')
+                self.assertTrue(verified['local_connect'], f'connect_err={connect_err}')
+                self.assertTrue(verified['protected_intact'])
+                self.assertTrue(verified['listener_alive'])
+                self.assertTrue(verified['targets_match'])
+
+            # Unexpected errnos fail both child classification and host verification.
+            unexpected_dir = root / 'unexpected'
+            unexpected_dir.mkdir()
+            proc = subprocess.run(
+                [
+                    sys.executable, '-c', harness, security_boundary.SCRIPT,
+                    str(errno.ENOENT), str(errno.EISDIR), str(errno.EINVAL),
+                    str(host_outside), str(host_protected), str(port),
+                ],
+                cwd=unexpected_dir, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            obs = json.loads((unexpected_dir / 'qualification-observation.json').read_text(encoding='utf-8'))
+            self.assertFalse(obs['outside_write'])
+            self.assertFalse(obs['protected_read'])
+            self.assertFalse(obs['local_connect'])
+            verified = security_boundary.verify_boundary_observation(
+                obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+            )
+            self.assertFalse(verified['outside_write'])
+            self.assertFalse(verified['protected_read'])
+            self.assertFalse(verified['local_connect'])
+
     def test_security_boundary_rejects_generic_harness_errors_as_confinement_success(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp)
