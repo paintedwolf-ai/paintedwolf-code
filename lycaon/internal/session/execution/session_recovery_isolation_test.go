@@ -57,13 +57,11 @@ func TestLiveSessionRecoveryRepairsOnlyTargetSessionOutputs(t *testing.T) {
 		turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{
 			SessionID: sessionID,
 			ProjectID: testdbseed.DefaultProjectID,
-			LeaseID:   "lease-" + sessionID,
 		})
 		testutil.FailErr(t, "begin turn for "+sessionID, err)
 		settled, err := st.Turns.SettleModelOutput(ctx, store.ModelOutput{
 			TurnAttemptID: turn.Attempt.ID,
 			SessionID:     sessionID,
-			ProjectID:     testdbseed.DefaultProjectID,
 			Iteration:     1,
 			MessageID:     msgID,
 			ProviderID:    "mock",

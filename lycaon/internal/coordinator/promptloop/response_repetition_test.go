@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -95,6 +96,35 @@ func TestOfferedSchemaResolvesEarlierLoadingRejections(t *testing.T) {
 	}
 }
 
+type scriptedToolSequenceClient struct {
+	turns [][]api.ToolCall
+	index int
+}
+
+func (c *scriptedToolSequenceClient) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.index >= len(c.turns) {
+		return &modelcall.Completion{Content: "Done checking terminal."}, nil
+	}
+	calls := c.turns[c.index]
+	c.index++
+	return &modelcall.Completion{ToolCalls: calls}, nil
+}
+
+func (c *scriptedToolSequenceClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	ch := make(chan modelcall.StreamChunk, 1)
+	comp, err := c.Complete(ctx, req)
+	if err != nil {
+		close(ch)
+		return ch, err
+	}
+	ch <- modelcall.StreamChunk{Delta: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
+	close(ch)
+	return ch, nil
+}
+
 func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 	runScenario := func(t *testing.T, sendInput bool) (readsInvoked, sendsInvoked, doomRejects int) {
 		t.Helper()
@@ -116,39 +146,29 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 			return "sent", nil
 		}))
 
-		var responses []llm.MockResponseEntry
+		var turns [][]api.ToolCall
 		for i := range loopguard.DoomLoopMaxAttempts {
-			responses = append(responses, llm.MockResponseEntry{
-				Pattern: ".*",
-				ToolCalls: []llm.MockToolCall{{
-					ID:   fmt.Sprintf("read-%d", i+1),
-					Name: "terminal_read",
-					Args: readArgs,
-				}},
-			})
-		}
-		if sendInput {
-			responses = append(responses, llm.MockResponseEntry{
-				Pattern: ".*",
-				ToolCalls: []llm.MockToolCall{{
-					ID:   "send-1",
-					Name: "terminal_send",
-					Args: sendArgs,
-				}},
-			})
-		}
-		responses = append(responses, llm.MockResponseEntry{
-			Pattern:      ".*",
-			FollowUpText: "Done checking terminal.",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "read-final",
+			turns = append(turns, []api.ToolCall{{
+				ID:   fmt.Sprintf("read-%d", i+1),
 				Name: "terminal_read",
 				Args: readArgs,
-			}},
-		})
+			}})
+		}
+		if sendInput {
+			turns = append(turns, []api.ToolCall{{
+				ID:   "send-1",
+				Name: "terminal_send",
+				Args: sendArgs,
+			}})
+		}
+		turns = append(turns, []api.ToolCall{{
+			ID:   "read-final",
+			Name: "terminal_read",
+			Args: readArgs,
+		}})
 
 		deps := promptloop.StoreDeps(messages)
-		deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: responses})
+		deps.Model.LLM = &scriptedToolSequenceClient{turns: turns}
 		deps.Context.Tools = reg
 		deps.Context.Policy = &recordingToolPolicy{}
 		deps.Nudges.DoomLoop = guard
