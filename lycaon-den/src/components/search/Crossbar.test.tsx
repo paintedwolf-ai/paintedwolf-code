@@ -1356,10 +1356,13 @@ describe("selection identity across async rows", () => {
   });
 
   it("distinguishes stale file revision and unmatched symbol filter from a file with no symbols", async () => {
+    const { openFilesBuffer, resetProjectFilesForTests } = await import("../../files/documents/project-files-buffer-lifecycle.ts");
+    const { applyFilesBufferLoad } = await import("../../files/documents/project-files-buffer-io.ts");
+    const { resetSourceSymbolsCacheForTests } = await import("../../files/source/source-symbols-cache.ts");
     resetProjectFilesForTests();
     resetSourceSymbolsCacheForTests();
 
-    const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>()
+    const list = vi.fn()
       .mockResolvedValueOnce({ sha256: "sha-disk-changed", symbols: [{ name: "fn", kind: "function", line: 1 }], truncated: false })
       .mockResolvedValueOnce({ sha256: "sha-populated", symbols: [{ name: "alphaFn", kind: "function", line: 4 }], truncated: false });
     vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));

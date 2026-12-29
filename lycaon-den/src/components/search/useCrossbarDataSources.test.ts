@@ -413,7 +413,8 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       createWorktreeChoiceScope({
         appStore,
         client: () => client,
-        refresh: async () => undefined,
+        activeProjectId: originProjectId,
+        loadRepos: async () => [],
       });
       sources = useCrossbarDataSources({
         open,
