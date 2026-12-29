@@ -249,6 +249,21 @@ func TestRemoveIgnoreEntryReportsAnUnknownID(t *testing.T) {
 	}
 }
 
+func TestIgnorePathPreservesRecordedSpaces(t *testing.T) {
+	t.Parallel()
+	entry := IgnoreEntry{Path: "a", Reason: "fixture"}
+	if !entry.Matches(IgnoreSubject{Path: "a"}) {
+		t.Fatal("expected exact recorded path 'a' to match")
+	}
+	if entry.Matches(IgnoreSubject{Path: "a "}) {
+		t.Fatal("expected recorded path with trailing space 'a ' not to match 'a'")
+	}
+	dirEntry := IgnoreEntry{Path: "dir/a", Reason: "fixture"}
+	if dirEntry.Matches(IgnoreSubject{Path: "dir/a "}) {
+		t.Fatal("expected recorded path 'dir/a ' not to match 'dir/a'")
+	}
+}
+
 func TestSharedIgnoreScopeAndPreviewParity(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "schemas", "fixtures", "ignore-scope-cases.json"))

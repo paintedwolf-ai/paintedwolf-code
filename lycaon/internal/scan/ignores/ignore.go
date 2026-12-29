@@ -167,14 +167,13 @@ func (e IgnoreEntry) Matches(subject IgnoreSubject) bool {
 	return true
 }
 
-// ignorePathMatches uses pathglob scope rules: a bare directory covers its
-// subtree and ** spans segments.
+// ignorePathMatches uses pathglob scope rules while preserving recorded spaces.
 func ignorePathMatches(pattern, path string) bool {
-	rel := pathglob.NormalizeRel(path)
+	rel := pathglob.NormalizeRecordedRel(path)
 	if rel == "" {
 		return false
 	}
-	return pathglob.Covers(pattern, rel)
+	return pathglob.CoversRecorded(pattern, rel)
 }
 
 // ignoreRuleMatches globs rule ids, which are flat strings.

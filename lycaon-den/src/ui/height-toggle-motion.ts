@@ -222,9 +222,17 @@ export function animateHeightToggle(
         ctrl.hideBody();
         ctrl.closeBody();
       }
+      if (!shell.isConnected) {
+        releaseLock();
+        return;
+      }
 
       const unlock = () => {
         if (heightToggleAnimations.get(shell) !== state) return;
+        if (!shell.isConnected) {
+          releaseLock();
+          return;
+        }
         if (!opening && ctrl.bodyStillOpen()) {
           ctrl.hideBody();
           ctrl.closeBody();

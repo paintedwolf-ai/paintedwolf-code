@@ -119,6 +119,39 @@ func NormalizeRel(value string) string {
 	return value
 }
 
+// NormalizeRecordedRel returns a clean slash-form relative path without
+// trimming spaces from recorded file names.
+func NormalizeRecordedRel(value string) string {
+	value = filepath.ToSlash(value)
+	value = strings.TrimPrefix(value, "./")
+	value = strings.Trim(value, "/")
+	if value == "" || value == "." || value == ".." || strings.HasPrefix(value, "../") {
+		return ""
+	}
+	return value
+}
+
+// CoversRecorded reports scope coverage against a recorded relative path
+// without trimming spaces from the path.
+func CoversRecorded(pattern, relPath string) bool {
+	pattern = normalizePattern(pattern)
+	relPath = NormalizeRecordedRel(relPath)
+	if pattern == "" || relPath == "" {
+		return false
+	}
+	if pattern == "." {
+		return true
+	}
+	if strings.ContainsAny(pattern, "*?[") {
+		rule, ok := compilePattern(pattern)
+		if !ok {
+			return false
+		}
+		return rule.match(Candidate{segments: strings.Split(relPath, "/")})
+	}
+	return relPath == pattern || strings.HasPrefix(relPath, pattern+"/")
+}
+
 func normalizePattern(value string) string {
 	value = filepath.ToSlash(strings.TrimSpace(value))
 	if value == "." || value == "./" {
