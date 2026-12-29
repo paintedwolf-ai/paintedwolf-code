@@ -58,7 +58,7 @@ async function fetchWalk(
     mergeSourceCommandWindows(commands),
     [...turns.values()],
   );
-  return { ...walk, briefingTargets: targets.resolved() };
+  return { ...walk, briefingTargets: targets.reconcile(walk.steps) };
 }
 
 const MAX_WALKS = 16;

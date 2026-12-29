@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { EditorView } from "@codemirror/view";
 import type { ContextMenuEntry, ContextMenuItem } from "../../components/ContextMenu.tsx";
+import { bindContextAction } from "../../components/context-actions.ts";
 import { stepEditorHistory } from "../../components/source/editor/editor-history.ts";
 import { nativeCommandId } from "../../contributions/dispatch.ts";
 import { buildAppMenuSpec, type AppMenuItemSpec, type AppMenuSpec } from "../../shortcuts/app-menu-model.ts";
@@ -90,18 +91,18 @@ function editItems(): ContextMenuEntry[][] {
   const selected = snap !== null && editableHasSelection(snap);
   const act = (run: (snapshot: EditableSnapshot) => unknown) => () => {
     if (snap && snap.el.isConnected && findTextEditable(snap.el) === snap.el
-        && (snap.readOnly || !snapshotEditable(snap.el).readOnly)) void run(snap);
+        && (snap.readOnly || !snapshotEditable(snap.el).readOnly)) return run(snap);
   };
   return [
     [
-      { label: "Undo", shortcut: displayBinding("Mod+Z"), disabled: !editable, onSelect: act((snapshot) => stepHistory(snapshot, "undo")) },
-      { label: "Redo", shortcut: displayBinding("Mod+Shift+Z"), disabled: !editable, onSelect: act((snapshot) => stepHistory(snapshot, "redo")) },
+      bindContextAction({ label: "Undo", shortcut: displayBinding("Mod+Z"), disabled: !editable, onSelect: act((snapshot) => stepHistory(snapshot, "undo")) }),
+      bindContextAction({ label: "Redo", shortcut: displayBinding("Mod+Shift+Z"), disabled: !editable, onSelect: act((snapshot) => stepHistory(snapshot, "redo")) }),
     ],
     [
-      { label: "Cut", shortcut: displayBinding("Mod+X"), disabled: !editable || !selected, onSelect: act(cutEditable) },
-      { label: "Copy", shortcut: displayBinding("Mod+C"), disabled: !selected, onSelect: act(copyEditable) },
-      { label: "Paste", shortcut: displayBinding("Mod+V"), disabled: !editable, onSelect: act(pasteEditable) },
-      { label: "Select all", shortcut: displayBinding("Mod+A"), disabled: snap === null, onSelect: act(selectAllEditable) },
+      bindContextAction({ label: "Cut", shortcut: displayBinding("Mod+X"), disabled: !editable || !selected, onSelect: act(cutEditable) }),
+      bindContextAction({ label: "Copy", shortcut: displayBinding("Mod+C"), disabled: !selected, onSelect: act(copyEditable) }),
+      bindContextAction({ label: "Paste", shortcut: displayBinding("Mod+V"), disabled: !editable, onSelect: act(pasteEditable) }),
+      bindContextAction({ label: "Select all", shortcut: displayBinding("Mod+A"), disabled: snap === null, onSelect: act(selectAllEditable) }),
     ],
   ];
 }

@@ -52,7 +52,9 @@ export function shouldSkipGitStatusFetch(
     pulse.dirty !== previous.dirty ||
     pulse.staged_count !== previous.staged_count ||
     pulse.unstaged_count !== previous.unstaged_count ||
-    (pulse.branch ?? "") !== (previous.branch ?? "")
+    (pulse.branch ?? "") !== (previous.branch ?? "") ||
+    (pulse.repo_id ?? "") !== (previous.repo_id ?? "") ||
+    (pulse.head_short ?? "") !== (previous.head_short ?? "")
   ) {
     return false;
   }

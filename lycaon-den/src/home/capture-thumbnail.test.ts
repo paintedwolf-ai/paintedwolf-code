@@ -65,6 +65,70 @@ describe("renderProjectThumbnail", () => {
     expect(svg.length).toBeLessThan(3_500);
     expect(domReads).not.toHaveBeenCalled();
   });
+
+  it("truncates valid non-BMP characters at code-point boundaries without breaking SVG encoding", () => {
+    // Non-BMP emoji straddling each field's truncation boundary (34, 42, 20):
+    // UTF-16 .slice(0, max - 1) would split the surrogate pair and throw URIError in encodeURIComponent.
+    const dataUrl = renderProjectThumbnail(
+      {
+        projectName: `${"a".repeat(32)}🐺xy`,
+        sessionTitle: `${"b".repeat(40)}🚀xy`,
+        messageCount: 12,
+        stage: `${"c".repeat(18)}🐺xy`,
+      },
+      palette,
+    );
+
+    const svg = decodeURIComponent(dataUrl.split(",", 2)[1] ?? "");
+    const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const texts = Array.from(parsed.querySelectorAll("text"), (node) => node.textContent ?? "");
+    expect(parsed.querySelector("parsererror")).toBeNull();
+    expect(texts).toEqual([
+      `${"a".repeat(32)}🐺…`,
+      `${"c".repeat(18)}🐺… · 12 messages`,
+      `${"b".repeat(40)}🚀…`,
+    ]);
+
+    // Neighboring boundary control: exact max code points with non-BMP character stays untruncated.
+    const exactUrl = renderProjectThumbnail(
+      {
+        projectName: `${"a".repeat(33)}🐺`,
+        sessionTitle: `${"b".repeat(41)}🚀`,
+        messageCount: 3,
+        stage: `${"c".repeat(19)}🐺`,
+      },
+      palette,
+    );
+    const exactSvg = decodeURIComponent(exactUrl.split(",", 2)[1] ?? "");
+    const exactParsed = new DOMParser().parseFromString(exactSvg, "image/svg+xml");
+    const exactTexts = Array.from(exactParsed.querySelectorAll("text"), (node) => node.textContent ?? "");
+    expect(exactParsed.querySelector("parsererror")).toBeNull();
+    expect(exactTexts).toEqual([
+      `${"a".repeat(33)}🐺`,
+      `${"c".repeat(19)}🐺 · 3 messages`,
+      `${"b".repeat(41)}🚀`,
+    ]);
+
+    // Neighboring boundary control: non-BMP character starting right at max is dropped cleanly before ellipsis.
+    const afterBoundaryUrl = renderProjectThumbnail(
+      {
+        projectName: `${"a".repeat(33)}🐺z`,
+        sessionTitle: `${"b".repeat(41)}🚀z`,
+        messageCount: 1,
+        stage: `${"c".repeat(19)}🐺z`,
+      },
+      palette,
+    );
+    const afterBoundarySvg = decodeURIComponent(afterBoundaryUrl.split(",", 2)[1] ?? "");
+    const afterParsed = new DOMParser().parseFromString(afterBoundarySvg, "image/svg+xml");
+    const afterTexts = Array.from(afterParsed.querySelectorAll("text"), (node) => node.textContent ?? "");
+    expect(afterParsed.querySelector("parsererror")).toBeNull();
+    expect(afterTexts).toEqual([
+      `${"a".repeat(33)}…`,
+      `${"c".repeat(19)}… · 1 messages`,
+      `${"b".repeat(41)}…`,
+    ]);
+  });
 });
 
 describe("captureProjectThumbnail", () => {

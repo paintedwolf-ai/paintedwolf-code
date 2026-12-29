@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
 import { createStore } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { captureSessionChatFromStore } from "./session-chat-cache.ts";
+import {
+  captureSessionChatFromStore,
+  clearSessionChatCacheForTests,
+  getSessionChatCache,
+  putSessionChatCache,
+} from "./session-chat-cache.ts";
 import {
   parsePersistedSessionSnapshot,
   persistedSnapshotMatchesRevision,
+  seedSessionChatCacheFromPersisted,
   syncCachedProjectsToDisk,
   toSessionChatSnapshot,
   trimSnapshotForPersist,
 } from "./session-chat-persist.ts";
+import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import type { SessionChatSnapshot } from "./session-chat-snapshot.ts";
 import {
   getAppStateSnapshot,
@@ -319,5 +326,111 @@ describe("persisted snapshot size", () => {
       "a",
       "b",
     ]);
+  });
+
+  it("rejects malformed transcript rows at parse boundary and allows normal loading recovery", () => {
+    clearSessionChatCacheForTests();
+    const valid = trimSnapshotForPersist(sampleSnapshot());
+
+    const malformedCases = [
+      {
+        ...valid,
+        transcript: { ...valid.transcript, tail: [null] },
+      },
+      {
+        ...valid,
+        transcript: { ...valid.transcript, pages: { "1:1": [null] } },
+      },
+      {
+        ...valid,
+        transcript: {
+          ...valid.transcript,
+          pages: { "1:2": [row("ok", 1), null] },
+        },
+      },
+      {
+        ...valid,
+        transcript: {
+          ...valid.transcript,
+          tail: [{ ...row("bad-role", 1), role: "unknown" }],
+        },
+      },
+      {
+        ...valid,
+        transcript: {
+          ...valid.transcript,
+          tail: [{ ...row("bad-kind", 1), kind: 123 }],
+        },
+      },
+    ];
+
+    for (const raw of malformedCases) {
+      expect(parsePersistedSessionSnapshot(raw)).toBeNull();
+      setAppStateSnapshot({
+        ...EMPTY_APP_STATE_V1,
+        lastActiveProjectId: "p1",
+        lastActiveSessionId: "s1",
+        lastSessionSnapshot: raw,
+      });
+      expect(seedSessionChatCacheFromPersisted()).toBeNull();
+      expect(getSessionChatCache({ projectId: "p1", sessionId: "s1" })).toBeUndefined();
+      // Independent selection state stays intact for normal session loading.
+      expect(getAppStateSnapshot().lastActiveProjectId).toBe("p1");
+      expect(getAppStateSnapshot().lastActiveSessionId).toBe("s1");
+    }
+
+    // Recovery via normal loading populates the session chat cache cleanly.
+    const fresh = sampleSnapshot();
+    putSessionChatCache(fresh);
+    expect(getSessionChatCache({ projectId: "p1", sessionId: "s1" })?.messages.map((m) => m.id)).toEqual(["m1"]);
+    clearSessionChatCacheForTests();
+  });
+
+  it("materializes valid multi-page, optional-kind, and empty snapshots on cold boot", () => {
+    clearSessionChatCacheForTests();
+    const base = sampleSnapshot();
+    const pageRow = { ...row("m1", 1), ord: 1, role: "user" as const, content: "" };
+    const tailRow = {
+      ...row("m2", 2),
+      ord: 2,
+      role: "assistant" as const,
+      kind: "progress_update" as const,
+      content: "working",
+    };
+    const multiPage = trimSnapshotForPersist({
+      ...base,
+      transcript: {
+        tail: [tailRow],
+        pages: { "1:1": [pageRow] },
+        hasTailGap: false,
+        hasMoreBefore: false,
+        hasMoreAfter: false,
+      },
+      messages: [pageRow, tailRow],
+    });
+
+    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, lastSessionSnapshot: multiPage });
+    expect(seedSessionChatCacheFromPersisted()).toEqual({ projectId: "p1", sessionId: "s1" });
+    expect(getSessionChatCache({ projectId: "p1", sessionId: "s1" })?.messages.map((m) => m.id)).toEqual([
+      "m1",
+      "m2",
+    ]);
+
+    clearSessionChatCacheForTests();
+    const empty = trimSnapshotForPersist({
+      ...base,
+      transcript: {
+        tail: [],
+        pages: {},
+        hasTailGap: false,
+        hasMoreBefore: false,
+        hasMoreAfter: false,
+      },
+      messages: [],
+    });
+    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, lastSessionSnapshot: empty });
+    expect(seedSessionChatCacheFromPersisted()).toEqual({ projectId: "p1", sessionId: "s1" });
+    expect(getSessionChatCache({ projectId: "p1", sessionId: "s1" })?.messages).toEqual([]);
+    clearSessionChatCacheForTests();
   });
 });

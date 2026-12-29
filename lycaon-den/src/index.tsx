@@ -23,12 +23,7 @@ import {
   revealWindow,
 } from "./platform/windows/window-chrome.ts";
 import { dismissBootFallback } from "./platform/connection/boot-fallback.ts";
-import { initContributionStore } from "./contributions/contribution-store.ts";
-import { APP_SCOPE } from "./notices/notice-scope.ts";
-import {
-  getLycaonClient,
-  getRegisteredNoticeStore,
-} from "./platform/connection/app-connection.ts";
+import { bootstrapContributionStore } from "./contributions/contribution-bootstrap.ts";
 import { installMainThreadPerfObserver } from "./chat/stream/den-main-thread-perf.ts";
 import { setupAccessibilityTextSize } from "./platform/desktop/accessibility-text-size.ts";
 import { setupSystemAppearance } from "./platform/desktop/system-appearance.ts";
@@ -50,10 +45,7 @@ tagTauriPlatformClasses();
 // Reveal after platform geometry is tagged; the host timer handles stalled boot.
 void revealWindow();
 // Contribution loading reads client and notice stores lazily.
-initContributionStore(
-  getLycaonClient,
-  () => getRegisteredNoticeStore()?.reporterFor(APP_SCOPE) ?? null,
-);
+bootstrapContributionStore();
 setupWebviewNavigationGuards();
 setupScrollActivity();
 // Active only when main-thread performance debugging is enabled.

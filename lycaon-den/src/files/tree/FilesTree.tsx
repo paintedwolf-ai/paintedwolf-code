@@ -68,6 +68,7 @@ export function FilesTree(props: FilesTreeProps) {
   } = createFilesTreeEditing({
     displayModel: () => displayModel(),
     disclose: (rootId, dir, open) => disclose(rootId, dir, open),
+    projectId: () => props.projectId,
     createEntry: (kind, rootId, path) => props.createEntry(kind, rootId, path),
     confirmSourceChange: (change) => confirmSourceChange(change),
     openFile: (selection, intent) => openFile(selection, intent),

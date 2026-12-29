@@ -49,6 +49,7 @@ import {
   ContributionSearchLane,
   renderMatchUnderline,
 } from "./CrossbarResults.tsx";
+import type { CrossbarSymbolStatus } from "./useCrossbarDataSources.ts";
 
 export type CrossbarRowListProps = {
   query: string;
@@ -61,6 +62,7 @@ export type CrossbarRowListProps = {
   hitCount: number;
   coverageNote: string;
   lineTarget: CrossbarLineTarget | null;
+  symbolStatus?: CrossbarSymbolStatus;
   projectRoots?: readonly Pick<ProjectRoot, "id" | "label">[];
   contributionActions?: CrossbarCommandState;
   activeSource: ContributionSearchSource | null;
@@ -111,7 +113,12 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
   const hitStatusLabel = createMemo(() => {
     const arm = crossbarArm(props.query);
     if (arm.kind === "file-symbols") {
-      return props.lineTarget ? "No symbols in this file" : "Open a file to list its symbols";
+      if (!props.lineTarget) return "Open a file to list its symbols";
+      if (props.symbolStatus === "loading") return "Loading symbols…";
+      if (props.symbolStatus === "unavailable") {
+        return "Symbols are unavailable for this file";
+      }
+      return "No symbols in this file";
     }
     if (crossbarAwaitsSymbolName(props.query, props.mode)) return "Type a symbol name";
     if (arm.kind === "line") {
@@ -216,6 +223,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
             showHitStatus={showHitStatusRow()}
             coverageNote={props.coverageNote}
             hitStatusLabel={hitStatusLabel()}
+            symbolStatus={crossbarArm(props.query).kind === "file-symbols" ? props.symbolStatus : undefined}
           />
           <For each={listRows()}>
             {(row) => {
@@ -588,6 +596,7 @@ function CrossbarStatusBanner(props: {
   showHitStatus: boolean;
   coverageNote: string;
   hitStatusLabel: string;
+  symbolStatus?: CrossbarSymbolStatus;
 }) {
   return (
     <>
@@ -600,7 +609,12 @@ function CrossbarStatusBanner(props: {
         </li>
       </Show>
       <Show when={props.showHitStatus}>
-        <li class="den-crossbar__status" data-testid="crossbar-hit-status" aria-live="polite">
+        <li
+          class="den-crossbar__status"
+          data-testid="crossbar-hit-status"
+          data-symbol-status={props.symbolStatus}
+          aria-live="polite"
+        >
           {props.hitStatusLabel}
         </li>
       </Show>

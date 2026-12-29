@@ -53,12 +53,24 @@ describe("a changed file presented as a diff row", () => {
     expect(diffsFileChange(file([effect("b", 9, "write"), effect("a", 3, "write")]))).toBe("changed");
   });
 
-  it("reads a Git row's presence from its tip, because it has no recorded history", () => {
+  it("reads a Git row's presence from its commit op rather than current disk tip", () => {
     const untracked = file([], {
       commit: { head: "abc", status: "??", op: "create", availability: "available", history_truncated: false },
     });
     expect(diffsFileChange(untracked)).toBe("added");
     expect(diffsRowSource(context(LENS), untracked).revisions).toHaveLength(0);
+
+    const deletedRecreated = file([], {
+      tip: { state: "content", sha256: "tip" },
+      commit: { head: "abc", status: "D ", op: "delete", availability: "available", history_truncated: false },
+    });
+    expect(diffsFileChange(deletedRecreated)).toBe("deleted");
+
+    const modifiedRemovedOnDisk = file([], {
+      tip: { state: "absent" },
+      commit: { head: "abc", status: "M ", op: "write", availability: "available", history_truncated: false },
+    });
+    expect(diffsFileChange(modifiedRemovedOnDisk)).toBe("changed");
   });
 
   it("keys a row by its comparison, so two pages never share disclosure state", () => {

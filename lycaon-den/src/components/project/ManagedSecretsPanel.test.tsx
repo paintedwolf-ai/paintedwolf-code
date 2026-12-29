@@ -411,6 +411,38 @@ describe("ManagedSecretsPanel", () => {
     expect(clipboard.read).not.toHaveBeenCalled();
   });
 
+  it("ignores a stale earlier copy rejection after a newer copy succeeds within the same reveal", async () => {
+    startElapsableClock();
+    revealResolves();
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (receipt: number) => void;
+    clipboard.write
+      .mockReturnValueOnce(new Promise<number>((_, reject) => { rejectFirst = reject; }))
+      .mockReturnValueOnce(new Promise<number>((resolve) => { resolveSecond = resolve; }));
+    await revealValue();
+
+    const copyBtn = screen.getByTestId("managed-secret-copy-value");
+    fireEvent.click(copyBtn);
+    fireEvent.click(copyBtn);
+    expect(clipboard.write).toHaveBeenCalledTimes(2);
+
+    resolveSecond(2);
+    await waitFor(() => expect(copyBtn.textContent).toBe("Value copied"));
+
+    rejectFirst(new Error("stale refusal"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(copyBtn.textContent).toBe("Value copied");
+
+    // Teardown/remask still expires receipt 2 without reading clipboard contents.
+    fireEvent.click(screen.getByTestId("managed-secret-hide-value"));
+    await waitFor(() => expect(screen.queryByText(REVEALED)).toBeNull());
+    expect(clipboard.clear).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clipboard.clear).toHaveBeenCalledWith(2);
+    expect(clipboard.read).not.toHaveBeenCalled();
+  });
+
   /** Rejected saves retain the mounted form and its draft. */
   it("keeps a typed replacement value when the save is rejected", async () => {
     const pasted = "sk_live_".concat("a".repeat(56));

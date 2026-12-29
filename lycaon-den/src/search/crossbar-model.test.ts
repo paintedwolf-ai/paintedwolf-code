@@ -666,10 +666,12 @@ describe("query arms", () => {
     expect(messages.some((r) => r.kind === "outside")).toBe(false);
   });
 
-  it("lists resolved git comparisons in Everything only", () => {
+  it("lists resolved git comparisons in Everything only and attaches originProjectId", () => {
     const comparison = { root_id: "r", spec: "main", kind: "branch" as const, label: "main...HEAD", before_commit: "a".repeat(40), after_commit: "b".repeat(40) };
-    const rows = buildCrossbarRows({ ...base, query: "main", mode: "everything", revisions: [comparison] });
-    expect(rows.filter((r) => r.kind === "revision")).toHaveLength(1);
-    expect(buildCrossbarRows({ ...base, query: "main", mode: "files", revisions: [comparison] }).some((r) => r.kind === "revision")).toBe(false);
+    const rows = buildCrossbarRows({ ...base, originProjectId: "proj-1", query: "main", mode: "everything", revisions: [comparison] });
+    const revRows = rows.filter((r) => r.kind === "revision");
+    expect(revRows).toHaveLength(1);
+    expect(revRows[0]!.projectId).toBe("proj-1");
+    expect(buildCrossbarRows({ ...base, originProjectId: "proj-1", query: "main", mode: "files", revisions: [comparison] }).some((r) => r.kind === "revision")).toBe(false);
   });
 });

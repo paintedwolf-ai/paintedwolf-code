@@ -149,7 +149,7 @@ export function StickyElisionRow(props: { hidden: readonly StickyAncestor[] }) {
             items={props.hidden.map(ancestor => ({
               label: folderName(ancestor),
               testId: "files-tree-sticky-elision-folder",
-              onSelect: () => ctx.activateStickyFolder(ancestor.displayIndex, ancestor.entry.rootId, ancestor.entry.path),
+              onSelect: () => ctx.activateStickyFolder(ancestor.displayIndex, ancestor.entry.rootId, ancestor.entry.path, ancestor.entry.workspaceKey),
             }))}
             onDismiss={() => setMenuAnchor(null)}
           />

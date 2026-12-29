@@ -6,7 +6,7 @@ import { getLycaonClient, type noticeReporterFor } from "../../platform/connecti
 import { ChatSpanBlocks } from "../transcript/ChatSpanBlocks.tsx";
 import type { TranscriptTailSlot } from "../transcript/SessionTranscript.tsx";
 import { pendingWorkflowFeedback } from "../../workflow/workflow-feedback-model.ts";
-import { NetworkActionContext } from "../../chat/network-action-context.ts";
+import { blockHostApprovalRule, NetworkActionContext } from "../../chat/network-action-context.ts";
 import { ChatDestinationScope, chatDestinationOf } from "../../chat/composer/chat-destination-scope.tsx";
 import { StreamScrollJump } from "../../chat/stream/stream-scroll-jump.tsx";
 import { TranscriptDayChip } from "../../chat/stream/transcript-day-chip.tsx";
@@ -22,7 +22,6 @@ import type { createChatViewRecovery } from "./chat-view-recovery.ts";
 import type { ComposerSendPayload } from "./Composer.tsx";
 import type { createChatViewTranscript } from "./chat-view-transcript-runtime.ts";
 import type { createTranscriptViewportController } from "../../chat/stream/transcript-viewport.tsx";
-import { APPROVAL_CATEGORY } from "../../api/vocab.generated.ts";
 type Viewport = ReturnType<typeof createTranscriptViewportController>;
 type Activity = ReturnType<typeof createChatViewActivity>;
 
@@ -86,18 +85,7 @@ export function ChatViewTranscript(options: TranscriptOptions) {
       const client = getLycaonClient();
       if (!target || !client) return;
       try {
-        const current = await client.getApprovalsSettings();
-        const rules = [
-          ...current.rules.filter(
-            (r) => !(r.category === APPROVAL_CATEGORY.HOST && r.pattern === target),
-          ),
-          {
-            category: "host" as const,
-            pattern: target,
-            effect: "deny" as const,
-          },
-        ];
-        await client.updateApprovalsSettings({ rules });
+        await blockHostApprovalRule(client, target);
         setBlockedHosts((prev) => new Set(prev).add(target));
       } catch (err) {
         chatNotices().reportError(err);

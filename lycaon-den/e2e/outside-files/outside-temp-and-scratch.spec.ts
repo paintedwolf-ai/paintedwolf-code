@@ -33,6 +33,7 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
     : mkdtempSync(path.join(process.env.PW_TEST_HOST_HOME ?? homedir(), "pw-e2e-outside-")));
   const home = path.join(folder, "a.txt");
   const shared = path.join(realpathSync("/tmp"), `pw-e2e-${path.basename(folder)}.txt`);
+  let expectedHomeFileId = "";
   try {
     const { project, sessionId, driver } = await manualSession(page, request, "Bug bash redirects", "Create a test file in my home dir, then one in /tmp.");
     try {
@@ -60,8 +61,11 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
         expect(existsSync(shared)).toBe(false);
       }
       const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
-      expect(transcript.messages.find((message) => message.tool_result?.tool_call_id === write)?.source_context?.locations)
-        .toContainEqual(expect.objectContaining({ path: home.slice(1), file_id: expect.any(String) }));
+      const homeLocation = transcript.messages
+        .find((message) => message.tool_result?.tool_call_id === write)
+        ?.source_context?.locations?.find((loc) => loc.path === home.slice(1));
+      expect(homeLocation?.file_id).toBeTruthy();
+      expectedHomeFileId = homeLocation!.file_id!;
     } finally {
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Both files are done." });
     }
@@ -78,9 +82,15 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
     const disclosure = card.getByTestId("file-edit-diff-toggle");
     if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
     const opened = page.waitForResponse((response) => new URL(response.url()).pathname === `/v1/projects/${project.id}/editor-documents` &&
-      response.request().method() === "POST" && Boolean(response.request().postDataJSON().file_id));
+      response.request().method() === "POST");
     await card.getByTestId("source-path-link").click();
-    expect((await opened).ok()).toBe(true);
+    const openedResponse = await opened;
+    expect(openedResponse.ok()).toBe(true);
+    const reqBody = openedResponse.request().postDataJSON() as { file_id?: string; path?: string };
+    expect(reqBody.file_id).toBe(expectedHomeFileId);
+    const resBody = (await openedResponse.json()) as { file_id?: string; path?: string };
+    expect(resBody.file_id).toBe(expectedHomeFileId);
+    expect(resBody.path).toBe(home.slice(1));
     await expect(page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content")).toContainText("first");
 
     const tree = page.getByTestId("files-tree");
@@ -124,9 +134,8 @@ webE2e("@scratch work is one editable location without program temp", async ({ p
   const content = page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content");
   await expect(content).toBeEditable({ timeout: 15_000 });
   await expect(content).toContainText("draft");
-  await content.click();
+  await content.locator(".cm-line").first().click({ clickCount: 3 });
   await expect(content).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.press("Backspace");
   await expect(content).not.toContainText("draft");
   await page.keyboard.insertText("edited draft");

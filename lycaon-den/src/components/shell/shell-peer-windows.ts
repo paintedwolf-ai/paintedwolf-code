@@ -5,6 +5,7 @@ import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
 import { currentSplitFocusRegion } from "../../shell/workspace-layout.ts";
 import { resolvePeerOpenSubject, type PeerOpenSubject, peerWindowsForSubject } from "../../shortcuts/peer-view-subject.ts";
 import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
+import { isWorkerFileBuffer } from "../../files/documents/project-files-buffer-kind.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { beginFileItemWindowDrag, beginFileTabTransfer, closeItemWindow, focusItemWindow, itemWindowViews, openItemWindow, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
@@ -300,14 +301,25 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     });
   };
 
-  const openFileInNewWindow = async (
-    key: FileBufferKey,
-    position?: ItemWindowDropPosition,
-  ) => {
+  const resolveTransferableBuffer = (key: FileBufferKey) => {
     const projectId = activeProjectId();
     if (!projectId) throw new Error("No project is bound to the file tab.");
     const buffer = projectFilesState(projectId).byKey[key];
     if (!buffer) throw new Error("The file tab is no longer open.");
+    if (isWorkerFileBuffer(buffer)) {
+      throw new Error("Worker overlay files cannot be moved to another window.");
+    }
+    if (buffer.worktreeId) {
+      throw new Error("Linked-worktree files cannot be moved to another window.");
+    }
+    return { projectId, buffer };
+  };
+
+  const openFileInNewWindow = async (
+    key: FileBufferKey,
+    position?: ItemWindowDropPosition,
+  ) => {
+    const { buffer } = resolveTransferableBuffer(key);
     await openFileWindow({
       rootId: buffer.rootId,
       path: buffer.path,
@@ -320,10 +332,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     key: string,
     position: ItemWindowDropPosition,
   ): Promise<string> => {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error("No project is bound to the file tab.");
-    const buffer = projectFilesState(projectId).byKey[key];
-    if (!buffer) throw new Error("The file tab is no longer open.");
+    const { projectId, buffer } = resolveTransferableBuffer(key);
     return await beginFileItemWindowDrag({
       kind: "file",
       projectId,
@@ -335,10 +344,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
   };
 
   const transferFileTab = async (key: string): Promise<string> => {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error("No project is bound to the file tab.");
-    const buffer = projectFilesState(projectId).byKey[key];
-    if (!buffer) throw new Error("The file tab is no longer open.");
+    const { projectId, buffer } = resolveTransferableBuffer(key);
     return await beginFileTabTransfer({ projectId, rootId: buffer.rootId, path: buffer.path, title: buffer.name });
   };
 

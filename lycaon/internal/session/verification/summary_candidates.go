@@ -82,6 +82,21 @@ func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificatio
 	}
 }
 
+func (c *candidateCollector) inspectableToolCallID(rawToolCallID, ownerSessionID string) string {
+	id := strings.TrimSpace(rawToolCallID)
+	if id == "" {
+		return ""
+	}
+	reportSession := strings.TrimSpace(c.in.SessionID)
+	if reportSession == "" {
+		return id
+	}
+	if strings.TrimSpace(ownerSessionID) != reportSession {
+		return ""
+	}
+	return id
+}
+
 func (c *candidateCollector) addSettlements() {
 	for _, s := range c.in.Settlements {
 		key := "settlement:" + s.ProgramID + "|" + s.TerminalOccurrenceID
@@ -136,7 +151,7 @@ func (c *candidateCollector) addSettlements() {
 		disp := s.RunDisposition
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:           checkRef,
-			ToolCallID:         strings.TrimSpace(s.ToolCallID),
+			ToolCallID:         c.inspectableToolCallID(s.ToolCallID, s.SessionID),
 			DisplayName:        display,
 			ObjectiveID:        s.ObjectiveID,
 			Subject:            subject,
@@ -207,7 +222,7 @@ func (c *candidateCollector) addRunningBindings() {
 			timestamp: b.AdmittedAt,
 			attempt: api.CompletionReportVerificationAttempt{
 				CheckRef:        checkRef,
-				ToolCallID:      strings.TrimSpace(b.ToolCallID),
+				ToolCallID:      c.inspectableToolCallID(b.ToolCallID, b.Objective.SessionID),
 				DisplayName:     display,
 				ObjectiveID:     b.Objective.ItemID,
 				Subject:         subject,
@@ -371,9 +386,10 @@ func (c *candidateCollector) addEvidenceRecords() {
 			n := int(v)
 			exitCode = &n
 		}
+		recordSessionID, _ := record.Artifacts["session_id"].(string)
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:        checkRef,
-			ToolCallID:      strings.TrimSpace(checkID),
+			ToolCallID:      c.inspectableToolCallID(checkID, recordSessionID),
 			DisplayName:     display,
 			ObservedVersion: rev,
 			RunDisposition:  disp,
