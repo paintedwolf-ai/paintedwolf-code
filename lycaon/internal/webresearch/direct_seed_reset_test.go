@@ -29,7 +29,7 @@ func (s *resetStreamingSummarizer) SummarizeStream(_ context.Context, _, _ strin
 func TestDirectSeedPlanPickerClearsStreamBufferOnReset(t *testing.T) {
 	good := `{"seeds":["https://docs.example.com/guide","https://api.example.com/ref"],"leads":[]}`
 	d := &directDiscoverer{
-		discovery: &Discovery{},
+		discovery: NewDiscovery(nil),
 		summarizer: &resetStreamingSummarizer{
 			events: []llm.StreamEvent{
 				{Delta: `{"seeds":["https://broken.invalid/`},
