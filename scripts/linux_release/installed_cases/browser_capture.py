@@ -167,13 +167,48 @@ def scan_roots(project: Path) -> list[str]:
 
 
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+_PNG_CHANNELS_BY_COLOR_TYPE = {
+    0: (1, {1, 2, 4, 8, 16}),
+    2: (3, {8, 16}),
+    3: (1, {1, 2, 4, 8}),
+    4: (2, {8, 16}),
+    6: (4, {8, 16}),
+}
+_ADAM7_PASSES = (
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+)
+
+
+def _expected_png_raw_length(width: int, height: int, bit_depth: int, color_type: int, interlace: int) -> int | None:
+    spec = _PNG_CHANNELS_BY_COLOR_TYPE.get(color_type)
+    if spec is None or bit_depth not in spec[1] or width <= 0 or height <= 0:
+        return None
+    channels = spec[0]
+    if interlace == 0:
+        row_bytes = (width * channels * bit_depth + 7) // 8
+        return height * (1 + row_bytes)
+    if interlace == 1:
+        total = 0
+        for x0, y0, dx, dy in _ADAM7_PASSES:
+            pw = (width - x0 + dx - 1) // dx if width > x0 else 0
+            ph = (height - y0 + dy - 1) // dy if height > y0 else 0
+            if pw > 0 and ph > 0:
+                total += ph * (1 + (pw * channels * bit_depth + 7) // 8)
+        return total
+    return None
 
 
 def _valid_png_raster(image: bytes, expected_size: tuple[int, int]) -> bool:
     if len(image) < 33 or not image.startswith(PNG_SIGNATURE):
         return False
     offset = len(PNG_SIGNATURE)
-    ihdr_size: tuple[int, int] | None = None
+    ihdr: tuple[int, int, int, int, int, int, int] | None = None
     idat_chunks: list[bytes] = []
     saw_iend = False
     while offset + 12 <= len(image):
@@ -186,9 +221,9 @@ def _valid_png_raster(image: bytes, expected_size: tuple[int, int]) -> bool:
             return False
         payload = image[data_start:data_end]
         if chunk_type == b'IHDR':
-            if length != 13 or ihdr_size is not None:
+            if length != 13 or ihdr is not None:
                 return False
-            ihdr_size = struct.unpack('!II', payload[:8])
+            ihdr = struct.unpack('!IIBBBBB', payload)
         elif chunk_type == b'IDAT':
             idat_chunks.append(payload)
         elif chunk_type == b'IEND':
@@ -197,13 +232,19 @@ def _valid_png_raster(image: bytes, expected_size: tuple[int, int]) -> bool:
             saw_iend = True
             break
         offset = crc_end
-    if ihdr_size != expected_size or not saw_iend or not idat_chunks:
+    if ihdr is None or not saw_iend or not idat_chunks:
+        return False
+    width, height, bit_depth, color_type, compression, filter_method, interlace = ihdr
+    if (width, height) != expected_size or compression != 0 or filter_method != 0:
+        return False
+    expected_raw_len = _expected_png_raw_length(width, height, bit_depth, color_type, interlace)
+    if expected_raw_len is None:
         return False
     try:
         raw_pixels = zlib.decompress(b''.join(idat_chunks))
     except zlib.error:
         return False
-    return len(raw_pixels) >= expected_size[1]
+    return len(raw_pixels) == expected_raw_len
 
 
 def observed_raster(provider, turn, timeout: float = 10) -> dict:

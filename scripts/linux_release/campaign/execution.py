@@ -27,7 +27,7 @@ from .monitors import prepare as prepare_monitors
 CASE_TIME_BUDGET_SECONDS = 900
 
 
-class CaseTimeBudgetExceeded(Exception):
+class CaseTimeBudgetExceeded(BaseException):
     def __init__(self, budget: int):
         super().__init__(f"installed case exceeded its {budget} second time budget")
         self.budget = budget
@@ -37,24 +37,37 @@ class CampaignInterrupted(Exception):
     """A controlled interruption aborted the campaign before remaining cases ran."""
 
 
-def _retain_driver_failure(binding: dict, capability: str, case: str, retained: Path, reason: dict) -> dict:
-    # A driver may have already retained partial observations; do not replace them.
+def retain_preserving_partial(
+    binding: dict,
+    capability: str,
+    case: str,
+    retained: Path,
+    status: str,
+    reason: dict,
+    streams: dict | None = None,
+) -> dict:
+    """Retain a case outcome while preserving any partial files already written to its folder."""
     existing = retained / capability / case
     if existing.exists():
-        path = existing / "driver-failure.json"
+        filename = "driver-failure.json" if status == "failed" else f"driver-{status}.json"
+        path = existing / filename
         raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
         with path.open("xb") as stream:
             stream.write(raw)
-        return evidence.CaseResult(id=case, status="failed", evidence=[{
+        return evidence.CaseResult(id=case, status=status, evidence=[{
             "path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest(),
         }])
-    return retain(binding, capability, case, retained, "failed", reason)
+    return retain(binding, capability, case, retained, status, reason, streams)
+
+
+def _retain_driver_failure(binding: dict, capability: str, case: str, retained: Path, reason: dict) -> dict:
+    return retain_preserving_partial(binding, capability, case, retained, "failed", reason)
 
 
 def retain_case_timeout(binding: dict, capability: str, case: str, retained: Path, error: CaseTimeBudgetExceeded) -> dict:
     """Record a case time-budget failure while preserving any partial retained files."""
     reason = {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget}
-    return _retain_driver_failure(binding, capability, case, retained, reason)
+    return retain_preserving_partial(binding, capability, case, retained, "failed", reason)
 
 
 def within_budget(budget: int, call):
@@ -251,8 +264,9 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                     getattr(error, "streams", None))
                     result["id"] = case
                 except CaseUnavailable as error:
-                    result = retain(binding, row["capability"], case, retained, "unverified",
-                                    {"reason": str(error), **getattr(error, "observations", {})}, getattr(error, "streams", None))
+                    result = retain_preserving_partial(binding, row["capability"], case, retained, "unverified",
+                                                       {"reason": str(error), **getattr(error, "observations", {})},
+                                                       getattr(error, "streams", None))
                 except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
                     reason = {"reason": "native-case-execution-failed", "error_type": type(error).__name__, "error": str(error)}
                     result = _retain_driver_failure(binding, row["capability"], case, retained, reason)

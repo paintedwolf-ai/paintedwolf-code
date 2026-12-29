@@ -195,12 +195,14 @@ def measure_surface_contrast(
             "contrast_ratio": ratio,
             "wcag_aa_pass": ratio >= required,
         })
-    if len(measured) < len(text_samples):
+    unmeasured_count = len(text_samples) - len(measured)
+    aa_fail_count = sum(1 for m in measured if not m["wcag_aa_pass"])
+    if unmeasured_count > 0 and aa_fail_count == 0:
         refusal = CaseUnavailable("contrast-background-measurement-unavailable")
         refusal.observations = {
             "text_sample_count": len(text_samples),
             "measured_count": len(measured),
-            "unmeasured_count": len(text_samples) - len(measured),
+            "unmeasured_count": unmeasured_count,
             "screenshot_captured": frame is not None,
             **diag,
         }
@@ -209,12 +211,13 @@ def measure_surface_contrast(
     return {
         "text_sample_count": len(text_samples),
         "measured_count": len(measured),
+        "unmeasured_count": unmeasured_count,
         "background_sources": sorted(sources),
         "min_contrast": min(ratios),
         "median_contrast": round(statistics.median(ratios), 2),
         "max_contrast": max(ratios),
         "aa_pass_count": sum(1 for m in measured if m["wcag_aa_pass"]),
-        "aa_fail_count": sum(1 for m in measured if not m["wcag_aa_pass"]),
+        "aa_fail_count": aa_fail_count,
         "samples": measured[:8],
     }
 
