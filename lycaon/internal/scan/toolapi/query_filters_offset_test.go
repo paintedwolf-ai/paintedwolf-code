@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,8 +50,18 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			Status:        wire.CodeScanStatusComplete,
 			CreatedAt:     at,
 			CompletedAt:   &completed,
-		}, findings, "")
+		}, nil, "")
 		testutil.FailErr(t, "insert scan "+id, err)
+		err = store.Findings.SaveIngest(t.Context(), id, evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"findings":        findings,
+				"guidance":        []wire.ScanGuidanceSummary{},
+				"findings_count":  len(findings),
+				"findings_stored": len(findings),
+			},
+		})
+		testutil.FailErr(t, "save ingest "+id, err)
 	}
 
 	// Scan 1a (scanner-a) at t0 has fOld and fFixed.

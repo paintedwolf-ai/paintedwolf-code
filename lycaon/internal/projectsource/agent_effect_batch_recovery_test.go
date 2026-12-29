@@ -60,7 +60,6 @@ func TestAgentEffectBatchCrashNeverCreditsUnwrittenMatchingFile(t *testing.T) {
 	batch, err := service.PrepareEffects(t.Context(), testSourceOperationMemory(t), []sourceeffect.Plan{plan})
 	testutil.FailErr(t, "prepare batch", err)
 	id := batch.IDs()[0]
-	id := batch.IDs()[0]
 	// Simulate crash before Record() runs (release in-memory locks without recording).
 	batch.Close()
 
