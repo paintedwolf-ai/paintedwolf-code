@@ -17,7 +17,7 @@ from .conversation_gui import (
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
 from .providers.onboarding import first_credential_turn, reconnect_credential_turn
-from .records import CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, retain
 from .ui_adapter import add_keyless_provider_via_ui, remove_provider_via_ui
 from .workflow import accepted
 
@@ -230,6 +230,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                     finally:
                         observations_cleanup = remove_provider_via_ui(app, label)
                         observations['provider_ui_cleanup'] = observations_cleanup
+                    if not observations_cleanup:
+                        raise CaseFailed('installed app UI failed to remove temporary keyless provider')
                     keyed = fixtures.enter_context(ProviderFixture.gui(calls))
                     credential = first_credential_turn(app, keyed)
                 else:
