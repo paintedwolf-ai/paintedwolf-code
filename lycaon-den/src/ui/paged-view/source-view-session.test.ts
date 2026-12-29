@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createSourceViewsClient as wireClient } from "../../api/source-views-client.ts";
+import { SourceComparisonSession } from "../../api/source-comparison-session.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SourceComparisonView, SourceTreeView } from "../../api/types.ts";
 import { endSourceViewsForChat, receiveSourceViewEvent, resyncSourceViews, SourceViewSession } from "./source-view-session.ts";
@@ -751,5 +752,65 @@ it.each(["before", "after"] as const)("retires the preparation timer when the re
     detach();
     await session.close();
     vi.useRealTimers();
+  }
+});
+
+it("holds interest across unattached search so an expired view is reopened instead of failing", async () => {
+  let creates = 0;
+  let searchCalls = 0;
+  let current: SourceComparisonView = {
+    kind: "comparison",
+    id: "cmp-1",
+    intent_revision: "intent-1",
+    projection_revision: "proj-1",
+    state: "ready",
+    extent: { rows: 2, complete: true },
+    expires_at: LEASE_EXPIRY,
+    comparison: { summary: { rows: 2, hunks: 1, additions: 1, deletions: 0, files: 1 } },
+    intent: { mode: "changes" },
+  };
+  const client = createSourceViewsClient(async <T>(path: string, init?: RequestInit): Promise<T> => {
+    if (init?.method === "POST") {
+      creates++;
+      current = { ...current, id: `cmp-${creates}` };
+      return current as T;
+    }
+    if (init?.method === "DELETE") return undefined as T;
+    if (path.includes("/search?")) {
+      searchCalls++;
+      if (searchCalls === 1) {
+        throw Object.assign(new Error("View expired"), { code: "source_view_not_found" });
+      }
+      return {
+        kind: "comparison",
+        view_id: current.id,
+        intent_revision: current.intent_revision,
+        projection_revision: current.projection_revision,
+        query: "needle",
+        case_sensitive: false,
+        matches: [{ row: 1, start: 0, end: 6 }],
+        total: 1,
+        complete: true,
+      } as T;
+    }
+    return current as T;
+  });
+
+  const session = new SourceComparisonSession(client, "project", {
+    kind: "comparison",
+    client_id: "window:main",
+    operation_id: "create-cmp-search",
+    source: { kind: "text", path: "a.ts", before: "a\n", after: "needle\n" },
+    intent: { mode: "changes" },
+  });
+  try {
+    // No attach() held by caller: search must still hold interest so an expired view reopens.
+    const page = await session.search("needle", undefined, false);
+    expect(creates).toBe(2);
+    expect(searchCalls).toBe(2);
+    expect(page.view_id).toBe("cmp-2");
+    expect(page.matches).toHaveLength(1);
+  } finally {
+    await session.close();
   }
 });

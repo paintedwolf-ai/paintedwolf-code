@@ -97,4 +97,43 @@ describe("ShellCommandPanel", () => {
     ).toBe(true);
     expect(invokeMock).not.toHaveBeenCalled();
   });
+
+  it("keeps a failed install error across status refresh until the next try", async () => {
+    let attempts = 0;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "shell_command_status") return { ...baseStatus };
+      if (cmd === "install_shell_command") {
+        attempts++;
+        if (attempts === 1) throw new Error("permission denied creating symlink");
+        return { ...baseStatus, installed: true };
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+
+    render(() => <ShellCommandPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-command-status").textContent).toContain(
+        "Not installed",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("shell-command-install"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("shell-command-install") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    expect(screen.getByTestId("shell-command-error").textContent).toContain(
+      "permission denied creating symlink",
+    );
+
+    // Next try clears the error and succeeds.
+    fireEvent.click(screen.getByTestId("shell-command-install"));
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-command-status").textContent).toContain(
+        "Installed",
+      );
+    });
+    expect(screen.queryByTestId("shell-command-error")).toBeNull();
+  });
 });
