@@ -961,17 +961,17 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
-	task, ok, err := h.queue.ReadTask(ctx, jobID)
-	if err != nil || !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false, err
+func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+	task, ok := h.queue.Get(jobID)
+	if !ok || task == nil {
+		return workeroutcomes.SummaryInput{}, false
 	}
 	return workeroutcomes.SummaryInput{
 		JobID:           task.ID,
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
 		AgentType:       task.AgentType,
-	}, true, nil
+	}, true
 }
 
 func (h *roundsOutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {

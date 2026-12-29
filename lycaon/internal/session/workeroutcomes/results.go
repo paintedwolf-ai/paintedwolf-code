@@ -184,47 +184,15 @@ func (m *Results) workerCycleCompletingJobID(ctx context.Context, sessionID stri
 	return strings.TrimSpace(jobID)
 }
 
-type taskReadLookup interface {
-	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
-}
-
-// ReadTask returns a worker job snapshot for outcome bridging, propagating read errors.
-func (m *Results) ReadTask(ctx context.Context, jobID string) (SummaryInput, bool, error) {
-	if m == nil || m.tasks == nil {
-		return SummaryInput{}, false, nil
-	}
-	var (
-		task *api.WorkerTask
-		ok   bool
-		err  error
-	)
-	if reader, hasRead := m.tasks.(taskReadLookup); hasRead {
-		task, ok, err = reader.ReadTask(ctx, jobID)
-		if err != nil {
-			return SummaryInput{}, false, err
-		}
-	} else {
-		task, ok = m.tasks.Get(jobID)
-	}
-	if !ok || task == nil {
-		return SummaryInput{}, false, nil
-	}
-	return summaryInputFromTask(task), true, nil
-}
-
 // TaskByID returns a worker job snapshot for outcome bridging.
 func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	if m == nil || m.tasks == nil {
 		return SummaryInput{}, false
 	}
 	task, ok := m.tasks.Get(jobID)
-	if !ok || task == nil {
+	if !ok {
 		return SummaryInput{}, false
 	}
-	return summaryInputFromTask(task), true
-}
-
-func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 	out := SummaryInput{
 		JobID:           task.ID,
 		Attempt:         task.Attempt,
@@ -240,7 +208,7 @@ func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
 	}
-	return out
+	return out, true
 }
 
 // ProjectResult projects a committed result to the parent transcript.
