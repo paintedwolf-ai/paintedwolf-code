@@ -53,13 +53,23 @@ export function WorkerHistorySection(props: {
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
   const [before, setBefore] = createSignal<number | undefined>();
   const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
+  const [messagesExhausted, setMessagesExhausted] = createSignal(false);
+  const [roundsExhausted, setRoundsExhausted] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [loadingEarlier, setLoadingEarlier] = createSignal(false);
   const [expandedSummaries, setExpandedSummaries] = createSignal<Record<number, boolean>>({});
   const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
   let sectionBodyEl: HTMLElement | undefined;
   let highlightTimer: number | undefined;
-  onCleanup(() => window.clearTimeout(highlightTimer));
+  let earlierController: AbortController | null = null;
+  const abortEarlier = () => {
+    earlierController?.abort();
+    earlierController = null;
+  };
+  onCleanup(() => {
+    window.clearTimeout(highlightTimer);
+    abortEarlier();
+  });
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
@@ -96,12 +106,16 @@ export function WorkerHistorySection(props: {
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
     previousTarget = `${pid}|${sid}|${target}`;
     if (switchedWorker) {
+      abortEarlier();
+      setLoadingEarlier(false);
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
+      setMessagesExhausted(false);
+      setRoundsExhausted(false);
       setExpandedSummaries({});
     }
     const controller = new AbortController();
@@ -123,12 +137,22 @@ export function WorkerHistorySection(props: {
         setMessages((prev) =>
           mergeWorkerHistoryMessages(switchedWorker ? [] : prev, page.messages ?? []),
         );
+        const nextBefore = (page.before ?? 0) > 0 ? page.before : undefined;
+        const nextBeforeRound = (page.before_round ?? 0) > 0 ? page.before_round : undefined;
         if (switchedWorker) {
-          setBefore(page.before);
-          setBeforeRound(page.before_round);
+          setBefore(nextBefore);
+          setMessagesExhausted(nextBefore === undefined);
+          setBeforeRound(nextBeforeRound);
+          setRoundsExhausted(nextBeforeRound === undefined);
         } else {
-          setBefore((prev) => prev ?? page.before);
-          setBeforeRound((prev) => prev ?? page.before_round);
+          if (!messagesExhausted() && before() === undefined) {
+            setBefore(nextBefore);
+            setMessagesExhausted(nextBefore === undefined);
+          }
+          if (!roundsExhausted() && beforeRound() === undefined) {
+            setBeforeRound(nextBeforeRound);
+            setRoundsExhausted(nextBeforeRound === undefined);
+          }
         }
       })
       .catch(() => {
@@ -144,33 +168,61 @@ export function WorkerHistorySection(props: {
     props.onMessagesChange?.(rows);
   });
 
-  const hasMoreEarlier = () => (before() ?? 0) > 0 || (beforeRound() ?? 0) > 0;
+  const hasMoreEarlier = () =>
+    (!messagesExhausted() && (before() ?? 0) > 0) ||
+    (!roundsExhausted() && (beforeRound() ?? 0) > 0);
 
   const loadEarlier = async () => {
     const pid = projectId();
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
+    const wantMessages = !messagesExhausted() && (before() ?? 0) > 0;
+    const wantRounds = !roundsExhausted() && (beforeRound() ?? 0) > 0;
+    if (!pid || !sid || !target || !client || loadingEarlier() || (!wantMessages && !wantRounds)) return;
+    const controller = new AbortController();
+    earlierController = controller;
     setLoadingEarlier(true);
     try {
-      const page = await client.getWorkerHistory(pid, {
-        sessionId: sid,
-        worker: target,
-        before: (before() ?? 0) > 0 ? before() : undefined,
-        beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
-        limit: WORKER_HISTORY_PAGE_LIMIT,
-      });
-      setRounds((prev) => {
-        const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
-        props.onRoundsChange?.(next);
-        return next;
-      });
-      setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
-      setBefore(page.before);
-      setBeforeRound(page.before_round);
+      // Omitting an exhausted cursor makes the host return newest rows for that
+      // stream; discard unrequested stream rows and cursors on response.
+      const page = await client.getWorkerHistory(
+        pid,
+        {
+          sessionId: sid,
+          worker: target,
+          before: wantMessages ? before() : undefined,
+          beforeRound: wantRounds ? beforeRound() : undefined,
+          limit: WORKER_HISTORY_PAGE_LIMIT,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      if (wantRounds) {
+        setRounds((prev) => {
+          const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
+          props.onRoundsChange?.(next);
+          return next;
+        });
+        const nextBeforeRound = (page.before_round ?? 0) > 0 ? page.before_round : undefined;
+        setBeforeRound(nextBeforeRound);
+        setRoundsExhausted(nextBeforeRound === undefined);
+      }
+      if (wantMessages) {
+        setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
+        const nextBefore = (page.before ?? 0) > 0 ? page.before : undefined;
+        setBefore(nextBefore);
+        setMessagesExhausted(nextBefore === undefined);
+      }
+    } catch {
+      // Keep previously loaded rows and cursors visible so the user can retry.
     } finally {
-      setLoadingEarlier(false);
+      if (earlierController === controller) {
+        earlierController = null;
+      }
+      if (!controller.signal.aborted) {
+        setLoadingEarlier(false);
+      }
     }
   };
 

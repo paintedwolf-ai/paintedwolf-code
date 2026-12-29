@@ -108,6 +108,7 @@ export function watchWorkerTranscriptLoadMore(opts: {
   };
 
   const stopScroll = observeScrollportOffset(opts.viewport, () => {
+    stalled = undefined;
     failedKey = undefined;
     scheduleScrollportFrame(opts.viewport, "observe", check);
   });
