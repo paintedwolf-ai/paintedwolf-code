@@ -108,7 +108,7 @@ elif 'install' in sys.argv:
                     self.assertEqual(fetch.call_count, 0 if restored else 1)
                     self.assertEqual((archives / "a_1_amd64.deb").read_bytes(), b"cached archive")
                     self.assertTrue(summary.exists())
-                    self.assertIn("reused=1" if restored else "downloaded=1", summary.read_text())
+                    self.assertIn('"cached": 1' if restored else '"downloaded": 1', summary.read_text())
                     with patch.dict(os.environ, {"NATIVE_INSTALL_EXIT": "19"}), self.assertRaises(subprocess.CalledProcessError):
                         NATIVE.main("install")
                 records = [json.loads(line) for line in calls.read_text().splitlines()]
