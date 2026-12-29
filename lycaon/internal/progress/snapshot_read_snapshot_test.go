@@ -26,7 +26,7 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 	}
 
 	// Hold an uncommitted write transaction open on a dedicated connection.
-	writerConn, err := database.Conn(t.Context())
+	writerConn, err := database.DB().Conn(t.Context())
 	testutil.FailErr(t, "open writer conn", err)
 	defer func() { _ = writerConn.Close() }()
 	_, err = writerConn.ExecContext(t.Context(), `BEGIN IMMEDIATE`)
