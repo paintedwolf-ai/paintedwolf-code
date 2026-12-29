@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
-from typing import Any
+from typing import Any, Sequence
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -1664,15 +1664,37 @@ def _run_a12_restart_slots(
     return receipts
 
 
+def _select_tb07_slots(
+    *,
+    families: Sequence[str] | set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Validate and select TB07 sidecar slots before launching any sidecar."""
+    known_families = {s["family"] for s in TB07_SIDECAR_SLOT_SPECS}
+    wanted_fams: set[str] | None = None
+    if families is not None:
+        raw_fams = [str(f).strip().upper() for f in families]
+        if not raw_fams or any(not f for f in raw_fams) or len(raw_fams) != len(set(raw_fams)):
+            raise ValueError("select each TB07 family at most once and select at least one")
+        unknown_fams = sorted(set(raw_fams) - known_families)
+        if unknown_fams:
+            raise ValueError(f"Unknown TB07 families: {unknown_fams}")
+        wanted_fams = set(raw_fams)
+    selected = [s for s in TB07_SIDECAR_SLOT_SPECS if (wanted_fams is None or s["family"] in wanted_fams)]
+    if not selected:
+        raise ValueError("TB07 selection matched 0 slots")
+    return selected
+
+
 def run_tb07_sidecar_batch(
     out_dir: str | pathlib.Path,
     *,
     engine_bin: str | pathlib.Path | None = None,
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
-    families: set[str] | None = None,
+    families: Sequence[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Run all scheduled TB07 sidecar slots (default: all 39) and emit per-slot receipts + summary."""
+    selected = _select_tb07_slots(families=families)
     t0 = time.monotonic()
     out = pathlib.Path(out_dir).resolve()
     receipts_dir = out / "receipts"
@@ -1681,7 +1703,6 @@ def run_tb07_sidecar_batch(
     work_dir.mkdir(parents=True, exist_ok=True)
 
     prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
-    selected = [s for s in TB07_SIDECAR_SLOT_SPECS if (not families or s["family"] in families)]
 
     warmed_specs = [s for s in selected if s["family"] != "A12"]
     restart_specs = [s for s in selected if s["family"] == "A12"]
@@ -1741,6 +1762,17 @@ def run_tb07_sidecar_batch(
         receipt_paths.append(str(rpath))
         record_family_verdict(by_family, rec["family"], rec["verdict"])
 
+    passed_n = sum(1 for r in receipts if r["verdict"] == "pass")
+    failed_n = sum(1 for r in receipts if r["verdict"] == "fail")
+    unknown_n = sum(1 for r in receipts if r["verdict"] == "unknown")
+    all_passed = (
+        len(selected) > 0
+        and len(receipts) == len(selected)
+        and passed_n == len(selected)
+        and failed_n == 0
+        and unknown_n == 0
+        and len(batch_errors) == 0
+    )
     summary = {
         "schema": "wea-tb07-sidecar-summary-v1",
         "card": "TB07",
@@ -1749,9 +1781,11 @@ def run_tb07_sidecar_batch(
         "provenance": prov,
         "scheduled_slots": len(selected),
         "completed_slots": len(receipts),
-        "passed": sum(1 for r in receipts if r["verdict"] == "pass"),
-        "failed": sum(1 for r in receipts if r["verdict"] == "fail"),
-        "unknown": sum(1 for r in receipts if r["verdict"] == "unknown"),
+        "passed": passed_n,
+        "failed": failed_n,
+        "unknown": unknown_n,
+        "batch_errors": list(batch_errors),
+        "all_passed": all_passed,
         "by_family": by_family,
         "receipt_paths": receipt_paths,
         "failed_slots": [
@@ -1773,16 +1807,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--families", default=None, help="Optional comma-separated family filter (e.g. A01,A02)")
     args = parser.parse_args(argv)
 
-    fam_set = {f.strip().upper() for f in args.families.split(",") if f.strip()} if args.families else None
+    fam_list = [f.strip().upper() for f in args.families.split(",")] if args.families is not None else None
     summary = run_tb07_sidecar_batch(
         args.out_dir,
         engine_bin=args.engine_bin,
         engine_manifest=args.engine_manifest,
         engine_root=args.engine_root,
-        families=fam_set,
+        families=fam_list,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["failed"] == 0 and summary["unknown"] == 0 and summary["completed_slots"] == summary["scheduled_slots"] else 1
+    return 0 if summary["all_passed"] else 1
 
 
 if __name__ == "__main__":

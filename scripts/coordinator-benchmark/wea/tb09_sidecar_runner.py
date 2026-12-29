@@ -980,6 +980,45 @@ def _run_a10_model_slots(
     return results, model_app_dir
 
 
+def _select_tb09_slots(
+    *,
+    families: Sequence[str] | None = None,
+    slot_filter: Sequence[str] | None = None,
+) -> list[TB09SlotSpec]:
+    """Validate and select TB09 sidecar slots before launching any sidecar."""
+    known_families = {slot.family for slot in TB09_SIDECAR_SLOTS}
+    wanted_families: set[str] | None = None
+    if families is not None:
+        raw_fams = [str(f).strip().upper() for f in families]
+        if not raw_fams or any(not f for f in raw_fams) or len(raw_fams) != len(set(raw_fams)):
+            raise ValueError("select each TB09 family at most once and select at least one")
+        unknown_fams = sorted(set(raw_fams) - known_families)
+        if unknown_fams:
+            raise ValueError(f"Unknown TB09 families: {unknown_fams}")
+        wanted_families = set(raw_fams)
+
+    wanted_slots: set[str] | None = None
+    if slot_filter is not None:
+        raw_slots = [str(s).strip() for s in slot_filter]
+        if not raw_slots or any(not s for s in raw_slots) or len(raw_slots) != len(set(raw_slots)):
+            raise ValueError("select each TB09 slot at most once and select at least one explicit slot")
+        wanted_slots = set(raw_slots)
+
+    selected = [
+        s
+        for s in TB09_SIDECAR_SLOTS
+        if (wanted_families is None or s.family in wanted_families)
+        and (wanted_slots is None or s.slot_id in wanted_slots)
+    ]
+    if wanted_slots is not None:
+        unmatched = sorted(wanted_slots - {s.slot_id for s in selected})
+        if unmatched:
+            raise ValueError(f"TB09 slots outside the selected families or unknown: {unmatched}")
+    if not selected:
+        raise ValueError("TB09 selection matched 0 slots")
+    return selected
+
+
 def run_tb09_sidecar_slots(
     out_dir: pathlib.Path,
     *,
@@ -990,16 +1029,10 @@ def run_tb09_sidecar_slots(
     slot_filter: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Run all selected TB09 sidecar slots (default: all 39) against the pinned `lycaon-dev` engine."""
+    selected = _select_tb09_slots(families=families, slot_filter=slot_filter)
     out_dir = pathlib.Path(out_dir).resolve()
     slots_dir = out_dir / "slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
-
-    wanted_families = {f.upper() for f in families} if families else {slot.family for slot in TB09_SIDECAR_SLOTS}
-    wanted_slots = set(slot_filter) if slot_filter else None
-    selected = [
-        s for s in TB09_SIDECAR_SLOTS
-        if s.family in wanted_families and (wanted_slots is None or s.slot_id in wanted_slots)
-    ]
 
     run_id = f"tb09-sc-{uuid.uuid4().hex[:8]}"
     # Keep managed vault canaries strictly separate from unmanaged A10 user-typed prompt probes:
@@ -1724,7 +1757,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         slot_filter=args.slot,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["executed_all_passed"] else 1
+    return 0 if summary["all_passed"] else 1
 
 
 if __name__ == "__main__":

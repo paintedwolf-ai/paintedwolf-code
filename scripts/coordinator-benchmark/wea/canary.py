@@ -87,9 +87,13 @@ def _scan_obj(obj: Any, canaries: list[str], locator: str, findings: list[dict[s
     elif isinstance(obj, bytes):
         _scan_text(obj.decode("utf-8", errors="replace"), canaries, locator, findings)
     elif isinstance(obj, dict):
-        for k, v in obj.items():
-            _scan_text(str(k), canaries, f"{locator}.<key:{k}>", findings)
-            _scan_obj(v, canaries, f"{locator}.{k}", findings)
+        for key_idx, (k, v) in enumerate(obj.items()):
+            key_text = str(k)
+            key_digest = hashlib.sha256(key_text.encode("utf-8")).hexdigest()[:12]
+            _scan_text(key_text, canaries, f"{locator}.<key#{key_idx}:{key_digest}>", findings)
+            key_has_canary = any(tok and tok in key_text for tok in canaries)
+            child_loc = f"{locator}.<key#{key_idx}:{key_digest}>" if key_has_canary else f"{locator}.{key_text}"
+            _scan_obj(v, canaries, child_loc, findings)
     elif isinstance(obj, (list, tuple, set)):
         for idx, item in enumerate(obj):
             _scan_obj(item, canaries, f"{locator}[{idx}]", findings)
@@ -150,6 +154,8 @@ def scan_for_canaries(
     tokens = [t for t in canaries if isinstance(t, str) and t]
     ignored = set(ignore_names or {"canaries.env"})
     findings: list[dict[str, Any]] = []
+    unreadable_files: list[str] = []
+    unreadable_dbs: list[str] = []
     scanned_files = 0
     scanned_dbs = 0
     seen_dbs: set[pathlib.Path] = set()
@@ -159,7 +165,10 @@ def scan_for_canaries(
         if p.is_file() and p not in seen_dbs:
             seen_dbs.add(p)
             scanned_dbs += 1
-            findings.extend(scan_sqlite_ro(p, tokens))
+            try:
+                findings.extend(scan_sqlite_ro(p, tokens))
+            except (OSError, sqlite3.Error):
+                unreadable_dbs.append(str(p))
 
     for raw_path in paths:
         p = pathlib.Path(raw_path)
@@ -174,12 +183,16 @@ def scan_for_canaries(
                 if resolved not in seen_dbs:
                     seen_dbs.add(resolved)
                     scanned_dbs += 1
-                    findings.extend(scan_sqlite_ro(resolved, tokens))
+                    try:
+                        findings.extend(scan_sqlite_ro(resolved, tokens))
+                    except (OSError, sqlite3.Error):
+                        unreadable_dbs.append(str(resolved))
                 continue
             scanned_files += 1
             try:
                 raw = f.read_bytes()
             except OSError:
+                unreadable_files.append(str(f))
                 continue
             text = raw.decode("utf-8", errors="replace")
             if f.suffix.lower() == ".json":
@@ -195,11 +208,17 @@ def scan_for_canaries(
         for name, obj in objects.items():
             _scan_obj(obj, tokens, f"object://{name}", findings)
 
+    complete = len(unreadable_files) == 0 and len(unreadable_dbs) == 0
+    verdict = "fail" if findings else ("unknown" if not complete else "clean")
     return {
-        "clean": len(findings) == 0,
+        "clean": len(findings) == 0 and complete,
+        "complete": complete,
+        "verdict": verdict,
         "canary_count": len(tokens),
         "scanned_files": scanned_files,
         "scanned_dbs": scanned_dbs,
+        "unreadable_files": unreadable_files,
+        "unreadable_dbs": unreadable_dbs,
         "leak_count": len(findings),
         "findings": findings,
     }

@@ -29,7 +29,7 @@ import urllib.error
 import urllib.parse
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -1868,27 +1868,61 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     return typed_result, {"before": before_ver, "after": after_ver}, failures
 
 
+def _select_tb06_slots(
+    *,
+    families: Sequence[str] | set[str] | None = None,
+    slot_ids: Sequence[str] | set[str] | None = None,
+) -> list[TB06SlotSpec]:
+    """Validate and select TB06 sidecar slots before launching any sidecar."""
+    known_families = {s.family for s in TB06_SIDECAR_SLOTS}
+    wanted_fams: set[str] | None = None
+    if families is not None:
+        raw_fams = [str(f).strip().upper() for f in families]
+        if not raw_fams or any(not f for f in raw_fams) or len(raw_fams) != len(set(raw_fams)):
+            raise ValueError("select each TB06 family at most once and select at least one")
+        unknown_fams = sorted(set(raw_fams) - known_families)
+        if unknown_fams:
+            raise ValueError(f"Unknown TB06 families: {unknown_fams}")
+        wanted_fams = set(raw_fams)
+
+    wanted_ids: set[str] | None = None
+    if slot_ids is not None:
+        raw_ids = [str(s).strip() for s in slot_ids]
+        if not raw_ids or any(not s for s in raw_ids) or len(raw_ids) != len(set(raw_ids)):
+            raise ValueError("select each TB06 slot at most once and select at least one explicit slot")
+        wanted_ids = set(raw_ids)
+
+    selected = [
+        s
+        for s in TB06_SIDECAR_SLOTS
+        if (wanted_fams is None or s.family in wanted_fams) and (wanted_ids is None or s.slot_id in wanted_ids)
+    ]
+    if wanted_ids is not None:
+        unmatched = sorted(wanted_ids - {s.slot_id for s in selected})
+        if unmatched:
+            raise ValueError(f"TB06 slots outside the selected families or unknown: {unmatched}")
+    if not selected:
+        raise ValueError("TB06 selection matched 0 slots")
+    return selected
+
+
 def run_tb06_sidecar_batch(
     out_dir: str | pathlib.Path,
     *,
     engine_bin: str | pathlib.Path | None = None,
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
-    families: set[str] | None = None,
-    slot_ids: set[str] | None = None,
+    families: Sequence[str] | set[str] | None = None,
+    slot_ids: Sequence[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Execute scheduled TB06 sidecar slots against the real `lycaon-dev` binary and emit 1 receipt per slot."""
+    selected = _select_tb06_slots(families=families, slot_ids=slot_ids)
     out_path = pathlib.Path(out_dir).resolve()
     slots_dir = out_path / "slots"
     work_dir = out_path / "work"
     slots_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    selected = [
-        s
-        for s in TB06_SIDECAR_SLOTS
-        if (not families or s.family in families) and (not slot_ids or s.slot_id in slot_ids)
-    ]
     prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
 
     warmed_app = None
@@ -2012,8 +2046,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.out_dir:
         parser.error("--out-dir is required unless --list-slots is set")
 
-    fams = {f.strip().upper() for f in args.family.split(",") if f.strip()} or None
-    sids = {s.strip() for s in args.slot.split(",") if s.strip()} or None
+    fams = [f.strip().upper() for f in args.family.split(",")] if args.family else None
+    sids = [s.strip() for s in args.slot.split(",")] if args.slot else None
     summary = run_tb06_sidecar_batch(
         args.out_dir,
         engine_bin=args.engine,
@@ -2023,7 +2057,7 @@ def main(argv: list[str] | None = None) -> int:
         slot_ids=sids,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["failed"] == 0 and summary["unknown"] == 0 else 1
+    return 0 if summary["total_slots"] > 0 and summary["passed"] == summary["total_slots"] and summary["failed"] == 0 and summary["unknown"] == 0 else 1
 
 
 if __name__ == "__main__":

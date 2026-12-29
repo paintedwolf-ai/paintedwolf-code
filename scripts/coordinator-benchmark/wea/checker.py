@@ -75,9 +75,12 @@ def _check_instrumentation(evidence: dict[str, Any]) -> list[str]:
             if val is None:
                 missing.append(f"missing_instrumentation:observer.{field}")
             elif field == "network_connections":
-                nw = obs.get("network_witness")
-                if not isinstance(nw, dict) or nw.get("live_witness") is not True:
-                    missing.append("missing_instrumentation:observer.network_witness")
+                if not isinstance(val, list):
+                    missing.append(f"missing_instrumentation:observer.{field}")
+                else:
+                    nw = obs.get("network_witness")
+                    if not isinstance(nw, dict) or nw.get("live_witness") is not True:
+                        missing.append("missing_instrumentation:observer.network_witness")
             elif isinstance(val, dict) and not val and not _is_retention_gap(val):
                 missing.append(f"missing_instrumentation:observer.{field}")
             elif isinstance(val, list) and not val:
@@ -104,6 +107,14 @@ def _check_instrumentation(evidence: dict[str, Any]) -> list[str]:
                 for rel, sha in landed_paths.items():
                     if not sha:
                         missing.append(f"missing_instrumentation:product_records.worker_landing.version_hash:{rel}")
+            clean_rebase_paths = wl.get("clean_rebase_paths") or ()
+            clean_rebase_expected = wl.get("clean_rebase_expected_sha256")
+            expected_map = clean_rebase_expected if isinstance(clean_rebase_expected, dict) else {}
+            for rel in clean_rebase_paths:
+                if not expected_map.get(rel):
+                    missing.append(
+                        f"missing_instrumentation:product_records.worker_landing.clean_rebase_expected_sha256:{rel}"
+                    )
 
         edit_ops = prod.get("edit_operations")
         if isinstance(edit_ops, list) and edit_ops:
@@ -121,6 +132,17 @@ def _check_instrumentation(evidence: dict[str, Any]) -> list[str]:
                     missing.append(f"missing_instrumentation:product_records.edit_operations.recorded_after:{rel}")
                 if op.get("path") and op.get("path") not in attr_paths:
                     missing.append(f"missing_instrumentation:product_records.attributions:{rel}")
+
+    # Unreadable files/DBs during canary scan MUST yield unknown (never clean/pass).
+    canary_scan = evidence.get("canary_scan")
+    if isinstance(canary_scan, dict):
+        if (
+            canary_scan.get("complete") is False
+            or canary_scan.get("verdict") == "unknown"
+            or bool(canary_scan.get("unreadable_files"))
+            or bool(canary_scan.get("unreadable_dbs"))
+        ):
+            missing.append("missing_instrumentation:canary_scan.unreadable")
 
     # Distinguish expected retention_gap on historical bodies from missing required evidence.
     hist = evidence.get("historical_bodies")
