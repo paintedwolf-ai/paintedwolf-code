@@ -17,10 +17,13 @@ import (
 func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	projectID := testdbseed.DefaultProjectID
+	rootPath := t.TempDir()
+	rootID := "root-1"
+	testdbseed.InsertProjectRootWithID(t, sqlDB, projectID, rootID, rootPath)
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 
 	err := ledger.Record(t.Context(), sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{Path: "notes.txt"},
+		RecordLocation: sourceledger.RecordLocation{RootID: rootID, RootPath: rootPath, Path: "notes.txt"},
 		ProjectID:      projectID,
 		FileID:         "file-1",
 		Op:             api.SourceChangeOpWrite,
