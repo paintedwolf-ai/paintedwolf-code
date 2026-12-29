@@ -346,7 +346,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             return {"doc77": str(captured_project[0] / "notes-flatpak.txt")}
 
         def fake_list_instances(flatpak_bin, app_id, env):
-            if not captured_project:
+            if not captured_project or "inst-99" in kill_calls:
                 return []
             return [{"instance_id": "inst-99", "pid": 4200, "child_pid": 4205, "application": app_id}]
 

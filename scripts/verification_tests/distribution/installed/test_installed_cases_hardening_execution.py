@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -89,15 +91,16 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         fake_provider.__exit__.return_value = False
         fake_provider.observations = []
 
-        with ExitStack() as stack:
-            stack.enter_context(mock.patch.object(conversation, "InstalledApp", return_value=fake_app))
-            stack.enter_context(mock.patch.object(conversation, "ProviderFixture"))
-            stack.enter_context(mock.patch.object(conversation, "interactive_window", return_value={"visible": True}))
-            stack.enter_context(mock.patch.object(conversation, "add_keyless_provider_via_ui", return_value=("lbl", {}, {})))
-            stack.enter_context(mock.patch.object(conversation, "remove_provider_via_ui", return_value=False))
-            stack.enter_context(mock.patch.object(conversation, "first_credential_turn", return_value={}))
-            with self.assertRaises(CaseFailed):
-                conversation.keyless_onboarding_then_credential_turn({})
+        with tempfile.TemporaryDirectory() as tmp:
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(conversation, "InstalledApp", return_value=fake_app))
+                stack.enter_context(mock.patch.object(conversation, "ProviderFixture"))
+                stack.enter_context(mock.patch.object(conversation, "interactive_window", return_value={"visible": True}))
+                stack.enter_context(mock.patch.object(conversation, "add_keyless_provider_via_ui", return_value=("lbl", {}, {})))
+                stack.enter_context(mock.patch.object(conversation, "remove_provider_via_ui", return_value=False))
+                stack.enter_context(mock.patch.object(conversation, "first_credential_turn", return_value={}))
+                res = conversation.execute({}, "conversation", "provider-onboarding", Path(tmp))
+            self.assertEqual(res["status"], "failed")
 
         first = {"engine_pid": 100, "provider_id": "p1", "provider_label": "lbl",
                  "turn": {"session_id": "s1", "project_id": "proj1"}}
@@ -114,34 +117,52 @@ class InstalledCasesHardeningTests(unittest.TestCase):
 
     def test_flatpak_failed_editor_stop_fails_and_still_unexports_document(self):
         fake_app = mock.MagicMock()
-        fake_app.__enter__.return_value = fake_app
-        fake_app.__exit__.return_value = False
         fake_app.observations = {"session": {}}
+        captured_project = []
         unexport_calls = []
+        editor = {
+            "desktop_id": "org.gnome.TextEditor.desktop",
+            "app_id": "org.gnome.TextEditor",
+            "preset": "gnome-text-editor",
+            "display_name": "GNOME Text Editor",
+            "linux_cli": "gnome-text-editor",
+            "catalog_supported": True,
+            "shadowed_by_native_cli": False,
+        }
 
-        with tempfile.TemporaryDirectory() as tmp:
-            fixture = Path(tmp) / "doc.txt"
-            fixture.write_text("marker-text", encoding="utf-8")
-            with ExitStack() as stack:
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_list_flatpak_instances", side_effect=[
-                    [],
-                    [{"instance_id": "inst-9", "app_id": "org.example.Editor"}],
-                ]))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "InstalledApp", return_value=fake_app))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "DesktopUI"))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_configure_external_editor_in_settings", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_open_file_in_external_editor_via_ui", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_list_portal_documents", return_value={"doc-1": str(fixture)}))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_portal_exported_path", return_value=fixture))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_inspect_flatpak_editor_atspi", return_value={"marker_matched": True}))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_kill_flatpak_instance", return_value=1))
-                stack.enter_context(mock.patch.object(desktop_flatpak, "_unexport_portal_document",
-                                                      side_effect=lambda _b, doc_id, _e: (unexport_calls.append(doc_id) or 0)))
-                with self.assertRaises(CaseFailed):
-                    desktop_flatpak._run_ui_open_in_flatpak_editor(
-                        {}, "/usr/bin/flatpak", {"app_id": "org.example.Editor", "display_name": "Ed"},
-                        fixture, "marker-text", {},
-                    )
+        def fake_trigger(_app, project_dir, _fixture_name, display_name, *, timeout=30.0):
+            captured_project.append(project_dir)
+            return {"project_id": "proj-1", "editor_menu_item": display_name, "used_direct_open_in": False, "actions": []}
+
+        def fake_list_docs(_bin, _app_id, _env):
+            if not captured_project:
+                return {}
+            return {"doc-1": str(captured_project[0] / "notes-flatpak.txt")}
+
+        def fake_list_instances(_bin, app_id, _env):
+            if not captured_project:
+                return []
+            return [{"instance_id": "inst-9", "pid": 4200, "child_pid": 4205, "application": app_id}]
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_select_external_editor_via_ui",
+                                                  return_value={"selected_editor_label": "GNOME Text Editor", "actions": []}))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_trigger_open_fixture_in_editor_via_ui",
+                                                  side_effect=fake_trigger))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_list_portal_documents", side_effect=fake_list_docs))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_list_flatpak_instances", side_effect=fake_list_instances))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_validate_exported_path",
+                                                  side_effect=lambda _raw, orig, _uid: (orig, "doc-1")))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_inspect_flatpak_editor_atspi",
+                                                  return_value={"title_matched": True, "marker_matched": True,
+                                                                "observed_titles": [], "matched_app_names": []}))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_kill_flatpak_instance", return_value=1))
+            stack.enter_context(mock.patch.object(desktop_flatpak, "_unexport_portal_document",
+                                                  side_effect=lambda _b, doc_id, _e: (unexport_calls.append(doc_id) or 0)))
+            with self.assertRaises(CaseFailed):
+                desktop_flatpak._exercise_installed_app_flatpak_editor_ui(
+                    fake_app, "/usr/bin/flatpak", editor, {}, 1000, timeout=2.0
+                )
         self.assertEqual(unexport_calls, ["doc-1"])
 
     def test_performance_restart_judges_readable_starts_when_another_start_is_unreadable(self):
@@ -153,8 +174,10 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         readable = {"counters": {"bad": {"x": 99}}, "gauges": {"declared_waits": {}}}
 
         with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(performance, "SAMPLES", 2))
             stack.enter_context(mock.patch.object(performance, "InstalledApp", return_value=fake_app))
-            stack.enter_context(mock.patch.object(performance, "interactive_window", return_value={"visible": True}))
+            stack.enter_context(mock.patch("linux_release.installed_cases.desktop_ui.interactive_window",
+                                           return_value={"visible": True}))
             stack.enter_context(mock.patch.object(performance, "process_identity", return_value={"pid": 123}))
             stack.enter_context(mock.patch.object(performance.work_snapshot, "enable_snapshot", return_value={}))
             stack.enter_context(mock.patch.object(performance.work_snapshot, "disable_snapshot"))
@@ -167,7 +190,7 @@ class InstalledCasesHardeningTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(performance.work_snapshot, "judge_waits", return_value=[]))
             stack.enter_context(mock.patch.object(performance.work_snapshot, "judge_fixed_waits", return_value=[]))
             stack.enter_context(mock.patch.object(performance.work_snapshot, "wait_evidence", return_value={}))
-            facts, _ = performance.restart_timings({}, launches=2)
+            facts, _ = performance.start_samples({})
 
         self.assertIn("restart-analogs-unread", facts["remaining_requirements"])
         self.assertTrue(any(f.get("analog") == "startup.bad" and f.get("sample_index") == 1 for f in facts["failures"]))
@@ -210,24 +233,37 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         fake_ui.__enter__.return_value = fake_ui
         fake_ui.__exit__.return_value = False
 
+        def fake_subproc(cmd, **_kwargs):
+            if "--current" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="Screen 0: current 1280 x 800\n   800x600 60.0\n", stderr="")
+            if "search" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="12345\n", stderr="")
+            if "getwindowgeometry" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="WIDTH=600\nHEIGHT=400\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
         with tempfile.TemporaryDirectory() as tmp:
             target_dir = Path(tmp) / "picked"
             target_dir.mkdir()
             uri = target_dir.as_uri()
             with ExitStack() as stack:
+                stack.enter_context(mock.patch.dict(os.environ, {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"}, clear=False))
+                stack.enter_context(mock.patch.object(desktop_portal_files.shutil, "which", return_value="/usr/bin/fake"))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "InstalledApp", return_value=fake_app))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "DesktopUI", return_value=fake_ui))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", return_value=fake_monitor))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_check_portal_available"))
+                stack.enter_context(mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_subproc))
+                stack.enter_context(mock.patch.object(desktop_portal_files.time, "sleep"))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "_verify_app_alive_and_focused", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_portal_files, "_click_open_folder", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_portal_files, "_find_portal_window_geometry",
-                                                      return_value={"width": 600, "height": 400}))
-                stack.enter_context(mock.patch.object(desktop_portal_files, "_select_folder_in_portal_dialog", return_value={}))
-                stack.enter_context(mock.patch.object(desktop_portal_files, "_parse_open_file_responses",
-                                                      return_value=[{"code": 0, "uris": [uri]}]))
-                stack.enter_context(mock.patch.object(desktop_portal_files.shutil, "which", return_value=None))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value=[]))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value=[]))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_click_open_folder", return_value="Open"))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", return_value={}))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_parse_open_file_calls",
+                                                      return_value=[{"request_path": "/req/1"}]))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "_parse_accepted_folder_uris",
+                                                      return_value=[uri]))
                 stack.enter_context(mock.patch.object(desktop_portal_files.tempfile, "mkdtemp", return_value=str(target_dir)))
                 with self.assertRaises(CaseFailed):
                     desktop_portal_files._verify_small_screen_geometry_and_folder_return({})
@@ -308,8 +344,10 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             responses = [
-                {"exit_code": 0, "stdout": "http://127.0.0.1:1001", "stderr": ""},
+                {"exit_code": 0, "stdout": "http://127.0.0.1:1003", "stderr": ""},
                 {"exit_code": 0, "stdout": "http://127.0.0.1:1002", "stderr": ""},
+                {"exit_code": 0, "stdout": "http://127.0.0.1:1001", "stderr": ""},
+                {"exit_code": 0, "stdout": "http://127.0.0.1:1003", "stderr": ""},
                 {"exit_code": 0, "stdout": "http://127.0.0.1:1001", "stderr": ""},
                 {"exit_code": 0, "stdout": "direct", "stderr": ""},
                 {"exit_code": 0, "stdout": "http://127.0.0.1:1001", "stderr": ""},
@@ -326,11 +364,11 @@ class InstalledCasesHardeningTests(unittest.TestCase):
             fake_ports = [1001, 1002, 1003, 1004]
             fake_socks = [mock.MagicMock() for _ in fake_ports]
             with ExitStack() as stack:
-                stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_find_pw_system_proxy", return_value="/bin/pw"))
-                stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_bind_ephemeral_port",
+                stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_installed_pw_binary", return_value="/bin/pw"))
+                stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_bind_ephemeral_loopback_port",
                                                       side_effect=list(zip(fake_socks, fake_ports))))
                 stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_run_pw_system_proxy", side_effect=fake_run))
-                res = desktop_kconfig_proxy.execute_kconfig_proxy_inheritance({}, root)
+                res = desktop_kconfig_proxy.execute_inherited_and_immutable_kconfig({}, root)
             self.assertEqual(res["status"], "failed")
 
 
