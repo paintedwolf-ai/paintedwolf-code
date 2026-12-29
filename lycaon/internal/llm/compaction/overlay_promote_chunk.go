@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -47,8 +48,8 @@ func TrimOverlayPromoteChunk(content string) (string, bool) {
 	return out, true
 }
 
-func overlayPromoteChunkMinimal(result api.OverlayToolResult) api.OverlayToolResult {
-	out := api.OverlayToolResult{
+func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
+	out := tooloutput.OverlayToolResult{
 		ResultHandle:              result.ResultHandle,
 		Mode:                      result.Mode,
 		Status:                    result.Status,
@@ -115,7 +116,7 @@ func capOverlayPromoteBranchDelta(delta string) string {
 	return delta[:overlayPromoteChunkBranchDeltaMax] + "\n…"
 }
 
-func overlayPromoteHasConflictPath(result api.OverlayToolResult) bool {
+func overlayPromoteHasConflictPath(result tooloutput.OverlayToolResult) bool {
 	if result.StatusCounts[api.WorkerPromotePathOutcomeConflict] > 0 {
 		return true
 	}
@@ -128,7 +129,7 @@ func overlayPromoteHasConflictPath(result api.OverlayToolResult) bool {
 }
 
 type overlayPromoteInspection struct {
-	result       api.OverlayToolResult
+	result       tooloutput.OverlayToolResult
 	banners      string
 	protected    bool
 	validPayload bool

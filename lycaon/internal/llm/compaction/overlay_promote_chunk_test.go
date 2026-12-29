@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +36,7 @@ func TestIsOverlayPromoteConflictProtected(t *testing.T) {
 }
 
 func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
-	in := api.OverlayToolResult{
+	in := tooloutput.OverlayToolResult{
 		ResultHandle: "ov-1",
 		Mode:         "preview",
 		SpillPath:    "promote-spills/ov-1.json",
