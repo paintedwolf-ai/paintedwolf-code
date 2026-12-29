@@ -1044,4 +1044,39 @@ describe("the chat a comparison reads", () => {
     setSidebarScope(PROJECT, { kind: "commit" });
     expect(resolve).toHaveBeenCalledTimes(2);
   });
+
+  it("excludes newly changed files from retained Seen list when reading Seen fails", async () => {
+    setSidebarScope(PROJECT, { kind: "new" });
+    const seenRow = (id: string, path: string) => ({
+      file_id: id,
+      root_id: "r1",
+      path,
+      through_ordinal: 1,
+      seen_at: "2026-01-01T00:00:00Z",
+      tip: { state: "content" as const, sha256: `sha-${id}` },
+      effects: [{ id: `e-${id}`, ordinal: 1, op: "write" as const, origin: "agent" as const, at: "2026-01-01T00:00:00Z" }],
+    });
+
+    const firstClient = stubClient({
+      listProjectSourceWalk: walk(() => ok([])),
+      listProjectSourceSeen: vi.fn(async () => ({
+        files: [seenRow("file-a.ts", "a.ts"), seenRow("file-b.ts", "b.ts")],
+        next_cursor: "cursor-2",
+      })),
+    });
+    await resolveScope(PROJECT, firstClient, SUBJECT);
+    expect(resolvedScope(PROJECT).seen.map((f) => f.path)).toEqual(["a.ts", "b.ts"]);
+    expect(resolvedScope(PROJECT).seenMore).toBe(true);
+
+    // a.ts becomes new again, while reading Seen fails.
+    const secondClient = stubClient({
+      listProjectSourceWalk: walk(() => ok([file("a.ts", { changeId: "c2" })])),
+      listProjectSourceSeen: vi.fn(async () => { throw new Error("seen unavailable"); }),
+    });
+    await resolveScope(PROJECT, secondClient, SUBJECT);
+
+    expect(resolvedScope(PROJECT).files.map((f) => f.path)).toEqual(["a.ts"]);
+    expect(resolvedScope(PROJECT).seen.map((f) => f.path)).toEqual(["b.ts"]);
+    expect(resolvedScope(PROJECT).seenMore).toBe(true);
+  });
 });
