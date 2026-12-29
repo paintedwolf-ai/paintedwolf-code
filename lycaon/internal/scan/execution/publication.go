@@ -7,6 +7,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (r *Runner) publishWarming(ctx context.Context) {
@@ -38,15 +39,33 @@ func (r *Runner) publishWarming(ctx context.Context) {
 			continue
 		}
 		r.clearPublishAttempts(id)
+		rec, getErr := r.readScan(ctx, id)
+		if getErr != nil || rec == nil {
+			continue
+		}
 		message := fmt.Sprintf("publish source snapshot: %v", err)
 		won, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
 		if markErr != nil || !won {
 			continue
 		}
-		if rec, getErr := r.reads.Get(ctx, id); getErr == nil && rec != nil {
-			r.notifyTerminal(ctx, rec)
+		if stored, readErr := r.readScan(ctx, id); readErr == nil && stored != nil {
+			r.notifyTerminal(ctx, stored)
+			continue
 		}
+		rec.Status = api.CodeScanStatusFailed
+		rec.FailureCode = scanbase.FailureSourceUnavailable
+		rec.Error = message
+		now := time.Now().UTC()
+		rec.CompletedAt = &now
+		r.notifyTerminal(ctx, rec)
 	}
+}
+
+func (r *Runner) readScan(ctx context.Context, id string) (*api.CodeScan, error) {
+	if r.getScanForNotify != nil {
+		return r.getScanForNotify(ctx, id)
+	}
+	return r.reads.Get(ctx, id)
 }
 
 func (r *Runner) notePublishFailure(id string) int {
