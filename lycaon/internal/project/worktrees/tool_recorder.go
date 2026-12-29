@@ -77,8 +77,7 @@ func (r *ToolUsageRecorder) ResolvePathCheckout(projectID, targetPath string) (t
 	}
 	ctx := r.Inventory.baseCtx
 	projectID = strings.TrimSpace(projectID)
-	targetPath = strings.TrimSpace(targetPath)
-	if projectID == "" || targetPath == "" {
+	if projectID == "" || strings.TrimSpace(targetPath) == "" {
 		return tools.ResolvedCheckoutPath{}, false
 	}
 	reg, ok := gitrepo.ContainingRegisteredCheckout(targetPath)
