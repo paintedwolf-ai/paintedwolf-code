@@ -191,6 +191,7 @@ export function ProvidersPanel(props: Props) {
     flattenGroupedProviders(groups()).length;
 
   const clearKind = () => {
+    resetPendingAdd();
     setForm(emptyForm());
   };
 
