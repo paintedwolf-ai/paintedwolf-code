@@ -12,6 +12,8 @@ import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts
 import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
 import { resetComposerDocumentStoreForTests, stageComposerMutation } from "../../chat/composer/composer-document-store.ts";
 import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
+import { mockAttachmentCapabilities } from "../../api/mocks/fixtures.ts";
+import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 import type { WorkflowRun } from "../../api/types.ts";
 
 describe("Composer /exit with staged attachments", () => {
@@ -50,6 +52,11 @@ describe("Composer /exit with staged attachments", () => {
     appStore.actions.setCurrentSession(session);
     resetSessionSnapshotReads(appStore);
     bindAppConnection(connectionServicesFixture({ app: appStore }));
+    setPreflightReport({
+      overall: "ok",
+      probes: [],
+      attachment_capabilities: mockAttachmentCapabilities,
+    });
     const activeRun: WorkflowRun = {
       id: "run-1",
       session_id: sessionId,
@@ -91,6 +98,7 @@ describe("Composer /exit with staged attachments", () => {
       appStore,
       recents: {
         record: vi.fn(async () => undefined),
+        recordSessionActivity: vi.fn(async () => undefined),
         touch: vi.fn(async () => undefined),
       } as never,
       projects: { state: { projects: [] } } as never,
@@ -110,7 +118,7 @@ describe("Composer /exit with staged attachments", () => {
     ));
 
     const blobId = "1".repeat(64);
-    await stageComposerMutation({ projectId, sessionId }, [
+    const staged = await stageComposerMutation({ projectId, sessionId }, [
       {
         id: "att-notes",
         kind: "text",
@@ -121,6 +129,7 @@ describe("Composer /exit with staged attachments", () => {
         preview: "notes",
       },
     ]);
+    expect(staged).toEqual({ ok: true });
     flush();
     await waitFor(() => expect(view.getAllByTestId("composer-attachment-chip")).toHaveLength(1));
 
