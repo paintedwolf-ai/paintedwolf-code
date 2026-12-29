@@ -19,12 +19,14 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 	zero := 0.0
 	nonzero := 0.7
 
+	thinkingOff := false
+	thinkingOn := true
 	thinkingModes := []struct {
 		name     string
 		override *modelcall.ThinkingOverride
 	}{
-		{name: "thinking_off", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeOff}},
-		{name: "thinking_on", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeOn, Effort: "medium"}},
+		{name: "thinking_off", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeFixed, Enabled: &thinkingOff}},
+		{name: "thinking_on", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeFixed, Enabled: &thinkingOn, Effort: "medium"}},
 	}
 
 	for _, tm := range thinkingModes {
@@ -45,7 +47,7 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 						ID:          "test-model",
 						Temperature: tc.temp,
 						Thinking: &modelinfo.ThinkingCapabilities{
-							State:      api.ThinkingCapabilitySupported,
+							State:      api.ThinkingCapabilityStateSupported,
 							Efforts:    []string{"low", "medium", "high"},
 							CanEnable:  true,
 							CanDisable: true,
@@ -188,7 +190,7 @@ func TestReasoningFallbackCachedForDefaultModel(t *testing.T) {
 		ID:              "default-thinking-model",
 		ReasoningEffort: "medium",
 		Thinking: &modelinfo.ThinkingCapabilities{
-			State:      api.ThinkingCapabilitySupported,
+			State:      api.ThinkingCapabilityStateSupported,
 			Efforts:    []string{"low", "medium", "high"},
 			CanEnable:  true,
 			CanDisable: true,
@@ -222,7 +224,7 @@ func TestWireProvenanceOmitsNonCallableTools(t *testing.T) {
 		Model:    "test-model",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
 		Tools:    []tools.ToolMeta{{Name: "read_file", Description: "read"}},
-		ToolUse:  modelcall.ToolUseNone,
+		ToolUse:  modelcall.ToolUseForbidden,
 		Provenance: &modelcall.PromptProvenance{
 			Sources: []modelcall.PromptSourceEntry{
 				{SourceID: "tools:read_file", Tier: modelcall.PromptSourceTierTools, MessageIndex: -1},
