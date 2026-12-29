@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceWalkEffect, SourceWalkFile } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { sourceReaderFixture } from "../../test/source-reader-fixture.ts";
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { diffsFileChange, diffsFileWrites, diffsRowSource, gitDiffsRowSource, type DiffsRowContext } from "./diffs-row-source.ts";
 import type { DiffsAddress, GitDiffsAddress } from "./diffs-address.ts";
@@ -159,5 +161,60 @@ describe("a changed file presented as a diff row", () => {
     );
     expect(gitRow.isBinary?.(null)).toBe(true);
     expect(gitRow.noopNote).toBe("This file is binary and cannot be shown as a text diff.");
+  });
+
+  it("refreshes cached turn reader content when a running turn writes again while keeping finished turns cached", async () => {
+    let text = "first write\n";
+    const loader = vi.fn(async () => ({
+      in_range: true,
+      location_changed: false,
+      before: { state: "content" as const, size_bytes: 4, availability: "available" as const, content: "old\n" },
+      after: { state: "content" as const, size_bytes: text.length, availability: "available" as const, content: text },
+    }));
+    const reader = sourceReaderFixture(loader);
+    const client = stubClient({ ...reader.methods });
+    const ctx = { ...context(TURN), client: () => client };
+
+    // Initial read of a running turn's first write.
+    const firstFile = file([effect("w1", 1, "write")], { tip: { state: "content", sha256: "sha-1" } });
+    const firstAccess = diffsRowSource(ctx, firstFile).access(null);
+    expect(firstAccess).toBeDefined();
+    expect(await firstAccess!.content("after")).toBe("first write\n");
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // Returning to a finished turn with unchanged writes reuses the cached reader.
+    const sameFile = file([effect("w1", 1, "write")], { tip: { state: "content", sha256: "sha-1" } });
+    const cachedAccess = diffsRowSource(ctx, sameFile).access(null);
+    expect(cachedAccess).toBe(firstAccess);
+    expect(await cachedAccess!.content("after")).toBe("first write\n");
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // While the turn is running, a second write lands; returning must fetch the new text.
+    text = "second write\n";
+    const updatedFile = file([effect("w1", 1, "write"), effect("w2", 2, "write")], {
+      tip: { state: "content", sha256: "sha-2" },
+    });
+    const updatedAccess = diffsRowSource(ctx, updatedFile).access(null);
+    expect(updatedAccess).not.toBe(firstAccess);
+    expect(await updatedAccess!.content("after")).toBe("second write\n");
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the commit op for net change even when earlier history created the file, while keeping revisions and turns intact", () => {
+    const committedThenModified = file(
+      [effect("e-create", 1, "create"), effect("e-write", 2, "write")],
+      { commit: { head: "abc", status: " M", op: "write", availability: "available", history_truncated: false } },
+    );
+    // Net comparison in commit scope follows the commit op ("changed"), not the old create ("added").
+    expect(diffsFileChange(committedThenModified)).toBe("changed");
+    const row = diffsRowSource(context(LENS), committedThenModified);
+    expect(row.change(null)).toBe("changed");
+    // Individual revisions keep their own op.
+    expect(row.change(0)).toBe("added");
+    expect(row.change(1)).toBe("changed");
+
+    // Turn comparisons without a commit op still classify from their own writes.
+    const turnCreatedThenModified = file([effect("e-create", 1, "create"), effect("e-write", 2, "write")]);
+    expect(diffsFileChange(turnCreatedThenModified)).toBe("added");
   });
 });

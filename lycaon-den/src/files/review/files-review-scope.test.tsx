@@ -86,3 +86,53 @@ it("refreshes the addressed comparison and releases the resolver while the Files
     vi.useRealTimers();
   }
 });
+
+it("resolves chat A's turn when returning from chat B after switching from commit to turn scope on a shared checkout", async () => {
+  const project = "review-scope-chat-a-b-a";
+  const [chat, setChat] = createSignal({ id: "chat-a", title: "Chat A", current_turn: 5 });
+  const read = vi.fn<LycaonClient["listProjectSourceWalk"]>(async (_project, options) => ({
+    baseline: options?.baseline ?? "",
+    files: [], git_changes: [], commands: [], turns: [], commit_available: true,
+  }));
+  const client = stubClient({ listProjectSourceWalk: read });
+  const appStore = { state: { get currentSession() { return chat(); } } } as unknown as AppStore;
+  setSidebarScope(project, { kind: "commit" });
+
+  function Probe() {
+    createFilesReviewScope({
+      projectId: () => project,
+      client: () => client,
+      appStore,
+      chatSessionId: () => chat().id,
+      sessionScoped: () => false,
+      refreshWatchCoverage: async () => undefined,
+    });
+    return null;
+  }
+
+  const view = render(() => (
+    <ResidentPresenceProvider presence="active">
+      <Probe />
+    </ResidentPresenceProvider>
+  ));
+
+  try {
+    // 1. Show commit scope in chat A (turn 5, shared checkout).
+    await waitFor(() => expect(resolvedScope(project).status).toBe("ready"));
+    expect(resolvedScope(project).baseline).toBe("commit");
+
+    // 2. Switch to chat B (same turn 5, shared checkout).
+    setChat({ id: "chat-b", title: "Chat B", current_turn: 5 });
+    await waitFor(() => expect(resolvedLensView(project).subjectTitle).toBe("Chat B"));
+
+    // 3. Choose turn scope while on chat B.
+    setSidebarScope(project, { kind: "turn" });
+    await waitFor(() => expect(resolvedScope(project).baseline).toBe("turn:chat-b,5"));
+
+    // 4. Return to chat A: the pane must resolve chat A's turn, not keep chat B's turn.
+    setChat({ id: "chat-a", title: "Chat A", current_turn: 5 });
+    await waitFor(() => expect(resolvedScope(project).baseline).toBe("turn:chat-a,5"));
+  } finally {
+    view.unmount();
+  }
+});
