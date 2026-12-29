@@ -147,24 +147,26 @@ const (
 
 // widgetFaults breaks one invariant each.
 type widgetFaults struct {
-	undeclaredStatus bool // a read answers a status it does not declare
-	genericNotFound  bool // an unknown widget answers `not_found`
-	childCodeWins    bool // an unknown widget under getPart answers the part's code
-	lenientBodies    bool // bodies decode without media type, strictness, or bound
-	clampsLimit      bool // an out-of-range limit is served
-	writesOnRead     bool // a read changes host state
-	echoesSecret     bool // a read reveals the stored token, base64-encoded
-	rawMessage       bool // a 404 carries Go error text as its message
-	undeclaredDetail bool // a 404 carries a details key its notice does not declare
-	refusesCreate    bool // createPart refuses every valid body
-	rowPerReplay     bool // renameWidget stores a row for every replay of a key
-	acceptsReuse     bool // renameWidget applies a different body under a used key
-	ignoresLimit     bool // listWidgets answers every row whatever the limit
-	labelsWidget     bool // getWidget answers a string label
-	numbersLabel     bool // getWidget answers its label as a number
-	unguardedRoute   bool // getPart is registered without the bearer check
-	writesPastEffect bool // getPart also writes widgets, beyond its declared index
-	racesFirstUse    bool // renameWidget requests racing on a new key each store a row
+	undeclaredStatus    bool // a read answers a status it does not declare
+	genericNotFound     bool // an unknown widget answers `not_found`
+	childCodeWins       bool // an unknown widget under getPart answers the part's code
+	lenientBodies       bool // bodies decode without media type, strictness, or bound
+	clampsLimit         bool // an out-of-range limit is served
+	writesOnRead        bool // a read changes host state
+	echoesSecret        bool // a read reveals the stored token, base64-encoded
+	rawMessage          bool // a 404 carries Go error text as its message
+	undeclaredDetail    bool // a 404 carries a details key its notice does not declare
+	refusesCreate       bool // createPart refuses every valid body
+	rowPerReplay        bool // renameWidget stores a row for every replay of a key
+	acceptsReuse        bool // renameWidget applies a different body under a used key
+	ignoresLimit        bool // listWidgets answers every row whatever the limit
+	labelsWidget        bool // getWidget answers a string label
+	numbersLabel        bool // getWidget answers its label as a number
+	unguardedRoute      bool // getPart is registered without the bearer check
+	writesPastEffect    bool // getPart also writes widgets, beyond its declared index
+	racesFirstUse       bool // renameWidget requests racing on a new key each store a row
+	conflictAfterPrereq bool // renameWidget answers 409 after its first success (e.g. from preparation)
+	wrongPageRow        bool // listWidgets returns a different row identity when walked one row at a time
 }
 
 // widgetAPI serves widgetSpec through the production responder.
@@ -226,7 +228,11 @@ func (a *widgetAPI) listWidgets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if page.Cursor == widgetSecondPage {
-		rows = rows[1:]
+		if a.faults.wrongPageRow {
+			rows = []any{map[string]any{"id": "00000000-0000-4000-8000-000000000099"}}
+		} else {
+			rows = rows[1:]
+		}
 	}
 	answer := map[string]any{"widgets": rows}
 	if page.Limit < len(rows) && !a.faults.ignoresLimit {
@@ -320,6 +326,10 @@ func (a *widgetAPI) renameWidget(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.faults.racesFirstUse && a.raceFirstUse(in.OperationID) {
 		a.mu.Lock()
+		if a.faults.conflictAfterPrereq && len(a.renames) > 0 {
+			a.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "")
+			return
+		}
 		a.renames = append(a.renames, widgetRename{key: in.OperationID, label: in.Label})
 		a.mu.Unlock()
 		httpio.WriteJSON(w, http.StatusOK, map[string]any{"id": fixtureWidgetID, "label": in.Label})
@@ -336,6 +346,10 @@ func (a *widgetAPI) renameWidget(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpio.WriteJSON(w, http.StatusOK, map[string]any{"id": fixtureWidgetID, "label": done.label})
+		return
+	}
+	if a.faults.conflictAfterPrereq && len(a.renames) > 0 {
+		a.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "")
 		return
 	}
 	a.renames = append(a.renames, widgetRename{key: in.OperationID, label: in.Label})

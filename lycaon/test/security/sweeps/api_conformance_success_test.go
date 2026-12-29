@@ -142,8 +142,10 @@ func (s *conformanceSweep) probeSuccessPaths(ctx context.Context, stages ...succ
 		}
 		if op.keyed() {
 			s.checkIdempotent(ctx, ex)
+			s.outcomes.replayedOps[op.ID] = true
 			if op.ID == s.firstUseOp {
 				s.checkConcurrentFirstUse(ctx, ex)
+				s.outcomes.concurrentFirstUseOps[op.ID] = true
 			}
 			s.outcomes.replayed++
 		}
@@ -274,8 +276,15 @@ func (s *conformanceSweep) checkCoverage() {
 	}
 	keyed := 0
 	for _, op := range s.ops {
-		if op.keyed() {
-			keyed++
+		if !op.keyed() {
+			continue
+		}
+		keyed++
+		if !s.outcomes.replayedOps[op.ID] {
+			s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "replay", "keyed operation was never replayed; last answer %s", s.outcomes.lastAnswer[op.ID])
+		}
+		if op.ID == s.firstUseOp && !s.outcomes.concurrentFirstUseOps[op.ID] {
+			s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "concurrent first use", "concurrent first-use check never ran; last answer %s", s.outcomes.lastAnswer[op.ID])
 		}
 	}
 	s.findings.note("success path: %d of %d operations answered a validated success", covered, len(s.ops))

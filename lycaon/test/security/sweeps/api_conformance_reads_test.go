@@ -800,12 +800,19 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 		version int64
 		err     error
 	}
+	waitingOnQuiesce := make(chan struct{})
+	baseQuiesce := effects.quiesce
+	effects.quiesce = func(qctx context.Context) error {
+		close(waitingOnQuiesce)
+		return baseQuiesce(qctx)
+	}
 	marked := make(chan markResult, 1)
 	go func() {
 		v, err := effects.mark(ctx)
 		marked <- markResult{version: v, err: err}
 	}()
 
+	<-waitingOnQuiesce
 	select {
 	case res := <-marked:
 		t.Fatalf("mark returned (%+v) while background file operation commit was still held", res)

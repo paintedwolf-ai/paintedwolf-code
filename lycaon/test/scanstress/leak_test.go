@@ -58,11 +58,16 @@ func TestRepeatedInterruptsStayBounded(t *testing.T) {
 	// One interrupted run first, so lazily allocated resources exist before the baseline.
 	warmCtx, warmCancel := context.WithCancel(t.Context())
 	warmObs := startObserver(t, 200*time.Millisecond)
+	warmDone := make(chan error, 1)
 	go func() {
-		_, _ = scanner.Run(warmCtx, scan.ScanRequest{ProjectDir: project, Categories: []api.ScanCategory{api.ScanCategorySAST}})
+		_, err := scanner.Run(warmCtx, scan.ScanRequest{ProjectDir: project, Categories: []api.ScanCategory{api.ScanCategorySAST}})
+		warmDone <- err
 	}()
 	awaitEngineRunning(t)
 	warmCancel()
+	if err := <-warmDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("warm-up canceled scan returned %v, want context.Canceled", err)
+	}
 	awaitNoEngineProcesses(t)
 	warmObs.finish()
 	runtime.GC()

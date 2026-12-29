@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -63,13 +64,33 @@ func TestChatStreamingTwoChannelE2E(t *testing.T) {
 		t.Fatal("joined token stream is empty")
 	}
 
-	// Flush debounced project events.
-	if hub := h.MemoryHub(); hub != nil {
-		hub.FlushDebounced()
+	// Flush debounced project events, then publish a post-turn marker so we drain
+	// every event produced during the turn (including late LLM events) before checking.
+	hub := h.MemoryHub()
+	if hub == nil {
+		t.Fatal("in-memory event hub missing")
 	}
-	collected := collectHubUntil(t, hubEvents, func(seen map[string]int) bool {
-		return seen[string(wire.EventTopicSession)] >= 1
-	})
+	hub.FlushDebounced()
+	const markerID = "post-turn-stream-marker"
+	testutil.FailErr(t, "publish post-turn marker", hub.Publish(t.Context(), wire.EventTopicProject, events.PublishKey{Project: project.ID}, map[string]string{
+		"marker": markerID,
+	}))
+	collected := map[string][]wire.EventEnvelope{}
+	for {
+		select {
+		case env, ok := <-hubEvents:
+			if !ok {
+				t.Fatal("project hub stream closed before post-turn marker arrived")
+			}
+			collected[string(env.Topic)] = append(collected[string(env.Topic)], env)
+			if env.Topic == wire.EventTopicProject && strings.Contains(string(env.Data), markerID) {
+				goto drained
+			}
+		case <-t.Context().Done():
+			t.Fatalf("timed out waiting for post-turn marker on project hub (seen=%d topics)", len(collected))
+		}
+	}
+drained:
 	hubCancel()
 
 	sessionEnvelopes := collected[string(wire.EventTopicSession)]

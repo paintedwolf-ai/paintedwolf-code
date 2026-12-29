@@ -103,6 +103,7 @@ func conformanceHostLookup(t *testing.T, h *wiring.Harness) conformanceHostIDs {
 // sweep runs.
 type conformanceEventCapture struct {
 	unsubscribe func()
+	closeReason func() events.CloseReason
 	done        chan struct{}
 	mu          sync.Mutex
 	events      []wire.EventEnvelope
@@ -110,9 +111,9 @@ type conformanceEventCapture struct {
 
 func startConformanceEventCapture(t *testing.T, hub *events.MemoryHub) *conformanceEventCapture {
 	t.Helper()
-	ch, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
+	ch, unsubscribe, closeReason, err := hub.SubscribeWithCloseReason(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to every event", err)
-	c := &conformanceEventCapture{unsubscribe: unsubscribe, done: make(chan struct{})}
+	c := &conformanceEventCapture{unsubscribe: unsubscribe, closeReason: closeReason, done: make(chan struct{})}
 	go func() {
 		defer close(c.done)
 		for env := range ch {
@@ -130,14 +131,33 @@ func startConformanceEventCapture(t *testing.T, hub *events.MemoryHub) *conforma
 // events, so it fails the sweep.
 func (c *conformanceEventCapture) stop(t *testing.T) []wire.EventEnvelope {
 	t.Helper()
-	select {
-	case <-c.done:
-		t.Fatal("the event capture fell behind and the hub dropped it")
-	default:
-	}
 	c.unsubscribe()
 	<-c.done
+	if c.closeReason != nil && c.closeReason() == events.CloseReasonBufferOverflow {
+		t.Fatal("the event capture fell behind and the hub dropped it")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]wire.EventEnvelope(nil), c.events...)
+}
+
+func TestConformanceEventCaptureDetectsOverflowBeforeDrain(t *testing.T) {
+	t.Parallel()
+	hub := events.NewMemoryHub()
+	ch, unsubscribe, closeReason, err := hub.SubscribeWithCloseReason(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe", err)
+	defer unsubscribe()
+
+	// Fill past SubscriberBufferSize without draining ch so the hub drops the
+	// subscriber while buffered events remain unread.
+	for i := 0; i <= events.SubscriberBufferSize+4; i++ {
+		testutil.FailErr(t, "publish", hub.Publish(t.Context(), wire.EventTopicProject, events.PublishKey{}, map[string]int{"i": i}))
+	}
+	if len(ch) == 0 {
+		t.Fatal("expected buffered events still unread in channel")
+	}
+	unsubscribe()
+	if got := closeReason(); got != events.CloseReasonBufferOverflow {
+		t.Fatalf("closeReason = %q, want %q", got, events.CloseReasonBufferOverflow)
+	}
 }

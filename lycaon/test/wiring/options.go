@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -29,6 +30,7 @@ type options struct {
 	autoCompleteLegs        bool
 	replaceManifests        map[string]workflowdef.Manifest
 	useBundledScanners      bool
+	scanRegistry            scan.CodeScannerRegistry
 	coordinatorLoopDisabled bool
 	productionCostPricer    bool
 	secretMatcher           *secretmatch.Matcher
@@ -166,6 +168,13 @@ func WithAutoCompleteLegs() Option {
 func WithBundledScanners() Option {
 	return func(o *options) {
 		o.useBundledScanners = true
+	}
+}
+
+// WithScanRegistry injects a custom scanner registry for deterministic scan lifecycle tests.
+func WithScanRegistry(reg scan.CodeScannerRegistry) Option {
+	return func(o *options) {
+		o.scanRegistry = reg
 	}
 }
 

@@ -26,11 +26,21 @@ type replayCursor struct {
 	Sequence   uint64 `json:"s"`
 }
 
+// CloseReason reports why a MemoryHub subscription channel was closed.
+type CloseReason string
+
+const (
+	CloseReasonNone           CloseReason = ""
+	CloseReasonUnsubscribed   CloseReason = "unsubscribed"
+	CloseReasonBufferOverflow CloseReason = "buffer_overflow"
+)
+
 type subscriber struct {
-	id      string
-	project string
-	viewer  people.Person
-	ch      chan api.EventEnvelope
+	id          string
+	project     string
+	viewer      people.Person
+	ch          chan api.EventEnvelope
+	closeReason CloseReason
 }
 
 // receives reports whether env belongs on this subscriber's stream.
@@ -238,6 +248,7 @@ func (h *MemoryHub) deliverLocked(env api.EventEnvelope) {
 			continue
 		}
 		delete(h.subscribers, id)
+		sub.closeReason = CloseReasonBufferOverflow
 		close(sub.ch)
 		slog.Warn("dropped SSE subscriber: event buffer full",
 			"component", "events",
@@ -263,11 +274,18 @@ func eventMatchesProject(env api.EventEnvelope, project string) bool {
 // device events and project registry changes. An empty project receives
 // everything the viewer may observe.
 func (h *MemoryHub) Subscribe(ctx context.Context, want Subscription) (<-chan api.EventEnvelope, func(), error) {
+	ch, unsubscribe, _, err := h.SubscribeWithCloseReason(ctx, want)
+	return ch, unsubscribe, err
+}
+
+// SubscribeWithCloseReason behaves like Subscribe and also returns a reader
+// for why the hub closed the subscription channel.
+func (h *MemoryHub) SubscribeWithCloseReason(ctx context.Context, want Subscription) (<-chan api.EventEnvelope, func(), func() CloseReason, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if !want.Viewer.Valid() {
-		return nil, nil, ErrSubscriptionViewer
+		return nil, nil, nil, ErrSubscriptionViewer
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -277,11 +295,11 @@ func (h *MemoryHub) Subscribe(ctx context.Context, want Subscription) (<-chan ap
 	if want.After != "" {
 		cursor, err := h.decodeReplayCursor(want.After)
 		if err != nil || cursor.Generation != h.generation || cursor.Sequence > h.sequence {
-			return nil, nil, ErrReplayUnavailable
+			return nil, nil, nil, ErrReplayUnavailable
 		}
 		after = cursor.Sequence
 		if len(h.replay) > 0 && after+1 < h.replaySequence(h.replay[0]) {
-			return nil, nil, ErrReplayUnavailable
+			return nil, nil, nil, ErrReplayUnavailable
 		}
 	}
 
@@ -301,7 +319,12 @@ func (h *MemoryHub) Subscribe(ctx context.Context, want Subscription) (<-chan ap
 	}
 	sub.ch = ch
 	h.subscribers[sub.id] = sub
-	return ch, h.unsubscribe(sub), nil
+	reason := func() CloseReason {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return sub.closeReason
+	}
+	return ch, h.unsubscribe(sub), reason, nil
 }
 
 func (h *MemoryHub) replaySequence(env api.EventEnvelope) uint64 {
@@ -318,6 +341,7 @@ func (h *MemoryHub) unsubscribe(sub *subscriber) func() {
 		defer h.mu.Unlock()
 		if existing, ok := h.subscribers[sub.id]; ok {
 			delete(h.subscribers, sub.id)
+			existing.closeReason = CloseReasonUnsubscribed
 			close(existing.ch)
 		}
 	}

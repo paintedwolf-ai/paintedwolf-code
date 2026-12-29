@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,6 +24,14 @@ var (
 	sharedRunnerErr  error
 	sharedRunnerOnce sync.Once
 )
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedRunner != nil {
+		_ = sharedRunner.Close()
+	}
+	os.Exit(code)
+}
 
 func contractRunner(t *testing.T) *Runner {
 	t.Helper()
