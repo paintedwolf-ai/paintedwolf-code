@@ -19,14 +19,22 @@ func TestFileBoundedHeaderPreservesSplitUTF8AndRejectsMalformedTail(t *testing.T
 }
 
 func TestFileMimeBOMPrintsSingleCharset(t *testing.T) {
-	h := newHarness(t, map[string]string{
-		"utf8.txt":    "\xef\xbb\xbfhello\n",
-		"utf16le.txt": "\xff\xfeh\x00i\x00\n\x00",
-		"utf16be.txt": "\xfe\xff\x00h\x00i\x00\n",
-	})
-	h.exec("", "file", "-b", "-i", "utf8.txt").expect(t, "utf8 bom mime", "text/plain; charset=utf-8\n", "", 0)
-	h.exec("", "file", "-b", "-i", "utf16le.txt").expect(t, "utf16le bom mime", "text/plain; charset=utf-16le\n", "", 0)
-	h.exec("", "file", "-b", "-i", "utf16be.txt").expect(t, "utf16be bom mime", "text/plain; charset=utf-16be\n", "", 0)
+	cases := []struct {
+		name string
+		file string
+		body string
+		want string
+	}{
+		{name: "utf8", file: "utf8.txt", body: "\xef\xbb\xbfhello\n", want: "text/plain; charset=utf-8\n"},
+		{name: "utf16le", file: "utf16le.txt", body: "\xff\xfeh\x00i\x00\n\x00", want: "text/plain; charset=utf-16le\n"},
+		{name: "utf16be", file: "utf16be.txt", body: "\xfe\xff\x00h\x00i\x00\n", want: "text/plain; charset=utf-16be\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{tc.file: tc.body})
+			h.exec("", "file", "-b", "-i", tc.file).expect(t, tc.name+" bom mime", tc.want, "", 0)
+		})
+	}
 }
 
 func TestFileRejectsIncompleteELFAndPEHeaders(t *testing.T) {
@@ -48,14 +56,20 @@ func TestFileRejectsIncompleteELFAndPEHeaders(t *testing.T) {
 	peValid[0x3c] = 0x40
 	copy(peValid[0x40:], "PE\x00\x00")
 
-	h := newHarness(t, map[string]string{
-		"elf_magic_only": elfMagicOnly,
-		"elf_valid":      elfValidIdent,
-		"pe_truncated":   string(peTrunc),
-		"pe_valid":       string(peValid),
-	})
-	h.exec("", "file", "-b", "elf_magic_only").expect(t, "elf magic only", "data\n", "", 0)
-	h.exec("", "file", "-b", "elf_valid").expect(t, "elf valid ident", "ELF executable\n", "", 0)
-	h.exec("", "file", "-b", "pe_truncated").expect(t, "pe cut off after signature", "data\n", "", 0)
-	h.exec("", "file", "-b", "pe_valid").expect(t, "pe with coff header", "PE executable (validated PE offset/signature required)\n", "", 0)
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "elf_magic_only", body: elfMagicOnly, want: "data\n"},
+		{name: "elf_valid", body: elfValidIdent, want: "ELF executable\n"},
+		{name: "pe_truncated", body: string(peTrunc), want: "data\n"},
+		{name: "pe_valid", body: string(peValid), want: "PE executable (validated PE offset/signature required)\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{tc.name: tc.body})
+			h.exec("", "file", "-b", tc.name).expect(t, tc.name, tc.want, "", 0)
+		})
+	}
 }

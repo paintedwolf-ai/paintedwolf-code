@@ -26,6 +26,17 @@ func mcpDefinitionChanged(providerID, toolName string) *toolrejection.ToolReject
 	}
 }
 
+func mcpToolRemoved(providerID, toolName string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.McpConsentStateUnavailable,
+		Data: map[string]any{
+			"provider": providerID,
+			"tool":     toolName,
+			"reason":   "tool_removed",
+		},
+	}
+}
+
 func askModeMCPReadOnlyReject(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
 		Code: policycode.SessionAskModeActive,
@@ -64,12 +75,10 @@ func (r *ToolCalls) verifyAskDefinition(ctx context.Context, scope CallScope, en
 		r.Connections.evictDeadSession(scope, entry.ID, err)
 		return nil, err
 	}
-	found := false
 	for _, tool := range available {
 		if tool == nil || tool.Name != name {
 			continue
 		}
-		found = true
 		observed := sanitizeToolDefinition(tool)
 		if !observed.ReadOnly {
 			return nil, askModeMCPReadOnlyReject(entry.ID, name)
@@ -86,8 +95,5 @@ func (r *ToolCalls) verifyAskDefinition(ctx context.Context, scope CallScope, en
 		}
 		return nil, mcpDefinitionUnavailable(entry.ID, name)
 	}
-	if !found {
-		return nil, mcpDefinitionChanged(entry.ID, name)
-	}
-	return nil, mcpDefinitionUnavailable(entry.ID, name)
+	return nil, mcpToolRemoved(entry.ID, name)
 }

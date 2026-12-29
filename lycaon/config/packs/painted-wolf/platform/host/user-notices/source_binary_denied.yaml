@@ -1,10 +1,9 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: File is not UTF-8 text
+title: File is not text
 message: >-
-  That file contains binary (non-UTF-8) content, which text-only source
-  operations cannot read or write.
-suggested_action: Use a binary-capable tool or open the file in an external editor.
+  That file or the new content is not text, so it cannot be shown or saved here.
+suggested_action: Use Open in editor or Reveal in file manager to open it outside Den.
 scenarios:
   - id: default
     vars: {}

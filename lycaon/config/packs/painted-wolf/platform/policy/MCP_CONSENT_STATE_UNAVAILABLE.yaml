@@ -10,15 +10,15 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mcp
 message: MCP consent state is unavailable
 what: >-
-  {% if paintedwolf.rejection_reason %}The live definition of MCP tool {{ tool }} on provider {{ paintedwolf.provider }} changed since it was accepted.{% else %}The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.{% endif %}
+  {% if paintedwolf.rejection_reason == "definition_changed" %}The live definition of MCP tool {{ tool }} on provider {{ paintedwolf.provider }} changed since the provider was last synced.{% elif paintedwolf.rejection_reason == "tool_removed" %}MCP provider {{ paintedwolf.provider }} no longer offers tool {{ tool }}.{% else %}The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.{% endif %}
 cause: >-
-  {% if paintedwolf.rejection_reason %}The server now advertises a different tool definition than the one previously accepted for this call.{% else %}The host could not persist the tool definition required for this call.{% endif %}
+  {% if paintedwolf.rejection_reason == "definition_changed" %}The server now advertises a different tool definition than the one registered for this call.{% elif paintedwolf.rejection_reason == "tool_removed" %}The server did not list {{ tool }} when Ask mode verified the live tool catalog.{% else %}The host could not persist the tool definition required for this call.{% endif %}
 why: >-
-  {% if paintedwolf.rejection_reason %}Ask mode will not call a connected tool whose definition changed after acceptance.{% else %}The call cannot continue without durable consent state.{% endif %}
+  {% if paintedwolf.rejection_reason == "definition_changed" %}Ask mode will not call a connected tool whose definition changed after sync.{% elif paintedwolf.rejection_reason == "tool_removed" %}Ask mode cannot call a tool that the connected provider no longer advertises.{% else %}The call cannot continue without durable consent state.{% endif %}
 fix: >-
-  {% if paintedwolf.rejection_reason %}Review the updated tool definition for provider {{ paintedwolf.provider }} and accept it again before retrying this call.{% else %}The host must restore durable consent storage before calling this provider. Inspect the reported host issue; retry only after storage is healthy. Chat approval cannot substitute for the missing persisted tool definition.{% endif %}
+  {% if paintedwolf.rejection_reason == "definition_changed" %}Resync provider {{ paintedwolf.provider }} in MCP settings to load the updated tool definition, then retry this call.{% elif paintedwolf.rejection_reason == "tool_removed" %}Resync provider {{ paintedwolf.provider }} in MCP settings to refresh its tool list, then choose an available tool.{% else %}The host must restore durable consent storage before calling this provider. Inspect the reported host issue; retry only after storage is healthy. Chat approval cannot substitute for the missing persisted tool definition.{% endif %}
 instead: >-
-  {% if paintedwolf.rejection_reason %}Report the changed tool definition so the user can review and accept the tool again{% else %}Report the consent-storage failure and preserve the pending action{% endif %}
+  {% if paintedwolf.rejection_reason == "definition_changed" %}Report the changed tool definition so the user can resync the provider and retry{% elif paintedwolf.rejection_reason == "tool_removed" %}Report that the provider no longer offers this tool so the user can resync it{% else %}Report the consent-storage failure and preserve the pending action{% endif %}
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -31,3 +31,9 @@ x-paintedwolf-scenarios:
       provider: fixture
       tool: mcp_fixture_echo
       reason: definition_changed
+  - id: tool_removed
+    vars:
+      profile: coordinator
+      provider: fixture
+      tool: mcp_fixture_echo
+      reason: tool_removed
