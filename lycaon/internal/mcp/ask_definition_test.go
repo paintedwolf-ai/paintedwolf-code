@@ -125,7 +125,7 @@ func TestAskMCPDistinguishesChangedDefinitionFromFailedSave(t *testing.T) {
 		t.Fatalf("mkdir pin path: %v", mkErr)
 	}
 	remoteOverride := filepath.Join(t.TempDir(), "mcp.yaml")
-	remoteYAML := "providers:\n  remote_docs:\n    enabled: true\n    transport: http\n    url: https://mcp.example.com/rpc\n"
+	remoteYAML := "providers:\n  - id: remote_docs\n    enabled: true\n    url: https://mcp.example.com/rpc\n"
 	if wErr := os.WriteFile(remoteOverride, []byte(remoteYAML), 0o600); wErr != nil {
 		t.Fatalf("write remote override: %v", wErr)
 	}

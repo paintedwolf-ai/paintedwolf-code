@@ -153,11 +153,9 @@ func tarHeader(data []byte) bool {
 }
 
 func corpusIdentification(entry signature) identification {
-	mime, charset, _ := strings.Cut(entry.MIME, "; charset=")
 	return identification{
 		description: entry.Description,
-		mime:        strings.TrimSpace(mime),
-		charset:     strings.TrimSpace(charset),
+		mime:        entry.MIME,
 	}
 }
 
@@ -197,11 +195,15 @@ func runFile(inv *invocation) error {
 		}
 		answer := id.description
 		if mime {
-			charset := id.charset
-			if charset == "" {
-				charset = "binary"
+			if strings.Contains(id.mime, "; charset=") {
+				answer = id.mime
+			} else {
+				charset := id.charset
+				if charset == "" {
+					charset = "binary"
+				}
+				answer = id.mime + "; charset=" + charset
 			}
-			answer = id.mime + "; charset=" + charset
 		}
 		if !brief {
 			answer = operand.Value + ": " + answer
