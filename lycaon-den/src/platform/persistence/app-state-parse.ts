@@ -611,7 +611,7 @@ function parseCachedProject(value: unknown): CachedProject | null {
   if (typeof row.created_at !== "string") return null;
   return {
     id: row.id,
-    name: typeof row.name === "string" ? row.name : row.name ?? null,
+    name: typeof row.name === "string" ? row.name : null,
     roots,
     outside_root_id: typeof row.outside_root_id === "string" ? row.outside_root_id : "",
     roots_generation: row.roots_generation,

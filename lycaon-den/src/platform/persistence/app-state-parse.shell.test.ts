@@ -105,6 +105,57 @@ describe("parseAppState layout", () => {
       ],
     });
     expect(state.cachedProjects?.[0]?.id).toBe("p1");
+    expect(state.cachedProjects?.[0]?.name).toBe("Demo");
+  });
+
+  it("normalizes non-string cached project names to null so callers can trim safely", () => {
+    const baseRoot = {
+      id: "r1",
+      path: "/tmp/p",
+      label: "p",
+      is_primary: true,
+      added_at: "2025-01-01T00:00:00Z",
+      kind: "attached",
+    };
+    const state = parseAppState({
+      version: 1,
+      recents: [],
+      cachedProjects: [
+        {
+          id: "p-num",
+          name: 42,
+          roots: [baseRoot],
+          outside_root_id: "0e5f1c2a-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+          roots_generation: 0,
+          session_count: 1,
+          starred: false,
+          is_draft: false,
+          promotion: null,
+          last_opened_at: "2025-01-01T00:00:00Z",
+          created_at: "2025-01-01T00:00:00Z",
+        },
+        {
+          id: "p-obj",
+          name: { label: "bad" },
+          roots: [baseRoot],
+          outside_root_id: "0e5f1c2a-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+          roots_generation: 0,
+          session_count: 1,
+          starred: false,
+          is_draft: false,
+          promotion: null,
+          last_opened_at: "2025-01-01T00:00:00Z",
+          created_at: "2025-01-01T00:00:00Z",
+        },
+      ],
+    });
+    expect(state.cachedProjects?.map((p) => [p.id, p.name])).toEqual([
+      ["p-num", null],
+      ["p-obj", null],
+    ]);
+    for (const p of state.cachedProjects ?? []) {
+      expect(p.name?.trim() ?? "").toBe("");
+    }
   });
 
   it("rejects incomplete cached project summaries", () => {
