@@ -1641,6 +1641,22 @@ func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent}
 }
 
+// IsRefusedBeforeWrite reports whether the value is in the
+// refused_before_write group: The host refused the request before committing
+// any write.
+func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
+	switch v {
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeRefusedBeforeWriteValues returns the refused_before_write group in vocab order.
+func ApiErrorCodeRefusedBeforeWriteValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+}
+
 // IsSearchQueryLint reports whether the value is in the search_query_lint
 // group: The search query or pattern syntax was rejected by the host.
 func (v ApiErrorCode) IsSearchQueryLint() bool {
@@ -1904,21 +1920,6 @@ func (v ApiErrorCode) IsWorktreeMissing() bool {
 // ApiErrorCodeWorktreeMissingValues returns the worktree_missing group in vocab order.
 func ApiErrorCodeWorktreeMissingValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeWorktreeNotFound, ApiErrorCodeWorktreeUnavailable}
-}
-
-// IsWriteRefusal reports whether the value is in the write_refusal group: The
-// host refused the write request before committing any change.
-func (v ApiErrorCode) IsWriteRefusal() bool {
-	switch v {
-	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeWriteRefusalValues returns the write_refusal group in vocab order.
-func ApiErrorCodeWriteRefusalValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
 }
 
 // HTTPStatus returns the HTTP status declared for c. A value outside the

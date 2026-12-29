@@ -553,6 +553,17 @@
           "provider_unreachable",
           "provider_silent"
         ],
+        "refused_before_write": [
+          "unsupported_media_type",
+          "method_not_allowed",
+          "body_too_large",
+          "invalid_json",
+          "invalid_request",
+          "project_settings_need_repair",
+          "project_fields_forbidden",
+          "unauthorized",
+          "forbidden"
+        ],
         "search_query_lint": [
           "search_query_invalid",
           "search_pattern_invalid"
@@ -635,17 +646,6 @@
         "worktree_missing": [
           "worktree_not_found",
           "worktree_unavailable"
-        ],
-        "write_refusal": [
-          "unsupported_media_type",
-          "method_not_allowed",
-          "body_too_large",
-          "invalid_json",
-          "invalid_request",
-          "project_settings_need_repair",
-          "project_fields_forbidden",
-          "unauthorized",
-          "forbidden"
         ]
       }
     },
