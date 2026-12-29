@@ -172,23 +172,50 @@ func TestWatchToolRefusesBadExpiryAndUngrantedLoopback(t *testing.T) {
 }
 
 func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
+	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
 	invalid := []string{"+9:00", "-0:00", "09:+5", "09:-0", "9:00", "24:00", "12:60"}
-	for _, tm := range invalid {
-		if isValidHHMM(tm) {
-			t.Fatalf("isValidHHMM(%q) = true, want false", tm)
+	for i, tm := range invalid {
+		in := watch.StandingWatchInput{
+			ProjectID: h.projectID,
+			Name:      "Calendar check",
+			Prompt:    "Check status.",
+			Conditions: []awaitstore.Condition{{
+				Kind:     "timer",
+				Calendar: &awaitstore.CalendarSpec{Days: []string{"every_day"}, Times: []string{tm}},
+			}},
 		}
-		if _, err := parseCalendarTimes("calendar.times", []any{tm}); err == nil {
-			t.Fatalf("parseCalendarTimes(%q) succeeded, want validation error", tm)
+		_, err := h.engine.Create(t.Context(), "person-1", in)
+		var invalidErr *watch.ValidationError
+		if !errors.As(err, &invalidErr) || invalidErr.Code != policycode.WatchConditionInvalid || invalidErr.Field != "conditions[0].calendar.times" {
+			t.Fatalf("standing Create(%q): err = %v, want WatchConditionInvalid on conditions[0].calendar.times", tm, err)
+		}
+
+		args := map[string]any{
+			"conditions": []any{map[string]any{
+				"kind": "timer",
+				"calendar": map[string]any{
+					"days":  []any{"every_day"},
+					"times": []any{tm},
+				},
+			}},
+		}
+		_, err = h.execTool(t.Context(), "watch", args, "watch-cal-invalid-"+strconv.Itoa(i))
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != policycode.WatchConditionInvalid {
+			t.Fatalf("watch tool(%q): err = %v, want WatchConditionInvalid", tm, err)
 		}
 	}
-	valid := []string{"00:00", "09:05", "23:59"}
-	for _, tm := range valid {
-		if !isValidHHMM(tm) {
-			t.Fatalf("isValidHHMM(%q) = false, want true", tm)
-		}
-		got, err := parseCalendarTimes("calendar.times", []any{tm})
-		if err != nil || len(got) != 1 || got[0] != tm {
-			t.Fatalf("parseCalendarTimes(%q) = (%v, %v), want ([%s], nil)", tm, got, err, tm)
-		}
+
+	valid := watch.StandingWatchInput{
+		ProjectID: h.projectID,
+		Name:      "Calendar check",
+		Prompt:    "Check status.",
+		Conditions: []awaitstore.Condition{{
+			Kind:     "timer",
+			Calendar: &awaitstore.CalendarSpec{Days: []string{"every_day"}, Times: []string{"00:00", "09:05", "23:59"}},
+		}},
+	}
+	if _, err := h.engine.Create(t.Context(), "person-1", valid); err != nil {
+		t.Fatalf("standing Create(valid times): unexpected err = %v", err)
 	}
 }
