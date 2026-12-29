@@ -365,6 +365,21 @@ func TestEvaluateWorkerCitations_surfaceSnapshotRefusalScope(t *testing.T) {
 			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: `"width": 120`},
 			wantCode: policycode.PageMeasureUngrounded.String(),
 		},
+		{
+			name:     "page percentage wrong on page capture uses page measure refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "width is 50%"},
+			wantCode: policycode.PageMeasureUngrounded.String(),
+		},
+		{
+			name:     "page direct inches wrong on page capture uses page measure refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "margin is 5in"},
+			wantCode: policycode.PageMeasureUngrounded.String(),
+		},
+		{
+			name:     "page ordinary text with spaced in uses ordinary refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "done in 5 in total"},
+			wantCode: policycode.WorkerEvidenceHandleUnknown.String(),
+		},
 	}
 
 	for _, tc := range cases {
