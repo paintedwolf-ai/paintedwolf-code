@@ -275,17 +275,19 @@ async function mutateWorkflowAndRefresh<T>(
   projects: readonly Project[],
   client: LycaonClient,
   mutate: () => Promise<T>,
+  isSameBackend?: () => boolean,
 ): Promise<T> {
-  const backendRead = beginSessionSnapshotRead(appStore, sessionId);
+  const backendRead = isSameBackend ? undefined : beginSessionSnapshotRead(appStore, sessionId);
+  const sameBackend = isSameBackend ?? backendRead!.isSameBackend;
   try {
     const value = await mutate();
-    if (backendRead.isSameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects);
+    if (sameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects);
     return value;
   } catch (err) {
-    if (backendRead.isSameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
+    if (sameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
     throw err;
   } finally {
-    backendRead.finish();
+    backendRead?.finish();
   }
 }
 
@@ -339,35 +341,58 @@ export async function exitActiveWorkflow(
   projectDir: string,
   projects: readonly Project[],
   reason?: string,
-	target?: WorkflowRun,
+  target?: WorkflowRun,
 ): Promise<WorkflowRun | null> {
-	const active = target ?? catalogWorkflowRun(
-		appStore.state.activeWorkflowRun,
-		appStore.state.workflowRuns,
-	) ?? appStore.state.activeWorkflowRun;
+  const active = target ?? catalogWorkflowRun(
+    appStore.state.activeWorkflowRun,
+    appStore.state.workflowRuns,
+  ) ?? appStore.state.activeWorkflowRun;
   if (!active) return null;
+  const backendRead = beginSessionSnapshotRead(appStore, sessionId);
   const exit = (run: WorkflowRun) =>
-    mutateWorkflowAndRefresh(appStore, sessionId, projectDir, projects, client, () =>
-      client.exitWorkflowRun(run.id, {
-        expected_revision: run.revision,
-        ...(reason ? { reason } : {}),
-      }),
+    mutateWorkflowAndRefresh(
+      appStore,
+      sessionId,
+      projectDir,
+      projects,
+      client,
+      () =>
+        client.exitWorkflowRun(run.id, {
+          expected_revision: run.revision,
+          ...(reason ? { reason } : {}),
+        }),
+      backendRead.isSameBackend,
     );
   try {
     return await exit(active);
   } catch (err) {
-    if (!(err instanceof LycaonApiError && isApiErrorCodeWorkflowExitStale(err.code))) throw err;
+    if (
+      !(err instanceof LycaonApiError && isApiErrorCodeWorkflowExitStale(err.code)) ||
+      !backendRead.isSameBackend()
+    ) {
+      throw err;
+    }
     // The view was stale: a named run is reread; a typed /exit means the host's current catalog run.
-    const current = target ? await client.getWorkflowRun(target.id) : await hostCatalogRun(client, sessionId);
-    return current && isWorkflowRunStatusActive(current.status) ? exit(current) : current ?? null;
+    const current = target
+      ? await client.getWorkflowRun(target.id)
+      : await hostCatalogRun(client, sessionId, backendRead.isSameBackend);
+    if (!backendRead.isSameBackend()) throw err;
+    return current && isWorkflowRunStatusActive(current.status) ? await exit(current) : current ?? null;
+  } finally {
+    backendRead.finish();
   }
 }
 
-async function hostCatalogRun(client: LycaonClient, sessionId: string): Promise<WorkflowRun | null> {
+async function hostCatalogRun(
+  client: LycaonClient,
+  sessionId: string,
+  isSameBackend: () => boolean,
+): Promise<WorkflowRun | null> {
   let run = await client.getActiveWorkflowRun(sessionId);
-  if (!run || isAmbientRootRun(run)) return null;
+  if (!isSameBackend() || !run || isAmbientRootRun(run)) return null;
   while (run.parent_run_id) {
     const parent = await client.getWorkflowRun(run.parent_run_id);
+    if (!isSameBackend()) return null;
     if (isAmbientRootRun(parent)) break;
     run = parent;
   }

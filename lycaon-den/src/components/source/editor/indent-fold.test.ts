@@ -105,16 +105,18 @@ describe("indent-fold", () => {
     });
   });
 
-  it("leaves parsed languages to their own tree folding", () => {
-    const doc = ["const a = {", "  b: 1,", "};"].join("\n");
+  it("leaves parsed languages to their own tree folding even when interior lines are unindented", () => {
+    const doc = ["const a = {", "b: 1,", "};"].join("\n");
     let state = stateOf(doc, [languageExtensionForPath("a.ts")!]);
     // Complete parsing, then publish the tree through a transaction.
     ensureSyntaxTree(state, state.doc.length, Infinity);
     state = state.update({}).state;
     const line = state.doc.line(1);
-    // Object folding starts inside the header.
+    // Tree folding folds from '{' through the newline before '};' even without indentation.
     const range = foldable(state, line.from, line.to);
-    expect(range).not.toBeNull();
-    expect(range!.from).toBeGreaterThan(line.from);
+    expect(range).toEqual({
+      from: line.to,
+      to: state.doc.line(3).from,
+    });
   });
 });

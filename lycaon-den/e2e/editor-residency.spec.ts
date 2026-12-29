@@ -69,7 +69,10 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
       const { openFilesBuffer } = await import(/* @vite-ignore */ url) as typeof import("../src/files/documents/project-files-buffer-lifecycle.ts");
       openFilesBuffer(projectId, { rootId, rootLabel: "root", path: name, intent: "permanent" });
     }, { projectId: project.id, rootId, name });
-    await expect(page.locator(`[data-testid="files-tab"][data-path="${name}"]`)).toHaveAttribute("aria-busy", "false");
+    const visitedTab = page.locator(`[data-testid="files-tab"][data-path="${name}"]`);
+    await expect(visitedTab).toHaveAttribute("aria-selected", "true");
+    await expect(visitedTab).toHaveAttribute("aria-busy", "false");
+    await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false");
     const sample = await page.evaluate(async projectId => {
       const residencyURL = "/src/files/documents/document-residency.ts", buffersURL = "/src/files/documents/files-buffer-state.ts";
       const { documentResidency } = await import(/* @vite-ignore */ residencyURL) as typeof import("../src/files/documents/document-residency.ts");
@@ -98,8 +101,11 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
       bodies: buffers.filter(b => b.content.state === "document" || b.content.state === "source").length };
   }, { projectId: project.id, name });
   expect((await residencyOf(first)).state).toBe("suspended");
-  await page.locator(`[data-testid="files-tab"][data-path="${first}"]`).click();
-  await expect(page.locator(`[data-testid="files-tab"][data-path="${first}"]`)).toHaveAttribute("aria-busy", "false");
+  const firstTab = page.locator(`[data-testid="files-tab"][data-path="${first}"]`);
+  await firstTab.click();
+  await expect(firstTab).toHaveAttribute("aria-selected", "true");
+  await expect(firstTab).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false");
   await expect(page.locator('[data-testid="files-editor-host"] .cm-content:visible')).toContainText("A bounded document");
   // The source paints first; the resumed host document follows its adoption.
   await expect.poll(async () => (await residencyOf(first)).state).toBe("document");

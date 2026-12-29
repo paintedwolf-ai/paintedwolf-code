@@ -1,7 +1,8 @@
 import { disclosureToggle, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createStore } from "solid-js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SCANS_LIVE_REFRESH_MAX_MS, SCANS_LIVE_REFRESH_MS } from "../../lib/scan-display.ts";
 import type { SecurityFullPass, SecurityOverview, WorkflowExplainMeta, WorkflowRun } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { resetSurfaceQueriesForTests } from "../../ui/surface-query.ts";
@@ -117,6 +118,206 @@ describe("WorkflowExplainChicklet", () => {
     fireEvent.click(disclosureToggle(screen.getByTestId("workflow-explain-chicklet")));
     await waitFor(() => expect(screen.getByTestId("workflow-explain-body").textContent).toContain(meta.body));
     expect(screen.queryByTestId("workflow-explain-progress")).toBeNull();
+  });
+});
+
+describe("WorkflowExplainChicklet polling and settlement lifecycle", () => {
+  beforeEach(() => resetSurfaceQueriesForTests());
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const settledPass = {
+    assessment_id: "pass-1",
+    requested_at: "2026-09-27T10:00:00Z",
+    trigger: "phase_enter",
+    members: [
+      { scanner_id: "gitleaks", phase: "started", scan: { id: "s1", status: "complete", categories: ["secret"] } },
+      { scanner_id: "opengrep", phase: "started", scan: { id: "s2", status: "complete", categories: ["sast"] } },
+    ],
+  } as unknown as SecurityFullPass;
+
+  it("stops polling and scan-subscription refreshes when a live phase settles while closed", async () => {
+    vi.useFakeTimers();
+    const scanListeners = new Set<() => void>();
+    const [state, setState] = createStore({
+      workflowRuns: [{ id: "run-1", session_id: "s1", current_phase: "ingest", status: "running" } as WorkflowRun],
+      latestCodeScan: undefined,
+    });
+    const getProjectSecurity = vi.fn(async () => overview({ running: runningPass }));
+    render(() => (
+      <WorkflowExplainChicklet
+        meta={meta}
+        runId="run-1"
+        sessionId="s1"
+        entryKey="explain-live-closed"
+        client={{ getProjectSecurity }}
+        appStore={{
+          state,
+          subscribeCodeScans: (cb: () => void) => {
+            scanListeners.add(cb);
+            return () => scanListeners.delete(cb);
+          },
+        } as unknown as AppStore}
+      />
+    ));
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getProjectSecurity).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(SCANS_LIVE_REFRESH_MS + 10);
+    const afterPoll = getProjectSecurity.mock.calls.length;
+    expect(afterPoll).toBeGreaterThan(1);
+
+    for (const cb of scanListeners) cb();
+    await vi.advanceTimersByTimeAsync(0);
+    const afterLiveScan = getProjectSecurity.mock.calls.length;
+    expect(afterLiveScan).toBeGreaterThan(afterPoll);
+
+    setState((draft) => { draft.workflowRuns[0]!.current_phase = "plan"; });
+    await vi.advanceTimersByTimeAsync(SCANS_LIVE_REFRESH_MAX_MS * 2);
+    for (const cb of scanListeners) cb();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getProjectSecurity).toHaveBeenCalledTimes(afterLiveScan);
+  });
+
+  it("stops polling when settled while open while retaining the open disclosure progress", async () => {
+    vi.useFakeTimers();
+    const scanListeners = new Set<() => void>();
+    const [state, setState] = createStore({
+      workflowRuns: [{ id: "run-1", session_id: "s1", current_phase: "ingest", status: "running" } as WorkflowRun],
+      latestCodeScan: undefined,
+    });
+    const getProjectSecurity = vi.fn(async () => overview({ running: runningPass }));
+    render(() => (
+      <WorkflowExplainChicklet
+        meta={meta}
+        runId="run-1"
+        sessionId="s1"
+        entryKey="explain-live-open"
+        client={{ getProjectSecurity }}
+        appStore={{
+          state,
+          subscribeCodeScans: (cb: () => void) => {
+            scanListeners.add(cb);
+            return () => scanListeners.delete(cb);
+          },
+        } as unknown as AppStore}
+      />
+    ));
+
+    fireEvent.click(disclosureToggle(screen.getByTestId("workflow-explain-chicklet")));
+    await vi.advanceTimersByTimeAsync(0);
+    const callsBeforeSettle = getProjectSecurity.mock.calls.length;
+
+    setState((draft) => { draft.workflowRuns[0]!.current_phase = "plan"; });
+    await vi.advanceTimersByTimeAsync(SCANS_LIVE_REFRESH_MAX_MS * 2);
+    for (const cb of scanListeners) cb();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getProjectSecurity).toHaveBeenCalledTimes(callsBeforeSettle);
+    expect(screen.queryByTestId("workflow-explain-progress")).not.toBeNull();
+  });
+
+  it("ignores a late in-flight response after closed settlement and converges on newer refreshes", async () => {
+    let resolveClosed!: (v: SecurityOverview) => void;
+    const closedReq = new Promise<SecurityOverview>((res) => { resolveClosed = res; });
+    const [stateA, setStateA] = createStore({
+      workflowRuns: [{ id: "run-1", session_id: "s1", current_phase: "ingest", status: "running" } as WorkflowRun],
+      latestCodeScan: undefined,
+    });
+    const getProjectSecurityA = vi.fn(() => closedReq);
+    const viewA = render(() => (
+      <WorkflowExplainChicklet
+        meta={meta}
+        runId="run-1"
+        sessionId="s1"
+        entryKey="explain-late-closed"
+        client={{ getProjectSecurity: getProjectSecurityA }}
+        appStore={{ state: stateA } as unknown as AppStore}
+      />
+    ));
+    await waitFor(() => expect(getProjectSecurityA).toHaveBeenCalledTimes(1));
+    setStateA((draft) => { draft.workflowRuns[0]!.current_phase = "plan"; });
+    resolveClosed(overview({ running: runningPass }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId("workflow-explain-state")).toBeNull();
+    viewA.unmount();
+
+    resetSurfaceQueriesForTests();
+    let resolveFirst!: (v: SecurityOverview) => void;
+    let resolveSecond!: (v: SecurityOverview) => void;
+    const firstReq = new Promise<SecurityOverview>((res) => { resolveFirst = res; });
+    const secondReq = new Promise<SecurityOverview>((res) => { resolveSecond = res; });
+    let callCount = 0;
+    const scanListeners = new Set<() => void>();
+    const [stateB] = createStore({
+      workflowRuns: [{ id: "run-1", session_id: "s1", current_phase: "ingest", status: "running" } as WorkflowRun],
+      latestCodeScan: undefined,
+    });
+    const getProjectSecurityB = vi.fn(() => (++callCount === 1 ? firstReq : secondReq));
+    render(() => (
+      <WorkflowExplainChicklet
+        meta={meta}
+        runId="run-1"
+        sessionId="s1"
+        entryKey="explain-revision-order"
+        client={{ getProjectSecurity: getProjectSecurityB }}
+        appStore={{
+          state: stateB,
+          subscribeCodeScans: (cb: () => void) => {
+            scanListeners.add(cb);
+            return () => scanListeners.delete(cb);
+          },
+        } as unknown as AppStore}
+      />
+    ));
+    await waitFor(() => expect(getProjectSecurityB).toHaveBeenCalledTimes(1));
+    for (const cb of scanListeners) cb();
+    resolveFirst(overview({ running: runningPass }));
+    await waitFor(() => expect(getProjectSecurityB).toHaveBeenCalledTimes(2));
+    resolveSecond(overview({ running: settledPass }));
+    await waitFor(() => expect(screen.getByTestId("workflow-explain-state").textContent).toBe("2 of 2 scanners done"));
+  });
+
+  it("cancels polling and unsubscribes from code scans on unmount while in flight", async () => {
+    vi.useFakeTimers();
+    let resolveReq!: (v: SecurityOverview) => void;
+    const req = new Promise<SecurityOverview>((res) => { resolveReq = res; });
+    const scanListeners = new Set<() => void>();
+    const [state] = createStore({
+      workflowRuns: [{ id: "run-1", session_id: "s1", current_phase: "ingest", status: "running" } as WorkflowRun],
+      latestCodeScan: undefined,
+    });
+    const getProjectSecurity = vi.fn(() => req);
+    const { unmount } = render(() => (
+      <WorkflowExplainChicklet
+        meta={meta}
+        runId="run-1"
+        sessionId="s1"
+        entryKey="explain-unmount"
+        client={{ getProjectSecurity }}
+        appStore={{
+          state,
+          subscribeCodeScans: (cb: () => void) => {
+            scanListeners.add(cb);
+            return () => scanListeners.delete(cb);
+          },
+        } as unknown as AppStore}
+      />
+    ));
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getProjectSecurity).toHaveBeenCalledTimes(1);
+    expect(scanListeners.size).toBe(1);
+
+    unmount();
+    expect(scanListeners.size).toBe(0);
+
+    resolveReq(overview({ running: runningPass }));
+    await vi.advanceTimersByTimeAsync(SCANS_LIVE_REFRESH_MAX_MS * 2);
+    expect(getProjectSecurity).toHaveBeenCalledTimes(1);
   });
 });
 

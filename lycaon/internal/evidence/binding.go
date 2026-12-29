@@ -173,7 +173,22 @@ func validateBinding(raw *evidenceKindsFile) error {
 			}
 		}
 	}
-	for tool, entry := range raw.Tools {
+	toolNames := make([]string, 0, len(raw.Tools))
+	for tool := range raw.Tools {
+		toolNames = append(toolNames, tool)
+	}
+	sort.Strings(toolNames)
+	seenTools := make(map[string]string, len(raw.Tools))
+	for _, tool := range toolNames {
+		entry := raw.Tools[tool]
+		norm := normalizeToolName(tool)
+		if norm == "" {
+			return fmt.Errorf("tools.%q: tool name must not be blank", tool)
+		}
+		if prev, dup := seenTools[norm]; dup {
+			return fmt.Errorf("tools.%q: duplicate normalized tool name %q (conflicts with %q)", tool, norm, prev)
+		}
+		seenTools[norm] = tool
 		if entry.ProducesEvidence == nil {
 			continue
 		}
@@ -199,7 +214,6 @@ func validateBinding(raw *evidenceKindsFile) error {
 				return fmt.Errorf("tools.%q: evidence variant kind %q not in evidence_kinds", tool, variantKind)
 			}
 		}
-		_ = tool
 	}
 	return nil
 }

@@ -663,4 +663,84 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     ));
     expect(screen.queryByTestId("files-editor-worker-change-status")).toBeNull();
   });
+
+  it("replaces stale buffer change and rename metadata atomically when a fresh authoritative tree row arrives for a retained tab", () => {
+    recordWorkerWorkspaces("p1", [
+      {
+        workspace_key: "ws-1",
+        binding_job_id: "job-1",
+        worker_label: "Worker 1",
+        state: "ready",
+        incarnation: "inc-1",
+        changes_unavailable: false,
+        roots: [{ id: "r1", label: "app", display_prefix: "" }],
+      } as never,
+    ]);
+
+    // Retained open buffer carries stale renamed + renamedFrom metadata from before refresh.
+    const retainedBuffer = {
+      key: "ws-1:r1:src/a.ts",
+      rootId: "r1",
+      path: "src/a.ts",
+      name: "a.ts",
+      workspaceKey: "ws-1",
+      jobId: "job-1",
+      workerLabel: "Worker 1",
+      incarnation: "inc-1",
+      workerChange: "renamed" as const,
+      workerRenamedFrom: "src/old.ts",
+      workerChangeKnown: true,
+      workerChangesUnavailable: false,
+      loading: false,
+      dirty: false,
+      content: "baseline\n",
+      savedContent: "baseline\n",
+    } as never;
+
+    // Before any live fact exists, fallback preserves the buffer's known metadata.
+    const beforeRefresh = render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={retainedBuffer}
+        roots={ROOTS}
+      />
+    ));
+    const statusBefore = screen.getByTestId("files-editor-worker-change-status").textContent ?? "";
+    expect(statusBefore).toContain("src/old.ts");
+    beforeRefresh.unmount();
+
+    // Fresh authoritative tree rows mark src/a.ts unchanged and src/b.ts changed.
+    recordWorkerTreeRows("p1", [
+      {
+        address: { workspace_key: "ws-1", root_id: "r1", path: "src/a.ts" },
+        name: "a.ts",
+        depth: 2,
+        kind: "file",
+        expanded: false,
+      },
+      {
+        address: { workspace_key: "ws-1", root_id: "r1", path: "src/b.ts" },
+        name: "b.ts",
+        depth: 2,
+        kind: "file",
+        expanded: false,
+        worker_change: "changed",
+      },
+    ]);
+
+    // Retained tab adopts the fresh unchanged fact atomically, clearing both stale status and rename metadata.
+    const afterRefresh = render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={retainedBuffer}
+        roots={ROOTS}
+      />
+    ));
+    const statusAfter = screen.getByTestId("files-editor-worker-change-status").textContent ?? "";
+    expect(statusAfter).toContain("Not changed");
+    expect(statusAfter).not.toContain("src/old.ts");
+    afterRefresh.unmount();
+  });
 });

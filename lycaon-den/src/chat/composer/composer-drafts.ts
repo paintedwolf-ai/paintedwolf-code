@@ -11,6 +11,23 @@ const DRAFT_PERSIST_DEBOUNCE_MS = 300;
 const [draftRevision, bumpDraftRevision] = createSignal(0);
 let drafts: Record<string, string> = {};
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
+const evictionListeners = new Set<(sessionIds: readonly string[]) => void>();
+
+export function subscribeComposerDraftEvictions(
+  listener: (sessionIds: readonly string[]) => void,
+): () => void {
+  evictionListeners.add(listener);
+  return () => {
+    evictionListeners.delete(listener);
+  };
+}
+
+function notifyEvicted(evicted: readonly string[]): void {
+  if (evicted.length === 0) return;
+  for (const listener of [...evictionListeners]) {
+    listener(evicted);
+  }
+}
 
 function normalizeDrafts(
   raw: Record<string, string> | undefined,
@@ -22,17 +39,19 @@ function normalizeDrafts(
     if (!id || typeof text !== "string" || text.length === 0) continue;
     next[id] = text;
   }
-  return capDrafts(next);
+  return capDrafts(next).kept;
 }
 
-function capDrafts(map: Record<string, string>): Record<string, string> {
+function capDrafts(
+  map: Record<string, string>,
+): { kept: Record<string, string>; evicted: string[] } {
   const keys = Object.keys(map);
-  if (keys.length <= COMPOSER_DRAFTS_SESSION_CAP) return map;
-  // Drop oldest insertion order first (plain object key order).
+  if (keys.length <= COMPOSER_DRAFTS_SESSION_CAP) return { kept: map, evicted: [] };
+  // Drop least-recently-edited order first (plain object key order).
   const drop = keys.slice(0, keys.length - COMPOSER_DRAFTS_SESSION_CAP);
   const next = { ...map };
   for (const key of drop) delete next[key];
-  return next;
+  return { kept: next, evicted: drop };
 }
 
 function schedulePersistToDisk(): void {
@@ -90,11 +109,14 @@ export function replaceComposerDraftFromShared(
 
 function replaceDraft(id: string, text: string): void {
   const next = { ...drafts };
-  if (text.length === 0) delete next[id];
-  else next[id] = text;
+  // Refresh recency on edit so eviction drops the least-recently-edited session.
+  delete next[id];
+  if (text.length > 0) next[id] = text;
   // A send or host mirror can read this edit before the next render.
-  drafts = capDrafts(next);
+  const { kept, evicted } = capDrafts(next);
+  drafts = kept;
   bumpDraftRevision(revision => revision + 1);
+  notifyEvicted(evicted);
 }
 
 /** Clear the draft for a session (human send). */

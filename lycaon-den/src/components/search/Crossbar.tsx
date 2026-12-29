@@ -112,6 +112,7 @@ export function Crossbar(props: CrossbarProps) {
     searchBusy,
     indexPage,
     symbolRows,
+    symbolStatus,
     sourceResults,
     sourceError,
     searchSources,
@@ -276,7 +277,12 @@ export function Crossbar(props: CrossbarProps) {
       lineTarget: lineTarget(),
       outside: indexPage().query === query().trim() ? indexPage().outside ?? null : null,
       canRevealOutside: canRevealOutside(),
-      revisions: revisions().query === query().trim() ? revisions().comparisons : [],
+      revisions:
+        revisions().projectId === projectId() &&
+        revisions().sessionId === (props.originSessionId?.trim() || undefined) &&
+        revisions().query === query().trim()
+          ? revisions().comparisons
+          : [],
       contributionCommands: props.contributionActions?.commands,
     }),
   );
@@ -468,7 +474,7 @@ export function Crossbar(props: CrossbarProps) {
     }
     if (row.kind === "revision") {
       const pid = projectId();
-      if (!pid) return;
+      if (!pid || (row.projectId && row.projectId !== pid)) return;
       if (query().trim()) recordRecentQuery(query(), props.originProjectId);
       handoff(() => openRevisionDiffs(pid, row.comparison));
       return;
@@ -708,6 +714,7 @@ export function Crossbar(props: CrossbarProps) {
               hitCount={hits().length}
               coverageNote={coverageNote()}
               lineTarget={lineTarget()}
+              symbolStatus={symbolStatus()}
               projectRoots={props.projectRoots}
               contributionActions={props.contributionActions}
               activeSource={activeSource()}

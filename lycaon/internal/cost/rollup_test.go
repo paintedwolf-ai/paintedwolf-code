@@ -391,6 +391,17 @@ func TestCostSummaryAndProjectReportCacheRefreshMixedCallers(t *testing.T) {
 	if rootSummary.EstimateCoverage != api.CostEstimateComplete {
 		t.Fatalf("root coverage = %s want complete", rootSummary.EstimateCoverage)
 	}
+	rootEv := CostEventFromSummary(rootSummary)
+	if rootEv.Scope != rootSummary.Scope || rootEv.SessionID != rootSummary.SessionID ||
+		rootEv.EstimatedNanoUsd != 600_000_000 ||
+		rootEv.Coordinator.EstimatedNanoUsd != 400_000_000 ||
+		rootEv.Workers.EstimatedNanoUsd != 100_000_000 || rootEv.Workers.TaskCount != 1 ||
+		rootEv.Summarizer.EstimatedNanoUsd != 20_000_000 ||
+		rootEv.CacheRefresh == nil || rootEv.CacheRefresh.EstimatedNanoUsd != 80_000_000 ||
+		rootEv.CacheRefresh.TokenTotals.CacheRead != 10000 ||
+		rootEv.TokenTotals.CacheRead != 10000 {
+		t.Fatalf("CostEventFromSummary(rootSummary) did not preserve distinct components: %+v", rootEv)
+	}
 
 	// Refresh-only session: Summarizer remains 0 (no invented summarizer spend),
 	// Workers.TaskCount remains 0, and CostEventFromSummary preserves CacheRefresh.
