@@ -461,7 +461,7 @@ async fn receive_archive(
     response: reqwest::Response,
     path: &Path,
     config: &Path,
-    report: impl FnMut(&'static str, u64, Option<u64>),
+    mut report: impl FnMut(&'static str, u64, Option<u64>),
 ) -> Result<serde_json::Value, ReceiveArchiveError> {
     receive_archive_attempt(response, path, config, |phase, bytes, total| {
         report(phase, bytes, total);
