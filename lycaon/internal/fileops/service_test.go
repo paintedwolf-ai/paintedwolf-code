@@ -65,10 +65,10 @@ func TestListOrdersSameSecondCompletionsBySubsecondTimestamp(t *testing.T) {
 	t1 := time.Date(2026, 12, 29, 0, 0, 1, 500_000_000, time.UTC)
 
 	first := requestFixture()
-	first.ID, first.PersonID, first.State = "op-whole-second", personID, api.SourceFileRequestStateCompleted
+	first.ID, first.PersonID, first.State = "op-whole-second", personID, "completed"
 	first.CreatedAt, first.UpdatedAt, first.CompletedAt = t0, t0, &t0
 	second := requestFixture()
-	second.ID, second.PersonID, second.State = "op-half-second", personID, api.SourceFileRequestStateCompleted
+	second.ID, second.PersonID, second.State = "op-half-second", personID, "completed"
 	second.CreatedAt, second.UpdatedAt, second.CompletedAt = t1, t1, &t1
 
 	testutil.FailErr(t, "insert whole-second request", store.Insert(t.Context(), first))

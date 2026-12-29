@@ -23,7 +23,7 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 		RecordLocation: sourceledger.RecordLocation{Path: "notes.txt"},
 		ProjectID:      projectID,
 		FileID:         "file-1",
-		Op:             api.SourceChangeOpModify,
+		Op:             api.SourceChangeOpWrite,
 		Origin:         api.SourceChangeOriginAgent,
 		SessionID:      "session-other",
 		ToolCallID:     "call-other",
