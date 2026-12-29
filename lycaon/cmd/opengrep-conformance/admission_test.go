@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan/opengrep"
+	"gopkg.in/yaml.v3"
 )
 
 func TestAdmissionDoesNotTreatFindingsInOneProjectAsIndependentEvidence(t *testing.T) {
@@ -74,5 +76,65 @@ func TestAdmissionRejectsAnyUnmeasuredRepetition(t *testing.T) {
 	}
 	if !slices.Contains((admissionPolicy{}).reject(summary), "peak memory measurement unavailable") {
 		t.Fatal("partial memory measurements admitted")
+	}
+}
+
+func TestClassifyProjectFindingsMatchesExactColumnBeforeWildcard(t *testing.T) {
+	project := projectCase{
+		ReviewStatus: "reviewed",
+		Findings: []projectFinding{
+			{File: "app.go", Rule: "rule.a", Line: 10, Column: 0},
+			{File: "app.go", Rule: "rule.a", Line: 10, Column: 5},
+		},
+	}
+	report := &scanReport{}
+	if err := json.Unmarshal([]byte(`{
+		"results": [
+			{"path": "source/app.go", "check_id": "rule.a", "start": {"line": 10, "col": 5}},
+			{"path": "source/app.go", "check_id": "rule.a", "start": {"line": 10, "col": 9}}
+		]
+	}`), report); err != nil {
+		t.Fatalf("unmarshal scanReport: %v", err)
+	}
+	m := projectMeasurement{Families: map[string]familyCounts{}}
+	classifyProjectFindings(&m, project, report)
+	if m.TruePositive != 2 || m.FalsePositive != 0 || m.FalseNegative != 0 {
+		t.Fatalf("wildcard stole exact column match: TP=%d FP=%d FN=%d", m.TruePositive, m.FalsePositive, m.FalseNegative)
+	}
+}
+
+func TestAdmissionPolicyRejectsNonFinitePrecisionLowerBound(t *testing.T) {
+	base := admissionPolicy{
+		MinimumTruePositives:              1,
+		MinimumProjectPrecisionLowerBound: 0.5,
+		MaximumFalsePositives:             0,
+		MaximumFalseNegatives:             0,
+		MaximumP95Milliseconds:            1000,
+		MaximumPeakRSSBytes:               1024,
+		MaximumOutputBytes:                1024,
+	}
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		p := base
+		p.MinimumProjectPrecisionLowerBound = value
+		if err := p.validate(); err == nil {
+			t.Fatalf("validate accepted non-finite precision lower bound %v", value)
+		}
+	}
+
+	var fromYAML admissionPolicy
+	raw := `
+minimum_true_positives: 1
+minimum_project_precision_lower_bound: .nan
+maximum_false_positives: 0
+maximum_false_negatives: 0
+maximum_p95_milliseconds: 1000
+maximum_peak_rss_bytes: 1024
+maximum_output_bytes: 1024
+`
+	if err := yaml.Unmarshal([]byte(raw), &fromYAML); err != nil {
+		t.Fatalf("unmarshal yaml policy: %v", err)
+	}
+	if err := fromYAML.validate(); err == nil {
+		t.Fatal("validate accepted YAML .nan precision lower bound")
 	}
 }
