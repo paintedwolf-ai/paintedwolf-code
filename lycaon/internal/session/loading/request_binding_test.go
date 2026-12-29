@@ -143,11 +143,10 @@ func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
 			}
 			fakeDecider := &decidetest.Fake{}
 			svc := &Service{
-				sessionStore:    recorded,
-				compactionStore: recorded,
-				turnStore:       recorded,
-				Ledger:          turnload.NewLedger(),
-				decider:         fakeDecider,
+				sessionStore: recorded,
+				turnStore:    recorded,
+				Ledger:       turnload.NewLedger(),
+				decider:      fakeDecider,
 				implement: func(context.Context, *api.Session) surface.ImplementSessionState {
 					return surface.ImplementSessionState{}
 				},
@@ -192,11 +191,10 @@ func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
 			}},
 		}
 		svc := &Service{
-			sessionStore:    recorded,
-			compactionStore: recorded,
-			turnStore:       recorded,
-			Ledger:          turnload.NewLedger(),
-			decider:         &decidetest.Fake{},
+			sessionStore: recorded,
+			turnStore:    recorded,
+			Ledger:       turnload.NewLedger(),
+			decider:      &decidetest.Fake{},
 			implement: func(context.Context, *api.Session) surface.ImplementSessionState {
 				return surface.ImplementSessionState{}
 			},
