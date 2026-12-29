@@ -177,10 +177,15 @@ export function createFindingLedger(options: LedgerOptions) {
     restart();
   });
   createEffect(text, (value, previous) => {
+    if (value === untrack(settledText)) {
+      settleText.cancel();
+      return;
+    }
     if (value !== previous && (previous !== undefined || value !== "")) settleText();
   });
 
   const clearFilters = () => {
+    settleText.cancel();
     setText("");
     setSettledText("");
     setLevels(new Set<FindingLevel>());
@@ -223,9 +228,12 @@ export function createFindingLedger(options: LedgerOptions) {
   return {
     query,
     ignores,
-    /** Current query without pagination parameters. */
+    /** Current query without pagination parameters, using the text currently shown. */
     exportQuery: (): FindingLedgerQueryRequest => {
       const { limit: _limit, cursor: _cursor, ...rest } = request();
+      const shown = text().trim();
+      if (shown) rest.text = shown;
+      else delete rest.text;
       return rest;
     },
     entries,

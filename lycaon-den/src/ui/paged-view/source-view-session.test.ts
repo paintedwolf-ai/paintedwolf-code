@@ -55,7 +55,7 @@ it("detaches viewport requests without canceling or releasing the host view", as
   expect(deletes[0]).toMatch(/\/source\/views\/view$/);
 });
 
-it("keeps a view healthy while the host refuses admission and asks again", async () => {
+it("keeps a view healthy while the host refuses admission and honors Retry-After", async () => {
   vi.useFakeTimers();
   let refusals = 0;
   const client = createSourceViewsClient(async <T>(_path: string, init?: RequestInit): Promise<T> => {
@@ -68,12 +68,45 @@ it("keeps a view healthy while the host refuses admission and asks again", async
     await vi.advanceTimersByTimeAsync(0);
     expect(refusals).toBe(1);
     expect(session.error()).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(refusals).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(refusals).toBe(2);
-    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(session.state()?.projection_revision).toBe("one");
+    expect(refusals).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
     expect(session.state()?.projection_revision).toBe("one");
     expect(session.error()).toBeUndefined();
   } finally { detach(); await session.close(); vi.useRealTimers(); }
+});
+
+it("restarts preparing poll when reopening a detached preparing view", async () => {
+  vi.useFakeTimers();
+  let reads = 0;
+  let ready = false;
+  const client = createSourceViewsClient(async <T>(_path: string, init?: RequestInit): Promise<T> => {
+    if (!init?.method) reads++;
+    return { ...state(ready ? "two" : "one"), state: ready ? "ready" : "preparing" } as T;
+  });
+  const session = new SourceViewSession(client, "project", { kind: "tree", client_id: "window:main", operation_id: "create", workspace_id: "workspace", intent: {} }, frame => ({ rows: frame.rows.length, bytes: 256 }));
+  const detachFirst = session.attach();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state()?.state).toBe("preparing");
+    expect(reads).toBe(1);
+    detachFirst();
+    ready = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(reads).toBe(1);
+
+    const detachSecond = session.attach();
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(reads).toBeGreaterThan(1);
+      expect(session.state()?.state).toBe("ready");
+    } finally { detachSecond(); }
+  } finally { await session.close(); vi.useRealTimers(); }
 });
 
 it("refetches host progress after returning to a detached stage", async () => {
@@ -550,8 +583,11 @@ it("a readiness wait on a detached view makes no request while the host lease ho
     await session.ready();
     const again = session.attach();
     await session.open();
-    await vi.runOnlyPendingTimersAsync();
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(reads).toBe(1);
+    // Once one lease renewal period elapses on the reopened ready view, renewal fires.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toBe(2);
     again();
   } finally { await session.close(); vi.useRealTimers(); }
 });
