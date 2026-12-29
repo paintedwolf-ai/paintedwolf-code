@@ -438,4 +438,30 @@ describe("MarkSecretDialog layout", () => {
     expect(markB).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it("shows chat scope copy for chat-scoped targets and project scope copy for project-scoped targets", async () => {
+    const chatTarget = target({ path: "Message draft", scope: "chat" });
+    const projectTarget = target({ path: ".env", scope: "project" });
+    const [activeTarget, setActiveTarget] = createSignal<MarkSecretTarget | null>(chatTarget);
+
+    render(() => (
+      <MarkSecretDialog
+        target={activeTarget()}
+        onClose={vi.fn()}
+        onMarked={vi.fn()}
+        onError={vi.fn()}
+      />
+    ));
+
+    const dialog = await screen.findByTestId("mark-secret-dialog");
+    expect(dialog.textContent).not.toContain("every chat in this project");
+    expect(dialog.textContent).toContain("only this chat");
+
+    flush(() => setActiveTarget(projectTarget));
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-dialog").textContent).toContain(
+        "every chat in this project",
+      ),
+    );
+  });
 });

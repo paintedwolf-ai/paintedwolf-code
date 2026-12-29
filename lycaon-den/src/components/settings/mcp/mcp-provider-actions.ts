@@ -25,6 +25,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     boolean | undefined
   >();
   let overrideGeneration = 0;
+  const updateSeqByKey = new Map<string, number>();
   const projectOverridePersisted = () =>
     providers().some((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE);
 
@@ -56,23 +57,37 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     body: UpdateMcpProviderRequest,
   ) => {
     const setProviders = providerWriter();
+    const startClient = currentClient();
+    const startProjectId = projectId();
+    const updateKey = `${startProjectId ?? ""}\u0000${provider.id}`;
+    const updateSeq = (updateSeqByKey.get(updateKey) ?? 0) + 1;
+    updateSeqByKey.set(updateKey, updateSeq);
+    const isLatestUpdate = () =>
+      updateSeqByKey.get(updateKey) === updateSeq &&
+      currentClient() === startClient &&
+      projectId() === startProjectId;
     setTogglingId(provider.id);
     setOperationError(undefined);
     try {
-      const updated = await currentClient().updateMcpProvider(
+      const updated = await startClient.updateMcpProvider(
         provider.id,
         body,
-        projectId(),
+        startProjectId,
       );
+      if (!isLatestUpdate()) return undefined;
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
       return updated;
     } catch (err) {
-      setOperationError(catchNotice(err));
+      if (isLatestUpdate()) {
+        setOperationError(catchNotice(err));
+      }
       return undefined;
     } finally {
-      setTogglingId(undefined);
+      if (isLatestUpdate()) {
+        setTogglingId(undefined);
+      }
     }
   };
 

@@ -1467,4 +1467,84 @@ describe("McpSettingsPanel", () => {
     );
     await waitFor(() => expect(toggle.disabled).toBe(false));
   });
+
+  it("ignores a late reply from an earlier MCP connection save so the newer row is not overwritten", async () => {
+    let resolveFirst!: (provider: McpProvider) => void;
+    let resolveSecond!: (provider: McpProvider) => void;
+    const initial: McpProvider = {
+      id: "docs",
+      enabled: true,
+      class: "web",
+      transport: "http",
+      url: "https://initial.example.com/mcp",
+      tool_loading: "auto",
+    };
+    const other: McpProvider = {
+      id: "other",
+      enabled: true,
+      class: "web",
+      transport: "http",
+      url: "https://other.example.com/mcp",
+      tool_loading: "auto",
+    };
+    const updateMcpProvider = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<McpProvider>((resolve) => { resolveFirst = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise<McpProvider>((resolve) => { resolveSecond = resolve; }),
+      );
+    const client = mockClient({
+      listMcpProviders: vi.fn().mockResolvedValue([initial, other]),
+      updateMcpProvider,
+    });
+
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+
+    const firstUrlInput = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    fireEvent.input(firstUrlInput, { target: { value: "https://first.example.com/mcp" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-docs"));
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
+
+    // Go back to the list and reopen the same provider so a second save can start while the first is in flight.
+    fireEvent.click(screen.getByTestId("mcp-back"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+
+    const secondUrlInput = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    fireEvent.input(secondUrlInput, { target: { value: "https://second.example.com/mcp" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-docs"));
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
+
+    // Second save finishes first with the newer URL.
+    resolveSecond({ ...initial, url: "https://second.example.com/mcp" });
+    await waitFor(() =>
+      expect((screen.getByTestId("mcp-editor-url") as HTMLInputElement).value).toBe(
+        "https://second.example.com/mcp",
+      ),
+    );
+
+    // Late reply from the first save arrives afterward and must NOT revert the row.
+    resolveFirst({ ...initial, url: "https://first.example.com/mcp" });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    // Return to the list and reopen docs: the stored row must still hold the second URL.
+    fireEvent.click(screen.getByTestId("mcp-back"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+    expect(((await screen.findByTestId("mcp-editor-url")) as HTMLInputElement).value).toBe(
+      "https://second.example.com/mcp",
+    );
+  });
 });

@@ -20,6 +20,7 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
   >();
   let draftEpoch = 0;
   let activeSaveEpoch: number | null = null;
+  const saveSeqByKey = new Map<string, number>();
 
   const setConnectionDraft = (
     next: ConnectionDraft | ((prev: ConnectionDraft) => ConnectionDraft),
@@ -49,20 +50,30 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
       }
       httpURL = classified.url;
     }
+    const startClient = currentClient();
+    const startProjectId = projectId();
+    const saveKey = `${startProjectId ?? ""}\u0000${provider.id}`;
+    const saveSeq = (saveSeqByKey.get(saveKey) ?? 0) + 1;
+    saveSeqByKey.set(saveKey, saveSeq);
+    const isLatestSave = () =>
+      saveSeqByKey.get(saveKey) === saveSeq &&
+      currentClient() === startClient &&
+      projectId() === startProjectId;
     const saveEpoch = draftEpoch;
     activeSaveEpoch = saveEpoch;
     setConnectionBusy(true);
     setConnectionError(undefined);
     try {
-      const updated = await currentClient().updateMcpProvider(
+      const updated = await startClient.updateMcpProvider(
         provider.id,
         connectionBodyFromDraft(
           draft,
           httpURL,
           providerLocksCredentialWire(provider),
         ),
-        projectId(),
+        startProjectId,
       );
+      if (!isLatestSave()) return;
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
@@ -70,7 +81,7 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         setConnectionDraftSignal(draftFromProvider(updated));
       }
     } catch (err) {
-      if (draftEpoch === saveEpoch) {
+      if (isLatestSave() && draftEpoch === saveEpoch) {
         setConnectionError(catchNotice(err));
       }
     } finally {
