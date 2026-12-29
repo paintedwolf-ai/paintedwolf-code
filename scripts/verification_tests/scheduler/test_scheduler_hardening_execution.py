@@ -148,7 +148,14 @@ class SchedulerHardeningTests(unittest.TestCase):
             def lock_file(stream):
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
 
-            with mock.patch.object(verification_jobs.subprocess, "Popen", return_value=fake_child):
+            real_popen = subprocess.Popen
+
+            def selective_popen(cmd, *args, **kwargs):
+                if len(cmd) > 1 and cmd[1] == "script.py":
+                    return fake_child
+                return real_popen(cmd, *args, **kwargs)
+
+            with mock.patch.object(verification_jobs.subprocess, "Popen", side_effect=selective_popen):
                 with mock.patch.object(verification_jobs.sys, "stdout", io.StringIO()):
                     verification_jobs.supervise(
                         str(job_dir), "task", tmp, ["check-fast"], "script.py", lock_file, names=["check-fast"]
