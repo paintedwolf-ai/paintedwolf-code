@@ -13,7 +13,7 @@ import sys
 from datetime import datetime, timezone
 
 
-_ENV_KEYS = (
+_BASE_ENV_KEYS = (
     "CGO_ENABLED",
     "CI",
     "GOARCH",
@@ -28,12 +28,44 @@ _ENV_KEYS = (
     "LC_ALL",
     "LYCAON_LLM_MOCK",
     "LYCAON_OPENGREP_CANDIDATE",
-    "LYCAON_SCANNER_SUITE_REQUIRED",
     "OPENGREP_STAGE_DIR",
     "PATH",
     "PW_GO_TEST_TIMEOUT_SECONDS",
     "TZ",
 )
+
+_PLAN_PATH = pathlib.Path(__file__).with_name("verification-plan.json")
+
+
+def _plan_requirement_env() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    data = _read_json(str(_PLAN_PATH))
+    environment = data.get("environment")
+    if not isinstance(environment, dict):
+        raise ValueError("verification-plan.json missing environment section")
+    switches = environment.get("requirement_switches", [])
+    tools = environment.get("requirement_tools", [])
+    if not isinstance(switches, list) or not all(isinstance(k, str) and k for k in switches):
+        raise ValueError("verification-plan.json requirement_switches must be a list of strings")
+    if not isinstance(tools, list) or not all(isinstance(k, str) and k for k in tools):
+        raise ValueError("verification-plan.json requirement_tools must be a list of strings")
+    return tuple(switches), tuple(tools)
+
+
+def _env_keys() -> tuple[str, ...]:
+    switches, tools = _plan_requirement_env()
+    return tuple(sorted(set(_BASE_ENV_KEYS) | set(switches) | set(tools)))
+
+
+def _require_recorded_tools(replay_env: dict[str, str], tool_keys: tuple[str, ...]) -> None:
+    for key in tool_keys:
+        tool_path = replay_env.get(key)
+        if not tool_path:
+            continue
+        if os.path.isabs(tool_path) or os.sep in tool_path or (os.altsep and os.altsep in tool_path):
+            if not os.path.exists(tool_path):
+                raise ValueError(f"recorded tool {key} is no longer available: {tool_path}")
+        elif shutil.which(tool_path, path=replay_env.get("PATH")) is None:
+            raise ValueError(f"recorded tool {key} is no longer available: {tool_path}")
 
 
 def _nul_items(path: str) -> list[str]:
@@ -60,11 +92,11 @@ def _atomic_json(path: str, value: dict) -> None:
     os.replace(temporary, destination)
 
 
-def _parse_overrides(values: list[str]) -> dict[str, str]:
+def _parse_overrides(values: list[str], allowed_keys: tuple[str, ...]) -> dict[str, str]:
     output: dict[str, str] = {}
     for value in values:
         key, separator, item = value.partition("=")
-        if not separator or key not in _ENV_KEYS:
+        if not separator or key not in allowed_keys:
             raise ValueError(f"invalid environment override: {value}")
         output[key] = item
     return output
@@ -83,8 +115,9 @@ def _rebase_path(value: str, source_root: str, current_source_root: str) -> str:
 
 
 def create(args: argparse.Namespace) -> int:
-    environment: dict[str, str | None] = {key: os.environ.get(key) for key in _ENV_KEYS}
-    environment.update(_parse_overrides(args.env))
+    env_keys = _env_keys()
+    environment: dict[str, str | None] = {key: os.environ.get(key) for key in env_keys}
+    environment.update(_parse_overrides(args.env, env_keys))
     value = {
         "version": 1,
         "id": args.id,
@@ -125,8 +158,10 @@ def replay(args: argparse.Namespace) -> int:
     if not isinstance(source_root, str) or not os.path.isabs(source_root):
         raise ValueError("manifest source root must be an absolute path")
     current_source_root = os.path.abspath(args.current_source_root)
+    switches, tool_keys = _plan_requirement_env()
+    env_keys = tuple(sorted(set(_BASE_ENV_KEYS) | set(switches) | set(tool_keys)))
     replay_env = os.environ.copy()
-    for key in _ENV_KEYS:
+    for key in env_keys:
         item = environment.get(key)
         if item is None:
             replay_env.pop(key, None)
@@ -136,6 +171,10 @@ def replay(args: argparse.Namespace) -> int:
             raise ValueError(f"manifest environment value for {key} must be a string or null")
     if "PATH" in replay_env:
         replay_env["PATH"] = _rebase_path(replay_env["PATH"], source_root, current_source_root)
+    for key in tool_keys:
+        if key in replay_env and replay_env[key]:
+            replay_env[key] = _rebase_path(replay_env[key], source_root, current_source_root)
+    _require_recorded_tools(replay_env, tool_keys)
     replay_env["PW_TEST_REPLAY_MANIFEST"] = os.path.abspath(args.manifest)
     os.execvpe(args.runner, [args.runner, *argv], replay_env)
     return 1
