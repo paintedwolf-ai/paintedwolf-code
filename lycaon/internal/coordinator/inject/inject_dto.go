@@ -137,21 +137,21 @@ type ActiveWorkflowInjectData struct {
 	ReportDocumentEnabled   bool
 	PhaseRequireThreatModel bool
 	CoverageReview          string
-	ReportRating          *ReportRatingView
-	WorkflowID            string
-	WorkflowVersion       string
-	RunID                 string
-	RunStatus             string
-	CurrentPhase          string
-	CompleteWhen          string
-	Topology              string
-	TopologyPhaseID       string
-	RequiresIsolation     bool
-	CoordinatorBrief      string
-	FanoutPlan            string
-	FailedLeaves          []string
-	UnsatisfiedGateLeaves []string
-	GateObligations       []prompts.GateObligation
+	ReportRating            *ReportRatingView
+	WorkflowID              string
+	WorkflowVersion         string
+	RunID                   string
+	RunStatus               string
+	CurrentPhase            string
+	CompleteWhen            string
+	Topology                string
+	TopologyPhaseID         string
+	RequiresIsolation       bool
+	CoordinatorBrief        string
+	FanoutPlan              string
+	FailedLeaves            []string
+	UnsatisfiedGateLeaves   []string
+	GateObligations         []prompts.GateObligation
 	// AllowedAgents is the effective dispatchable roster.
 	// ExcludedAgents includes each dispatch rejection code.
 	AllowedAgents     []string
@@ -197,23 +197,23 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		excluded = append([]ExcludedAgent(nil), frame.Roster.Excluded...)
 	}
 	out := ActiveWorkflowInjectData{
-		WorkflowID:            strings.TrimSpace(runCtx.WorkflowID),
-		WorkflowVersion:       strings.TrimSpace(runCtx.WorkflowVersion),
-		RunID:                 strings.TrimSpace(runCtx.RunID),
+		WorkflowID:              strings.TrimSpace(runCtx.WorkflowID),
+		WorkflowVersion:         strings.TrimSpace(runCtx.WorkflowVersion),
+		RunID:                   strings.TrimSpace(runCtx.RunID),
 		ReportDocumentEnabled:   snap.ReportDocumentEnabled,
 		PhaseRequireThreatModel: snap.PhaseRequireThreatModel,
 		CoverageReview:          snap.CoverageReview,
-		ReportRating:          snap.ReportRating,
-		RunStatus:             strings.TrimSpace(runCtx.RunStatus),
-		CurrentPhase:          strings.TrimSpace(runCtx.CurrentPhase),
-		Topology:              strings.TrimSpace(snap.Topology),
-		RequiresIsolation:     runCtx.RequiresIsolation,
-		CoordinatorBrief:      strings.TrimSpace(runCtx.CoordinatorBrief),
-		FanoutPlan:            strings.TrimSpace(snap.FanoutPlan),
-		FailedLeaves:          failed,
-		AllowedAgents:         allowed,
-		ExcludedAgents:        excluded,
-		BlueprintApproval:     cloneBlueprintApprovalView(snap.BlueprintApproval),
+		ReportRating:            snap.ReportRating,
+		RunStatus:               strings.TrimSpace(runCtx.RunStatus),
+		CurrentPhase:            strings.TrimSpace(runCtx.CurrentPhase),
+		Topology:                strings.TrimSpace(snap.Topology),
+		RequiresIsolation:       runCtx.RequiresIsolation,
+		CoordinatorBrief:        strings.TrimSpace(runCtx.CoordinatorBrief),
+		FanoutPlan:              strings.TrimSpace(snap.FanoutPlan),
+		FailedLeaves:            failed,
+		AllowedAgents:           allowed,
+		ExcludedAgents:          excluded,
+		BlueprintApproval:       cloneBlueprintApprovalView(snap.BlueprintApproval),
 	}
 	if runCtx.PendingFeedback != nil {
 		out.PendingFeedback = &PendingFeedbackView{
