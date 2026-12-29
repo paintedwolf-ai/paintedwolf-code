@@ -56,8 +56,8 @@ func TestRepoSetCacheInvalidateDropsStaleInFlightAndStartsFreshFlight(t *testing
 
 	close(release)
 	wg.Wait()
-	if len(staleResult) != 0 {
-		t.Fatalf("held pre-invalidation lookup returned %+v, want empty", staleResult)
+	if len(staleResult) != 1 || staleResult[0].Available || staleResult[0].Toplevel != "" {
+		t.Fatalf("held pre-invalidation lookup returned %+v, want single unavailable entry", staleResult)
 	}
 
 	// After the held lookup finishes, neither entries nor toplevels may be overwritten with stale empty data.

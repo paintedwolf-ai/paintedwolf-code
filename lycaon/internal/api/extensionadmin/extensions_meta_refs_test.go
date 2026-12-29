@@ -43,7 +43,7 @@ func TestExtensionsCatalogRefreshesReferencedByCountOnCacheHit(t *testing.T) {
 	cat.extensionsOverview.put("", wire.ExtensionsCatalogView{
 		OK: true,
 		Packs: []wire.ExtensionPackSummary{
-			{ID: "pack.demo", ReferencedBy: 0},
+			{ID: "org/demo", ReferencedBy: 0},
 		},
 	})
 
@@ -61,7 +61,15 @@ func TestExtensionsCatalogRefreshesReferencedByCountOnCacheHit(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(desiredPath), 0o755); err != nil {
 		t.Fatalf("mkdir desired dir: %v", err)
 	}
-	if err := os.WriteFile(desiredPath, []byte("schema_version: 1\nsuggest:\n  - id: pack.demo\n"), 0o600); err != nil {
+	encoded, err := extpacks.EncodeSuggestion(extpacks.SuggestionManifest{
+		Suggest: []extpacks.SuggestedPack{
+			{ID: "org/demo", Source: "registry", Version: "1.0.0"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EncodeSuggestion: %v", err)
+	}
+	if err := os.WriteFile(desiredPath, encoded, 0o600); err != nil {
 		t.Fatalf("write suggestion file: %v", err)
 	}
 

@@ -110,8 +110,8 @@ func TestRetargetAvoidsPathWithPriorApprovalHistory(t *testing.T) {
 	// Seed a prior approval row at the target slug with no file on disk.
 	occupied := ConventionPath("ship-oauth.md")
 	_, err := sqlDB.ExecContext(ctx, `
-		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
-		VALUES (?, ?, ?, 'revoked', '2026-01-01T00:00:00Z')`,
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'revoked', '2026-01-01T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
 		testdbseed.DefaultProjectID, occupied, ContentDigest("old"))
 	testutil.FailErr(t, "seed prior approval", err)
 
@@ -119,8 +119,8 @@ func TestRetargetAvoidsPathWithPriorApprovalHistory(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 	from := bp.Path
 	_, err = sqlDB.ExecContext(ctx, `
-		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
-		VALUES (?, ?, ?, 'approved', '2026-01-02T00:00:00Z')`,
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
 		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
 	testutil.FailErr(t, "seed provisional approval", err)
 
@@ -155,8 +155,8 @@ func TestRetargetRollsBackFileAndApprovalWhenAfterRetargetFails(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 	from := bp.Path
 	_, err = sqlDB.ExecContext(ctx, `
-		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
-		VALUES (?, ?, ?, 'approved', '2026-01-02T00:00:00Z')`,
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
 		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
 	testutil.FailErr(t, "seed provisional approval", err)
 
@@ -195,8 +195,8 @@ func TestRetargetRollsBackFileAndApprovalWhenRequestContextIsCancelled(t *testin
 	testutil.FailErr(t, "Create", err)
 	from := bp.Path
 	_, err = sqlDB.ExecContext(reqCtx, `
-		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
-		VALUES (?, ?, ?, 'approved', '2026-01-02T00:00:00Z')`,
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
 		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
 	testutil.FailErr(t, "seed provisional approval", err)
 
