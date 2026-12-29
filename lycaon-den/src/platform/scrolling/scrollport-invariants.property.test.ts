@@ -178,9 +178,9 @@ describe("ScrollportMotion invariants for range leases and height transients", (
         }
 
         expect(skippedTransients).toEqual([]);
-        expect(checkedPairs).toBeGreaterThan(0);
-        expect(checkedPositive).toBeGreaterThan(0);
-        expect(checkedNegative).toBeGreaterThan(0);
+        expect(checkedPairs).toBeGreaterThanOrEqual(10);
+        expect(checkedPositive).toBeGreaterThanOrEqual(4);
+        expect(checkedNegative).toBeGreaterThanOrEqual(4);
         expect(i7Violations).toEqual([]);
       });
     }
