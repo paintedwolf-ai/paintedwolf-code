@@ -467,7 +467,9 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	armed := reg.Cursors[armedKey] != "false"
 	if !satisfied {
 		if !armed {
-			_ = updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true")
+			if err := updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true"); err != nil {
+				return false, err
+			}
 		}
 		return false, nil
 	}
