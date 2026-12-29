@@ -191,6 +191,37 @@ describe("surface queries", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("starts a fresh load when a surface remounts immediately after aborting an in-flight read", async () => {
+    const client = {};
+    const firstPending = deferred<string>();
+    const secondPending = deferred<string>();
+    const signals: AbortSignal[] = [];
+    const load = vi.fn((_source: { client: object; key: string }, signal: AbortSignal) => {
+      signals.push(signal);
+      return signals.length === 1 ? firstPending.promise : secondPending.promise;
+    });
+    const Consumer = () => {
+      const query = createSurfaceQuery({ name: "rows", source: () => ({ client, key: "a" }), load });
+      return <span>{query.value() ?? ""}</span>;
+    };
+
+    const first = render(Consumer);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Unmount aborts the in-flight read; remount immediately before the abandoned read settles.
+    first.unmount();
+    expect(signals[0]?.aborted).toBe(true);
+
+    const second = render(Consumer);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(signals[1]?.aborted).toBe(false);
+
+    secondPending.resolve("loaded-after-remount");
+    await waitFor(() => expect(second.container.textContent).toBe("loaded-after-remount"));
+    second.unmount();
+  });
+
   it("restores retained data when remounting after a failed refresh", async () => {
     const client = {};
     const pending = deferred<string>();

@@ -200,9 +200,15 @@ fn parse_response(parameters: &Variant, multiple: bool) -> FileChooserResponse {
     let mut paths = Vec::with_capacity(if multiple { uris.len() } else { 1 });
     for uri in uris.into_iter().take(if multiple { MAX_CHOOSER_PATHS } else { 1 }) {
         match glib::filename_from_uri(&uri) {
-            Ok((path, _)) if path.is_absolute() => {
-                paths.push(path.to_string_lossy().into_owned());
-            }
+            Ok((path, _)) if path.is_absolute() => match path.to_str() {
+                Some(utf8) => paths.push(utf8.to_owned()),
+                None => {
+                    return FileChooserResponse::failure(
+                        FileChooserStatus::Failed,
+                        "portal returned a path that is not valid UTF-8",
+                    );
+                }
+            },
             Ok(_) => {
                 return FileChooserResponse::failure(
                     FileChooserStatus::Failed,

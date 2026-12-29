@@ -143,3 +143,27 @@ fn large_child_output_drains_without_timing_out_and_keeps_the_size_limit() {
         "expected InvalidOutput for oversized stdout, got {invalid:?}"
     );
 }
+
+#[test]
+fn try_wait_error_stops_and_reaps_the_child() {
+    let child = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn child");
+    let pid = child.id() as libc::pid_t;
+
+    let error = wait_with_pipes(child, Duration::from_secs(2), |_| {
+        Err(std::io::Error::other("simulated wait error"))
+    })
+    .err()
+    .expect("try_wait error must fail");
+    assert!(
+        matches!(error, DocumentExportError::Unavailable(_)),
+        "expected Unavailable on try_wait error, got {error:?}"
+    );
+    let alive = unsafe { libc::kill(pid, 0) == 0 };
+    assert!(!alive, "child pid {pid} must be stopped and reaped after try_wait error");
+}

@@ -54,6 +54,7 @@ describe("projection store", () => {
       firstSignal = signal;
       return new Promise<string>(() => undefined);
     });
+    await Promise.resolve();
 
     // Last holder leaves, aborting the in-flight read synchronously before it settles.
     releaseFirst();
@@ -69,10 +70,10 @@ describe("projection store", () => {
     const secondRead = record.read(secondAcquire);
 
     expect(secondRead).not.toBe(firstRead);
-    expect(secondAcquire).toHaveBeenCalledOnce();
 
     // Even after the abandoned read settles, the replacement read stays loading and succeeds.
     await firstRead;
+    expect(secondAcquire).toHaveBeenCalledOnce();
     expect(record.state()).toEqual({ state: "loading", previous: "prior" });
 
     secondPending.resolve("fresh");

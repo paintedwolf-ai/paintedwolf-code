@@ -332,11 +332,10 @@ fn full_debug_logging_reads_app_state_flag() {
 #[test]
 fn stop_sidecar_clears_cached_token() {
     let state = SidecarState::new();
-    *state.port.lock().unwrap() = 8787;
-    *state.api_token.lock().unwrap() = "secret".into();
+    state.publish_connection(8787, "secret".into());
     stop_sidecar(&state);
-    assert_eq!(*state.port.lock().unwrap(), 0);
-    assert!(state.api_token.lock().unwrap().is_empty());
+    assert!(state.connection.lock().unwrap().is_none());
+    assert!(state.cached_info().is_none());
 }
 
 #[cfg(unix)]
@@ -372,12 +371,8 @@ fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
         let next_gen = state.generation.load(Ordering::Acquire) + 1;
         let port = 40_000u16.wrapping_add((next_gen % 10_000) as u16);
         let token = format!("tok-{next_gen}");
-        *state.port.lock().unwrap() = port;
-        std::thread::yield_now();
-        *state.api_token.lock().unwrap() = token;
-        std::thread::yield_now();
-        let published_gen = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        assert_eq!(published_gen, next_gen);
+        let published = state.publish_connection(port, token);
+        assert_eq!(published.generation, next_gen);
     }
 
     done.store(true, Ordering::Release);
@@ -516,19 +511,15 @@ fn launch_fixture(state: &SidecarState, script: &str) -> Result<SidecarInfo, Sid
         let _closed = closed;
         let _ = std::io::copy(&mut BufReader::new(stdout), &mut std::io::sink());
     });
-    *state.port.lock().unwrap() = 43123;
-    *state.api_token.lock().unwrap() = "fixture".into();
-    let generation = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    let info = state.publish_connection(43123, "fixture".into());
     let _ = state.watches.send(supervisor::ExitWatch {
-        generation,
+        generation: info.generation,
         closed: exit_watch,
     });
-    state.publish(supervisor::EngineState::Running { generation });
-    Ok(SidecarInfo {
-        port: 43123,
-        api_token: "fixture".into(),
-        generation,
-    })
+    state.publish(supervisor::EngineState::Running {
+        generation: info.generation,
+    });
+    Ok(info)
 }
 
 #[cfg(unix)]
