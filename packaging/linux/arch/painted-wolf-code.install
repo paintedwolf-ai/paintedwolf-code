@@ -19,8 +19,10 @@ _pw_install_generation() {
 }
 
 pre_install() {
-    # The install root belongs to the package; refuse to unpack over foreign content.
-    # Generations a previous installation's running launch still held may remain.
+    # Report foreign content under the install root (generations a previous
+    # installation's running launch still held may remain). pacman still unpacks
+    # after a non-zero pre_install, and pw-generations in post_install refuses
+    # to select a generation while unlisted files remain under /opt/painted-wolf-code.
     if [ -d /opt/painted-wolf-code ] && [ -n "$(ls -A /opt/painted-wolf-code 2>/dev/null | grep -vx generations)" ]; then
         printf '%s\n' 'painted-wolf-code: ERROR: /opt/painted-wolf-code already exists and is not owned by this package' >&2
         return 1
@@ -28,7 +30,8 @@ pre_install() {
 }
 
 post_install() {
-    _pw_install_generation || return 1
+    rc=0
+    _pw_install_generation || rc=$?
     _pw_refresh_desktop
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
@@ -39,10 +42,12 @@ post_install() {
     else
         printf '%s\n' 'New or reopened app sessions require the packaged vault identity service to establish credential custody. Enable it with your configured systemd or OpenRC service manager; saved credentials remain intact.'
     fi
+    return "$rc"
 }
 
 post_upgrade() {
-    _pw_install_generation || return 1
+    rc=0
+    _pw_install_generation || rc=$?
     _pw_refresh_desktop
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
@@ -53,6 +58,7 @@ post_upgrade() {
         fi
     fi
     printf '%s\n' 'Quit and reopen a running Painted Wolf Code desktop after this upgrade before new credential operations.'
+    return "$rc"
 }
 
 pre_remove() {

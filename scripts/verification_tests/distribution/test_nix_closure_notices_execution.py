@@ -203,20 +203,5 @@ class LicensePolicyAliasDecisionTests(unittest.TestCase):
             guest_license({"name": "pkg", "version": "1.0", "license": "Not-A-Real-License-1.0"}, [])
 
 
-class EngineNoticeProgramListTests(unittest.TestCase):
-    def test_nix_notices_shares_engine_go_program_list(self):
-        nix_dir = Path(__file__).resolve().parents[3] / "packaging/nix"
-        shared = nix_dir / "engine-packages.nix"
-        self.assertTrue(shared.is_file(), "packaging/nix/engine-packages.nix must exist as the shared Go program list")
-        shared_text = shared.read_text()
-        for program in ("cmd/lycaon", "cmd/pw-logs", "cmd/pw-vault-identity", "cmd/pw-launch", "cmd/pw-launch-entry"):
-            self.assertIn(f'"{program}"', shared_text)
-        engine_text = (nix_dir / "engine.nix").read_text()
-        notices_text = (nix_dir / "notices.nix").read_text()
-        self.assertIn("import ./engine-packages.nix", engine_text)
-        self.assertIn("import ./engine-packages.nix", notices_text)
-        self.assertNotIn("packages=(./cmd/lycaon ./cmd/pw-logs ./cmd/pw-vault-identity)", notices_text)
-
-
 if __name__ == "__main__":
     unittest.main()

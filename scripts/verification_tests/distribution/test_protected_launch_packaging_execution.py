@@ -302,6 +302,32 @@ class MaintainerScripts(unittest.TestCase):
         self.assertFalse(self.policy.exists(), "post_remove must clean up /etc/paintedwolf")
         self.assertEqual(self.recorded(), ["install --family pacman", "install --family pacman", "remove"])
 
+    def test_arch_generation_failure_still_runs_service_hooks_and_returns_nonzero(self):
+        systemd = self.root / "run/systemd/system"
+        systemd.mkdir(parents=True)
+        svc_calls = self.root / "systemctl-calls"
+        self.shim("systemctl", f'echo "$*" >> "{svc_calls}"\nexit 0')
+        self.installer_status(1)
+
+        source = (LINUX / "arch" / "painted-wolf-code.install").read_text()
+        script = program(source, self.root, self.installer).replace("/run/systemd/system", str(systemd))
+        path = self.root / "arch-systemd-fail"
+        path.write_text("#!/bin/sh\n" + script + '\nfn="$1"; shift\n"$fn" "$@"\n')
+        path.chmod(0o755)
+        env = {"PATH": f"{self.shims}:/usr/bin:/bin"}
+
+        for fn, args, expected_svc in (
+            ("post_install", ("1.0.1",), ["daemon-reload", "enable --now paintedwolf-vault-identity.socket"]),
+            ("post_upgrade", ("1.0.2", "1.0.1"), ["daemon-reload", "try-restart paintedwolf-vault-identity.service"]),
+        ):
+            with self.subTest(fn=fn):
+                svc_calls.unlink(missing_ok=True)
+                result = subprocess.run([str(path), fn, *args], env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, f"{fn} must return non-zero when pw-generations fails")
+                self.assertIn("ERROR", result.stderr, f"{fn} must emit a loud stderr error")
+                recorded_svc = svc_calls.read_text().splitlines() if svc_calls.exists() else []
+                self.assertEqual(recorded_svc, expected_svc, f"{fn} skipped systemd service steps on generation failure")
+
     def test_only_removal_withdraws_and_a_failure_never_blocks_it(self):
         for family, script, removal, upgrade in (
             ("deb", "prerm", ("remove",), ("upgrade", "1.0.3")),
