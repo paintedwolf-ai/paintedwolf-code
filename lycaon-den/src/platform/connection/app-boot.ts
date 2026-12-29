@@ -56,6 +56,7 @@ import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
 import { lastSeenStoreRevision } from "./health.ts";
 import {
   attachKnownBackend,
+  captureConnectionAttempt,
   connectAppBackend,
   captureConnectionGuard,
   disconnectAppBackend,
@@ -401,28 +402,33 @@ async function bootstrapAppBackend(
   disconnectAppBackend();
 
   let connected = false;
+  let attemptCurrent = captureConnectionAttempt();
   try {
     if (stores.attachOnly) {
       const connection = await readSidecarInfo();
-      if (signal?.aborted) return;
+      if (signal?.aborted || !attemptCurrent()) return;
       if (connection) {
         const attached = attachKnownBackend(stores.appStore, connection);
+        attemptCurrent = captureConnectionAttempt();
         connected = attached ? await waitForKnownBackendHandshake(attached) : true;
+        if (signal?.aborted || !attemptCurrent()) return;
       }
     } else {
       await connectAppBackend(stores.appStore);
+      attemptCurrent = captureConnectionAttempt();
       connected = !incompatibleHost();
     }
   } catch {
+    if (!attemptCurrent()) return;
     /* offline — shell still mounts from persisted state */
   }
 
-  if (signal?.aborted) return;
+  if (signal?.aborted || !attemptCurrent()) return;
   let scopeFromDisk = bootScopeApplied;
   const revision = lastSeenStoreRevision();
   if (scopeFromDisk && !persistedSnapshotMatchesRevision(revision)) {
     await discardStaleBootSnapshot(stores, signal);
-    if (signal?.aborted) return;
+    if (signal?.aborted || !attemptCurrent()) return;
     scopeFromDisk = false;
   }
 
@@ -435,12 +441,12 @@ async function bootstrapAppBackend(
     /* offline boot still needs loaded=true without a second listProjects race */
   }
 
-  if (signal?.aborted) return;
+  if (signal?.aborted || !attemptCurrent()) return;
   if (await clearStaleBootScope(stores, signal)) {
     return;
   }
 
-  if (signal?.aborted) return;
+  if (signal?.aborted || !attemptCurrent()) return;
   const client = getLycaonClient();
   if (!client || !connected) {
     if (scopeFromDisk) {

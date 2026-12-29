@@ -65,6 +65,11 @@ export function captureConnectionGuard(client: LycaonClient): () => boolean {
   const generation = host.generation;
   return () => host.generation === generation && host.client === client;
 }
+/** Tracks whether the current connection generation has not been superseded. */
+export function captureConnectionAttempt(): () => boolean {
+  const generation = host.generation;
+  return () => host.generation === generation;
+}
 export const setLycaonClientForTest = host.setClientForTest;
 export const resumeProjectEventsAfter = events.resumeProjectEventsAfter;
 export const onProjectEvent = events.onProjectEvent;

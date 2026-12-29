@@ -6,6 +6,7 @@ import {
   getBackendConnection,
   resetCredentialVault,
   restartBackend,
+  setBackendConnection,
 } from "./backend.ts";
 
 const invokeMock = vi.fn();
@@ -85,6 +86,43 @@ describe("restartBackend", () => {
     expect(invokeMock).toHaveBeenCalledWith("restart_sidecar");
     expect(conn.apiToken).toBe("new-tok");
     expect(getBackendConnection()?.apiToken).toBe("new-tok");
+  });
+
+  it("does not overwrite a newer connection when an earlier restartBackend settles late", async () => {
+    let resolveFirst: ((info: { port: number; api_token: string; generation: number }) => void) | undefined;
+    invokeMock.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+
+    const first = restartBackend();
+    await vi.waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+    setBackendConnection({ baseUrl: "http://127.0.0.1:4002", apiToken: "newer-tok" });
+
+    resolveFirst!({ port: 4001, api_token: "stale-tok", generation: 1 });
+    await first;
+    expect(getBackendConnection()).toEqual({
+      baseUrl: "http://127.0.0.1:4002",
+      apiToken: "newer-tok",
+    });
+  });
+
+  it("keeps the latest restartBackend token when two restarts settle out of order", async () => {
+    let resolveFirst: ((info: { port: number; api_token: string; generation: number }) => void) | undefined;
+    let resolveSecond: ((info: { port: number; api_token: string; generation: number }) => void) | undefined;
+    invokeMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const first = restartBackend();
+    await vi.waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+    const second = restartBackend();
+    await vi.waitFor(() => expect(resolveSecond).toBeTypeOf("function"));
+
+    resolveSecond!({ port: 4012, api_token: "second-tok", generation: 2 });
+    await second;
+    expect(getBackendConnection()?.apiToken).toBe("second-tok");
+
+    resolveFirst!({ port: 4011, api_token: "first-tok", generation: 1 });
+    await first;
+    expect(getBackendConnection()?.apiToken).toBe("second-tok");
   });
 });
 
