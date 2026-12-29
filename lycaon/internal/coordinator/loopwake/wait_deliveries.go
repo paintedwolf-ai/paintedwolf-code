@@ -37,6 +37,11 @@ type activeBatchResume struct {
 	omitted []pendingLoopWake
 }
 
+type queuedEndedWait struct {
+	token uint64
+	cond  awaitstore.Condition
+}
+
 type WaitDeliveries struct {
 	depsMu       sync.RWMutex
 	deps         WaitDeliveriesDeps
@@ -46,7 +51,8 @@ type WaitDeliveries struct {
 	// endedWaits holds wait ends that no resume turn delivers; the session's
 	// next turn opens with them.
 	endedMu       sync.Mutex
-	endedWaits    map[string][]awaitstore.Condition
+	endedSeq      uint64
+	endedWaits    map[string][]queuedEndedWait
 	Admission     *Admission
 	Turns         *HostTurns
 	Subscriptions *WaitSubscriptions
@@ -483,9 +489,69 @@ func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.C
 	l.endedMu.Lock()
 	defer l.endedMu.Unlock()
 	if l.endedWaits == nil {
-		l.endedWaits = map[string][]awaitstore.Condition{}
+		l.endedWaits = map[string][]queuedEndedWait{}
 	}
-	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], winner)
+	l.endedSeq++
+	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], queuedEndedWait{token: l.endedSeq, cond: winner})
+}
+
+// DeliverEndedWaits presents each ended wait for sessionID oldest first, passes
+// it to deliver, and removes it from memory only after deliver succeeds.
+func (l *WaitDeliveries) DeliverEndedWaits(ctx context.Context, sessionID string, deliver func(ctx context.Context, ended awaitstore.Condition) error) error {
+	if l == nil || deliver == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	for {
+		l.endedMu.Lock()
+		queue := l.endedWaits[sessionID]
+		if len(queue) == 0 {
+			l.endedMu.Unlock()
+			return nil
+		}
+		entry := queue[0]
+		l.endedMu.Unlock()
+
+		presented := entry.cond
+		if l.Subscriptions != nil && l.Subscriptions.WatchStore() != nil {
+			if p, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", entry.cond); err == nil {
+				presented = p
+			} else {
+				presented.Report = ""
+			}
+		}
+
+		if err := deliver(ctx, presented); err != nil {
+			return err
+		}
+
+		l.endedMu.Lock()
+		cur := l.endedWaits[sessionID]
+		if len(cur) > 0 && cur[0].token == entry.token {
+			cur = cur[1:]
+			if len(cur) == 0 {
+				delete(l.endedWaits, sessionID)
+			} else {
+				l.endedWaits[sessionID] = cur
+			}
+		}
+		l.endedMu.Unlock()
+	}
+}
+
+// DeliverEndedWaitTexts presents each ended wait for sessionID oldest first,
+// formats it as a loop-wake message, passes it to deliver, and removes it only
+// after deliver succeeds.
+func (l *WaitDeliveries) DeliverEndedWaitTexts(ctx context.Context, sessionID string, deliver func(ctx context.Context, text string) error) error {
+	if deliver == nil {
+		return nil
+	}
+	return l.DeliverEndedWaits(ctx, sessionID, func(ctx context.Context, ended awaitstore.Condition) error {
+		return deliver(ctx, WaitEndedText(ended))
+	})
 }
 
 // TakeEndedWaits returns, once, the wait ends the session's next turn opens
@@ -496,17 +562,26 @@ func (l *WaitDeliveries) TakeEndedWaits(ctx context.Context, sessionID string) [
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	l.endedMu.Lock()
-	ended := l.endedWaits[sessionID]
+	queued := l.endedWaits[sessionID]
 	delete(l.endedWaits, sessionID)
 	l.endedMu.Unlock()
-	for i, winner := range ended {
-		presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", winner)
-		if err != nil {
-			winner.Report = ""
-			ended[i] = winner
+	if len(queued) == 0 {
+		return nil
+	}
+	ended := make([]awaitstore.Condition, len(queued))
+	for i, entry := range queued {
+		winner := entry.cond
+		if l.Subscriptions != nil && l.Subscriptions.WatchStore() != nil {
+			presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", winner)
+			if err != nil {
+				winner.Report = ""
+				ended[i] = winner
+				continue
+			}
+			ended[i] = presented
 			continue
 		}
-		ended[i] = presented
+		ended[i] = winner
 	}
 	return ended
 }

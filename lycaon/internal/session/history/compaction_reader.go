@@ -182,10 +182,39 @@ func (r compactionReader) readBoundedSuffix(ctx context.Context, sessionID strin
 	if bounds.maxRows <= 0 {
 		bounds.maxRows = UncompactedLimit
 	}
+	var clockBefore int64
+	if r.compaction != nil {
+		seq, err := r.compaction.TranscriptSeq(ctx, sessionID)
+		if err != nil {
+			return nil, false, err
+		}
+		clockBefore = seq
+	}
 	var out []api.Message
 	var usedTokens, usedBytes int
 	cursor := afterOrd
+	pages := 0
+	var prevPageOrd int64
+	var prevPageID string
+	recheckEarlierPages := func() error {
+		if pages <= 1 || prevPageOrd <= 0 || r.compaction == nil {
+			return nil
+		}
+		stable, err := r.compaction.CompactionPrefixStable(ctx, sessionID, prevPageOrd, prevPageID, clockBefore)
+		if err != nil {
+			return err
+		}
+		if !stable {
+			return fmt.Errorf("compaction source changed while reading history")
+		}
+		return nil
+	}
 	for len(out) < bounds.maxRows {
+		if len(out) > 0 {
+			last := out[len(out)-1]
+			prevPageOrd = last.Ord
+			prevPageID = last.ID
+		}
 		remaining := bounds.maxRows - len(out)
 		pageLimit := min(UncompactedLimit, remaining) + 1
 		page, err := r.transcript.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
@@ -196,16 +225,26 @@ func (r compactionReader) readBoundedSuffix(ctx context.Context, sessionID strin
 		if err != nil {
 			return nil, false, err
 		}
+		pages++
 		if len(page) == 0 {
+			if err := recheckEarlierPages(); err != nil {
+				return nil, false, err
+			}
 			return out, false, nil
 		}
 		for _, msg := range page {
 			if len(out) >= bounds.maxRows {
+				if err := recheckEarlierPages(); err != nil {
+					return nil, false, err
+				}
 				return out, true, nil
 			}
 			msgTokens := estimateSingleMessageTokens(msg)
 			msgBytes := estimateSingleMessageBytes(msg)
 			if len(out) >= UncompactedLimit && ((bounds.maxTokens > 0 && usedTokens+msgTokens > bounds.maxTokens) || (bounds.maxBytes > 0 && usedBytes+msgBytes > bounds.maxBytes)) {
+				if err := recheckEarlierPages(); err != nil {
+					return nil, false, err
+				}
 				return out, true, nil
 			}
 			out = append(out, msg)
@@ -214,8 +253,14 @@ func (r compactionReader) readBoundedSuffix(ctx context.Context, sessionID strin
 			cursor = msg.Ord
 		}
 		if len(page) < pageLimit {
+			if err := recheckEarlierPages(); err != nil {
+				return nil, false, err
+			}
 			return out, false, nil
 		}
+	}
+	if err := recheckEarlierPages(); err != nil {
+		return nil, false, err
 	}
 	return out, false, nil
 }
