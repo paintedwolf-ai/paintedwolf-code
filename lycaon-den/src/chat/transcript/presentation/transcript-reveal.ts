@@ -24,6 +24,8 @@ type PinnedRevealTool = {
 const [pinnedTool, setPinnedTool] = createSignal<PinnedRevealTool | null>(null);
 export const pinnedRevealTool = pinnedTool;
 
+const activeRevealByController = new WeakMap<TranscriptViewportController, symbol>();
+
 const DEFAULT_TIMEOUT_MS = 6000;
 
 type ContainerSource =
@@ -176,7 +178,20 @@ export async function revealChicklet(
     ? await waitForRevealController(target.sessionId, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     : transcriptViewportForSession(target.sessionId);
   if (!controller || opts.isCurrent?.() === false) return false;
+  const revealToken = Symbol("transcript-reveal");
+  activeRevealByController.set(controller, revealToken);
+  const ownsReveal = () => activeRevealByController.get(controller) === revealToken;
+  const releaseRevealToken = () => {
+    if (ownsReveal()) activeRevealByController.delete(controller);
+  };
+  const clearOwnedDisclosures = () => {
+    if (ownsReveal()) {
+      activeRevealByController.delete(controller);
+      controller.clearNavigationDisclosures();
+    }
+  };
   const controllerStillTargetsSession = () =>
+    ownsReveal() &&
     opts.isCurrent?.() !== false &&
     controller.sessionId() === target.sessionId &&
     transcriptViewportForSession(target.sessionId) === controller;
@@ -191,10 +206,12 @@ export async function revealChicklet(
 
   if (!(await controller.revealAnchor(anchor, { align: "start" }))) {
     clearPin();
+    releaseRevealToken();
     return false;
   }
   if (!controllerStillTargetsSession()) {
     clearPin();
+    releaseRevealToken();
     return false;
   }
   let element = await waitForRevealElement(
@@ -204,6 +221,7 @@ export async function revealChicklet(
   );
   if (!element || !controllerStillTargetsSession()) {
     clearPin();
+    releaseRevealToken();
     return false;
   }
 
@@ -218,7 +236,7 @@ export async function revealChicklet(
   await nextPaint();
   if (!controllerStillTargetsSession()) {
     clearPin();
-    controller.clearNavigationDisclosures();
+    clearOwnedDisclosures();
     return false;
   }
 
@@ -231,7 +249,7 @@ export async function revealChicklet(
       await nextPaint();
       if (!controllerStillTargetsSession()) {
         clearPin();
-        controller.clearNavigationDisclosures();
+        clearOwnedDisclosures();
         return false;
       }
     }
@@ -243,12 +261,12 @@ export async function revealChicklet(
     controller.ensureVisible(element, { align: "start", smooth: true });
     setTimeout(() => {
       clearPin();
-      controller.clearNavigationDisclosures();
+      clearOwnedDisclosures();
     }, REVEAL_FLASH_MS);
   } else {
     bindRevealHighlightCleanup(() => {
       clearPin();
-      controller.clearNavigationDisclosures();
+      clearOwnedDisclosures();
     });
   }
   if (!element.matches("button, a, input, select, textarea, [tabindex]")) {

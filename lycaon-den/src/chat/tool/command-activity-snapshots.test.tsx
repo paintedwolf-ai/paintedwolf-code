@@ -369,3 +369,65 @@ it("prevents out-of-order downgrade when older settled or active responses resol
  expect(get).toHaveBeenCalledTimes(3);
  remounted.unmount();
 });
+
+it("retains healthy sibling summaries and continues loading later chunks when one summary fails", async () => {
+ const progA = { id: "batch-fail-a", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const progB = { id: "batch-ok-b", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const progC = { id: "batch-ok-c", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const entryA = row(progA, "call-batch-a");
+ const entryB = row(progB, "call-batch-b");
+ const entryC = row(progC, "call-batch-c");
+ const factFor = (id: string) => ({ id, label: "Run", subject: id, group: "Running programs", state: "completed", outcome: "Finished", execution_ids: [id], spans: [], steps: [] });
+
+ let failA = true;
+ let inFlight = 0;
+ let maxInFlight = 0;
+ const get = vi.fn(async (_session: string, programId: string) => {
+  inFlight += 1;
+  maxInFlight = Math.max(maxInFlight, inFlight);
+  await Promise.resolve();
+  try {
+   if (programId === "batch-fail-a" && failA) {
+    throw new Error("transient failure");
+   }
+   const p = programId === "batch-fail-a" ? progA : programId === "batch-ok-b" ? progB : progC;
+   return { program: p, activities: [factFor(`act-${programId}`)], executions: [], nodes: [] };
+  } finally {
+   inFlight -= 1;
+  }
+ });
+ const client = stubClient({ getCommandProgramReceipt: get });
+ vi.mocked(getLycaonClient).mockReturnValue(client);
+
+ const view = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entryA, entryB, entryC], () => "session");
+  return (
+   <span>
+    {[entryA, entryB, entryC].map((e) => {
+     const resolved = snapshot(e.part);
+     if (resolved?.activities === undefined) return "fallback";
+     return resolved.activities[0]?.id ?? "loading";
+    }).join("|")}
+   </span>
+  );
+ });
+
+ await waitFor(() => expect(view.container.textContent).toBe("fallback|act-batch-ok-b|act-batch-ok-c"));
+ expect(maxInFlight).toBeLessThanOrEqual(2);
+ view.unmount();
+
+ // Retrying the failed key on remount succeeds while B and C remain served from cache.
+ failA = false;
+ const callsBeforeRetry = get.mock.calls.length;
+ const retryView = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entryA, entryB, entryC], () => "session");
+  return (
+   <span>
+    {[entryA, entryB, entryC].map((e) => snapshot(e.part)?.activities?.[0]?.id ?? "loading").join("|")}
+   </span>
+  );
+ });
+ await waitFor(() => expect(retryView.container.textContent).toBe("act-batch-fail-a|act-batch-ok-b|act-batch-ok-c"));
+ expect(get.mock.calls.length).toBe(callsBeforeRetry + 1);
+ retryView.unmount();
+});

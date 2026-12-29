@@ -99,8 +99,14 @@ function scopeLabel(scope: GitScope, repos: readonly GitRepoEntry[]): string {
 export function GitStrip(props: Props) {
   const [message, publishMessage] = createSignal("");
   let currentMessage = "";
+  let messageRevision = 0;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
   const setMessage = (next: string) => {
     currentMessage = next;
+    messageRevision += 1;
     publishMessage(next);
   };
   const [committing, setCommitting] = createSignal(false);
@@ -219,12 +225,31 @@ export function GitStrip(props: Props) {
 
   const draft = async () => {
     if (busy() || drafting()) return;
+    const draftRevision = messageRevision;
+    const draftMessage = currentMessage;
+    const projectId = props.projectId;
+    const sessionId = props.sessionId;
+    const repoId = status()?.repo_id;
+    const worktreeId = status()?.worktree_id;
+    const headSha = status()?.head_sha;
     setDrafting(true);
     try {
       const suggested = await props.onDraftMessage();
-      if (suggested.trim()) setMessage(suggested.trim());
+      if (
+        !disposed &&
+        suggested.trim() &&
+        messageRevision === draftRevision &&
+        currentMessage === draftMessage &&
+        props.projectId === projectId &&
+        props.sessionId === sessionId &&
+        status()?.repo_id === repoId &&
+        status()?.worktree_id === worktreeId &&
+        status()?.head_sha === headSha
+      ) {
+        setMessage(suggested.trim());
+      }
     } finally {
-      setDrafting(false);
+      if (!disposed) setDrafting(false);
     }
   };
 

@@ -417,6 +417,53 @@ describe("GitStrip", () => {
     );
   });
 
+  it("preserves manually typed text when a delayed AI draft resolves", async () => {
+    let resolveDraft!: (msg: string) => void;
+    const onDraftMessage = vi.fn(
+      () => new Promise<string>((resolve) => { resolveDraft = resolve; }),
+    );
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded(dirty)}
+        onDraftMessage={onDraftMessage}
+      />
+    ));
+    const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    const aiBtn = screen.getByTestId("git-ai") as HTMLButtonElement;
+    click(aiBtn);
+    expect(aiBtn.disabled).toBe(true);
+
+    inputEvent(input, { target: { value: "handwritten commit message" } });
+    resolveDraft("ai: stale suggestion");
+    await waitFor(() => expect(aiBtn.disabled).toBe(false));
+    expect(input.value).toBe("handwritten commit message");
+  });
+
+  it("discards a delayed AI draft when the checkout head changes", async () => {
+    let resolveDraft!: (msg: string) => void;
+    const onDraftMessage = vi.fn(
+      () => new Promise<string>((resolve) => { resolveDraft = resolve; }),
+    );
+    const [repoState, setRepoState] = createSignal({ ...dirty, head_sha: "aaa111" });
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded(repoState())}
+        onDraftMessage={onDraftMessage}
+      />
+    ));
+    const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    const aiBtn = screen.getByTestId("git-ai") as HTMLButtonElement;
+    click(aiBtn);
+    expect(aiBtn.disabled).toBe(true);
+
+    setRepoState({ ...dirty, head_sha: "bbb222" });
+    resolveDraft("ai: old head suggestion");
+    await waitFor(() => expect(aiBtn.disabled).toBe(false));
+    expect(input.value).toBe("");
+  });
+
   it("asks the agent to commit in logical groups", () => {
     const onGroupCommit = vi.fn();
     render(() => (
