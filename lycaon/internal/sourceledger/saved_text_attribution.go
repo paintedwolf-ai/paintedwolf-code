@@ -62,12 +62,18 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 	}
 	byClient := map[uint32][]contributionRange{}
 	metadata := make([]AttributionInterval, len(contributions))
+	contribAuthor := make([]Contributor, len(contributions))
 	for i, c := range contributions {
 		if c.Revision > state.Revision {
 			break
 		}
+		author := Contributor{
+			Origin: c.Origin, PersonID: c.PersonID, SessionID: c.SessionID, Turn: c.Turn,
+			ToolCallID: c.ToolCallID, ToolName: c.ToolName, JobID: c.JobID, ActorLabel: labels[c.SessionID],
+		}
+		contribAuthor[i] = author
 		metadata[i] = AttributionInterval{
-			Origin: c.Origin, ActorLabel: labels[c.SessionID], PersonID: c.PersonID,
+			Origin: c.Origin, ActorLabel: author.ActorLabel, PersonID: c.PersonID,
 			SessionID: c.SessionID, Turn: c.Turn, ToolCallID: c.ToolCallID, JobID: c.JobID,
 			TS: c.CreatedAt, EffectID: effects[c.ID],
 		}
@@ -94,8 +100,10 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 	lineAt := func(index uint32) int { return sort.SearchInts(starts, int(index)+1) }
 	result := fallback
 	result.Intervals = nil
-	// Runs arrive in text order; one contribution's runs on shared lines merge.
-	latest := map[int]int{}
+	// Keep only each author's newest contribution per line; merge adjacent lines
+	// when the winning contribution is unchanged.
+	lineWinners := map[int]map[Contributor]int{}
+	lineAuthors := map[int][]Contributor{}
 	for _, span := range state.Spans {
 		spanEnd := span.Clock + span.Length
 		boundaries := []uint32{span.Clock, spanEnd}
@@ -127,15 +135,43 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 					continue
 				}
 				seen[ov.index] = true
-				if pos, ok := latest[ov.index]; ok && startLine <= result.Intervals[pos].EndLine {
-					result.Intervals[pos].EndLine = max(result.Intervals[pos].EndLine, endLine)
-					continue
+				author := contribAuthor[ov.index]
+				rev := contributions[ov.index].Revision
+				for line := startLine; line <= endLine; line++ {
+					winners := lineWinners[line]
+					if winners == nil {
+						winners = map[Contributor]int{}
+						lineWinners[line] = winners
+					}
+					if cur, ok := winners[author]; !ok {
+						winners[author] = ov.index
+						lineAuthors[line] = append(lineAuthors[line], author)
+					} else if rev > contributions[cur].Revision || (rev == contributions[cur].Revision && ov.index > cur) {
+						winners[author] = ov.index
+					}
 				}
-				latest[ov.index] = len(result.Intervals)
-				interval := metadata[ov.index]
-				interval.StartLine, interval.EndLine = startLine, endLine
-				result.Intervals = append(result.Intervals, interval)
 			}
+		}
+	}
+	open := map[Contributor]int{}
+	openContrib := map[Contributor]int{}
+	for line := 1; line <= len(starts); line++ {
+		authors := lineAuthors[line]
+		if len(authors) == 0 {
+			continue
+		}
+		winners := lineWinners[line]
+		for _, author := range authors {
+			idx := winners[author]
+			if pos, ok := open[author]; ok && openContrib[author] == idx && result.Intervals[pos].EndLine == line-1 {
+				result.Intervals[pos].EndLine = line
+				continue
+			}
+			open[author] = len(result.Intervals)
+			openContrib[author] = idx
+			interval := metadata[idx]
+			interval.StartLine, interval.EndLine = line, line
+			result.Intervals = append(result.Intervals, interval)
 		}
 	}
 	return result, nil

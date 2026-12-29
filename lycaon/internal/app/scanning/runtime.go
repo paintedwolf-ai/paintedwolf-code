@@ -189,6 +189,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 
 	var pendingBindMu sync.Mutex
 	var bindRetryMu sync.Mutex
+	// pendingBinds is in-memory only; failed bind retries are lost on restart.
 	pendingBinds := make(map[string]api.CodeScan)
 
 	runner.OnTerminal = func(c context.Context, completed api.CodeScan) {

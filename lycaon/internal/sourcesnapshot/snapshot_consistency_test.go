@@ -85,9 +85,21 @@ func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("stale boundaries remained after republish: %+v", got)
 	}
+}
 
-	// Concurrent publishes for the same snapshot ID must leave one complete
-	// boundary set rather than an interleaved mix.
+func TestConcurrentPublishLeavesCompleteBoundarySet(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o644))
+
+	s := openSnapshotStore(t)
+	req := Request{Roots: []Root{{Path: root}}, Verify: VerifyContent}
+	cand, err := s.survey(ctx, req, Root{Path: root}, SurveyPhaseInitial, SurveyNoCoveredHead)
+	testutil.FailErr(t, "survey", err)
+	defer cand.close(ctx, s)
+	manifest, err := cand.manifest(ctx, s)
+	testutil.FailErr(t, "manifest", err)
+
 	setA := []publishedRoot{{
 		root:     Root{Path: root},
 		manifest: manifest,
@@ -106,6 +118,8 @@ func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
 	}}
 	var wg sync.WaitGroup
 	errs := make(chan error, 12)
+	var snapID string
+	var mu sync.Mutex
 	for i := range 12 {
 		wg.Add(1)
 		roots := setA
@@ -114,7 +128,12 @@ func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
 		}
 		go func(pr []publishedRoot) {
 			defer wg.Done()
-			_, perr := s.publish(ctx, req, pr, CaptureExact, AdmissionScopeBounded)
+			snap, perr := s.publish(ctx, req, pr, CaptureExact, AdmissionScopeBounded)
+			if perr == nil {
+				mu.Lock()
+				snapID = snap.ID
+				mu.Unlock()
+			}
 			errs <- perr
 		}(roots)
 	}
@@ -123,7 +142,7 @@ func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
 	for perr := range errs {
 		testutil.FailErr(t, "concurrent publish", perr)
 	}
-	final, err := s.queries.ListSourceSnapshotBoundaries(ctx, snap2.ID)
+	final, err := s.queries.ListSourceSnapshotBoundaries(ctx, snapID)
 	testutil.FailErr(t, "list boundaries after concurrent publishes", err)
 	isSetA := len(final) == 2 && final[0].Path == "a1" && final[1].Path == "a2"
 	isSetB := len(final) == 2 && final[0].Path == "b1" && final[1].Path == "b2"
@@ -132,7 +151,7 @@ func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
 	}
 }
 
-func TestCandidateCloseDeletesStagingWithCanceledContextAndSweepReclaimsInactive(t *testing.T) {
+func TestCandidateCloseDeletesStagingWithCanceledContext(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o644))
@@ -153,14 +172,16 @@ func TestCandidateCloseDeletesStagingWithCanceledContextAndSweepReclaimsInactive
 	if got := countRows(t, s, `SELECT COUNT(*) FROM source_manifest_staging WHERE build_id = '`+buildID+`'`); got != 0 {
 		t.Fatalf("staged rows remained after close with canceled context: %d", got)
 	}
+}
 
-	// An abandoned build with this process's prefix that is not actively tracked
-	// must be reclaimed by Sweep, while a truly active build stays intact.
+func TestSweepReclaimsAbandonedSameProcessBuild(t *testing.T) {
+	ctx := t.Context()
+	s := openSnapshotStore(t)
 	abandonedID := newBuildID()
 	testutil.FailErr(t, "seed abandoned same-process build", s.queries.InsertSourceManifestStaging(ctx, db.InsertSourceManifestStagingParams{
 		BuildID: abandonedID, Path: "leaked.go", Identity: string(IdentityStat), Size: 1, Mode: 0o644,
 	}))
-	_, err = s.Sweep(ctx, time.Now())
+	_, err := s.Sweep(ctx, time.Now())
 	testutil.FailErr(t, "sweep abandoned same-process build", err)
 	if got := countRows(t, s, `SELECT COUNT(*) FROM source_manifest_staging WHERE build_id = '`+abandonedID+`'`); got != 0 {
 		t.Fatalf("abandoned same-process build was not reclaimed by Sweep: %d rows", got)
