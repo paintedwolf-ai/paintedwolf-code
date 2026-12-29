@@ -622,10 +622,15 @@ def run_s03_sidecar(
             if captured_writer_errors
             else "no atomic file changes observed during S03 searches"
         )
-        summary.failed += 1
-        if summary.passed > 0:
-            summary.passed -= 1
-        summary.failures.append({"reason": reason, "writer_errors": captured_writer_errors[:5], "version_delta": ver_end_overall - ver_start_overall})
+        summary.record_edge(
+            False,
+            {
+                "edge": "s03_writer_active",
+                "reason": reason,
+                "writer_errors": captured_writer_errors[:5],
+                "version_delta": ver_end_overall - ver_start_overall,
+            },
+        )
 
     # 2 hand-written S03 edges.
     e_file = cdir / "s03_edge_new.txt"

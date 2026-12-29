@@ -298,6 +298,42 @@ class TestCF08ReplaceControls(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     runner._attach_settled(Path(tmp), settle=True)
 
+    def test_r01_removal_failure_preserves_primary_reason_and_continues_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            class _FailPreviewAndRemoveTransport:
+                def __init__(self) -> None:
+                    self.attached = 0
+
+                def request(self, path: str, body=None, method: str = "POST"):
+                    if path == "/v1/projects" and method == "POST":
+                        self.attached += 1
+                        return {"id": f"p{self.attached}", "roots": [{"id": "r1", "path": body["roots"][0]["path"]}]}
+                    if path.endswith("/source/index"):
+                        return {
+                            "revision": 1,
+                            "state": "ready",
+                            "refreshing": False,
+                            "coverage": [{"root_id": "r1", "state": "ready", "discovery_complete": True, "refreshing": False}],
+                        }
+                    if path == "/v1/search/replace/preview":
+                        return {"state": "ready", "files": [], "issues": [{"reason": "unexpected_issue"}]}
+                    if path.endswith("/removal-assessment"):
+                        raise RuntimeError("removal backend down")
+                    raise AssertionError(f"unexpected {method} {path}")
+
+            transport = _FailPreviewAndRemoveTransport()
+            runner = cf08_replace.CF08SidecarRunner(transport, Path(tmp))
+            with patch.object(runner, "_run_r01_edges"):
+                summary = runner.run_r01(count=2)
+            self.assertEqual(summary.executed, 2)
+            self.assertEqual(summary.failed, 2)
+            self.assertEqual(transport.attached, 2)
+            # First failure must preserve BOTH the primary preview failure AND the removal error.
+            first = summary.failures[0]
+            self.assertEqual(first.get("mode"), "ready")
+            self.assertIn("resp", first)
+            self.assertIn("removal backend down", str(first.get("removal_error", "")))
+
 
 class TestCF04K06AndCF05FeedControls(unittest.TestCase):
     def test_k06_requires_id_per_requested_path_and_persisted_label_and_primary(self) -> None:
@@ -332,8 +368,11 @@ class TestCF04K06AndCF05FeedControls(unittest.TestCase):
                     self.roots = roots
                 return reply({"roots": roots})
 
+            def get_project(self, project_id):
+                return {"id": project_id, "roots": [dict(r) for r in self.roots]}
+
             def get_source_workspace(self, project_id):
-                return reply({"roots": list(self.roots)})
+                return reply({"roots": [{"id": r["id"], "path": r["path"]} for r in self.roots]})
 
             def raw_call(self, method, path, payload):
                 ids = [str(r["id"]) for r in self.roots]
@@ -551,7 +590,12 @@ class TestCF06AndCF07Controls(unittest.TestCase):
                 patch.object(Path, "replace", _failing_replace),
             ):
                 summary = cf06_code_legs.run_s03_sidecar(driver, work, instances=1, searches_per_instance=2)
-            self.assertGreater(summary.failed, 0, summary.to_dict())
+            self.assertGreater(summary.edges_failed, 0, summary.to_dict())
+            self.assertEqual(summary.passed, 1, summary.to_dict())
+            self.assertTrue(
+                any(f.get("edge") == "s03_writer_active" for f in summary.failures),
+                summary.to_dict(),
+            )
 
     def test_s05_prefix_query_with_zero_hits_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

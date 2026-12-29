@@ -188,16 +188,13 @@ def _verify_k06_scenario(
     for rid in initial_ids:
         wait_catalog_settled(client.driver, project_id, rid, max_wait_s=10.0, poll_interval_s=0.05)
 
-    # 1. Verify root IDs, renamed label, and primary root on a fresh /source/workspace read
+    # 1. Verify root IDs on a fresh /source/workspace read, and renamed label / primary root on a fresh project read
     ws_resp = client.get_source_workspace(project_id)
     ws_root_ids: set[str] = set()
-    ws_roots_by_id: dict[str, dict[str, object]] = {}
     if ws_resp.status == 200 and isinstance(ws_resp.json_body, dict):
         for r in ws_resp.json_body.get("roots") or []:
             if isinstance(r, dict) and r.get("id"):
-                rid_str = str(r["id"])
-                ws_root_ids.add(rid_str)
-                ws_roots_by_id[rid_str] = r
+                ws_root_ids.add(str(r["id"]))
     if set(initial_ids) != ws_root_ids:
         defects.append(
             {
@@ -206,28 +203,35 @@ def _verify_k06_scenario(
                 "actual": sorted(ws_root_ids),
             }
         )
-    if expected_renamed is not None:
-        ren_rid, want_label = expected_renamed
-        got_label = ws_roots_by_id.get(ren_rid, {}).get("label")
-        if got_label != want_label:
-            defects.append(
-                {
-                    "code": "root_label_not_persisted",
-                    "root_id": ren_rid,
-                    "expected": want_label,
-                    "actual": got_label,
-                }
-            )
-    if expected_primary_rid is not None:
-        primary_ids = [rid for rid, row in ws_roots_by_id.items() if row.get("is_primary") is True]
-        if primary_ids != [expected_primary_rid]:
-            defects.append(
-                {
-                    "code": "root_primary_not_persisted",
-                    "expected": expected_primary_rid,
-                    "actual": primary_ids,
-                }
-            )
+    if expected_renamed is not None or expected_primary_rid is not None:
+        proj_after = client.get_project(project_id)
+        proj_roots_by_id: dict[str, dict[str, object]] = {
+            str(r["id"]): r
+            for r in (proj_after.get("roots") or [])
+            if isinstance(r, dict) and r.get("id")
+        }
+        if expected_renamed is not None:
+            ren_rid, want_label = expected_renamed
+            got_label = proj_roots_by_id.get(ren_rid, {}).get("label")
+            if got_label != want_label:
+                defects.append(
+                    {
+                        "code": "root_label_not_persisted",
+                        "root_id": ren_rid,
+                        "expected": want_label,
+                        "actual": got_label,
+                    }
+                )
+        if expected_primary_rid is not None:
+            primary_ids = [rid for rid, row in proj_roots_by_id.items() if row.get("is_primary") is True]
+            if primary_ids != [expected_primary_rid]:
+                defects.append(
+                    {
+                        "code": "root_primary_not_persisted",
+                        "expected": expected_primary_rid,
+                        "actual": primary_ids,
+                    }
+                )
 
     # 2. Verify root IDs in search hits & export
     search_http = client.raw_call(

@@ -66,6 +66,15 @@ class CF08SidecarRunner:
             method="POST",
         )
 
+    def _safe_remove_project(self, project_id: str) -> str | None:
+        if not project_id:
+            return None
+        try:
+            self._remove_project(project_id)
+            return None
+        except Exception as exc:
+            return f"project removal failed for {project_id}: {exc}"
+
     def _attach_settled(self, root_dir: Path, *, settle: bool = True) -> tuple[str, str]:
         project_id, root_ids = self._driver.attach_project([root_dir])
         root_id = root_ids[0] if root_ids else "root-0"
@@ -139,6 +148,7 @@ class CF08SidecarRunner:
             mode = i % 3  # 0=ready, 1=limited (result_limit), 2=preparing_or_settled_contract
             case_dir = Path(tempfile.mkdtemp(prefix=f"r01_{i:03d}_", dir=str(self._work_root)))
             project_id = ""
+            failure_record: dict[str, object] | None = None
             try:
                 if mode == 0:
                     expect_match = i % 6 != 0
@@ -153,10 +163,7 @@ class CF08SidecarRunner:
                     issues = resp.get("issues") or []
                     want_len = 1 if expect_match else 0
                     if state != "ready" or len(issues) != 0 or len(files) != want_len:
-                        summary.failed += 1
-                        summary.failures.append({"instance": i, "mode": "ready", "resp": resp})
-                    else:
-                        summary.passed += 1
+                        failure_record = {"instance": i, "mode": "ready", "resp": resp}
                 elif mode == 1:
                     # 5,010 matches in one file guarantees ReplaceMaxHunks (5,000) -> state=limited + result_limit.
                     (case_dir / "a_big.txt").write_bytes(("alpha " * 5010 + "\n").encode("utf-8"))
@@ -171,10 +178,7 @@ class CF08SidecarRunner:
                         if isinstance(iss, dict) and iss.get("reason"):
                             summary.record_gap(str(iss["reason"]))
                     if state != "limited" or not resp.get("truncated") or not issues:
-                        summary.failed += 1
-                        summary.failures.append({"instance": i, "mode": "limited", "resp": resp})
-                    else:
-                        summary.passed += 1
+                        failure_record = {"instance": i, "mode": "limited", "resp": resp}
                 else:
                     # Attach without waiting and issue preview immediately; verify strict state invariants.
                     n_files = rng.randint(8, 20)
@@ -196,17 +200,22 @@ class CF08SidecarRunner:
                         or (state == "limited" and len(issues) > 0)
                     )
                     if not ok:
-                        summary.failed += 1
-                        summary.failures.append({"instance": i, "mode": "preparing_probe", "resp": resp})
-                    else:
-                        summary.passed += 1
+                        failure_record = {"instance": i, "mode": "preparing_probe", "resp": resp}
             except Exception as exc:
-                summary.failed += 1
-                summary.failures.append({"instance": i, "error": str(exc)})
+                failure_record = {"instance": i, "error": str(exc)}
             finally:
-                if project_id:
-                    self._remove_project(project_id)
+                removal_err = self._safe_remove_project(project_id)
                 shutil.rmtree(case_dir, ignore_errors=True)
+            if removal_err is not None:
+                if failure_record is None:
+                    failure_record = {"instance": i, "removal_error": removal_err}
+                else:
+                    failure_record["removal_error"] = removal_err
+            if failure_record is not None:
+                summary.failed += 1
+                summary.failures.append(failure_record)
+            else:
+                summary.passed += 1
 
         self._run_r01_edges(summary)
         return summary
@@ -224,20 +233,29 @@ class CF08SidecarRunner:
     def _r01_edge_empty_ready(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e01_", dir=str(self._work_root)))
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "a.txt").write_bytes(b"hello world\n")
             pid, _ = self._attach_settled(d)
             resp = self._preview_until_not_preparing(ReplaceSpec("no_match_xyz", "y"), pid)
             if resp.get("state") != "ready" or resp.get("files") or resp.get("issues"):
                 raise AssertionError(f"unexpected empty ready response: {resp}")
+        except Exception as exc:
+            primary_err = exc
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     def _r01_edge_limited_selected_apply(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e02_", dir=str(self._work_root)))
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "a_first.txt").write_bytes(b"alpha one\n")
             (d / "z_huge.txt").write_bytes(("alpha " * 5010 + "\n").encode("utf-8"))
@@ -259,15 +277,23 @@ class CF08SidecarRunner:
             )
             if len(ans.files) != 1 or not ans.files[0].applied or (d / "a_first.txt").read_bytes() != b"beta one\n":
                 raise AssertionError(f"selected file from limited preview failed to apply: {ans}")
+        except Exception as exc:
+            primary_err = exc
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     def _r01_edge_limited_unreadable_file(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e03_", dir=str(self._work_root)))
         unreadable = d / "locked.txt"
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "good.txt").write_bytes(b"alpha ok\n")
             unreadable.write_bytes(b"alpha locked\n")
@@ -288,16 +314,24 @@ class CF08SidecarRunner:
             )
             if len(ans.files) != 1 or not ans.files[0].applied or (d / "good.txt").read_bytes() != b"beta ok\n":
                 raise AssertionError(f"healthy file beside unreadable file failed to apply: {ans}")
+        except Exception as exc:
+            primary_err = exc
         finally:
             if unreadable.exists():
                 os.chmod(unreadable, 0o644)
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     def _r01_edge_input_change(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e04_", dir=str(self._work_root)))
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "swap.txt").write_bytes(b"alpha and beta\n")
             pid, _ = self._attach_settled(d)
@@ -308,10 +342,17 @@ class CF08SidecarRunner:
             h2 = (r2.get("files") or [{}])[0].get("hunks", [{}])[0]
             if "NEW_REPL" not in str(h2.get("after", "")) or "OLD_REPL" in str(h2.get("after", "")):
                 raise AssertionError(f"stale hunks leaked into second preview: {r2}")
+        except Exception as exc:
+            primary_err = exc
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     # -------------------------------------------------------------------------
     # R02 · Revision guard (100 sidecar + 6 edges)
@@ -325,7 +366,9 @@ class CF08SidecarRunner:
     ) -> tuple[bool, str]:
         case_dir = Path(tempfile.mkdtemp(prefix="r02_", dir=str(self._work_root)))
         pid = ""
-        try:
+
+        def _body() -> tuple[bool, str]:
+            nonlocal pid
             materialize_tree(tree_spec, case_dir)
             ref_before = reference_replace(case_dir, spec, rg_bin=self._rg_bin, root_id="pending")
             pid, rid = self._attach_settled(case_dir)
@@ -438,10 +481,19 @@ class CF08SidecarRunner:
                     return False, f"post-preview file {rel} was modified or removed"
 
             return True, ""
+
+        try:
+            result = _body()
+        except Exception as exc:
+            result = (False, str(exc))
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(case_dir, ignore_errors=True)
+        ok, reason = result
+        if removal_err is not None:
+            reason = f"{reason}; {removal_err}" if reason else removal_err
+            ok = False
+        return ok, reason
 
     def run_r02(self, count: int = 100) -> FamilySummary:
         summary = FamilySummary("R02", "sidecar", self._base_seed, planned=count, edges_planned=6)
@@ -539,12 +591,19 @@ class CF08SidecarRunner:
             )
             res = check_replace(ref_map, answer)
             if res.verdict == Verdict.PASS:
-                return True, "", res.declared_gaps
-            return False, f"{res.reason} wrong={res.wrong_claims} extra={res.extra_claims} missing={res.missing_claims}", res.declared_gaps
+                result: tuple[bool, str, tuple[str, ...]] = (True, "", res.declared_gaps)
+            else:
+                result = (False, f"{res.reason} wrong={res.wrong_claims} extra={res.extra_claims} missing={res.missing_claims}", res.declared_gaps)
+        except Exception as exc:
+            result = (False, str(exc), ())
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(case_dir, ignore_errors=True)
+        ok, reason, gaps = result
+        if removal_err is not None:
+            reason = f"{reason}; {removal_err}" if reason else removal_err
+            ok = False
+        return ok, reason, gaps
 
     def run_r03(self, count: int = 200) -> FamilySummary:
         summary = FamilySummary("R03", "sidecar", self._base_seed, planned=count, edges_planned=6)
@@ -648,7 +707,9 @@ class CF08SidecarRunner:
     ) -> tuple[bool, str]:
         case_dir = Path(tempfile.mkdtemp(prefix="r04_", dir=str(self._work_root)))
         pid = ""
-        try:
+
+        def _body() -> tuple[bool, str]:
+            nonlocal pid
             materialize_tree(tree_spec, case_dir)
             file_paths = tree_spec.file_paths()
             before_hashes = collect_disk_hashes(case_dir, file_paths)
@@ -750,10 +811,19 @@ class CF08SidecarRunner:
                     return False, f"restored disk bytes mismatch for {rel}: got={restored_disk_sha} want={before_hashes[rel]}"
 
             return True, ""
+
+        try:
+            result = _body()
+        except Exception as exc:
+            result = (False, str(exc))
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(case_dir, ignore_errors=True)
+        ok, reason = result
+        if removal_err is not None:
+            reason = f"{reason}; {removal_err}" if reason else removal_err
+            ok = False
+        return ok, reason
 
     def run_r04(self, count: int = 40) -> FamilySummary:
         summary = FamilySummary("R04", "sidecar", self._base_seed, planned=count, edges_planned=3)

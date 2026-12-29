@@ -52,8 +52,12 @@ class K06Fixture:
             self.roots = roots
         return reply({"roots": roots})
 
+    def get_project(self, project_id):
+        return {"id": project_id, "roots": [dict(r) for r in self.roots]}
+
     def get_source_workspace(self, project_id):
-        return reply({"roots": self.roots[:-1] if "workspace" in self.faults else self.roots})
+        roots = self.roots[:-1] if "workspace" in self.faults else self.roots
+        return reply({"roots": [{"id": r["id"], "path": r["path"]} for r in roots]})
 
     def raw_call(self, method, path, payload):
         if method != "POST" or payload["origin_project_id"] != "project":
