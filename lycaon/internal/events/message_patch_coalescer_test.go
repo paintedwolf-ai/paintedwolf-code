@@ -218,7 +218,6 @@ func TestMessagePatchFlushSessionWaitsForInFlightTimerDelivery(t *testing.T) {
 			Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003",
 			Session: "sess-1",
 		}, api.MessageEvent{
-			Action:  api.MessageEventActionUpdated,
 			Message: api.Message{ID: "msg-1", Role: api.MessageRoleAssistant, Content: "late patch"},
 		})
 
