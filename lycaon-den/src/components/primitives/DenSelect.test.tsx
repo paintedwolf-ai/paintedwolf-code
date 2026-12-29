@@ -524,4 +524,62 @@ describe("DenSelect", () => {
     flush();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
+
+  it("skips negative-tabindex and inert elements on Tab and lets the browser move on at the end", async () => {
+    render(() => (
+      <div>
+        <DenSelect
+          data-testid="preset"
+          aria-label="Preset"
+          options={OPTIONS}
+          value="alpha"
+        />
+        <button type="button" tabindex={-1} data-testid="skip-neg">
+          Skip neg
+        </button>
+        <div inert>
+          <button type="button" data-testid="skip-inert">
+            Skip inert
+          </button>
+        </div>
+        <button type="button" data-testid="next-valid">
+          Next valid
+        </button>
+      </div>
+    ));
+
+    const trigger = screen.getByTestId("preset");
+    const nextValid = screen.getByTestId("next-valid");
+    fireEvent.click(trigger);
+    flush();
+    const listbox = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    const tabIntoNext = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    listbox.dispatchEvent(tabIntoNext);
+    flush();
+    expect(tabIntoNext.defaultPrevented).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(nextValid));
+
+    // When the trigger is the last focusable element, Tab closes without preventing browser focus movement.
+    nextValid.remove();
+    fireEvent.click(trigger);
+    flush();
+    const listboxAtEnd = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(listboxAtEnd));
+
+    const tabAtEnd = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    listboxAtEnd.dispatchEvent(tabAtEnd);
+    flush();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(tabAtEnd.defaultPrevented).toBe(false);
+  });
 });
