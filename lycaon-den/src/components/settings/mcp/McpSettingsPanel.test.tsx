@@ -1665,10 +1665,11 @@ describe("McpSettingsPanel", () => {
     flush();
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
 
-    // Switch to proj-2 while the proj-1 toggle is still in flight; docs remains open in detail view.
+    // Switch to proj-2 while the proj-1 toggle is still in flight.
     flush(() => setActiveProject("proj-2"));
     await waitFor(() => expect(listMcpProviders).toHaveBeenCalledWith("proj-2"));
-    await screen.findByTestId("mcp-enable-docs");
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
 
     // Toggle finishes for proj-1: proj-2's toggle must become usable, and switching back to proj-1 must show enabled=true.
     resolveToggle({ ...proj1Row, enabled: true });
@@ -1677,6 +1678,8 @@ describe("McpSettingsPanel", () => {
     );
 
     flush(() => setActiveProject("proj-1"));
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
     await waitFor(() =>
       expect((screen.getByTestId("mcp-enable-docs") as HTMLInputElement).checked).toBe(true),
     );
