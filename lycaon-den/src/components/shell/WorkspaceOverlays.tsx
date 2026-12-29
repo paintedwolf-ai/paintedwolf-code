@@ -164,20 +164,22 @@ export function WorkspaceOverlays(props: Props) {
             is_primary: root.is_primary,
           }));
           let request = req;
-          const resolved = resolveSourceRequest({
-            projectId: req.projectId ?? "",
-            rootId: req.rootId,
-            path: req.path,
-            fileId: req.fileId,
-            intent: "transient",
-          });
-          if (resolved.status === "resolved") {
-            request = {
-              ...req,
-              absolutePath: resolved.request.absolutePath,
-              rootId: resolved.request.rootId,
-              ...(resolved.request.fileId ? { fileId: resolved.request.fileId } : {}),
-            };
+          if (!req.jobId && !req.worktreeId) {
+            const resolved = resolveSourceRequest({
+              projectId: req.projectId ?? "",
+              rootId: req.rootId,
+              path: req.path,
+              fileId: req.fileId,
+              intent: "transient",
+            });
+            if (resolved.status === "resolved") {
+              request = {
+                ...req,
+                absolutePath: resolved.request.absolutePath,
+                rootId: resolved.request.rootId,
+                ...(resolved.request.fileId ? { fileId: resolved.request.fileId } : {}),
+              };
+            }
           }
           return (
             <DiffViewerDrawer

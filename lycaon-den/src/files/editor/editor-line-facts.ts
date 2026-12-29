@@ -39,6 +39,27 @@ type EditorLineFactsOptions = Pick<FilesEditorScope, "projectId" | "buffer" | "c
   rejectHunk: () => ((hunk: DiffLineHunk) => void) | undefined;
 };
 
+const FINDING_LEVEL_RANK: Record<string, number> = {
+  critical: 5,
+  high: 4,
+  medium: 3,
+  low: 2,
+  info: 1,
+};
+
+function worstFinding(findings: readonly SecurityFinding[]): SecurityFinding | undefined {
+  let worst: SecurityFinding | undefined;
+  let worstRank = -1;
+  for (const finding of findings) {
+    const rank = FINDING_LEVEL_RANK[finding.level] ?? 0;
+    if (rank > worstRank) {
+      worst = finding;
+      worstRank = rank;
+    }
+  }
+  return worst;
+}
+
 export function createEditorLineFacts(options: EditorLineFactsOptions) {
   const { projectId, buffer, editorView, cursorLine, findingsScanId } = options;
   const binding = { get view() { return options.currentView(); } };
@@ -248,7 +269,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
         },
       });
       setLineGutterFindingHandlers(v, {
-        onActivate: mark => { const first = mark.findings[0]; if (first) openFindingRecord(first, mark.line); },
+        onActivate: mark => { const worst = worstFinding(mark.findings); if (worst) openFindingRecord(worst, mark.line); },
       });
       setLineGutterCutHandlers(v, {
         onShow: (fold, anchor, via) => {

@@ -70,4 +70,16 @@ describe("Shell and Dockerfile command-chain layout", () => {
     expect(pos).toContain(sh.indexOf("| grep"));
     expect(breaks(open(writtenOut(state), "deploy.sh"))).toEqual([]);
   });
+
+  it("ignores <<EOF inside quotes and comments so following lines keep their layout", () => {
+    const pad = "arg_".repeat(45);
+    const sh = [
+      `echo '<<EOF' && echo "<<EOF2" # <<EOF3`,
+      `echo "${pad}first" && echo "${pad}second" | grep -v foo`,
+    ].join("\n") + "\n";
+    const state = open(sh, "deploy.sh");
+    const pos = breaks(state);
+    expect(pos).toContain(sh.indexOf(`&& echo "${pad}second"`));
+    expect(pos).toContain(sh.indexOf("| grep"));
+  });
 });

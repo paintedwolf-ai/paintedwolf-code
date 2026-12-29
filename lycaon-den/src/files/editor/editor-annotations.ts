@@ -33,6 +33,17 @@ async function loadScanFindings(client: LycaonClient, source: AnnotationSource) 
   const { scans } = await client.listCodeScans(source.projectId, { limit: 8 });
   const scanId = scans.find((scan) => scan.status === CODE_SCAN_STATUS.COMPLETE)?.id ?? "";
   if (!scanId) return { scanId, findings: [] };
-  const result = await client.queryCodeScan(source.projectId, scanId, { path: source.path, limit: 200 });
-  return { scanId, findings: result.findings ?? [] };
+  const findings: SecurityFinding[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const result = await client.queryCodeScan(source.projectId, scanId, {
+      path: source.path,
+      limit: 200,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (result.findings?.length) findings.push(...result.findings);
+    if (!result.next_cursor || result.next_cursor === cursor) break;
+    cursor = result.next_cursor;
+  }
+  return { scanId, findings };
 }

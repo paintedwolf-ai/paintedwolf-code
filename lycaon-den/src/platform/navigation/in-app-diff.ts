@@ -12,6 +12,8 @@ export type DiffViewerRequest = {
   absolutePath?: string;
   rootId?: string;
   fileId?: string;
+  jobId?: string | null;
+  worktreeId?: string;
 };
 
 const [viewerRequest, setViewerRequest] =
