@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -182,6 +183,7 @@ type Service struct {
 	runtimeManifest *pythonruntime.ImageManifest
 	catalogManifest pythoncatalog.ImageManifest
 	clock           pythonruntime.Clock
+	workClock       hitl.WorkClock
 	jobRegistry     pythonadmission.SessionJobRegistry
 	screener        pythonevidence.SecretScreener
 	retainedStore   *pythonevidence.RetainedArtifactStore
@@ -681,9 +683,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
-	// limitRunTime enforces the time limit, so the runtime gets none.
-	execCtx = limitRunTime(execCtx, limits.Timeout, end)
-	limits.Timeout = 0
+	execCtx, err := s.prepareAndLimitRunTime(execCtx, stopLatch, &limits, end)
+	if err != nil {
+		return nil, err
+	}
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
@@ -699,10 +702,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
 	mounts := buildWorkspaceMounts(overlay, rootSpecs)
 
-	var (
-		tempGuestPath string
-		tempHostFS    *pythonruntime.ConfinedTempFS
-	)
+	var tempGuestPath string
+	var tempHostFS *pythonruntime.ConfinedTempFS
 	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
 		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
 		if openErr != nil {

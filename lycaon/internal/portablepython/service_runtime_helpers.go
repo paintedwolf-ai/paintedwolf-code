@@ -286,10 +286,27 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 	}
 }
 
+type runtimePreparer interface {
+	Prepare(ctx context.Context, metered bool) error
+}
+
+func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonruntime.StopLatch, limits *pythonruntime.ResourceLimits, end context.CancelCauseFunc) (context.Context, error) {
+	if stopLatch == nil || !stopLatch.Stopped() {
+		if p, ok := s.runtime.(runtimePreparer); ok {
+			if err := p.Prepare(ctx, limits.MaxGuestWork > 0); err != nil {
+				return nil, err
+			}
+		}
+	}
+	ctx = limitRunTime(ctx, s.workClock, limits.Timeout, end)
+	limits.Timeout = 0
+	return ctx, nil
+}
+
 // limitRunTime ends ctx once the program has run for limit. Time waiting for a
 // person to answer an approval does not count.
-func limitRunTime(ctx context.Context, limit time.Duration, end context.CancelCauseFunc) context.Context {
-	budget := hitl.NewWorkBudget(nil, limit)
+func limitRunTime(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) context.Context {
+	budget := hitl.NewWorkBudget(clock, limit)
 	go func() {
 		defer budget.Close()
 		select {
