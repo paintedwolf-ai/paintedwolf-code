@@ -525,7 +525,7 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> Scrol
 }
 
 fn require_js_true(den: &Driver, expr: &str, label: &str, failures: &mut Vec<String>) {
-    let got = den.eval(expr);
+    let got = den.eval(&format!("JSON.stringify({expr})"));
     if got.as_deref().map(str::trim) != Some("true") {
         failures.push(format!("{label}: {expr} returned {got:?}, expected true"));
     }

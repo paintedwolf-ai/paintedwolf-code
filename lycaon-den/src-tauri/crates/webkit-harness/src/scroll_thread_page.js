@@ -413,8 +413,13 @@ window.__scrollThread = {
     el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerType: "mouse" }));
     el.dispatchEvent(new MouseEvent("mouseup", init));
     el.dispatchEvent(new MouseEvent("click", init));
-    await new Promise(requestAnimationFrame);
-    const after = readState();
+    const deadline = performance.now() + 600;
+    let after = before;
+    while (performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      after = readState();
+      if (after !== before) break;
+    }
     const label = el.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
     return { pressed: true, label, changed: before !== after, before, after };
   },
