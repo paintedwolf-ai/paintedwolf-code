@@ -150,6 +150,8 @@ export interface AppState {
   gitScopePin?: GitScope | null;
   /** Window-local picks keyed by `gitWorktreeTargetKey`. A repository without a pick shows its default. */
   gitWorktreeTargets: Record<string, string>;
+  /** Monotonic per-target sequence recorded when a pick changes, keyed by `gitWorktreeTargetKey`. */
+  gitWorktreeTargetVersions: Record<string, number>;
   /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
   queueDraft?: QueueDraft;
