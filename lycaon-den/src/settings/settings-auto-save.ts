@@ -13,6 +13,7 @@ export function createSettingsAutoSave(options: Options) {
   const [saving, setSaving] = createSignal(false);
   let syncDepth = 0;
   let scheduled = false;
+  let flushAfterSave = false;
 
   const runSave = async () => {
     scheduled = false;
@@ -20,16 +21,32 @@ export function createSettingsAutoSave(options: Options) {
       return;
     }
     setSaving(true);
+    let shouldFlush = false;
     try {
       await options.save();
     } finally {
       setSaving(false);
+      if (flushAfterSave) {
+        flushAfterSave = false;
+        shouldFlush = true;
+      }
+    }
+    if (shouldFlush) {
+      await runSave();
     }
   };
 
   const scheduler = createCoalescedAsyncScheduler(runSave, options.delayMs ?? 400);
 
   const flush = () => {
+    if (saving()) {
+      if (scheduled || (syncDepth === 0 && options.isReady() && options.isDirty())) {
+        scheduled = false;
+        scheduler.cancel();
+        flushAfterSave = true;
+      }
+      return;
+    }
     if (!scheduled) return;
     scheduled = false;
     scheduler.cancel();
@@ -48,6 +65,7 @@ export function createSettingsAutoSave(options: Options) {
     },
     cancel: () => {
       scheduled = false;
+      flushAfterSave = false;
       scheduler.cancel();
     },
     flush,
@@ -55,6 +73,7 @@ export function createSettingsAutoSave(options: Options) {
     runSynced: (fn: () => void) => {
       syncDepth++;
       scheduled = false;
+      flushAfterSave = false;
       scheduler.cancel();
       try {
         fn();

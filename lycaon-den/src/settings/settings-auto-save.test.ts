@@ -115,4 +115,63 @@ describe("createSettingsAutoSave", () => {
       vi.useRealTimers();
     }
   });
+
+  it("waits for an in-flight save before flushing a second edit on cleanup with the updated revision", async () => {
+    vi.useFakeTimers();
+    let stored = "initial";
+    let revision = "rev-1";
+    let draft = "first";
+    let releaseFirstSave!: () => void;
+    const savedCalls: Array<{ value: string; revision: string }> = [];
+    const save = vi.fn(async () => {
+      const value = draft;
+      const expectedRevision = revision;
+      savedCalls.push({ value, revision: expectedRevision });
+      if (savedCalls.length === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstSave = resolve;
+        });
+        stored = value;
+        revision = "rev-2";
+        return;
+      }
+      stored = value;
+      revision = "rev-3";
+    });
+    let disposeRoot: (() => void) | undefined;
+    try {
+      const autoSave = createRoot((dispose) => {
+        disposeRoot = dispose;
+        return createSettingsAutoSave({
+          delayMs: 400,
+          isReady: () => true,
+          isDirty: () => draft !== stored,
+          save,
+        });
+      });
+
+      autoSave.schedule();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(save).toHaveBeenCalledTimes(1);
+
+      draft = "second";
+      autoSave.schedule();
+      disposeRoot?.();
+      expect(save).toHaveBeenCalledTimes(1);
+
+      releaseFirstSave();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(savedCalls).toEqual([
+        { value: "first", revision: "rev-1" },
+        { value: "second", revision: "rev-2" },
+      ]);
+    } finally {
+      disposeRoot?.();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -86,27 +86,6 @@ export function ModelsEditor(props: Props) {
     return () => { active = false; };
   });
 
-  const savePolicyForProject = async (
-    projectId: string | undefined,
-    policy: ModelPolicy,
-    stored: ModelPolicy | undefined,
-  ) => {
-    props.settingsStore.actions.setError(undefined);
-    try {
-      const patch = assignmentPatch(policy, stored);
-      const updated = await props.client.updateModelPolicySettings(patch, projectId);
-      if (projectScope().projectId === projectId) {
-        props.settingsStore.actions.setModelPolicy(updated);
-      }
-    } catch (err) {
-      if (projectScope().projectId === projectId) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    }
-  };
-
   const autoSave = createSettingsAutoSave({
     isReady: () => draft() != null && projectOverrideEnabled(),
     isDirty: () => {
@@ -118,41 +97,27 @@ export function ModelsEditor(props: Props) {
     save: async () => {
       const policy = draft();
       if (!policy) return;
+      props.settingsStore.actions.setError(undefined);
       const { projectId } = projectScope();
-      await savePolicyForProject(projectId, policy, props.settingsStore.state.modelPolicy);
+      try {
+        const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
+        const updated = await props.client.updateModelPolicySettings(patch, projectId);
+        if (projectScope().projectId === projectId) {
+          props.settingsStore.actions.setModelPolicy(updated);
+        }
+      } catch (err) {
+        if (projectScope().projectId === projectId) {
+          props.settingsStore.actions.setError(
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
     },
   });
 
-  let lastProjectId: string | undefined;
-  let lastModelPolicy: ModelPolicy | undefined;
-  createEffect(
-    () => [projectScope().projectId, props.settingsStore.state.modelPolicy] as const,
-    ([projectId, policy]) => {
-      const prevProjectId = lastProjectId;
-      const prevStored = lastModelPolicy;
-      const projectChanged = prevProjectId !== undefined && prevProjectId !== projectId;
-      lastProjectId = projectId;
-      lastModelPolicy = policy;
-
-      if (projectChanged) {
-        const prevDraft = untrack(draft);
-        const prevOverrideEnabled =
-          (prevStored ? policyHasModelAssignments(prevStored) : false) ||
-          (untrack(editingProject) !== undefined && untrack(editingProject) === prevProjectId);
-        if (
-          autoSave.hasPending() &&
-          prevDraft &&
-          prevStored &&
-          prevOverrideEnabled &&
-          hasAssignmentChanges(prevDraft, prevStored)
-        ) {
-          autoSave.cancel();
-          void savePolicyForProject(prevProjectId, prevDraft, prevStored);
-        }
-      }
-      if (policy) draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
-    },
-  );
+  createEffect(() => props.settingsStore.state.modelPolicy, (policy) => {
+    if (policy) draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
+  });
   createEffect(
     () => [draft(), props.settingsStore.state.modelPolicy] as const,
     () => untrack(autoSave.schedule),

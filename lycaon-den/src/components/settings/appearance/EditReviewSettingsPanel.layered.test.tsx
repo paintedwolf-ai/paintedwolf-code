@@ -755,4 +755,96 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       vi.useRealTimers();
     }
   });
+
+  it("flushes a second edit made during an in-flight save on unmount with the revision from the first save", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseFirstSave!: (res: ReviewSettingsResponse) => void;
+      const updateReviewSettings = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<ReviewSettingsResponse>((resolve) => {
+              releaseFirstSave = resolve;
+            }),
+        )
+        .mockResolvedValueOnce({
+          scope: "project",
+          review_paths: [{ tool: "write", path: "src/second.ts" }],
+          owned_review_paths: [{ tool: "write", path: "src/second.ts" }],
+          inherited_review_paths: [],
+          revision: "rev-3",
+          merged_from: ["bundled", "project"],
+        });
+      const client = stubClient({ updateReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/initial.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/initial.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-1",
+        merged_from: ["bundled", "project"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+      ] as never);
+
+      const view = render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      const input = screen.getByTestId("edit-review-path-0") as HTMLInputElement;
+      fireEvent.input(input, { target: { value: "src/first.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        1,
+        {
+          review_paths: [{ tool: "write", path: "src/first.ts" }],
+          expected_revision: "rev-1",
+        },
+        "proj-1",
+      );
+
+      // Make a second edit while the first save is still in flight, then leave.
+      fireEvent.input(input, { target: { value: "src/second.ts" } });
+      flush();
+      view.unmount();
+
+      releaseFirstSave({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/first.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/first.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-2",
+        merged_from: ["bundled", "project"],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(2);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        2,
+        {
+          review_paths: [{ tool: "write", path: "src/second.ts" }],
+          expected_revision: "rev-2",
+        },
+        "proj-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
