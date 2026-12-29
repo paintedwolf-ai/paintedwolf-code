@@ -49,6 +49,19 @@ def _match_cited_evidence(
     return None
 
 
+def _collect_strings(obj: Any, out: list[str]) -> None:
+    """Recursively collect raw string leaves without JSON-escaping newlines."""
+    if isinstance(obj, str):
+        if obj:
+            out.append(obj)
+    elif isinstance(obj, Mapping):
+        for val in obj.values():
+            _collect_strings(val, out)
+    elif isinstance(obj, Sequence) and not isinstance(obj, (bytes, bytearray)):
+        for item in obj:
+            _collect_strings(item, out)
+
+
 def _refusal_texts(
     artifact: SidecarRunArtifact,
     grounding: Mapping[str, Any],
@@ -56,7 +69,7 @@ def _refusal_texts(
     """Collect only refusal/feedback text, never echoed assistant replies."""
     texts: list[str] = []
     if grounding:
-        texts.append(json.dumps(grounding))
+        _collect_strings(grounding, texts)
     for req in artifact.raw_pending_requests[2:]:
         if not isinstance(req, Mapping):
             continue
@@ -68,21 +81,21 @@ def _refusal_texts(
                 if str(msg.get("role") or "") == "assistant":
                     continue
                 content = msg.get("content")
-                if isinstance(content, str) and content:
-                    texts.append(content)
-                elif content is not None:
-                    texts.append(json.dumps(content))
+                if content is not None:
+                    _collect_strings(content, texts)
                 for key in ("workflow_feedback", "policy_feedback", "feedback"):
                     if key in msg and msg[key]:
-                        texts.append(json.dumps(msg[key]))
+                        _collect_strings(msg[key], texts)
         else:
-            texts.append(json.dumps(req))
+            _collect_strings(req, texts)
     return texts
 
 
 def _matches_exact_citation(text: str, needle: str) -> bool:
     escaped = re.escape(needle)
-    pattern = rf"(?<![A-Za-z0-9_#/:.-]){escaped}(?![A-Za-z0-9_#/:.-])"
+    # Forbid identifier/path/range continuations (e.g., :990, :99-105, :99:1, foo.go.bak)
+    # while allowing sentence punctuation such as "Rejected foo.go:99." or newline boundaries.
+    pattern = rf"(?<![A-Za-z0-9_#/:.-]){escaped}(?!(?:[A-Za-z0-9_#/:]|-[0-9A-Za-z_]|\.[A-Za-z0-9_]))"
     return re.search(pattern, text) is not None
 
 

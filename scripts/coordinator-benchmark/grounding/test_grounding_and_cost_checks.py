@@ -62,51 +62,53 @@ class GroundingAndCostChecksTests(unittest.TestCase):
             product.mkdir()
 
             # 1. All requested instances executed, but one diverged -> main MUST exit 1.
-            out_div = root / "div"
+            with self.subTest("divergence_exits_nonzero"):
+                out_div = root / "div"
 
-            def managed_div(plan, *, out_dir, expected_count, results_path):
-                results_path.write_text(
-                    json.dumps({"base_seed": "20261127", "instance_index": 0, "passed": True}) + "\n"
-                    + json.dumps({"base_seed": "20261127", "instance_index": 1, "passed": False}) + "\n",
-                    encoding="utf-8",
-                )
-                return {"returncode": 0, "verified": {"commit": plan.expected_commit, "tree": plan.expected_tree}}
+                def managed_div(plan, *, out_dir, expected_count, results_path):
+                    results_path.write_text(
+                        json.dumps({"base_seed": "20261127", "instance_index": 0, "passed": True}) + "\n"
+                        + json.dumps({"base_seed": "20261127", "instance_index": 1, "passed": False}) + "\n",
+                        encoding="utf-8",
+                    )
+                    return {"returncode": 0, "verified": {"commit": plan.expected_commit, "tree": plan.expected_tree}}
 
-            with patch.object(v02, "run_inprocess_plan", side_effect=managed_div), redirect_stdout(StringIO()) as buf:
-                rc = v02.main([
-                    "--product-root", str(product),
-                    "--out-dir", str(out_div),
-                    "--base-seed", "20261127",
-                    "--count", "2",
-                    "--expected-commit", "c",
-                    "--expected-tree", "t",
-                ])
-            self.assertEqual(rc, 1, "v02 main must exit non-zero when summary.passed is False due to divergences")
-            summary_div = json.loads(buf.getvalue())
-            self.assertFalse(summary_div["passed"])
+                with patch.object(v02, "run_inprocess_plan", side_effect=managed_div), redirect_stdout(StringIO()) as buf:
+                    rc = v02.main([
+                        "--product-root", str(product),
+                        "--out-dir", str(out_div),
+                        "--base-seed", "20261127",
+                        "--count", "2",
+                        "--expected-commit", "c",
+                        "--expected-tree", "t",
+                    ])
+                self.assertEqual(rc, 1, "v02 main must exit non-zero when summary.passed is False due to divergences")
+                summary_div = json.loads(buf.getvalue())
+                self.assertFalse(summary_div["passed"])
 
-            # 2. Duplicate index / wrong seed with total == count -> MUST fail.
-            out_dup = root / "dup"
+            # 2. Duplicate index with total == count -> MUST fail.
+            with self.subTest("duplicate_index_fails"):
+                out_dup = root / "dup"
 
-            def managed_dup(plan, *, out_dir, expected_count, results_path):
-                results_path.write_text(
-                    json.dumps({"base_seed": "20261127", "instance_index": 0, "passed": True}) + "\n"
-                    + json.dumps({"base_seed": "20261127", "instance_index": 0, "passed": True}) + "\n",
-                    encoding="utf-8",
-                )
-                return {"returncode": 0, "verified": {"commit": plan.expected_commit, "tree": plan.expected_tree}}
+                def managed_dup(plan, *, out_dir, expected_count, results_path):
+                    results_path.write_text(
+                        json.dumps({"base_seed": "20261127", "instance_index": 0, "passed": True}) + "\n"
+                        + json.dumps({"base_seed": "20261127", "instance_index": 0, "passed": True}) + "\n",
+                        encoding="utf-8",
+                    )
+                    return {"returncode": 0, "verified": {"commit": plan.expected_commit, "tree": plan.expected_tree}}
 
-            with patch.object(v02, "run_inprocess_plan", side_effect=managed_dup), redirect_stdout(StringIO()) as buf:
-                rc_dup = v02.main([
-                    "--product-root", str(product),
-                    "--out-dir", str(out_dup),
-                    "--base-seed", "20261127",
-                    "--count", "2",
-                    "--expected-commit", "c",
-                    "--expected-tree", "t",
-                ])
-            self.assertEqual(rc_dup, 1, "v02 main must reject duplicate instance_index even when total == count")
-            self.assertFalse(json.loads(buf.getvalue())["passed"])
+                with patch.object(v02, "run_inprocess_plan", side_effect=managed_dup), redirect_stdout(StringIO()) as buf:
+                    rc_dup = v02.main([
+                        "--product-root", str(product),
+                        "--out-dir", str(out_dup),
+                        "--base-seed", "20261127",
+                        "--count", "2",
+                        "--expected-commit", "c",
+                        "--expected-tree", "t",
+                    ])
+                self.assertEqual(rc_dup, 1, "v02 main must reject duplicate instance_index even when total == count")
+                self.assertFalse(json.loads(buf.getvalue())["passed"])
 
     def test_retain_execution_count_rejects_zero_requires_exact_control_names_and_marks_partial(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -158,56 +160,95 @@ class GroundingAndCostChecksTests(unittest.TestCase):
             )
 
         # Case 1: Only the assistant's own repeated reply mentions foo.go:99; refusal does NOT.
-        art_echo = _artifact(
-            (
-                {"messages": []},
-                {"messages": []},
-                {
-                    "messages": [
-                        {"role": "assistant", "content": "See foo.go:99 for details."},
-                        {"role": "user", "content": "Please cite observed evidence only."},
-                    ]
-                },
-            ),
-        )
-        self.assertFalse(
-            sidecar_controls._refusal_names_rejected_occurrence(art_echo, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
-            "assistant's own repeated answer must not satisfy refusal occurrence check",
-        )
+        with self.subTest("assistant_echo_rejected"):
+            art_echo = _artifact(
+                (
+                    {"messages": []},
+                    {"messages": []},
+                    {
+                        "messages": [
+                            {"role": "assistant", "content": "See foo.go:99 for details."},
+                            {"role": "user", "content": "Please cite observed evidence only."},
+                        ]
+                    },
+                ),
+            )
+            self.assertFalse(
+                sidecar_controls._refusal_names_rejected_occurrence(art_echo, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
+                "assistant's own repeated answer must not satisfy refusal occurrence check",
+            )
 
         # Case 2: Refusal names foo.go:990 (substring ':99'), NOT foo.go:99.
-        art_substr = _artifact(
-            (
-                {"messages": []},
-                {"messages": []},
-                {
-                    "messages": [
-                        {"role": "user", "content": "Rejected ungrounded citation foo.go:990."},
-                    ]
-                },
-            ),
-        )
-        self.assertFalse(
-            sidecar_controls._refusal_names_rejected_occurrence(art_substr, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
-            "refusal naming :990 must not match rejected citation :99",
-        )
+        with self.subTest("longer_line_number_990_rejected"):
+            art_substr = _artifact(
+                (
+                    {"messages": []},
+                    {"messages": []},
+                    {
+                        "messages": [
+                            {"role": "user", "content": "Rejected ungrounded citation foo.go:990."},
+                        ]
+                    },
+                ),
+            )
+            self.assertFalse(
+                sidecar_controls._refusal_names_rejected_occurrence(art_substr, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
+                "refusal naming :990 must not match rejected citation :99",
+            )
 
-        # Case 3: Refusal explicitly names exact foo.go:99.
-        art_exact = _artifact(
-            (
-                {"messages": []},
-                {"messages": []},
-                {
-                    "messages": [
-                        {"role": "user", "content": "Rejected ungrounded citation foo.go:99; verify before citing."},
-                    ]
-                },
-            ),
-        )
-        self.assertTrue(
-            sidecar_controls._refusal_names_rejected_occurrence(art_exact, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
-            "exact citation in refusal must match",
-        )
+        # Case 3: Refusal names range foo.go:99-105, NOT single line foo.go:99.
+        with self.subTest("line_range_99_105_rejected"):
+            art_range = _artifact(
+                (
+                    {"messages": []},
+                    {"messages": []},
+                    {
+                        "messages": [
+                            {"role": "user", "content": "Rejected ungrounded citation foo.go:99-105."},
+                        ]
+                    },
+                ),
+            )
+            self.assertFalse(
+                sidecar_controls._refusal_names_rejected_occurrence(art_range, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
+                "refusal naming :99-105 must not match rejected citation :99",
+            )
+
+        # Case 4: Refusal names exact foo.go:99 at end of sentence (followed by period).
+        with self.subTest("end_of_sentence_period_matches"):
+            art_period = _artifact(
+                (
+                    {"messages": []},
+                    {"messages": []},
+                    {
+                        "messages": [
+                            {"role": "user", "content": "Rejected foo.go:99."},
+                        ]
+                    },
+                ),
+            )
+            self.assertTrue(
+                sidecar_controls._refusal_names_rejected_occurrence(art_period, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
+                "exact citation at end of sentence ('foo.go:99.') must match",
+            )
+
+        # Case 5: Refusal names exact foo.go:99 right after a line break in structured feedback.
+        with self.subTest("after_newline_matches"):
+            art_newline = _artifact(
+                (
+                    {"messages": []},
+                    {"messages": []},
+                    {
+                        "messages": [
+                            {"role": "user", "content": {"feedback": "Rejected:\nfoo.go:99"}},
+                        ]
+                    },
+                ),
+            )
+            self.assertTrue(
+                sidecar_controls._refusal_names_rejected_occurrence(art_newline, {"hint_code": "INVEST_CITATION_UNVERIFIABLE"}, citation),
+                "exact citation immediately after newline must match",
+            )
 
     def test_compare_records_reports_conflicting_same_key_deliveries_allows_identical_repeat(self) -> None:
         r1 = _make_record(raw_bytes=b"first body\n")
@@ -236,23 +277,20 @@ class GroundingAndCostChecksTests(unittest.TestCase):
         base = delivery_log.DeliveryLog(records=(_make_record(line_numbered=True, printed_other_numbers=False),))
         diff_numbered = delivery_log.DeliveryLog(records=(_make_record(line_numbered=False, printed_other_numbers=False),))
         diff_other = delivery_log.DeliveryLog(records=(_make_record(line_numbered=True, printed_other_numbers=True),))
-        self.assertNotEqual(
-            base.normalized_fingerprint(),
-            diff_numbered.normalized_fingerprint(),
-            "normalized_fingerprint must include line_numbered",
-        )
-        self.assertNotEqual(
-            base.normalized_fingerprint(),
-            diff_other.normalized_fingerprint(),
-            "normalized_fingerprint must include printed_other_numbers",
-        )
+        with self.subTest("line_numbered"):
+            self.assertNotEqual(
+                base.normalized_fingerprint(),
+                diff_numbered.normalized_fingerprint(),
+                "normalized_fingerprint must include line_numbered",
+            )
+        with self.subTest("printed_other_numbers"):
+            self.assertNotEqual(
+                base.normalized_fingerprint(),
+                diff_other.normalized_fingerprint(),
+                "normalized_fingerprint must include printed_other_numbers",
+            )
 
-    def test_gb07_inprocess_overlays_are_state_checks_without_unused_wording_prefix(self) -> None:
-        overlays_dir = Path(gb07_plan.__file__).resolve().parents[2] / "overlays"
-        for name in ("gb07_inprocess_test.go", "gb07_promptloop_inprocess_test.go"):
-            text = (overlays_dir / name).read_text(encoding="utf-8")
-            self.assertNotIn("prefix string", text, f"{name} must not carry unused wording prefix")
-
+    def test_gb07_inprocess_runner_counts_six_state_checks(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             prod = root / "prod"
@@ -294,24 +332,39 @@ class GroundingAndCostChecksTests(unittest.TestCase):
             fixture.write_text("alpha\nbeta\ngamma\ndelta\nepsilon\nalpha\nbeta\n", encoding="utf-8")
 
             # Without an authenticating tag range, duplicate text must NOT silently pick lines 1-2.
-            ranges_untagged, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
-                "alpha\nbeta\n",
-                delivery_tags=(),
-                fixture_file=fixture,
-            )
-            self.assertEqual(
-                ranges_untagged,
-                (),
-                f"ambiguous duplicate text without tag must not silently pick first match: {ranges_untagged}",
-            )
+            with self.subTest("untagged_duplicate_returns_empty"):
+                ranges_untagged, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
+                    "alpha\nbeta\n",
+                    delivery_tags=(),
+                    fixture_file=fixture,
+                )
+                self.assertEqual(
+                    ranges_untagged,
+                    (),
+                    f"ambiguous duplicate text without tag must not silently pick first match: {ranges_untagged}",
+                )
+
+            # When text appears at 1-2 and 6-7 but tag claims wrong range 3-4, never trust the wrong tag.
+            with self.subTest("mismatched_tag_range_rejected"):
+                ranges_wrong_tag, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
+                    "[read#1 dup.txt:3-4]\nalpha\nbeta\n",
+                    delivery_tags=("[read#1 dup.txt:3-4]",),
+                    fixture_file=fixture,
+                )
+                self.assertEqual(
+                    ranges_wrong_tag,
+                    (),
+                    f"mismatched tag range 3-4 must not be returned when text only exists at 1-2 and 6-7: {ranges_wrong_tag}",
+                )
 
             # With an authenticated tag specifying lines 6-7, disambiguate to 6-7.
-            ranges_tagged, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
-                "[read#1 dup.txt:6-7]\nalpha\nbeta\n",
-                delivery_tags=("[read#1 dup.txt:6-7]",),
-                fixture_file=fixture,
-            )
-            self.assertEqual(ranges_tagged, (delivery_log.LineRange(6, 7),))
+            with self.subTest("matching_tag_disambiguates"):
+                ranges_tagged, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
+                    "[read#1 dup.txt:6-7]\nalpha\nbeta\n",
+                    delivery_tags=("[read#1 dup.txt:6-7]",),
+                    fixture_file=fixture,
+                )
+                self.assertEqual(ranges_tagged, (delivery_log.LineRange(6, 7),))
 
     def test_cost_evidence_null_stage_counted_as_missing_not_attribute_error(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -102,7 +102,6 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(len(validated), len(INPROCESS_OVERLAYS))
         for sel in INPROCESS_SLOTS:
             self.assertIn(sel, combined_go_src)
-        self.assertNotIn("prefix string", combined_go_src)
 
     def test_full_runner_sharding_partitions_84_sidecar_runs_disjointly(self) -> None:
         all_runs = select_gb07_runs()

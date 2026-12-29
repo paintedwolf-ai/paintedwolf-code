@@ -25,6 +25,12 @@ import (
 // - G04-09-inprocess-ambient-escalation-code
 // - G04-11-inprocess-shared-friction-budget-exhaustion
 func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
+	exhaustedIn := AmbientGroundingInput{
+		LastAuditRepairExhausted: true,
+		LastAuditCode:            "INVEST_HANDLE_NOT_OBSERVED",
+	}
+	cleanIn := AmbientGroundingInput{LastAuditTraced: true}
+
 	t.Run("G04-06-inprocess-block-mode-3-total-escalates", func(t *testing.T) {
 		cfg := grounding.DefaultGroundingConfig()
 		cfg.CircuitBreaker.EscalateMode = "block"
@@ -42,31 +48,21 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 			return nil
 		})
 
-		// 3 non-consecutive ungrounded warnings separated by streak resets.
-		st := stateStore.Get(sid)
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		grounding.ResetUngroundedStreak(&st)
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		grounding.ResetUngroundedStreak(&st)
-		stateStore.Set(sid, st)
-		if coord.IsEscalated(sid) {
-			t.Fatalf("should not escalate after 2 non-consecutive warnings")
+		// 3 non-consecutive exhausted turns separated by clean traced turns so total (3) crosses the limit, not streak (2).
+		testutil.FailErr(t, "turn 1 exhausted", coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn))
+		testutil.FailErr(t, "turn 2 clean", coord.checkCloseoutEscalation(t.Context(), sid, cleanIn))
+		testutil.FailErr(t, "turn 3 exhausted", coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn))
+		testutil.FailErr(t, "turn 4 clean", coord.checkCloseoutEscalation(t.Context(), sid, cleanIn))
+		if coord.IsEscalated(sid) || len(notices) != 0 {
+			t.Fatalf("should not escalate after 2 non-consecutive warnings: escalated=%v notices=%d", coord.IsEscalated(sid), len(notices))
 		}
 
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		stateStore.Set(sid, st)
-		if !coord.IsEscalated(sid) {
-			t.Fatalf("expected escalation at 3 total non-consecutive warnings")
+		err := coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn)
+		if !errors.Is(err, guidance.ErrGroundingEscalated) || !coord.IsEscalated(sid) {
+			t.Fatalf("expected escalation at 3 total non-consecutive warnings: err=%v escalated=%v", err, coord.IsEscalated(sid))
 		}
-
-		err := coord.AfterPrompt(t.Context(), sid, nil)
-		var code policycode.Code
-		if len(notices) > 0 {
-			code = notices[len(notices)-1].Code
-		}
-		if !errors.Is(err, guidance.ErrGroundingEscalated) || code != policycode.CoordinatorGroundingEscalated {
-			t.Fatalf("err=%v code=%q want ErrGroundingEscalated + %s",
-				err, code, policycode.CoordinatorGroundingEscalated)
+		if len(notices) != 1 || notices[0].Code != policycode.CoordinatorGroundingEscalated {
+			t.Fatalf("expected exactly 1 %s notice on crossing, got %+v", policycode.CoordinatorGroundingEscalated, notices)
 		}
 	})
 
@@ -87,27 +83,17 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 			return nil
 		})
 
-		st := stateStore.Get(sid)
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		stateStore.Set(sid, st)
-		if coord.IsEscalated(sid) {
-			t.Fatalf("should not escalate after 1 warning")
+		testutil.FailErr(t, "turn 1 exhausted", coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn))
+		if coord.IsEscalated(sid) || len(notices) != 0 {
+			t.Fatalf("should not escalate after 1 warning: escalated=%v notices=%d", coord.IsEscalated(sid), len(notices))
 		}
 
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		stateStore.Set(sid, st)
-		if !coord.IsEscalated(sid) {
-			t.Fatalf("expected escalation at 2 consecutive warnings")
+		err := coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn)
+		if !errors.Is(err, guidance.ErrGroundingEscalated) || !coord.IsEscalated(sid) {
+			t.Fatalf("expected escalation at 2 consecutive warnings: err=%v escalated=%v", err, coord.IsEscalated(sid))
 		}
-
-		err := coord.AfterPrompt(t.Context(), sid, nil)
-		var code policycode.Code
-		if len(notices) > 0 {
-			code = notices[len(notices)-1].Code
-		}
-		if !errors.Is(err, guidance.ErrGroundingEscalated) || code != policycode.CoordinatorGroundingEscalated {
-			t.Fatalf("err=%v code=%q want ErrGroundingEscalated + %s",
-				err, code, policycode.CoordinatorGroundingEscalated)
+		if len(notices) != 1 || notices[0].Code != policycode.CoordinatorGroundingEscalated {
+			t.Fatalf("expected exactly 1 %s notice on crossing, got %+v", policycode.CoordinatorGroundingEscalated, notices)
 		}
 	})
 
@@ -128,29 +114,32 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 			return nil
 		})
 
-		// Trip breaker at 2 consecutive warnings.
-		st := stateStore.Get(sid)
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		grounding.ApplyUngroundedWarning(&st, 3, 2, true)
-		// Subsequent clean turn resets consecutive streak only, NOT Escalated.
-		grounding.ResetUngroundedStreak(&st)
-		stateStore.Set(sid, st)
-
-		if !coord.IsEscalated(sid) {
-			t.Fatalf("tripped breaker must stay tripped after ResetUngroundedStreak")
+		// Trip breaker at 2 consecutive exhausted turns.
+		testutil.FailErr(t, "turn 1 exhausted", coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn))
+		err1 := coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn)
+		if !errors.Is(err1, guidance.ErrGroundingEscalated) || !coord.IsEscalated(sid) {
+			t.Fatalf("turn 2: expected ErrGroundingEscalated, got err=%v escalated=%v", err1, coord.IsEscalated(sid))
+		}
+		if len(notices) != 1 || notices[0].Code != policycode.CoordinatorGroundingEscalated {
+			t.Fatalf("expected exactly 1 %s notice on crossing, got %+v", policycode.CoordinatorGroundingEscalated, notices)
 		}
 
-		if err := coord.AfterPrompt(t.Context(), sid, nil); !errors.Is(err, guidance.ErrGroundingEscalated) {
-			t.Fatalf("turn 1: expected ErrGroundingEscalated, got %v", err)
+		// Subsequent clean turn resets consecutive streak only, stays escalated, and emits no second notice.
+		errClean := coord.checkCloseoutEscalation(t.Context(), sid, cleanIn)
+		if !errors.Is(errClean, guidance.ErrGroundingEscalated) || !coord.IsEscalated(sid) {
+			t.Fatalf("clean turn while escalated: expected ErrGroundingEscalated, got err=%v escalated=%v", errClean, coord.IsEscalated(sid))
 		}
+		if len(notices) != 1 {
+			t.Fatalf("expected no second notice after clean turn while escalated, got %d notices", len(notices))
+		}
+
+		// Subsequent non-reset turn still returns ErrGroundingEscalated and emits no second notice.
 		err2 := coord.AfterPrompt(t.Context(), sid, []string{"command"})
-		var code2 policycode.Code
-		if len(notices) > 0 {
-			code2 = notices[len(notices)-1].Code
+		if !errors.Is(err2, guidance.ErrGroundingEscalated) {
+			t.Fatalf("subsequent turn: expected ErrGroundingEscalated, got %v", err2)
 		}
-		if !errors.Is(err2, guidance.ErrGroundingEscalated) || code2 != policycode.CoordinatorGroundingEscalated {
-			t.Fatalf("turn 2: err=%v code=%q want ErrGroundingEscalated + %s",
-				err2, code2, policycode.CoordinatorGroundingEscalated)
+		if len(notices) != 1 {
+			t.Fatalf("expected no second notice on subsequent escalated turn, got %d notices", len(notices))
 		}
 
 		if err := coord.AfterPrompt(t.Context(), sid, []string{"instruct_worker"}); err != nil {

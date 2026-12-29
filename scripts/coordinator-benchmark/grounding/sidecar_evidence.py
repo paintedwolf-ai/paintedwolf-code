@@ -402,10 +402,15 @@ def _derive_actual_range_and_numbering(
         chosen: LineRange | None = None
         if len(matches) == 1:
             chosen = matches[0]
-        elif len(matches) > 1 and tag_ranges:
-            tagged = [m for m in matches if m in tag_ranges]
-            if len(tagged) == 1:
-                chosen = tagged[0]
+        elif len(matches) > 1:
+            if tag_ranges:
+                tagged = [m for m in matches if m in tag_ranges]
+                if len(tagged) == 1:
+                    chosen = tagged[0]
+            if chosen is None:
+                # Text appears at multiple file locations and the tag did not uniquely identify
+                # one of those real locations: never fall through and trust a mismatched tag range.
+                return ((), False, False)
         if chosen is not None:
             true_range = (chosen,)
             if has_printed_nums:
