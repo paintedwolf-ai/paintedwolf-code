@@ -261,7 +261,8 @@ export function ProjectChatsView(props: Props) {
       let retryFromIndex = -1;
       for (let i = 0; i < pendingIds.length; i += 1) {
         if (isStale()) return;
-        const id = pendingIds[i]!;
+        const id = pendingIds[i];
+        if (!id) continue;
         const row = rows().find((candidate) => candidate.id === id);
         if (!row) continue;
         let backgroundChanged = false;
