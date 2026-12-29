@@ -384,7 +384,6 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                           }}
                           onAnsweredElsewhere={(message) => {
                             setAskNotice(message);
-                            chatNotices().reportError(new Error(message));
                           }}
                           onAnswerReadyChange={setAskAnswerReady}
                           minimized={askMinimized()}

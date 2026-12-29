@@ -12,7 +12,7 @@ import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
 import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
-import { sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
+import { pressComposerKey, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { ChatView } from "./ChatView.tsx";
 
@@ -127,7 +127,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     setWorkflow(workflowRun(3, pending));
 
     typeDraft(composer(), "safe");
-    await sendDraft(composer());
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
 
     // First attempt used revision 3 and kept the draft; refresh moved activeWorkflowRun to revision 4.
     await waitFor(() => expect(getActiveWorkflowRun).toHaveBeenCalledWith(SESSION));
@@ -138,7 +138,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     });
 
     // Retry must use revision 4 (not stale revision 3 from workflowRuns) and succeed.
-    await sendDraft(composer());
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
     await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(2));
     expect(resolveWorkflowDecision).toHaveBeenNthCalledWith(2, "run-1", "decide-1", {
       expected_revision: 4,
@@ -168,7 +168,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     setWorkflow(workflowRun(3, pending));
 
     typeDraft(composer(), "keep this draft visible");
-    await sendDraft(composer());
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
 
     // Dock unmounts after refresh, but draft and notice both remain visible.
     await waitFor(() => expect(screen.queryByTestId("ask-user-dock")).toBeNull());
@@ -187,7 +187,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     };
     const resolveWorkflowFeedback = vi.fn();
     const resolveWorkflowDecision = vi.fn().mockRejectedValue(
-      new LycaonApiError("unknown choice", 400, "invalid_choice"),
+      new LycaonApiError("unknown choice", 400, "decision_choice_invalid"),
     );
     const getActiveWorkflowRun = vi
       .fn()
@@ -201,15 +201,18 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     setWorkflow(workflowRun(3, pending));
 
     typeDraft(composer(), "maybe");
-    await sendDraft(composer());
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
 
+    await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(1));
     expect(resolveWorkflowFeedback).not.toHaveBeenCalled();
     expect(resolveWorkflowDecision).toHaveBeenCalledWith("run-1", "decide-2", {
       expected_revision: 3,
       choices: ["maybe"],
     });
     expect(composer().value).toBe("maybe");
-    expect(screen.getByTestId("workflow-feedback-error").textContent).toContain("unknown choice");
+    await waitFor(() =>
+      expect(screen.getByTestId("workflow-feedback-error").textContent).toContain("unknown choice"),
+    );
     expect(screen.getByLabelText("ship")).toBeTruthy();
     expect(screen.getByLabelText("hold")).toBeTruthy();
   });

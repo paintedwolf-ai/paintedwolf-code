@@ -252,7 +252,7 @@ export function AskUserDock(props: Props) {
     }
   };
 
-  const resolveSecret = async (hasDraft: boolean) => {
+  const resolveSecret = async (hasDraft = false) => {
     if (disposed || submittingNow || secretDraft.length === 0) return false;
     const phaseId = props.meta.phase_id;
     if (!phaseId || !props.runId || props.runRevision < 1) {
