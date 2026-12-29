@@ -10,7 +10,7 @@ import { bindAppConnection, setLycaonClientForTest } from "../../platform/connec
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts";
 import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
-import { stageComposerMutation } from "../../chat/composer/composer-document-store.ts";
+import { resetComposerDocumentStoreForTests, stageComposerMutation } from "../../chat/composer/composer-document-store.ts";
 import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
 import type { WorkflowRun } from "../../api/types.ts";
 
@@ -20,12 +20,14 @@ describe("Composer /exit with staged attachments", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetComposerDocumentStoreForTests();
     resetComposerAttachmentsForTests();
     resetComposerDraftsForTests();
   });
 
   afterEach(() => {
     setLycaonClientForTest(null);
+    resetComposerDocumentStoreForTests();
     resetComposerAttachmentsForTests();
     resetComposerDraftsForTests();
   });
@@ -107,18 +109,20 @@ describe("Composer /exit with staged attachments", () => {
       />
     ));
 
+    const blobId = "1".repeat(64);
     await stageComposerMutation({ projectId, sessionId }, [
       {
-        id: "att-spec",
-        kind: "path-file",
-        projectId,
-        rootId: "root-1",
-        path: "src/spec.ts",
-        name: "spec.ts",
+        id: "att-notes",
+        kind: "text",
+        name: "notes.txt",
+        mime: "text/plain",
+        byteLength: 12,
+        blobId,
+        preview: "notes",
       },
     ]);
     flush();
-    expect(view.getAllByTestId("composer-attachment-chip")).toHaveLength(1);
+    await waitFor(() => expect(view.getAllByTestId("composer-attachment-chip")).toHaveLength(1));
 
     // Send /exit while the file is attached: workflow exits, text clears, file remains staged.
     const input = view.getByTestId("chat-composer") as HTMLTextAreaElement;
@@ -141,14 +145,7 @@ describe("Composer /exit with staged attachments", () => {
       sessionId,
       expect.objectContaining({
         text: "Review this file",
-        references: [
-          {
-            kind: "path-file",
-            project_id: projectId,
-            root_id: "root-1",
-            path: "src/spec.ts",
-          },
-        ],
+        attachments: [expect.objectContaining({ blob_id: blobId })],
       }),
     );
   });
