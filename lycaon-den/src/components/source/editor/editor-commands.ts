@@ -43,8 +43,8 @@ const EDITOR_MUTATING_COMMAND_SET: ReadonlySet<EditorEditingCommandId> = new Set
   "editor.joinLines",
   "editor.sortSelectedLines",
   "editor.duplicateSelection",
-  "editor.toUpper",
-  "editor.toLower",
+  "editor.toUpperCase",
+  "editor.toLowerCase",
 ]);
 
 export function editorCommandMutatesDocument(id: EditorEditingCommandId): boolean {

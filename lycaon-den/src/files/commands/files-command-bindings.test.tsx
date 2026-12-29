@@ -169,11 +169,11 @@ it("runs selection commands in read-only buffers while blocking mutating command
   mockEditorView = makeView(true);
   expect(invokeCommand("editor.selectNextOccurrence")).toBe("ran");
   expect(mockEditorView.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 5], [11, 16]]);
-  expect(invokeCommand("editor.toUpper")).toBe("ran");
+  expect(invokeCommand("editor.toUpperCase")).toBe("ran");
   expect(mockEditorView.state.doc.toString()).toBe("alpha beta alpha");
   mockEditorView.destroy();
 
   mockEditorView = makeView(false);
-  expect(invokeCommand("editor.toUpper")).toBe("ran");
+  expect(invokeCommand("editor.toUpperCase")).toBe("ran");
   expect(mockEditorView.state.doc.toString()).toBe("ALPHA beta alpha");
 });
