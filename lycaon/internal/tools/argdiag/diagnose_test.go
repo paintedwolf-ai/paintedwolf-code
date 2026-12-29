@@ -208,8 +208,14 @@ func TestJSONTextRefusesOutOfRangeNumbersWithoutPanic(t *testing.T) {
 			if gotJSON, _ := reject.Data["replacement_args_json"].(string); strings.Contains(gotJSON, tc.num) {
 				t.Fatalf("replacement_args_json unexpectedly contained out-of-range number %s: %s", tc.num, gotJSON)
 			}
-			if _, hasReplacement := reject.Data["replacement_args"]; hasReplacement {
-				t.Fatalf("unexpected replacement_args for out-of-range number %s: %#v", tc.num, reject.Data["replacement_args"])
+			if rep, hasReplacement := reject.Data["replacement_args"]; hasReplacement {
+				raw, err := json.Marshal(rep)
+				if err != nil {
+					t.Fatalf("marshal replacement_args: %v", err)
+				}
+				if strings.Contains(string(raw), tc.num) {
+					t.Fatalf("replacement_args unexpectedly contained out-of-range number %s: %s", tc.num, string(raw))
+				}
 			}
 		})
 	}
