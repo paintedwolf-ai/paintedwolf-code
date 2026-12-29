@@ -76,7 +76,7 @@ func TestStartupRecoveryRegistryContinuesAfterExtensionConflict(t *testing.T) {
 	}))
 
 	report, err := registry.Run(ctx, bootrecovery.PhaseBuild)
-	if err != nil || !report.Settled() {
+	if err != nil || report.Err() != nil || len(report.Degraded()) != 0 {
 		t.Fatalf("bootrecovery.Registry failed on settled extension conflicts: report=%+v err=%v", report, err)
 	}
 	if journalPresent(t, sqlDB, id1) || journalPresent(t, sqlDB, id2) {
@@ -122,7 +122,7 @@ func TestStartupRecoveryRegistryContinuesAfterExtensionConflict(t *testing.T) {
 			return j.Recover(ctx, nil, nil)
 		},
 	}))
-	if failReport, failErr := registryFail.Run(ctx, bootrecovery.PhaseBuild); failErr == nil || failReport.Settled() {
+	if failReport, failErr := registryFail.Run(ctx, bootrecovery.PhaseBuild); failErr == nil || failReport.Err() == nil {
 		t.Fatalf("expected bootrecovery.Registry to fail on unreadable state file, got report=%+v err=%v", failReport, failErr)
 	}
 }
