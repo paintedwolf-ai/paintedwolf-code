@@ -359,7 +359,7 @@ func parsePackedRefLine(line string) (oid, ref string, extra, isEntry bool, err 
 	}
 	oid = line[:sep]
 	rest := line[sep+1:]
-	if !isFullObjectName(oid) || rest == "" {
+	if !isObjectName(oid) || rest == "" {
 		return "", "", false, false, fmt.Errorf("invalid packed-refs line: %q", line)
 	}
 	if ws := strings.IndexAny(rest, " \t"); ws >= 0 {
@@ -533,13 +533,6 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 		return branchUpstream{}, err
 	}
 	return branchUpstream{remote: remote, merge: merge, configured: remote != "" && merge != ""}, nil
-}
-
-func isFullObjectName(s string) bool {
-	if len(s) != 40 && len(s) != 64 {
-		return false
-	}
-	return isObjectName(s)
 }
 
 func isObjectName(s string) bool {
