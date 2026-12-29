@@ -8,16 +8,9 @@ import tempfile
 from verification_tests import support
 
 SCRIPT = support.SCRIPT
-REQUIREMENT_SWITCHES = (
-    "LYCAON_BROWSER_REQUIRED",
-    "LYCAON_OCR_REQUIRED",
-    "LYCAON_GIT_PARITY_REQUIRED",
-    "PW_REQUIRE_NATIVE_QUAL",
-)
-REQUIREMENT_TOOLS = (
-    "LYCAON_BROWSER_BIN",
-    "LYCAON_GIT_REFERENCE",
-)
+PLAN_ENVIRONMENT = json.loads(SCRIPT.with_name("verification-plan.json").read_text())["environment"]
+REQUIREMENT_SWITCHES = tuple(PLAN_ENVIRONMENT["requirement_switches"])
+REQUIREMENT_TOOLS = tuple(PLAN_ENVIRONMENT["requirement_tools"])
 
 
 class ManifestReplayRequirementsTests(support.BatchFixture):
@@ -156,45 +149,25 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         )
         return manifest, replay
 
-    def test_repeat_preserves_browser_required_switch(self):
-        self._write_switch_package("reqbrowser", "LYCAON_BROWSER_REQUIRED")
-        manifest, replay = self._run_digest_then_replay("reqbrowser", {"LYCAON_BROWSER_REQUIRED": "1"})
-        self.assertEqual(manifest["environment"].get("LYCAON_BROWSER_REQUIRED"), "1")
-        self.assertEqual(
-            replay.returncode,
-            1,
-            f"replay without LYCAON_BROWSER_REQUIRED in shell must still fail:\n{replay.stdout}\n{replay.stderr}",
-        )
-
-    def test_repeat_preserves_ocr_required_switch(self):
-        self._write_switch_package("reqocr", "LYCAON_OCR_REQUIRED")
-        manifest, replay = self._run_digest_then_replay("reqocr", {"LYCAON_OCR_REQUIRED": "1"})
-        self.assertEqual(manifest["environment"].get("LYCAON_OCR_REQUIRED"), "1")
-        self.assertEqual(
-            replay.returncode,
-            1,
-            f"replay without LYCAON_OCR_REQUIRED in shell must still fail:\n{replay.stdout}\n{replay.stderr}",
-        )
-
-    def test_repeat_preserves_git_parity_required_switch(self):
-        self._write_switch_package("reqgitparity", "LYCAON_GIT_PARITY_REQUIRED")
-        manifest, replay = self._run_digest_then_replay("reqgitparity", {"LYCAON_GIT_PARITY_REQUIRED": "1"})
-        self.assertEqual(manifest["environment"].get("LYCAON_GIT_PARITY_REQUIRED"), "1")
-        self.assertEqual(
-            replay.returncode,
-            1,
-            f"replay without LYCAON_GIT_PARITY_REQUIRED in shell must still fail:\n{replay.stdout}\n{replay.stderr}",
-        )
-
-    def test_repeat_preserves_native_qual_required_switch(self):
-        self._write_switch_package("reqnativequal", "PW_REQUIRE_NATIVE_QUAL")
-        manifest, replay = self._run_digest_then_replay("reqnativequal", {"PW_REQUIRE_NATIVE_QUAL": "1"})
-        self.assertEqual(manifest["environment"].get("PW_REQUIRE_NATIVE_QUAL"), "1")
-        self.assertEqual(
-            replay.returncode,
-            1,
-            f"replay without PW_REQUIRE_NATIVE_QUAL in shell must still fail:\n{replay.stdout}\n{replay.stderr}",
-        )
+    def test_repeat_preserves_all_declared_requirement_switches(self):
+        self.assertTrue(REQUIREMENT_SWITCHES, "verification-plan.json must declare requirement_switches")
+        for required_switch in ("PW_CONFINE_REQUIRED", "PW_NIX_REGISTRAR_REQUIRED"):
+            self.assertIn(required_switch, REQUIREMENT_SWITCHES)
+        for index, switch_name in enumerate(REQUIREMENT_SWITCHES):
+            with self.subTest(switch=switch_name):
+                pkg_name = f"reqswitch{index}"
+                self._write_switch_package(pkg_name, switch_name)
+                manifest, replay = self._run_digest_then_replay(pkg_name, {switch_name: "1"})
+                self.assertEqual(
+                    manifest["environment"].get(switch_name),
+                    "1",
+                    f"manifest must record {switch_name}=1",
+                )
+                self.assertEqual(
+                    replay.returncode,
+                    1,
+                    f"replay without {switch_name} in shell must still fail:\n{replay.stdout}\n{replay.stderr}",
+                )
 
     def test_repeat_records_tool_paths_and_refuses_when_missing(self):
         for pkg, switch_var, tool_var in (
