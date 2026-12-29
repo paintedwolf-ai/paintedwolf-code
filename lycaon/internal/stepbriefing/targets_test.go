@@ -70,23 +70,3 @@ func TestGrowingOutsideGroupsGetNewFingerprints(t *testing.T) {
 		t.Fatal("a grown outside group kept its frozen identity")
 	}
 }
-
-func TestOutsideGroupContinuingOntoNextPageOmitsPartialTarget(t *testing.T) {
-	page := wire.SourceWalkResponse{
-		NextCursor: "opaque-next-page-cursor",
-		Files: []wire.SourceWalkFile{{Effects: []wire.SourceWalkEffect{
-			effect("edge-a", 10, outside),
-			effect("edge-b", 11, outside),
-			effect("middle-agent", 15),
-			effect("bounded-a", 20, outside),
-			effect("bounded-b", 21, outside),
-		}}},
-	}
-	targets := Targets(page)
-	if _, hasPartial := targets["outside:edge-a"]; hasPartial {
-		t.Fatalf("outside group at paginated boundary emitted partial target: %+v", targets["outside:edge-a"])
-	}
-	if _, hasBounded := targets["outside:bounded-a"]; !hasBounded {
-		t.Fatalf("bounded outside group on paginated page lost target: %v", keys(targets))
-	}
-}

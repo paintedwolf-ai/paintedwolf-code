@@ -84,7 +84,7 @@ func Targets(page wire.SourceWalkResponse) map[string]wire.SourceStepBriefingTar
 		return strings.Compare(a.key, b.key)
 	})
 	out := map[string]wire.SourceStepBriefingTarget{}
-	for _, s := range collapseOutside(steps, page.NextCursor != "") {
+	for _, s := range collapseOutside(steps) {
 		out[s.key] = s.target
 	}
 	return out
@@ -115,19 +115,15 @@ func groupTarget(kind briefing.TargetKind, key string, rootIDs []string, effects
 }
 
 // collapseOutside groups consecutive effects nobody in a session made; a
-// single one stays its own railStep, and a run over the member bound or
-// truncated by an older page boundary has no target.
-func collapseOutside(steps []railStep, hasMore bool) []railStep {
+// single one stays its own railStep, and a run over the member bound has no
+// target.
+func collapseOutside(steps []railStep) []railStep {
 	var out, run []railStep
-	atPageStart := true
 	flush := func() {
 		switch {
 		case len(run) == 1:
 			out = append(out, run[0])
 		case len(run) > 1 && len(run) <= maxOutsideMembers:
-			if hasMore && atPageStart {
-				break
-			}
 			effects := make([]wire.SourceWalkEffect, len(run))
 			for i, s := range run {
 				effects[i] = *s.effect
@@ -137,9 +133,6 @@ func collapseOutside(steps []railStep, hasMore bool) []railStep {
 			target.EffectIds = effectIDs(effects)
 			out = append(out, railStep{key: key, ordinal: run[0].ordinal, target: target})
 		}
-		if len(run) > 0 {
-			atPageStart = false
-		}
 		run = nil
 	}
 	for _, s := range steps {
@@ -148,7 +141,6 @@ func collapseOutside(steps []railStep, hasMore bool) []railStep {
 			continue
 		}
 		flush()
-		atPageStart = false
 		out = append(out, s)
 	}
 	flush()
