@@ -609,7 +609,7 @@ describe("project folder checkout scope with host worktree_id", () => {
   });
 
   it("preserves empty project-folder branchId across hot-exit save, parse, and restore when a linked root is showing without worktree inventory", async () => {
-    setAppStateSnapshot({});
+    setAppStateSnapshot({ version: 1, recents: [] });
     syncFilesHotExitFromSnapshot();
     adoptProjectFolderRoot();
     openFilesBuffer(PROJECT_ID, {
@@ -638,7 +638,7 @@ describe("project folder checkout scope with host worktree_id", () => {
     expect(savedBuffers[1]?.branchId).toBe(`worktree:${LINKED_WT}`);
     expect(savedBuffers[1]?.checkoutId).toBe(LINKED_WT);
 
-    setAppStateSnapshot({ filesHotExit: parsed });
+    setAppStateSnapshot({ version: 1, recents: [], filesHotExit: parsed });
     resetProjectFilesForTests();
     adoptLinkedWorktreeRoot();
     restoreFilesHotExitForProject(PROJECT_ID, [
