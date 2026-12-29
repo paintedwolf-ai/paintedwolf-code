@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -114,10 +115,20 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 			testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
 		}
 
-		// Capture base snapshot with content marker "base".
+		// Capture base snapshot with content marker "base" and cache its scan findings.
 		testutil.FailErr(t, "write base file", os.WriteFile(filePath, []byte("base\n"), 0o600))
 		baseSnap, err := snapshots.EnsurePath(ctx, root, sourcesnapshot.VerifyContent)
 		testutil.FailErr(t, "capture base snapshot", err)
+		baseEntries, err := snapshots.EntriesUnder(ctx, baseSnap.ID, root, ".")
+		testutil.FailErr(t, "read base snapshot entries", err)
+		if len(baseEntries) != 1 {
+			t.Fatalf("expected 1 base entry, got %d", len(baseEntries))
+		}
+		testutil.FailErr(t, "cache base findings", store.Findings.SaveBlobFindings(ctx, "exec-fp", []scanbase.CachedFileResult{{
+			ContentID: baseEntries[0].ContentID(),
+			Path:      baseEntries[0].Path,
+			Findings:  baseFindings,
+		}}, time.Now().UTC()))
 
 		// Capture current snapshot with content marker "current".
 		testutil.FailErr(t, "write current file", os.WriteFile(filePath, []byte("current\n"), 0o600))
@@ -143,6 +154,9 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 			Sessions: &staticDeltaRecipient{sessionID: "sess-1"},
 		}
 		runner.OnDeltaAttribution = func(cbCtx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
+			if completed.Delta == nil || completed.Delta.Status != "complete" {
+				t.Errorf("expected complete base comparison, got %+v", completed.Delta)
+			}
 			scans.DeltaAttribution(cbCtx, completed, coordinatorcontrol.ScanDeltaGroups{
 				IntroducedByEdits: delta.IntroducedByEdits,
 				NewlyRecorded:     delta.NewlyRecorded,
