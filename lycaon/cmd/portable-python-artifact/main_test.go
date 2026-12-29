@@ -381,18 +381,22 @@ portable_python_image:
   archive_sha256: %s
   archive_bytes: 123
   manifest_sha256: %s
+  packages_tree_sha256: %s
   bytecode_invalidation_mode: checked-hash
   bytecode_magic_hex: cb0d0d0a
   pyc_count: 1
   pyc_tree_sha256: %s
   cpython_wasm_sha256: %s
   metered_wasm_sha256: %s
+  import_inventory_sha256: %s
+  url: https://releases.example.invalid/synthetic-image.tar.gz
 `,
 		baseManifest.Engine.Version, baseManifest.Engine.UpstreamVersion, baseManifest.Engine.Revision,
 		baseManifest.Engine.ABIVersion, baseManifest.Engine.ABIHeaderSHA256, sumHex(wasmBytes),
 		baseManifest.Engine.MeteredWasmSHA256, baseManifest.Engine.ImportInventoryCount, baseManifest.Engine.ImportInventorySHA256,
 		sumHex(stubLib), len(stubLib),
-		im.ImageID, sumHex([]byte("archive")), sumHex(manBytes), pycTreeSHA, sumHex(wasmBytes), baseManifest.Engine.MeteredWasmSHA256)
+		im.ImageID, sumHex([]byte("archive")), sumHex(manBytes), pkgSHA, pycTreeSHA,
+		sumHex(wasmBytes), baseManifest.Engine.MeteredWasmSHA256, baseManifest.Engine.ImportInventorySHA256)
 
 	manifestPath := filepath.Join(work, "broken-engine-manifest.yaml")
 	testutil.FailErr(t, "write broken manifest", os.WriteFile(manifestPath, []byte(syntheticYAML), 0o644))
