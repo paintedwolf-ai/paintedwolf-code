@@ -22,6 +22,14 @@ import {
   scheduleFilesDraftSync,
   resetFilesDraftSyncForTests,
 } from "./files-draft-sync.ts";
+import {
+  flushFilesHotExitToDisk,
+  restoreFilesHotExitForProject,
+  scheduleFilesHotExitPersist,
+  syncFilesHotExitFromSnapshot,
+} from "./files-hot-exit.ts";
+import { parseFilesHotExitState } from "./files-hot-exit-parse.ts";
+import { getAppStateSnapshot, setAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 import { applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import {
   openFilesBuffer,
@@ -598,5 +606,51 @@ describe("project folder checkout scope with host worktree_id", () => {
     expect(backProject?.path).toBe("src/nav-project.ts");
     expect(backProject?.bufferKey).toBe(expectedProjectKey);
     expect(backProject?.branchId).toBe("");
+  });
+
+  it("preserves empty project-folder branchId across hot-exit save, parse, and restore when a linked root is showing without worktree inventory", async () => {
+    setAppStateSnapshot({});
+    syncFilesHotExitFromSnapshot();
+    adoptProjectFolderRoot();
+    openFilesBuffer(PROJECT_ID, {
+      rootId: ROOT_ID,
+      rootLabel: "repo",
+      path: "src/hot.ts",
+      intent: "permanent",
+    });
+    openFilesBuffer(PROJECT_ID, {
+      rootId: ROOT_ID,
+      rootLabel: "repo",
+      path: "src/hot.ts",
+      worktreeId: LINKED_WT,
+      branchId: `worktree:${LINKED_WT}`,
+      intent: "permanent",
+    });
+
+    scheduleFilesHotExitPersist(PROJECT_ID);
+    await flushFilesHotExitToDisk();
+
+    const parsed = parseFilesHotExitState(getAppStateSnapshot().filesHotExit);
+    const savedBuffers = parsed?.byProject[PROJECT_ID]?.buffers ?? [];
+    expect(savedBuffers).toHaveLength(2);
+    expect(savedBuffers[0]?.branchId).toBe("");
+    expect(savedBuffers[0]?.checkoutId).toBe(PRIMARY_WT);
+    expect(savedBuffers[1]?.branchId).toBe(`worktree:${LINKED_WT}`);
+    expect(savedBuffers[1]?.checkoutId).toBe(LINKED_WT);
+
+    setAppStateSnapshot({ filesHotExit: parsed });
+    resetProjectFilesForTests();
+    adoptLinkedWorktreeRoot();
+    restoreFilesHotExitForProject(PROJECT_ID, [
+      { id: ROOT_ID, label: "repo", path: "/repos/wt-linked", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" },
+    ]);
+
+    const expectedProjectKey = fileBufferKey(ROOT_ID, "src/hot.ts", undefined, undefined, "");
+    const expectedLinkedKey = fileBufferKey(ROOT_ID, "src/hot.ts", undefined, undefined, `worktree:${LINKED_WT}`);
+    const state = projectFilesState(PROJECT_ID);
+    expect(state.byKey[expectedProjectKey]?.branchId).toBe("");
+    expect(state.byKey[expectedProjectKey]?.key).toBe(expectedProjectKey);
+    expect(state.byKey[expectedLinkedKey]?.branchId).toBe(`worktree:${LINKED_WT}`);
+    expect(state.byKey[expectedLinkedKey]?.key).toBe(expectedLinkedKey);
   });
 });
