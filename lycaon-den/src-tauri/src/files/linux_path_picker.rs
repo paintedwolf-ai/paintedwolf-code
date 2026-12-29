@@ -3,7 +3,9 @@
 //! real `bwrap` decoder sandbox works natively), with in-process GTK3 fallback
 //! only outside `pw-launch`'s Landlock domain.
 use gtk::{prelude::*, ResponseType};
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc;
 use super::linux_portal_picker::{self, PortalManyOutcome, PortalOutcome};
 use super::pick_path::{valid_selection, PathPickError, PickFilter, PickOptions, PickTarget, PortalNotice};
@@ -243,11 +245,57 @@ fn show(
     dialog.set_default_size(width, height);
     let selected = chooser.clone();
     let reply = send.clone();
+    let is_save = matches!(options.target, PickTarget::Save { .. });
+    let confirming = Rc::new(Cell::new(false));
     dialog.connect_response(move |dialog, response| {
         if response == ResponseType::Accept {
+            if confirming.get() {
+                return;
+            }
             let Some(path) = selected.filename().filter(|path| valid_selection(path, mode)) else {
                 return;
             };
+            if is_save && std::fs::symlink_metadata(&path).is_ok() {
+                confirming.set(true);
+                let name = path
+                    .file_name()
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let confirm = gtk::MessageDialog::builder()
+                    .transient_for(dialog)
+                    .modal(true)
+                    .destroy_with_parent(true)
+                    .message_type(gtk::MessageType::Question)
+                    .buttons(gtk::ButtonsType::None)
+                    .text(format!("A file named \"{name}\" already exists. Do you want to replace it?"))
+                    .secondary_text("Replacing it will overwrite its contents.")
+                    .build();
+                confirm.add_buttons(&[("Cancel", ResponseType::Cancel), ("Replace", ResponseType::Accept)]);
+                confirm.set_default_response(ResponseType::Cancel);
+                let confirming_response = confirming.clone();
+                let reply_confirm = reply.clone();
+                let weak_parent = dialog.downgrade();
+                confirm.connect_response(move |confirm, confirm_response| {
+                    confirming_response.set(false);
+                    unsafe {
+                        confirm.destroy();
+                    }
+                    if confirm_response == ResponseType::Accept {
+                        let _ = reply_confirm.send(Ok(Some(path.clone())));
+                        if let Some(parent_dialog) = weak_parent.upgrade() {
+                            unsafe {
+                                parent_dialog.destroy();
+                            }
+                        }
+                    }
+                });
+                let confirming_destroy = confirming.clone();
+                confirm.connect_destroy(move |_| {
+                    confirming_destroy.set(false);
+                });
+                confirm.show_all();
+                return;
+            }
             let _ = reply.send(Ok(Some(path)));
         } else {
             let _ = reply.send(Ok(None));
