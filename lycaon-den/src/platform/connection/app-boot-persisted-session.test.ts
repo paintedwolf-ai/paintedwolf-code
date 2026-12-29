@@ -13,6 +13,7 @@ vi.mock("./app-connection.ts", () => ({
   connectAppBackend: vi.fn().mockResolvedValue({}),
   disconnectAppBackend: vi.fn(),
   captureConnectionGuard: () => () => true,
+  captureConnectionAttempt: () => () => true,
   followEngineState: vi.fn().mockResolvedValue(() => {}),
   getLycaonClient: vi.fn().mockReturnValue(null),
   attachKnownBackend: vi.fn(),
