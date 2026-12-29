@@ -8,9 +8,9 @@ import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 import { type ConnectionDraft, emptyConnectionDraft, draftFromProvider, connectionBodyFromDraft } from "./mcp-connection-draft.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 
-type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "catchNotice">;
+type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice">;
 
-export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, catchNotice }: McpConnectionEditorOptions) {
+export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice }: McpConnectionEditorOptions) {
   const [connectionDraft, setConnectionDraftSignal] = createSignal<ConnectionDraft>(
     emptyConnectionDraft(),
   );
@@ -20,7 +20,6 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
   >();
   let draftEpoch = 0;
   let activeSaveEpoch: number | null = null;
-  const saveSeqByKey = new Map<string, number>();
 
   const setConnectionDraft = (
     next: ConnectionDraft | ((prev: ConnectionDraft) => ConnectionDraft),
@@ -52,13 +51,9 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
     }
     const startClient = currentClient();
     const startProjectId = projectId();
-    const saveKey = `${startProjectId ?? ""}\u0000${provider.id}`;
-    const saveSeq = (saveSeqByKey.get(saveKey) ?? 0) + 1;
-    saveSeqByKey.set(saveKey, saveSeq);
-    const isLatestSave = () =>
-      saveSeqByKey.get(saveKey) === saveSeq &&
-      currentClient() === startClient &&
-      projectId() === startProjectId;
+    const slot = beginProviderMutation(startProjectId, provider.id);
+    const sameScope = () =>
+      currentClient() === startClient && projectId() === startProjectId;
     const saveEpoch = draftEpoch;
     activeSaveEpoch = saveEpoch;
     setConnectionBusy(true);
@@ -73,21 +68,27 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         ),
         startProjectId,
       );
-      if (!isLatestSave()) return;
+      if (!slot.markApplied()) return;
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
-      if (draftEpoch === saveEpoch) {
+      if (sameScope() && draftEpoch === saveEpoch) {
         setConnectionDraftSignal(draftFromProvider(updated));
       }
     } catch (err) {
-      if (isLatestSave() && draftEpoch === saveEpoch) {
+      if (sameScope() && slot.canReportError() && draftEpoch === saveEpoch) {
         setConnectionError(catchNotice(err));
       }
     } finally {
       if (activeSaveEpoch === saveEpoch) {
         activeSaveEpoch = null;
         setConnectionBusy(false);
+      }
+      if (slot.finish()) {
+        void startClient.listMcpProviders(startProjectId).then(
+          (rows) => setProviders(rows),
+          () => undefined,
+        );
       }
     }
   };

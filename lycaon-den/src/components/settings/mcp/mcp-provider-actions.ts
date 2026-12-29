@@ -13,9 +13,9 @@ export const projectDeviceManaged = (provider: McpProvider) =>
   Boolean(provider.token_present) ||
   Boolean(provider.headers_present));
 
-type McpProviderActionsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "reloadProviders" | "catchNotice" | "setOperationError">;
+type McpProviderActionsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "beginProviderMutation" | "reloadProviders" | "catchNotice" | "setOperationError">;
 
-export function createMcpProviderActions({ currentClient, projectId, providers, providerWriter, reloadProviders, catchNotice, setOperationError }: McpProviderActionsOptions) {
+export function createMcpProviderActions({ currentClient, projectId, providers, providerWriter, beginProviderMutation, reloadProviders, catchNotice, setOperationError }: McpProviderActionsOptions) {
   const [checkRows, setCheckRows] = createSignal<McpCheckRow[] | undefined>();
   const [checkRunning, setCheckRunning] = createSignal(false);
   const [checkError, setCheckError] = createSignal<AppNotice | undefined>();
@@ -25,7 +25,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     boolean | undefined
   >();
   let overrideGeneration = 0;
-  const updateSeqByKey = new Map<string, number>();
+  let togglingToken = 0;
   const projectOverridePersisted = () =>
     providers().some((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE);
 
@@ -59,13 +59,10 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     const setProviders = providerWriter();
     const startClient = currentClient();
     const startProjectId = projectId();
-    const updateKey = `${startProjectId ?? ""}\u0000${provider.id}`;
-    const updateSeq = (updateSeqByKey.get(updateKey) ?? 0) + 1;
-    updateSeqByKey.set(updateKey, updateSeq);
-    const isLatestUpdate = () =>
-      updateSeqByKey.get(updateKey) === updateSeq &&
-      currentClient() === startClient &&
-      projectId() === startProjectId;
+    const slot = beginProviderMutation(startProjectId, provider.id);
+    const sameScope = () =>
+      currentClient() === startClient && projectId() === startProjectId;
+    const myToggleToken = ++togglingToken;
     setTogglingId(provider.id);
     setOperationError(undefined);
     try {
@@ -74,19 +71,25 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
         body,
         startProjectId,
       );
-      if (!isLatestUpdate()) return undefined;
+      if (!slot.markApplied()) return undefined;
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
       return updated;
     } catch (err) {
-      if (isLatestUpdate()) {
+      if (sameScope() && slot.canReportError()) {
         setOperationError(catchNotice(err));
       }
       return undefined;
     } finally {
-      if (isLatestUpdate()) {
+      if (togglingToken === myToggleToken) {
         setTogglingId(undefined);
+      }
+      if (slot.finish()) {
+        void startClient.listMcpProviders(startProjectId).then(
+          (rows) => setProviders(rows),
+          () => undefined,
+        );
       }
     }
   };

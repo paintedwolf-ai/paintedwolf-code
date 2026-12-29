@@ -260,7 +260,9 @@ export function MarkSecretDialog(props: Props) {
                     : SECRET_SPAN_COPY.sheetScopeHint}
                 </p>
                 <p class="den-mark-secret__guarantee">
-                  {SECRET_SPAN_COPY.sheetNoEditHint}
+                  {target.scope === "chat"
+                    ? SECRET_SPAN_COPY.sheetChatNoEditHint
+                    : SECRET_SPAN_COPY.sheetNoEditHint}
                 </p>
               </Scrollport>
 

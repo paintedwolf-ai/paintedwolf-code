@@ -456,12 +456,16 @@ describe("MarkSecretDialog layout", () => {
     const dialog = await screen.findByTestId("mark-secret-dialog");
     expect(dialog.textContent).not.toContain("every chat in this project");
     expect(dialog.textContent).toContain("only this chat");
+    expect(dialog.textContent).not.toContain("The file is not modified");
 
     flush(() => setActiveTarget(projectTarget));
     await waitFor(() =>
       expect(screen.getByTestId("mark-secret-dialog").textContent).toContain(
         "every chat in this project",
       ),
+    );
+    expect(screen.getByTestId("mark-secret-dialog").textContent).toContain(
+      "The file is not modified",
     );
   });
 });

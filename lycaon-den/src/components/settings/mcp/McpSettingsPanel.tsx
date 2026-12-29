@@ -49,6 +49,15 @@ type Props = {
   onOpenCounterpart?: () => void;
 };
 
+export type McpProviderMutationSlot = {
+  /** Records this response as applied if no later response has already been applied. */
+  markApplied: () => boolean;
+  /** True while no newer response has been applied for this (project, provider). */
+  canReportError: () => boolean;
+  /** Ends the request; returns true when overlapping saves for this key just settled. */
+  finish: () => boolean;
+};
+
 /** What the panel holds and hands to its controllers; each declares the members it reads as a `Pick`. */
 export type McpSettingsScope = {
   currentClient: () => LycaonClient;
@@ -59,6 +68,11 @@ export type McpSettingsScope = {
   providers: () => McpProvider[];
   /** Captures the provider list's current query target for a later write. */
   providerWriter: () => (next: McpProvider[] | ((previous: McpProvider[]) => McpProvider[])) => void;
+  /** Shared per-(project, provider) ordering across connection saves and toggles. */
+  beginProviderMutation: (
+    scopeProjectId: string | undefined,
+    providerId: string,
+  ) => McpProviderMutationSlot;
   reloadProviders: () => Promise<unknown>;
   catchNotice: (error: unknown) => AppNotice;
   setOperationError: (notice: AppNotice | undefined) => void;
@@ -84,9 +98,43 @@ export function McpSettingsPanel(props: Props) {
     return (next: McpProvider[] | ((previous: McpProvider[]) => McpProvider[])) =>
       target.update((previous) => typeof next === "function" ? next(previous ?? []) : next);
   };
+  const providerMutationByKey = new Map<
+    string,
+    { nextSeq: number; appliedSeq: number; inFlight: number; overlapped: boolean }
+  >();
+  const beginProviderMutation = (
+    scopeProjectId: string | undefined,
+    providerId: string,
+  ): McpProviderMutationSlot => {
+    const key = `${scopeProjectId ?? ""}\u0000${providerId}`;
+    let state = providerMutationByKey.get(key);
+    if (!state) {
+      state = { nextSeq: 0, appliedSeq: 0, inFlight: 0, overlapped: false };
+      providerMutationByKey.set(key, state);
+    }
+    state.nextSeq += 1;
+    const seq = state.nextSeq;
+    state.inFlight += 1;
+    if (state.inFlight > 1) state.overlapped = true;
+    return {
+      markApplied: () => {
+        if (seq <= state.appliedSeq) return false;
+        state.appliedSeq = seq;
+        return true;
+      },
+      canReportError: () => seq > state.appliedSeq,
+      finish: () => {
+        state.inFlight -= 1;
+        if (state.inFlight > 0) return false;
+        const shouldReload = state.overlapped;
+        state.overlapped = false;
+        return shouldReload;
+      },
+    };
+  };
   const scope: McpSettingsScope = {
     currentClient: () => props.client, projectId: () => projectId(), projectLocal: () => projectLocal(),
-    live, providers, providerWriter, reloadProviders: () => providerQuery.refresh(),
+    live, providers, providerWriter, beginProviderMutation, reloadProviders: () => providerQuery.refresh(),
     catchNotice: (error) => catchNotice(error), setOperationError,
   };
   const { checkRows, setCheckRows, checkRunning, checkError, togglingId, busyOverride,
