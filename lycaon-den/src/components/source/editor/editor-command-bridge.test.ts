@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keymap } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { buildEditorCommandBridge, denChordToCodeMirror } from "./editor-command-bridge.ts";
-import { EDITOR_EDITING_COMMAND_IDS } from "./editor-commands.ts";
+import {
+  EDITOR_MUTATION_COMMAND_IDS,
+  EDITOR_SELECTION_COMMAND_IDS,
+} from "./editor-commands.ts";
 import { seedStockFrame } from "../../../contributions/stock-frame-test.ts";
 import { resetContributionStoreForTest } from "../../../contributions/contribution-store.ts";
 import { liveKeymapSource } from "../../../contributions/frame-keymap.ts";
@@ -58,7 +61,11 @@ describe("buildEditorCommandBridge", () => {
     const bridge = bridgeBindings();
     const invoked: string[] = [];
     let singleChordCount = 0;
-    for (const id of [...EDITOR_EDITING_COMMAND_IDS, ...FINDING_NAVIGATION_COMMAND_IDS]) {
+    for (const id of [
+      ...EDITOR_SELECTION_COMMAND_IDS,
+      ...EDITOR_MUTATION_COMMAND_IDS,
+      ...FINDING_NAVIGATION_COMMAND_IDS,
+    ]) {
       registerCommandHandler(id, () => { invoked.push(id); });
       const commandId = nativeCommandId(id);
       const singles = resolved.bindings.filter((row) => row.commandId === commandId);
