@@ -12,31 +12,28 @@ func searchSourceUnits(packID, prefix string) []Input {
 			UnitID:         packID + ":req",
 			Kind:           KindMCPRequirement,
 			ProviderPackID: packID,
-			Body:           []byte(`{"id": "` + packID + `:req", "provider": "stub", "tools": ["query"]}`),
+			Body:           []byte("id: " + packID + ":req\nprovider_id: stub\nrequired_tools: [query]\npurpose: Query items.\n"),
 		},
 		{
 			UnitID:         packID + ":open",
 			Kind:           KindCommand,
 			ProviderPackID: packID,
-			Body: []byte(`{
-				"id": "` + packID + `:open",
-				"title": "Open",
-				"execution": {"kind": "ui", "action": "focus_composer"}
-			}`),
+			Body:           []byte("id: " + packID + ":open\ntitle: Open\naction: {kind: navigate, destination: home}\n"),
 		},
 		{
 			UnitID:         packID + ":items",
 			Kind:           KindSearchSource,
 			ProviderPackID: packID,
-			Body: []byte(`{
-				"id": "` + packID + `:items",
-				"prefix": "` + prefix + `",
-				"title": "Items",
-				"requirement": "` + packID + `:req",
-				"tool": "query",
-				"result": {"id": "id", "label": "label"},
-				"activation": {"command": "` + packID + `:open"}
-			}`),
+			Body: []byte(
+				"id: " + packID + ":items\n" +
+					"label: Items\n" +
+					"prefix: " + prefix + "\n" +
+					"requirement: " + packID + ":req\n" +
+					"tool: query\n" +
+					"query: {}\n" +
+					"result: {id: id, title: title}\n" +
+					"activation: {command: " + packID + ":open}\n",
+			),
 		},
 	}
 }
@@ -44,8 +41,8 @@ func searchSourceUnits(packID, prefix string) []Input {
 func TestDuplicateSearchPrefixRefusalIsDeterministicAndNamesAllContenders(t *testing.T) {
 	t.Parallel()
 
-	alpha := searchSourceUnits("org/alpha", "@shared")
-	beta := searchSourceUnits("org/beta", "@shared")
+	alpha := searchSourceUnits("org/alpha", "shared")
+	beta := searchSourceUnits("org/beta", "shared")
 
 	orders := [][]Input{
 		append(append([]Input(nil), alpha...), beta...),
@@ -64,12 +61,12 @@ func TestDuplicateSearchPrefixRefusalIsDeterministicAndNamesAllContenders(t *tes
 			}
 			var prefixFaults []Fault
 			for _, f := range cerr.Faults {
-				if strings.Contains(f.Message, `search prefix "@shared"`) {
+				if strings.Contains(f.Message, `search prefix "shared"`) {
 					prefixFaults = append(prefixFaults, f)
 				}
 			}
 			if len(prefixFaults) != 1 {
-				t.Fatalf("order %d iter %d: got %d prefix faults (%+v), want 1", orderIdx, iter, len(prefixFaults), prefixFaults)
+				t.Fatalf("order %d iter %d: got %d prefix faults (all=%+v), want 1", orderIdx, iter, len(prefixFaults), cerr.Faults)
 			}
 			f := prefixFaults[0]
 			if f.UnitID != wantRefused {
