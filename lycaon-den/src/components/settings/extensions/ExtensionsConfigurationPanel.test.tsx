@@ -491,4 +491,74 @@ describe("ExtensionsConfigurationPanel", () => {
       packs: { "acme/a": { one: false, two: true } },
     });
   });
+
+  it("forgets accepted revision when the catalog jumps to an external revision before returning to the original", async () => {
+    let currentRev = "A";
+    const updateExtensionConfiguration = vi.fn(
+      async (req: {
+        expected_revision: string;
+        packs: Record<string, Record<string, unknown>>;
+      }) => {
+        if (req.expected_revision !== currentRev) {
+          throw new Error(
+            `revision mismatch: got ${req.expected_revision}, want ${currentRev}`,
+          );
+        }
+        currentRev = currentRev === "A" && updateExtensionConfiguration.mock.calls.length === 1 ? "B" : "D";
+        return { view: { revision: currentRev } };
+      },
+    );
+    const [catalogRevision, setCatalogRevision] = createSignal("A");
+    const client = stubClient({
+      getContributions: vi.fn(async () =>
+        frameWith([
+          property({ id: "acme/a:one", value: false, is_default: true }),
+          property({ id: "acme/a:two", value: false, is_default: true }),
+        ]),
+      ),
+      updateExtensionConfiguration,
+    });
+    const onError = vi.fn();
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => {},
+      onError,
+    });
+
+    const first = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    // 1. Own save moves host from A -> B while catalog has not yet refreshed.
+    first.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+
+    // 2. Another window saves, so catalog jumps from A straight to C (skipping B).
+    currentRev = "C";
+    setCatalogRevision("C");
+    flush();
+
+    // 3. Content later returns to A, and catalog reports A.
+    currentRev = "A";
+    setCatalogRevision("A");
+    flush();
+
+    // 4. Next save must send expected_revision "A" (not stale "B") and succeed.
+    const second = screen.getByTestId(
+      "extensions-configuration-input-acme/a:two",
+    ) as HTMLInputElement;
+    second.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(2));
+    expect(onError).not.toHaveBeenCalled();
+    expect(updateExtensionConfiguration).toHaveBeenLastCalledWith({
+      expected_revision: "A",
+      packs: { "acme/a": { one: true, two: true } },
+    });
+  });
 });

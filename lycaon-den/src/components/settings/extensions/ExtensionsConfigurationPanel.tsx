@@ -45,7 +45,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
   createEffect(
     () => ({ rev: props.expectedRevision(), accepted: acceptedRevision() }),
     ({ rev, accepted }) => {
-      if (accepted && rev === accepted) {
+      if (accepted && (rev === accepted || !supersededRevisions.has(rev))) {
         supersededRevisions.clear();
         setAcceptedRevision("");
       }
