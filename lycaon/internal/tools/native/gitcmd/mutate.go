@@ -257,7 +257,11 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "paths", Ref: firstOrEmpty(before), Paths: paths}
 	case len(before) == 1 && before[0] == ".":
-		req = git.OperationRequest{Kind: "checkout", Action: "paths", Paths: []string{"."}}
+		paths, err := repoRelPaths(ctx, p, dir, repo.Root, before)
+		if err != nil {
+			return settleMutationError(err, toolcontract.EffectNone)
+		}
+		req = git.OperationRequest{Kind: "checkout", Action: "paths", Paths: paths}
 	case len(before) == 1:
 		target := before[0]
 		if entries, err := p.owners.Git.RevParse(ctx, repo.Root, []string{"refs/heads/" + target}); err == nil && len(entries) > 0 {
