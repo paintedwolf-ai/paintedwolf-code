@@ -94,6 +94,7 @@ describe("GlobalSearchView requests", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     searchMock.mockClear();
 
+    let pending = true;
     searchMock.mockImplementation(async () => ({
       hits: [
         {
@@ -106,31 +107,33 @@ describe("GlobalSearchView requests", () => {
           title: "render",
         },
       ],
-      status: "partial",
-      exhaustive: false,
+      status: pending ? "partial" : "complete",
+      exhaustive: !pending,
       total_hits: 1,
-      count_relation: "lower_bound",
+      count_relation: pending ? "lower_bound" : "exact",
       facets_exhaustive: true,
       facets: [],
       interpreted: { scope: "current", filters: [] },
-      issues: [{ executor: "code", reason: "symbol_pending", count: 1 }],
+      issues: pending ? [{ executor: "code", reason: "symbol_pending", count: 1 }] : [],
     }));
 
     paste("kind:symbol render");
     await vi.advanceTimersByTimeAsync(120_000);
 
-    // 1 initial foreground search + 20 automatic background retries = 21 calls.
-    expect(searchMock).toHaveBeenCalledTimes(21);
+    // 1 foreground + 1 complete refinement + 20 automatic symbol_pending retries = 22 calls.
+    expect(searchMock).toHaveBeenCalledTimes(22);
     const continueButton = screen.getByTestId("search-symbol-continue");
     expect(continueButton.textContent).toContain("Continue searching");
 
     // No further automatic retries fire once the cap is reached.
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(searchMock).toHaveBeenCalledTimes(21);
+    expect(searchMock).toHaveBeenCalledTimes(22);
 
     // Clicking Continue searching dispatches a new request.
+    pending = false;
     fireEvent.click(continueButton);
     await vi.advanceTimersByTimeAsync(100);
-    expect(searchMock).toHaveBeenCalledTimes(22);
+    expect(searchMock).toHaveBeenCalledTimes(23);
+    expect(screen.queryByTestId("search-symbol-continue")).toBeNull();
   });
 });
