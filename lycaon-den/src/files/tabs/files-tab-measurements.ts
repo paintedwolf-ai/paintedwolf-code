@@ -42,6 +42,11 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     if (activeTabScrollFrame !== undefined) {
       cancelAnimationFrame(activeTabScrollFrame);
     }
+    if (cancelTabGlide) {
+      const cancel = cancelTabGlide;
+      cancelTabGlide = undefined;
+      cancel();
+    }
     activeTabScrollFrame = requestAnimationFrame(() => {
       activeTabScrollFrame = undefined;
       const key = untrack(aimedKey);

@@ -307,8 +307,9 @@ describe("project session presentation", () => {
         return Promise.resolve({ sessions: unpinned, total: 2 });
       },
     );
+    const client = { listProjectSessions };
     const store = createProjectSessionsStore(
-      () => ({ listProjectSessions }) as never,
+      () => client as never,
       { onSessionEvent: () => () => {} },
     );
     store.setProject("p-many");
