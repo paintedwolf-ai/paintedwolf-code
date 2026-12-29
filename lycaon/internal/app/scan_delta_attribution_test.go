@@ -131,7 +131,8 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 				"current": currentFindings,
 			},
 		}
-		runner := scanexecution.NewRunner(store, &scantest.MockRegistry{Scanner: scanner}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+		ingester := &scanbase.IngesterImpl{Module: scancfg.DefaultModuleConfig()}
+		runner := scanexecution.NewRunner(store, &scantest.MockRegistry{Scanner: scanner}, ingester, scancfg.DefaultRunnerConfig(), nil)
 		runner.Snapshots = snapshots
 		runner.DataDir = t.TempDir()
 
