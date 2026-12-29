@@ -27,7 +27,7 @@ export type FileUndo =
       content: string;
       encoding: SourceEncoding;
       baseSha256: string;
-      worktreeId?: string | readonly string[];
+      worktreeId: string | readonly string[] | undefined;
     }
   | {
       kind: "create";
@@ -35,21 +35,21 @@ export type FileUndo =
       path: string;
       content: string;
       encoding: SourceEncoding;
-      worktreeId?: string | readonly string[];
+      worktreeId: string | readonly string[] | undefined;
     }
   | {
       kind: "delete";
       rootId: string;
       path: string;
       baseSha256: string;
-      worktreeId?: string | readonly string[];
+      worktreeId: string | readonly string[] | undefined;
       undoCreate?: {
         kind: "create";
         rootId: string;
         path: string;
         content: string;
         encoding: SourceEncoding;
-        worktreeId?: string | readonly string[];
+        worktreeId: string | readonly string[] | undefined;
       };
     };
 
@@ -111,7 +111,7 @@ export type FilePut = {
   encoding: SourceEncoding;
   baseSha256: string;
   undoContent: string;
-  worktreeId?: string | readonly string[];
+  worktreeId: string | readonly string[] | undefined;
 };
 
 export async function applyFilePutBatch(
@@ -137,7 +137,7 @@ export async function applyFilePutBatch(
         content: m.undoContent,
         encoding: m.encoding,
         baseSha256: res.sha256,
-        ...(m.worktreeId !== undefined ? { worktreeId: m.worktreeId } : {}),
+        worktreeId: m.worktreeId,
       });
     } else if (res.conflict) {
       report.skipped.push({ path: m.path, reason: "changed since" });
@@ -275,7 +275,7 @@ async function applyCreate(
             rootId: member.rootId,
             path: member.path,
             baseSha256: createdSha,
-            ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
+            worktreeId: member.worktreeId,
             undoCreate: member,
           },
         }
@@ -322,7 +322,7 @@ async function applyDelete(
         path: member.path,
         content: live.content ?? "",
         encoding: live.encoding,
-        ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
+        worktreeId: member.worktreeId,
       };
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
@@ -365,7 +365,7 @@ async function applyPut(
       content: undoContent,
       encoding: member.encoding,
       baseSha256: put.sha256,
-      ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
+      worktreeId: member.worktreeId,
     },
     label,
   };

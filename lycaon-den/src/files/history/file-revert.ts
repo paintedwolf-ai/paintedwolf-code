@@ -110,7 +110,7 @@ export async function planFileRevert(
         path: target.path,
         content: endpoints.before.content,
         encoding: "utf-8",
-        ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+        worktreeId: target.worktreeId,
       },
       undoContent: "",
       label: `Reverted ${name}`,
@@ -135,7 +135,7 @@ export async function planFileRevert(
         rootId: target.rootId,
         path: target.path,
         baseSha256: baseSha,
-        ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+        worktreeId: target.worktreeId,
       },
       undoContent: endpoints.after.content,
       label: `Reverted ${name}`,
@@ -187,7 +187,7 @@ export async function revertFileToBaseline(
         path: plan.member.path,
         content: plan.undoContent,
         encoding: "utf-8",
-        ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+        worktreeId: target.worktreeId,
       },
       label: plan.label,
     });
@@ -237,7 +237,7 @@ export async function rejectHunkInFile(
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
         encoding: target.encoding,
-        ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+        worktreeId: target.worktreeId,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },
@@ -251,7 +251,7 @@ export async function rejectHunkInFile(
       const live = await client.getProjectSource(projectId, target.path, {
         rootId: target.rootId || undefined,
         sessionId: target.sessionId,
-        ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+        worktreeId: target.worktreeId,
       });
       encoding = live.encoding;
       baseSha = live.sha256?.trim() || "";
@@ -273,7 +273,7 @@ export async function rejectHunkInFile(
         rootId: target.rootId,
         path: target.path,
         baseSha256: baseSha,
-        ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+        worktreeId: target.worktreeId,
       },
       target.sessionId,
       {
@@ -283,7 +283,7 @@ export async function rejectHunkInFile(
           path: target.path,
           content: disk,
           encoding,
-          ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+          worktreeId: target.worktreeId,
         },
         label: `Rejected hunk in ${name}`,
       },

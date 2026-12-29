@@ -96,6 +96,7 @@ describe("file actions", () => {
         encoding: "utf-8",
         baseSha256: "1",
         undoContent: "A\n",
+        worktreeId: undefined,
       },
       {
         rootId: "r",
@@ -104,6 +105,7 @@ describe("file actions", () => {
         encoding: "utf-8",
         baseSha256: "2",
         undoContent: "B\n",
+        worktreeId: undefined,
       },
     ]);
     expect(report.ok).toBe(1);
@@ -116,6 +118,7 @@ describe("file actions", () => {
         content: "A\n",
         encoding: "utf-8",
         baseSha256: "ok",
+        worktreeId: undefined,
       },
     ]);
   });
@@ -357,6 +360,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "a.ts",
       baseSha256: "",
+      worktreeId: undefined,
     });
     expect(missingBase.ok).toBe(false);
     expect(deleteProjectSource).not.toHaveBeenCalled();
@@ -366,6 +370,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "a.ts",
       baseSha256: "sha-original",
+      worktreeId: undefined,
     });
     expect(diverged).toEqual({ ok: false, conflict: true });
     expect(deleteProjectSource).not.toHaveBeenCalled();
@@ -408,6 +413,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "gone.ts",
       baseSha256: "full",
+      worktreeId: undefined,
     });
     expect(res).toMatchObject({
       ok: true,
@@ -426,6 +432,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "gone.ts",
       baseSha256: "full",
+      worktreeId: undefined,
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "read failed" });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -444,6 +451,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "gone.ts",
       baseSha256: "full",
+      worktreeId: undefined,
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
