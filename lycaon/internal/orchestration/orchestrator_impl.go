@@ -21,20 +21,18 @@ type CatalogResolver func() (*extpacks.EffectiveCatalog, error)
 
 // OrchestratorDeps wires runtime dependencies for OrchestratorImpl.
 type OrchestratorDeps struct {
-	Workers    TopologyWorkers
-	Agents     AgentRegistry
-	Workflows  *WorkflowRunLifecycle
-	Catalog    CatalogResolver
-	Workspaces WorkspaceBinder
+	Workers   TopologyWorkers
+	Agents    AgentRegistry
+	Workflows *WorkflowRunLifecycle
+	Catalog   CatalogResolver
 }
 
 // OrchestratorImpl coordinates multi-agent topologies over worker batches.
 type OrchestratorImpl struct {
-	workers    TopologyWorkers
-	agents     AgentRegistry
-	workflows  *WorkflowRunLifecycle
-	catalog    CatalogResolver
-	workspaces WorkspaceBinder
+	workers   TopologyWorkers
+	agents    AgentRegistry
+	workflows *WorkflowRunLifecycle
+	catalog   CatalogResolver
 
 	mu   sync.RWMutex
 	runs map[string]*runState
@@ -42,7 +40,6 @@ type OrchestratorImpl struct {
 
 type runState struct {
 	runID           string
-	batchID         string
 	workflowRunID   string
 	workflowID      string
 	workflowVersion string
@@ -54,8 +51,6 @@ type runState struct {
 	phase           string
 	active          bool
 	completedAt     time.Time
-	cancelReason    TerminationReason
-	cancelRequested bool
 }
 
 const runRetentionWindow = 10 * time.Minute
@@ -75,12 +70,11 @@ func (o *OrchestratorImpl) registerRun(runID string, state *runState) {
 // NewOrchestratorImpl constructs an orchestrator with the given dependencies.
 func NewOrchestratorImpl(deps OrchestratorDeps) *OrchestratorImpl {
 	return &OrchestratorImpl{
-		workers:    deps.Workers,
-		agents:     deps.Agents,
-		workflows:  deps.Workflows,
-		catalog:    deps.Catalog,
-		workspaces: deps.Workspaces,
-		runs:       make(map[string]*runState),
+		workers:   deps.Workers,
+		agents:    deps.Agents,
+		workflows: deps.Workflows,
+		catalog:   deps.Catalog,
+		runs:      make(map[string]*runState),
 	}
 }
 
@@ -163,17 +157,12 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	if err != nil {
 		return nil, o.settleRunFailure(ctx, workflowContextFromInput(req), "", err)
 	}
-	if TopologyRequiresIsolation(resolved.Topology) {
-		if err := o.ensureWorkspaceManager(); err != nil {
-			return nil, o.settleRunFailure(ctx, wfRun, "", err)
-		}
-	}
 	var result *RunResult
 	switch resolved.Topology.Pattern {
 	case TopologyPipeline:
 		result, err = o.runPipeline(ctx, resolved, wfRun)
 	case TopologySupervisor:
-		result, err = o.runSupervisor(ctx, resolved)
+		result, err = o.runSupervisor(ctx, resolved, wfRun)
 	case TopologyFanOut:
 		result, err = o.runFanOut(ctx, resolved, wfRun)
 	case TopologyPack:
@@ -191,11 +180,25 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	return result, nil
 }
 
+func isNotRunnableError(err error) bool {
+	var coded interface{ NoticeCode() api.NoticeCode }
+	return errors.As(err, &coded) && coded.NoticeCode() == api.NoticeCodeWorkflowNotRunnable
+}
+
 func (o *OrchestratorImpl) settleRunFailure(ctx context.Context, wf *workflowRunContext, phase string, runErr error) error {
 	if runErr == nil || wf == nil || o.workflows == nil || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
 		return runErr
 	}
+	if IsAdvancePhaseError(runErr) {
+		return runErr
+	}
+	if isNotRunnableError(runErr) || errors.Is(runErr, ErrTopologyUnitNotFound) {
+		return runErr
+	}
 	if _, err := o.workflows.Controls.Fail(ctx, wf.runID, workflowFailureFor(runErr, phase)); err != nil {
+		if isNotRunnableError(err) {
+			return err
+		}
 		return errors.Join(runErr, fmt.Errorf("settle workflow failure: %w", err))
 	}
 	return runErr
@@ -386,34 +389,27 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 		o.mu.Unlock()
 	}()
 
-	batchID, err := o.setupPipelineBatch(ctx, req, sessionID, projectDir, stages, state)
+	batchID, err := o.ensurePipelineBatch(ctx, req, "", sessionID, projectDir, stages, state)
 	if err != nil {
 		return nil, err
 	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
-		return nil, err
-	}
-	if err := o.markCompletedPipelineStages(ctx, stages, state); err != nil {
-		return nil, err
-	}
 
-	for len(state.completed) < len(stages) {
+	for {
+		if _, err := o.ensurePipelineBatch(ctx, req, batchID, sessionID, projectDir, stages, state); err != nil {
+			return nil, err
+		}
+		if err := o.markCompletedPipelineStages(ctx, stages, state); err != nil {
+			return nil, err
+		}
+		if len(state.completed) >= len(stages) {
+			break
+		}
 		ready := readyPipelineStages(stages, state.completed)
 		if len(ready) == 0 {
 			return nil, newRunFailure(RunFailureCodePipelineStalled, "", fmt.Errorf("pipeline stalled with no ready stages"))
 		}
-		results, err := o.executePipelineWave(ctx, req, batchID, ready, state)
-		if err != nil {
+		if err := o.executePipelineWave(ctx, req, batchID, ready, state); err != nil {
 			return nil, err
-		}
-		for _, result := range results {
-			state.outputs[result.stage] = result.output
-			state.completed[result.stage] = true
-			if o.workflows != nil && state.workflowRunID != "" {
-				if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, result.stage, result.output, ""); err != nil {
-					return nil, err
-				}
-			}
 		}
 		o.refreshRunPhase(ctx, state)
 	}
@@ -457,15 +453,44 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if o.workflows == nil || state.workflowRunID == "" {
 		return nil
 	}
+	completed := make(map[string]string, len(stages))
+	workerIDs := make(map[string][]string, len(stages))
 	for _, stage := range stages {
 		if !state.completed[stage.Name] {
 			continue
 		}
-		if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage.Name, state.outputs[stage.Name], ""); err != nil {
-			return err
+		wid := strings.TrimSpace(state.stageUnits[stage.Name])
+		if wid == "" {
+			continue
+		}
+		completed[stage.Name] = state.outputs[stage.Name]
+		workerIDs[stage.Name] = []string{wid}
+	}
+	if len(completed) == 0 {
+		return nil
+	}
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, workerIDs, ""); err != nil {
+		return err
+	}
+	if len(state.stagePhases) > 0 {
+		if curPhase := o.workflowPhase(ctx, state.workflowRunID); curPhase != "" && !workflowOwnsPhase(state.stagePhases, curPhase) {
+			return nil
 		}
 	}
-	return nil
+	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID)
+}
+
+func workflowOwnsPhase(stagePhases map[string]map[string]bool, phase string) bool {
+	phase = strings.TrimSpace(phase)
+	if phase == "" {
+		return false
+	}
+	for _, phases := range stagePhases {
+		if phases[phase] {
+			return true
+		}
+	}
+	return false
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {
@@ -507,49 +532,38 @@ func boundPhaseForStage(state *runState, stage string) string {
 	return names[0]
 }
 
-func (o *OrchestratorImpl) setupPipelineBatch(
+func (o *OrchestratorImpl) ensurePipelineBatch(
 	ctx context.Context,
 	req RunRequest,
-	sessionID, projectDir string,
+	existingBatchID, sessionID, projectDir string,
 	stages []PipelineStage,
 	state *runState,
 ) (string, error) {
-	batchID, _ := req.Input["batch_id"].(string)
-	batchID = strings.TrimSpace(batchID)
+	batchID := strings.TrimSpace(existingBatchID)
 	if batchID == "" {
-		if state.workflowRunID != "" {
-			var err error
-			batchID, _, err = o.workers.BatchByWorkflowRun(ctx, state.workflowRunID)
-			if err != nil {
-				return "", err
-			}
-		} else {
-			var err error
-			batchID, _, err = o.workers.BatchBySession(ctx, sessionID)
-			if err != nil {
-				return "", err
-			}
-		}
+		batchID, _ = req.Input["batch_id"].(string)
+		batchID = strings.TrimSpace(batchID)
 	}
-	if batchID != "" {
-		keys := make([]string, len(stages))
-		for i, stage := range stages {
-			keys[i] = stage.Name
-		}
-		restored, err := o.restoreBatch(ctx, batchID, keys, state)
+	if batchID == "" && state.workflowRunID == "" {
+		var err error
+		batchID, _, err = o.workers.BatchBySession(ctx, sessionID)
 		if err != nil {
 			return "", err
 		}
-		return restored.ID, nil
 	}
-
 	task := strings.TrimSpace(req.Topology.Task)
 	if task == "" {
 		task = "pipeline run"
 	}
-	projectID, err := pipelineProjectID(req)
-	if err != nil {
-		return "", err
+	projectID, projectIDErr := pipelineProjectID(req)
+	if batchID == "" && projectIDErr != nil {
+		return "", projectIDErr
+	}
+	keys := make([]string, len(stages))
+	byName := make(map[string]PipelineStage, len(stages))
+	for i, stage := range stages {
+		keys[i] = stage.Name
+		byName[stage.Name] = stage
 	}
 	batch := TopologyBatch{
 		SessionID:       sessionID,
@@ -563,19 +577,10 @@ func (o *OrchestratorImpl) setupPipelineBatch(
 		WorkflowRunID:   state.workflowRunID,
 		BlueprintPath:   state.blueprintPath,
 	}
-	units := make([]TopologyUnit, len(stages))
-	for i := range stages {
-		u := buildPipelineUnit(stages[i], req.Topology, nil, state)
-		units[i] = u
-	}
-	created, createdUnits, err := o.workers.CreateBatch(ctx, batch, units)
-	if err != nil {
-		return "", err
-	}
-	for i := range stages {
-		state.stageUnits[stages[i].Name] = createdUnits[i].ID
-	}
-	return created.ID, nil
+	id, _, err := o.ensureWorkflowBatch(ctx, batchID, batch, keys, func(key string) TopologyUnit {
+		return buildPipelineUnit(byName[key], req.Topology, state.outputs, state)
+	}, state)
+	return id, err
 }
 
 func buildPipelineUnit(stage PipelineStage, spec TopologySpec, outputs map[string]string, state *runState) TopologyUnit {
@@ -610,50 +615,32 @@ func buildStagePrompt(spec TopologySpec, stage PipelineStage, outputs map[string
 	return strings.Join(parts, "\n\n")
 }
 
-type pipelineStageResult struct {
-	stage  string
-	output string
-}
-
 func (o *OrchestratorImpl) executePipelineWave(
 	ctx context.Context,
 	req RunRequest,
 	batchID string,
 	stages []PipelineStage,
 	state *runState,
-) ([]pipelineStageResult, error) {
+) error {
 	waveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	results := make(chan struct {
-		result pipelineStageResult
-		err    error
-	}, len(stages))
+	errs := make(chan error, len(stages))
 	for _, stage := range stages {
 		go func(st PipelineStage) {
-			result, err := o.executePipelineStage(waveCtx, req, batchID, st, state)
-			results <- struct {
-				result pipelineStageResult
-				err    error
-			}{result: result, err: err}
+			errs <- o.executePipelineStage(waveCtx, req, batchID, st, state)
 		}(stage)
 	}
-	out := make([]pipelineStageResult, 0, len(stages))
 	var firstErr error
 	for range stages {
-		settled := <-results
-		if settled.err != nil {
+		err := <-errs
+		if err != nil {
 			if firstErr == nil || errors.Is(firstErr, context.Canceled) {
-				firstErr = settled.err
+				firstErr = err
 				cancel()
 			}
-			continue
 		}
-		out = append(out, settled.result)
 	}
-	if firstErr != nil {
-		return nil, firstErr
-	}
-	return out, nil
+	return firstErr
 }
 
 func (o *OrchestratorImpl) executePipelineStage(
@@ -662,51 +649,47 @@ func (o *OrchestratorImpl) executePipelineStage(
 	batchID string,
 	stage PipelineStage,
 	state *runState,
-) (pipelineStageResult, error) {
+) error {
 	if err := o.waitForWorkflowStagePhase(ctx, state, stage.Name); err != nil {
-		return pipelineStageResult{}, err
+		return err
 	}
 	unitID, ok := state.stageUnits[stage.Name]
 	if !ok {
-		return pipelineStageResult{}, newRunFailure(RunFailureCodeStageMissing, stage.Name, fmt.Errorf("pipeline stage %q missing unit", stage.Name))
+		return newRunFailure(RunFailureCodeStageMissing, stage.Name, fmt.Errorf("pipeline stage %q missing unit", stage.Name))
 	}
 	if len(stage.InputFrom) > 0 {
 		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
 		if err != nil {
-			return pipelineStageResult{}, err
+			return err
 		}
 		if unit.Status == api.LegStatusPending {
 			unit.Prompt = buildStagePrompt(req.Topology, stage, state.outputs, state.blueprintPath)
 			if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
-				return pipelineStageResult{}, err
+				return err
 			}
 		}
 	}
 	for {
 		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
 		if err != nil {
-			return pipelineStageResult{}, err
+			return err
 		}
 		switch unit.Status {
 		case api.LegStatusPending:
 			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
-				return pipelineStageResult{}, err
+				return err
 			}
 			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
-				return pipelineStageResult{}, err
+				return err
 			}
 		case api.LegStatusComplete:
-			output := stage.Name + " complete"
-			if strings.TrimSpace(unit.Summary) != "" {
-				output = unit.Summary
-			}
-			return pipelineStageResult{stage: stage.Name, output: output}, nil
+			return nil
 		case api.LegStatusFailed, api.LegStatusCanceled:
-			return pipelineStageResult{}, newRunFailure(RunFailureCodeStageFailed, stage.Name, fmt.Errorf("pipeline stage %q %s", stage.Name, unit.Status))
+			return newRunFailure(RunFailureCodeStageFailed, stage.Name, fmt.Errorf("pipeline stage %q %s", stage.Name, unit.Status))
 		case api.LegStatusDispatched, api.LegStatusRunning, api.LegStatusHeld, api.LegStatusRetryPending:
 		}
 		if _, err := o.waitForUnit(ctx, batchID, unitID); err != nil {
-			return pipelineStageResult{}, err
+			return err
 		}
 	}
 }
@@ -727,9 +710,7 @@ func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState)
 		return
 	}
 	o.mu.Lock()
-	if !state.cancelRequested {
-		state.phase = run.CurrentPhase
-	}
+	state.phase = run.CurrentPhase
 	o.mu.Unlock()
 }
 
@@ -755,9 +736,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 		}
 		phase := strings.TrimSpace(run.CurrentPhase)
 		o.mu.Lock()
-		if !state.cancelRequested {
-			state.phase = phase
-		}
+		state.phase = phase
 		o.mu.Unlock()
 		if allowed[phase] {
 			return nil

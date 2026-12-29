@@ -72,7 +72,10 @@ func commandJobsVars(jobs []bgprocess.JobSnapshot, held []heldcall.Running, now 
 		}
 		if job.Exited {
 			exited = true
-			row["exit_code"], row["refusals"] = job.ExitCode, job.Refusals
+			row["exit_code"], row["refusals_unknown"] = job.ExitCode, job.Refusals == nil
+			if job.Refusals != nil {
+				row["refusals"] = *job.Refusals
+			}
 			rows = append(rows, row)
 			continue
 		}

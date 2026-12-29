@@ -100,9 +100,6 @@ func TestDocumentCommandsRejectMalformedBodies(t *testing.T) {
 		response := f.serve(t, route.method, f.documentPath(d.ID, route.suffix), "{")
 		expectCode(t, route.method+" "+route.suffix, response, wire.ApiErrorCodeInvalidJson)
 	}
-	if f.promotions.count() != 0 {
-		t.Fatal("a refused leave retried project promotion")
-	}
 }
 
 func TestDocumentCommandsWaitForProjectMutation(t *testing.T) {
@@ -186,14 +183,8 @@ func TestReplicaSynchronizationSubmissionAndPresence(t *testing.T) {
 	if response := f.serve(t, http.MethodPost, f.documentPath(d.ID, "/leave"), leave); response.Code != http.StatusNoContent {
 		t.Fatalf("leave = %d: %s", response.Code, response.Body.String())
 	}
-	if f.promotions.count() != 1 || f.promotions.projects[0] != f.project.ID {
-		t.Fatalf("promotion retries = %v, want one for the project", f.promotions.projects)
-	}
 	gone := f.serve(t, http.MethodPost, f.documentPath(uuid.NewString(), "/leave"), leave)
 	expectCode(t, "leave missing document", gone, wire.ApiErrorCodeEditorDocumentNotFound)
-	if f.promotions.count() != 1 {
-		t.Fatal("a refused leave retried project promotion")
-	}
 }
 
 func TestDraftCommandsSaveDiscardAndReload(t *testing.T) {

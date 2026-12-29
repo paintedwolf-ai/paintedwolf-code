@@ -259,6 +259,9 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)
 	}
+	if m.onDeleted != nil {
+		m.onDeleted(ctx, sess.ProjectID)
+	}
 	if m.events != nil {
 		m.events.PublishAttention(ctx)
 	}

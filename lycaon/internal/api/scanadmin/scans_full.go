@@ -31,9 +31,11 @@ func (s *Handler) HandleStartFullScan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	for _, root := range roots {
-		pass, err := s.Cadence.RequestFull(r.Context(), root, req.ScannerIDs, wire.ScanTriggerManual, scan.FullScanContext{
-			SessionID: strings.TrimSpace(req.SessionID),
+	if len(roots) > 0 {
+		pass, err := s.Cadence.RequestFull(r.Context(), roots[0], req.ScannerIDs, wire.ScanTriggerManual, scan.FullScanContext{
+			SessionID:           strings.TrimSpace(req.SessionID),
+			ProjectID:           p.ID,
+			AdditionalRootPaths: roots[1:],
 		})
 		if err != nil {
 			s.writeFullScanError(w, r, err)
@@ -76,7 +78,7 @@ func (s *Handler) projectSecurityOverview(r *http.Request, p *project.Project, r
 	if root == "" {
 		return out, nil
 	}
-	overview, err := s.Cadence.SecurityOverview(r.Context(), root, s.scannerLabels(r, p))
+	overview, err := s.Cadence.SecurityOverview(r.Context(), root, s.scannerLabels(r, p), project.RootPaths(p))
 	if err != nil {
 		return out, err
 	}

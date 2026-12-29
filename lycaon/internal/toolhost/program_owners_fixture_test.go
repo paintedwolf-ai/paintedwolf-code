@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -19,15 +20,20 @@ import (
 
 // The fixture uses the production owner composition over the real entry,
 // admission, aggregate memory, persistence and supervision from programtest.
-func newComposedProgramFixture(t *testing.T) *programtest.Fixture {
+func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *programtest.Fixture {
 	t.Helper()
-	return newWorkerProgramFixture(t, nil)
+	return newWorkerProgramFixture(t, nil, toolsEnabled...)
 }
 
-// newWorkerProgramFixture serves worker Git forms from the views privateGit manages.
-func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager) *programtest.Fixture {
+func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager, toolsEnabled ...string) *programtest.Fixture {
 	t.Helper()
-	f := programtest.New(t, programtest.Options{})
+	f := programtest.New(t, programtest.Options{Tools: toolsEnabled})
+	var http httpaction.Deps
+	for _, name := range toolsEnabled {
+		if name == "http_request" {
+			http.Boundary = f.Runtime.Boundary
+		}
+	}
 	testutil.FailErr(t, "register diff owner", f.Runtime.Registry.Register("diff", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "", nil
 	}))
@@ -42,12 +48,14 @@ func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager) *prog
 	summarizeTool := &surveytools.SummarizeTool{Boundary: b, Caps: summarizeCaps, Catalog: catalog}
 	surveyRepo := &survey.RepoTool{Boundary: b, Caps: survey.DefaultCaps(), SourceCatalog: catalog}
 	owners, err := (programOwnerTools{
-		boundary:  b,
-		summarize: summarizeTool,
-		repo:      surveyRepo,
-		catalog:   catalog,
-		git:       git.NewManager(), privateGit: privateGit,
-		registry: f.Runtime.Registry,
+		http:       http,
+		boundary:   b,
+		summarize:  summarizeTool,
+		repo:       surveyRepo,
+		catalog:    catalog,
+		git:        git.NewManager(),
+		privateGit: privateGit,
+		registry:   f.Runtime.Registry,
 		operations: mutation.Operations{
 			Write:   &native.WriteTool{Boundary: b},
 			Delete:  &native.DeleteTool{Boundary: b},

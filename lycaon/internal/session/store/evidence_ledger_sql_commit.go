@@ -45,7 +45,7 @@ func supersedePathsForRecord(ctx context.Context, q *db.Queries, sessionID, newH
 }
 
 // recordCanAffectExternalCustody reports whether a row with (kind, sourceTool, path)
-// can establish or replace external file custody in ExternalCustodyURLs.
+// can establish or replace external file custody in ExternalCustody.
 func recordCanAffectExternalCustody(kind, sourceTool, path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
@@ -281,9 +281,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	}
 	metaLoaded := needCustody
 	if needCustody {
-		if urls := evidence.ExternalCustodyURLs(metaLedger, contentPaths); len(urls) > 0 {
-			evidence.ApplyExternalCustody(&rec, urls)
-		}
+		evidence.ApplyExternalCustody(&rec, evidence.ExternalCustody(metaLedger, contentPaths))
 	}
 	ordinal, err := nextEvidenceOrdinal(ctx, qtx, sessionID, rec.Kind)
 	if err != nil {
@@ -323,9 +321,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			if len(hPaths) == 0 && highlightRecs[i].Path != "" {
 				hPaths = evidence.DisplayPathsForRecord(highlightRecs[i])
 			}
-			if urls := evidence.ExternalCustodyURLs(metaLedger, hPaths); len(urls) > 0 {
-				evidence.ApplyExternalCustody(&highlightRecs[i], urls)
-			}
+			evidence.ApplyExternalCustody(&highlightRecs[i], evidence.ExternalCustody(metaLedger, hPaths))
 		}
 	}
 

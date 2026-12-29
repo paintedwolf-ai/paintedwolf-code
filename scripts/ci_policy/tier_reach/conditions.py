@@ -4,7 +4,7 @@ facts a lane fixes (GOOS, GOARCH, -short, the environment) and judged in three v
 import os
 import re
 
-from ci_policy.tier_reach.source import BARE_RETURN, parse_file, test_kind
+from ci_policy.tier_reach.source import parse_file, test_kind
 from ci_policy.tier_reach.expression import MAX_DEPTH
 from ci_policy.tier_reach.walk import Walker
 
@@ -20,6 +20,7 @@ class Index:
         self.packages = {}
         self.files = []
         self.clauses_memo = {}
+        self.subtests_memo = {}
         self._may_skip = None
         self.reexecuted_memo = {}
         for directory, names, files in os.walk(module_root):
@@ -97,6 +98,13 @@ class Index:
         methods = [f for c in self.package_files(file) for f in c.functions if f.name == name and f.receiver]
         return methods if len({id(m.file) for m in methods}) == len(methods) else []
 
+    def subtests(self, function):
+        """The subtests a test starts with a function literal, and theirs, as far as they can skip."""
+        self.clauses(function, test=True)
+        for subtest in self.subtests_memo.get(id(function), []):
+            yield subtest
+            yield from self.subtests(subtest)
+
     def clauses(self, function, depth=0, test=False):
         """Lists of conditions, each list a conjunction under which the function skips."""
         key = (id(function), test)
@@ -104,13 +112,15 @@ class Index:
             return self.clauses_memo[key]
         self.clauses_memo[key] = []
         if not (function.skips or function.calls & self.may_skip()
-                or test and BARE_RETURN.search(function.text)):
+                or test and function.returns):
             return []
         result = []
+        walker = Walker(function)
         try:
-            sites = Walker(function).walk()
+            sites = walker.walk()
         except (ValueError, IndexError) as error:
             raise ValueError(f"{function.file.path}:{function.line} {function.name}: {error}") from error
+        self.subtests_memo[id(function)] = walker.subtests
         for site in sites:
             conditions = [(c, function.file) for c in site.conditions]
             if site.kind == "skip" or site.kind == "return" and test:

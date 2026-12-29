@@ -50,6 +50,7 @@ type Options struct {
 	Background  *bgprocess.Registry
 	Natives     func(dir string) map[string]command.NativeOperation
 	Input       func(dir string) commandprogram.InputRedirection
+	Sources     commandprogram.SourceCapture
 	Publication func(dir string) commandprogram.OutputPublication
 	Context     func(dir string, tc *tools.ToolContext)
 	Owners      func(OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error)
@@ -201,7 +202,9 @@ func New(t testing.TB, options Options) *Fixture {
 		Sessions: sessions{}, Ports: ports,
 		Provenance: store.NewSQL(database).Evidence, SourceObserver: sourceDeliveries{fixture: f},
 		Owners: func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-			return command.ProgramOwners{Natives: natives, Input: input, Publication: func(tools.CommandOutputAdmission) commandprogram.OutputPublication { return publication }}, nil
+			return command.ProgramOwners{Natives: natives, BindFileIO: func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO {
+				return commandprogram.FileIO{Input: input, Sources: options.Sources, Publication: publication}
+			}}, nil
 		},
 	}
 	if options.Owners != nil {

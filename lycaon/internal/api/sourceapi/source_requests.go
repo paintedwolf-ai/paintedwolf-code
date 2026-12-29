@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -73,7 +74,7 @@ func (s *Mutations) startSourceRequest(w http.ResponseWriter, r *http.Request, o
 				ctx = context.WithValue(ctx, sourceRequestAffiliationKey{}, sourceRequestAffiliation{sessionID: affiliation.SessionID, turn: affiliation.Turn})
 				response := &sourceResponse{header: make(http.Header)}
 				next(response, owned.WithContext(context.WithValue(ctx, chi.RouteCtxKey, route)))
-				return fileops.Outcome{Status: response.status, Body: response.body.String()}
+				return response.outcome()
 			})
 		})
 	} else {
@@ -234,6 +235,10 @@ type sourceResponse struct {
 	body   bytes.Buffer
 }
 
+func (w *sourceResponse) outcome() fileops.Outcome {
+	return fileops.Outcome{Status: w.status, Body: w.body.String()}
+}
+
 func (w *sourceResponse) Header() http.Header { return w.header }
 func (w *sourceResponse) WriteHeader(status int) {
 	if w.status == 0 {
@@ -282,41 +287,59 @@ func (s *Mutations) writeSourceRequestError(w http.ResponseWriter, r *http.Reque
 
 // RecoverFileOperations runs after filesystem and editor-document reconciliation.
 func (s *Mutations) RecoverFileOperations(ctx context.Context) error {
-	return s.FileOperations.Recover(ctx, func(ctx context.Context, job fileops.Request) (fileops.Outcome, bool, error) {
-		raw, committed, err := s.SourceMutations.Journal.CommittedSourceResult(ctx, job.ID)
-		if err != nil || !committed {
-			return fileops.Outcome{}, false, err
+	return s.FileOperations.Recover(ctx, s.recoverFileRequest)
+}
+
+func (s *Mutations) recoverFileRequest(ctx context.Context, job fileops.Request) (fileops.Outcome, wire.SourceOperationState, error) {
+	state, raw, err := s.SourceMutations.Journal.SourceResult(ctx, job.ID)
+	if err != nil {
+		return fileops.Outcome{}, "", err
+	}
+	switch state {
+	case "", projectsource.SourceMutationFailed:
+		return fileops.Outcome{}, wire.SourceOperationStateInterrupted, nil
+	case projectsource.SourceMutationDiverged:
+		response := &sourceResponse{header: make(http.Header)}
+		s.Workspace.writeSourceMutationDiverged(response)
+		return response.outcome(), wire.SourceOperationStateFailed, nil
+	case projectsource.SourceMutationCommitted:
+		outcome, err := s.committedFileOutcome(job, raw)
+		return outcome, wire.SourceOperationStateCompleted, err
+	default:
+		return fileops.Outcome{}, "", fmt.Errorf("source operation %s has unresolved status %q", job.ID, state)
+	}
+}
+
+func (s *Mutations) committedFileOutcome(job fileops.Request, raw json.RawMessage) (fileops.Outcome, error) {
+	var result any
+	status := http.StatusOK
+	switch job.Operation {
+	case s.operations.DeleteProjectSource.ID:
+		return fileops.Outcome{Status: http.StatusNoContent}, nil
+	case s.operations.CreateProjectSourceEntry.ID:
+		var value struct{ Path string }
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fileops.Outcome{}, err
 		}
-		var result any
-		status := http.StatusOK
-		switch job.Operation {
-		case s.operations.DeleteProjectSource.ID:
-			return fileops.Outcome{Status: http.StatusNoContent}, true, nil
-		case s.operations.CreateProjectSourceEntry.ID:
-			var value struct{ Path string }
-			if err := json.Unmarshal(raw, &value); err != nil {
-				return fileops.Outcome{}, false, err
-			}
-			result = wire.ProjectSourceEntryCreatedResponse{Path: value.Path}
-			status = http.StatusCreated
-		case s.operations.CopyProjectSource.ID, s.operations.RenameProjectSource.ID:
-			var value projectsource.SourceLifecycleResult
-			if err := json.Unmarshal(raw, &value); err != nil {
-				return fileops.Outcome{}, false, err
-			}
-			result = wire.ProjectSourceLifecycleResponse{RootID: value.RootID, Path: value.Path}
-		case s.operations.UndoProjectSourceHistory.ID, s.operations.RedoProjectSourceHistory.ID:
-			var value projectsource.SourceHistoryMutationResult
-			if err := json.Unmarshal(raw, &value); err != nil {
-				return fileops.Outcome{}, false, err
-			}
-			result = wire.SourceHistoryMutationResponse{EntryID: value.EntryID, RootID: value.RootID, Path: value.Path, FromPath: value.FromPath, Op: wire.SourceChangeOp(value.Op), IsDir: value.IsDir}
-		default:
-			return fileops.Outcome{}, false, nil
+		result = wire.ProjectSourceEntryCreatedResponse{Path: value.Path}
+		status = http.StatusCreated
+	case s.operations.CopyProjectSource.ID, s.operations.RenameProjectSource.ID:
+		var value projectsource.SourceLifecycleResult
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fileops.Outcome{}, err
 		}
-		encoded, err := json.Marshal(result)
-		return fileops.Outcome{Status: status, Body: string(encoded)}, err == nil, err
-	})
+		result = wire.ProjectSourceLifecycleResponse{RootID: value.RootID, Path: value.Path}
+	case s.operations.UndoProjectSourceHistory.ID, s.operations.RedoProjectSourceHistory.ID:
+		var value projectsource.SourceHistoryMutationResult
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fileops.Outcome{}, err
+		}
+		result = wire.SourceHistoryMutationResponse{EntryID: value.EntryID, RootID: value.RootID, Path: value.Path, FromPath: value.FromPath, Op: wire.SourceChangeOp(value.Op), IsDir: value.IsDir}
+	default:
+		return fileops.Outcome{}, fmt.Errorf("cannot recover unknown source operation %q", job.Operation)
+	}
+	encoded, err := json.Marshal(result)
+	return fileops.Outcome{Status: status, Body: string(encoded)}, err
 }
 
 type sourceRequestAffiliationKey struct{}

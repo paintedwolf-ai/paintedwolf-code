@@ -14,30 +14,89 @@ const (
 )
 
 var commandSettlement = []invariants.Invariant{{
-	Name: "command-redirects-publish-through-settlement",
+	Name:  "command-redirects-publish-through-settlement",
+	Claim: "Redirects publish during settlement so unfinished commands cannot publish effects.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(commandEvaluatorDir, "StagedOutput.Publish"),
 		invariants.Func(commandEvaluatorDir, "stagedRedirect.finish"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/commandprogram/evaluate_redirect.go:stagedRedirect.finish", Reason: "publishes staged redirects during settlement"},
 	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
 	},
 }, {
-	Name: "command-child-receipts-settle-through-dispatcher",
+	Name:  "command-abandon-errors-are-retained",
+	Claim: "Withholding an output can fail to record its result, so callers must handle that error.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(commandEvaluatorDir, "StagedOutput.Abandon"),
+		invariants.Decl("internal/tools", "CommandOutputWrite.Abandon"),
+	},
+	Check: checkAbandonErrors,
+}, {
+	Name:  "command-child-receipts-settle-through-dispatcher",
+	Claim: "The dispatcher settles child receipts so every child result follows the same lifecycle.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(invocationDir, "SQLRecorder.SettleChild"),
 		invariants.Func(commandDispatchDir, "ProgramDispatcher.settleWith"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/tools/native/command/program_dispatch.go:ProgramDispatcher.settleWith", Reason: "records child settlement through the dispatcher"},
+	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, invocationDir, "SQLRecorder", "SettleChild", commandDispatchDir, "ProgramDispatcher.settleWith")
 	},
+}, {
+	Name:  "command-publication-includes-host-decision",
+	Claim: "Child receipts and the evaluator decide publication from the same call outcome.",
+	Anchors: []invariants.Anchor{
+		invariants.Func(commandEvaluatorDir, "CallOutcome.Settlement"),
+		invariants.Func(commandEvaluatorDir, "frame.settle"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/commandprogram/call_outcome.go:CallOutcome.Settlement", Reason: "projects the host stop and publication decision into the receipt"},
+	},
+	Check: checkCommandPublication,
 }}
+
+func checkCommandPublication(r *invariants.Run) {
+	contract := r.TypedPackage("internal/toolcontract").Types.Scope()
+	field := func(record, name string) types.Object {
+		obj, _, _ := types.LookupFieldOrMethod(contract.Lookup(record).Type(), true, nil, name)
+		return obj
+	}
+	eligible := field("ProducerResult", "PublicationEligible")
+	publish := field("ProgramChildSettlement", "OutputPublishable")
+	stop := field("ProgramChildSettlement", "HostStopCode")
+	for _, pkg := range r.TypedPackages(commandEvaluatorDir, commandDispatchDir) {
+		for _, f := range pkg.Files {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				switch pkg.Info.Uses[id] {
+				case eligible:
+					fn := f.EnclosingFunc(id.Pos())
+					if fn == nil || f.Dir != commandEvaluatorDir || invariants.FuncName(fn) != "frame.settle" {
+						return true
+					}
+				case publish, stop:
+				default:
+					return true
+				}
+				r.ReportAt(id.Pos(), commandSite(f, id.Pos()), "use the call outcome instead of %s during settlement", id.Name)
+				return true
+			})
+		}
+	}
+}
 
 func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, methodName, scopeDir, boundary string) {
 	declaring := r.TypedPackage(declaringDir)
 	receiver := declaring.Types.Scope().Lookup(typeName).Type()
 	method, _, _ := types.LookupFieldOrMethod(receiver, true, nil, methodName)
-	refs := 0
 	for _, pkg := range r.TypedPackages(scopeDir) {
 		for _, f := range pkg.Files {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -50,14 +109,56 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 				if selection == nil || selection.Kind() == types.FieldVal || !types.Identical(selection.Obj().Type(), method.Type()) {
 					return true
 				}
-				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == scopeDir && fn != nil && invariants.FuncName(fn) == boundary {
-					refs++
-				} else {
-					r.ReportAt(sel.Pos(), "%s.%s must be reached through %s", typeName, methodName, boundary)
+				r.ReportAt(sel.Pos(), commandSite(f, sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
+				return true
+			})
+		}
+	}
+}
+
+func checkAbandonErrors(r *invariants.Run) {
+	output := r.TypedPackage(commandEvaluatorDir).Types.Scope().Lookup("StagedOutput").Type().Underlying().(*types.Interface)
+	write := r.TypedPackage("internal/tools").Types.Scope().Lookup("CommandOutputWrite").Type()
+	abandon, _, _ := types.LookupFieldOrMethod(write, true, nil, "Abandon")
+	for _, pkg := range r.TypedPackages(commandEvaluatorDir, "internal/tools") {
+		for _, f := range pkg.Files {
+			check := func(expr ast.Expr) {
+				call, ok := ast.Unparen(expr).(*ast.CallExpr)
+				if !ok {
+					return
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Abandon" {
+					return
+				}
+				use := pkg.Info.Selections[sel]
+				if use != nil && (use.Obj() == abandon || types.Implements(use.Recv(), output)) {
+					r.ReportAt(call.Pos(), commandSite(f, call.Pos()), "retain the error from withholding command output")
+				}
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				switch stmt := n.(type) {
+				case *ast.ExprStmt:
+					check(stmt.X)
+				case *ast.DeferStmt:
+					check(stmt.Call)
+				case *ast.GoStmt:
+					check(stmt.Call)
+				case *ast.AssignStmt:
+					for i, rhs := range stmt.Rhs {
+						if id, ok := stmt.Lhs[i].(*ast.Ident); ok && id.Name == "_" {
+							check(rhs)
+						}
+					}
+				case *ast.ValueSpec:
+					for i, value := range stmt.Values {
+						if stmt.Names[i].Name == "_" {
+							check(value)
+						}
+					}
 				}
 				return true
 			})
 		}
 	}
-	r.Expect(refs, "typed "+typeName+"."+methodName+" references inside "+boundary)
 }

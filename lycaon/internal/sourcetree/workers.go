@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
-	"github.com/lycaon/lycaon/internal/workspace"
 )
 
 // SectionKind identifies one of the three static Files tree sections.
@@ -274,20 +273,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 		})
 	}
 
-	computeFn := mounted.Compute
-	if computeFn == nil {
-		rootsCopy := append([]projectroot.RootRef(nil), mounted.Roots...)
-		branchRoot := mounted.BranchRoot
-		computeFn = func(cctx context.Context) (*workerworkspace.ChangeMarks, error) {
-			set, cErr := workspace.ComputeWorkerTreeChanges(cctx, branchRoot, rootsCopy)
-			if cErr != nil {
-				return workerworkspace.UnavailableChangeMarks(), cErr
-			}
-			return workerworkspace.BuildChangeMarks(set), nil
-		}
-	}
-
-	m.coalescer = workerworkspace.NewChangeCoalescer(context.WithoutCancel(ctx), computeFn, func(marks *workerworkspace.ChangeMarks) {
+	m.coalescer = workerworkspace.NewChangeCoalescer(context.WithoutCancel(ctx), mounted.Compute, func(marks *workerworkspace.ChangeMarks) {
 		v.mu.Lock()
 		if !v.closed && v.workerMounts[workspaceKey] == m {
 			m.marks = marks

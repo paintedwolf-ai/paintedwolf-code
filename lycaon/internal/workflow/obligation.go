@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"fmt"
-	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"log/slog"
 	"strings"
@@ -16,7 +15,6 @@ import (
 )
 
 type Obligations struct {
-	Gates    workflowgates.GateEvaluator
 	Runs     runstate.RunsRepository
 	Vars     *runstate.Variables
 	Resolver *catalog.Resolver
@@ -29,8 +27,8 @@ type ObligationKind interface {
 	Kind() string
 	// ValidateParams checks declared parameters.
 	ValidateParams(params map[string]any) error
-	// OnPhaseEnter starts or adopts run-bound work.
-	OnPhaseEnter(ctx context.Context, run *api.WorkflowRun, projectDir string, params map[string]any) error
+	// OnPhaseEnter starts or adopts run-bound work for one committed phase entry.
+	OnPhaseEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, params map[string]any) error
 	// Status reports run-scoped ledger state for the obligation phase declares.
 	Status(ctx context.Context, workflowRunID, phase string) (api.WorkflowRunObligation, error)
 }
@@ -70,6 +68,38 @@ func (m *Obligations) ObligationParams(ctx context.Context, workflowRunID, phase
 	return nil, fmt.Errorf("workflow phase %q has no %q obligation", phase.ID, kind)
 }
 
+// EntryID returns the committed phase-entry identity for workflowRunID when the
+// run is in phaseID. legacy is true only for genuine legacy rows that predate
+// phase_wake; a mismatched phase returns (0, false, nil) so callers never fall
+// through to run-wide legacy results.
+func (m *Obligations) EntryID(ctx context.Context, workflowRunID, phaseID string) (int64, bool, error) {
+	if m == nil || m.Runs == nil {
+		return 0, true, nil
+	}
+	run, err := m.Runs.Get(ctx, strings.TrimSpace(workflowRunID))
+	if err != nil {
+		return 0, false, err
+	}
+	if run == nil {
+		return 0, false, nil
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return 0, false, err
+	}
+	if !runstate.HasPhaseWakeVar(vars) {
+		return 0, true, nil
+	}
+	wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run)
+	if !ok {
+		return 0, false, nil
+	}
+	if phaseID = strings.TrimSpace(phaseID); phaseID != "" && wake.Phase != phaseID {
+		return 0, false, nil
+	}
+	return wake.EffectiveObligationEntryID(), false, nil
+}
+
 // RecordObligationTerminal refreshes a gate after ledger work settles.
 func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunID, kind string) error {
 	if m == nil {
@@ -92,7 +122,7 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 	if !ok || !workflowdef.PhaseHasGate(def, workflowdef.ObligationGateLeaf(kind)) {
 		return nil
 	}
-	if err := m.stampObligationVars(ctx, run, def); err != nil {
+	if err := m.stampObligationVars(ctx, run, 0, def); err != nil {
 		return err
 	}
 	_, err = m.Phases.TryAutoAdvance(ctx, run.ID)
@@ -100,7 +130,7 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 }
 
 // stampObligationFailed settles work that failed before enqueue.
-func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.WorkflowRun, kind string, cause error) error {
+func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.WorkflowRun, entryID, obligationEntryID int64, phaseID, kind string, cause error) error {
 	if m == nil || run == nil || cause == nil {
 		return nil
 	}
@@ -108,25 +138,31 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 		"status": api.ObligationStatusFailed,
 		"error":  strings.TrimSpace(cause.Error()),
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	if obligationEntryID <= 0 {
+		obligationEntryID = entryID
+	}
+	if obligationEntryID > 0 {
+		summary["entry_id"] = obligationEntryID
+	}
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, phaseID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		return runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary), true, nil
 	})
 	return err
 }
 
 // stampObligationVars refreshes phase obligation summaries.
-func (m *Obligations) stampObligationVars(ctx context.Context, run *api.WorkflowRun, def workflowdef.PhaseDef) error {
+func (m *Obligations) stampObligationVars(ctx context.Context, run *api.WorkflowRun, entryID int64, def workflowdef.PhaseDef) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, def.ID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		changed := false
 		for _, ob := range def.OnEnter.Obligations {
 			kind := m.Kinds[ob.Kind]
 			if kind == nil {
 				continue
 			}
-			status, err := kind.Status(ctx, run.ID, def.ID)
+			status, err := kind.Status(ctx, current.ID, def.ID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -168,11 +204,38 @@ func ObligationsFromVars(vars map[string]any) map[string]any {
 	return raw
 }
 
-// TriggerOnEnter starts phase work and records status.
-func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, projectDir string, def workflowdef.PhaseDef) {
+// TriggerOnEnter starts phase obligation work and refreshes summary vars.
+// A failed write for a still-current obligation failure is surfaced so
+// reconciliation can recover it; a failed summary-var write after work has
+// already started is logged without failing the phase start.
+func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef) error {
+	return m.runOnEnter(ctx, run, entryID, projectDir, def, false)
+}
+
+// EnsureOnEnter ensures phase obligation work is started once per committed
+// entry during reconciliation/recovery, skipping kinds whose ledger status is
+// already non-empty or whose enqueue failure is already stamped for this entry.
+func (m *Obligations) EnsureOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef) error {
+	return m.runOnEnter(ctx, run, entryID, projectDir, def, true)
+}
+
+func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef, skipStarted bool) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
-		return
+		return nil
 	}
+	var currentVars map[string]any
+	if skipStarted && m.Runs != nil {
+		v, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+		if err != nil {
+			return fmt.Errorf("read workflow vars before ensuring obligations: %w", err)
+		}
+		currentVars = v
+	}
+	obligationEntryID := entryID
+	if wake, ok := runstate.CommittedPhaseWakeFromVars(currentVars, run); ok {
+		obligationEntryID = wake.EffectiveObligationEntryID()
+	}
+	var firstErr error
 	for _, ob := range def.OnEnter.Obligations {
 		kind := m.Kinds[ob.Kind]
 		if kind == nil {
@@ -180,11 +243,33 @@ func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, 
 				"run_id", run.ID, "phase", def.ID, "kind", ob.Kind)
 			continue
 		}
-		if err := kind.OnPhaseEnter(ctx, run, projectDir, ob.Params); err != nil {
-			_ = m.stampObligationFailed(ctx, run, ob.Kind, err)
+		if skipStarted {
+			status, statusErr := kind.Status(ctx, run.ID, def.ID)
+			if statusErr != nil {
+				return fmt.Errorf("read %s obligation status before ensuring work: %w", ob.Kind, statusErr)
+			}
+			if status.Status != api.ObligationStatusEmpty {
+				continue
+			}
+			if conditions.ObligationFailedInVars(currentVars, ob.Kind) {
+				continue
+			}
+		}
+		if err := kind.OnPhaseEnter(ctx, run, obligationEntryID, projectDir, ob.Params); err != nil {
+			if stampErr := m.stampObligationFailed(ctx, run, entryID, obligationEntryID, def.ID, ob.Kind, err); stampErr != nil {
+				slog.WarnContext(ctx, "persist failed workflow phase obligation",
+					"run_id", run.ID, "phase", def.ID, "kind", ob.Kind, "error", stampErr)
+				if firstErr == nil {
+					firstErr = stampErr
+				}
+			}
 		}
 	}
-	_ = m.stampObligationVars(ctx, run, def)
+	if err := m.stampObligationVars(ctx, run, entryID, def); err != nil {
+		slog.WarnContext(ctx, "refresh workflow phase obligation summary",
+			"run_id", run.ID, "phase", def.ID, "entry_id", entryID, "error", err)
+	}
+	return firstErr
 }
 
 // Status returns current host waits.

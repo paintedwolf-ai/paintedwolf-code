@@ -9,30 +9,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 type reaperOps struct {
-	markedProcesses  func(string) []osprocess.Incarnation
-	sessionMembers   func(int) []int
-	incarnationOf    func(int) (osprocess.Incarnation, bool)
-	incarnationAlive func(osprocess.Incarnation) bool
-	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
-	signalGroup      func(osprocess.Incarnation, syscall.Signal) error
+	processTable
+	markedProcesses func(string) ([]osprocess.Incarnation, error)
+	stopPoll        func(time.Duration)
 }
 
 func defaultReaperOps() reaperOps {
-	return reaperOps{
-		markedProcesses:  sandboxmark.Processes,
-		sessionMembers:   osprocess.SessionMembers,
-		incarnationOf:    osprocess.IncarnationOf,
-		incarnationAlive: osprocess.Incarnation.Alive,
-		signalProcess:    osprocess.Signal,
-		signalGroup:      osprocess.SignalGroup,
-	}
+	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes, stopPoll: time.Sleep}
 }
 
 type reaperEntry struct {
@@ -172,36 +162,4 @@ func retainAliveIncarnations(members []osprocess.Incarnation, alive func(osproce
 		}
 	}
 	return kept
-}
-
-func aliveGroupWitness(entry *reaperEntry, alive func(osprocess.Incarnation) bool) (osprocess.Incarnation, bool) {
-	if alive(entry.leader) {
-		return entry.leader, true
-	}
-	for _, member := range entry.members {
-		if alive(member) {
-			return member, true
-		}
-	}
-	return osprocess.Incarnation{}, false
-}
-
-func scanReaperSession(sid int, witness osprocess.Incarnation, ops reaperOps) []osprocess.Incarnation {
-	if sid <= 0 || !ops.incarnationAlive(witness) {
-		return nil
-	}
-	pids := ops.sessionMembers(sid)
-	var members []osprocess.Incarnation
-	for _, pid := range pids {
-		if pid <= 0 || pid == sid {
-			continue
-		}
-		if inc, ok := ops.incarnationOf(pid); ok {
-			members = appendIncarnation(members, inc)
-		}
-	}
-	if !ops.incarnationAlive(witness) {
-		return nil
-	}
-	return members
 }

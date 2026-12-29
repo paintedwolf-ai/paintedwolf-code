@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +23,16 @@ func TerminalChildRunForTest(ctx context.Context, t *testing.T, mgr *RunManager,
 	if err := mgr.Store.State.Update(ctx, child); err != nil {
 		testutil.FailErr(t, "Update child run", err)
 	}
-	if err := mgr.Children.ReconcileTerminalRun(ctx, child); err != nil {
-		testutil.FailErr(t, "ReconcileTerminalRun", err)
+	if _, err := mgr.Children.ReconcileRun(ctx, child.ID); err != nil {
+		testutil.FailErr(t, "ReconcileRun", err)
 	}
+}
+
+func syncHumanApprovalForTest(ctx context.Context, mgr *RunManager, runID, projectDir string) (*api.WorkflowRun, error) {
+	run, err := mgr.Store.Runs.Get(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	content, _ := workflowblueprintfiles.ResolveContent(ctx, run, projectDir, run.BlueprintPath)
+	return mgr.Approvals.SyncHumanApproval(ctx, runID, projectDir, workflowdef.HashBlueprintContent(content))
 }

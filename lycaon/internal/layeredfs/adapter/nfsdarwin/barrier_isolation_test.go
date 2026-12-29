@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
@@ -79,7 +80,7 @@ func runBoundedFlushPublishPass(t *testing.T, tmp, trunkDir, label string) (file
 	viewID := "view-bounded-" + label
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: filepath.Join(tmp, "backing-"+label), RuntimeDir: filepath.Join(tmp, "runtime-"+label),
-		QuiesceHook: nfsdarwin.NoopQuiesceHook, FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -97,7 +98,7 @@ func runBoundedFlushPublishPass(t *testing.T, tmp, trunkDir, label string) (file
 		t.Fatalf("write mapping: %v", err)
 	}
 
-	if err := adp.SetBarrierHooks(viewID, nfsdarwin.NoopQuiesceHook, func(_ context.Context, _ string) error {
+	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
 		return mapping.Sync()
 	}); err != nil {
 		t.Fatalf("SetBarrierHooks: %v", err)
@@ -111,7 +112,7 @@ func runBoundedFlushPublishPass(t *testing.T, tmp, trunkDir, label string) (file
 		Core: prep.Core, Store: cpStore, WorkerID: "worker-" + label, TaskID: "task-" + label,
 		ProjectID: "proj-" + label, SourceGeneration: "gen-1",
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks:     adp.NewBarrierProvider(viewID),
+		Callbacks:     adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("checkpoint.NewPublisher: %v", err)
@@ -153,7 +154,7 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	const viewA = "view-cancel-A"
 	_, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewA, BackingDir: filepath.Join(tmp, "backing-A"), RuntimeDir: filepath.Join(tmp, "runtime-A"),
-		QuiesceHook: nfsdarwin.NoopQuiesceHook, FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -167,8 +168,8 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	verifySharedServerPerViewIsolation(t, tmp, trunkDir, adp, srv, viewA, uid, gid, writeEntered, releaseHeldWrite)
 
 	releaseHeldWrite = make(chan struct{})
-	exportPath := extraTestExport(t, srv, viewA)
-	connA, rootFHA := mountTestNFSConn(t, srv.Addr().String(), exportPath, uid, gid)
+	exportPath := extraTestExport(t, srv, viewA, uid, gid)
+	connA, rootFHA := mountTestNFSConn(t, srv, exportPath, uid, gid)
 	if handshake, ok := srv.LastMountHandshake(exportPath); !ok || !handshake.Mounted {
 		t.Fatalf("mounted export has no mounted handshake: %+v", handshake)
 	}
@@ -228,12 +229,12 @@ func verifySharedServerPerViewIsolation(
 	}
 	t.Cleanup(func() { _ = coreB.ReleaseView() })
 	nfsserver.BindViewCore(srv, viewB, coreB, false)
-	capB, err := srv.RegisterExportWithUID(viewB, "primary", "tok-view-b", uid, gid)
+	capB, err := srv.RegisterStagedExportWithUID(viewB, "primary", "tok-view-b", uid, gid)
 	if err != nil {
-		t.Fatalf("RegisterExportWithUID viewB: %v", err)
+		t.Fatalf("register export for viewB: %v", err)
 	}
 
-	connB, rootFHB := mountTestNFSConn(t, srv.Addr().String(), capB.ExportPath, uid, gid)
+	connB, rootFHB := mountTestNFSConn(t, srv, capB.ExportPath, uid, gid)
 	defer func() { _ = connB.Close() }()
 	fileFHB := lookupTestNFSFile(t, connB, rootFHB, "shared.txt", uid, gid)
 

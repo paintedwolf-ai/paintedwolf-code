@@ -54,11 +54,9 @@ type PTYOpts struct {
 // PTY is a live pseudo-terminal attached to a child process.
 type PTY interface {
 	io.ReadWriteCloser
-	Resize(size WinSize) error
 	Wait() error
 	Kill()
 	Pid() int
-	Cmd() *exec.Cmd
 }
 
 // ptySession is the shared concrete PTY handle.
@@ -84,8 +82,6 @@ func (p *ptySession) Pid() int {
 	}
 	return p.cmd.Process.Pid
 }
-
-func (p *ptySession) Cmd() *exec.Cmd { return p.cmd }
 
 func (p *ptySession) Wait() error {
 	p.waitOnce.Do(func() {

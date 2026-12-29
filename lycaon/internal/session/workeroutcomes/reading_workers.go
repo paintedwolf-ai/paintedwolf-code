@@ -100,7 +100,6 @@ func buildRecordWorkerReading(
 			wr.job = latestJob
 			wr.JobStatus = latestJob.Status
 			wr.ScopeMode = latestJob.EffectiveScope().Mode
-			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
 			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
 		}
 	}
@@ -203,7 +202,7 @@ func deriveRoundFacts(
 func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {
 	switch task.Status {
 	case api.WorkerStatusHeld:
-		round.Held = !round.DecisionPending
+		round.Hold(workerstate.HoldReason(task.HoldReason))
 	case api.WorkerStatusPending:
 		waiting, err := jobPrerequisitePending(ctx, req, *task)
 		if err != nil {
@@ -237,7 +236,6 @@ func buildJobWorkerReading(
 		ChildSessionID: task.ChildSessionID,
 		AgentType:      task.AgentType,
 		ScopeMode:      task.EffectiveScope().Mode,
-		Isolated:       task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "",
 		Role:           workerstate.RoleUnbound,
 		JobStatus:      task.Status,
 		OutcomeStatus:  outcomeStatusFromJob(task),

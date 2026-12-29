@@ -59,3 +59,20 @@ fn cancellation_and_native_failure_never_mint_selection_authority() {
     let filter = PickFilter { name: "Files".into(), extensions: vec!["tar.gz".into(), "md".into()] };
     assert!(select_path(options(PickTarget::File { filter: Some(filter) }), |_| Ok(None)).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_picked_paths_are_refused_rather_than_altered() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = crate::test_support::TempDir::new("non-utf8-picker");
+    let bad_dir = root.path().join(OsStr::from_bytes(b"dir-\xff"));
+    std::fs::create_dir(&bad_dir).unwrap();
+    let bad_file = root.path().join(OsStr::from_bytes(b"file-\xff.txt"));
+    std::fs::write(&bad_file, b"fixture").unwrap();
+
+    assert!(select_path(options(PickTarget::Folder), |_| Ok(Some(bad_dir.clone()))).is_err());
+    assert!(select_path(options(PickTarget::File { filter: None }), |_| Ok(Some(bad_file.clone()))).is_err());
+    assert!(select_paths(PickMultiOptions { title: "Attach files".into(), filter: None }, |_, _| Ok(vec![bad_file.clone()])).is_err());
+}

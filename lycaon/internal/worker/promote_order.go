@@ -3,17 +3,15 @@ package worker
 import (
 	"context"
 	"fmt"
-	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromotePathOrder is per-path merge ordering relative to pending sibling overlays.
 type PromotePathOrder struct {
+	overlaps         []string
 	Path             string
 	Order            api.WorkerPromoteOrderKind
 	PromoteAfter     []string
@@ -21,212 +19,201 @@ type PromotePathOrder struct {
 	PromoteOrderNote string
 }
 
-func (s *MergeService) pendingOverlayByID(ctx context.Context, sessionID, jobID string) *api.WorkerTask {
+type pendingSiblings struct {
+	byPath     map[string][]string
+	byID       map[string]*PromoteResult
+	unread     []string
+	listUnread bool
+}
+
+// Missing paths limit advice, never the comparison of the selected result.
+func (s *MergeService) siblingChanges(ctx context.Context, sessionID, jobID string, excluded map[string]bool) *pendingSiblings {
+	pending := &pendingSiblings{byPath: make(map[string][]string), byID: make(map[string]*PromoteResult)}
 	if s == nil || s.Sessions == nil {
-		return nil
+		return pending
 	}
 	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
 	if err != nil {
-		return nil
+		pending.listUnread = true
+		return pending
 	}
-	jobID = strings.TrimSpace(jobID)
-	for _, task := range tasks {
-		if task.ID == jobID {
-			cp := task
-			return &cp
+	for i := range tasks {
+		task := &tasks[i]
+		if task.ID == jobID || excluded[task.ID] {
+			continue
+		}
+		roots := s.taskRootRefs(ctx, task)
+		promote, err := OpenPromoteResult(ctx, task, roots)
+		if err != nil {
+			pending.unread = append(pending.unread, task.ID)
+			continue
+		}
+		changes, err := promote.Changes(ctx)
+		paths := changes.Paths()
+		if err == nil && task.WorkspaceBaselinePath != "" && promote.Live() {
+			var files []string
+			files, err = expandOverlayPromoteFiles(promote.PromoteRoots, paths)
+			paths = unionPromotePaths(paths, files)
+		}
+		if err != nil {
+			pending.unread = append(pending.unread, task.ID)
+		}
+		pending.byID[task.ID] = promote
+		for _, path := range paths {
+			pending.byPath[path] = append(pending.byPath[path], task.ID)
 		}
 	}
-	return nil
+	return pending
 }
 
-func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
-	if task == nil {
-		return promotePathVerdict{}, false
-	}
+func siblingVerdictForPath(ctx context.Context, promote *PromoteResult, rel string) (promotePathVerdict, bool) {
+	task := promote.task
 	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 	if err != nil {
 		return promotePathVerdict{}, false
 	}
 	defer func() { _ = baseline.Close() }()
-	roots := []projectroot.RootRef(nil)
-	if svc != nil {
-		roots = svc.taskRootRefs(ctx, task)
-	}
-	promote := PromoteRootsForTask(task, roots)
-	verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
-	return verdict, true
+	verdict := assessPromotePath3Way(ctx, promote, rel, baseline)
+	return verdict, !verdict.unread
 }
 
 func computePathPromoteOrder(
 	ctx context.Context,
-	svc *MergeService,
-	sessionID string,
-	task *api.WorkerTask,
+	siblings *pendingSiblings,
+	promote *PromoteResult,
 	rel string,
 	baseline *workspacebaseline.Reader,
 	verdict promotePathVerdict,
 	siblingIDs []string,
 ) PromotePathOrder {
 	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-	siblingIDs = idset.UnionSorted(nil, siblingIDs)
-	if len(siblingIDs) == 0 {
-		return out
+	if len(siblingIDs) != 1 || verdict.unread {
+		return tierAPathOrder(rel)
 	}
-	if svc == nil {
-		return tierAPathOrder(rel, siblingIDs)
+	id := siblingIDs[0]
+	other := siblings.byID[id]
+	if other == nil || other.task.WorkspaceBaselinePath == "" {
+		return tierAPathOrder(rel)
 	}
-
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	_, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
-	if err != nil || !branchPresent {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	branchText, ok := openPromoteText(branchRaw)
+	sibling, ok := siblingVerdictForPath(ctx, other, rel)
 	if !ok {
-		return tierAPathOrder(rel, siblingIDs)
+		siblings.unread = append(siblings.unread, id)
+		return tierAPathOrder(rel)
 	}
-	branch := branchText.content
-
-	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, sessionID, task, rel, baseline, branch, siblingIDs)
+	if sibling.isConflict || sibling.isDelete {
+		return tierAPathOrder(rel)
 	}
-	if verdict.noop {
+	if sibling.noop {
+		if verdict.isConflict {
+			return tierAPathOrder(rel)
+		}
 		return out
 	}
-
-	var blockedBy []string
-	inconclusive := false
-	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
-		if !ok {
-			inconclusive = true
-			continue
-		}
-		if sibVerdict.noop {
-			continue
-		}
-		if sibVerdict.isConflict {
-			inconclusive = true
-			continue
-		}
-		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, baseline, true, true)
-		if after.isConflict {
-			blockedBy = append(blockedBy, sibID)
-		}
+	if verdict.isConflict && verdict.conflict.Reason != api.WorkerPromoteReasonThreeWayUnresolved {
+		return tierAPathOrder(rel)
 	}
-	blockedBy = idset.UnionSorted(nil, blockedBy)
-	if len(blockedBy) > 0 {
+	primaryRaw, branchRaw, present, err := promote.ReadPairBytes(ctx, rel)
+	if err != nil || !present {
+		return tierAPathOrder(rel)
+	}
+	branch, ok := openPromoteText(branchRaw)
+	if !ok {
+		return tierAPathOrder(rel)
+	}
+	primary, ok := openPromoteText(primaryRaw)
+	if !ok || primary.content == sibling.merged {
+		return tierAPathOrder(rel)
+	}
+	after := assessPromotePathWithContent(ctx, sibling.merged, branch.content, rel, baseline)
+	if after.unread {
+		return tierAPathOrder(rel)
+	}
+	if verdict.isConflict {
+		if after.isConflict || after.noop || after.merged == sibling.merged {
+			return tierAPathOrder(rel)
+		}
+		out.Order = api.WorkerPromoteOrderCleanAfter
+		out.PromoteAfter = siblingIDs
+		out.PromoteOrderNote = "conflict vs current primary; clean once the results in promote_after land"
+		return out
+	}
+	if after.isConflict {
 		out.Order = api.WorkerPromoteOrderCleanIfFirst
-		out.BlockedBy = blockedBy
+		out.BlockedBy = siblingIDs
 		out.PromoteOrderNote = "clean vs current primary; promote before the results in blocked_by or re-preview after they land"
 		return out
-	}
-	if inconclusive {
-		return tierAPathOrder(rel, siblingIDs)
 	}
 	out.PromoteOrderNote = "clean vs current primary; sibling order does not change outcome"
 	return out
 }
 
-func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
+func tierAPathOrder(rel string) PromotePathOrder {
 	return PromotePathOrder{
 		Path:             rel,
 		Order:            api.WorkerPromoteOrderSequential,
-		PromoteAfter:     append([]string(nil), siblingIDs...),
 		PromoteOrderNote: fmt.Sprintf("shares `%s` with pending siblings — promote sequentially and re-preview after each landing", rel),
 	}
-}
-
-func simulateCleanAfter(
-	ctx context.Context,
-	svc *MergeService,
-	sessionID string,
-	task *api.WorkerTask,
-	rel string,
-	baseline *workspacebaseline.Reader,
-	branch string,
-	siblingIDs []string,
-) PromotePathOrder {
-	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	primaryRaw, _, branchPresent, err := promote.ReadPairBytes(task, rel)
-	if err != nil || !branchPresent {
-		return out
-	}
-	primaryText, ok := openPromoteText(primaryRaw)
-	if !ok {
-		return out
-	}
-	simulated := primaryText.content
-	var promoteAfter []string
-	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
-		if !ok || sibVerdict.noop || sibVerdict.isConflict {
-			continue
-		}
-		simulated = sibVerdict.merged
-		promoteAfter = append(promoteAfter, sibID)
-	}
-	if len(promoteAfter) == 0 {
-		return out
-	}
-	after := assessPromotePathWithContent(ctx, simulated, branch, rel, baseline, true, true)
-	if after.isConflict || after.noop {
-		return out
-	}
-	out.Order = api.WorkerPromoteOrderCleanAfter
-	out.PromoteAfter = idset.UnionSorted(nil, promoteAfter)
-	out.PromoteOrderNote = "conflict vs current primary; clean once the results in promote_after land"
-	return out
 }
 
 func enrichAssessmentPromoteOrders(
 	ctx context.Context,
 	svc *MergeService,
 	sessionID string,
-	task *api.WorkerTask,
+	promote *PromoteResult,
 	assessment *PromoteAssessment,
-) {
-	if assessment == nil || task == nil {
-		return
+	excluded map[string]bool,
+) error {
+	task := promote.task
+	siblings := svc.siblingChanges(ctx, sessionID, task.ID, excluded)
+	assessment.listUnread = siblings.listUnread
+	if len(siblings.byPath) == 0 {
+		assessment.unreadSiblings = siblings.unread
+		return ctx.Err()
 	}
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
-	if err != nil {
-		return
+	var err error
+	var baseline *workspacebaseline.Reader
+	if task.WorkspaceBaselinePath != "" {
+		baseline, err = workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = baseline.Close() }()
 	}
-	defer func() { _ = baseline.Close() }()
-	assessment.PathOrders = nil
-
-	addOrder := func(rel string, verdict promotePathVerdict, siblings []string) {
-		order := computePathPromoteOrder(ctx, svc, sessionID, task, rel, baseline, verdict, siblings)
-		if order.Order == api.WorkerPromoteOrderIndependent && order.PromoteOrderNote == "" && len(siblings) == 0 {
+	add := func(rel string, conflict *PromoteConflict) {
+		ids := idset.UnionSorted(nil, siblings.byPath[rel])
+		if len(ids) == 0 {
 			return
 		}
-		assessment.PathOrders = append(assessment.PathOrders, order)
+		if conflict != nil {
+			conflict.OverlapJobIDs = ids
+		}
+		// Three-way ordering requires the original baseline as well as both results.
+		order := tierAPathOrder(rel)
+		if baseline != nil {
+			var verdict promotePathVerdict
+			if conflict != nil {
+				verdict = promotePathVerdict{isConflict: true, conflict: *conflict}
+			} else {
+				verdict = assessPromotePath3Way(ctx, promote, rel, baseline)
+			}
+			order = computePathPromoteOrder(ctx, siblings, promote, rel, baseline, verdict, ids)
+		}
+		order.overlaps = ids
+		assessment.addPathOrder(order)
 	}
+	for _, path := range assessment.CleanPaths {
+		add(path, nil)
+	}
+	for i := range assessment.Conflicts {
+		add(assessment.Conflicts[i].Path, &assessment.Conflicts[i])
+	}
+	assessment.unreadSiblings = idset.UnionSorted(nil, siblings.unread)
+	return ctx.Err()
+}
 
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	for _, rel := range assessment.CleanPaths {
-		var siblings []string
-		if svc != nil {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-		}
-		if len(siblings) == 0 {
-			continue
-		}
-		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
-		addOrder(rel, verdict, siblings)
-	}
-	for _, c := range assessment.Conflicts {
-		verdict := promotePathVerdict{isConflict: true, conflict: c}
-		siblings := c.OverlapJobIDs
-		if svc != nil && len(siblings) == 0 {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, c.Path, task.ID)
-		}
-		addOrder(c.Path, verdict, siblings)
-	}
+func (assessment *PromoteAssessment) addPathOrder(order PromotePathOrder) {
+	assessment.OverlapJobIDs = idset.UnionSorted(assessment.OverlapJobIDs, order.overlaps)
+	assessment.PathOrders = append(assessment.PathOrders, order)
 }
 
 func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
@@ -240,35 +227,57 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 	return out
 }
 
-func aggregateOverlayPromoteOrder(orders []PromotePathOrder) (api.WorkerPromoteOrderKind, []string, []string, string) {
-	if len(orders) == 0 {
-		return api.WorkerPromoteOrderIndependent, nil, nil, ""
-	}
-	rank := map[api.WorkerPromoteOrderKind]int{
-		api.WorkerPromoteOrderIndependent:  0,
-		api.WorkerPromoteOrderSequential:   1,
-		api.WorkerPromoteOrderCleanAfter:   2,
-		api.WorkerPromoteOrderCleanIfFirst: 3,
-	}
-	best := api.WorkerPromoteOrderIndependent
-	var promoteAfter, blockedBy []string
-	var notes []string
-	for _, row := range orders {
-		if rank[row.Order] > rank[best] {
-			best = row.Order
+// Settle advice while dependencies still name jobs, before the plan and tool
+// take their separate projections. A path can have stronger evidence than the
+// result as a whole, but unread siblings limit both.
+func settlePromoteOrder(out *api.WorkerMergeResult, scope promoteScope) {
+	out.PromoteAfter, out.BlockedBy = nil, nil
+	if out.SiblingsUnread != nil {
+		if scope == wholeResult {
+			out.PromoteOrder = api.WorkerPromoteOrderSequential
 		}
-		promoteAfter = idset.UnionSorted(promoteAfter, row.PromoteAfter)
-		blockedBy = idset.UnionSorted(blockedBy, row.BlockedBy)
-		if note := strings.TrimSpace(row.PromoteOrderNote); note != "" {
-			notes = append(notes, note)
+		for i := range out.PathStatus {
+			row := &out.PathStatus[i]
+			if row.PromoteOrder != "" {
+				row.PromoteOrder, row.PromoteOrderNote = api.WorkerPromoteOrderSequential, ""
+			}
+			row.PromoteAfter, row.BlockedBy = nil, nil
+		}
+		return
+	}
+	if scope == fileSelection || len(out.OverlapJobIDs) == 0 {
+		return
+	}
+	out.PromoteOrder = api.WorkerPromoteOrderSequential
+	if len(out.OverlapJobIDs) != 1 {
+		return
+	}
+	var order api.WorkerPromoteOrderKind
+	for _, row := range out.PathStatus {
+		if row.Status == api.WorkerPromotePathOutcomeConflict && row.PromoteOrder != api.WorkerPromoteOrderCleanAfter {
+			return
+		}
+		switch row.PromoteOrder {
+		case "", api.WorkerPromoteOrderIndependent:
+			continue
+		case api.WorkerPromoteOrderCleanAfter, api.WorkerPromoteOrderCleanIfFirst:
+			if order != "" && order != row.PromoteOrder {
+				return
+			}
+			order = row.PromoteOrder
+		default:
+			return
 		}
 	}
-	sort.Strings(notes)
-	note := strings.Join(notes, "; ")
-	if len(notes) > 2 {
-		note = notes[0] + "; …"
+	out.PromoteOrder = order
+	switch order {
+	case api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderSequential, "":
+		return
+	case api.WorkerPromoteOrderCleanAfter:
+		out.PromoteAfter = out.OverlapJobIDs
+	case api.WorkerPromoteOrderCleanIfFirst:
+		out.BlockedBy = out.OverlapJobIDs
 	}
-	return best, promoteAfter, blockedBy, note
 }
 
 func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOrder) api.WorkerPromotePathStatus {

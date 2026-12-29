@@ -43,7 +43,8 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child", err)
 
-	q := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	q := services.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	privateGit, err := workspace.OpenPrivateGit(branches)
@@ -51,10 +52,10 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit)
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&worker.WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)})
+	q.Branches.SetWorkerLanes(&worker.WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(services.Tasks)})
 	workspaces := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return testutil.CompleteBranchWorkspace{}, nil })
 	t.Cleanup(workspaces.Close)
-	workspaces.SetTasks(q)
+	workspaces.SetTasks(services.Tasks)
 	workspaces.SetBranches(q.Branches)
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}

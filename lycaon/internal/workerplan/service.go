@@ -47,14 +47,14 @@ type GitDiffReader interface {
 	HasUncommittedDiff(ctx context.Context, projectDir, path string) (bool, error)
 }
 
-// SourceRunReader lists the command and verify receipts of a worker session.
-type SourceRunReader interface {
-	WorkerSourceRuns(ctx context.Context, childSessionID string) ([]workercompletion.WorkerInvocationReceipt, error)
+// WorkerCheckReader loads terminal checks for one job of a child session.
+type WorkerCheckReader interface {
+	WorkerJobChecks(ctx context.Context, job *api.WorkerTask) (workercompletion.WorkerCompletionProof, error)
 }
 
 // JobStatusReader looks up worker jobs.
 type JobStatusReader interface {
-	Get(id string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error)
 }
 
 // SecurityGate checks the scan obligation of a session's latest landed change.
@@ -73,7 +73,7 @@ type Deps struct {
 	ActiveRuns    ActiveRunReader
 	HeadSHA       HeadSHAReader
 	GitDiff       GitDiffReader
-	SourceRuns    SourceRunReader
+	Checks        WorkerCheckReader
 	Jobs          JobStatusReader
 	Security      SecurityGate
 	HostDataDir   func(ctx context.Context, projectID string) (string, error)
@@ -90,7 +90,7 @@ type Service struct {
 	activeRuns    ActiveRunReader
 	headSHA       HeadSHAReader
 	gitDiff       GitDiffReader
-	sourceRuns    SourceRunReader
+	checks        WorkerCheckReader
 	jobs          JobStatusReader
 	security      SecurityGate
 	hostDataDir   func(ctx context.Context, projectID string) (string, error)
@@ -114,7 +114,7 @@ func New(d Deps) (*Service, error) {
 		{"ActiveRuns", d.ActiveRuns == nil},
 		{"HeadSHA", d.HeadSHA == nil},
 		{"GitDiff", d.GitDiff == nil},
-		{"SourceRuns", d.SourceRuns == nil},
+		{"Checks", d.Checks == nil},
 		{"Jobs", d.Jobs == nil},
 		{"Security", d.Security == nil},
 		{"HostDataDir", d.HostDataDir == nil},
@@ -126,7 +126,7 @@ func New(d Deps) (*Service, error) {
 	return &Service{
 		records: d.Records, plans: d.Plans, approvals: d.Approvals, workflowReady: d.WorkflowReady,
 		runs: d.Runs, activeRuns: d.ActiveRuns, headSHA: d.HeadSHA, gitDiff: d.GitDiff,
-		sourceRuns: d.SourceRuns, jobs: d.Jobs, security: d.Security, hostDataDir: d.HostDataDir,
+		checks: d.Checks, jobs: d.Jobs, security: d.Security, hostDataDir: d.HostDataDir,
 	}, nil
 }
 

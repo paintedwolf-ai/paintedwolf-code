@@ -57,8 +57,7 @@ export function HostFolderDialog() {
             data-testid="host-folder-dialog"
             onSubmit={(event) => {
               event.preventDefault();
-              const selected = currentPath.trim();
-              if (selected) settle(selected);
+              if (currentPath.trim()) settle(currentPath);
             }}
           >
             <header class="den-dialog__header" {...chromeProps()}>

@@ -27,28 +27,31 @@ func (s *Store) RecordBatch(ctx context.Context, inputs []RecordInput) error {
 		return err
 	}
 	defer prepared.Close()
-	s.recordMu.Lock()
-	tx, err := s.sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		s.recordMu.Unlock()
+	if err := s.commitRecording(ctx, prepared); err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := prepared.CommitTx(ctx, tx); err != nil {
-		s.recordMu.Unlock()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		s.recordMu.Unlock()
-		return err
-	}
-	s.recordMu.Unlock()
 	prepared.Close()
 	// Leased or slow-to-reclaim blobs remain queued for a later pass.
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	_, _ = s.Retention.reclaimBlobBatch(bg)
 	cancel()
 	return nil
+}
+
+// Serialize only the transaction. Releasing the content lease and reclaiming
+// unreferenced blobs can proceed after the new revision is visible.
+func (s *Store) commitRecording(ctx context.Context, prepared PreparedRecording) error {
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	tx, err := s.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := prepared.CommitTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) recordBatchTx(ctx context.Context, q *db.Queries, inputs []preparedRecord) error {
@@ -153,6 +156,11 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 	if err != nil {
 		return TrackedFile{}, false, err
 	}
+	epoch, err := ensureProjectEpochQuery(ctx, q, cache, in.ProjectID)
+	if err != nil {
+		return TrackedFile{}, false, err
+	}
+	changeClass := DeriveChangeClass(in.Op, in.EntryKind, in.ChangeClass)
 	cache.seenDirEntries[entryKey] = true
 	operationID := newID()
 	fileID := newID()
@@ -187,6 +195,7 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 		FileID: fileID, AfterVersionID: afterVersionID,
 		RootID: in.RootID, Path: in.Path, FromRootID: in.FromRootID, FromPath: in.FromPath,
 		Op: string(in.Op), EntryKind: in.EntryKind, Ordinal: ordinal,
+		Epoch: epoch, ChangeClass: changeClass,
 		WalkVisible: 1, CreatedTs: ts,
 	})
 	cache.heads = append(cache.heads, db.UpsertSourceHeadEntryParams{
@@ -333,12 +342,18 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 	if err != nil {
 		return err
 	}
+	epoch, err := ensureProjectEpochQuery(ctx, q, cache, in.ProjectID)
+	if err != nil {
+		return err
+	}
+	changeClass := DeriveChangeClass(in.Op, in.EntryKind, in.ChangeClass)
 	effectID := newID()
 	if err := q.InsertSourceEffect(ctx, db.InsertSourceEffectParams{
 		ID: effectID, ProjectID: in.ProjectID, OperationID: operationID,
 		FileID: fileID, BeforeVersionID: nullableString(beforeVersionID), AfterVersionID: afterVersionID,
 		RootID: in.RootID, Path: in.Path, FromRootID: in.FromRootID, FromPath: in.FromPath,
 		Op: string(in.Op), EntryKind: in.EntryKind, Ordinal: ordinal,
+		Epoch: epoch, ChangeClass: changeClass,
 		WalkVisible: 1, CreatedTs: in.TS.Format(time.RFC3339Nano),
 	}); err != nil {
 		return err

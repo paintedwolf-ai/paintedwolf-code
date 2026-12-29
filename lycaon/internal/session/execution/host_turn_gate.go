@@ -20,14 +20,15 @@ func (m *Journal) HostTurnBlocked(ctx context.Context, sessionID string) bool {
 }
 
 // HostTurnBlockedStatus reports whether the session's latest turn durably
-// failed or was interrupted, preserving lookup errors so recovery can retry
-// instead of falsely treating a transient read failure as stopped.
+// failed or was interrupted without a host continuation handoff, preserving
+// lookup errors so recovery can retry instead of treating a read failure as stopped.
 func (m *Journal) HostTurnBlockedStatus(ctx context.Context, sessionID string) (bool, error) {
-	status, err := m.store.LatestTurnStatus(ctx, sessionID)
+	state, err := m.store.LatestTurnHeadState(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}
-	return status == store.TurnStatusFailed || status == store.TurnStatusInterrupted, nil
+	return state.Status == store.TurnStatusFailed ||
+		(state.Status == store.TurnStatusInterrupted && !state.ContinuationHandoff), nil
 }
 
 // RetryStoppedAt returns when the session head explicitly stopped automatic provider recovery.

@@ -7,10 +7,10 @@
 -- name: InsertWorkerJob :exec
 INSERT INTO worker_jobs (
     id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-    execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+    execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
-    overlay_id, tool_loops_used, tool_calls_used
+    overlay_id, tool_loops_used, tool_calls_used, hold_reason, isolated_workspace
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorkerJob :one
@@ -19,7 +19,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE id = ?;
 
@@ -36,7 +36,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE parent_session_id = ? AND source_tool_call_id = ?
 LIMIT 1;
@@ -47,15 +47,17 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE child_session_id = ?
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+WITH filter AS (SELECT CAST(sqlc.arg(unreadable_ids) AS TEXT) AS jobs)
+SELECT id, parent_session_id FROM worker_jobs, filter
 WHERE status = 'pending' AND cancel_requested_at IS NULL
+  AND id NOT IN (SELECT value FROM json_each(NULLIF(filter.jobs, '')))
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
@@ -206,6 +208,21 @@ WHERE worker_attempts.worker_job_id = sqlc.arg(worker_job_id)
   AND worker_attempts.claim_token = sqlc.arg(claim_token)
 ON CONFLICT(worker_job_id) DO NOTHING;
 
+-- The assignment and its attempt own settlement. Round cards are optional
+-- projections and may not exist when delivery is lost. A later round neither
+-- changes nor contains this one; only a rejection withdraws it.
+-- name: GetWorkerAttemptResultID :one
+SELECT worker_results.id
+FROM worker_results
+JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
+  AND worker_attempts.worker_job_id = worker_results.worker_job_id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
+WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
+  AND worker_results.status = sqlc.arg(result_status)
+  AND worker_attempts.attempt = sqlc.arg(attempt)
+  AND worker_attempts.status = sqlc.arg(attempt_status)
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(sqlc.arg(rejected_state) AS TEXT);
+
 -- Terminal transitions use status and claim predicates.
 
 -- name: CompleteWorkerJob :execrows
@@ -219,7 +236,7 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 -- Decision requests suspend the worker.
 -- name: SuspendWorkerJobForDecision :execrows
 UPDATE worker_jobs
-SET status = 'held', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
+SET status = 'held', hold_reason = 'decision', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
@@ -232,7 +249,6 @@ SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
@@ -248,11 +264,10 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 -- A stopped write round with changes keeps them pending on its branch.
 -- name: CancelWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'canceled', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
+SET status = 'canceled', hold_reason = '', result_json = sqlc.arg(result_json), error = sqlc.narg(recovery_notice), failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
@@ -260,24 +275,24 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
--- name: HoldWorkerJob :execrows
-UPDATE worker_jobs SET status = 'held' WHERE id = ? AND status = 'pending' AND cancel_requested_at IS NULL;
-
--- ReleaseAdmittedWorkerJob makes a job claimable once its worker round is
--- recorded; until then it is held so no executor runs it without one.
--- name: ReleaseAdmittedWorkerJob :execrows
-UPDATE worker_jobs SET status = 'pending' WHERE id = ? AND status = 'held' AND cancel_requested_at IS NULL;
+-- ListLeftHeldWorkerJobs names held jobs whose workflow pause is over.
+-- name: ListLeftHeldWorkerJobs :many
+SELECT j.id
+FROM worker_jobs j
+WHERE j.hold_reason = 'pause' AND NOT EXISTS (
+    SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1)
+ORDER BY j.created_at, j.id;
 
 -- ResumeWorkerJobDecision requeues a worker with its lifetime state intact.
 -- name: ResumeWorkerJobDecision :execrows
 UPDATE worker_jobs
-SET status = 'pending', result_json = NULL, error = NULL, failure_json = NULL,
+SET status = 'pending', hold_reason = '', result_json = NULL, error = NULL, failure_json = NULL,
     started_at = NULL, completed_at = NULL,
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = NULL,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND child_session_id = sqlc.arg(child_session_id)
-  AND status = 'held' AND cancel_requested_at IS NULL;
+  AND hold_reason = 'decision' AND cancel_requested_at IS NULL;
 
 -- Scope predicates remain indexable when the status filter is empty.
 
@@ -288,7 +303,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE 1 = 1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -301,7 +316,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE parent_session_id = sqlc.arg(parent_session_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -326,22 +341,9 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE project_id = sqlc.arg(project_id)
-  AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
-ORDER BY created_at, id;
-
--- name: ListWorkspaceWorkerJobs :many
-WITH filter AS (SELECT CAST(sqlc.arg(statuses_json) AS TEXT) AS statuses)
-SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-       execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
-       agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
-       error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
-       overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
-FROM worker_jobs, filter
-WHERE workspace_key = sqlc.arg(workspace_key)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
 ORDER BY created_at, id;
 
@@ -352,7 +354,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE workflow_run_id = sqlc.arg(workflow_run_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -454,7 +456,7 @@ WHERE (
         'complete', 'failed', 'canceled'
         -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+    hold_reason = 'decision'
 )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -473,7 +475,7 @@ WHERE project_id = sqlc.arg(project_id)
       'complete', 'failed', 'canceled'
       -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+    hold_reason = 'decision'
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -509,7 +511,8 @@ VALUES (
      WHERE worker_job_id = sqlc.arg(worker_job_id)
        AND (sqlc.arg(claim_token) = '' OR claim_token = sqlc.arg(claim_token))
      ORDER BY attempt DESC LIMIT 1),
-    'canceled', sqlc.arg(result_json), '', NULL, sqlc.arg(created_at)
+    'canceled', sqlc.arg(result_json),
+    COALESCE((SELECT error FROM worker_jobs WHERE id = sqlc.arg(worker_job_id)), ''), NULL, sqlc.arg(created_at)
 )
 ON CONFLICT(worker_job_id) DO NOTHING;
 
@@ -598,6 +601,7 @@ WHERE id = sqlc.arg(id) AND claim_token = sqlc.arg(claim_token) AND workspace_ov
 -- name: ListWorkerJobsForBranchRetention :many
 SELECT id, project_id, status, merge_status, workspace_overlay_id, workspace_relpath
 FROM worker_jobs
+WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
 ORDER BY created_at, id;
 
 -- name: ListSessionWorkerPage :many
@@ -633,7 +637,7 @@ SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_ke
        w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
        w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
        w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
-       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason, w.isolated_workspace
 FROM worker_jobs w
 WHERE w.project_id = sqlc.arg(project_id)
   AND w.parent_session_id IN (SELECT id FROM family)
@@ -648,9 +652,13 @@ LIMIT sqlc.arg(page_limit);
 INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 
 -- name: ListWorkerDependents :many
-SELECT dependency.worker_job_id FROM worker_prerequisites dependency
+SELECT DISTINCT dependency.worker_job_id
+FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
+WHERE COALESCE((SELECT latest.job_id FROM worker_rounds origin
+    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id) = ?
+  AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
 ORDER BY dependency.worker_job_id;
 
 -- name: ListBlockedWorkerPrerequisites :many
@@ -709,11 +717,13 @@ WHERE consumer.status = 'pending' AND (
 ORDER BY consumer.id;
 
 -- name: WorkerPrerequisiteStates :many
-SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status
+SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status,
+       upstream.id AS current_job_id, COALESCE(current_round.review_subject_json, '') AS review_subject_json
 FROM worker_prerequisites dependency
 JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
     JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
     WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+LEFT JOIN worker_rounds current_round ON current_round.job_id = upstream.id
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id;
 
 -- name: ListFailedWorkerFindingNotes :many

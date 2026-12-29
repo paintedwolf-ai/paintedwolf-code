@@ -83,7 +83,7 @@ func TestPrerequisitesWaitForPromotedSuccessfulOutput(t *testing.T) {
 			t.Fatalf("claimed a blocked consumer: %+v, %v", claim, err)
 		}
 		for _, blocked := range []string{first, second} {
-			task, ok := q.Get(blocked)
+			task, ok := queueServices.Tasks.Get(blocked)
 			if !ok || task.Status != api.WorkerStatusPending {
 				t.Fatalf("blocked consumer %s: %+v", blocked, task)
 			}
@@ -121,7 +121,7 @@ func TestConsumerCapturesPrimaryAfterProducerPromotion(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", p.ID)
 	q := newTestQueueOnDatabase(database, 2)
 	q.Branches.SetProjectStore(projects)
-	q.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(q.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
+	q.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(q.store.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
 	producer := api.WorkerTask{ProjectID: p.ID, WorkspaceRootID: p.Roots[0].ID, WorkspacePath: canonical, ParentSessionID: "parent", AgentType: "implementer", Prompt: "produce", Brief: "produce", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	id, err := q.Enqueue(t.Context(), producer)
 	testutil.FailErr(t, "enqueue producer", err)
@@ -133,7 +133,7 @@ func TestConsumerCapturesPrimaryAfterProducerPromotion(t *testing.T) {
 		t.Fatalf("premature snapshot: %v", err)
 	}
 	testutil.FailErr(t, "land producer output", os.WriteFile(filepath.Join(canonical, "producer.go"), []byte("package producer\n"), 0600))
-	_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', merge_status='merged' WHERE id=?`, id)
+	_, err = q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', merge_status='merged' WHERE id=?`, id)
 	testutil.FailErr(t, "complete promoted producer", err)
 	branch, err := q.Branches.ClaimWorkerBranch(t.Context(), cid)
 	testutil.FailErr(t, "snapshot ready consumer", err)
@@ -242,7 +242,48 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 
 	consumerRow, err := db.New(database).GetWorkerJob(ctx, consumerID)
 	testutil.FailErr(t, "get consumer row", err)
-	if _, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow); err == nil {
-		t.Fatal("FromRow accepted unknown persisted merge_status on prerequisite; expected error")
+	waiting, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow)
+	testutil.FailErr(t, "read waiting job", err)
+	if waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 ||
+		waiting.Dependencies[0].WorkerID != producerID || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
+		t.Fatalf("missing refusal for unknown prerequisite merge status: %+v", waiting)
+	}
+}
+
+func TestDamagedEventRollsBackOnlyTheAffectedClaim(t *testing.T) {
+	for _, damage := range []string{"candidate", "dependent"} {
+		t.Run(damage, func(t *testing.T) {
+			ctx := t.Context()
+			database := testdbfixture.Open(t, "events.db")
+			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+			q := NewSQLServices(database, 2).Queue
+			q.SetEventOutbox(eventoutbox.New(database, nil))
+			root := t.TempDir()
+			enqueue := func(after ...string) string {
+				id, err := q.Enqueue(ctx, api.WorkerTask{WorkspacePath: root, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "review module", Brief: "review module", AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AfterWorkers: after})
+				testutil.FailErr(t, "enqueue", err)
+				return id
+			}
+			first := enqueue()
+			bad := first
+			if damage == "dependent" {
+				bad = enqueue(first)
+			}
+			_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status='typo' WHERE id=?`, bad)
+			testutil.FailErr(t, "damage event source", err)
+			if job, err := q.ClaimNext(ctx, ClaimRequest{}); job != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
+				t.Fatalf("unreported event failure: %+v %v", job, err)
+			}
+			other := enqueue()
+			if job, err := q.ClaimNext(ctx, ClaimRequest{}); err != nil || job == nil || job.ID != other {
+				t.Fatalf("independent claim: %+v %v", job, err)
+			}
+			var status string
+			var attempts int
+			testutil.FailErr(t, "inspect rollback", database.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM worker_attempts WHERE worker_job_id=worker_jobs.id) FROM worker_jobs WHERE id=?`, first).Scan(&status, &attempts))
+			if status != "pending" || attempts != 0 {
+				t.Fatalf("rolled back claim: %s with %d attempts", status, attempts)
+			}
+		})
 	}
 }

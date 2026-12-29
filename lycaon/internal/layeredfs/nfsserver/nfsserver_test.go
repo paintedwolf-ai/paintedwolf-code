@@ -210,7 +210,11 @@ func TestGitLooseObject0444AndPOSIXMetadataPreservation(t *testing.T) {
 	if nst, attr := cli.getAttr(tmpFH); nst != nfs.NFSStatusOk || attr.FileMode != 0o444 || attr.Filesize != uint64(len(payload)) {
 		t.Fatalf("loose object attr mismatch: st=%v mode=%o size=%d", nst, attr.FileMode, attr.Filesize)
 	}
-	for _, jop := range env.Core.JournalOperations() {
+	journal, snapshotErr := env.Core.SnapshotJournal()
+	if snapshotErr != nil {
+		t.Fatalf("snapshot loose object write: %v", snapshotErr)
+	}
+	for _, jop := range journal.Operations {
 		if jop.Kind == layeredfs.JournalOpSetAttr {
 			t.Fatalf("unexpected spurious JournalOpSetAttr during 0444 loose object write: %+v", jop)
 		}

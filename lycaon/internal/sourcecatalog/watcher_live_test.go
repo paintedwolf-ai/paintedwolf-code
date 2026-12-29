@@ -41,7 +41,7 @@ func TestLiveWatcherRefreshesCatalogForExternalFileLifecycle(t *testing.T) {
 		t.Helper()
 		var got []string
 		testutil.WaitFor(t, "the catalog shows the expected files", func() bool {
-			snapshot, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
+			snapshot, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 			testutil.FailErr(t, "read live catalog", err)
 			got = got[:0]
 			for _, entry := range snapshot.Entries {
@@ -66,7 +66,7 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	info, err := os.Stat(filepath.Join(root, "source.txt"))
 	testutil.FailErr(t, "stat initial file", err)
 	catalog := liveTestCatalog(t, root)
-	snapshot, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
+	snapshot, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 	testutil.FailErr(t, "initial catalog", err)
 	if len(snapshot.Entries) != 1 {
 		t.Fatalf("initial entries=%v", snapshot.Entries)
@@ -88,8 +88,40 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	writeLiteralFixture(t, root, "source.txt", "OmegaNeedle")
 	testutil.FailErr(t, "preserve external timestamp", os.Chtimes(filepath.Join(root, "source.txt"), info.ModTime(), info.ModTime()))
 	testutil.WaitFor(t, "the catalog holds the changed content as a candidate", func() bool {
-		current, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
+		current, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 		testutil.FailErr(t, "refresh catalog", err)
 		return len(current.Entries) == 1 && !catalog.Literals.CanPrune(root, require, current.Entries[0])
 	})
+}
+
+func TestWatcherRestartInvalidatesChangesFromTheUnwatchedInterval(t *testing.T) {
+	root := Root{ID: "root", Path: t.TempDir()}
+	writeCatalogFile(t, root.Path, "first.txt")
+	start := func() func(context.Context) error {
+		release := repochange.AcquireWatcherLifetime()
+		t.Cleanup(func() {
+			if err := release(context.Background()); err != nil {
+				t.Errorf("release watcher lifetime: %v", err)
+			}
+		})
+		repochange.EnsureRoot(t.Context(), root.Path)
+		testutil.WaitFor(t, "root watch is complete", func() bool { return repochange.Coverage(root.Path).Complete })
+		return release
+	}
+	release := start()
+	catalog := Process()
+	first := settledSnapshot(t, catalog, root)
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); !settled {
+		t.Fatal("initial catalog was not settled")
+	}
+	testutil.FailErr(t, "retire watcher lifetime", release(t.Context()))
+	writeCatalogFile(t, root.Path, "second.txt")
+	start()
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); settled {
+		t.Fatal("reopened stream certified the catalog from before the unwatched interval")
+	}
+	next := settledSnapshot(t, catalog, root)
+	if next.Revision == first.Revision {
+		t.Fatal("watcher restart did not publish the changed tree")
+	}
 }

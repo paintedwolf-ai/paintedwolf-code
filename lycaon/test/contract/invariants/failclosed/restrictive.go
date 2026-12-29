@@ -94,11 +94,8 @@ func restrictiveVocabulariesDecideOnEffectiveValues(r *invariants.Run) {
 					continue
 				}
 				key := rel + ":" + fn.Name.Name
-				if r.Exempt(key) {
-					continue
-				}
 				for _, site := range sites {
-					r.ReportAt(site.pos, "%s decides on a raw %s; read it through Effective so an unset or undeclared value takes the restrictive reading", fn.Name.Name, site.typ)
+					r.ReportAt(site.pos, key, "%s decides on a raw %s; read it through Effective so an unset or undeclared value takes the restrictive reading", fn.Name.Name, site.typ)
 				}
 			}
 		}

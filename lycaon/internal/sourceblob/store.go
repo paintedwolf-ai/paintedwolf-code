@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/hostlock"
@@ -209,6 +210,14 @@ type Capture struct {
 // PutFile hashes and compresses a worktree file in one read.
 func (s *Store) PutFile(ctx context.Context, abs string) (Capture, error) {
 	return s.putFile(ctx, abs, os.Lstat, os.Open, nil)
+}
+
+// PutChild captures only the named regular entry of a held directory.
+func (s *Store) PutChild(ctx context.Context, parent *os.Root, name string) (Capture, error) {
+	if !fspath.DirectChild(name) {
+		return Capture{}, os.ErrInvalid
+	}
+	return s.putFile(ctx, name, parent.Lstat, func(leaf string) (*os.File, error) { return fseffect.OpenReadChild(parent, leaf) }, nil)
 }
 
 // CopyRootFile captures through a held root and optionally copies the same bytes.

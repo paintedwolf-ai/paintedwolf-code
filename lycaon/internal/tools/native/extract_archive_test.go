@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -58,13 +57,8 @@ func TestExtractArchiveToolZip(t *testing.T) {
 		"lib/foo.txt": "hello",
 	})
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"path": "sdk.zip",
-		"dest": "out",
-	}, nativefixture.Context(tmpDir))
+	result, err := tool.Extract(context.Background(), ExtractInput{Archive: "sdk.zip", Dest: "out", Overwrite: true}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "extract", err)
-	var result ExtractResult
-	testutil.FailErr(t, "decode extraction result", json.Unmarshal([]byte(out), &result))
 	if result.Path != "sdk.zip" || result.Dest != "out" || result.Entries != 1 || result.Bytes != 5 ||
 		!slices.Equal(result.Extracted, []extractEntryResult{{Path: "lib/foo.txt", Bytes: 5}}) {
 		t.Fatalf("extraction result = %+v, want one five-byte file", result)
@@ -83,10 +77,7 @@ func TestExtractArchiveToolRejectsZipSlip(t *testing.T) {
 		"../escape.txt": "bad",
 	})
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "evil.zip",
-		"dest": "out",
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Extract(context.Background(), ExtractInput{Archive: "evil.zip", Dest: "out", Overwrite: true}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ExtractZipSlip {
 		t.Fatalf("err = %v want EXTRACT_ZIP_SLIP", err)
@@ -117,10 +108,7 @@ func TestExtractArchiveToolRoutesGovernedEntries(t *testing.T) {
 				testutil.FailErr(t, "seed policy parent", os.MkdirAll(filepath.Dir(filepath.Join(tmpDir, tc.entry)), 0o755))
 				tctx = decliningReview(t, tmpDir, tc.entry)
 			}
-			_, err := tool.Run(context.Background(), map[string]any{
-				"path": "payload.zip",
-				"dest": ".",
-			}, tctx)
+			_, err := tool.Extract(context.Background(), ExtractInput{Archive: "payload.zip", Dest: ".", Overwrite: true}, tctx)
 
 			if tc.code == "" {
 				assertReviewDeclined(t, err, tc.entry)
@@ -146,10 +134,7 @@ func TestExtractArchiveToolAllowsNonSinkOverlayFiles(t *testing.T) {
 		"src/main.go": "package main\n",
 	})
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	if _, err := tool.Run(context.Background(), map[string]any{
-		"path": "ok.zip",
-		"dest": ".",
-	}, nativefixture.Context(tmpDir)); err != nil {
+	if _, err := tool.Extract(context.Background(), ExtractInput{Archive: "ok.zip", Dest: ".", Overwrite: true}, nativefixture.Context(tmpDir)); err != nil {
 		testutil.FailErr(t, "extract ordinary archive", err)
 	}
 	if _, err := os.Stat(filepath.Join(tmpDir, settingsoverlay.DirName(), "blueprints", "plan.md")); err != nil {
@@ -176,10 +161,7 @@ func TestExtractArchiveToolRejectsUnsupportedFormat(t *testing.T) {
 	tctx := nativefixture.Context(tmpDir)
 
 	// 1. Unsupported archive suffix (vendor/sdk.7z).
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "vendor/sdk.7z",
-		"dest": "out-7z",
-	}, tctx)
+	_, err := tool.Extract(context.Background(), ExtractInput{Archive: "vendor/sdk.7z", Dest: "out-7z", Overwrite: true}, tctx)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ExtractFormatUnsupported {
 		t.Fatalf("sdk.7z err = %v", err)
@@ -193,13 +175,8 @@ func TestExtractArchiveToolRejectsUnsupportedFormat(t *testing.T) {
 	}
 
 	// 2. Supported plain .tar archive (vendor/sdk.tar) extracts cleanly.
-	raw, err := tool.Run(context.Background(), map[string]any{
-		"path": "vendor/sdk.tar",
-		"dest": "out-tar",
-	}, tctx)
+	tarRes, err := tool.Extract(context.Background(), ExtractInput{Archive: "vendor/sdk.tar", Dest: "out-tar", Overwrite: true}, tctx)
 	testutil.FailErr(t, "extract vendor/sdk.tar", err)
-	var tarRes ExtractResult
-	testutil.FailErr(t, "decode tar result", json.Unmarshal([]byte(raw), &tarRes))
 	if tarRes.Entries != 1 {
 		t.Fatalf("sdk.tar entries = %d, want 1", tarRes.Entries)
 	}
@@ -290,10 +267,7 @@ func TestExtractArchiveToolRejectsAliasedSinkEntries(t *testing.T) {
 			writeTestZip(t, zipPath, map[string]string{tc.entry: "flag: true\n"})
 
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-			_, err := tool.Run(context.Background(), map[string]any{
-				"path": "payload.zip",
-				"dest": ".",
-			}, nativefixture.Context(tmpDir))
+			_, err := tool.Extract(context.Background(), ExtractInput{Archive: "payload.zip", Dest: ".", Overwrite: true}, nativefixture.Context(tmpDir))
 			if err == nil {
 				t.Fatalf("entry %q extracted without a reject", tc.entry)
 			}
@@ -456,7 +430,7 @@ func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
 		{"dir.zip", "out", policycode.ExtractIsDirectory},
 		{"sdk.zip", "file", policycode.ExtractDestNotDir},
 	} {
-		_, err := tool.Run(context.Background(), map[string]any{"path": tc.path, "dest": tc.dest}, nativefixture.Context(tmpDir))
+		_, err := tool.Extract(context.Background(), ExtractInput{Archive: tc.path, Dest: tc.dest, Overwrite: true}, nativefixture.Context(tmpDir))
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.code {
 			t.Errorf("%s -> %s: err = %v, want %v", tc.path, tc.dest, err, tc.code)
 		}

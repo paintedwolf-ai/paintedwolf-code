@@ -84,9 +84,7 @@ func reclaimEvictedRecovery(ctx context.Context, s *SourceMutationService) {
 	}
 }
 
-func (s *SourceHistory) commitSourceHistoryMemory(plan sourceMutationPlan, entry *sourceHistoryEntry) error {
-	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
+func (s *SourceHistory) commitSourceHistoryMemoryLocked(plan sourceMutationPlan, entry *sourceHistoryEntry) error {
 	if plan.HistoryEntryID != "" {
 		held := s.history[plan.HistoryEntryID]
 		from, to := historyTransitionStates(plan.HistoryTransition)
@@ -169,6 +167,14 @@ func (s *SourceHistory) historyEntry(ctx context.Context, projectID, state, orde
 			}
 			if selected == nil || (order == "DESC" && entry.Seq > selected.Seq) || (order == "ASC" && entry.Seq < selected.Seq) {
 				copy := *entry
+				// Applying Redo changes its working receipt before settlement.
+				// Keep both stored directions unchanged until commit.
+				for _, plan := range []*sourceMutationPlan{&copy.UndoPlan, &copy.RedoPlan} {
+					if plan.NativeTrash != nil {
+						trash := *plan.NativeTrash
+						plan.NativeTrash = &trash
+					}
+				}
 				selected = &copy
 			}
 		}

@@ -115,6 +115,11 @@ func TestMarkPendingSupersededNamesItsSuccessor(t *testing.T) {
 	if len(bySession) != 1 || bySession[0].ID != successor.ID {
 		t.Fatalf("session scans after supersession = %#v", bySession)
 	}
+	byPass, err := db.New(sqlDB).ListFullPassScans(ctx, pending.AssessmentID)
+	testutil.FailErr(t, "list transferred assessment binding", err)
+	if len(byPass) != 1 || byPass[0].ID != successor.ID {
+		t.Fatalf("assessment scans after supersession = %#v", byPass)
+	}
 	pendingDelivery, err := store.Runs.PendingTerminalWorkflowBindings(ctx, successor.ID, 10)
 	testutil.FailErr(t, "list successor delivery", err)
 	if len(pendingDelivery) != 1 || pendingDelivery[0].WorkflowRunID != "run-1" {

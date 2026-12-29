@@ -10,17 +10,6 @@ import (
 	"time"
 )
 
-// CreateFile creates and opens a file, replacing or truncating if requested.
-func (c *Core) CreateFile(qpath QualifiedPath, mode fs.FileMode, exclusive bool) (HandleID, EntryAttr, error) {
-	flags := OpenReadWrite | OpenCreate
-	if exclusive {
-		flags |= OpenExclusive
-	} else {
-		flags |= OpenTruncate
-	}
-	return c.Open(qpath, flags, mode)
-}
-
 // WriteFile writes content atomically or in place to qpath through the layered core.
 func (c *Core) WriteFile(qpath QualifiedPath, data []byte, mode fs.FileMode) (EntryAttr, error) {
 	if err := c.barrier.enterMutation(); err != nil {
@@ -43,18 +32,6 @@ func (c *Core) WriteFile(qpath QualifiedPath, data []byte, mode fs.FileMode) (En
 		return EntryAttr{}, sErr
 	}
 	return attr, closeErr
-}
-
-// Truncate changes the size of the file at qpath.
-func (c *Core) Truncate(qpath QualifiedPath, size int64) (EntryAttr, error) {
-	if size < 0 {
-		return EntryAttr{}, syscall.EINVAL
-	}
-	if err := c.barrier.enterMutation(); err != nil {
-		return EntryAttr{}, err
-	}
-	defer c.endMutation()
-	return truncatePathAdmitted(c, qpath, size)
 }
 
 func truncatePathAdmitted(c *Core, qpath QualifiedPath, size int64) (EntryAttr, error) {

@@ -29,17 +29,11 @@ func TestCrossDirectoryAndCrossRootDependencyInvalidatesReceipt(t *testing.T) {
 	_, err := fx.core.WriteFile(qpA("cmd/app/main.go"), []byte("package main // edited\n"), 0o644)
 	testutil.FailErr(t, "WriteFile main.go", err)
 
-	helperBytes, err := fx.core.ReadFile(qpA("internal/shared/helper.go"))
+	_, err = fx.core.ReadFile(qpA("internal/shared/helper.go"))
 	testutil.FailErr(t, "ReadFile helper.go", err)
-	helperAttr, err := fx.core.Stat(qpA("internal/shared/helper.go"))
-	testutil.FailErr(t, "Stat helper.go", err)
-	fx.tracker.RecordExactNativeObservation(qpA("internal/shared/helper.go"), helperBytes, helperAttr)
 
-	schemaBytes, err := fx.core.ReadFile(qpB("proto/schema.json"))
+	_, err = fx.core.ReadFile(qpB("proto/schema.json"))
 	testutil.FailErr(t, "ReadFile schema.json", err)
-	schemaAttr, err := fx.core.Stat(qpB("proto/schema.json"))
-	testutil.FailErr(t, "Stat schema.json", err)
-	fx.tracker.RecordExactNativeObservation(qpB("proto/schema.json"), schemaBytes, schemaAttr)
 
 	binding := fx.tracker.BindVerificationReceipt("rcpt-1", "ckpt-100", []string{"root-a", "root-b"})
 	if binding.ReadAttributionCompleteness != CompletenessComplete {
@@ -129,7 +123,7 @@ func TestIncompleteAttributionAndScopeGenerationValidity(t *testing.T) {
 	}
 }
 
-func TestTrunkChangedNoticeAndPromotionPreviewHintsContract(t *testing.T) {
+func TestTrunkChangedNoticeIsConsumedOnceAndGrantsNothing(t *testing.T) {
 	t.Parallel()
 	facts := VisibilityFacts{AdapterName: "fuse-linux", UntouchedVisibility: VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: CompletenessComplete}
 	fx := newTestFixture(t, facts)
@@ -138,14 +132,10 @@ func TestTrunkChangedNoticeAndPromotionPreviewHintsContract(t *testing.T) {
 	}
 
 	writeTrunkInPlace(t, fx.trunkA, "api/spec.yaml", []byte("version: 1\n"))
-	v1Digest := sha256Hex([]byte("version: 1\n"))
 	_, err := fx.core.ReadFile(qpA("api/spec.yaml"))
 	testutil.FailErr(t, "ReadFile api/spec.yaml", err)
 
-	binding := fx.tracker.BindVerificationReceipt("rcpt-preview", "ckpt-300", []string{"root-a"})
-
 	writeTrunkInPlace(t, fx.trunkA, "api/spec.yaml", []byte("version: 2\n"))
-	v2Digest := sha256Hex([]byte("version: 2\n"))
 	fx.tracker.RecordTrunkChange(TrunkChangeEvent{Path: qpA("api/spec.yaml"), Kind: TrunkWriteInPlace})
 
 	notice, ok := fx.tracker.ConsumeTrunkChangedNotice()
@@ -161,20 +151,8 @@ func TestTrunkChangedNoticeAndPromotionPreviewHintsContract(t *testing.T) {
 	if len(notice.AffectedPaths) != 1 || notice.AffectedPaths[0] != qpA("api/spec.yaml") || len(notice.ObservationRefs) == 0 {
 		t.Fatalf("unexpected affected paths or refs in notice: %+v", notice)
 	}
-	if _, stillPending := fx.tracker.PendingTrunkChangedNotice(); stillPending {
+	if _, stillPending := fx.tracker.ConsumeTrunkChangedNotice(); stillPending {
 		t.Fatalf("expected ConsumeTrunkChangedNotice to clear pending notice")
 	}
 
-	hints := fx.tracker.BuildPromotionPreviewHintsForBinding(binding)
-	if len(hints) == 0 {
-		t.Fatalf("expected stale observation promotion preview hints")
-	}
-	for _, h := range hints {
-		if h.SubstitutesExactBaseCheck {
-			t.Fatalf("promotion preview hint must never substitute exact base conflict check: %+v", h)
-		}
-		if h.Path != qpA("api/spec.yaml") || h.ObservedSHA256 != v1Digest || h.CurrentSHA256 != v2Digest {
-			t.Fatalf("unexpected hint content: %+v", h)
-		}
-	}
 }

@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,11 +21,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/db/migrations"
-	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/localdata"
-	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 var stageMu sync.Mutex
@@ -233,11 +232,9 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 		return fmt.Errorf("backup: create recovery dir: %w", err)
 	}
 
-	for _, dir := range replaceRelDirs {
-		if dir == editoroutbox.Directory() {
-			if err := captureEditorOutbox(ctx, opts.ConfigDir, recoveryDir, nil); err != nil {
-				return err
-			}
+	if slices.ContainsFunc(replaceRelDirs, capturedWhileOpen) {
+		if err := captureOpenDirectories(ctx, opts.ConfigDir, recoveryDir, nil); err != nil {
+			return err
 		}
 	}
 	paths := make(map[string]struct{}, len(replaceRelPaths))
@@ -260,7 +257,7 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 		}
 	}
 	for _, dir := range replaceRelDirs {
-		if dir == editoroutbox.Directory() {
+		if capturedWhileOpen(dir) {
 			continue
 		}
 		root := filepath.Join(opts.ConfigDir, filepath.FromSlash(dir))
@@ -324,8 +321,12 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 
 // joinUnder rejects paths outside base.
 func joinUnder(base, rel string) (string, error) {
+	local, ok := storableArchivePath(rel)
+	if !ok {
+		return "", &InvalidError{Detail: "rel_path escapes destination root: " + rel}
+	}
 	cleanBase := filepath.Clean(base)
-	dest := filepath.Join(cleanBase, filepath.FromSlash(rel))
+	dest := filepath.Join(cleanBase, local)
 	relToBase, err := filepath.Rel(cleanBase, dest)
 	if err != nil || relToBase == ".." || strings.HasPrefix(relToBase, ".."+string(filepath.Separator)) {
 		return "", &InvalidError{Detail: "rel_path escapes destination root: " + rel}
@@ -359,7 +360,7 @@ func parseAndValidateArchive(path string, expectedPaths, expectedDirs []string) 
 		}
 		expanded += f.UncompressedSize64
 		name := filepath.ToSlash(f.Name)
-		if name == "" || strings.HasPrefix(name, "/") || sandbox.HasParentTraversal(name) {
+		if _, ok := storableArchivePath(name); !ok {
 			return fail(&InvalidError{Detail: "unsafe zip entry path"})
 		}
 		if _, duplicate := entries[name]; duplicate || name == manifestEntryName && manifestFile != nil {
@@ -444,7 +445,7 @@ func validateManifestEntries(manifest Manifest, expectedPaths, expectedDirs []st
 		validKind := fe.Kind == fileKindRegular || fe.Kind == fileKindSymlink
 		validMode := fe.Mode&^uint32(0o777) == 0
 		if fe.RelPath == "" || fe.Size < 0 || fe.Size == math.MaxInt64 || !validSHA256(fe.SHA256) || !validKind || !validMode ||
-			sandbox.HasParentTraversal(fe.RelPath) || !restorableArchivePath(fe.RelPath, manifest.RetainedBranchTrees) {
+			!restorableArchivePath(fe.RelPath, manifest.RetainedBranchTrees) {
 			return &InvalidError{Detail: "invalid durable file in manifest: " + fe.RelPath}
 		}
 		if _, duplicate := seen[fe.RelPath]; duplicate {
@@ -470,6 +471,9 @@ func validateManifestEntries(manifest Manifest, expectedPaths, expectedDirs []st
 		if strings.HasPrefix(fe.RelPath, enginepaths.WorkerBranchesDirName+"/") && workerMetadataPath(fe.RelPath, false) && fe.Kind != fileKindRegular {
 			return &InvalidError{Detail: "worker layout metadata must be a regular file"}
 		}
+	}
+	if err := validateNoPathPrefixConflicts(seen); err != nil {
+		return err
 	}
 	if _, ok := seen[storeRelPath]; !ok {
 		return &InvalidError{Detail: "manifest does not contain store.db"}

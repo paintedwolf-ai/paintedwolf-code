@@ -55,18 +55,13 @@ func TestChangeSetNamesEachKindInPathOrder(t *testing.T) {
 	changes, err := reader.ChangeSet(t.Context(), singleRoots(), branch)
 	testutil.FailErr(t, "change set", err)
 	want := []workspacebaseline.Change{
-		{RootID: "root", ScopeRel: "dir/swap", Path: "dir/swap", Kind: workspacebaseline.ChangeDeleted},
+		{RootID: "root", ScopeRel: "dir/swap", Path: "dir/swap", Kind: workspacebaseline.ChangeModified, FileType: os.ModeDir},
 		{RootID: "root", ScopeRel: "edit.txt", Path: "edit.txt", Kind: workspacebaseline.ChangeModified},
 		{RootID: "root", ScopeRel: "gone.txt", Path: "gone.txt", Kind: workspacebaseline.ChangeDeleted},
 		{RootID: "root", ScopeRel: "made.txt", Path: "made.txt", Kind: workspacebaseline.ChangeCreated},
 	}
 	if fmt.Sprint(changes) != fmt.Sprint(want) {
 		t.Fatalf("changes = %+v, want %+v", changes, want)
-	}
-	paths, err := reader.Changes(t.Context(), singleRoots(), branch)
-	testutil.FailErr(t, "changes", err)
-	if len(paths) != len(want) || paths[1] != "edit.txt" {
-		t.Fatalf("paths = %v", paths)
 	}
 }
 
@@ -235,11 +230,11 @@ func TestComparePathRefusesWhatLeavesTheBranch(t *testing.T) {
 	testutil.FailErr(t, "dir link", os.Symlink(outside, filepath.Join(branch, "linked")))
 	testutil.FailErr(t, "file link", os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(branch, "alias.txt")))
 
-	for _, path := range []string{"linked/secret.txt", "alias.txt"} {
+	for path, kind := range map[string]workspacebaseline.ChangeKind{"linked/secret.txt": "", "alias.txt": workspacebaseline.ChangeCreated} {
 		got, err := reader.ComparePath(t.Context(), singleRoots(), branch, path)
 		testutil.FailErr(t, "compare "+path, err)
-		if got.Kind != workspacebaseline.ChangeCreated || got.HasAfter || got.After != "" {
-			t.Fatalf("%s = %+v, want a change with no text from outside the branch", path, got)
+		if got.Kind != kind || got.Absent != (kind == "") || got.HasAfter || got.After != "" {
+			t.Fatalf("%s = %+v, want kind %q without outside text", path, got, kind)
 		}
 	}
 	if _, err := reader.ComparePath(t.Context(), singleRoots(), branch, "../outside"); err == nil {

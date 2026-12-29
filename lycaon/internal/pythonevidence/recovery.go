@@ -21,8 +21,6 @@ const (
 	RuntimeKindPortablePython = "portable_python"
 	RuntimeKindProjectRunner  = "project_runner"
 	RuntimeKindShellStage     = "shell_stage"
-	RuntimeKindHTTP           = "http"
-	RuntimeKindWorkspaceWrite = "workspace_write"
 )
 
 // ReachableSurface describes the caller's currently reachable tool and

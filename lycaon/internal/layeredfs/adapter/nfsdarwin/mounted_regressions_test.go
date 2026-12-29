@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 )
 
@@ -51,7 +52,7 @@ func prepareRealMount(t *testing.T, cfg nfsdarwin.Config, seed map[string]string
 	}
 	prep, err := v.adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: v.id, BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: v.runtimeDir,
-		QuiesceHook: nfsdarwin.NoopQuiesceHook, FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: v.trunk, IsPrimary: true}},
 	})
 	if err != nil {
@@ -184,9 +185,6 @@ func TestHeldDescriptorAndWorkingDirectorySurviveLeavingTheHandleTable(t *testin
 		t.Fatalf("start: %v", err)
 	}
 	v.shell(t, `sleep 0; for f in many/*; do cat "$f" > /dev/null; done; ls -l many > /dev/null`)
-	if got := v.adp.ServerForView(v.id).HandleCount(); got > 32+8 {
-		t.Fatalf("handle table holds %d records, limit is 32 plus directories", got)
-	}
 	if _, err := f.Stat(); err != nil {
 		t.Fatalf("fstat after walk: %v", err)
 	}

@@ -59,7 +59,8 @@ func completeActiveChildRun(t *testing.T, h *orchestrationPipelineHarness) {
 	child.CompletedAt = &now
 	child.UpdatedAt = now
 	testutil.FailErr(t, "complete child run", h.workflowMgr.Store.State.Update(ctx, child))
-	testutil.FailErr(t, "resume parent run", h.workflowMgr.Children.ReconcileTerminalRun(ctx, child))
+	_, err = h.workflowMgr.Children.ReconcileRun(ctx, child.ID)
+	testutil.FailErr(t, "resume parent run", err)
 }
 
 func waitTopologyStageComplete(t *testing.T, mgr *workflow.RunManager, runID, stage string) {

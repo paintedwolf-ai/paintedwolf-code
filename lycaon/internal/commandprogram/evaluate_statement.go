@@ -28,8 +28,11 @@ const (
 )
 
 func (f *frame) statements(ctx context.Context, list []commandsurface.Statement) (signal, error) {
-	for _, s := range list {
+	for i, s := range list {
 		sig, err := f.statement(ctx, s)
+		if f.halted(err) {
+			f.leave(list[i:]...)
+		}
 		if err != nil || sig.kind != signalNext || f.state.control.Exited() {
 			return sig, err
 		}
@@ -40,9 +43,10 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 // statement charges the visit before expanding or admitting anything inside it,
 // so even an empty loop body is bounded by host counters. Inside a pipeline
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
-func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (signal, error) {
-	if err := ctx.Err(); err != nil {
-		return signal{}, f.interrupt(err)
+func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig signal, err error) {
+	defer func() { err = f.state.latch.withRecordingError(err) }()
+	if ctx.Err() != nil {
+		return signal{}, f.interrupt(ctx)
 	}
 	run, err := f.state.control.ShouldRun(StatusSequence)
 	if err != nil || !run {
@@ -52,9 +56,28 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sign
 		return signal{}, err
 	}
 	if s.Background {
-		return signal{}, f.background(ctx, s)
+		err := f.background(ctx, s)
+		if f.halted(err) && !f.starts.wasHandedOver(statementPlace{f.parent.SourceUnitID, s.Span}) {
+			f.leave(within(s.Command)...)
+		}
+		return signal{}, err
 	}
+	start, err := f.arrive(ctx, s)
+	if err != nil {
+		return signal{}, err
+	}
+	rest := within(s.Command)
+	defer func() {
+		if startErr := start.end(ctx); startErr != nil && err == nil {
+			err = startErr
+		}
+		if f.halted(err) && f.starts.began(start.key) {
+			f.leave(rest...)
+		}
+	}()
 	inner := *f
+	inner.start = start
+	inner.rest = &rest
 	inner.errexitIgnored = f.errexitIgnored || s.Negated
 	inner.procSubst = newProcSubstScope(f.procSubst)
 	var descriptors *descriptorScope
@@ -66,7 +89,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sign
 			return signal{}, err
 		}
 	}
-	sig, err := inner.command(ctx, s)
+	sig, err = inner.command(ctx, s)
 	if descriptors != nil {
 		if !descriptors.opened.Load() && !descriptors.prevented && err == nil {
 			_, err = (&evaluatorOperation{frame: &inner, statement: s, fields: Fields{{Value: ":", Span: s.Span}}}).invoke(ctx)
@@ -200,8 +223,10 @@ func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c c
 			taken = ok
 		}
 		if taken {
+			*f.rest = branch.Then
 			return f.statements(ctx, branch.Then)
 		}
+		*f.rest = (*f.rest)[len(branch.Condition)+len(branch.Then):]
 	}
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "if", 0)
 }
@@ -238,8 +263,8 @@ func (f *frame) loopBody(ctx context.Context, body []commandsurface.Statement) (
 func (f *frame) whileLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.WhileLoop) (signal, error) {
 	status := 0
 	for {
-		if err := ctx.Err(); err != nil {
-			return signal{}, f.interrupt(err)
+		if ctx.Err() != nil {
+			return signal{}, f.interrupt(ctx)
 		}
 		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
 			return signal{}, err
@@ -264,10 +289,10 @@ func (f *frame) whileLoop(ctx context.Context, s commandsurface.Statement, c com
 }
 
 func (f *frame) forLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.ForLoop) (signal, error) {
-	items := f.Positional()
+	items := f.positional
 	if !c.Positional {
 		var fields Fields
-		prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+		prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 			var err error
 			fields, err = g.expandWords(ctx, c.Items)
 			return err
@@ -279,14 +304,14 @@ func (f *frame) forLoop(ctx context.Context, s commandsurface.Statement, c comma
 	}
 	status := 0
 	for _, item := range items {
-		if err := ctx.Err(); err != nil {
-			return signal{}, f.interrupt(err)
+		if ctx.Err() != nil {
+			return signal{}, f.interrupt(ctx)
 		}
 		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
 			return signal{}, err
 		}
 		if err := f.state.vars.Assign(ctx, c.Variable, item); err != nil {
-			return signal{}, f.expansionRefusal(s.SyntaxLocation, err)
+			return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, err)
 		}
 		sig, done, err := f.loopBody(ctx, c.Body)
 		status = f.state.control.Status()
@@ -317,7 +342,7 @@ func (f *frame) isolated(ctx context.Context, s commandsurface.Statement, list [
 	defer run.close(ctx)
 	g, release, err := f.isolate(ctx, nil)
 	if err != nil {
-		return f.stateRefusal(s.SyntaxLocation, err)
+		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer release()
 	g.parent, g.loops, g.returnable, g.pipelineRedirects = run.inv, 0, false, f.pipelineRedirects
@@ -376,7 +401,7 @@ func (s *frameState) compoundStatus(loc commandsurface.SyntaxLocation, command s
 
 // stateRefusal turns an expansion, variable or memory admission refusal into a
 // latched stop located at the refused word when the refusal names one.
-func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error {
+func (f *frame) stateRefusal(ctx context.Context, loc commandsurface.SyntaxLocation, err error) error {
 	var expansion *ExpansionError
 	if errors.As(err, &expansion) {
 		if expansion.Span != (toolcontract.SourceSpan{}) {
@@ -393,7 +418,11 @@ func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error
 		return f.refuse(loc, policycode.CommandLimitExceeded, "bounded program memory", err)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return f.interrupt(err)
+		if ctx.Err() != nil {
+			return f.interrupt(ctx)
+		}
+		_ = f.state.latch.RecordWithCause(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, true, InterruptProgramStopped)
+		return err
 	}
 	return err
 }
@@ -402,24 +431,24 @@ func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error
 // in order and runs the first matching body; no match is status 0.
 func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c commandsurface.CaseStatement) (signal, error) {
 	var subject string
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
-		subject, err = g.e.expander.ExpandScalar(ctx, g, c.Word)
+		subject, err = g.state.expander.ExpandScalar(ctx, g.scope(), c.Word)
 		return err
 	})
 	if prevented || err != nil {
 		return signal{}, err
 	}
 	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
-		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
+		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
-			prevented, err := f.expanding(item.SyntaxLocation, func(g *frame) error {
+			prevented, err := f.expanding(ctx, item.SyntaxLocation, func(g *frame) error {
 				var err error
-				value, err = g.e.expander.ExpandPattern(ctx, g, word)
+				value, err = g.state.expander.ExpandPattern(ctx, g.scope(), word)
 				return err
 			})
 			if prevented || err != nil {
@@ -427,15 +456,17 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 			}
 			matched, err := patterns.MatchPredicate(ctx, "glob", subject, value)
 			if err != nil {
-				return signal{}, f.stateRefusal(item.SyntaxLocation, err)
+				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)
 			}
 			if matched {
+				*f.rest = item.Body
 				if len(item.Body) == 0 {
 					return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
 				}
 				return f.statements(ctx, item.Body)
 			}
 		}
+		*f.rest = (*f.rest)[len(item.Body):]
 	}
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
 }

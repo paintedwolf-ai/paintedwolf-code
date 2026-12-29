@@ -49,7 +49,7 @@ func TestWorkerWritePublishesBoardByProjectIdentity(t *testing.T) {
 	board := &workerEventBoard{}
 	manager := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	manager.SetEventPublisher(&events.Publisher{Hub: hub, Board: board})
-	manager.Workers.Workspaces.AfterWorkerWrite(t.Context(), tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, HandoffSessionID: "session"}}, "file.go")
+	manager.Workers.Workspaces.AfterWorkerWrite(t.Context(), tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, HandoffSessionID: "session"}}, tools.WorkerFileObservationFacts{RelPath: "file.go"})
 	hub.FlushDebounced()
 	if board.projectID != testdbseed.DefaultProjectID {
 		t.Fatalf("board project = %q", board.projectID)
@@ -185,19 +185,17 @@ func workflowDomainFixture(v any) *WorkflowDomains {
 
 type phaseGuardWorkflowView struct {
 	stubWorkflowManifest
-	state workflowfacts.WorkflowPhaseGuardState
+	state workflowfacts.ReportPhase
 }
 
-func (v phaseGuardWorkflowView) ActivePhaseGuardState(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-	return v.state
+func (v phaseGuardWorkflowView) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
+	return v.state, nil
 }
 
-// AC-COMPAT-09: WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT fires on Markdown.
 func TestCloseoutBlocksCompletionReportBeforeReportPhase(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.WorkflowPhaseGuardState{
-		Phase:                 "ingest",
-		ReportCloseoutPending: true,
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{
+		Phase: "ingest", Declared: true, Ahead: true,
 	}}))
 
 	reject, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
@@ -213,28 +211,22 @@ func TestCloseoutBlocksCompletionReportBeforeReportPhase(t *testing.T) {
 
 func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.WorkflowPhaseGuardState{
-		Phase:                 "ingest",
-		ReportCloseoutPending: true,
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{
+		Phase: "ingest", Declared: true, Ahead: true,
 	}}))
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, guidance.CloseoutDraft{}, "implement_synthesis", true,
 	); blocked {
 		t.Fatal("a draft with no answer is no completion report")
 	}
-	// D3: the honest blocked report is the working escape.
+	// Literal verify text in prose does not bypass the report phase without a host-observed blocker.
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, phaseGuardDraft("Done.\n[verify: blocked - The scanner is unavailable]"), "implement_synthesis", true,
-	); blocked {
-		t.Fatal("a blocked verification must pass")
-	}
-	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
-		context.Background(), sess, phaseGuardDraft("Done.\n[verify: targeted - Ran it]"), "implement_synthesis", true,
 	); !blocked {
-		t.Fatal("only blocked is the escape")
+		t.Fatal("prose without a host-observed blocker must remain blocked before report phase")
 	}
 
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.WorkflowPhaseGuardState{Phase: "report"}}))
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{Phase: "report"}}))
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, phaseGuardDraft("Done."), "implement_synthesis", true,
 	); blocked {
@@ -245,10 +237,10 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 	sess := &api.Session{ID: "session-1", AgentType: "coordinator"}
 	gc := oartest.ToolCallContext("task", nil)
-	deps := workeradmission.WorkerCycleGuardDeps{PhaseGuardState: func(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-		return workflowfacts.WorkflowPhaseGuardState{
-			Phase: "ingest", PhaseObligationPending: true, PendingObligationKinds: []string{"scan"},
-		}
+	deps := workeradmission.WorkerCycleGuardDeps{PendingObligations: func(context.Context, string) (workflowfacts.PendingObligations, error) {
+		return workflowfacts.PendingObligations{
+			Phase: "ingest", Kinds: []string{"scan"},
+		}, nil
 	}}
 	if err := workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, workeradmission.TaskIdentity{}, gc); err != nil {
 		t.Fatalf("workeradmission.ObserveTaskDispatch: %v", err)
@@ -263,10 +255,10 @@ func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 
 func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	deps := workeradmission.WorkerCycleGuardDeps{PhaseGuardState: func(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-		return workflowfacts.WorkflowPhaseGuardState{
-			Phase: "ingest", PhaseObligationPending: true, PendingObligationKinds: []string{"scan"},
-		}
+	deps := workeradmission.WorkerCycleGuardDeps{PendingObligations: func(context.Context, string) (workflowfacts.PendingObligations, error) {
+		return workflowfacts.PendingObligations{
+			Phase: "ingest", Kinds: []string{"scan"},
+		}, nil
 	}}
 	reject, blocked, err := mgr.ToolPolicy.Block(
 		context.Background(), oar.AnchorCoordinatorPreInvoke, sess, "task",

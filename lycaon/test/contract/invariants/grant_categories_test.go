@@ -34,7 +34,11 @@ type spec struct{Category ApprovalGrantCategory}
 ` + tc.extra + `
 var approvalGrantCategoryRegistry=[]spec{{Category:Visible}` + tc.rows + "}",
 			})
-			invariantstest.Expect(t, invariants.Evaluate(corpus, rule), tc.want, 0)
+			result := invariants.Evaluate(corpus, rule)
+			invariantstest.Expect(t, result, tc.want, 0)
+			if tc.name == "missing member" {
+				invariantstest.ExpectSite(t, result.Violations, "internal/hitl/categories.go", 6, "Extra")
+			}
 		})
 	}
 }

@@ -176,10 +176,10 @@ func TestCredentialFileAdmissionSanitizesRejectionAndPreservesRetryableCoverageI
 		tc.Identity.ProjectID = "project"
 		tc.Effects.CredentialFiles = &unavailableCredentialIndex{
 			failure: &projectroot.CoverageIssue{
-				Message:   "File watcher coverage was lost while screening project root \"main\".",
-				Reason:    projectroot.CoverageReasonCoverageLost,
+				Message:   "Credential evidence storage failed for project root \"main\".",
+				Reason:    projectroot.CoverageReasonStorageFailed,
 				Retryable: true,
-				Cause:     projectroot.ErrCoverageLost,
+				Cause:     projectroot.ErrCoverageStorage,
 			},
 		}
 		_, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tc)
@@ -187,7 +187,7 @@ func TestCredentialFileAdmissionSanitizesRejectionAndPreservesRetryableCoverageI
 		if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || !reject.Retryable {
 			t.Fatalf("reject = %+v (err=%v), want retryable CoverageIssue reject", reject, err)
 		}
-		if reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore || reject.Data["coverage_reason"] != projectroot.CoverageReasonCoverageLost {
+		if reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore || reject.Data["coverage_reason"] != projectroot.CoverageReasonStorageFailed {
 			t.Fatalf("reject data = %+v", reject.Data)
 		}
 	})

@@ -374,7 +374,7 @@ func TestSubstitutionBounds(t *testing.T) {
 	_, err := f.run(t, t.Context(), nested)
 	assertLimit(t, err, "substitution_depth", limits["substitution_depth"], limits["substitution_depth"]+1)
 	f = newEvalFixture(t)
-	f.ports.Input = fakeInput{"big": strings.Repeat("z", int(limits["substitution_bytes"])+1)}
+	f.log.bindings.Input = fakeInput{"big": strings.Repeat("z", int(limits["substitution_bytes"])+1)}
 	_, err = f.run(t, t.Context(), "x=$(cat < big); echo never")
 	assertLimit(t, err, "substitution_bytes", limits["substitution_bytes"], limits["substitution_bytes"]+1)
 	if slices.Contains(f.log.argv(), "echo never") {
@@ -412,7 +412,7 @@ func (d compoundCloseDispatch) Fork(ctx context.Context) (Dispatch, func(), erro
 	child, release, err := d.Dispatch.Fork(ctx)
 	return compoundCloseDispatch{Dispatch: child, joined: d.joined, failure: d.failure}, release, err
 }
-func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	if request.Argv[0].Value != "cat" {
 		return d.Dispatch.Invoke(ctx, request, streams)
 	}
@@ -428,7 +428,7 @@ func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequ
 			err = fmt.Errorf("synthetic utility diagnostic: %w", err)
 		}
 	}
-	return result, err
+	return Produced(result, err)
 }
 func TestPipelineWrappedCloseCannotPublish(t *testing.T) {
 	for _, joined := range []bool{false, true} {
@@ -455,5 +455,37 @@ func TestPipelineWrappedCloseCannotPublish(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+// TestReadTakesOneRecord covers where a record ends and what a backslash
+// keeps, up to the largest record the catalog admits.
+func TestReadTakesOneRecord(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input, text string
+		raw         bool
+		complete    bool
+		limited     bool
+	}{
+		{input: "ab\ncd", text: "ab", complete: true},
+		{input: "ab", text: "ab"},
+		{input: `a\ b` + "\n", text: "a b", complete: true},
+		{input: `a\ b` + "\n", text: `a\ b`, raw: true, complete: true},
+		{input: "a\\\nb\n", text: "ab", complete: true},
+		{input: `ab\`, text: `ab\`},
+		{input: "abcd\n", text: "abcd", complete: true},
+		{input: "abcde\n", limited: true},
+		{input: `abcd\e` + "\n", limited: true},
+	} {
+		record, err := recordReader{input: strings.NewReader(tc.input), limit: 4, delimiter: '\n', raw: tc.raw}.read(t.Context())
+		var limit *StreamLimitError
+		if errors.As(err, &limit) != tc.limited || !tc.limited && err != nil {
+			t.Errorf("%q: error %v, want limited %t", tc.input, err, tc.limited)
+			continue
+		}
+		if string(record.text) != tc.text || record.complete != tc.complete || len(record.escaped) != len(record.text) {
+			t.Errorf("%q: %q complete %t, want %q %t", tc.input, record.text, record.complete, tc.text, tc.complete)
+		}
 	}
 }

@@ -27,7 +27,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Registry implements ProviderRegistry with catalog + credentials.
+// Registry resolves model providers from the catalog and credentials.
 type Registry struct {
 	registryCatalog
 }
@@ -443,7 +443,7 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
 	entry := cloneCatalogEntry(item.Spec)
-	driver, err := newDriverForEntry(ctx, providerBuild{localRuntime: r.localRuntime, cloudflareUsage: r.cloudflareUsage, discoveryClient: r.discoveryClient, entry: entry})
+	driver, err := newDriverForEntry(ctx, providerBuild{localRuntime: r.localRuntime, entry: entry})
 	if err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
 	}
@@ -499,8 +499,6 @@ func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSe
 	}
 	return streamWithAdmission(ctx, p, dispatchedRequest(req, sel.Model), adm)
 }
-
-var _ modelcall.ProviderRegistry = (*Registry)(nil)
 
 type unwiredSecretScreen struct{}
 

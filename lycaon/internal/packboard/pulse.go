@@ -3,6 +3,7 @@ package packboard
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,7 @@ func PulseFingerprint(snap api.BoardSnapshot, now time.Time) string {
 		ScanPulseSig(snap.Scans),
 		StandingFlagsPulseSig(StandingFlagsFromSnapshot(snap)),
 		ReservationPulseSig(ReservationsFromSnapshot(snap)),
+		strconv.FormatBool(ReservationsUnread(snap)),
 	}, "|")
 }
 

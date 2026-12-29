@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,7 +34,7 @@ type Summaries struct {
 	sessionStore    Sessions
 	transcriptStore Transcript
 	evidenceStore   Evidence
-	tasks           TaskReader
+	tasks           workerresults.TaskLookup
 	limits          SummaryLimits
 	decisions       SummaryDecisions
 	verification    SummaryVerification
@@ -45,7 +46,6 @@ type Summaries struct {
 	workspaceCheck  workercompletion.WorkspaceChangeChecker
 	workflowHints   *guidance.HintConfig
 	oarPipeline     *oar.GuardPipeline
-	inspectChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
 	inspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	overlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	overlayPending  func(context.Context, *api.WorkerTask) bool
@@ -63,7 +63,7 @@ type SummaryPorts struct {
 	SessionStore    Sessions
 	TranscriptStore Transcript
 	EvidenceStore   Evidence
-	Tasks           TaskReader
+	Tasks           workerresults.TaskLookup
 	Limits          SummaryLimits
 	Decisions       SummaryDecisions
 	Verification    SummaryVerification
@@ -71,18 +71,17 @@ type SummaryPorts struct {
 	Delivery        SummaryDelivery
 	Cards           ParentCards
 	Digests         *Digests
-	InspectChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
 	InspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	OverlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	OverlayPending  func(context.Context, *api.WorkerTask) bool
 }
 
 func NewSummaries(p SummaryPorts) *Summaries {
-	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectChanges: p.InspectChanges, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
+	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
-func (m *Summaries) SetTasks(p TaskReader)           { m.tasks = p }
-func (m *Summaries) SetDecisions(p SummaryDecisions) { m.decisions = p }
-func (m *Summaries) SetGrounding(p GroundingReset)   { m.grounding = p }
+func (m *Summaries) SetTasks(p workerresults.TaskLookup) { m.tasks = p }
+func (m *Summaries) SetDecisions(p SummaryDecisions)     { m.decisions = p }
+func (m *Summaries) SetGrounding(p GroundingReset)       { m.grounding = p }
 func (m *Summaries) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.workspaceCheck = check
 	m.workflowHints = hints

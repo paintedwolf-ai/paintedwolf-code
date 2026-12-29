@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -17,53 +17,66 @@ import (
 
 // ChangeReportDeps loads host observations for worker reports.
 type ChangeReportDeps struct {
-	Messages   func(ctx context.Context, childSessionID string) ([]api.Message, error)
-	SourceRuns func(ctx context.Context, childSessionID string) ([]workercompletion.WorkerInvocationReceipt, error)
+	Messages func(ctx context.Context, childSessionID string) ([]api.Message, error)
 }
 
-func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason string, deps ChangeReportDeps) api.WorkerResult {
-	// A concurrent stop may have already observed and released the workspace.
-	if task.Status == api.WorkerStatusCanceled && task.Result != nil && task.Result.ChangeReport != nil {
-		return *task.Result
+// A concurrent stop may have already observed and released the workspace.
+func copyCanceledResult(task *api.WorkerTask, result *api.WorkerResult) bool {
+	if result == nil || task.Status != api.WorkerStatusCanceled || task.Result == nil || task.Result.ChangeReport == nil {
+		return false
 	}
-	report := BuildChangeReport(ctx, task, deps)
-	return api.WorkerResult{
-		Status: "canceled", Response: "canceled",
-		Summary: cancellationSummary(task, reason, report), ChangeReport: &report,
+	*result = *task.Result
+	return true
+}
+
+func hostCancellationResult(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerResult {
+	var result api.WorkerResult
+	if copyCanceledResult(&task, &result) {
+		return result
 	}
+	// A mutable folder is inspected under the settlement lock. Until that
+	// happens only the receipts are known.
+	var report api.WorkerChangeReport
+	if inspect, err := needsRoundInspection(&task); err != nil || inspect {
+		proof := workercompletion.BuildWorkerCompletionProof(deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
+		report = api.WorkerChangeReport{
+			MutationTools: proof.MutationTools, SurveyTools: proof.SurveyTools,
+			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
+		}
+	} else {
+		report = BuildChangeReport(ctx, task, deps)
+	}
+	return api.WorkerResult{Status: "canceled", Response: "canceled", ChangeReport: &report}
 }
 
 // Recovered and self-canceled jobs retain the same host observations as explicit stops.
-func cancellationResultForJob(ctx context.Context, queue WorkerQueue, jobID string, deps ChangeReportDeps) *api.WorkerResult {
-	task, ok := queue.Get(jobID)
-	if !ok || task.Status.IsTerminal() {
-		return nil
+func cancellationResultForJob(ctx context.Context, tasks WorkerTasks, jobID string, deps ChangeReportDeps) (*api.WorkerResult, error) {
+	task, ok, err := tasks.ReadTask(ctx, jobID)
+	if err != nil || !ok || task.Status.IsTerminal() {
+		return nil, err
 	}
-	result := hostCancellationResult(ctx, *task, "", deps)
-	return &result
+	result := hostCancellationResult(ctx, *task, deps)
+	return &result, nil
+}
+
+func (deps ChangeReportDeps) messages(ctx context.Context, sessionID string) []api.Message {
+	if deps.Messages != nil && strings.TrimSpace(sessionID) != "" {
+		if msgs, err := deps.Messages(ctx, sessionID); err == nil {
+			return msgs
+		}
+	}
+	return nil
 }
 
 // BuildChangeReport compiles a worker's host-observed changes.
 func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerChangeReport {
-	var childMessages []api.Message
-	if deps.Messages != nil && strings.TrimSpace(task.ChildSessionID) != "" {
-		if msgs, err := deps.Messages(ctx, task.ChildSessionID); err == nil {
-			childMessages = msgs
-		}
-	}
-	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
+	childMessages := deps.messages(ctx, task.ChildSessionID)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
-	var suggested []string
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		suggested = paths
-	} else {
-		suggested = task.Files
-	}
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
-		suggested,
-		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
+		workercompletion.SuggestedPaths(&task),
+		workercompletion.SourceRevision{},
 	)
 	if summaryErr != nil {
 		inspectErr = summaryErr
@@ -82,13 +95,14 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	}
 }
 
-// SourceEvidenceContext supplies source identity for advisory validation evidence.
+// SourceEvidenceContext loads the checks compared with a saved worker result.
 type SourceEvidenceContext struct {
 	// Workspaces owns the observation trackers that invalidate receipts made stale by source changes.
 	// Without it no receipt can be proved current, so evidence is unmet.
 	Workspaces      *workerworkspace.Service
 	DeclaredCommand func(context.Context, *api.WorkerTask) string
-	SourceRevision  func(context.Context, *api.WorkerTask) workercompletion.SourceRevision
+	JobMessages     func(context.Context, string, string) ([]api.Message, error)
+	SourceRuns      func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 
 func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {
@@ -96,13 +110,6 @@ func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask
 		return ""
 	}
 	return g.DeclaredCommand(ctx, task)
-}
-
-func (g SourceEvidenceContext) revision(ctx context.Context, task *api.WorkerTask) workercompletion.SourceRevision {
-	if g.SourceRevision == nil {
-		return workercompletion.SourceRevision{}
-	}
-	return g.SourceRevision(ctx, task)
 }
 
 // CancelToolDeps wires the coordinator worker_cancel tool.
@@ -133,7 +140,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		result := map[string]any{}
 		outcome := api.ActionResultOutcomeCanceled
 		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Queue, jobID)
+			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
 			if err != nil {
 				return err
@@ -141,7 +148,9 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 			if !out.Status.IsTerminal() {
 				outcome = api.ActionResultOutcomeCancellationRequested
 			}
-			result["status"], result["change_report"], result["result"] = out.Status, out.Report, out.Result
+			result["status"] = out.Status
+			result["change_report"] = workerresults.PublicReport(out.Report)
+			result["result"] = workerresults.PublicResult(&out.Result)
 			return nil
 		}
 		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
@@ -184,7 +193,7 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 			return "", workerToolReject("answer_decision", name, "", err)
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, svc.Queue, jobID)
+		captureWorkerSubject(tctx, svc.Tasks, jobID)
 		out, err := svc.AnswerJob(ctx, strings.TrimSpace(tctx.Identity.SessionID), name, jobID, answer, resolvedBy)
 		if err != nil {
 			return "", err

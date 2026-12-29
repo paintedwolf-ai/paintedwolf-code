@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -111,6 +112,11 @@ func (txn *Transaction) validateJournal(tx transactionJournal) error {
 			return ErrInvalidManifest
 		}
 	}
+	for record, slot := range tx.PriorRecords {
+		if !slices.Contains(tx.Records, record) || !safeComponent(slot) {
+			return ErrInvalidManifest
+		}
+	}
 	seen := map[layeredfs.QualifiedPath]bool{}
 	byPath := make(map[layeredfs.QualifiedPath]targetUndo, len(tx.Targets))
 	for _, target := range tx.Targets {
@@ -122,6 +128,15 @@ func (txn *Transaction) validateJournal(tx transactionJournal) error {
 		}
 		seen[target.Path] = true
 		if !validImage(target.Before) || !validImage(target.After) {
+			return ErrInvalidManifest
+		}
+		if target.BeforeID != "" && (target.Before.Kind != layeredfs.EntryDirectory || target.Before.Mode == target.Before.workingMode()) {
+			return ErrInvalidManifest
+		}
+		if target.AfterID != "" && target.After.Mode == target.After.workingMode() {
+			return ErrInvalidManifest
+		}
+		if target.ParentOnly && (target.BeforeID == "" || !sameTarget(target.Before, target.After) || target.AfterID != "" && target.BeforeID != target.AfterID) {
 			return ErrInvalidManifest
 		}
 		if target.After.HardLinkSource != nil || target.After.HardLinkGroup != "" || target.After.RetainedSlot != "" {
@@ -245,7 +260,7 @@ func (txn *Transaction) validateTargets(tx transactionJournal) error {
 		if !filepath.IsLocal(target.Path.Rel) || target.Path.Rel == "." {
 			return ErrInvalidManifest
 		}
-		if err := txn.captureTree(target.Path, known); err != nil {
+		if err := txn.captureScope(target.Path, known, target.replacesFolder()); err != nil {
 			return err
 		}
 		if err := txn.validateRetainedSlot(target.Path, target.Before); err != nil {
@@ -292,4 +307,10 @@ func validateRetainedDirEntries(dir string, expected map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// A folder taken away and recreated is absent between its two images.
+func (target targetUndo) replacesFolder() bool {
+	before, after := target.Before.Kind == layeredfs.EntryDirectory, target.After.Kind == layeredfs.EntryDirectory
+	return before != after || before && slices.ContainsFunc(target.Prior, func(image targetImage) bool { return image.Kind == layeredfs.EntryAbsent })
 }

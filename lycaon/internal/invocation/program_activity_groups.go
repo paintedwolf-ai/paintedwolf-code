@@ -86,34 +86,6 @@ func activityStatusCode(g activityGroup, rule activityRule, state api.CommandAct
 	return &v
 }
 
-// Precedence over folded steps decides the row state; membership never does.
-var activityStateRank = map[api.CommandActivityState]int{
-	api.CommandActivityStateUnknown:     0,
-	api.CommandActivityStateCompleted:   0,
-	api.CommandActivityStateFailed:      1,
-	api.CommandActivityStateInterrupted: 2,
-	api.CommandActivityStateRefused:     3,
-	api.CommandActivityStateRunning:     4,
-	api.CommandActivityStateWaiting:     5,
-}
-
-func activityStepState(c activityCounts) api.CommandActivityState {
-	switch {
-	case c.waiting > 0:
-		return api.CommandActivityStateWaiting
-	case c.running > 0:
-		return api.CommandActivityStateRunning
-	case c.refused > 0:
-		return api.CommandActivityStateRefused
-	case c.interrupted > 0:
-		return api.CommandActivityStateInterrupted
-	case c.failed > 0:
-		return api.CommandActivityStateFailed
-	default:
-		return api.CommandActivityStateCompleted
-	}
-}
-
 func activityStateOutcome(state api.CommandActivityState) string {
 	switch state {
 	case api.CommandActivityStateWaiting:
@@ -153,10 +125,6 @@ func appendActivityStep(a *api.CommandActivity, g activityGroup) {
 	a.ExecutionIDs = append(a.ExecutionIDs, g.input.receipt.ID)
 	a.Spans = append(a.Spans, g.input.span)
 	a.Steps = append(a.Steps, api.CommandActivityStep{ID: g.input.receipt.ID, Command: activityStepLabel(g), Count: c.total, Running: c.running, Waiting: c.waiting, Failed: c.failed, Refused: c.refused, Interrupted: c.interrupted, State: state, Outcome: outcome})
-	if activityStateRank[state] > activityStateRank[a.State] {
-		a.State, a.Outcome = state, activityStateOutcome(state)
-		a.StatusCode = nil
-	}
 }
 
 type activityProgramState int
@@ -297,6 +265,17 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 			}
 		}
 	}
+	for i := range result {
+		a := &result[i]
+		counts := activityRowCounts(*a)
+		if state := activityStepState(counts); state != a.State {
+			a.State, a.Outcome = state, activityStateOutcome(state)
+			a.StatusCode = nil
+		}
+		if a.State == api.CommandActivityStateFailed && counts.refused == 0 {
+			a.Outcome = failedActivityOutcome(*a)
+		}
+	}
 	for i, g := range groups {
 		if !primary[i] || g.input.operation != backgroundOperation {
 			continue
@@ -304,12 +283,6 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 		// A launch whose job already ran reports the job's outcome, not its start.
 		if a := &result[positions[i]]; a.State == api.CommandActivityStateCompleted && len(a.Steps) > 1 {
 			a.Outcome = activityStateOutcome(a.State)
-		}
-	}
-	for i := range result {
-		a := &result[i]
-		if a.State == api.CommandActivityStateFailed {
-			a.Outcome = failedActivityOutcome(*a)
 		}
 	}
 	return result

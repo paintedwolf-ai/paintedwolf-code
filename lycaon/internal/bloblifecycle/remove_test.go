@@ -1,6 +1,7 @@
 package bloblifecycle
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,5 +91,33 @@ func TestRemoveTreeRejectsSymlinkParentAndToleratesMissing(t *testing.T) {
 	testutil.FailErr(t, "write file root", os.WriteFile(notDirRoot, []byte("x"), 0o600))
 	if err := RemoveTree(notDirRoot, filepath.Join(notDirRoot, "child")); err == nil {
 		t.Fatal("RemoveTree accepted regular file as data root")
+	}
+}
+
+func TestRemoveTreeRemovesEverythingBesideAnEntryItCannotRemove(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "drafts", "removal")
+	locked := filepath.Join(target, "locked")
+	for _, name := range []string{"a.txt", "folder/nested.txt", "locked/kept.txt", "z.txt"} {
+		path := filepath.Join(target, name)
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o700))
+		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(name), 0o600))
+	}
+	testutil.FailErr(t, "lock folder", os.Chmod(locked, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	if err := RemoveTree(root, target); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("RemoveTree error = %v want permission denied", err)
+	}
+	entries, err := os.ReadDir(target)
+	testutil.FailErr(t, "read target", err)
+	if len(entries) != 1 || entries[0].Name() != "locked" {
+		t.Fatalf("remaining entries = %v want only the locked folder", entries)
+	}
+
+	testutil.FailErr(t, "unlock folder", os.Chmod(locked, 0o700))
+	testutil.FailErr(t, "remove the rest", RemoveTree(root, target))
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target remains: %v", err)
 	}
 }

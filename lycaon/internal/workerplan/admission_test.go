@@ -1,9 +1,13 @@
 package workerplan_test
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -161,6 +165,81 @@ func TestRoundsAreRefusedOnARunThatCannotTakeWork(t *testing.T) {
 	}
 }
 
+// closeFirstHandle runs onBegin once, before the next transaction.
+type closeFirstHandle struct {
+	db.Handle
+	onBegin func()
+}
+
+func (h *closeFirstHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if onBegin := h.onBegin; onBegin != nil {
+		h.onBegin = nil
+		onBegin()
+	}
+	return h.Handle.BeginTx(ctx, opts)
+}
+
+// A worker that a person closes at the same moment is out of the way as well.
+func TestClosingAWorkerSomebodyJustClosedIsDone(t *testing.T) {
+	for name, closes := range map[string]func(t *testing.T, env *planEnv) error{
+		"superseding a settled worker": func(t *testing.T, env *planEnv) error {
+			_, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+				Actor:    env.coord,
+				WorkerOp: workerrecords.Op{ID: "worker-w1-next"},
+				RoundOp:  workerrecords.Op{ID: "round-w1-next"},
+				WorkerSpec: workerrecords.WorkerSpec{
+					Name: "w1-next", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+					WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w1",
+				},
+				RoundSpec: workerrecords.RoundSpec{JobID: "job-w1-next", ExecutionTarget: "local"},
+				BeforeCreate: func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
+					return env.svc.SupersedeSettledWorkflowWorkerTx(ctx, tx, env.coord, workerrecords.Op{ID: "supersede"}, "run-1", "implement", "w1")
+				},
+				InsertJob: func(ctx context.Context, tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'pending', '', 'next', 'next', '2026-01-01T00:00:00Z')`,
+						"job-w1-next", testdbseed.DefaultProjectID, env.coord.SessionID)
+					return err
+				},
+			})
+			return err
+		},
+		"planning without its work": func(t *testing.T, env *planEnv) error {
+			env.blueprintWith(gatesPlan, `[{"id":"w2","title":"Second","files":["pkg/b.go"]}]`)
+			_, err := env.plan(t, "op-2", gatesPlan)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newPlanEnv(t)
+			env.workflowRun(t, "run-1", "implement")
+			env.blueprintWith(gatesPlan, `[{"id":"w1","title":"First","files":["pkg/a.go"]}]`)
+			_, err := env.plan(t, "op-1", gatesPlan)
+			testutil.FailErr(t, "plan", err)
+			w, _, found, err := env.prepare(t, "w1")
+			if err != nil || !found {
+				t.Fatalf("planned worker found = %t, %v", found, err)
+			}
+			if name == "superseding a settled worker" {
+				env.startRound(t, w.ID, "job-w1")
+				env.settleRound(t, "job-w1")
+			}
+			person := env.records
+			env.records = workerrecords.New(&closeFirstHandle{Handle: env.db, onBegin: func() {
+				_, err := person.Close(t.Context(), env.coord, workerrecords.Op{ID: "person"}, w.ID, "not needed")
+				testutil.FailErr(t, "close by a person", err)
+			}})
+			env.svc, err = workerplan.New(env.deps())
+			testutil.FailErr(t, "new plan service", err)
+			testutil.FailErr(t, name, closes(t, env))
+			closed, err := person.Worker(t.Context(), env.coord, w.ID)
+			testutil.FailErr(t, "reload", err)
+			if closed.ClosedReason != "not needed" {
+				t.Fatalf("worker closed as %q want the person's reason", closed.ClosedReason)
+			}
+		})
+	}
+}
+
 func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 	env := newPlanEnv(t)
 	env.workflowRun(t, "run-1", "implement")
@@ -171,7 +250,30 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 	env.startRound(t, busy.ID, "job-busy")
 
 	for _, workID := range []string{"w1", "w2"} {
-		testutil.FailErr(t, "supersede "+workID, env.svc.SupersedeSettledWorkflowWorker(t.Context(), env.coord, workerrecords.Op{ID: "sup-" + workID}, "run-1", "implement", workID))
+		jobID := "job-next-" + workID
+		_, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+			Actor:    env.coord,
+			WorkerOp: workerrecords.Op{ID: "worker-next-" + workID},
+			RoundOp:  workerrecords.Op{ID: "round-next-" + workID},
+			WorkerSpec: workerrecords.WorkerSpec{
+				Name: "next-" + workID, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+				WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: workID,
+			},
+			RoundSpec: workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"},
+			BeforeCreate: func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
+				return env.svc.SupersedeSettledWorkflowWorkerTx(ctx, tx, env.coord, workerrecords.Op{ID: "sup-" + workID}, "run-1", "implement", workID)
+			},
+			InsertJob: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'pending', '', 'next', 'next', '2026-01-01T00:00:00Z')`,
+					jobID, testdbseed.DefaultProjectID, env.coord.SessionID)
+				return err
+			},
+		})
+		if workID == "w1" {
+			testutil.FailErr(t, "start replacement for w1", err)
+		} else if !errors.Is(err, workerrecords.ErrBindingTaken) {
+			t.Fatalf("start replacement for unsettled w2 = %v, want ErrBindingTaken", err)
+		}
 	}
 	for id, wantReason := range map[string]string{done.ID: "superseded", busy.ID: ""} {
 		w, err := env.records.Worker(t.Context(), env.coord, id)

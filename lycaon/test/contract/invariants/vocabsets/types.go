@@ -5,6 +5,9 @@ package vocabsets
 import (
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // LiteralSet is one literal collection of two or more distinct string members
@@ -32,6 +35,23 @@ type LiteralSet struct {
 	// ValidatedPolicyCodes records that a Python literal collection is passed
 	// directly to an unshadowed stock vocab_catalog.require_live_policy_codes call.
 	ValidatedPolicyCodes bool
+}
+
+// site locates the collection under key.
+func (s LiteralSet) site(key string) snib.InputSite {
+	return snib.InputSite{File: s.File, Line: s.Line, Key: key}
+}
+
+// setIssue is one located problem found while proving a relationship.
+type setIssue struct {
+	site snib.InputSite
+	text string
+}
+
+func reportIssues(r *invariants.Run, issues []setIssue) {
+	for _, issue := range issues {
+		r.ReportInput(issue.site, "%s", issue.text)
+	}
 }
 
 // isGeneratedPath reports whether a repo-relative path is a generated file

@@ -363,3 +363,26 @@ func TestSourceIndexReportsExistingPathsOutsideEveryRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceIndexSearchRanksAndCapsAPage(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"a/b/alpha.go", "a-b/alpha_extra.go", "docs/notes.md"} {
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir parent", os.MkdirAll(filepath.Dir(abs), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(abs, []byte("x"), 0o600))
+	}
+	p := &Project{ID: "p-shared", Roots: []Root{{ID: "r1", Path: root}}}
+	catalog := sourceIndexTestCatalog(t)
+	warmSourceIndex(t, catalog, p)
+	snapshot := (&SourceIndexCache{catalog: catalog}).Snapshot(t.Context(), p)
+	defer snapshot.Close()
+
+	matches, err := SearchSourceIndex(t.Context(), snapshot, SourceQuery{Path: "alpha"}, SourcePathStyle{}, "r1", nil, 10)
+	testutil.FailErr(t, "ranked search", err)
+	if len(matches) != 2 || matches[0].Path != "a/b/alpha.go" || matches[1].Path != "a-b/alpha_extra.go" {
+		t.Fatalf("ranking: %+v", matches)
+	}
+	if _, err := SearchSourceIndex(t.Context(), snapshot, SourceQuery{Path: "alpha"}, SourcePathStyle{}, "r1", nil, 202); err == nil {
+		t.Fatal("search accepted a page above its cap")
+	}
+}

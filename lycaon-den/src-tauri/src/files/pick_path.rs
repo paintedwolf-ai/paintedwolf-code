@@ -62,12 +62,13 @@ pub async fn pick_path(
     let Some((path, mode)) = picked else {
         return Ok(None);
     };
+    let path_text = picked_path_text(&path)?;
     let grant = match mode {
         Some(mode) => Some(picked_file::mint(&path, mode)?),
         None => None,
     };
     Ok(Some(PickedPath {
-        path: path.to_string_lossy().into_owned(),
+        path: path_text,
         grant,
     }))
 }
@@ -103,9 +104,10 @@ pub async fn pick_paths(
 
     let mut out = Vec::with_capacity(picked.len());
     for path in picked {
+        let path_text = picked_path_text(&path)?;
         let grant = picked_file::mint(&path, GrantMode::Read)?;
         out.push(PickedPath {
-            path: path.to_string_lossy().into_owned(),
+            path: path_text,
             grant: Some(grant),
         });
     }
@@ -141,6 +143,7 @@ fn select_paths(
         if !valid_selection(path, Some(GrantMode::Read)) {
             return Err("The selected location does not match the requested file access".into());
         }
+        picked_path_text(path)?;
     }
     Ok(paths)
 }
@@ -172,7 +175,14 @@ fn select_path(
     if !valid_selection(&path, mode) {
         return Err("The selected location does not match the requested file access".into());
     }
+    picked_path_text(&path)?;
     Ok(Some((path, mode)))
+}
+
+fn picked_path_text(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "The selected location cannot be represented as UTF-8 text".into())
 }
 
 impl PickOptions {

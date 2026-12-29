@@ -20,10 +20,8 @@ type aiPricingSource struct {
 	maxBytes int64
 }
 
-func (s *aiPricingSource) ID() string    { return s.cfg.ID }
-func (s *aiPricingSource) Kind() string  { return s.cfg.Kind }
-func (s *aiPricingSource) Label() string { return s.cfg.Label }
-func (s *aiPricingSource) URL() string   { return s.cfg.URL }
+func (s *aiPricingSource) ID() string  { return s.cfg.ID }
+func (s *aiPricingSource) URL() string { return s.cfg.URL }
 
 func (s *aiPricingSource) Fetch(ctx context.Context) (RateTable, error) {
 	bodies := make([][]byte, 0, 8)

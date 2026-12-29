@@ -48,7 +48,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	e.observeRunningConfinement()
 	if out := e.callTC.Effects.Out; out != nil {
 		if stamped.Observation.Applied {
-			out.Facts.Confine.Refusals = confine.SandboxRefusals{}
+			out.Facts.Confine = out.Facts.Confine.WithoutStageReports()
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
 	}
@@ -203,7 +203,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.settlement.releaseFeedback != nil {
 		settled.ReleaseNotices = e.releaseNotices
 	}
-	settled.ProgramStop.Code = outcome.StopCode
+	settled.ProgramStop.Code, settled.ProgramStop.Unstarted = outcome.StopCode, e.settlement.unstarted
 	if refusal := outcome.Refusal; refusal != nil {
 		settled.ProgramStop.Code, settled.ProgramStop.Feedback = refusal.Code, refusal.Feedback
 	}

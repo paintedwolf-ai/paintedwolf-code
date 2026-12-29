@@ -10,6 +10,7 @@ type WorkerLegContext struct {
 	PhaseID            string
 	TopologyPattern    string
 	CompletionCriteria []string
+	WorkspaceKind      api.WorkerWorkspaceKind
 	RequiresIsolation  bool
 	FailedLeaves       []string
 	Checklist          []string
@@ -20,8 +21,10 @@ type WorkerLegContext struct {
 	SiblingNotesAfter  int64
 	SiblingNotes       []SiblingNote
 	ReservedPaths      []ReservedPath
-	AgentsMDMessage    api.Message
-	LayoutTopLevel     []string
+	// ReservedPathsUnread says that the siblings' holds could not be read.
+	ReservedPathsUnread bool
+	AgentsMDMessage     api.Message
+	LayoutTopLevel      []string
 	// ReviewHandle names the sealed result a reviewer reads; ReviewWorker
 	// the worker that delivered it.
 	ReviewHandle string

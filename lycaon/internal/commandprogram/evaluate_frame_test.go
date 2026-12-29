@@ -3,12 +3,39 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+func TestChildWildcardMatchesCountAgainstTheProgram(t *testing.T) {
+	f := newEvalFixture(t)
+	limit := expansionLimitsFixture(t).globMatches
+	f.log.globs = memoryFiles{"": nil, "a": namedEntries("m", int(limit)), "b": namedEntries("m", 1)}
+	ctx := t.Context()
+	e := &evaluation{ports: f.ports, programName: "wildcards"}
+	e.waits = newExecutionWaits(ctx, SystemClock(), nil, func(error) {})
+	parent, closeParent, err := e.rootFrame(ctx)
+	testutil.FailErr(t, "create parent frame", err)
+	defer closeParent()
+	child, closeChild, err := parent.isolate(ctx, nil)
+	testutil.FailErr(t, "fork child frame", err)
+	defer closeChild()
+	fields, err := child.state.expander.ExpandFields(ctx, child.scope(), parsedWords(t, ": a/*")[1])
+	testutil.FailErr(t, "expand child wildcard", err)
+	if int64(len(fields)) != limit {
+		t.Fatalf("child matched %d files, want %d", len(fields), limit)
+	}
+	_, err = parent.state.expander.ExpandFields(ctx, parent.scope(), parsedWords(t, ": b/*")[1])
+	var refused *ExpansionError
+	if !errors.As(err, &refused) || refused.Limit != "glob_matches" || refused.Maximum != limit {
+		t.Fatalf("parent expansion past the shared match limit: %v", err)
+	}
+}
 
 func TestIsolatedFrameRefusesPrefixAdmissionBeforeDispatchFork(t *testing.T) {
 	const entryBytes = int64(variableBytes + len("NAME") + len("value"))
@@ -29,7 +56,7 @@ func TestIsolatedFrameRefusesPrefixAdmissionBeforeDispatchFork(t *testing.T) {
 			parent, closeParent, err := evaluation.rootFrame(t.Context())
 			testutil.FailErr(t, "create parent frame", err)
 			defer closeParent()
-			parent.prefix = map[string]string{"NAME": "value"}
+			parent.prefix = map[string]scalarAssignment{"NAME": {value: "value"}}
 			child, release, err := parent.isolate(t.Context(), nil)
 			if release != nil {
 				defer release()
@@ -52,6 +79,9 @@ type capturedSettlementRecorder struct {
 	settlements       int
 }
 
+func (r *capturedSettlementRecorder) ReachNode(context.Context, commandsurface.NodeID) error {
+	return nil
+}
 func (r *capturedSettlementRecorder) BeginExecution(ctx context.Context, invocation toolcontract.OperationInvocation, _ string) error {
 	r.admitted, r.identity = ctx, invocation.Identity
 	return nil
@@ -86,5 +116,86 @@ func TestRecordedSettlementKeepsAdmissionMetadataAfterCancellation(t *testing.T)
 	child.close(t.Context())
 	if recorder.settlements != 1 || recorder.admitted.Err() == nil || recorder.settled == nil || recorder.settled.Err() != nil || recorder.settled.Done() != nil || recorder.settled.Value(operationKey{}) != "admitted-operation" {
 		t.Fatalf("settlement lost captured context or once-only physical completion: settlements=%d admitted=%v settled=%v", recorder.settlements, recorder.admitted, recorder.settled)
+	}
+}
+
+// substitutionRefuser fails to record substitutions.
+type substitutionRefuser struct {
+	*unitRecorder
+	err error
+}
+
+func (r *substitutionRefuser) BeginExecution(_ context.Context, _ toolcontract.OperationInvocation, command string) error {
+	if command == "$()" {
+		return r.err
+	}
+	return nil
+}
+
+// TestUnrecordedSubstitutionEndsTheProgram holds wherever a substitution can
+// stand: what the host could not begin has no status a program could act on.
+func TestUnrecordedSubstitutionEndsTheProgram(t *testing.T) {
+	t.Parallel()
+	for _, form := range []string{
+		"echo @", "x=@", "x=(@)", "export x=@", "cat <<< @", "(( @ ))", "echo $(( @ ))", "echo ${x:-@}", "echo {@,b}",
+		"[[ -n @ ]]", "[[ a == @ ]]", "[[ a =~ @ ]]", "[[ ! ( 1 -eq @ ) ]]", "[[ -f @ ]]", "[[ a || @ ]]; [[ -z a || -n @ ]]",
+		"for x in @; do echo; done", "case @ in a) ;; esac", "case a in @) ;; esac", "if [[ -n @ ]]; then echo; fi",
+		"( [[ -n @ ]] )", "f() { [[ -n @ ]]; }; f", "eval '[[ -n @ ]]'", "echo $([[ -n @ ]])",
+	} {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			f := newEvalFixture(t)
+			unrecorded := errors.New("not recorded")
+			program := strings.ReplaceAll(form, "@", "$(echo a)") + " || rm one; rm two"
+			f.ports.Executions = &substitutionRefuser{unitRecorder: newUnitRecorder(program), err: unrecorded}
+			_, err := f.run(t, t.Context(), program)
+			if !errors.Is(err, unrecorded) {
+				t.Errorf("the program ended with %v, want the recording error", err)
+			}
+			if calls := f.log.argv(); len(calls) != 0 {
+				t.Errorf("it went on to run %q", calls)
+			}
+		})
+	}
+}
+
+type unrecordedDispatch struct {
+	Dispatch
+	cancel context.CancelFunc
+	cause  error
+	calls  int
+}
+
+func (d *unrecordedDispatch) Invoke(ctx context.Context, req OperationRequest, _ Streams) (CallOutcome, error) {
+	d.calls++
+	result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ApprovalDenied, EffectCertainty: toolcontract.EffectNone}
+	if d.cancel != nil {
+		d.cancel()
+		result = toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}
+	}
+	return Produced(result, errors.Join(ctx.Err(), &ResultNotRecorded{
+		ExecutionID: req.Invocation.Identity.ExecutionID, Result: result, Cause: d.cause,
+	}))
+}
+
+func TestCancellationPreservesFailedReceipt(t *testing.T) {
+	f := newEvalFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := &unrecordedDispatch{Dispatch: f.ports.Dispatch, cancel: cancel, cause: errors.New("receipt unavailable")}
+	f.ports.Dispatch = d
+	out, err := f.run(t, ctx, "cat input.txt || true; echo unexpected")
+	if out.Stop == nil || out.Stop.Kind != StopInterrupted || d.calls != 1 || !errors.Is(err, context.Canceled) || !errors.Is(err, d.cause) {
+		t.Fatalf("interruption with missing receipt: stop=%+v calls=%d err=%v", out.Stop, d.calls, err)
+	}
+}
+
+func TestRefusalPreservesFailedReceipt(t *testing.T) {
+	f := newEvalFixture(t)
+	d := &unrecordedDispatch{Dispatch: f.ports.Dispatch, cause: errors.New("receipt unavailable")}
+	f.ports.Dispatch = d
+	out, err := f.run(t, t.Context(), "cat input.txt || true; echo unexpected")
+	if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.Result.StopCode != policycode.ApprovalDenied || d.calls != 1 || !errors.Is(err, d.cause) {
+		t.Fatalf("refusal with missing receipt: stop=%+v calls=%d err=%v", out.Stop, d.calls, err)
 	}
 }

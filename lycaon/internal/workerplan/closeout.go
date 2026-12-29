@@ -66,8 +66,11 @@ func unsettled(w workerrecords.Worker, gap Gap) CloseoutVerdict {
 func (s *Service) CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (CloseoutVerdict, error) {
 	actor := coordinator(sessionID)
 	planned, err := s.plannedWorkers(ctx, actor)
-	if err != nil || len(planned) == 0 {
-		return settled(), err
+	if err != nil {
+		return CloseoutVerdict{}, err
+	}
+	if len(planned) == 0 {
+		return settled(), nil
 	}
 	for _, w := range planned {
 		verdict, err := s.checkWorkerCloseout(ctx, actor, w, workspacePath)
@@ -125,8 +128,11 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	}
 	verdict := unsettled(w, "")
 	verdict.ResultID = last.ResultID
-	job, ok := s.jobs.Get(last.JobID)
-	if !ok || job.Status != api.WorkerStatusComplete {
+	job, ok, err := s.jobs.ReadTask(ctx, last.JobID)
+	if err != nil {
+		return CloseoutVerdict{}, err
+	}
+	if !ok || job == nil || job.Status != api.WorkerStatusComplete {
 		verdict.Code, verdict.Gap = policycode.CoordinatorUngroundedClaim.String(), GapRoundIncomplete
 		return verdict, nil
 	}
@@ -134,18 +140,19 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	if err != nil {
 		return CloseoutVerdict{}, err
 	}
-	// Outcomes recorded at delivery stand; a result delivered before the
-	// worker had criteria is evaluated now.
-	outcomes := disp.CriteriaOutcomes
-	if len(outcomes) == 0 {
-		in := DeliveryInput{Worker: w, ChildSessionID: w.ChildSessionID, ProjectDir: workspacePath, JobComplete: true}
-		if job.Result != nil {
-			in.Summary = job.Result.Summary
-			in.ChangeReport = job.Result.ChangeReport
-		}
-		if outcomes, err = s.EvaluateCriteria(ctx, in); err != nil {
-			return CloseoutVerdict{}, err
-		}
+	// Keep the delivered file and summary outcomes. A saved test verdict
+	// alone cannot tie the check to this job or the version it delivered.
+	in := DeliveryInput{
+		Worker: w, Job: job, ProjectDir: workspacePath,
+		JobComplete: true, Recorded: disp.CriteriaOutcomes,
+	}
+	if job.Result != nil {
+		in.Summary = job.Result.Summary
+		in.ChangeReport = job.Result.ChangeReport
+	}
+	outcomes, err := s.EvaluateCriteria(ctx, in)
+	if err != nil {
+		return CloseoutVerdict{}, err
 	}
 	verdict.Outcomes = outcomes
 	if unmet := unmetCriteria(w.Criteria, outcomes); len(unmet) > 0 {

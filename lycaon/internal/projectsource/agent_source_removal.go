@@ -176,10 +176,12 @@ func (s *SourceMutationService) RemoveEntry(ctx context.Context, removal sourcee
 		ProjectID, BranchID, RootID, RootPath, Path, SessionID, ToolCallID, ReviewedSHA256 string
 		Recursive, Unrecoverable                                                           bool
 		ReviewedFiles                                                                      []sourceeffect.ReviewedFile
+		ReviewedKind                                                                       fseffect.RemovalKind
+		ReviewedIdentity                                                                   string
 		Snapshot                                                                           *sourceeffect.RemovalSnapshot
 	}{
 		record.ProjectID, record.BranchID.String(), record.RootID, removal.RootPath, record.Path,
-		record.SessionID, record.ToolCallID, removal.ReviewedSHA256, removal.Recursive, removal.Unrecoverable, removal.ReviewedFiles, removal.ReviewedSnapshot,
+		record.SessionID, record.ToolCallID, removal.ReviewedSHA256, removal.Recursive, removal.Unrecoverable, removal.ReviewedFiles, removal.ReviewedKind, removal.ReviewedIdentity, removal.ReviewedSnapshot,
 	})
 	if err != nil {
 		return "", err
@@ -207,6 +209,9 @@ func (s *SourceMutationService) prepareAgentRemoval(ctx context.Context, operati
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !removal.ReviewedKind.Matches(info.Mode()) || removal.Recursive && !info.IsDir() {
+		return nil, ErrSourceMutationDiverged
 	}
 	// Review covers the selected entry, not its children, unless recursive.
 	if info.IsDir() && !removal.Recursive {
@@ -249,7 +254,7 @@ func (s *SourceMutationService) prepareAgentRemoval(ctx context.Context, operati
 			return nil, fmt.Errorf("%w: the file changed after it was reviewed", ErrSourceWriteConflict)
 		}
 	default:
-		evidence = sourceEvidence{entryKind: SourceEntryFile, size: info.Size()}
+		return nil, ErrSourceMutationDiverged
 	}
 	beforeSize := evidence.size
 	if beforeSize == 0 && record.BeforeSize > 0 {
@@ -258,6 +263,16 @@ func (s *SourceMutationService) prepareAgentRemoval(ctx context.Context, operati
 	identity, err := fspath.EntryIdentity(abs)
 	if err != nil {
 		return nil, err
+	}
+	if info.IsDir() && (removal.ReviewedIdentity == "" || !fspath.SameEntryAcrossRestart(removal.ReviewedIdentity, identity)) {
+		return nil, ErrSourceMutationDiverged
+	}
+	currentInfo, err := os.Lstat(abs)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, currentInfo) || evidence.entryKind != sourceEntryKind(info) {
+		return nil, ErrSourceMutationDiverged
 	}
 	pub := sourceMutationPublication{EntryIdentity: identity}
 	var recovery sourceMutationRecovery

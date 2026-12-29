@@ -58,12 +58,11 @@ func TestIngesterInspectorIntegrationRecordEvidence(t *testing.T) {
 	}
 }
 
-func TestIngesterInspectorIntegrationCheckGatesReadsLatestClean(t *testing.T) {
+func TestIngesterInspectorIntegrationAnchorsCleanScan(t *testing.T) {
 	projectDir := t.TempDir()
 	store := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
 	ins := inspector.NewSimpleInspector(store)
 	ins.ProjectDir = func(context.Context, string) (string, error) { return projectDir, nil }
-	ins.Required = []evidence.GateType{evidence.GateTypeSecurity}
 
 	ing := &scan.IngesterImpl{
 		Inspector: ins,
@@ -85,10 +84,11 @@ func TestIngesterInspectorIntegrationCheckGatesReadsLatestClean(t *testing.T) {
 	}))
 	testutil.FailErr(t, "ing.Ingest failed", err)
 
-	ctx := t.Context()
-	result, err := ins.CheckGates(ctx, "dep-2", []string{"task-2"}, nil)
-	testutil.FailErr(t, "ins.CheckGates failed", err)
-	if !result.OK {
-		t.Fatalf("expected gates ok: missing=%v errors=%v", result.Missing, result.Errors)
+	records, err := store.ReadAll(t.Context(), projectDir, "dep-2", "task-2", evidence.GateTypeSecurity)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %d err=%v", len(records), err)
+	}
+	if ok, reason := inspector.EvidenceAnchored(records[0]); !ok {
+		t.Fatalf("a clean scan does not anchor: %s", reason)
 	}
 }

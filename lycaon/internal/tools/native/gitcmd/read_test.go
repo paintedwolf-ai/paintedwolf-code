@@ -279,7 +279,8 @@ func (h *harness) exec(words ...string) run {
 	}
 	statement := commandsurface.Statement{SyntaxLocation: commandsurface.SyntaxLocation{ID: commandsurface.NodeID(inv.Identity.NodeID), Span: inv.Span}}
 	request := commandprogram.OperationRequest{Invocation: inv, OperationID: "git", Statement: statement, Argv: argv}
-	prepared, err := h.owners.PrepareGit(h.paths, h.filesystem, h.nested, request)
+	request.Nested = h.nested
+	prepared, err := h.owners.PrepareGit(h.paths, h.filesystem, request)
 	if err != nil {
 		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}}
 	}
@@ -416,6 +417,8 @@ func TestReadFormsRefuseWritesAndUncataloguedForms(t *testing.T) {
 		code string
 	}{
 		{[]string{"git", "branch", "created"}, "COMMAND_OPERAND_INVALID"},
+		{[]string{"git", "blame"}, "COMMAND_OPERAND_INVALID"},
+		{[]string{"git", "blame", "--"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "tag", "v2"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "config", "user.name", "Mallory"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "config", "--get", "user.name", "--list"}, "COMMAND_OPERAND_INVALID"},

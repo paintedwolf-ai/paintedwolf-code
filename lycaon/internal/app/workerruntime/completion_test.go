@@ -5,11 +5,13 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,6 +54,9 @@ func TestCompletionCoverageValidationUsesDurableWorkerIdentity(t *testing.T) {
 	if err == nil || record != nil {
 		t.Fatalf("missing report services accepted completion: %+v, %v", record, err)
 	}
+	branch := workertest.NewBranch(t, database)
+	testbaseline.RecordBranch(t, "root", t.TempDir(), branch)
+	workertest.BindBranch(t, database, id, branch)
 	jobs, err := runtime.BranchRetentionDeps().Jobs(t.Context())
 	testutil.FailErr(t, "load durable branch retention jobs", err)
 	if _, ok := jobs[id]; !ok || jobs[id].Sealed {

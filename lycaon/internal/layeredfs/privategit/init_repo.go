@@ -67,7 +67,11 @@ func initializePrivateRepo(
 		}
 	}
 
-	attempts, err := captureSourceMetadata(mgr, layout, stageGitDir)
+	config, requirement := MountedWorktree, requireComplete
+	if view.materialized {
+		config, requirement = CopiedWorktree, allowIncomplete
+	}
+	attempts, err := captureSourceMetadata(ctx, mgr, layout, stageGitDir, config, requirement)
 	if err != nil {
 		cleanupStage()
 		return nil, err
@@ -234,7 +238,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 		return because(CauseRepositoryUnreadable, err)
 	}
 	defer opened.close()
-	tipOIDs, _, err := opened.tips(ctx, mgr.store)
+	tipOIDs, _, err := opened.tips(ctx, mgr.store.ObjectsDir())
 	if err != nil {
 		return err
 	}
@@ -269,19 +273,21 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	return nil
 }
 
+const defaultCaptureAttempts = 4
+
 // captureSourceMetadata copies the source repository's metadata into stageGitDir until one copy is
 // coherent, and reports how many attempts that took.
-func captureSourceMetadata(mgr *Manager, layout sourceRepoLayout, stageGitDir string) (int, error) {
+func captureSourceMetadata(ctx context.Context, mgr *Manager, layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement) (int, error) {
 	maxRetries := mgr.cfg.MaxCaptureRetries
 	if maxRetries <= 0 {
-		maxRetries = 4
+		maxRetries = defaultCaptureAttempts
 	}
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		_ = os.RemoveAll(stageGitDir)
 		if err := os.MkdirAll(stageGitDir, 0o755); err != nil {
 			return attempt + 1, err
 		}
-		coherent, err := tryCaptureSourceMetadataOnce(layout, stageGitDir, attempt, mgr.cfg.CaptureAttemptHook)
+		coherent, err := tryCaptureSourceMetadataOnce(ctx, layout, stageGitDir, config, requirement, attempt, mgr.cfg.CaptureAttemptHook)
 		if err != nil {
 			return attempt + 1, err
 		}

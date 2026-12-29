@@ -32,7 +32,7 @@ func TestCitationAttempts(t *testing.T) {
 		{"index with a quoted coordinate", `foo["a b":1]`, nil, nil},
 		{"CJK prose is no identifier", "設定は[a.go:3]を参照", []string{"a.go:3"}, nil},
 		{"handle after a word", "done[read#1]", []string{"read#1"}, nil},
-		{"directive after a word", "x[verify: targeted - y]", []string{"[verify: targeted - y]"}, nil},
+		{"directive after a word", "x[artifact:11111111-1111-1111-1111-111111111111]", []string{"11111111-1111-1111-1111-111111111111"}, nil},
 		{"path with a dot", "[a.go:42]", []string{"a.go:42"}, nil},
 		{"path with a slash", "[x/y:42]", []string{"x/y:42"}, nil},
 		{"M1 unknown name with coordinate", "[note:3]", nil, nil},
@@ -76,14 +76,10 @@ func TestCitationAttempts(t *testing.T) {
 		{"M4 line fragment", "[a.go#L42]", nil, []IssueCode{IssueMalformedCitation}},
 		{"M4 L coordinate", "[a.go:L42]", nil, []IssueCode{IssueMalformedCitation}},
 		{"M4 open range", "[a.go:42-]", nil, []IssueCode{IssueMalformedCitation}},
-		{"M4 spaced verify", "[verify : x]", nil, []IssueCode{IssueInvalidVerification}},
 		{"spaced artifact", "[artifact : x]", nil, []IssueCode{IssueMalformedArtifact}},
 		{"spaced cite", "[cite : c1 => read#1]", nil, []IssueCode{IssueMalformedRepair}},
-		{"H6 handle in namespace verify", "[verify:read#1]", []string{"verify:read#1"}, nil},
 		{"H6 handle in namespace cite", "[cite:read#1:2]", []string{"cite:read#1:2"}, nil},
 		{"H6 handle in namespace artifact", "[artifact:grep#2 a.go:3]", []string{"artifact:grep#2 a.go:3"}, nil},
-		{"verify of an unregistered kind", "[verify:pr#1]", nil, []IssueCode{IssueInvalidVerification}},
-		{"verify and a number", "[verify:3]", nil, []IssueCode{IssueInvalidVerification}},
 		{"H6 namespace out of the pattern", "[leg.1:read#1]", nil, []IssueCode{IssueMalformedCitation}},
 		{"url with a port is no coordinate", "[www.x.test:8080]", []string{"www.x.test:8080"}, nil},
 		{"link with a line", "[x](y.go#L3)", []string{"[x](y.go#L3)"}, nil},
@@ -155,23 +151,6 @@ func TestMemberSpansExcludeWhitespace(t *testing.T) {
 	}
 }
 
-// Low: a code span in a reason is opaque, and bracket escapes do not stay in it.
-func TestVerifyReasonSyntax(t *testing.T) {
-	t.Parallel()
-	cases := []struct{ source, reason string }{
-		{"[verify: targeted - ran `a]b` ok]", "ran `a]b` ok"},
-		{"[verify: targeted - ran ``a`]b`` ok]", "ran ``a`]b`` ok"},
-		{"[verify: targeted - lone ` tick]", "lone ` tick"},
-		{`[verify: targeted - a \] b \[ c]`, "a ] b [ c"},
-	}
-	for _, tc := range cases {
-		doc := Parse(tc.source, Options{})
-		if len(doc.Issues) != 0 || len(doc.Occurrences) != 1 || doc.Occurrences[0].Verify.Reason != tc.reason {
-			t.Errorf("%s: %+v / %+v", tc.source, doc.Occurrences, doc.Issues)
-		}
-	}
-}
-
 // Low: issues are budgeted like occurrences.
 func TestIssueBudget(t *testing.T) {
 	t.Parallel()
@@ -196,9 +175,9 @@ func TestRenderCreatesNoStructure(t *testing.T) {
 		{"split www", "www[read#9].unobs.test/k", "www .unobs.test/k"},
 		{"new autolink", "<[read#9]https://x.test>", "< https://x.test>"},
 		{"standard link stays", "[[read#9]](x)", "[[read#9]](x)"},
-		{"B1 URL in a directive", "_[verify: targeted - see https://unobs.test/v]_", `_\_`},
+		{"B1 URL in a repair directive", "_[cite: c1 => <https://unobs.test/v>]_", `_\_`},
 		{"B1 URL in an excerpt", `**[task#1 "https://unobs.test/e"]**`, `**\**`},
-		{"B1 directive body", "x[verify: targeted - checked it]y", "x y"},
+		{"B1 directive body", "x[artifact:11111111-1111-1111-1111-111111111111]y", "x y"},
 		{"B1 damaged directive", "**[read#9 \"[x](https://unobs.test)\"]**", `**\**`},
 		{"N4 new definition", "[a][read#9]: other.md", "[a] : other.md"},
 		{"N4 line-start definition", "[read#9][a]: other.md", "\\[a]: other.md"},
@@ -235,7 +214,7 @@ func TestRenderCreatesNoStructure(t *testing.T) {
 		{"crlf line", "[read#9]\r\n\r\nNext\r\n", "Next"},
 		{"crlf between", "a\r\n[read#9]\r\nb", "a\r\n\nb"},
 		{"crlf fence document", "```md\r\n[read#9]\r\n```\r\n", ""},
-		{"crlf unterminated", "[verify: x\r\nnext", "next"},
+		{"crlf unterminated", "[artifact: x\r\nnext", "next"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

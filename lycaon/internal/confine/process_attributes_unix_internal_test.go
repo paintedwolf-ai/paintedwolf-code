@@ -108,7 +108,7 @@ func TestHostMakesOnlyMissingFoldersWhereTheActionBegan(t *testing.T) {
 					testutil.FailErr(t, "another folder", os.Mkdir(elsewhere, 0o700))
 					rules, err := filesystemRules(Confinement{Roots: []string{project}})
 					testutil.FailErr(t, "rules", err)
-					feed := &refusalFeed{rules: rules, folders: projectFoldersOf(rules), keys: map[refusalIdentity]int{}}
+					feed := newRefusalFeed(rules)
 					testutil.FailErr(t, "state", put(full, elsewhere))
 					before := entriesBelow(t, base)
 					feed.record(report(full))

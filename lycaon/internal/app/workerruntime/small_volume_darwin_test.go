@@ -21,7 +21,7 @@ func mountSmallVolume(t *testing.T, path string) {
 	if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "create", "-quiet", "-size", "16m", "-fs", "HFS+", "-volname", "lycaonfull", image).CombinedOutput(); err != nil {
 		t.Fatalf("create image: %v: %s", err, out)
 	}
-	out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-noverify", "-mountpoint", path, image).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-owners", "on", "-noverify", "-mountpoint", path, image).CombinedOutput()
 	if err != nil {
 		t.Fatalf("attach image: %v: %s", err, out)
 	}

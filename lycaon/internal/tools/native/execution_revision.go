@@ -86,6 +86,11 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 	if err != nil {
 		return ExecutionSource{}, err
 	}
+	return e.decodeSource(ctx, tctx, resolved, raw, revision, release)
+}
+
+func (e ExecutionRevisions) decodeSource(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, raw []byte, revision toolcontract.ExecutionRevision, release func()) (ExecutionSource, error) {
+	maximum := sourceview.AccessCommand.MaxBytes()
 	defer release()
 	detection := textfile.Classify(raw)
 	scratchBytes := 4*int64(len(raw)) + (64 << 10)
@@ -140,7 +145,7 @@ func (e ExecutionRevisions) DeclareLaunchInput(ctx context.Context, tctx tools.T
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, err
 	}
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := projectpaths.OpenSessionFile(ctx, tctx, resolved, nil)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return toolcontract.ExecutionRevision{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
@@ -215,10 +220,8 @@ func (e ExecutionRevisions) Verify(ctx context.Context, tctx tools.ToolContext, 
 
 func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
 	if info, err := os.Lstat(resolved.Abs); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
-		return errors.Join(
-			&projectpaths.PathError{Code: policycode.CommandOperandInvalid, Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
-			toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
-		)
+		refused := &projectpaths.PathError{Code: policycode.CommandOperandInvalid, Operand: resolved.DisplayPath, Reason: projectpaths.OperandReadOnlyFile}
+		return errors.Join(refused, toolrejection.RejectInvalidArguments(refused.Code, refused.Facts()))
 	}
 	return nil
 }

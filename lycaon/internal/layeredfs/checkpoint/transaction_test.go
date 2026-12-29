@@ -282,7 +282,7 @@ func TestTransactionAliasMutationRefusesRollback(t *testing.T) {
 	}
 }
 
-func TestTransactionPostimageSidecarsFoldOrRefuse(t *testing.T) {
+func TestTransactionValidatesRetainedOriginals(t *testing.T) {
 	primary := t.TempDir()
 	pathA := filepath.Join(primary, "a.txt")
 	testutil.FailErr(t, "seed a.txt", os.WriteFile(pathA, []byte("orig-single\n"), 0o640))
@@ -296,31 +296,7 @@ func TestTransactionPostimageSidecarsFoldOrRefuse(t *testing.T) {
 		_, err := core.WriteFile(qp("a.txt"), []byte("worker-single\n"), 0o640)
 		testutil.FailErr(t, "edit a.txt", err)
 	})
-	postDir := filepath.Join(dir, "postimages")
 	retDir := filepath.Join(dir, "retained")
-	testutil.FailErr(t, "mkdir postimages", os.MkdirAll(postDir, 0o700))
-	sidecarPath := filepath.Join(postDir, "target-000000.json")
-	qpA := layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}
-
-	for _, badSidecar := range []struct {
-		name string
-		file string
-		body string
-		want error
-	}{
-		{name: "foreign transaction", file: sidecarPath, body: `{"version":1,"transaction_id":"other","index":0,"path":{"root_id":"primary","rel":"a.txt"}}`, want: ErrInvalidManifest},
-		{name: "mismatched path", file: sidecarPath, body: `{"version":1,"transaction_id":"applied","index":0,"path":{"root_id":"primary","rel":"other.txt"}}`, want: ErrInvalidManifest},
-		{name: "unknown field", file: sidecarPath, body: `{"version":1,"transaction_id":"applied","index":0,"path":{"root_id":"primary","rel":"a.txt"},"extra":true}`, want: ErrInvalidManifest},
-		{name: "unexpected filename", file: filepath.Join(postDir, "stale.txt"), body: `{}`, want: ErrInvalidManifest},
-	} {
-		testutil.FailErr(t, badSidecar.name+" write", os.WriteFile(badSidecar.file, []byte(badSidecar.body), 0o600))
-		err := recoverDir(t, dir)
-		_ = os.Remove(badSidecar.file)
-		if !errors.Is(err, badSidecar.want) {
-			t.Fatalf("%s: Rollback err = %v, want %v", badSidecar.name, err, badSidecar.want)
-		}
-	}
-
 	// Foreign entry in the retained slots must be refused.
 	foreignSlot := filepath.Join(retDir, "slot-999999")
 	testutil.FailErr(t, "write foreign slot", os.WriteFile(foreignSlot, []byte("orig-single\n"), 0o600))
@@ -329,17 +305,7 @@ func TestTransactionPostimageSidecarsFoldOrRefuse(t *testing.T) {
 	}
 	testutil.FailErr(t, "remove foreign slot", os.Remove(foreignSlot))
 
-	// Valid bound sidecar folds on restart and restores the exact open-FD inode.
-	fA, err := os.Open(pathA)
-	testutil.FailErr(t, "open promoted a.txt", err)
-	curXattrs, err := readFileXattrs(fA)
-	_ = fA.Close()
-	testutil.FailErr(t, "read promoted xattrs", err)
-	validRaw, err := json.Marshal(postimageRecord{Version: 1, TransactionID: "applied", Index: 0, Path: qpA, Xattrs: curXattrs})
-	testutil.FailErr(t, "marshal valid sidecar", err)
-	testutil.FailErr(t, "write valid sidecar", os.WriteFile(sidecarPath, validRaw, 0o600))
-
-	testutil.FailErr(t, "rollback with valid sidecar", recoverDir(t, dir))
+	testutil.FailErr(t, "restore exact inode", recoverDir(t, dir))
 	restoredStat, err := os.Stat(pathA)
 	testutil.FailErr(t, "stat restored a.txt", err)
 	if !os.SameFile(restoredStat, origStat) {
@@ -431,7 +397,7 @@ func TestTransactionStagingIsInvisibleToObservers(t *testing.T) {
 	root, err := txn.targets.openTargetRoot("primary")
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
-	change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, MergedBytes: []byte("a\n")}
+	change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, Mode: 0600, MergedBytes: []byte("a\n")}
 	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change))
 	if seen != 1 {
 		t.Fatalf("staged %d times", seen)
@@ -538,7 +504,7 @@ func TestTransactionRejectsConcurrentMutationAfterCaptureOnProductionPath(t *tes
 	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{
 		{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte("after-a\n")},
 		{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte("after-b\n")},
-	})
+	}, nil)
 	if !errors.Is(err, ErrStalePreviewTargetChanged) {
 		t.Fatalf("expected ErrStalePreviewTargetChanged when target changed between capture and apply on production path, got %v", err)
 	}
@@ -546,5 +512,38 @@ func TestTransactionRejectsConcurrentMutationAfterCaptureOnProductionPath(t *tes
 	testutil.FailErr(t, "read b.txt", rErr)
 	if string(gotB) != "external-concurrent-write\n" {
 		t.Fatalf("expected external write on b.txt to be preserved, got %q", gotB)
+	}
+}
+
+func TestRecoverTransactionRejectsInvalidPriorRecords(t *testing.T) {
+	primary := t.TempDir()
+	recPath := filepath.Join(t.TempDir(), "landing.json")
+	testutil.FailErr(t, "seed record", os.WriteFile(recPath, []byte(`{"ok":true}`), 0o600))
+
+	for _, tc := range []struct {
+		name         string
+		priorRecords map[string]string
+	}{
+		{name: "unlisted_record", priorRecords: map[string]string{filepath.Join(t.TempDir(), "other.json"): "record-backup-000000"}},
+		{name: "traversal_slot", priorRecords: map[string]string{recPath: "../escape"}},
+		{name: "empty_slot", priorRecords: map[string]string{recPath: ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			txDir := filepath.Join(t.TempDir(), "tx-"+tc.name)
+			txn, err := BeginTransaction(TransactionConfig{Dir: txDir, ID: "tx-" + tc.name})
+			testutil.FailErr(t, "begin", err)
+			testutil.FailErr(t, "join record", txn.JoinRecords(recPath))
+			journal := txn.journal
+			journal.Phase = transactionPhaseApplying
+			journal.Roots, err = identifyRoots(&promotionTargets{roots: map[string]string{"primary": primary}})
+			testutil.FailErr(t, "identify roots", err)
+			journal.PriorRecords = tc.priorRecords
+			testutil.FailErr(t, "save invalid journal", txn.saveJournal(journal))
+
+			_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: txDir, ID: "tx-" + tc.name})
+			if !errors.Is(err, ErrInvalidManifest) {
+				t.Fatalf("RecoverTransaction err = %v, want ErrInvalidManifest", err)
+			}
+		})
 	}
 }

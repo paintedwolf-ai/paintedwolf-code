@@ -97,7 +97,7 @@ func newDropTestHarnessIn(t *testing.T, source string, seedSource func(source st
 	}
 
 	svc := &MergeService{
-		Queue:    queue,
+		Queue:    queue.reads,
 		Branches: queue.Branches,
 		Store:    queueServices.Promotions,
 		DataDir:  dataDir,
@@ -889,7 +889,9 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 	}
 	before := snapshotTree(t, source)
 	named := map[string]bool{}
-	for _, path := range session.OverlayWorkspaceChangedPaths(t.Context(), h.task, nil, "") {
+	changedPaths, inspectErr := session.InspectOverlayChanges(t.Context(), h.task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
+	for _, path := range changedPaths {
 		named[path] = true
 	}
 
@@ -940,6 +942,7 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 		}
 		after := snapshotTree(t, source)
 		if !reflect.DeepEqual(before, after) {
+			t.Logf("refused landing: %v", err)
 			for path := range before {
 				assertPathSnapshotEqual(t, path, before[path], after[path])
 			}
@@ -1155,61 +1158,5 @@ func writeSnapshotListing(b *strings.Builder, snap map[string]pathSnapshot) {
 		} else {
 			fmt.Fprintf(b, "file %04o %s (%d bytes) %q\n", s.Mode, k, len(s.Bytes), string(s.Bytes))
 		}
-	}
-}
-
-func TestRemainingPromoteWorkInvariants_appliedPathsDropOut(t *testing.T) {
-	t.Parallel()
-
-	assessment := PromoteAssessment{
-		CleanPaths: []string{"safe.go", "also.go"},
-		MergeResults: []PromoteMergeResult{
-			{Path: "safe.go", Content: "safe\n"},
-			{Path: "also.go", Content: "also\n"},
-		},
-		Conflicts: []PromoteConflict{
-			{Path: "conflict.go", Reason: api.WorkerPromoteReasonThreeWayUnresolved},
-		},
-	}
-
-	remaining := remainingPromoteWork(assessment, []string{"conflict.go", "safe.go"})
-	if len(remaining.Conflicts) != 0 {
-		t.Fatalf("conflicts = %v want none", remaining.Conflicts)
-	}
-	if len(remaining.CleanPaths) != 1 || remaining.CleanPaths[0] != "also.go" {
-		t.Fatalf("clean paths = %v want [also.go]", remaining.CleanPaths)
-	}
-	if len(remaining.MergeResults) != 1 || remaining.MergeResults[0].Path != "also.go" {
-		t.Fatalf("merge results = %v want also.go only", remaining.MergeResults)
-	}
-}
-
-func TestRemainingPromoteWorkInvariants_emptyWhenAllApplied(t *testing.T) {
-	t.Parallel()
-
-	assessment := PromoteAssessment{
-		CleanPaths: []string{"safe.go"},
-		Conflicts: []PromoteConflict{
-			{Path: "conflict.go", Reason: api.WorkerPromoteReasonThreeWayUnresolved},
-		},
-	}
-	remaining := remainingPromoteWork(assessment, []string{"safe.go", "conflict.go"})
-	if !mergeComplete(remaining) {
-		t.Fatalf("remaining = %+v want complete", remaining)
-	}
-}
-
-func TestRemainingPromoteWorkInvariants_preservesUnappliedConflicts(t *testing.T) {
-	t.Parallel()
-
-	assessment := PromoteAssessment{
-		Conflicts: []PromoteConflict{
-			{Path: "a.go", Reason: api.WorkerPromoteReasonThreeWayUnresolved},
-			{Path: "b.go", Reason: api.WorkerPromoteReasonThreeWayUnresolved},
-		},
-	}
-	remaining := remainingPromoteWork(assessment, []string{"a.go"})
-	if len(remaining.Conflicts) != 1 || remaining.Conflicts[0].Path != "b.go" {
-		t.Fatalf("remaining conflicts = %v want [b.go]", remaining.Conflicts)
 	}
 }

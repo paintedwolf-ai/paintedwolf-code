@@ -3,7 +3,6 @@ package checkpoint
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,59 +18,67 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return withWritableParent(root, ch.Path.Rel, func() error {
-		return tree.applyPlannedChangeInRoot(root, ch)
-	})
-}
-
-func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch PlannedChange) error {
-	switch ch.Action {
-	case ActionNoop:
+	if ch.Action == ActionNoop {
 		return nil
-	case ActionDelete:
-		if err := root.RemoveAll(ch.Path.Rel); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+	}
+	if ch.Action == ActionDelete {
+		at, err := root.entry(ch.Path.Rel)
+		if err != nil {
 			return err
 		}
-		return syncTargetParent(root, ch.Path.Rel)
-	case ActionWriteRegular, ActionMkdir, ActionSymlink, ActionHardLink:
-		// These actions retain the current namespace until publication below.
-	case ActionReplaceWithDirectory, ActionReplaceDirWithRegular:
-		if err := root.RemoveAll(ch.Path.Rel); err != nil {
+		defer at.close()
+		if at.parent == nil {
+			return nil
+		}
+		if err := at.parent.RemoveAll(at.name); err != nil {
+			return err
+		}
+		return syncTargetParent(at.parent)
+	}
+	at, err := tree.prepareEntry(root, ch.Path)
+	if err != nil {
+		return err
+	}
+	defer at.close()
+	if ch.Action == ActionReplaceWithDirectory || ch.Action == ActionReplaceDirWithRegular {
+		if err := at.parent.RemoveAll(at.name); err != nil {
 			return err
 		}
 	}
 	switch ch.Action {
 	case ActionMkdir, ActionReplaceWithDirectory:
-		return tree.makeTargetDirectory(root, ch.Path, pickMode(ch.Mode, 0755).Perm(), ch.Xattrs)
+		return tree.makeTargetDirectory(at.parent, ch.Path, ch.Mode.Perm(), ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
-		return tree.writeTargetRegular(root, ch)
-	case ActionSymlink, ActionHardLink:
-		if err := tree.ensureTargetParents(root, ch.Path); err != nil {
+		return tree.writeTargetRegular(at.parent, ch)
+	case ActionSymlink:
+		if err := at.parent.RemoveAll(at.name); err != nil {
 			return err
 		}
-		if ch.Action == ActionHardLink && (ch.HardLinkSource == nil || ch.HardLinkSource.RootID != ch.Path.RootID) {
+		return at.parent.Symlink(ch.LinkTarget, at.name)
+	case ActionHardLink:
+		if ch.HardLinkSource == nil || ch.HardLinkSource.RootID != ch.Path.RootID {
 			return syscall.EXDEV
 		}
-		if ch.Action == ActionHardLink {
-			source, err := root.Open(ch.HardLinkSource.Rel)
-			if err != nil {
-				return err
-			}
-			if tree.recordPostimage != nil {
-				err = tree.recordPostimage(ch.Path, source)
-			}
-			_ = source.Close()
-			if err != nil {
-				return err
-			}
-		}
-		if err := root.RemoveAll(ch.Path.Rel); err != nil {
+		src, err := root.entry(ch.HardLinkSource.Rel)
+		if err != nil {
 			return err
 		}
-		if ch.Action == ActionSymlink {
-			return root.Symlink(ch.LinkTarget, ch.Path.Rel)
+		defer src.close()
+		source, err := src.open()
+		if err != nil {
+			return err
 		}
-		return root.Link(ch.HardLinkSource.Rel, ch.Path.Rel)
+		defer func() { _ = source.Close() }()
+		if tree.recordPostimage != nil {
+			if err := tree.recordPostimage(ch.Path, source); err != nil {
+				return err
+			}
+		}
+		if err := at.parent.RemoveAll(at.name); err != nil {
+			return err
+		}
+		at.parent.observe.saw("link")
+		return fseffect.LinkRegularChild(src.parent.root, src.name, at.parent.root, at.name)
 	default:
 		return fmt.Errorf("checkpoint: unsupported action %q", ch.Action)
 	}
@@ -79,24 +86,13 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 
 func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange) error {
 	data := ch.MergedBytes
-	if data == nil && ch.MergedSHA256 != "" {
-		var err error
-		data, err = tree.store.ReadBlob(ch.MergedSHA256)
-		if err != nil {
-			return err
-		}
-	}
-	parent := filepath.Dir(ch.Path.Rel)
-	if err := tree.ensureTargetParents(root, ch.Path); err != nil {
-		return err
-	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
 	}
-	temp := filepath.Join(parent, ".checkpoint-"+hex.EncodeToString(random[:]))
-	defer fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), filepath.Base(temp))()
-	mode := pickMode(ch.Mode, 0644).Perm()
+	temp := ".checkpoint-" + hex.EncodeToString(random[:])
+	defer fseffect.HoldStagingBeside(root.Name(), filepath.Base(temp))()
+	mode := ch.Mode.Perm()
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -142,30 +138,17 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if !os.SameFile(identity, current) {
 		return ErrStalePreviewTargetChanged
 	}
-	if err := root.Rename(temp, ch.Path.Rel); err != nil {
+	if err := root.Rename(temp, filepath.Base(ch.Path.Rel)); err != nil {
 		return err
 	}
 	published = true
-	dir, err := root.Open(parent)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Close() }()
-	return fssync.File(dir)
+	return syncTargetParent(root)
 }
-
-// syncTargetParent makes a removal durable when its parent still exists.
-func syncTargetParent(root *targetRoot, rel string) error {
-	dir, err := root.Open(filepath.Dir(rel))
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil
-	}
+func syncTargetParent(root *targetRoot) error {
+	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	if info, sErr := dir.Stat(); sErr == nil && !info.IsDir() {
-		return nil
-	}
 	return fssync.File(dir)
 }

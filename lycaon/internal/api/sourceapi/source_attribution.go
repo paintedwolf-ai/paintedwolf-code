@@ -131,7 +131,7 @@ func (s *History) HandleGetProjectSourceAttribution(w http.ResponseWriter, r *ht
 
 func (s *History) HandleGetWorkerChanges(w http.ResponseWriter, r *http.Request) {
 	workerID := strings.TrimSpace(chi.URLParam(r, "id"))
-	task, ok := s.Workers.Get(workerID)
+	task, ok := s.Tasks.Get(workerID)
 	if !ok || task == nil {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return

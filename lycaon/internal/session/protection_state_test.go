@@ -47,7 +47,7 @@ func admittedDirectIPLaunch(t *testing.T, subject, sessionID, callID, dir string
 	return plan
 }
 
-func TestBuildProtectionStateUnknownVsActive(t *testing.T) {
+func TestBuildProtectionStateNamesTheActiveDirectJob(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sleep-based fixture is unix-oriented")
 	}
@@ -82,12 +82,6 @@ func TestBuildProtectionStateUnknownVsActive(t *testing.T) {
 	}
 	if prot.BackgroundDirect[0].ToolCallID != "call-direct-1" {
 		t.Fatalf("tool_call_id = %q", prot.BackgroundDirect[0].ToolCallID)
-	}
-
-	testutil.FailErr(t, "mark unknown", reg.MarkDirectIPLivenessUnknown("sess-prot", handle))
-	prot = protection.BuildProtectionState("sess-prot", reg)
-	if prot.BackgroundDirect[0].Status != api.SessionBackgroundDirectStatusUnknown {
-		t.Fatalf("want unknown, got %s", prot.BackgroundDirect[0].Status)
 	}
 }
 
@@ -265,14 +259,16 @@ func TestOverlayChangedPathsFeedWorkerProof(t *testing.T) {
 	task := &api.WorkerTask{
 		AgentType: "implementer",
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkspaceRoot:         dir, // claimed branch (test uses same tree)
+		WorkerFolders:         testbaseline.Folders(t, dir), // claimed branch (test uses same tree)
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
-	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
-	proof := workercompletion.BuildWorkerCompletionProof(nil, changed, workercompletion.SourceRevision{
+	changed, err := session.InspectOverlayChangedEntries(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect worker entries", err)
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, changed, scope.Paths, workercompletion.SourceRevision{
 		Revision: "revision-1", RootDigest: "root-1",
 	})
+	testutil.FailErr(t, "build worker proof", err)
 	if len(proof.ChangedPaths) != 1 || proof.ChangedPaths[0] != "space_pacifism/main.py" {
 		t.Fatalf("ChangedPaths = %v, want [space_pacifism/main.py]", proof.ChangedPaths)
 	}

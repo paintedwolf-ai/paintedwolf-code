@@ -20,13 +20,8 @@ type evalHolder struct {
 	decl        *EngineDeclaration
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
-	// cachedAct reuses the occurrence's projected activation map across
-	// non-detector rules while lazy provider state is unchanged.
-	cachedAct      map[string]any
-	cachedGC       *GuardContext
-	cachedDecl     *EngineDeclaration
-	cachedAnchor   string
-	cachedLazyVer  uint64
+	// facts are the occurrence's published facts, shared with rule selection.
+	facts          *occurrenceFacts
 	cachedObsFuncs map[string]func(any) (any, error)
 }
 
@@ -35,7 +30,7 @@ func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *ev
 }
 
 func newEvalHolderWithDecl(gc *GuardContext, rules *RuleSet, counters *CounterStore, decl *EngineDeclaration) *evalHolder {
-	h := &evalHolder{}
+	h := &evalHolder{facts: &occurrenceFacts{}}
 	h.gc = gc
 	h.rules = rules
 	h.counters = counters
@@ -62,33 +57,25 @@ func (h *evalHolder) obsFuncs() map[string]func(any) (any, error) {
 	return h.cachedObsFuncs
 }
 
-func (h *evalHolder) activationFor(gc *GuardContext, decl *EngineDeclaration, isDetector bool) (map[string]any, error) {
-	if isDetector || h == nil {
-		return activationWithDeclaration(gc, decl)
+// apart returns a holder of the same occurrence with facts of its own. A
+// detector's findings hold for its rule alone, so they never enter the shared
+// facts.
+func (h *evalHolder) apart() *evalHolder {
+	own := *h
+	own.facts, own.cachedObsFuncs = &occurrenceFacts{}, nil
+	return &own
+}
+
+// activationFor returns the facts the holder's rules read about gc.
+func (h *evalHolder) activationFor(gc *GuardContext) (map[string]any, error) {
+	return h.facts.project(gc, h.declaration(gc))
+}
+
+func (h *evalHolder) declaration(gc *GuardContext) *EngineDeclaration {
+	if h.decl != nil {
+		return h.decl
 	}
-	anchor := ""
-	var lazyVer uint64
-	if gc != nil {
-		anchor = gc.Anchor
-		lazyVer = gc.lazyVersion()
-	}
-	if h.cachedAct != nil && h.cachedGC == gc && h.cachedDecl == decl && h.cachedAnchor == anchor && h.cachedLazyVer == lazyVer {
-		if gc != nil {
-			h.cachedAct["fire_count"] = gc.Counters.FireCount
-			h.cachedAct["breaker_count"] = gc.Counters.BreakerCount
-		}
-		return h.cachedAct, nil
-	}
-	act, err := activationWithDeclaration(gc, decl)
-	if err != nil {
-		return nil, err
-	}
-	h.cachedAct = act
-	h.cachedGC = gc
-	h.cachedDecl = decl
-	h.cachedAnchor = anchor
-	h.cachedLazyVer = lazyVer
-	return act, nil
+	return gc.effectiveDeclaration()
 }
 
 func (h *evalHolder) setCurrentRule(r *Rule) {
@@ -204,7 +191,7 @@ func zeroForFactType(t oarcore.FactType) any {
 
 // EvaluateCondition evaluates a standalone condition.
 func EvaluateCondition(when string, gc *GuardContext) (bool, error) {
-	ok, _, err := evalCondition(newEvalHolder(gc, nil, nil), when, gc, nil, false)
+	ok, _, err := evalCondition(newEvalHolder(gc, nil, nil), when, gc, nil)
 	return ok, err
 }
 
@@ -217,28 +204,16 @@ type conditionInputs struct {
 	functions  map[string]func(any) (any, error)
 }
 
-func evalCondition(holder *evalHolder, when string, gc *GuardContext, compiled *oarcore.Rule, detector bool) (bool, conditionInputs, error) {
+func evalCondition(holder *evalHolder, when string, gc *GuardContext, compiled *oarcore.Rule) (bool, conditionInputs, error) {
 	var inputs conditionInputs
 	if compiled == nil && strings.TrimSpace(when) == "" {
 		return true, inputs, nil
 	}
 	holder.set(gc)
-	decl := holder.decl
-	if decl == nil {
-		decl = gc.effectiveDeclaration()
-	}
 	var err error
-	if compiled == nil {
-		env, envErr := capabilityEnvironment(decl)
-		if envErr != nil {
-			return false, inputs, envErr
-		}
-		inputs.activation, err = activationWithDeclaration(gc, decl)
-		if err == nil {
-			compiled, err = oarcore.CompileCondition(when, env)
-		}
-	} else {
-		inputs.activation, err = holder.activationFor(gc, decl, detector)
+	inputs.activation, err = holder.activationFor(gc)
+	if err == nil && compiled == nil {
+		compiled, err = compileCondition(when, holder.declaration(gc))
 	}
 	if err != nil {
 		return false, inputs, err
@@ -249,6 +224,16 @@ func evalCondition(holder *evalHolder, when string, gc *GuardContext, compiled *
 	return ok, inputs, err
 }
 
+// compileCondition compiles a condition that belongs to no rule document
+// against the declared facts the declaration's bindings already hold.
+func compileCondition(when string, decl *EngineDeclaration) (*oarcore.Rule, error) {
+	bindings, err := decl.HostBindingSet()
+	if err != nil {
+		return nil, err
+	}
+	return oarcore.CompileCondition(when, bindings.Environment())
+}
+
 func capabilityEnvironment(cap *EngineDeclaration) (*oarcore.Environment, error) {
 	return cap.Environment()
 }
@@ -257,7 +242,7 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 	if r == nil {
 		return true, nil
 	}
-	ok, inputs, err := evalCondition(holder, r.When, gc, r.document, r.Kind == KindDetector)
+	ok, inputs, err := evalCondition(holder, r.When, gc, r.document)
 	switch {
 	case err == nil && strings.TrimSpace(r.When) != "":
 		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())

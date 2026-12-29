@@ -20,22 +20,24 @@ import (
 
 // Admission owns session start serialization and reviewed workflow activation.
 type Admission struct {
-	Runs         RunReader
-	Starts       StartRepository
-	SessionStore Sessions
-	TurnStore    Turns
-	Resolver     *workflowcatalog.Resolver
-	Events       *events.Publisher
-	Barrier      StartBarrier
-	Controls     *Commands
-	Cleanup      *Cleanup
-	Publication  Publication
-	Plans        Plans
-	Approvals    Approvals
-	Phases       Phases
-	Requests     RequestAdmission
-	Feedback     FeedbackNotifications
-	guards       sync.Map
+	Runs                       RunReader
+	Starts                     StartRepository
+	SessionStore               Sessions
+	TurnStore                  Turns
+	Resolver                   *workflowcatalog.Resolver
+	Events                     *events.Publisher
+	Barrier                    StartBarrier
+	Controls                   *Commands
+	Cleanup                    *Cleanup
+	Publication                Publication
+	Plans                      Plans
+	Approvals                  Approvals
+	Phases                     Phases
+	Settlement                 Settlement
+	Requests                   RequestAdmission
+	Feedback                   FeedbackNotifications
+	CaptureTurnForContinuation func(string) func()
+	guards                     sync.Map
 }
 
 func (m *Admission) Guard(sessionID string) *sync.Mutex {
@@ -137,7 +139,12 @@ type workflowStartResult struct {
 func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api.StartWorkflowRunRequest, slashText string, humanStart, ambientStart bool) (*workflowStartResult, error) {
 	guard := m.Guard(sessionID)
 	guard.Lock()
-	defer guard.Unlock()
+	guardLocked := true
+	defer func() {
+		if guardLocked {
+			guard.Unlock()
+		}
+	}()
 	if strings.TrimSpace(req.OperationID) == "" {
 		req.OperationID = uuid.NewString()
 	}
@@ -146,11 +153,29 @@ func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api
 		return nil, err
 	}
 	if replayed, found, replayErr := m.Starts.ReplayStart(ctx, req.OperationID, sessionID, startDigest); replayErr != nil || found {
+		if replayErr != nil {
+			return nil, replayErr
+		}
 		actionoutcome.MarkReplay(ctx)
-		return &workflowStartResult{Run: replayed}, replayErr
+		guard.Unlock()
+		guardLocked = false
+		if replayed != nil && m.Settlement != nil {
+			reconciled, recErr := m.Settlement.ReconcileRun(ctx, replayed.ID)
+			if recErr != nil {
+				return nil, recErr
+			}
+			if reconciled != nil {
+				replayed = reconciled
+			}
+		}
+		return &workflowStartResult{Run: replayed}, nil
 	}
 	var committed *committedWorkflowStart
+	var cancelPreceding func()
 	err = m.withinModeAdmission(ctx, sessionID, func(admissionCtx context.Context) error {
+		if humanStart && m.CaptureTurnForContinuation != nil {
+			cancelPreceding = m.CaptureTurnForContinuation(sessionID)
+		}
 		var commitErr error
 		committed, commitErr = m.commitStart(admissionCtx, sessionID, req, slashText, startDigest, humanStart, ambientStart)
 		return commitErr
@@ -158,20 +183,20 @@ func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api
 	if err != nil || committed == nil {
 		return &workflowStartResult{}, err
 	}
-	return m.settleStartedRun(ctx, committed, humanStart)
+	return m.settleStartedRun(ctx, committed, humanStart, cancelPreceding)
 }
 
-func (m *Admission) settleStartedRun(ctx context.Context, committed *committedWorkflowStart, humanStart bool) (*workflowStartResult, error) {
+func (m *Admission) settleStartedRun(ctx context.Context, committed *committedWorkflowStart, humanStart bool, cancelPreceding func()) (*workflowStartResult, error) {
 	for i := range committed.Replaced {
 		m.Controls.AfterCanceled(ctx, &committed.Replaced[i], runstate.ExitReasonSupersededByWorkflowStart)
 	}
 	sess, run, vars, manifest := committed.Session, committed.Run, committed.Vars, committed.Manifest
 	m.Feedback.NotifyPending(ctx, run.SessionID, vars)
-	if runstate.RequestPending(vars) {
+	if runstate.PhaseEntryStatus(vars) != runstate.PhaseEntryAllowed {
 		m.Publication.Publish(ctx, sess, run)
 		return &workflowStartResult{Run: run}, nil
 	}
-	run, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, humanStart)
+	run, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, humanStart, cancelPreceding)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +254,7 @@ func (m *Admission) initializeWorkflowStart(
 		storedText := m.Requests.ScreenRequest(ctx, sess.ID, state.Text)
 		vars = runstate.SetRequestState(vars, manifest.Request, state.Status, storedText, state.Source, state.Sequence, runstate.RequestPhaseActive(vars))
 	}
-	if !runstate.RequestPending(vars) {
+	if runstate.PhaseEntryAllowedForVars(vars) {
 		vars, err = m.Phases.InitializeVars(ctx, sess, run, manifest, vars)
 		if err != nil {
 			return nil, err
@@ -251,7 +276,7 @@ func (m *Admission) initializeWorkflowStart(
 	}
 	terminalSink := false
 	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok {
-		if !runstate.RequestPending(vars) {
+		if runstate.PhaseEntryAllowedForVars(vars) {
 			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
 			if err != nil {
 				return nil, err
@@ -282,6 +307,19 @@ func (m *Admission) initializeWorkflowStart(
 	if err != nil {
 		return nil, err
 	}
+	if !terminalSink && runstate.PhaseEntryAllowedForVars(vars) {
+		wakeOwed := true
+		if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && def.InvokeWorkflow != nil &&
+			(def.InvokeTrigger == "" || def.InvokeTrigger == workflowdef.InvokeTriggerPhaseEnter) {
+			wakeOwed = false
+		}
+		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+			EntryID:  1,
+			Kind:     runstate.PhaseWakeEntry,
+			Phase:    run.CurrentPhase,
+			WakeOwed: wakeOwed,
+		})
+	}
 	mutation := runstate.StartMutation{ManifestYAML: snapshot, ProjectDir: sess.WorkspacePath, Vars: vars, Messages: messages,
 		Posture: runstate.MutationPosture(run, vars, workflowdef.StartPosture(manifest, run.CurrentPhase))}
 	return &initializedWorkflowStart{Run: run, Vars: vars, Mutation: mutation}, nil
@@ -298,6 +336,10 @@ func (m *Admission) reviewedReplacementTarget(ctx context.Context, sessionID str
 		return active, nil
 	}
 	runID := strings.TrimSpace(req.ReplaceRunID)
+	if replacesAny, _ := ctx.Value(automaticHumanReplacementKey{}).(bool); replacesAny && runID == "" && req.ExpectedRevision == 0 {
+		// The person named no run, so none was reviewed at a revision.
+		return active, nil
+	}
 	if runID == "" || req.ExpectedRevision < 1 {
 		if runstate.IsAmbientRun(m.Controls.RootRun(ctx, active)) {
 			return active, nil

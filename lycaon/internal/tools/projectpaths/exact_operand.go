@@ -40,7 +40,7 @@ func exactRelativeOperand(resolved Resolved, operand string) (string, error) {
 	if sameDirectory(operand, root) {
 		return ".", nil
 	}
-	return "", invalidOperand(operand, "native operand cannot be placed beneath its admitted root")
+	return "", pathEscape(operand)
 }
 
 // authorityAddress maps a reached canonical name back to the same admitted root
@@ -61,7 +61,7 @@ func authorityAddressWithCanonical(rootPath, canonicalRoot, actual string) (stri
 	}
 	rel, err := filepath.Rel(canonicalRoot, actual)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", invalidOperand(actual, "reached identity left admitted root")
+		return "", pathEscape(actual)
 	}
 	return filepath.Join(rootPath, rel), nil
 }

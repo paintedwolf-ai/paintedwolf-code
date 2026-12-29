@@ -26,6 +26,13 @@ type roundFixture struct {
 // job-1 with result-1.
 func newRoundFixture(t *testing.T) *roundFixture {
 	t.Helper()
+	f := newAdmittedFixture(t)
+	f.settleRound(t, "job-1", "result-1", "cp-job-1")
+	return f
+}
+
+func newAdmittedFixture(t *testing.T) *roundFixture {
+	t.Helper()
 	sqlDB := testdbfixture.Open(t, "lane.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
@@ -43,7 +50,6 @@ func newRoundFixture(t *testing.T) *roundFixture {
 	f.round(t, "job-1", "", "")
 	_, err = f.lanes.Admit(t.Context(), workerlane.Request{Actor: actor, Op: workerrecords.Op{ID: "admit-1"}, WorkerID: w.WorkerID, Facts: workerlane.Facts{Write: true}})
 	testutil.FailErr(t, "prepare lane", err)
-	f.settleRound(t, "job-1", "result-1", "cp-job-1")
 	return f
 }
 

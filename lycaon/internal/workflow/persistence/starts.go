@@ -94,13 +94,12 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 		}
 		if changed == 0 {
 			_ = tx.Rollback()
-			if mutation.AllowReplacementRebase && mutation.ReplacementRebaseAttempts < 3 {
+			if mutation.AllowReplacementRebase {
 				current, currentErr := s.runs.ActiveBySession(ctx, active.SessionID)
 				if currentErr != nil {
 					return nil, currentErr
 				}
-				if current == nil || current.ID == active.ID {
-					mutation.ReplacementRebaseAttempts++
+				if current == nil || current.ID == active.ID && current.Revision != active.Revision {
 					return s.ActivateStart(ctx, operationID, inputDigest, current, replacement, mutation)
 				}
 			}
@@ -172,9 +171,7 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
+	s.transactions.announce()
 	return replaced, nil
 }
 
@@ -195,19 +192,43 @@ func (s *Starts) StartChild(ctx context.Context, parent, child *api.WorkflowRun,
 	if err != nil {
 		return fmt.Errorf("encode workflow failure: %w", err)
 	}
-	n, err := queries.UpdateWorkflowRun(ctx, db.UpdateWorkflowRunParams{
-		Status:       string(parent.Status),
-		CurrentPhase: parent.CurrentPhase,
-		PauseReason:  db.NullString(parent.PauseReason),
-		FailureJson:  failureJSON,
-		UpdatedAt:    timelayout.Format(parent.UpdatedAt),
-		PausedAt:     db.NullTimePtr(parent.PausedAt),
-		CompletedAt:  db.NullTimePtr(parent.CompletedAt),
-		ID:           parent.ID,
-		Revision:     parent.Revision,
-	})
-	if err != nil {
-		return err
+	var n int64
+	if mutation.ParentVars != nil {
+		parentVarsJSON, err := json.Marshal(mutation.ParentVars)
+		if err != nil {
+			return fmt.Errorf("encode parent workflow vars: %w", err)
+		}
+		n, err = queries.CommitWorkflowRunState(ctx, db.CommitWorkflowRunStateParams{
+			Status:       string(parent.Status),
+			CurrentPhase: parent.CurrentPhase,
+			ProjectDir:   mutation.ProjectDir,
+			VarsJson:     string(parentVarsJSON),
+			PauseReason:  db.NullString(parent.PauseReason),
+			FailureJson:  failureJSON,
+			UpdatedAt:    timelayout.Format(parent.UpdatedAt),
+			PausedAt:     db.NullTimePtr(parent.PausedAt),
+			CompletedAt:  db.NullTimePtr(parent.CompletedAt),
+			ID:           parent.ID,
+			Revision:     parent.Revision,
+		})
+		if err != nil {
+			return err
+		}
+	} else {
+		n, err = queries.UpdateWorkflowRun(ctx, db.UpdateWorkflowRunParams{
+			Status:       string(parent.Status),
+			CurrentPhase: parent.CurrentPhase,
+			PauseReason:  db.NullString(parent.PauseReason),
+			FailureJson:  failureJSON,
+			UpdatedAt:    timelayout.Format(parent.UpdatedAt),
+			PausedAt:     db.NullTimePtr(parent.PausedAt),
+			CompletedAt:  db.NullTimePtr(parent.CompletedAt),
+			ID:           parent.ID,
+			Revision:     parent.Revision,
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if n == 0 {
 		_ = tx.Rollback()
@@ -244,8 +265,6 @@ func (s *Starts) StartChild(ctx context.Context, parent, child *api.WorkflowRun,
 		return err
 	}
 	*parent = parentNext
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
+	s.transactions.announce()
 	return nil
 }

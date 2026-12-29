@@ -53,8 +53,9 @@ func (s *Access) elevatedAccessSummary(ctx context.Context, chat *wire.Session) 
 	now := time.Now()
 	action := hitl.ProposedAction{
 		Scope: hitl.ActionScope{
-			SessionID: chat.ID,
-			ProjectID: chat.ProjectID,
+			SessionID:  chat.ID,
+			ProjectID:  chat.ProjectID,
+			ProjectDir: chat.WorkspacePath,
 		},
 	}
 	byID := make(map[string]int)

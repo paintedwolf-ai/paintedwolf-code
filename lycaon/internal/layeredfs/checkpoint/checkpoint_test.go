@@ -107,7 +107,7 @@ func TestCheckpointScale2MLowerAndParentLayer(t *testing.T) {
 	core.ResetStepStats()
 	res, err := pub.Publish(context.Background(), PublishRequest{
 		CheckpointID: "chk-scale-1",
-		Trigger:      TriggerForegroundCommand,
+		Trigger:      TriggerExplicitCapture,
 		CommandID:    "cmd-1",
 	})
 	testutil.FailErr(t, "Publish 1 change in 2M", err)
@@ -165,7 +165,6 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 	store, err := NewStore(storeDir)
 	testutil.FailErr(t, "NewStore", err)
 
-	var resumedCount int
 	pub, err := NewPublisher(PublisherConfig{
 		Core:             core,
 		Store:            store,
@@ -173,11 +172,6 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 		TaskID:           "t-fault",
 		ProjectID:        "p-fault",
 		SourceGeneration: "gen-1",
-		Callbacks: BarrierCallbacks{
-			ResumeWorkers: func(_ context.Context, _ error) {
-				resumedCount++
-			},
-		},
 	})
 	testutil.FailErr(t, "NewPublisher", err)
 
@@ -198,7 +192,6 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 
 	stages := []FaultStage{
 		FaultAfterBarrier,
-		FaultOnFlush,
 		FaultAfterBlobWrite,
 		FaultBeforeManifestSync,
 		FaultOnRetentionCommit,
@@ -206,7 +199,7 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 	for _, stage := range stages {
 		_, fErr := pub.Publish(context.Background(), PublishRequest{
 			CheckpointID: "chk-2-failed-" + string(stage),
-			Trigger:      TriggerForegroundCommand,
+			Trigger:      TriggerExplicitCapture,
 			FaultInjector: func(s FaultStage) error {
 				if s == stage {
 					return fmt.Errorf("injected fault at %s", stage)
@@ -216,9 +209,6 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 		})
 		if fErr == nil {
 			t.Fatalf("expected failure at stage %s", stage)
-		}
-		if stage == FaultOnFlush && !errors.Is(fErr, ErrFlushFailed) {
-			t.Fatalf("expected ErrFlushFailed on flush fault, got %v", fErr)
 		}
 		if stage == FaultOnRetentionCommit && !errors.Is(fErr, ErrRetentionFailed) {
 			t.Fatalf("expected ErrRetentionFailed on retention fault, got %v", fErr)
@@ -253,7 +243,7 @@ func TestPublicationFaultInjectionAndLimits(t *testing.T) {
 	}
 }
 
-func TestHeldWritableHandleMappedWriterAndCoalescing(t *testing.T) {
+func TestHeldWritableHandleAndCoalescing(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
 	trunk := filepath.Join(tmp, "trunk")
@@ -290,19 +280,13 @@ func TestHeldWritableHandleMappedWriterAndCoalescing(t *testing.T) {
 	testutil.FailErr(t, "Open O_RDWR", err)
 	defer func() { _ = core.CloseHandle(hid) }()
 
-	mappedBuf := []byte("checkpointed-from-mapped-and-fd")
-	pub.RegisterMappedRegion(&MappedRegion{
-		Path: qp,
-		Flush: func() error {
-			_, wErr := core.WriteHandle(hid, mappedBuf, 0)
-			return wErr
-		},
-	})
+	_, err = core.WriteHandle(hid, []byte("checkpointed-from-mapped-and-fd"), 0)
+	testutil.FailErr(t, "write through the held handle", err)
 
 	// Launch concurrent Publish requests to verify coalescing and trigger attribution.
 	var wg sync.WaitGroup
 	results := make([]PublishResult, 3)
-	triggers := []TriggerKind{TriggerForegroundCommand, TriggerNativeMutationBatch, TriggerExplicitCapture}
+	triggers := []TriggerKind{TriggerExplicitCapture, TriggerWorkerCompletion, TriggerExplicitCapture}
 	for i := 0; i < 3; i++ {
 		wg.Add(1)
 		go func(idx int) {
@@ -318,8 +302,7 @@ func TestHeldWritableHandleMappedWriterAndCoalescing(t *testing.T) {
 	wg.Wait()
 
 	chkID := results[0].Manifest.CheckpointID
-	// Mutate both the held writable handle and the mapped buffer after continuation!
-	copy(mappedBuf, []byte("OVERWRITTEN-IN-MMAP-AFTER-CONT!"))
+	// The held handle writes again once the worker continues.
 	_, err = core.WriteHandle(hid, []byte("OVERWRITTEN-VIA-HELD-FD-AFTER!!"), 0)
 	testutil.FailErr(t, "WriteHandle after continuation", err)
 

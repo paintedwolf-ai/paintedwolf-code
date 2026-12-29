@@ -3,22 +3,29 @@ id: SCAN_PASS_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_summary
-requires_facts: [paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {argument: pass_id}
+requires_facts: [paintedwolf.database_query, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_PASS_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_drilldown
 message: Full pass id not found
-what: pass_id does not match a full pass the host recorded.
-cause: The supplied id is missing, truncated, or was not returned by scan_pack.
-why: A full pass is read by the pass_id scan_pack returned when it asked for the pass.
-fix: 'Put the exact pass_id from the pack receipt in pass_id, or pass that receipt''s scan_ids instead, then retry.'
-instead: 'Branch on Code SCAN_PASS_NOT_FOUND; reuse the pack receipt''s pass_id unchanged.'
+what: '{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}'
+cause: '{% if paintedwolf.database_query %}The supplied id is missing, truncated, or was not recorded in scan_passes for this root.{% else %}The supplied id is missing, truncated, or was not returned by scan_pack.{% endif %}'
+why: '{% if paintedwolf.database_query %}scan_totals_for_pass() reads a full pass by the exact pass_id from scan_passes or a scan_pack receipt.{% else %}A full pass is read by the pass_id scan_pack returned when it asked for the pass.{% endif %}'
+fix: '{% if paintedwolf.database_query %}Query scan_passes or scan_current_assessment() for the exact pass_id, or query scan_totals() with a scan_id from scan_runs.{% else %}Put the exact pass_id from the pack receipt in pass_id, or pass that receipt''s scan_ids instead, then retry.{% endif %}'
+instead: 'Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt''s pass_id unchanged.{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      profile: coordinator
+      database_query: true
       pass_id: deadbeef
+      profile: coordinator
+      tool: command
+  - id: scan_tool
+    vars:
+      pass_id: deadbeef
+      profile: coordinator
       tool: scan_summary

@@ -50,10 +50,20 @@ func CancellationSource(err error) api.TurnCancellationSource {
 	if errors.Is(err, ErrUserStopped) {
 		return api.TurnCancellationSourceUser
 	}
-	if errors.Is(err, ErrStopping) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, ErrStopping) || errors.Is(err, context.Canceled) || errors.Is(err, ErrHostContinuation) {
 		return api.TurnCancellationSourceHost
 	}
 	return ""
 }
 
 var ErrUserStopped = errors.New("turn stopped by user")
+
+// ErrHostContinuation marks a turn the host intentionally paused so a
+// committed workflow handoff can continue automatically.
+var ErrHostContinuation = errors.New("turn paused by host for continuation")
+
+// IsHostContinuation reports whether err is solely a host-initiated pause for
+// automatic continuation. Any joined failure or user stop returns false.
+func IsHostContinuation(err error) bool {
+	return CancellationSource(err) == api.TurnCancellationSourceHost && errors.Is(err, ErrHostContinuation)
+}

@@ -32,6 +32,7 @@ type Store struct {
 	rootDir        string
 	blobsDir       string
 	checkpointsDir string
+	removingDir    string
 	retentionDir   string
 	promotionsDir  string
 	tempSeq        atomic.Uint64
@@ -42,19 +43,24 @@ func NewStore(rootDir string) (*Store, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return nil, fmt.Errorf("checkpoint: rootDir is required")
 	}
-	s := &Store{
-		rootDir:        rootDir,
-		blobsDir:       filepath.Join(rootDir, "blobs"),
-		checkpointsDir: filepath.Join(rootDir, "checkpoints"),
-		retentionDir:   filepath.Join(rootDir, "retention"),
-		promotionsDir:  filepath.Join(rootDir, "promotions"),
-	}
-	for _, d := range []string{s.rootDir, s.blobsDir, s.checkpointsDir, s.retentionDir, s.promotionsDir} {
+	s := storeAt(rootDir)
+	for _, d := range []string{s.rootDir, s.blobsDir, s.checkpointsDir, s.removingDir, s.retentionDir, s.promotionsDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("checkpoint: mkdir %s: %w", d, err)
 		}
 	}
 	return s, nil
+}
+
+func storeAt(rootDir string) *Store {
+	return &Store{
+		rootDir:        rootDir,
+		blobsDir:       filepath.Join(rootDir, "blobs"),
+		checkpointsDir: filepath.Join(rootDir, "checkpoints"),
+		removingDir:    filepath.Join(rootDir, "removing"),
+		retentionDir:   filepath.Join(rootDir, "retention"),
+		promotionsDir:  filepath.Join(rootDir, "promotions"),
+	}
 }
 
 // RootDir returns the store's root directory path.
@@ -259,29 +265,58 @@ func writeAtomicJSONOrText(dir, name string, raw []byte, mode fs.FileMode) error
 	return err
 }
 
-// RemoveCheckpoint removes a checkpoint's folder and retention record. Its blobs stay, because
-// another checkpoint may share them.
+// RemoveCheckpoint stages the folder first so an interrupted removal can resume
+// without exposing a partially deleted checkpoint. Other checkpoints may share its blobs.
 func (s *Store) RemoveCheckpoint(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
 		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
 	}
+	if err := fseffect.Rename(s.rootDir, filepath.Join("checkpoints", checkpointID), filepath.Join("removing", checkpointID)); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return s.finishRemoval(checkpointID)
+}
+
+// FinishPendingRemovals completes any checkpoint removals that stopped after renaming out of
+// the live checkpoints folder, clearing latest, removing the retention record, and deleting the
+// staged folder in removing/.
+func (s *Store) FinishPendingRemovals() error {
+	entries, err := os.ReadDir(s.removingDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		id := entry.Name()
+		if !isSafeStoreID(id) {
+			continue
+		}
+		if err := s.finishRemoval(id); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Store) finishRemoval(checkpointID string) error {
 	latest, err := s.LatestCheckpointID()
 	if err != nil && !errors.Is(err, ErrCheckpointNotFound) {
 		return err
 	}
 	if latest == checkpointID {
-		if err := os.Remove(filepath.Join(s.rootDir, "latest")); err != nil {
+		if err := os.Remove(filepath.Join(s.rootDir, "latest")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(s.checkpointsDir, checkpointID)); err != nil {
+	if err := os.Remove(filepath.Join(s.retentionDir, checkpointID+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	err = os.Remove(filepath.Join(s.retentionDir, checkpointID+".json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
+	return os.RemoveAll(filepath.Join(s.removingDir, checkpointID))
 }
 
 func syncDir(dirPath string) error {

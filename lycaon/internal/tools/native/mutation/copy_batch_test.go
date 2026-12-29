@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -178,8 +179,8 @@ func (j failedCopySettlement) PrepareEffect(ctx context.Context, plan sourceeffe
 	}
 	return failedCopyPending{pending}, nil
 }
-func (p failedCopyPending) Finish(ctx context.Context, err error) error {
-	return errors.Join(p.Pending.Finish(ctx, err), errors.New("settlement failure"))
+func (p failedCopyPending) Finish(ctx context.Context, publication *fseffect.PublicationState, err error) error {
+	return errors.Join(p.Pending.Finish(ctx, publication, err), errors.New("settlement failure"))
 }
 
 func TestCopyScalarPreservesCommittedEffectOnSettlementFailure(t *testing.T) {
@@ -265,5 +266,51 @@ func TestRecursiveCopyCancellationSettlesEarlierPublicationPages(t *testing.T) {
 	}
 	if used := memory.InUse(); used != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("canceled copy retained memory: %+v", used)
+	}
+}
+
+type occupiedDestinationJournal struct {
+	sourceeffect.Journal
+	occupy func(sourceeffect.Pending, sourceeffect.Plan)
+}
+
+func (j occupiedDestinationJournal) PrepareEffect(ctx context.Context, plan sourceeffect.Plan) (sourceeffect.Pending, error) {
+	pending, err := j.Journal.PrepareEffect(ctx, plan)
+	if err == nil {
+		j.occupy(pending, plan)
+	}
+	return pending, err
+}
+
+func TestNoClobberPreservesArrivalsAfterPreparation(t *testing.T) {
+	for _, command := range []string{"cp", "mv"} {
+		for _, content := range []string{"other", "same"} {
+			t.Run(command+"/"+content, func(t *testing.T) {
+				h := newHarness(t, map[string]string{"source": "same"})
+				var id string
+				var arrival os.FileInfo
+				h.tc.Source.SourceMutations = occupiedDestinationJournal{Journal: h.service, occupy: func(pending sourceeffect.Pending, plan sourceeffect.Plan) {
+					id = pending.ID()
+					testutil.FailErr(t, "publish other file", os.WriteFile(plan.Change.AbsPath, []byte(content), 0o600))
+					info, err := os.Stat(plan.Change.AbsPath)
+					testutil.FailErr(t, "identify other file", err)
+					arrival = info
+				}}
+				r := h.run("", command, "-n", "source", "destination")
+				if command == "cp" && (!errors.Is(r.err, fseffect.ErrDestinationExists) || r.result.Status == 0 || r.result.EffectCertainty != toolcontract.EffectNone) {
+					t.Errorf("exclusive create result=%+v err=%v", r.result, r.err)
+				}
+				current, err := os.Stat(h.path("destination"))
+				testutil.FailErr(t, "inspect destination", err)
+				if arrival == nil || !os.SameFile(current, arrival) || h.read("destination") != content || h.read("source") != "same" || r.result.EffectCertainty == toolcontract.EffectCompleted {
+					t.Errorf("destination=%q source absent=%v result=%+v err=%v", h.read("destination"), h.absent("source"), r.result, r.err)
+				}
+				var count int
+				testutil.FailErr(t, "count attributed changes", h.db.QueryRowContext(t.Context(), "SELECT count(*) FROM source_operations WHERE operation_key=?", id).Scan(&count))
+				if id == "" || count != 0 {
+					t.Fatalf("intent %q attributed %d changes to a refused publication", id, count)
+				}
+			})
+		}
 	}
 }

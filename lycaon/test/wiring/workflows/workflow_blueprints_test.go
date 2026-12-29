@@ -454,7 +454,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("read_review assignments = %s", assignRaw)
 	}
 
-	runTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	runTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list workflow tasks", err)
 	var revChildID string
 	for _, rt := range runTasks {
@@ -495,13 +495,13 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	stale := api.WorkerTask{
 		ID: uuid.NewString(), ProjectID: sess.ProjectID, ParentSessionID: sess.ID, WorkspacePath: dir,
 		WorkflowRunID: run.ID, WorkflowPhase: "work", WorkflowWorkID: "review/code-reviewer",
-		AgentType: "code-reviewer", Prompt: "stale", Brief: "stale", SourceToolCallID: uuid.NewString(),
+		AgentType: "code-reviewer", Prompt: "stale", Brief: "stale", SourceCall: api.WorkerSourceCall{ID: uuid.NewString()},
 	}
 	prepErr := h.Workers.Queue.PrepareEnqueue(ctx, sess.ProjectID, &stale)
 	if rej := toolrejection.AsToolReject(prepErr); rej == nil || rej.Data["reason"] != "workflow_phase_changed" {
 		t.Fatalf("expected workflow_phase_changed on stale phase, got %v (rej=%v)", prepErr, rej)
 	}
-	priorTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	priorTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list prior tasks after stale attempt", err)
 	if len(priorTasks) != 3 {
 		t.Fatalf("prior tasks count = %d, want 3 intact", len(priorTasks))

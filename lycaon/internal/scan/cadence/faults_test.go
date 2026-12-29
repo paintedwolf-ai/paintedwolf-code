@@ -63,7 +63,7 @@ func TestCadenceConfigFaultMarksSeriesUnavailableWithoutRequeueingAndClearsOnEng
 		t.Fatalf("unavailable series armed or counted transient failure: %+v", sastRow)
 	}
 
-	overview, err := cadence.SecurityOverview(ctx, dir, nil)
+	overview, err := cadence.SecurityOverview(ctx, dir, nil, []string{dir})
 	testutil.FailErr(t, "SecurityOverview while unavailable", err)
 	for _, scanner := range overview.Scanners {
 		if scanner.ID == "lycaon-sast" {
@@ -97,7 +97,7 @@ func TestCadenceConfigFaultMarksSeriesUnavailableWithoutRequeueingAndClearsOnEng
 
 	// Restoring engine byte identity clears the fault in SecurityOverview and re-enables scheduling.
 	registry.Contracts["lycaon-sast"] = healthyBundledContract("lycaon-sast")
-	overviewAfterFix, err := cadence.SecurityOverview(ctx, dir, nil)
+	overviewAfterFix, err := cadence.SecurityOverview(ctx, dir, nil, []string{dir})
 	testutil.FailErr(t, "SecurityOverview after engine fix", err)
 	for _, scanner := range overviewAfterFix.Scanners {
 		if !scanner.Available || scanner.Unavailable != "" {
