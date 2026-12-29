@@ -201,7 +201,13 @@ func TestRefusedSignalIsNeverDelivered(t *testing.T) {
 }
 
 func TestSignalGroupReachesEveryMember(t *testing.T) {
-	cmd := exec.Command("sh", "-c", `cat & child=$!; echo "$child"; wait`)
+	// Leader spawns a child in the same process group; both trap SIGUSR1 and report delivery.
+	// Leader waits on child before exiting so neither member lingers as an unreaped zombie.
+	script := `sh -c 'trap "echo MEMBER_SIGNALED; exit 0" USR1; echo "MEMBER_READY $$"; read _; exit 0' <&0 &
+child=$!
+trap 'echo LEADER_SIGNALED; wait "$child"; exit 0' USR1
+wait "$child"`
+	cmd := exec.Command("sh", "-c", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -229,9 +235,13 @@ func TestSignalGroupReachesEveryMember(t *testing.T) {
 	reader := bufio.NewReader(stdout)
 	line, err := reader.ReadString('\n')
 	if err != nil {
-		t.Fatalf("read member pid: %v", err)
+		t.Fatalf("read member readiness: %v", err)
 	}
-	memberPID, err := strconv.Atoi(strings.TrimSpace(line))
+	fields := strings.Fields(line)
+	if len(fields) != 2 || fields[0] != "MEMBER_READY" {
+		t.Fatalf("unexpected readiness line %q", line)
+	}
+	memberPID, err := strconv.Atoi(fields[1])
 	if err != nil || memberPID <= 0 {
 		t.Fatalf("invalid member pid %q: %v", line, err)
 	}
@@ -245,19 +255,27 @@ func TestSignalGroupReachesEveryMember(t *testing.T) {
 	}
 
 	// Mismatched group signal must be refused and leave every member alive.
-	if err := SignalGroup(Incarnation{PID: leader.PID, Start: leader.Start + 1}, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+	if err := SignalGroup(Incarnation{PID: leader.PID, Start: leader.Start + 1}, syscall.SIGUSR1); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("mismatched SignalGroup = %v, want ESRCH", err)
 	}
 	if !leader.Alive() || !member.Alive() {
 		t.Fatalf("mismatched SignalGroup harmed group: leaderAlive=%v memberAlive=%v", leader.Alive(), member.Alive())
 	}
 
-	if err := SignalGroup(leader, syscall.SIGKILL); err != nil {
-		t.Fatalf("SignalGroup(%+v, SIGKILL): %v", leader, err)
+	if err := SignalGroup(leader, syscall.SIGUSR1); err != nil {
+		t.Fatalf("SignalGroup(%+v, SIGUSR1): %v", leader, err)
 	}
-	_ = cmd.Wait()
-	// Reading stdout to EOF waits deterministically for every member holding the pipe to exit.
-	_, _ = io.ReadAll(reader)
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read group output: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("group leader exited abnormally: %v (output=%q)", err, string(rest))
+	}
+	output := string(rest)
+	if !strings.Contains(output, "LEADER_SIGNALED") || !strings.Contains(output, "MEMBER_SIGNALED") {
+		t.Fatalf("group signal did not reach every member: output=%q", output)
+	}
 	if leader.Alive() || member.Alive() {
 		t.Fatalf("group member survived SignalGroup: leaderAlive=%v memberAlive=%v", leader.Alive(), member.Alive())
 	}
