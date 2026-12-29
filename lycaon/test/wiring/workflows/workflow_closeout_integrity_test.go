@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -30,7 +31,8 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 				calls.Add(1)
 				return modelcall.Completion{Content: "The gates passed. The host will advance the workflow."}
 			}})
-			h := wiring.BuildForTest(t, wiring.WithLLMClient(mock), wiring.WithoutCoordinatorLoop())
+			recorder := &recordingCloseoutClient{inner: mock}
+			h := wiring.BuildForTest(t, wiring.WithLLMClient(recorder), wiring.WithoutCoordinatorLoop())
 			ctx := h.OwnerCtx(t, t.Context())
 			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, h.ProjectDir(t, "incomplete-survey"))
 			testutil.FailErr(t, "create session", err)
@@ -125,6 +127,7 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 
 			// Next user prompt resumes repair at the same phase with the open gates in context.
 			beforeResumeCalls := calls.Load()
+			beforeResumeRequests := recorder.count()
 			resumeResp, resumeErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Address the open gate requirements.")
 			testutil.FailErr(t, "resume workflow after closeout_blocked", resumeErr)
 			if resumeResp == nil || !resumeResp.IsCloseoutBlocked() || resumeResp.CloseoutBlocked.Phase != "plan" {
@@ -133,18 +136,59 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 			if calls.Load() <= beforeResumeCalls {
 				t.Fatal("resumed prompt made no model calls")
 			}
-			resumedMessages, readErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-			testutil.FailErr(t, "read resumed transcript", readErr)
+			firstResumed, ok := recorder.requestAt(beforeResumeRequests)
+			if !ok {
+				t.Fatal("resumed prompt recorded no model request")
+			}
 			var sawOpenGateContext bool
-			for _, msg := range resumedMessages {
+			for _, msg := range firstResumed.Messages {
 				if strings.Contains(msg.Content, resp.CloseoutBlocked.OpenGateLeaves[0]) {
 					sawOpenGateContext = true
 					break
 				}
 			}
 			if !sawOpenGateContext {
-				t.Fatalf("resumed turn did not include open gate leaf %q in context", resp.CloseoutBlocked.OpenGateLeaves[0])
+				t.Fatalf("first model request after resume did not include open gate leaf %q in context", resp.CloseoutBlocked.OpenGateLeaves[0])
 			}
 		})
 	}
+}
+
+type recordingCloseoutClient struct {
+	inner    *llmtest.KickDrivenMock
+	mu       sync.Mutex
+	requests []modelcall.CompletionRequest
+}
+
+func (c *recordingCloseoutClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	c.record(req)
+	return c.inner.Complete(ctx, req)
+}
+
+func (c *recordingCloseoutClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.record(req)
+	return c.inner.Stream(ctx, req)
+}
+
+func (c *recordingCloseoutClient) record(req modelcall.CompletionRequest) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	copied := req
+	copied.Messages = append([]api.Message(nil), req.Messages...)
+	c.requests = append(c.requests, copied)
+}
+
+func (c *recordingCloseoutClient) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.requests)
+}
+
+func (c *recordingCloseoutClient) requestAt(idx int) (modelcall.CompletionRequest, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if idx < 0 || idx >= len(c.requests) {
+		return modelcall.CompletionRequest{}, false
+	}
+	return c.requests[idx], true
 }

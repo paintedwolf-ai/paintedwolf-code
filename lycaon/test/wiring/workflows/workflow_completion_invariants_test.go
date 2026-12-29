@@ -78,6 +78,60 @@ func TestWorkflowCatalogCompletionAuthorityInvariant(t *testing.T) {
 		t.Fatalf("incomplete catalog coverage: phases=%d blocked=%d ordinary=%d child overrides=%d", checked, blocked, ordinary, childOverrides)
 	}
 	t.Logf("checked %d phase contracts: %d blocked, %d ordinary, %d child overrides", checked, blocked, ordinary, childOverrides)
+
+	// Fixed example where root and child completion contracts differ:
+	// implement/work uses gates_satisfied ([worker_cycle_ready]) with next=work
+	// at root, and delivery_gates_passed with next=done when invoked as a child.
+	t.Run("fixed/implement/work/root_vs_child", func(t *testing.T) {
+		var implManifest workflowdef.Manifest
+		var found bool
+		for _, m := range manifests {
+			if m.ID == "implement" {
+				implManifest = m
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("shipped implement workflow not found in catalog")
+		}
+		rootRun := seedCompletionInvariantRun(t, h, dir, implManifest, "work", false)
+		childRun := seedCompletionInvariantRun(t, h, dir, implManifest, "work", true)
+
+		rootPhase, ok := implManifest.PhaseForRun(rootRun, "work")
+		if !ok {
+			t.Fatal("implement/work missing for root run")
+		}
+		childPhase, ok := implManifest.PhaseForRun(childRun, "work")
+		if !ok {
+			t.Fatal("implement/work missing for child run")
+		}
+		if rootPhase.CompleteWhen != "gates_satisfied" || len(rootPhase.Gates) != 1 || rootPhase.Gates[0] != "worker_cycle_ready" || rootPhase.Next != "work" {
+			t.Fatalf("root implement/work contract = (complete_when=%q gates=%v next=%q), want (gates_satisfied [worker_cycle_ready] work)",
+				rootPhase.CompleteWhen, rootPhase.Gates, rootPhase.Next)
+		}
+		if childPhase.CompleteWhen != "delivery_gates_passed" || len(childPhase.Gates) != 0 || childPhase.Next != "done" {
+			t.Fatalf("child implement/work contract = (complete_when=%q gates=%v next=%q), want (delivery_gates_passed [] done)",
+				childPhase.CompleteWhen, childPhase.Gates, childPhase.Next)
+		}
+		// With empty state, neither root nor child has met its completion proof.
+		assertCatalogSettlement(t, h, rootRun, true)
+		assertCatalogSettlement(t, h, childRun, true)
+
+		// When worker_cycle_ready is met and delivery gates are not, root may
+		// finish the phase while the child remains blocked.
+		ctx := h.OwnerCtx(t, t.Context())
+		cycleReadyVars := runstate.SatisfyGateInVars(map[string]any{}, "worker_cycle_ready")
+		testutil.FailErr(t, "satisfy worker_cycle_ready on root", h.Workflows.Manager.Store.State.UpdateVars(ctx, rootRun, dir, cycleReadyVars))
+		testutil.FailErr(t, "satisfy worker_cycle_ready on child", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, cycleReadyVars))
+		assertCatalogSettlement(t, h, rootRun, false)
+		assertCatalogSettlement(t, h, childRun, true)
+
+		// A durable human wait parks the blocked child without satisfying delivery gates.
+		waitVars := runstate.SetFeedbackPending(cycleReadyVars, "fixed-question", "Confirm next step.")
+		testutil.FailErr(t, "persist child human wait", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, waitVars))
+		assertCatalogSettlement(t, h, childRun, false)
+	})
 }
 
 func seedCompletionInvariantRun(t *testing.T, h *wiring.Harness, dir string, manifest workflowdef.Manifest, phase string, invoked bool) *api.WorkflowRun {

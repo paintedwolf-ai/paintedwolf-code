@@ -533,3 +533,60 @@ func TestReplayReadsOnlyPrefixesFinishedBeforeArrival(t *testing.T) {
 		t.Fatalf("replay is not deterministic: %+v then %+v", concurrent, again)
 	}
 }
+
+func TestRunRefusesZeroExchangeCaptures(t *testing.T) {
+	zeroShape := func(route string) cellShape {
+		s := defaultShape(route)
+		s.steps = 0
+		return s
+	}
+	oneShape := func(route string) cellShape {
+		s := defaultShape(route)
+		s.steps = 1
+		return s
+	}
+
+	t.Run("summary only on both sides is refused", func(t *testing.T) {
+		bd, cd := suite(t,
+			map[string]cellShape{routeExplicit: zeroShape(routeExplicit), routeAutomatic: zeroShape(routeAutomatic)},
+			map[string]cellShape{routeExplicit: zeroShape(routeExplicit), routeAutomatic: zeroShape(routeAutomatic)},
+		)
+		rep := mustRun(t, bd, cd, "")
+		if rep.Passed || len(failuresMatching(rep, checkComparable)) == 0 {
+			t.Fatalf("zero-exchange captures accepted: passed=%v failures=%v", rep.Passed, rep.Failures)
+		}
+	})
+
+	t.Run("summary only on candidate is refused", func(t *testing.T) {
+		bd, cd := suite(t,
+			map[string]cellShape{routeExplicit: oneShape(routeExplicit), routeAutomatic: oneShape(routeAutomatic)},
+			map[string]cellShape{routeExplicit: zeroShape(routeExplicit), routeAutomatic: oneShape(routeAutomatic)},
+		)
+		rep := mustRun(t, bd, cd, "")
+		if rep.Passed || len(failuresMatching(rep, checkComparable)) == 0 {
+			t.Fatalf("candidate zero-exchange capture accepted: passed=%v failures=%v", rep.Passed, rep.Failures)
+		}
+	})
+
+	t.Run("summary only on base is refused", func(t *testing.T) {
+		bd, cd := suite(t,
+			map[string]cellShape{routeExplicit: zeroShape(routeExplicit), routeAutomatic: oneShape(routeAutomatic)},
+			map[string]cellShape{routeExplicit: oneShape(routeExplicit), routeAutomatic: oneShape(routeAutomatic)},
+		)
+		rep := mustRun(t, bd, cd, "")
+		if rep.Passed || len(failuresMatching(rep, checkComparable)) == 0 {
+			t.Fatalf("base zero-exchange capture accepted: passed=%v failures=%v", rep.Passed, rep.Failures)
+		}
+	})
+
+	t.Run("one valid exchange on both sides passes", func(t *testing.T) {
+		bd, cd := suite(t,
+			map[string]cellShape{routeExplicit: oneShape(routeExplicit), routeAutomatic: oneShape(routeAutomatic)},
+			map[string]cellShape{routeExplicit: oneShape(routeExplicit), routeAutomatic: oneShape(routeAutomatic)},
+		)
+		rep := mustRun(t, bd, cd, "")
+		if !rep.Passed {
+			t.Fatalf("valid single-exchange captures rejected: %v", rep.Failures)
+		}
+	})
+}

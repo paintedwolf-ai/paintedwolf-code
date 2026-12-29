@@ -114,6 +114,13 @@ func LookupSessionProducer(kind SessionProducerKind) (SessionProducerSpec, bool)
 	return spec, ok
 }
 
+// RegisteredSessionProducers returns a copy of all registered session producer specs.
+func RegisteredSessionProducers() []SessionProducerSpec {
+	out := make([]SessionProducerSpec, len(registeredSessionProducers))
+	copy(out, registeredSessionProducers)
+	return out
+}
+
 // ProducerForPurpose returns the one registered producer whose durable
 // purpose is purpose, for callers keyed by that purpose.
 func ProducerForPurpose(purpose string) (SessionProducerKind, error) {

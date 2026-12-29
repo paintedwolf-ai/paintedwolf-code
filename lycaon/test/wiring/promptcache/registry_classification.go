@@ -2,10 +2,13 @@ package promptcache
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SourceClassification pins the expected tier, lifetime, activation fixture,
@@ -21,7 +24,13 @@ type SourceClassification struct {
 // assembly.BuildPromptProvenance (standing, history, and volatile tail blocks).
 var assemblyEmissionClassifications = map[string]SourceClassification{
 	"standing:system_prompt":         {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:standing_system_prompt", ExercisedBy: "implementation_long"},
+	"standing:host-tool-procedures":  {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:host_tool_procedures", ExercisedBy: "implementation_long"},
+	"standing:host-skill-procedure":  {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:host_skill_procedure", ExercisedBy: "implementation_long"},
+	"standing:host-skill-pointer":    {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:host_skill_pointer", ExercisedBy: "implementation_long"},
 	"standing:agents_md":             {Tier: "standing", Lifetime: "session_stable", ActivationFixture: "fixture:root_agents_md", ExercisedBy: "implementation_long"},
+	"history:agents_md":              {Tier: "history", Lifetime: "session_stable", ActivationFixture: "fixture:root_agents_md", ExercisedBy: "implementation_long"},
+	"tail:host-turn-state":           {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:host_turn_state", ExercisedBy: "implementation_long"},
+	"tail:host-pack-board":           {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:host_pack_board", ExercisedBy: "implementation_long"},
 	"tail:nested_agents_md_policies": {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:nested_agents_md_read", ExercisedBy: "implementation_long"},
 	"tail:mode_transition_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:mode_transition_notice", ExercisedBy: "implementation_long"},
 	"tail:command_jobs_inject":       {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:parked_command_job", ExercisedBy: "implementation_long"},
@@ -114,33 +123,114 @@ func ClassifyOARFact(info oar.FactInfo, isOccurrence bool) (SourceClassification
 	}, nil
 }
 
+func canonicalAssemblySourceID(sourceID string, msg *api.Message) (string, bool) {
+	if _, ok := assemblyEmissionClassifications[sourceID]; ok {
+		return sourceID, true
+	}
+	if strings.HasPrefix(sourceID, "standing:host-agent-policy-") {
+		return "standing:agents_md", true
+	}
+	if strings.HasPrefix(sourceID, "history:host-agent-policy-") {
+		return "history:agents_md", true
+	}
+	if strings.HasPrefix(sourceID, "tail:host-source-changes-") || strings.HasPrefix(sourceID, "tail:host-view-context-") {
+		return "tail:turn_state_inject", true
+	}
+	// Anonymous tail system blocks (no message ID) are recognized ONLY by their
+	// own host-authored markers; an unknown ID-less block remains undeclared.
+	if msg != nil && strings.HasPrefix(sourceID, "tail:system:") {
+		switch {
+		case len(msg.ContentParts) > 0 && msg.ContentParts[0].Source == api.ContentSourceExecutionState:
+			return "tail:execution_state_inject", true
+		case strings.Contains(msg.Content, "<!-- lycaon-workflow-runtime:v1 -->"):
+			return "tail:coordinator_run_inject", true
+		case strings.Contains(msg.Content, "<!-- lycaon-implement-spawn:v1 -->"):
+			return "tail:coordinator_board_inject", true
+		}
+	}
+	return "", false
+}
+
+// VerifyEmittedAssemblyRequests checks every non-history source emitted on real
+// CompletionRequests against assemblyEmissionClassifications, recognizing known
+// ID-less host blocks only by their own markers and rejecting any unknown block.
+func VerifyEmittedAssemblyRequests(baseline, mutated modelcall.CompletionRequest, exercisedIDs map[string]bool) error {
+	return verifyEmittedAssembly(baseline.Provenance, baseline.Messages, mutated.Provenance, mutated.Messages, exercisedIDs)
+}
+
 // VerifyEmittedAssemblySources checks every non-history source emitted by
 // assembly.BuildPromptProvenance against assemblyEmissionClassifications and
 // verifies both expected final placement (tier) and observed value change.
 func VerifyEmittedAssemblySources(baseline, mutated *modelcall.PromptProvenance, exercisedIDs map[string]bool) error {
+	return verifyEmittedAssembly(baseline, nil, mutated, nil, exercisedIDs)
+}
+
+func verifyEmittedAssembly(
+	baseline *modelcall.PromptProvenance,
+	baseMsgs []api.Message,
+	mutated *modelcall.PromptProvenance,
+	mutMsgs []api.Message,
+	exercisedIDs map[string]bool,
+) error {
 	if baseline == nil || mutated == nil {
 		return fmt.Errorf("nil provenance")
 	}
+	msgAt := func(msgs []api.Message, idx int) *api.Message {
+		if idx >= 0 && idx < len(msgs) {
+			return &msgs[idx]
+		}
+		return nil
+	}
 	baseByID := make(map[string]modelcall.PromptSourceEntry, len(baseline.Sources))
 	for _, s := range baseline.Sources {
-		baseByID[s.SourceID] = s
+		if canon, ok := canonicalAssemblySourceID(s.SourceID, msgAt(baseMsgs, s.MessageIndex)); ok {
+			baseByID[canon] = s
+		} else {
+			baseByID[s.SourceID] = s
+		}
 	}
+	mutByID := make(map[string]modelcall.PromptSourceEntry, len(mutated.Sources))
 	for _, s := range mutated.Sources {
-		if s.Tier == modelcall.PromptSourceTierHistory || s.Tier == modelcall.PromptSourceTierTools {
+		if s.Tier == modelcall.PromptSourceTierTools {
 			continue
 		}
-		cls, declared := assemblyEmissionClassifications[s.SourceID]
+		if s.Tier == modelcall.PromptSourceTierHistory && !strings.HasPrefix(s.SourceID, "history:host-agent-policy-") {
+			continue
+		}
+		canon, declared := canonicalAssemblySourceID(s.SourceID, msgAt(mutMsgs, s.MessageIndex))
 		if !declared {
 			return fmt.Errorf("undeclared assembly emission %q (tier=%s)", s.SourceID, s.Tier)
 		}
+		cls := assemblyEmissionClassifications[canon]
 		if string(s.Tier) != cls.Tier {
 			return fmt.Errorf("source %q placed in tier %q, expected %q", s.SourceID, s.Tier, cls.Tier)
 		}
-		if exercisedIDs[s.SourceID] {
-			prev, existed := baseByID[s.SourceID]
-			if existed && prev.ContentDigest == s.ContentDigest {
-				return fmt.Errorf("disabled activation fixture for %q: no observed value change", s.SourceID)
-			}
+		mutByID[canon] = s
+	}
+	var ids []string
+	for id, want := range exercisedIDs {
+		if want {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		cls, declared := assemblyEmissionClassifications[id]
+		if !declared {
+			return fmt.Errorf("undeclared exercised source %q", id)
+		}
+		cur, present := mutByID[id]
+		if !present {
+			return fmt.Errorf("exercised source %q was not emitted in mutated provenance", id)
+		}
+		if string(cur.Tier) != cls.Tier {
+			return fmt.Errorf("exercised source %q placed in tier %q, expected %q", id, cur.Tier, cls.Tier)
+		}
+		if cur.ContentDigest == ([32]byte{}) {
+			return fmt.Errorf("exercised source %q emitted empty content digest", id)
+		}
+		if prev, existed := baseByID[id]; existed && prev.ContentDigest == cur.ContentDigest {
+			return fmt.Errorf("disabled activation fixture for %q: no observed value change", id)
 		}
 	}
 	return nil

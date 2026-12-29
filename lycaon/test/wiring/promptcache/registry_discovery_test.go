@@ -1,21 +1,20 @@
 package promptcache
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"context"
+	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func assertClassificationValid(t *testing.T, registry, name string, c SourceClassification) {
@@ -27,44 +26,87 @@ func assertClassificationValid(t *testing.T, registry, name string, c SourceClas
 
 func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 	t.Run("actual assembly emissions require declared classification, placement, and observed value change", func(t *testing.T) {
-		baseMsgs := []api.Message{
-			{Role: api.MessageRoleSystem, Content: "core standing v1"},
-			{ID: "agents_md", Role: api.MessageRoleSystem, Content: "root agents v1", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{ID: "h1", Role: api.MessageRoleUser, Content: "history row", Ord: 1, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-			{ID: "command_jobs_inject", Role: api.MessageRoleSystem, Content: "jobs v1"},
-			{ID: "turn_state_inject", Role: api.MessageRoleSystem, Content: "turn v1"},
+		runRealRequest := func(t *testing.T, name string, posture api.SessionPosture, agentsMD string, seedProgress bool) modelcall.CompletionRequest {
+			t.Helper()
+			capClient := &provenanceCaptureClient{}
+			h := wiring.BuildForTest(t, wiring.WithLLMClient(capClient), wiring.WithoutCoordinatorLoop())
+			ctx := h.OwnerCtx(t, t.Context())
+			dir := h.ProjectDir(t, name)
+			if agentsMD != "" {
+				testutil.FailErr(t, "write AGENTS.md", os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agentsMD), 0o600))
+			}
+			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: posture}, dir)
+			testutil.FailErr(t, "create session", err)
+			if seedProgress {
+				h.SeedProgress(t, ctx, sess.ID)
+			}
+			_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect "+name+" state.")
+			testutil.FailErr(t, "run prompt", err)
+			reqs := capClient.coordinatorRequests()
+			if len(reqs) == 0 {
+				t.Fatalf("captured 0 coordinator requests for %s", name)
+			}
+			return reqs[0]
 		}
-		mutatedMsgs := append([]api.Message(nil), baseMsgs...)
-		mutatedMsgs[0].Content = "core standing v2"
-		mutatedMsgs[3].Content = "jobs v2"
-		mutatedMsgs[4].Content = "turn v2"
 
-		baseProv := modelcall.BuildPromptProvenance(baseMsgs, nil, "s1", "coord", "rev1")
-		mutProv := modelcall.BuildPromptProvenance(mutatedMsgs, nil, "s1", "coord", "rev2")
+		baseReq := runRealRequest(t, "provenance-base", api.SessionPostureVet, "# Policy\nBaseline agents rule v1.\n", false)
+		mutReq := runRealRequest(t, "provenance-mutated", api.SessionPostureBuild, "# Policy\nMutated agents rule v2.\n", true)
+		if baseReq.Provenance == nil || mutReq.Provenance == nil {
+			t.Fatalf("real coordinator requests missing PromptProvenance: base=%v mutated=%v", baseReq.Provenance != nil, mutReq.Provenance != nil)
+		}
+
 		exercised := map[string]bool{
-			"standing:system_prompt":   true,
-			"tail:command_jobs_inject": true,
-			"tail:turn_state_inject":   true,
+			"standing:system_prompt": true,
+			"history:agents_md":      true,
+			"tail:host-turn-state":   true,
 		}
-		testutil.FailErr(t, "verify emitted assembly sources", VerifyEmittedAssemblySources(baseProv, mutProv, exercised))
+		testutil.FailErr(t, "verify emitted assembly requests", VerifyEmittedAssemblyRequests(baseReq, mutReq, exercised))
 
-		// Negative 1: undeclared emission must fail by name.
-		undeclaredMsgs := append(append([]api.Message(nil), mutatedMsgs...), api.Message{
-			ID:      "sneaky_unclassified_tail",
-			Role:    api.MessageRoleSystem,
-			Content: "unclassified dynamic block",
-		})
-		undeclaredProv := modelcall.BuildPromptProvenance(undeclaredMsgs, nil, "s1", "coord", "rev3")
-		err := VerifyEmittedAssemblySources(baseProv, undeclaredProv, exercised)
+		// Negative 1: undeclared named emission must fail by name.
+		undeclaredReq := mutReq
+		undeclaredReq.Provenance = &modelcall.PromptProvenance{
+			AgentID: mutReq.Provenance.AgentID,
+			Sources: append(append([]modelcall.PromptSourceEntry(nil), mutReq.Provenance.Sources...), modelcall.PromptSourceEntry{
+				SourceID:      "tail:sneaky_unclassified_tail",
+				Tier:          modelcall.PromptSourceTierTail,
+				ContentDigest: [32]byte{1},
+			}),
+		}
+		err := VerifyEmittedAssemblyRequests(baseReq, undeclaredReq, exercised)
 		if err == nil || !strings.Contains(err.Error(), "tail:sneaky_unclassified_tail") {
 			t.Fatalf("undeclared emission must fail by name, got: %v", err)
 		}
 
-		// Negative 2: disabled fixture (no observed value change) must fail by name.
-		disabledExercised := map[string]bool{"standing:agents_md": true}
-		err = VerifyEmittedAssemblySources(baseProv, mutProv, disabledExercised)
-		if err == nil || !strings.Contains(err.Error(), "standing:agents_md") {
+		// Negative 2: unknown ID-less tail block must fail as undeclared.
+		unknownAnonReq := mutReq
+		unknownAnonReq.Messages = append(append([]api.Message(nil), mutReq.Messages...), api.Message{
+			Role:    api.MessageRoleSystem,
+			Content: "unmarked anonymous tail block",
+		})
+		unknownAnonReq.Provenance = &modelcall.PromptProvenance{
+			AgentID: mutReq.Provenance.AgentID,
+			Sources: append(append([]modelcall.PromptSourceEntry(nil), mutReq.Provenance.Sources...), modelcall.PromptSourceEntry{
+				SourceID:      "tail:system:99",
+				Tier:          modelcall.PromptSourceTierTail,
+				MessageIndex:  len(unknownAnonReq.Messages) - 1,
+				ContentDigest: [32]byte{2},
+			}),
+		}
+		err = VerifyEmittedAssemblyRequests(baseReq, unknownAnonReq, exercised)
+		if err == nil || !strings.Contains(err.Error(), "tail:system:99") {
+			t.Fatalf("unknown ID-less tail block must fail as undeclared, got: %v", err)
+		}
+
+		// Negative 3: disabled fixture (no observed value change) must fail by name.
+		err = VerifyEmittedAssemblyRequests(baseReq, baseReq, map[string]bool{"history:agents_md": true})
+		if err == nil || !strings.Contains(err.Error(), "history:agents_md") {
 			t.Fatalf("disabled activation fixture must fail by name, got: %v", err)
+		}
+
+		// Negative 4: exercised ID absent from mutated provenance must fail by name.
+		err = VerifyEmittedAssemblyRequests(baseReq, mutReq, map[string]bool{"tail:watch_delivery_inject": true})
+		if err == nil || !strings.Contains(err.Error(), "tail:watch_delivery_inject") {
+			t.Fatalf("missing exercised emission must fail by name, got: %v", err)
 		}
 	})
 
@@ -161,34 +203,46 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 
 func discoverSessionProducerKinds(t *testing.T) []modelcall.SessionProducerKind {
 	t.Helper()
-	path := filepath.Join(configlayout.FindModuleRoot(), "internal", "llm", "modelcall", "producer_kind.go")
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
-	testutil.FailErr(t, "parse producer_kind.go", err)
-	var out []modelcall.SessionProducerKind
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			ident, ok := vs.Type.(*ast.Ident)
-			if !ok || ident.Name != "SessionProducerKind" {
-				continue
-			}
-			for _, val := range vs.Values {
-				lit, ok := val.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					continue
-				}
-				unquoted, err := strconv.Unquote(lit.Value)
-				testutil.FailErr(t, "unquote SessionProducerKind", err)
-				out = append(out, modelcall.SessionProducerKind(unquoted))
-			}
+	specs := modelcall.RegisteredSessionProducers()
+	out := make([]modelcall.SessionProducerKind, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, spec.Kind)
+	}
+	return out
+}
+
+type provenanceCaptureClient struct {
+	mu   sync.Mutex
+	reqs []modelcall.CompletionRequest
+}
+
+func (c *provenanceCaptureClient) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	c.record(req)
+	return &modelcall.Completion{Content: "ok"}, nil
+}
+
+func (c *provenanceCaptureClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.record(req)
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- modelcall.StreamChunk{Content: "ok"}
+	ch <- modelcall.StreamChunk{Done: true}
+	close(ch)
+	return ch, nil
+}
+
+func (c *provenanceCaptureClient) record(req modelcall.CompletionRequest) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reqs = append(c.reqs, req)
+}
+
+func (c *provenanceCaptureClient) coordinatorRequests() []modelcall.CompletionRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []modelcall.CompletionRequest
+	for _, req := range c.reqs {
+		if req.Debug.ProducerKind == modelcall.ProducerCoordinator || req.Debug.ProducerKind == "" {
+			out = append(out, req)
 		}
 	}
 	return out
