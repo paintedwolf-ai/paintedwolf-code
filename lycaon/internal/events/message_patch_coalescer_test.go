@@ -188,3 +188,59 @@ func TestCoalescerFlushSessionLeavesOtherSessionsPending(t *testing.T) {
 		t.Fatal("sess-other patch was drained by flushSession(sess-1) — must remain coalescing")
 	}
 }
+
+type blockingMessageHub struct {
+	EventHub
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingMessageHub) Publish(ctx context.Context, topic api.EventTopic, key PublishKey, data any) error {
+	if topic == api.EventTopicMessage {
+		close(b.entered)
+		<-b.release
+	}
+	return b.EventHub.Publish(ctx, topic, key, data)
+}
+
+func TestMessagePatchFlushSessionWaitsForInFlightTimerDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := NewMemoryHub()
+		hub := &blockingMessageHub{
+			EventHub: inner,
+			entered:  make(chan struct{}),
+			release:  make(chan struct{}),
+		}
+		c := newMessagePatchCoalescer(hub)
+		ctx := context.Background()
+
+		c.schedule(ctx, PublishKey{
+			Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003",
+			Session: "sess-1",
+		}, api.MessageEvent{
+			Action:  api.MessageEventActionUpdated,
+			Message: api.Message{ID: "msg-1", Role: api.MessageRoleAssistant, Content: "late patch"},
+		})
+
+		time.Sleep(DebounceMessagePatch)
+		<-hub.entered
+
+		flushDone := make(chan struct{})
+		go func() {
+			defer close(flushDone)
+			c.flushSession(ctx, "sess-1")
+		}()
+		synctest.Wait()
+
+		select {
+		case <-flushDone:
+			close(hub.release)
+			synctest.Wait()
+			t.Fatal("flushSession returned while timer-triggered message patch delivery was still in flight")
+		default:
+		}
+
+		close(hub.release)
+		<-flushDone
+	})
+}
