@@ -110,9 +110,9 @@ func TestCapturePageFailureSurfacesCompletedDownloadsWithAndWithoutRecording(t *
 	}
 
 	cases := []struct {
-		name      string
-		out       browser.CaptureResult
-		wantRec   bool
+		name       string
+		out        browser.CaptureResult
+		wantRec    bool
 		wantVisual bool
 	}{
 		{
