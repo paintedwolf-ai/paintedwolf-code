@@ -397,6 +397,40 @@ func TestNoExecImport(t *testing.T) {
 	}
 }
 
+func TestInspectADatabaseCoversDuckDBAndClickHouse(t *testing.T) {
+	skillDir := filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "skills", "inspect-a-database")
+	data, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
+	testutil.FailErr(t, "read inspect-a-database SKILL.md", err)
+	res := Parse("inspect-a-database", data)
+	if len(res.Notes) != 0 {
+		t.Fatalf("unexpected parse notes: %#v", res.Notes)
+	}
+	rawHostResources := res.Skill.Metadata["host_resources"]
+	hostResources := strings.Split(rawHostResources, "|")
+	for _, want := range []string{"duckdb", "clickhouse"} {
+		found := false
+		for _, r := range hostResources {
+			if r == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("inspect-a-database host_resources = %q, missing %q", rawHostResources, want)
+		}
+	}
+	for _, ref := range []string{"references/query_a_duckdb_database.md", "references/query_a_clickhouse_database.md"} {
+		if !strings.Contains(string(data), ref) {
+			t.Fatalf("inspect-a-database SKILL.md missing reference link %q", ref)
+		}
+		refBytes, refErr := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(ref)))
+		testutil.FailErr(t, "read "+ref, refErr)
+		if !strings.Contains(strings.ToLower(string(refBytes)), "read-only") && !strings.Contains(strings.ToLower(string(refBytes)), "readonly") {
+			t.Fatalf("%s must document read-only inspection", ref)
+		}
+	}
+}
+
 func hasNote(res ParseResult, note string) bool {
 	for _, n := range res.Notes {
 		if n == note {

@@ -854,6 +854,7 @@ var (
 	KeyTurnSurface                              = NewFactKey[string]("paintedwolf.turn_surface", oarcore.TypeString)
 	KeyType                                     = NewFactKey[string]("paintedwolf.type", oarcore.TypeString)
 	KeyUnaccountedGroupIds                      = NewFactKey[[]string]("paintedwolf.unaccounted_group_ids", oarcore.TypeListString)
+	KeyUnaccountedGroupsOmitted                 = NewFactKey[int64]("paintedwolf.unaccounted_groups_omitted", oarcore.TypeInt)
 	KeyUnaccountedHandles                       = NewFactKey[[]string]("paintedwolf.unaccounted_handles", oarcore.TypeListString)
 	KeyUnaccountedOmitted                       = NewFactKey[int64]("paintedwolf.unaccounted_omitted", oarcore.TypeInt)
 	KeyUncompressedReaderCall                   = NewFactKey[string]("paintedwolf.uncompressed_reader_call", oarcore.TypeString)

@@ -1,8 +1,8 @@
 ---
 name: inspect-a-database
-description: Inspect a SQLite file or query PostgreSQL, MySQL/MariaDB, MongoDB, or Redis for schema, data, query-plan, and cache evidence without changing it.
+description: Inspect a SQLite or DuckDB file or query PostgreSQL, MySQL/MariaDB, ClickHouse, MongoDB, or Redis for schema, data, query-plan, and cache evidence without changing it.
 metadata:
-  host_resources: mongodb-shell|mysql-cli|postgresql-cli|redis-cli|sqlite
+  host_resources: clickhouse|duckdb|mongodb-shell|mysql-cli|postgresql-cli|redis-cli|sqlite
 ---
 
 # Inspect a database
@@ -29,7 +29,9 @@ Evidence is the exact query and its bounded output.
 Open the one in use:
 
 - [SQLite](references/inspect_a_sqlite_database.md): a `.db` or `.sqlite` file on the device, local app state, or a fixture. It is a live file; WAL siblings, `VACUUM`, and locks are the hazards.
+- [DuckDB](references/query_a_duckdb_database.md): analytical `.duckdb` files or Parquet/CSV queries with `-readonly`.
 - [PostgreSQL](references/query_a_postgres_database.md): `psql` with `default_transaction_read_only`.
 - [MySQL or MariaDB](references/query_a_mysql_database.md): DDL commits implicitly and cannot be rolled back.
+- [ClickHouse](references/query_a_clickhouse_database.md): `clickhouse client` with `--readonly=1` and bounded `LIMIT` / `max_execution_time`.
 - [MongoDB](references/query_a_mongodb_database.md): validators, sampled shapes, indexes, and full-scan risk on live clusters.
 - [Redis](references/inspect_a_redis_instance.md): `INFO` first, `SCAN` never `KEYS`, and bounded value reads.
