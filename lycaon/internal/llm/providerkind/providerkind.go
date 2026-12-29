@@ -228,6 +228,10 @@ func (k *Kind) normalize() error {
 	return nil
 }
 
+func normalizeFeedKey(feedKey string) string {
+	return strings.ToLower(strings.TrimSpace(feedKey))
+}
+
 // validateReferences checks the declarations that name other kinds or feed
 // keys: a rate kind exists and bills at its own rates, every feed key has
 // exactly one kind that bills at its own rates (so a feed key names one kind),
@@ -244,10 +248,11 @@ func (c *Catalog) validateReferences() error {
 			}
 		}
 		if k.FeedKey != "" && k.RateKind == "" {
-			if other, dup := canonical[k.FeedKey]; dup {
+			norm := normalizeFeedKey(k.FeedKey)
+			if other, dup := canonical[norm]; dup {
 				return fmt.Errorf("provider kinds %q and %q both bill at their own rates under feed key %q", other, name, k.FeedKey)
 			}
-			canonical[k.FeedKey] = name
+			canonical[norm] = name
 		}
 		for _, dialect := range k.PricingDialects {
 			if other, dup := dialects[dialect]; dup {
@@ -259,7 +264,7 @@ func (c *Catalog) validateReferences() error {
 	for _, name := range c.names {
 		k := c.kinds[name]
 		if k.FeedKey != "" && k.RateKind != "" {
-			if canonical[k.FeedKey] != k.RateKind {
+			if canonical[normalizeFeedKey(k.FeedKey)] != k.RateKind {
 				return fmt.Errorf("provider kind %q: feed key %q must belong to its rate kind %q", name, k.FeedKey, k.RateKind)
 			}
 		}
@@ -291,10 +296,10 @@ func (c *Catalog) Lookup(name string) (Kind, bool) {
 
 // KindForFeedKey returns the kind that bills at its own rates under a feed key.
 func (c *Catalog) KindForFeedKey(feedKey string) (string, bool) {
-	feedKey = strings.ToLower(strings.TrimSpace(feedKey))
+	feedKey = normalizeFeedKey(feedKey)
 	for _, name := range c.names {
 		k := c.kinds[name]
-		if k.RateKind == "" && k.FeedKey != "" && strings.ToLower(k.FeedKey) == feedKey {
+		if k.RateKind == "" && k.FeedKey != "" && normalizeFeedKey(k.FeedKey) == feedKey {
 			return name, true
 		}
 	}

@@ -138,6 +138,7 @@ var cloudflareGraphQLURL = discovery.DefaultCloudflareAPIBaseURL + "/graphql"
 type CloudflareUsageCache struct {
 	mu      sync.Mutex
 	entries map[string]cloudflareUsageCacheEntry
+	now     func() time.Time
 }
 
 type cloudflareUsageCacheEntry struct {
@@ -150,6 +151,13 @@ func NewCloudflareUsageCache() *CloudflareUsageCache {
 	return &CloudflareUsageCache{entries: make(map[string]cloudflareUsageCacheEntry)}
 }
 
+func (c *CloudflareUsageCache) currentTime() time.Time {
+	if c.now != nil {
+		return c.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
 func (c *CloudflareUsageCache) Quota(
 	ctx context.Context,
 	client *http.Client,
@@ -160,11 +168,11 @@ func (c *CloudflareUsageCache) Quota(
 	if accountID == "" || apiKey == "" {
 		return nil
 	}
-	used, err := c.dailyNeurons(ctx, client, accountID, apiKey)
+	now := c.currentTime()
+	used, err := c.dailyNeurons(ctx, client, accountID, apiKey, now)
 	if err != nil {
 		return nil
 	}
-	now := time.Now().UTC()
 	overage := cloudflareOverageNanoUSDFromNeurons(used)
 	return &api.ProviderUsageQuota{
 		Unit:                   "neurons",
@@ -180,20 +188,26 @@ func (c *CloudflareUsageCache) dailyNeurons(
 	ctx context.Context,
 	client *http.Client,
 	accountID, apiKey string,
+	now time.Time,
 ) (float64, error) {
-	key := fmt.Sprintf("%s\x00%x", accountID, sha256.Sum256([]byte(apiKey)))
+	now = now.UTC()
+	day := now.Format("2006-01-02")
+	key := fmt.Sprintf("%s\x00%x\x00%s", accountID, sha256.Sum256([]byte(apiKey)), day)
 	c.mu.Lock()
-	if entry, ok := c.entries[key]; ok && time.Since(entry.fetched) <= cloudflareUsageCacheTTL {
-		used, err := entry.used, entry.err
-		c.mu.Unlock()
-		return used, err
+	if entry, ok := c.entries[key]; ok {
+		age := now.Sub(entry.fetched)
+		if age >= 0 && age <= cloudflareUsageCacheTTL {
+			used, err := entry.used, entry.err
+			c.mu.Unlock()
+			return used, err
+		}
 	}
 	c.mu.Unlock()
 
-	used, err := fetchCloudflareDailyNeurons(ctx, client, accountID, apiKey)
+	used, err := fetchCloudflareDailyNeurons(ctx, client, accountID, apiKey, now)
 
 	c.mu.Lock()
-	c.entries[key] = cloudflareUsageCacheEntry{used: used, fetched: time.Now(), err: err}
+	c.entries[key] = cloudflareUsageCacheEntry{used: used, fetched: now, err: err}
 	c.mu.Unlock()
 	return used, err
 }
@@ -241,12 +255,13 @@ func fetchCloudflareDailyNeurons(
 	ctx context.Context,
 	client *http.Client,
 	accountID, apiKey string,
+	now time.Time,
 ) (float64, error) {
 	if client == nil {
 		client = providerhttp.DiscoveryClient(httpclient.DiscoveryTimeout)
 		defer providerhttp.Retire(client)
 	}
-	now := time.Now().UTC()
+	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	body, err := json.Marshal(cloudflareGraphQLRequest{
 		Query: cloudflareDailyNeuronsQuery,
