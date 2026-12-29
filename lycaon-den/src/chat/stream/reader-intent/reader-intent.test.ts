@@ -467,4 +467,21 @@ describe("the reader's own scrolling", () => {
     expect(f.handlers.stopFollowing).toHaveBeenCalledOnce();
     f.stop();
   });
+
+  it("removes the scrolling visual class when disposed within 120 ms of scrolling", () => {
+    const wrap = document.createElement("div");
+    wrap.className = "den-chat-stream-wrap";
+    document.body.append(wrap);
+    const f = readerFixture({ height: 1_000, scrollTop: 900, clientHeight: 100 });
+    wrap.append(f.el);
+    try {
+      f.wheel(-40);
+      f.scrollTo(850);
+      expect(wrap.classList.contains("den-chat-stream-wrap--scrolling")).toBe(true);
+      f.stop();
+      expect(wrap.classList.contains("den-chat-stream-wrap--scrolling")).toBe(false);
+    } finally {
+      wrap.remove();
+    }
+  });
 });

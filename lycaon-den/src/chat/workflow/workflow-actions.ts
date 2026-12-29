@@ -268,6 +268,33 @@ export async function refreshWorkflowCatalog(
   appStore.actions.setWorkflowCatalog(sessionId, epoch, catalog, expectedProjectId);
 }
 
+export type WorkflowMutationOptions = {
+  /** Reported separately when the command succeeded and only the post-mutation refresh failed. */
+  onRefreshError?: (err: unknown) => void;
+};
+
+async function refreshWorkflowAfterMutation(
+  appStore: AppStore,
+  client: LycaonClient,
+  sessionId: string,
+  projectDir: string,
+  projects: readonly Project[],
+  isSameBackend: () => boolean,
+  onRefreshError?: (err: unknown) => void,
+): Promise<void> {
+  if (!isSameBackend()) return;
+  try {
+    await refreshWorkflowState(appStore, client, sessionId, projectDir, projects);
+  } catch {
+    if (!isSameBackend()) return;
+    try {
+      await refreshWorkflowState(appStore, client, sessionId, projectDir, projects);
+    } catch (retryErr) {
+      if (isSameBackend()) onRefreshError?.(retryErr);
+    }
+  }
+}
+
 async function mutateWorkflowAndRefresh<T>(
   appStore: AppStore,
   sessionId: string,
@@ -276,16 +303,28 @@ async function mutateWorkflowAndRefresh<T>(
   client: LycaonClient,
   mutate: () => Promise<T>,
   isSameBackend?: () => boolean,
+  opts?: WorkflowMutationOptions,
 ): Promise<T> {
   const backendRead = isSameBackend ? undefined : beginSessionSnapshotRead(appStore, sessionId);
   const sameBackend = isSameBackend ?? backendRead!.isSameBackend;
   try {
-    const value = await mutate();
-    if (sameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects);
+    let value: T;
+    try {
+      value = await mutate();
+    } catch (err) {
+      if (sameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
+      throw err;
+    }
+    await refreshWorkflowAfterMutation(
+      appStore,
+      client,
+      sessionId,
+      projectDir,
+      projects,
+      sameBackend,
+      opts?.onRefreshError,
+    );
     return value;
-  } catch (err) {
-    if (sameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
-    throw err;
   } finally {
     backendRead?.finish();
   }
@@ -298,6 +337,7 @@ export async function startWorkflowForSession(
   projectDir: string,
   projects: readonly Project[],
   req: Omit<StartWorkflowRunRequest, "operation_id"> & { operation_id?: string },
+  opts?: WorkflowMutationOptions,
 ): Promise<WorkflowRun> {
   const admission = beginSessionModeAdmission(appStore, sessionId, req.mode);
   const backendRead = beginSessionSnapshotRead(appStore, sessionId);
@@ -316,18 +356,29 @@ export async function startWorkflowForSession(
           expected_revision: reviewed.revision,
         }
       : { ...intent, operation_id: operationId };
-    const run = await client.startWorkflowRun(sessionId, command);
+    let run: WorkflowRun;
+    try {
+      run = await client.startWorkflowRun(sessionId, command);
+    } catch (err) {
+      if (err instanceof LycaonApiError && isApiErrorCodeWorkflowChanged(err.code)) {
+        if (backendRead.isSameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
+        throw new Error("The workflow changed. Review it and try again.");
+      }
+      throw err;
+    }
     if (backendRead.isSameBackend()) {
       admission.confirm();
-      await refreshWorkflowState(appStore, client, sessionId, projectDir, projects);
+      await refreshWorkflowAfterMutation(
+        appStore,
+        client,
+        sessionId,
+        projectDir,
+        projects,
+        backendRead.isSameBackend,
+        opts?.onRefreshError,
+      );
     }
     return run;
-  } catch (err) {
-    if (err instanceof LycaonApiError && isApiErrorCodeWorkflowChanged(err.code)) {
-      if (backendRead.isSameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
-      throw new Error("The workflow changed. Review it and try again.");
-    }
-    throw err;
   } finally {
     backendRead.finish();
     admission.finish();
@@ -342,6 +393,7 @@ export async function exitActiveWorkflow(
   projects: readonly Project[],
   reason?: string,
   target?: WorkflowRun,
+  opts?: WorkflowMutationOptions,
 ): Promise<WorkflowRun | null> {
   const active = target ?? catalogWorkflowRun(
     appStore.state.activeWorkflowRun,
@@ -362,6 +414,7 @@ export async function exitActiveWorkflow(
           ...(reason ? { reason } : {}),
         }),
       backendRead.isSameBackend,
+      opts,
     );
   try {
     return await exit(active);
@@ -405,11 +458,19 @@ export async function pauseActiveWorkflow(
   sessionId: string,
   projectDir: string,
   projects: readonly Project[],
+  opts?: WorkflowMutationOptions,
 ): Promise<void> {
   const run = appStore.state.activeWorkflowRun;
   if (!run) return;
-  await mutateWorkflowAndRefresh(appStore, sessionId, projectDir, projects, client, () =>
-    client.pauseWorkflowRun(run.id, { expected_revision: run.revision }),
+  await mutateWorkflowAndRefresh(
+    appStore,
+    sessionId,
+    projectDir,
+    projects,
+    client,
+    () => client.pauseWorkflowRun(run.id, { expected_revision: run.revision }),
+    undefined,
+    opts,
   );
 }
 
@@ -419,12 +480,20 @@ export async function resumeActiveWorkflow(
   sessionId: string,
   projectDir: string,
   projects: readonly Project[],
+  opts?: WorkflowMutationOptions,
 ): Promise<void> {
   const run = appStore.state.activeWorkflowRun;
   if (!run) return;
   if (sessionModeView(appStore, sessionId).upgrade && !(await upgradeSessionMode(appStore, client, sessionId))) return;
-  await mutateWorkflowAndRefresh(appStore, sessionId, projectDir, projects, client, () =>
-    client.resumeWorkflowRun(run.id, { expected_revision: run.revision }),
+  await mutateWorkflowAndRefresh(
+    appStore,
+    sessionId,
+    projectDir,
+    projects,
+    client,
+    () => client.resumeWorkflowRun(run.id, { expected_revision: run.revision }),
+    undefined,
+    opts,
   );
 }
 
@@ -434,11 +503,19 @@ export async function advanceActiveWorkflow(
   sessionId: string,
   projectDir: string,
   projects: readonly Project[],
+  opts?: WorkflowMutationOptions,
 ): Promise<void> {
   const run = appStore.state.activeWorkflowRun;
   if (!run) return;
   if (sessionModeView(appStore, sessionId).upgrade && !(await upgradeSessionMode(appStore, client, sessionId))) return;
-  await mutateWorkflowAndRefresh(appStore, sessionId, projectDir, projects, client, () =>
-    client.advanceWorkflowRun(run.id, { expected_revision: run.revision }),
+  await mutateWorkflowAndRefresh(
+    appStore,
+    sessionId,
+    projectDir,
+    projects,
+    client,
+    () => client.advanceWorkflowRun(run.id, { expected_revision: run.revision }),
+    undefined,
+    opts,
   );
 }
