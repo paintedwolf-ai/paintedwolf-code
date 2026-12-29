@@ -74,6 +74,7 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
     cleanup?.();
     if (hoverExpandTimer) clearTimeout(hoverExpandTimer);
     hoverExpandTimer = undefined;
+    cancelPointerChatAttachmentDrag();
     setDragSource(null);
     setDropTarget(null);
     setDragGhost(null);
@@ -191,7 +192,7 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
       const target = commit && event ? dropTargetFromPoint(event.clientX, event.clientY) : null;
       const assessment = assessDrop(src, target);
       const claimedByChat =
-        src && event
+        commit && src && event
           ? finishPointerChatAttachmentDrag(
               {
                 kind: src.isDir ? "path-folder" : "path-file",

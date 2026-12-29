@@ -80,6 +80,16 @@ export function worktreeIdFromBranchId(branchId: string | undefined | null): str
   return trimmed.startsWith("worktree:") ? trimmed.slice("worktree:".length) || undefined : undefined;
 }
 
+/**
+ * Returns the linked worktree ID for a checkout-scoped buffer, root, or entry,
+ * or `undefined` when it belongs to the project folder (`branchId` empty or absent).
+ */
+export function linkedCheckoutWorktreeId(
+  target: { branchId?: string | null } | undefined | null,
+): string | undefined {
+  return worktreeIdFromBranchId(target?.branchId);
+}
+
 /** Resolves the explicit checkout UUID addressing a specific buffer, independent of the visible tree. */
 export function bufferCheckoutWorktreeId(
   projectId: string,
