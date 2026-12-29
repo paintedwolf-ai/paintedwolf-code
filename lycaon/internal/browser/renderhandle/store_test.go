@@ -132,3 +132,35 @@ func TestStoreEvictsLeastRecentlyUsed(t *testing.T) {
 		t.Fatalf("byte bound kept %d handles", len(list))
 	}
 }
+
+func TestStoreNeverReusesRevisionAfterEviction(t *testing.T) {
+	s := newStore(2, 1024)
+	first, err := s.Put("sess", &RenderHandle{ID: "card", Markup: "<div>v1</div>", Bytes: []byte("a")}, 0)
+	testutil.FailErr(t, "put initial", err)
+	if first.Revision != 1 {
+		t.Fatalf("initial revision = %d, want 1", first.Revision)
+	}
+	// Evict "card" by inserting two newer handles.
+	_, err = s.Put("sess", &RenderHandle{ID: "other1", Bytes: []byte("b")}, 0)
+	testutil.FailErr(t, "put other1", err)
+	_, err = s.Put("sess", &RenderHandle{ID: "other2", Bytes: []byte("c")}, 0)
+	testutil.FailErr(t, "put other2", err)
+	if _, ok := s.Get("sess", "card"); ok {
+		t.Fatal("expected card to be evicted")
+	}
+
+	recreated, err := s.Put("sess", &RenderHandle{ID: "card", Markup: "<div>fresh</div>", Bytes: []byte("d")}, 0)
+	testutil.FailErr(t, "recreate card", err)
+	if recreated.Revision <= first.Revision {
+		t.Fatalf("recreated revision = %d, want > %d", recreated.Revision, first.Revision)
+	}
+
+	// A stale edit based on the evicted revision 1 must not overwrite the recreated handle.
+	if _, err := s.Put("sess", &RenderHandle{ID: "card", Markup: "<div>stale</div>", Bytes: []byte("e")}, first.Revision); !errors.Is(err, ErrHandleConflict) {
+		t.Fatalf("stale put err = %v, want ErrHandleConflict", err)
+	}
+	got, ok := s.Get("sess", "card")
+	if !ok || got.Markup != "<div>fresh</div>" {
+		t.Fatalf("recreated handle = %+v (ok=%v), want fresh markup preserved", got, ok)
+	}
+}
