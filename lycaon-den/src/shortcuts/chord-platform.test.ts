@@ -26,6 +26,7 @@ import { OS_INTERCEPTED_CHORDS } from "./reserved-chords.generated.ts";
 import { DEFAULT_NAV_LEADER_CHORDS } from "./keymap.ts";
 import {
   bindingAllowedOnPlatform,
+  bindingPolicyFailure,
   defaultBindingAllowedOnPlatform,
 } from "./binding-policy.ts";
 
@@ -68,6 +69,15 @@ describe("platform tables exhaustive", () => {
   it("reservedReason answers on every TauriPlatform", () => {
     for (const platform of TAURI_PLATFORMS) {
       expect(reservedReason("Mod+Shift+F7", platform)).toBeNull();
+    }
+  });
+
+  it("refuses sequences ending in Escape across all platforms", () => {
+    for (const platform of TAURI_PLATFORMS) {
+      expect(bindingPolicyFailure("Mod+; Escape", platform)).not.toBeNull();
+      expect(bindingAllowedOnPlatform("Mod+; Escape", platform)).toBe(false);
+      expect(defaultBindingAllowedOnPlatform("Mod+; Escape", platform)).toBe(false);
+      expect(bindingAllowedOnPlatform("Mod+; C", platform)).toBe(true);
     }
   });
 });
