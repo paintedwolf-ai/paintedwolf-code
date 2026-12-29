@@ -79,11 +79,12 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 		if err := save(); err != nil {
 			return err
 		}
-		if err := s.applyFile(ctx, o, i, false, recovering); err != nil {
+		if err := s.applyFile(ctx, o, i, false, recovering, save); err != nil {
 			return err
 		}
 		o.Applied++
 		o.Pending = false
+		o.StepAttempt = 0
 		if err := save(); err != nil {
 			return err
 		}
@@ -98,34 +99,33 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 	recoveringRollback := o.Phase == PhaseRollingBack
 	if o.Pending && o.Applied < len(o.Files) {
 		f := o.Files[o.Applied]
-		effect, err := buildFileEffect(o, o.Applied, false)
+		effect, err := buildFileEffect(o, o.Applied, false, o.StepAttempt)
 		if err != nil {
 			return err
 		}
-		committed, err := s.Mutations.EffectCommitted(ctx, effect)
+		receipt, err := s.Mutations.InspectEffectReceipt(ctx, effect)
 		if err != nil {
 			return err
 		}
-		if committed {
+		switch receipt {
+		case sourceeffect.EffectReceiptCommitted:
 			if err := matchEffectResult(f, f.Expected, f.Target); err != nil {
 				return err
 			}
 			o.Applied++
-		} else if err := matchState(f.RootPath, f.Expected); err != nil {
-			if err := s.applyFile(ctx, o, o.Applied, false, true); err != nil {
+		case sourceeffect.EffectReceiptUnapplied:
+			// An uncommitted row does not abort rollback when disk proves the
+			// interrupted step changed nothing; skip it and restore the rest.
+			if err := matchEffectBefore(f, f.Expected, f.Target); err != nil {
 				return err
 			}
-			o.Applied++
-		} else if f.Expected.Path != f.Target.Path {
-			// A staged rename may have both endpoints present.
-			if err := matchState(f.RootPath, f.Target); err == nil {
-				if err := s.applyFile(ctx, o, o.Applied, false, true); err != nil {
-					return err
-				}
-				o.Applied++
+		case sourceeffect.EffectReceiptNotFound:
+			if err := matchEffectBefore(f, f.Expected, f.Target); err != nil {
+				return err
 			}
 		}
 		o.Pending = false
+		o.StepAttempt = 0
 		if err := save(); err != nil {
 			return err
 		}
@@ -135,10 +135,11 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 		return err
 	}
 	for o.Applied > 0 {
-		if err := s.applyFile(ctx, o, o.Applied-1, true, recoveringRollback); err != nil {
+		if err := s.applyFile(ctx, o, o.Applied-1, true, recoveringRollback, save); err != nil {
 			return err
 		}
 		o.Applied--
+		o.StepAttempt = 0
 		if err := save(); err != nil {
 			return err
 		}
@@ -147,7 +148,7 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 	return save()
 }
 
-func buildFileEffect(o *Operation, index int, reverse bool) (sourceeffect.Plan, error) {
+func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (sourceeffect.Plan, error) {
 	f := o.Files[index]
 	before, after := f.Expected, f.Target
 	cause := sourceledger.CauseSessionRewind
@@ -169,7 +170,11 @@ func buildFileEffect(o *Operation, index int, reverse bool) (sourceeffect.Plan, 
 	if before.State == api.SourceVersionStateLink || after.State == api.SourceVersionStateLink {
 		entryKind = sourceledger.EntryKindLink
 	}
-	operationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", o.AttemptID, cause, index))).String()
+	idSeed := fmt.Sprintf("%s/%s/%d", o.AttemptID, cause, index)
+	if stepAttempt > 0 {
+		idSeed = fmt.Sprintf("%s/%d", idSeed, stepAttempt)
+	}
+	operationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(idSeed)).String()
 	loc, err := location(f.RootPath, after.Path)
 	if err != nil {
 		return sourceeffect.Plan{}, err
@@ -195,6 +200,22 @@ func buildFileEffect(o *Operation, index int, reverse bool) (sourceeffect.Plan, 
 	return effect, nil
 }
 
+func matchEffectBefore(f File, before, after sourceledger.RestorableVersion) error {
+	if err := matchState(f.RootPath, before); err != nil {
+		return err
+	}
+	if before.Path != after.Path {
+		absent := after
+		absent.State = api.SourceVersionStateAbsent
+		absent.Content = nil
+		absent.SHA256 = ""
+		if err := matchState(f.RootPath, absent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func matchEffectResult(f File, before, after sourceledger.RestorableVersion) error {
 	if err := matchState(f.RootPath, after); err != nil {
 		return err
@@ -211,23 +232,38 @@ func matchEffectResult(f File, before, after sourceledger.RestorableVersion) err
 	return nil
 }
 
-func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool, recovering bool) error {
+func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool, recovering bool, save func() error) error {
 	f := o.Files[index]
 	before, after := f.Expected, f.Target
 	if reverse {
 		before, after = after, before
 	}
-	effect, err := buildFileEffect(o, index, reverse)
+	effect, err := buildFileEffect(o, index, reverse, o.StepAttempt)
 	if err != nil {
 		return err
 	}
 	if recovering {
-		committed, err := s.Mutations.EffectCommitted(ctx, effect)
+		receipt, err := s.Mutations.InspectEffectReceipt(ctx, effect)
 		if err != nil {
 			return err
 		}
-		if committed {
+		switch receipt {
+		case sourceeffect.EffectReceiptCommitted:
 			return matchEffectResult(f, before, after)
+		case sourceeffect.EffectReceiptUnapplied:
+			// Only mint a new attempt ID when disk proves the earlier attempt
+			// left the pre-step state completely unchanged.
+			if err := matchEffectBefore(f, before, after); err != nil {
+				return err
+			}
+			o.StepAttempt++
+			if err := save(); err != nil {
+				return err
+			}
+			effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	pending, err := s.Mutations.PrepareEffect(ctx, effect)

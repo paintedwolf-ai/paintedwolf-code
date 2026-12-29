@@ -12,50 +12,49 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 )
 
-// EffectCommitted reports whether a previously admitted operation ID already
-// has a committed receipt matching effect. It returns (false, nil) when the ID
-// has never been admitted.
-func (s *SourceMutationService) EffectCommitted(ctx context.Context, effect sourceeffect.Plan) (bool, error) {
+// InspectEffectReceipt reports the journaled state of a previously admitted
+// operation ID matching effect.
+func (s *SourceMutationService) InspectEffectReceipt(ctx context.Context, effect sourceeffect.Plan) (sourceeffect.EffectReceiptStatus, error) {
 	if s == nil || s.Journal == nil || effect.Record.ProjectID == "" {
-		return false, fmt.Errorf("durable source mutation service required")
+		return "", fmt.Errorf("durable source mutation service required")
 	}
 	id := effect.Record.OperationID
 	if id == "" {
-		return false, nil
+		return sourceeffect.EffectReceiptNotFound, nil
 	}
 	digestHex, err := agentEffectDigest(effect)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	unlock, err := s.operationLocks.Acquire(ctx, id)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer unlock()
 
 	existing, found, err := s.Journal.load(ctx, id)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if !found {
-		return false, nil
+		return sourceeffect.EffectReceiptNotFound, nil
 	}
 	if existing.ProjectID != effect.Record.ProjectID || existing.InputDigest != digestHex {
-		return false, ErrSourceMutationConflict
+		return "", ErrSourceMutationConflict
 	}
 	switch existing.Status {
 	case SourceMutationCommitted:
-		return true, nil
+		return sourceeffect.EffectReceiptCommitted, nil
 	case SourceMutationPrepared, SourceMutationFileApplied:
 		if err := s.recoverAgentEffect(ctx, existing); err != nil {
-			return false, err
+			return "", err
 		}
 		if existing.Status == SourceMutationCommitted {
-			return true, nil
+			return sourceeffect.EffectReceiptCommitted, nil
 		}
-		return false, fmt.Errorf("%w: operation %s status %s", ErrSourceMutationDiverged, id, existing.Status)
+		return sourceeffect.EffectReceiptUnapplied, nil
 	default:
-		return false, fmt.Errorf("%w: operation %s status %s", ErrSourceMutationDiverged, id, existing.Status)
+		return sourceeffect.EffectReceiptUnapplied, nil
 	}
 }
 

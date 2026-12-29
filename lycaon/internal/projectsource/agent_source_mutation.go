@@ -106,15 +106,11 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	effect.Record.OperationID = id
 	var digestHex string
 	if !freshID || reservePath {
-		digestEffect := effect
-		digestEffect.Record.TS = time.Time{}
-		digestEffect.Change.TS = time.Time{}
-		input, err := json.Marshal(digestEffect)
+		var err error
+		digestHex, err = agentEffectDigest(effect)
 		if err != nil {
 			return nil, err
 		}
-		digest := sha256.Sum256(input)
-		digestHex = hex.EncodeToString(digest[:])
 		if !freshID {
 			existing, found, err := s.Journal.load(ctx, id)
 			if err != nil {

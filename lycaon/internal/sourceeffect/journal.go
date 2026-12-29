@@ -29,10 +29,19 @@ type Journal interface {
 	// RemoveEntry retains an entry for Undo before removing its original path.
 	// It returns the operation identity.
 	RemoveEntry(context.Context, Removal) (string, error)
-	// EffectCommitted reports whether a previously admitted operation ID has a
-	// committed receipt matching the plan.
-	EffectCommitted(context.Context, Plan) (bool, error)
+	// InspectEffectReceipt reports the journaled receipt state of a previously
+	// admitted operation ID matching the plan.
+	InspectEffectReceipt(context.Context, Plan) (EffectReceiptStatus, error)
 }
+
+// EffectReceiptStatus describes the journaled state of a known operation ID.
+type EffectReceiptStatus string
+
+const (
+	EffectReceiptNotFound  EffectReceiptStatus = "not_found"
+	EffectReceiptCommitted EffectReceiptStatus = "committed"
+	EffectReceiptUnapplied EffectReceiptStatus = "unapplied"
+)
 
 // RemovalSnapshot names the exact tree measured before removal review.
 type RemovalSnapshot struct {

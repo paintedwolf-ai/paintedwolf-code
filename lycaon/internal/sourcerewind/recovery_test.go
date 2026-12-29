@@ -468,3 +468,541 @@ func TestNewCallerWithKnownOperationIDStillRefused(t *testing.T) {
 		t.Fatalf("direct PrepareEffect err = %v, want %v", err, projectsource.ErrSourceMutationConflict)
 	}
 }
+
+// TestSecondWriteFailureRollsBackFirstFile verifies that a failed second write
+// while running does not prevent Rollback from restoring the first file.
+func TestSecondWriteFailureRollsBackFirstFile(t *testing.T) {
+	rootDir := t.TempDir()
+	handle := testdbfixture.Open(t, "sourcerewind-fail.db")
+	projectID := "proj-" + uuid.NewString()
+	rootID := "root-" + uuid.NewString()
+	testdbseed.InsertProject(t, handle, projectID)
+
+	ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
+	mutations := projectsource.NewSourceMutationService(handle, ledger)
+	proj := &project.Project{
+		ID:           projectID,
+		SourceBranch: sourcebranch.Trunk,
+		Roots: []project.Root{
+			{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true},
+		},
+	}
+
+	subDir := filepath.Join(rootDir, "locked")
+	testutil.FailErr(t, "mkdir locked", os.MkdirAll(subDir, 0o755))
+	t.Cleanup(func() { _ = os.Chmod(subDir, 0o755) })
+
+	alphaBefore := []byte("alpha-after-agent\n")
+	alphaAfter := []byte("alpha-before-agent\n")
+	betaBefore := []byte("beta-after-agent\n")
+	betaAfter := []byte("beta-before-agent\n")
+
+	testutil.FailErr(t, "seed alpha", os.WriteFile(filepath.Join(rootDir, "alpha.txt"), alphaBefore, 0o644))
+	testutil.FailErr(t, "seed beta", os.WriteFile(filepath.Join(subDir, "beta.txt"), betaBefore, 0o644))
+
+	alphaID := uuid.NewString()
+	betaID := uuid.NewString()
+	for _, seed := range []struct {
+		id   string
+		path string
+		raw  []byte
+	}{
+		{id: alphaID, path: "alpha.txt", raw: alphaBefore},
+		{id: betaID, path: "locked/beta.txt", raw: betaBefore},
+	} {
+		testutil.FailErr(t, "seed history", ledger.Record(t.Context(), sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: seed.path},
+			ProjectID:      projectID,
+			BranchID:       sourcebranch.Trunk,
+			FileID:         seed.id,
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    uuid.NewString(),
+			After:          seed.raw,
+			AfterSHA256:    textfile.SHA256(seed.raw),
+		}))
+	}
+
+	op := &sourcerewind.Operation{
+		AttemptID:   uuid.NewString(),
+		ProjectID:   projectID,
+		WorkspaceID: proj.WorkspaceID(),
+		Phase:       sourcerewind.PhasePrepared,
+		Files: []sourcerewind.File{
+			{
+				RewindFile: sourceledger.RewindFile{
+					FileID:   alphaID,
+					BranchID: sourcebranch.Trunk,
+					Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaBefore), Content: alphaBefore},
+					Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaAfter), Content: alphaAfter},
+				},
+				RootPath:     rootDir,
+				AllowedRoots: []string{rootDir},
+				Mode:         0o644,
+			},
+			{
+				RewindFile: sourceledger.RewindFile{
+					FileID:   betaID,
+					BranchID: sourcebranch.Trunk,
+					Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "locked/beta.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(betaBefore), Content: betaBefore},
+					Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "locked/beta.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(betaAfter), Content: betaAfter},
+				},
+				RootPath:     rootDir,
+				AllowedRoots: []string{rootDir},
+				Mode:         0o644,
+			},
+		},
+	}
+
+	// Lock the second file's directory so its replacement fails while running.
+	testutil.FailErr(t, "lock subdir", os.Chmod(subDir, 0o555))
+	svc := &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}
+	if err := svc.Apply(t.Context(), proj, op, func() error { return nil }); err == nil {
+		t.Fatal("Apply succeeded despite read-only target directory")
+	}
+	testutil.FailErr(t, "unlock subdir", os.Chmod(subDir, 0o755))
+
+	if op.Phase != sourcerewind.PhaseRolledBack || op.Applied != 0 || op.Pending {
+		t.Fatalf("after failed second write: phase=%s applied=%d pending=%v", op.Phase, op.Applied, op.Pending)
+	}
+	gotAlpha, err := os.ReadFile(filepath.Join(rootDir, "alpha.txt"))
+	testutil.FailErr(t, "read alpha", err)
+	if string(gotAlpha) != string(alphaBefore) {
+		t.Fatalf("alpha.txt = %q, want restored %q", gotAlpha, alphaBefore)
+	}
+	gotBeta, err := os.ReadFile(filepath.Join(subDir, "beta.txt"))
+	testutil.FailErr(t, "read beta", err)
+	if string(gotBeta) != string(betaBefore) {
+		t.Fatalf("locked/beta.txt = %q, want unchanged %q", gotBeta, betaBefore)
+	}
+
+	count := func(path, cause string) int {
+		var n int
+		testutil.FailErr(t, "count history", handle.QueryRowContext(
+			t.Context(),
+			`SELECT COUNT(*) FROM source_effects e JOIN source_operations o ON o.id = e.operation_id
+			 WHERE o.project_id = ? AND e.path = ? AND o.cause = ?`,
+			projectID, path, cause,
+		).Scan(&n))
+		return n
+	}
+	if got := count("alpha.txt", sourceledger.CauseSessionRewind); got != 1 {
+		t.Fatalf("alpha forward history = %d, want 1", got)
+	}
+	if got := count("alpha.txt", sourceledger.CauseSessionRewindRollback); got != 1 {
+		t.Fatalf("alpha rollback history = %d, want 1", got)
+	}
+	if got := count("locked/beta.txt", sourceledger.CauseSessionRewind); got != 0 {
+		t.Fatalf("beta forward history = %d, want 0", got)
+	}
+	if got := count("locked/beta.txt", sourceledger.CauseSessionRewindRollback); got != 0 {
+		t.Fatalf("beta rollback history = %d, want 0", got)
+	}
+}
+
+type twoFileKindSpec struct {
+	name       string
+	secondFile func(rootID, rootDir, fileID string) sourcerewind.File
+	seedSecond func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string)
+	assertPre  func(t *testing.T, rootDir string)
+	assertPost func(t *testing.T, rootDir string)
+	fwdPath    string
+	revPath    string
+}
+
+func secondFileKindSpecs() []twoFileKindSpec {
+	betaBefore := []byte("beta-before-rewind\n")
+	betaAfter := []byte("beta-after-rewind\n")
+	renameBody := []byte("renamed-file-content\n")
+	removeBody := []byte("created-by-agent\n")
+
+	return []twoFileKindSpec{
+		{
+			name:    "write",
+			fwdPath: "beta.txt",
+			revPath: "beta.txt",
+			secondFile: func(rootID, rootDir, fileID string) sourcerewind.File {
+				return sourcerewind.File{
+					RewindFile: sourceledger.RewindFile{
+						FileID:   fileID,
+						BranchID: sourcebranch.Trunk,
+						Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "beta.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(betaBefore), Content: betaBefore},
+						Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "beta.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(betaAfter), Content: betaAfter},
+					},
+					RootPath:     rootDir,
+					AllowedRoots: []string{rootDir},
+					Mode:         0o644,
+				}
+			},
+			seedSecond: func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string) {
+				testutil.FailErr(t, "seed beta", os.WriteFile(filepath.Join(rootDir, "beta.txt"), betaBefore, 0o644))
+				testutil.FailErr(t, "seed beta history", ledger.Record(t.Context(), sourceledger.RecordInput{
+					RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "beta.txt"},
+					ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: fileID,
+					Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
+					After: betaBefore, AfterSHA256: textfile.SHA256(betaBefore),
+				}))
+			},
+			assertPre: func(t *testing.T, rootDir string) {
+				raw, err := os.ReadFile(filepath.Join(rootDir, "beta.txt"))
+				testutil.FailErr(t, "read pre beta", err)
+				if string(raw) != string(betaBefore) {
+					t.Fatalf("beta.txt = %q, want %q", raw, betaBefore)
+				}
+			},
+			assertPost: func(t *testing.T, rootDir string) {
+				raw, err := os.ReadFile(filepath.Join(rootDir, "beta.txt"))
+				testutil.FailErr(t, "read post beta", err)
+				if string(raw) != string(betaAfter) {
+					t.Fatalf("beta.txt = %q, want %q", raw, betaAfter)
+				}
+			},
+		},
+		{
+			name:    "rename",
+			fwdPath: "beta-old.txt",
+			revPath: "beta-new.txt",
+			secondFile: func(rootID, rootDir, fileID string) sourcerewind.File {
+				return sourcerewind.File{
+					RewindFile: sourceledger.RewindFile{
+						FileID:   fileID,
+						BranchID: sourcebranch.Trunk,
+						Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "beta-new.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(renameBody), Content: renameBody},
+						Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "beta-old.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(renameBody), Content: renameBody},
+					},
+					RootPath:     rootDir,
+					AllowedRoots: []string{rootDir},
+					Mode:         0o644,
+				}
+			},
+			seedSecond: func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string) {
+				testutil.FailErr(t, "seed rename", os.WriteFile(filepath.Join(rootDir, "beta-new.txt"), renameBody, 0o644))
+				testutil.FailErr(t, "seed rename history", ledger.Record(t.Context(), sourceledger.RecordInput{
+					RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "beta-new.txt"},
+					ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: fileID,
+					Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
+					After: renameBody, AfterSHA256: textfile.SHA256(renameBody),
+				}))
+			},
+			assertPre: func(t *testing.T, rootDir string) {
+				raw, err := os.ReadFile(filepath.Join(rootDir, "beta-new.txt"))
+				testutil.FailErr(t, "read pre rename src", err)
+				if string(raw) != string(renameBody) {
+					t.Fatalf("beta-new.txt = %q, want %q", raw, renameBody)
+				}
+				if _, err := os.Lstat(filepath.Join(rootDir, "beta-old.txt")); !os.IsNotExist(err) {
+					t.Fatalf("beta-old.txt should be absent, err=%v", err)
+				}
+			},
+			assertPost: func(t *testing.T, rootDir string) {
+				raw, err := os.ReadFile(filepath.Join(rootDir, "beta-old.txt"))
+				testutil.FailErr(t, "read post rename dst", err)
+				if string(raw) != string(renameBody) {
+					t.Fatalf("beta-old.txt = %q, want %q", raw, renameBody)
+				}
+				if _, err := os.Lstat(filepath.Join(rootDir, "beta-new.txt")); !os.IsNotExist(err) {
+					t.Fatalf("beta-new.txt should be absent, err=%v", err)
+				}
+			},
+		},
+		{
+			name:    "removal",
+			fwdPath: "beta.txt",
+			revPath: "beta.txt",
+			secondFile: func(rootID, rootDir, fileID string) sourcerewind.File {
+				return sourcerewind.File{
+					RewindFile: sourceledger.RewindFile{
+						FileID:   fileID,
+						BranchID: sourcebranch.Trunk,
+						Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "beta.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(removeBody), Content: removeBody},
+						Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "beta.txt", State: api.SourceVersionStateAbsent},
+					},
+					RootPath:     rootDir,
+					AllowedRoots: []string{rootDir},
+					Mode:         0o644,
+				}
+			},
+			seedSecond: func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string) {
+				testutil.FailErr(t, "seed removal", os.WriteFile(filepath.Join(rootDir, "beta.txt"), removeBody, 0o644))
+				testutil.FailErr(t, "seed removal history", ledger.Record(t.Context(), sourceledger.RecordInput{
+					RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "beta.txt"},
+					ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: fileID,
+					Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
+					After: removeBody, AfterSHA256: textfile.SHA256(removeBody),
+				}))
+			},
+			assertPre: func(t *testing.T, rootDir string) {
+				raw, err := os.ReadFile(filepath.Join(rootDir, "beta.txt"))
+				testutil.FailErr(t, "read pre removal", err)
+				if string(raw) != string(removeBody) {
+					t.Fatalf("beta.txt = %q, want %q", raw, removeBody)
+				}
+			},
+			assertPost: func(t *testing.T, rootDir string) {
+				if _, err := os.Lstat(filepath.Join(rootDir, "beta.txt")); !os.IsNotExist(err) {
+					t.Fatalf("beta.txt should be absent after removal, err=%v", err)
+				}
+			},
+		},
+	}
+}
+
+func prepareStepRow(t *testing.T, mutations *projectsource.SourceMutationService, proj *project.Project, op *sourcerewind.Operation, index int, reverse bool) {
+	t.Helper()
+	f := op.Files[index]
+	before, after := f.Expected, f.Target
+	cause := sourceledger.CauseSessionRewind
+	if reverse {
+		before, after = after, before
+		cause = sourceledger.CauseSessionRewindRollback
+	}
+	changeOp := api.SourceChangeOpWrite
+	if before.State == api.SourceVersionStateAbsent {
+		changeOp = api.SourceChangeOpCreate
+	}
+	if after.State == api.SourceVersionStateAbsent {
+		changeOp = api.SourceChangeOpDelete
+	}
+	if before.Path != after.Path {
+		changeOp = api.SourceChangeOpRename
+	}
+	opID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", op.AttemptID, cause, index))).String()
+	plan := sourceeffect.Plan{
+		Record: sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: after.RootID, Path: after.Path, EntryKind: sourceledger.EntryKindFile},
+			ProjectID:      op.ProjectID, BranchID: f.BranchID, FileID: f.FileID, DerivedFromVersionID: after.ID,
+			Op: changeOp, Origin: api.SourceChangeOriginUser, PersonID: op.PersonID, OperationID: opID,
+			BatchID: op.AttemptID, Cause: cause, Before: before.Content, After: after.Content,
+			BeforeSHA256: before.SHA256, AfterSHA256: after.SHA256,
+		},
+		Change: sourcefeed.Change{
+			ProjectID: op.ProjectID, WorkspaceID: op.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject,
+			RootID: after.RootID, Path: after.Path, Op: changeOp, Origin: api.SourceChangeOriginUser,
+			AfterSHA256: after.SHA256, AbsPath: filepath.Join(f.RootPath, filepath.FromSlash(after.Path)),
+		},
+		Target: fseffect.Location{Root: f.RootPath, Rel: filepath.FromSlash(after.Path)},
+	}
+	if changeOp == api.SourceChangeOpRename {
+		plan.Record.FromRootID = before.RootID
+		plan.Record.FromPath = before.Path
+		plan.Change.FromPath = before.Path
+		plan.Change.FromAbsPath = filepath.Join(f.RootPath, filepath.FromSlash(before.Path))
+		plan.From = fseffect.Location{Root: f.RootPath, Rel: filepath.FromSlash(before.Path)}
+	}
+	// Persist the prepared row and stop before touching disk.
+	_, err := mutations.PrepareEffect(t.Context(), plan)
+	testutil.FailErr(t, "prepare interrupted step row", err)
+}
+
+// TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds verifies recovery when
+// the app stops after saving the mutation row and before changing disk, for
+// write, rename, and removal in both forward and rollback directions.
+func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
+	alphaBefore := []byte("alpha-after-agent\n")
+	alphaAfter := []byte("alpha-before-agent\n")
+
+	setupTwoFiles := func(t *testing.T, spec twoFileKindSpec) (*recoveryFixture, string) {
+		t.Helper()
+		rootDir := t.TempDir()
+		handle := testdbfixture.Open(t, "sourcerewind-"+spec.name+".db")
+		projectID := "proj-" + uuid.NewString()
+		rootID := "root-" + uuid.NewString()
+		testdbseed.InsertProject(t, handle, projectID)
+
+		ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
+		mutations := projectsource.NewSourceMutationService(handle, ledger)
+		proj := &project.Project{
+			ID:           projectID,
+			SourceBranch: sourcebranch.Trunk,
+			Roots:        []project.Root{{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true}},
+		}
+
+		alphaID := uuid.NewString()
+		betaID := uuid.NewString()
+		testutil.FailErr(t, "seed alpha", os.WriteFile(filepath.Join(rootDir, "alpha.txt"), alphaBefore, 0o644))
+		testutil.FailErr(t, "seed alpha history", ledger.Record(t.Context(), sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "alpha.txt"},
+			ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: alphaID,
+			Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
+			After: alphaBefore, AfterSHA256: textfile.SHA256(alphaBefore),
+		}))
+		spec.seedSecond(t, rootDir, ledger, projectID, rootID, betaID)
+
+		op := &sourcerewind.Operation{
+			AttemptID:   uuid.NewString(),
+			ProjectID:   projectID,
+			WorkspaceID: proj.WorkspaceID(),
+			Phase:       sourcerewind.PhasePrepared,
+			Files: []sourcerewind.File{
+				{
+					RewindFile: sourceledger.RewindFile{
+						FileID:   alphaID,
+						BranchID: sourcebranch.Trunk,
+						Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaBefore), Content: alphaBefore},
+						Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaAfter), Content: alphaAfter},
+					},
+					RootPath:     rootDir,
+					AllowedRoots: []string{rootDir},
+					Mode:         0o644,
+				},
+				spec.secondFile(rootID, rootDir, betaID),
+			},
+		}
+
+		return &recoveryFixture{
+			handle:    handle,
+			ledger:    ledger,
+			mutations: mutations,
+			service:   &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations},
+			proj:      proj,
+			rootDir:   rootDir,
+			op:        op,
+		}, rootDir
+	}
+
+	errStop := errors.New("stop after file 0")
+
+	for _, spec := range secondFileKindSpecs() {
+		t.Run(spec.name+"_forward_stop_before_write_recover_forward", func(t *testing.T) {
+			fix, rootDir := setupTwoFiles(t, spec)
+			persisted := marshalOp(t, fix.op)
+			saves := 0
+			err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
+				saves++
+				if saves <= 4 {
+					persisted = marshalOp(t, fix.op)
+				}
+				if saves >= 4 {
+					// Stop after file 0 is applied and file 1 Pending=true is saved.
+					return errStop
+				}
+				return nil
+			})
+			if !errors.Is(err, errStop) {
+				t.Fatalf("Apply err = %v, want %v", err, errStop)
+			}
+
+			// Simulate process stopping right after PrepareEffect saved row 1.
+			recovered := unmarshalOp(t, persisted)
+			prepareStepRow(t, fix.mutations, fix.proj, recovered, 1, false)
+			restarted := fix.restart(t)
+
+			testutil.FailErr(t, "forward recovery", restarted.Apply(t.Context(), fix.proj, recovered, func() error {
+				persisted = marshalOp(t, recovered)
+				return nil
+			}))
+			if recovered.Phase != sourcerewind.PhaseFilesApplied || recovered.Applied != 2 || recovered.Pending {
+				t.Fatalf("state = phase=%s applied=%d pending=%v", recovered.Phase, recovered.Applied, recovered.Pending)
+			}
+			if got := fix.readDisk(t, "alpha.txt"); got != string(alphaAfter) {
+				t.Fatalf("alpha.txt = %q, want %q", got, alphaAfter)
+			}
+			spec.assertPost(t, rootDir)
+			if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 1 {
+				t.Fatalf("alpha forward history = %d, want 1", got)
+			}
+			if got := fix.countHistory(t, spec.fwdPath, sourceledger.CauseSessionRewind); got != 1 {
+				t.Fatalf("second file forward history = %d, want 1", got)
+			}
+		})
+
+		t.Run(spec.name+"_forward_stop_before_write_recover_rollback", func(t *testing.T) {
+			fix, rootDir := setupTwoFiles(t, spec)
+			persisted := marshalOp(t, fix.op)
+			saves := 0
+			err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
+				saves++
+				if saves <= 4 {
+					persisted = marshalOp(t, fix.op)
+				}
+				if saves >= 4 {
+					return errStop
+				}
+				return nil
+			})
+			if !errors.Is(err, errStop) {
+				t.Fatalf("Apply err = %v, want %v", err, errStop)
+			}
+
+			recovered := unmarshalOp(t, persisted)
+			prepareStepRow(t, fix.mutations, fix.proj, recovered, 1, false)
+			restarted := fix.restart(t)
+
+			testutil.FailErr(t, "rollback recovery", restarted.Rollback(t.Context(), recovered, func() error {
+				persisted = marshalOp(t, recovered)
+				return nil
+			}))
+			if recovered.Phase != sourcerewind.PhaseRolledBack || recovered.Applied != 0 || recovered.Pending {
+				t.Fatalf("state = phase=%s applied=%d pending=%v", recovered.Phase, recovered.Applied, recovered.Pending)
+			}
+			if got := fix.readDisk(t, "alpha.txt"); got != string(alphaBefore) {
+				t.Fatalf("alpha.txt = %q, want %q", got, alphaBefore)
+			}
+			spec.assertPre(t, rootDir)
+			if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 1 {
+				t.Fatalf("alpha forward history = %d, want 1", got)
+			}
+			if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewindRollback); got != 1 {
+				t.Fatalf("alpha rollback history = %d, want 1", got)
+			}
+			if got := fix.countHistory(t, spec.fwdPath, sourceledger.CauseSessionRewind); got != 0 {
+				t.Fatalf("second file forward history = %d, want 0", got)
+			}
+			if got := fix.countHistory(t, spec.revPath, sourceledger.CauseSessionRewindRollback); got != 0 {
+				t.Fatalf("second file rollback history = %d, want 0", got)
+			}
+		})
+
+		t.Run(spec.name+"_rollback_stop_before_write_recover_rollback", func(t *testing.T) {
+			fix, rootDir := setupTwoFiles(t, spec)
+			persisted := marshalOp(t, fix.op)
+			testutil.FailErr(t, "initial apply", fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
+				persisted = marshalOp(t, fix.op)
+				return nil
+			}))
+
+			// Enter PhaseRollingBack and stop before rolling back file 1.
+			saves := 0
+			err := fix.service.Rollback(t.Context(), fix.op, func() error {
+				saves++
+				if saves == 1 {
+					persisted = marshalOp(t, fix.op)
+					return errStop
+				}
+				return errStop
+			})
+			if !errors.Is(err, errStop) {
+				t.Fatalf("Rollback err = %v, want %v", err, errStop)
+			}
+
+			// Simulate process stopping right after PrepareEffect saved rollback row 1.
+			recovered := unmarshalOp(t, persisted)
+			prepareStepRow(t, fix.mutations, fix.proj, recovered, 1, true)
+			restarted := fix.restart(t)
+
+			testutil.FailErr(t, "resume rollback", restarted.Rollback(t.Context(), recovered, func() error {
+				persisted = marshalOp(t, recovered)
+				return nil
+			}))
+			if recovered.Phase != sourcerewind.PhaseRolledBack || recovered.Applied != 0 || recovered.Pending {
+				t.Fatalf("state = phase=%s applied=%d pending=%v", recovered.Phase, recovered.Applied, recovered.Pending)
+			}
+			if got := fix.readDisk(t, "alpha.txt"); got != string(alphaBefore) {
+				t.Fatalf("alpha.txt = %q, want %q", got, alphaBefore)
+			}
+			spec.assertPre(t, rootDir)
+			if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 1 {
+				t.Fatalf("alpha forward history = %d, want 1", got)
+			}
+			if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewindRollback); got != 1 {
+				t.Fatalf("alpha rollback history = %d, want 1", got)
+			}
+			if got := fix.countHistory(t, spec.fwdPath, sourceledger.CauseSessionRewind); got != 1 {
+				t.Fatalf("second file forward history = %d, want 1", got)
+			}
+			if got := fix.countHistory(t, spec.revPath, sourceledger.CauseSessionRewindRollback); got != 1 {
+				t.Fatalf("second file rollback history = %d, want 1", got)
+			}
+		})
+	}
+}
