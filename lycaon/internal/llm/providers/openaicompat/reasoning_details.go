@@ -93,24 +93,3 @@ func (a *reasoningDetailAccumulator) details() []json.RawMessage {
 	}
 	return out
 }
-
-// reasoningText renders the merged blocks as plaintext, for providers that
-// stream structured blocks without the flat `reasoning` mirror. Encrypted
-// blocks contribute nothing — their payload is not text.
-func (a *reasoningDetailAccumulator) reasoningText() string {
-	if len(a.blocks) == 0 {
-		return ""
-	}
-	indexes := make([]int, 0, len(a.blocks))
-	for idx := range a.blocks {
-		indexes = append(indexes, idx)
-	}
-	sort.Ints(indexes)
-	var b strings.Builder
-	for _, idx := range indexes {
-		block := a.blocks[idx]
-		b.WriteString(block.Text)
-		b.WriteString(block.Summary)
-	}
-	return b.String()
-}

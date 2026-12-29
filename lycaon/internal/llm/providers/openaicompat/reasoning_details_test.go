@@ -2,6 +2,8 @@ package openaicompat
 
 import (
 	"encoding/json"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -48,4 +50,22 @@ func TestReasoningDetailAccumulatorOrdersByIndex(t *testing.T) {
 	if got := acc.reasoningText(); got != "firstsecond" {
 		t.Fatalf("reasoningText = %q want index order", got)
 	}
+}
+
+func (a *reasoningDetailAccumulator) reasoningText() string {
+	if len(a.blocks) == 0 {
+		return ""
+	}
+	indexes := make([]int, 0, len(a.blocks))
+	for idx := range a.blocks {
+		indexes = append(indexes, idx)
+	}
+	sort.Ints(indexes)
+	var b strings.Builder
+	for _, idx := range indexes {
+		block := a.blocks[idx]
+		b.WriteString(block.Text)
+		b.WriteString(block.Summary)
+	}
+	return b.String()
 }
