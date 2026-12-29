@@ -35,6 +35,16 @@ func publishSourceRequest(hub events.ReplayHub, request fileops.Request) {
 
 type sourceRequestProjectKey struct{}
 
+// DurableHandler returns the journaled HTTP handler for a durable source
+// operation ID, using the same operation-to-handler mapping as retry dispatch.
+func (s *Mutations) DurableHandler(operationID string) http.HandlerFunc {
+	operation, handler, ok := s.sourceRequestOperation(operationID)
+	if !ok {
+		panic(fmt.Sprintf("sourceapi: operation %q is not a durable source operation", operationID))
+	}
+	return s.SourceRequestHandler(operation, handler)
+}
+
 func (s *Mutations) SourceRequestHandler(operation Operation, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { s.startSourceRequest(w, r, operation, next, false) }
 }
