@@ -297,7 +297,8 @@ pub fn send(title: &str, body: &str, session_id: Option<&str>) -> Result<(), Not
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
 
-    if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+    let normalized_session = normalize_session_id(session_id);
+    if let Some(sid) = normalized_session {
         let key = NSString::from_str(SESSION_KEY);
         let val = NSString::from_str(sid);
         let info = NSDictionary::from_slices(&[&*key], &[&*val]);
@@ -310,7 +311,7 @@ pub fn send(title: &str, body: &str, session_id: Option<&str>) -> Result<(), Not
         }
     }
 
-    let id_str = notification_identifier(session_id);
+    let id_str = notification_identifier(normalized_session);
     let id_ns = NSString::from_str(&id_str);
     let request =
         UNNotificationRequest::requestWithIdentifier_content_trigger(&id_ns, &content, None);
@@ -327,9 +328,17 @@ pub fn send(title: &str, body: &str, session_id: Option<&str>) -> Result<(), Not
     rx.recv().map_err(|_| NotificationError::NoResponse)?
 }
 
+fn normalize_session_id(session_id: Option<&str>) -> Option<&str> {
+    session_id.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn session_notification_identifier(session_id: &str) -> Option<String> {
+    normalize_session_id(Some(session_id)).map(|sid| format!("den-session-{sid}"))
+}
+
 fn notification_identifier(session_id: Option<&str>) -> String {
-    match session_id.filter(|s| !s.is_empty()) {
-        Some(sid) => format!("den-session-{sid}"),
+    match session_id.and_then(session_notification_identifier) {
+        Some(ident) => ident,
         None => format!("den-{}", monotonic_nanos()),
     }
 }
@@ -341,9 +350,8 @@ pub fn cancel_sessions(session_ids: &[String]) -> Result<(), NotificationError> 
     }
     let idents: Vec<Retained<NSString>> = session_ids
         .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| NSString::from_str(&format!("den-session-{s}")))
+        .filter_map(|s| session_notification_identifier(s))
+        .map(|ident| NSString::from_str(&ident))
         .collect();
     if idents.is_empty() {
         return Ok(());
@@ -420,5 +428,16 @@ mod tests {
         );
         assert_eq!(notification_identifier(Some("s1")), "den-session-s1");
         assert!(notification_identifier(None).starts_with("den-"));
+    }
+
+    #[test]
+    fn notification_identifier_trims_session_id_consistently_with_cancel() {
+        assert_eq!(
+            session_notification_identifier("  s1  ").as_deref(),
+            Some("den-session-s1")
+        );
+        assert_eq!(notification_identifier(Some("  s1  ")), "den-session-s1");
+        assert_eq!(session_notification_identifier("   "), None);
+        assert!(!notification_identifier(Some("   ")).starts_with("den-session-"));
     }
 }

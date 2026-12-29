@@ -52,11 +52,106 @@ fn committed_reuse(
     }
     Ok(())
 }
+#[derive(Debug)]
 enum Recheck {
     Confirmed,
     Withdrawn,
     Unavailable(UpdateError),
     Refused(UpdateError),
+}
+#[derive(Debug, PartialEq, Eq)]
+enum RecheckOutcome {
+    Proceed { offline: bool },
+    Defer,
+}
+fn same_candidate(
+    service: &UpdateService,
+    inner: &super::Inner,
+    candidate: &Candidate,
+    generation: u64,
+) -> bool {
+    service.current(generation)
+        && inner
+            .state
+            .candidate
+            .as_ref()
+            .is_some_and(|current| current.release_id == candidate.release_id)
+        && inner.state.staged_release_id.as_deref() == Some(candidate.release_id.as_str())
+}
+#[allow(clippy::too_many_arguments)]
+async fn apply_recheck_with<F, C, W, I, E>(
+    service: &UpdateService,
+    candidate: &Candidate,
+    generation: u64,
+    confirmed_at: Option<u64>,
+    now: u64,
+    explicit: bool,
+    recheck_future: F,
+    confirm_file: C,
+    forget_file: W,
+    invalidate_file: I,
+    on_emit: E,
+) -> Result<RecheckOutcome, UpdateError>
+where
+    F: std::future::Future<Output = Recheck>,
+    C: FnOnce(&str, u64) -> Result<(), UpdateError>,
+    W: FnOnce(&str) -> Result<(), UpdateError>,
+    I: FnOnce(&str) -> Result<(), UpdateError>,
+    E: FnOnce(&mut super::NativeUpdateState),
+{
+    match recheck_future.await {
+        Recheck::Confirmed => {
+            let mut inner = service.inner.lock().await;
+            if !same_candidate(service, &inner, candidate, generation) {
+                return Err(Failure::CandidateChanged.into());
+            }
+            confirm_file(&candidate.release_id, now)?;
+            inner.state.offer_confirmed_at = Some(now);
+            Ok(RecheckOutcome::Proceed { offline: false })
+        }
+        Recheck::Withdrawn => {
+            let mut inner = service.inner.lock().await;
+            if !same_candidate(service, &inner, candidate, generation) {
+                return Err(Failure::CandidateChanged.into());
+            }
+            let error = forget_file(&candidate.release_id).err();
+            inner.state.candidate = None;
+            inner.state.installation = Installation::None;
+            inner.state.staged_release_id = None;
+            inner.state.offer_confirmed_at = None;
+            inner.state.discovery = super::Discovery::Idle;
+            inner.state.last_error = Some(
+                error
+                    .clone()
+                    .unwrap_or_else(|| Failure::ReleaseWithdrawn.into()),
+            );
+            on_emit(&mut inner.state);
+            if let Some(error) = error {
+                return Err(error);
+            }
+            Err(Failure::ReleaseWithdrawn.into())
+        }
+        // A recently confirmed offer installs offline; otherwise automatic paths defer quietly.
+        Recheck::Unavailable(error) if !offer_is_fresh(confirmed_at, now) => {
+            if explicit {
+                Err(error)
+            } else {
+                Ok(RecheckOutcome::Defer)
+            }
+        }
+        Recheck::Unavailable(_) => Ok(RecheckOutcome::Proceed { offline: true }),
+        Recheck::Refused(error) => {
+            if error.code == Failure::FeedRejected {
+                let mut inner = service.inner.lock().await;
+                if !same_candidate(service, &inner, candidate, generation) {
+                    return Err(Failure::CandidateChanged.into());
+                }
+                invalidate_file(&candidate.release_id)?;
+                inner.state.offer_confirmed_at = None;
+            }
+            Err(error)
+        }
+    }
 }
 async fn recheck(candidate: &Candidate, running: &str) -> Recheck {
     match feed::fetch_with_deadline(candidate.channel, running, &super::Trust::embedded(), RECHECK_DEADLINE).await {
@@ -105,7 +200,7 @@ pub async fn prepare_exit(
             .map(Some);
     }
     let explicit = expected.is_some();
-    let (candidate, running, confirmed_at) = {
+    let (candidate, running, confirmed_at, generation) = {
         let mut inner = service.inner.lock().await;
         inner.state.refresh_capabilities(installer::supported());
         let candidate = inner
@@ -130,6 +225,9 @@ pub async fn prepare_exit(
             candidate,
             inner.state.running_version.clone(),
             inner.state.offer_confirmed_at,
+            service
+                .generation
+                .load(std::sync::atomic::Ordering::Acquire),
         )
     };
     if expected.is_some_and(|id| id != candidate.release_id) {
@@ -137,33 +235,26 @@ pub async fn prepare_exit(
     }
     require_direct_download()?;
     let now = super::now();
-    let mut offline = false;
-    match recheck(&candidate, &running).await {
-        Recheck::Confirmed => {
-            service.inner.lock().await.state.offer_confirmed_at = Some(now);
-            staging::confirm_offer(&candidate.release_id, now)?;
-        }
-        Recheck::Withdrawn => {
-            withdraw(app).await?;
-            return Err(Failure::ReleaseWithdrawn.into());
-        }
-        // A recently confirmed offer installs offline; otherwise automatic paths defer quietly.
-        Recheck::Unavailable(error) if !offer_is_fresh(confirmed_at, now) => {
-            return if explicit { Err(error) } else { Ok(None) };
-        }
-        Recheck::Unavailable(_) => {
-            offline = true;
-        }
-        Recheck::Refused(error) => {
-            if error.code == Failure::FeedRejected {
-                service.inner.lock().await.state.offer_confirmed_at = None;
-                staging::invalidate_confirmation()?;
-            }
-            return Err(error);
-        }
-    }
+    let offline = match apply_recheck_with(
+        &service,
+        &candidate,
+        generation,
+        confirmed_at,
+        now,
+        explicit,
+        recheck(&candidate, &running),
+        staging::confirm_offer,
+        staging::forget_ready_for,
+        staging::invalidate_confirmation_for,
+        |state| emit(app, state),
+    )
+    .await?
+    {
+        RecheckOutcome::Proceed { offline } => offline,
+        RecheckOutcome::Defer => return Ok(None),
+    };
     let inner = service.inner.lock().await;
-    if inner.state.staged_release_id.as_ref() != Some(&candidate.release_id)
+    if !same_candidate(&service, &inner, &candidate, generation)
         || !automatic_handoff_allowed(
             explicit,
             inner.state.automatic_updates_enabled,
@@ -173,9 +264,6 @@ pub async fn prepare_exit(
     {
         return Ok(None);
     }
-    let generation = service
-        .generation
-        .load(std::sync::atomic::Ordering::Acquire);
     drop(inner);
     let release = candidate.clone();
     let prepared_result = tauri::async_runtime::spawn_blocking(move || {
@@ -275,23 +363,6 @@ async fn resume_committed(
         origin: ActivationOrigin::CommittedRecovery,
         _permit: permit,
     })
-}
-async fn withdraw(app: &AppHandle) -> Result<(), UpdateError> {
-    let service = app.state::<UpdateService>();
-    let mut inner = service.inner.lock().await;
-    let error = staging::forget_ready().err();
-    inner.state.candidate = None;
-    inner.state.installation = Installation::None;
-    inner.state.staged_release_id = None;
-    inner.state.offer_confirmed_at = None;
-    inner.state.discovery = super::Discovery::Idle;
-    inner.state.last_error = Some(
-        error
-            .clone()
-            .unwrap_or_else(|| Failure::ReleaseWithdrawn.into()),
-    );
-    emit(app, &mut inner.state);
-    error.map_or(Ok(()), Err)
 }
 fn invalidate_preparation(
     inner: &mut super::Inner,
