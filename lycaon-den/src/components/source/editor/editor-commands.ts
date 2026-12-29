@@ -44,13 +44,9 @@ type EditorEditingCommandId =
   | (typeof EDITOR_SELECTION_COMMAND_IDS)[number]
   | (typeof EDITOR_MUTATION_COMMAND_IDS)[number];
 
-const EDITOR_MUTATING_COMMAND_SET: ReadonlySet<EditorEditingCommandId> = new Set([
-  "editor.joinLines",
-  "editor.sortSelectedLines",
-  "editor.duplicateSelection",
-  "editor.toUpperCase",
-  "editor.toLowerCase",
-]);
+const EDITOR_MUTATING_COMMAND_SET: ReadonlySet<EditorEditingCommandId> = new Set(
+  EDITOR_MUTATION_COMMAND_IDS,
+);
 
 export function editorCommandMutatesDocument(id: EditorEditingCommandId): boolean {
   return EDITOR_MUTATING_COMMAND_SET.has(id);
