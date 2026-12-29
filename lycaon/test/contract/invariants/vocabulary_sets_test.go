@@ -56,7 +56,7 @@ message: The example was refused
 			rule := invariantstest.Rule(t, vocabsets.Family, tc.rule)
 			result := invariants.Evaluate(tc.seeded, invariantstest.Bare(rule))
 			invariantstest.Expect(t, result, invariantstest.Violates, tc.count)
-			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
+			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, 0, invariants.ID{Call: "check", Finding: "violation", Key: tc.key})
 		})
 	}
 }
@@ -70,6 +70,7 @@ func repositoryWith(t *testing.T, source *invariants.Corpus, extra map[string]st
 		"lycaon/cmd/run.go":     "package cmd\n",
 		"lycaon/config/load.go": "package config\n",
 		"lycaon/internal/in.go": "package internal\n",
+		"lycaon/test/t.go":      "package test\n",
 	}
 	for _, vocab := range invariants.Vocabularies(source).All() {
 		if vocab.GoPackage != "" {

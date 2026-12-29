@@ -80,8 +80,8 @@ func TestLedgerInputs(t *testing.T) {
 		handlers.WriteString("Fail(0, " + strconv.Quote(code) + ")\n")
 	}
 	files["lycaon/internal/worker/failure.go"] = "package worker\nfunc ExecuteFailureCode() string { return \"\" }\n"
-	pair := catalogPair("api-error-codes-close-over-the-ledger", apiHandlers, 3, "not_declared", strings.Replace(handlers.String(), "{\n", "{\nFail(0, \"not_declared\")\n", 1)+"}", handlers.String()+"}", files)
-	pair.input = "lycaon/" + apiHandlers
+	pair := catalogPair("api-error-codes-close-over-the-ledger", "lycaon/"+apiHandlers, 3, "not_declared", strings.Replace(handlers.String(), "{\n", "{\nFail(0, \"not_declared\")\n", 1)+"}", handlers.String()+"}", files)
+	pair.sites[0].Column = 9
 	checkInputs(t, catalogload.Family, []inputPair{
 		pair,
 		catalogPair("user-notice-ledger-is-documented", noticeDir+"not_declared.yaml", 1, "not_declared", hiddenCopy, "", ledger),

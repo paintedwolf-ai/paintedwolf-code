@@ -50,12 +50,14 @@ type setIssue struct {
 
 func reportIssues(r *invariants.Run, issues []setIssue) {
 	for _, issue := range issues {
-		r.ReportInput(issue.site, "%s", issue.text)
+		r.ReportInput(issue.site, invariants.ID{Call: "check",
+
+			// isGeneratedPath reports whether a repo-relative path is a generated file
+			// that acts as a projection of a declared source.
+			Finding: "violation", Key: issue.site.Key}, "%s", issue.text)
 	}
 }
 
-// isGeneratedPath reports whether a repo-relative path is a generated file
-// that acts as a projection of a declared source.
 func isGeneratedPath(rel string) bool {
 	base := path.Base(rel)
 	return strings.Contains(base, ".generated.") || strings.HasSuffix(base, "_generated.go") || rel == "lycaon-den/src/api/types.ts"
