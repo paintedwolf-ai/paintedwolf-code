@@ -60,6 +60,63 @@ class Partition(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty|no rows"):
             partition.examples(args, random.Random(7), dumps.__getitem__, lambda rows, rng: sorted(rows))
 
+    def test_train_rerank_requires_validation_labels_and_writes_model_before_metrics(self):
+        import sys
+        import types
+        from unittest import mock
+
+        torch_stub = types.ModuleType("torch")
+        torch_stub.no_grad = contextlib.nullcontext
+        torch_nn = types.ModuleType("torch.nn")
+        torch_nn_f = types.ModuleType("torch.nn.functional")
+        torch_utils = types.ModuleType("torch.utils")
+        torch_data = types.ModuleType("torch.utils.data")
+        torch_data.DataLoader = object
+        torch_data.Dataset = object
+        laya_stub = types.ModuleType("laya")
+        headfile_stub = types.ModuleType("headfile")
+        stubs = {
+            "torch": torch_stub,
+            "torch.nn": torch_nn,
+            "torch.nn.functional": torch_nn_f,
+            "torch.utils": torch_utils,
+            "torch.utils.data": torch_data,
+            "laya": laya_stub,
+            "headfile": headfile_stub,
+        }
+        with mock.patch.dict(sys.modules, stubs):
+            import train_rerank
+
+            class DummyModel:
+                def eval(self):
+                    pass
+
+            with self.assertRaisesRegex(ValueError, "no usable labels"):
+                train_rerank.evaluate(DummyModel(), [], "cpu")
+
+            with tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "head.safetensors"
+                metrics = Path(directory) / "metrics.json"
+                args = argparse.Namespace(label="code-rank", model="m", metrics=str(metrics))
+
+                def fail_save(*a, **kw):
+                    raise OSError("disk full")
+
+                train_rerank.headfile.save = fail_save
+                with self.assertRaises(OSError):
+                    train_rerank.save_best(out, DummyModel(), args, 1, 512, 0.4, 0.7, 0.2, 10, 2)
+                self.assertFalse(metrics.exists())
+
+                order = []
+
+                def ok_save(*a, **kw):
+                    order.append(("save", metrics.exists()))
+
+                train_rerank.headfile.save = ok_save
+                train_rerank.save_best(out, DummyModel(), args, 1, 512, 0.4, 0.7, 0.2, 10, 2)
+                self.assertEqual(order, [("save", False)])
+                self.assertTrue(metrics.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
