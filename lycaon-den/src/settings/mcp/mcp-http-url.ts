@@ -18,6 +18,7 @@ export type McpHttpUrlErr = {
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+const URL_SCHEME_PREFIX = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 
 function isLoopbackHost(host: string): boolean {
   // IPv6 hostname includes brackets.
@@ -71,7 +72,7 @@ export function parseMcpHttpUrl(raw: string): McpHttpUrlOk | McpHttpUrlErr {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: false, code: "empty" };
   if (trimmed.startsWith("/")) return { ok: false, code: "invalid_url" };
-  if (trimmed.includes("://")) {
+  if (URL_SCHEME_PREFIX.test(trimmed)) {
     return finish(trimmed);
   }
   const hostPort = bracketBareIPv6(trimmed);
