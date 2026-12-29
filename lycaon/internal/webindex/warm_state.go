@@ -142,25 +142,22 @@ func (s *Store) ReserveSeedWarm(ctx context.Context, at time.Time, window time.D
 		return false, nil
 	}
 	cutoff := at.Add(-window).Unix()
-	reserved := false
-	err := s.syncWrite(ctx, func(db *sql.DB) error {
+	return syncWriteValue(s, ctx, func(db *sql.DB) (bool, error) {
 		if _, err := db.ExecContext(ctx, `DELETE FROM seed_warm_reservations WHERE at < ?`, cutoff); err != nil {
-			return err
+			return false, err
 		}
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM seed_warm_reservations WHERE at >= ?`, cutoff).Scan(&count); err != nil {
-			return err
+			return false, err
 		}
 		if count >= cap {
-			return nil
+			return false, nil
 		}
 		if _, err := db.ExecContext(ctx, `INSERT INTO seed_warm_reservations (at) VALUES (?)`, at.Unix()); err != nil {
-			return err
+			return false, err
 		}
-		reserved = true
-		return nil
+		return true, nil
 	})
-	return reserved, err
 }
 
 // HostsForRewarm returns verified hosts, stalest first.
