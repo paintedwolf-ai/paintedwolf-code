@@ -4,6 +4,7 @@ package launchguard
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,5 +84,5 @@ func lookPath(name string, environment []string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New(name + ": not found on the request's PATH")
+	return "", fmt.Errorf("%s: not found on the request's PATH: %w", name, os.ErrNotExist)
 }

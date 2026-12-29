@@ -406,3 +406,47 @@ func TestEntryFrameAndTrustedPathRefuseMismatchedObjects(t *testing.T) {
 		t.Fatal("opened a directory where a regular file is required")
 	}
 }
+
+func TestBrokerReportsTypedNotFoundForMissingProgram(t *testing.T) {
+	_, client, _ := startTestBrokerAgent(t)
+	null, err := os.Open("/dev/null")
+	testutil.FailErr(t, "open /dev/null", err)
+	defer func() { _ = null.Close() }()
+
+	tmp := t.TempDir()
+	missingAbs := filepath.Join(tmp, "missing-dpkg-query")
+	notExec := filepath.Join(tmp, "not-executable")
+	testutil.FailErr(t, "write non-executable file", os.WriteFile(notExec, []byte("#!/bin/sh\n"), 0o644))
+
+	cases := []struct {
+		name      string
+		argv      []string
+		wantCode  string
+		wantError bool
+	}{
+		{name: "missing absolute path", argv: []string{missingAbs, "-S", "/opt/bin"}, wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
+		{name: "missing bare name on PATH", argv: []string{"definitely-missing-package-manager"}, wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
+		{name: "non-executable file is not not_found", argv: []string{notExec}, wantCode: "", wantError: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			channel, err := launchbroker.Send(client, launchbroker.Request{
+				Argv:        tc.argv,
+				Environment: []string{"PATH=" + tmp},
+				Dir:         "/",
+			}, null, null, null)
+			testutil.FailErr(t, "send request", err)
+			defer func() { _ = channel.Close() }()
+
+			ev, err := launchbroker.ReadEvent(channel)
+			testutil.FailErr(t, "read event", err)
+			if tc.wantError && ev.Error == "" {
+				t.Fatalf("event = %+v, want non-empty Error", ev)
+			}
+			if ev.ErrorCode != tc.wantCode {
+				t.Fatalf("event.ErrorCode = %q, want %q (event=%+v)", ev.ErrorCode, tc.wantCode, ev)
+			}
+		})
+	}
+}
