@@ -1674,7 +1674,7 @@ tasks:
         stage="$(mktemp "${output}.XXXXXX")"
         trap 'rm -f "$stage"; snapshot_publish_finish' EXIT
         bun build lycaon-den/src/platform/semantic-driver/inject.ts \
-          --minify --target=browser --outfile="$stage"
+          --minify --target=browser --format=iife --outfile="$stage"
         snapshot_publish_file "$stage" "$output"
         SCRIPT
 
