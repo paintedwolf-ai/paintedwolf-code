@@ -5,10 +5,11 @@ import (
 	"strings"
 )
 
-// Topology bind stage names for fan_out and pack workflow phases (bind_topology_stage).
+// Topology bind stage names for fan_out, pack, and supervisor workflow phases (bind_topology_stage).
 const (
-	TopologyBindStageFanOut = "fan_out"
-	TopologyBindStagePack   = "pack"
+	TopologyBindStageFanOut     = "fan_out"
+	TopologyBindStagePack       = "pack"
+	TopologyBindStageSupervisor = "supervisor"
 )
 
 func applyWorkflowContextToState(state *runState, wf *workflowRunContext) {
