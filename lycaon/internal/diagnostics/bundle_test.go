@@ -136,13 +136,52 @@ func TestBundleHealthInheritsPreviousAppVersion(t *testing.T) {
 }
 
 func TestBundleLeaksNoSecretAnywhere(t *testing.T) {
-	_, raw := buildTestBundle(t)
+	entries, raw := buildTestBundle(t)
+	assertNoSecretInBundle(t, entries, raw, fakeKey, fakeToken)
+}
 
-	for _, secret := range []string{fakeKey, fakeToken} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("bundle bytes contain a secret (%s…)", secret[:12])
-		}
+func TestBundleRedactsSecretHiddenByDeflateCompression(t *testing.T) {
+	var logBody strings.Builder
+	for range 200 {
+		logBody.WriteString("2026-01-01T00:00:00Z info worker heartbeat status=ok queue=0\n")
 	}
+	logBody.WriteString("2026-01-01T00:00:01Z error auth failed OPENAI_API_KEY=" + fakeKey + "\n")
+	for range 200 {
+		logBody.WriteString("2026-01-01T00:00:02Z info worker heartbeat status=ok queue=0\n")
+	}
+
+	// Prove that deflate compression hides the unredacted secret from a raw-byte scan.
+	var unredactedZip bytes.Buffer
+	zw := zip.NewWriter(&unredactedZip)
+	fw, err := zw.Create("logs/repeated.log")
+	testutil.FailErr(t, "create unredacted zip entry", err)
+	_, err = fw.Write([]byte(logBody.String()))
+	testutil.FailErr(t, "write unredacted zip entry", err)
+	testutil.FailErr(t, "close unredacted zip", zw.Close())
+	if bytes.Contains(unredactedZip.Bytes(), []byte(fakeKey)) {
+		t.Fatal("fixture secret was still visible in raw deflate bytes")
+	}
+
+	logDir := t.TempDir()
+	testutil.FailErr(t, "write repeated log", os.WriteFile(filepath.Join(logDir, "repeated.log"), []byte(logBody.String()), 0o600))
+	redactor, err := NewRedactor()
+	testutil.FailErr(t, "build redactor", err)
+	raw, err := Build(t.Context(), Input{
+		LogDir:      logDir,
+		GeneratedAt: fixedTime(),
+		Redactor:    redactor,
+	})
+	testutil.FailErr(t, "build bundle", err)
+
+	entries := bundleEntries(t, raw)
+	gotLog, ok := entries["logs/repeated.log"]
+	if !ok || strings.TrimSpace(gotLog) == "" {
+		t.Fatalf("bundle missing or empty logs/repeated.log: %v", entries)
+	}
+	if !strings.Contains(gotLog, "[REDACTED]") {
+		t.Fatalf("logs/repeated.log did not record a redaction: %s", gotLog)
+	}
+	assertNoSecretInBundle(t, entries, raw, fakeKey)
 }
 
 func TestBundleRedactsInlineSecretsInConfigAndLogs(t *testing.T) {
@@ -262,24 +301,9 @@ func TestBuildStartupUsesTheUsualRedactedBundleShape(t *testing.T) {
 
 	raw, err := BuildStartup(t.Context(), dir, fixedTime())
 	testutil.FailErr(t, "build startup bundle", err)
-	for _, secret := range []string{fakeKey, startupProviderSecret, "should-not-be-in-the-archive"} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("startup bundle leaked a secret (%q)", secret)
-		}
-	}
 
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	testutil.FailErr(t, "open startup bundle", err)
-	entries := make(map[string]string, len(zr.File))
-	for _, f := range zr.File {
-		rc, openErr := f.Open()
-		testutil.FailErr(t, "open startup entry "+f.Name, openErr)
-		var buf bytes.Buffer
-		_, readErr := buf.ReadFrom(rc)
-		_ = rc.Close()
-		testutil.FailErr(t, "read startup entry "+f.Name, readErr)
-		entries[f.Name] = buf.String()
-	}
+	entries := bundleEntries(t, raw)
+	assertNoSecretInBundle(t, entries, raw, fakeKey, startupProviderSecret, "should-not-be-in-the-archive")
 
 	for _, want := range []string{"manifest.json", "health.json", "preflight.json", "config/settings.yaml", "logs/engine.log.1"} {
 		if _, ok := entries[want]; !ok {
@@ -345,15 +369,31 @@ func TestBundleRedactsCatalogCredentialsFromStructuredEntries(t *testing.T) {
 		Redactor:    redactor,
 	})
 	testutil.FailErr(t, "build structured diagnostics bundle", err)
-	for _, secret := range []string{healthSecret, preflightSecret} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("structured diagnostics entry leaked %q", secret)
-		}
-	}
 	entries := bundleEntries(t, raw)
+	assertNoSecretInBundle(t, entries, raw, healthSecret, preflightSecret)
 	for _, name := range []string{"health.json", "preflight.json"} {
 		if !strings.Contains(entries[name], "[REDACTED]") {
 			t.Fatalf("%s did not record a redaction: %s", name, entries[name])
+		}
+	}
+}
+
+func assertNoSecretInBundle(t *testing.T, entries map[string]string, raw []byte, secrets ...string) {
+	t.Helper()
+	if len(entries) == 0 {
+		t.Fatal("diagnostics bundle has no entries to inspect")
+	}
+	for _, secret := range secrets {
+		for name, content := range entries {
+			if strings.Contains(name, secret) {
+				t.Fatalf("diagnostics archive entry name %q leaked secret", name)
+			}
+			if strings.Contains(content, secret) {
+				t.Fatalf("diagnostics archive entry %q leaked secret (%q)", name, secret)
+			}
+		}
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("diagnostics archive raw bytes leaked secret (%q)", secret)
 		}
 	}
 }
@@ -418,9 +458,7 @@ func TestDiagnosticsSecretCanaryExclusion(t *testing.T) {
 		if _, ok := entries["config/"+name]; ok {
 			t.Errorf("diagnostics bundle contains excluded config file %s", name)
 		}
-		if bytes.Contains(raw, []byte(canary)) {
-			t.Errorf("diagnostics bundle leaked the contents of %s", name)
-		}
+		assertNoSecretInBundle(t, entries, raw, canary)
 	}
 }
 
