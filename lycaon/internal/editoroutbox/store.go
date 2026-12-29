@@ -103,9 +103,9 @@ type frame struct {
 	Kind         string   `json:"kind"`
 	Offset       int64    `json:"offset"`
 	Length       int64    `json:"length"`
-	SHA256       string   `json:"sha256"`
-	Pending      []string `json:"pending,omitempty"`
-	Synchronized *bool    `json:"synchronized,omitempty"`
+	SHA256       string    `json:"sha256"`
+	Pending      *[]string `json:"pending,omitempty"`
+	Synchronized *bool     `json:"synchronized,omitempty"`
 }
 
 type header struct {

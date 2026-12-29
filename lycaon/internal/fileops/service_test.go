@@ -54,6 +54,36 @@ func TestFileOperationDurableReceiptAndRestart(t *testing.T) {
 	}
 }
 
+func TestListOrdersSameSecondCompletionsBySubsecondTimestamp(t *testing.T) {
+	database := testdbfixture.Open(t, "operations.db")
+	testdbseed.InsertProject(t, database, "project")
+	var personID string
+	testutil.FailErr(t, "read host owner", database.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role='owner'`).Scan(&personID))
+
+	store := NewStore(database)
+	t0 := time.Date(2026, 12, 29, 0, 0, 1, 0, time.UTC)
+	t1 := time.Date(2026, 12, 29, 0, 0, 1, 500_000_000, time.UTC)
+
+	first := requestFixture()
+	first.ID, first.PersonID, first.State = "op-whole-second", personID, StateCompleted
+	first.CreatedAt, first.UpdatedAt, first.CompletedAt = t0, t0, &t0
+	second := requestFixture()
+	second.ID, second.PersonID, second.State = "op-half-second", personID, StateCompleted
+	second.CreatedAt, second.UpdatedAt, second.CompletedAt = t1, t1, &t1
+
+	testutil.FailErr(t, "insert whole-second request", store.Insert(t.Context(), first))
+	testutil.FailErr(t, "insert half-second request", store.Insert(t.Context(), second))
+
+	listed, err := NewService(store).List(t.Context(), "project", personID)
+	testutil.FailErr(t, "list requests", err)
+	if len(listed) != 2 {
+		t.Fatalf("listed count = %d, want 2", len(listed))
+	}
+	if listed[0].ID != "op-half-second" || listed[1].ID != "op-whole-second" {
+		t.Fatalf("order = [%s, %s], want [op-half-second, op-whole-second]", listed[0].ID, listed[1].ID)
+	}
+}
+
 func TestFileOperationObserversSeeEveryPersistedState(t *testing.T) {
 	service := NewService(NewStore(nil))
 	var states []string

@@ -7,7 +7,53 @@ import (
 	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	projectID := testdbseed.DefaultProjectID
+	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
+
+	recorded, err := ledger.Record(t.Context(), sourceledger.RecordRequest{
+		ProjectID:   projectID,
+		FileID:      "file-1",
+		Path:        "notes.txt",
+		Content:     []byte("other edit\n"),
+		Origin:      sourceledger.OriginAgent,
+		SessionID:   "session-other",
+		ToolCallID:  "call-other",
+		OperationID: "op-other",
+	})
+	testutil.FailErr(t, "record unrelated version", err)
+
+	// Target edit's own version is absent: must return no version facts instead
+	// of attributing the unrelated edit's author.
+	missing := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
+		projectID:   projectID,
+		fileID:      "file-1",
+		operationID: "op-missing",
+		heldVerID:   "ver-missing",
+		path:        "notes.txt",
+	}})
+	if len(missing) != 0 {
+		t.Fatalf("missing version substituted unrelated author: %+v", missing)
+	}
+
+	// Matching version by operation ID is returned accurately.
+	found := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
+		projectID:   projectID,
+		fileID:      "file-1",
+		operationID: "op-other",
+		path:        "notes.txt",
+	}})
+	if len(found) != 1 || found[0].VersionID != recorded.ID || found[0].AuthorID != "call-other" {
+		t.Fatalf("matched version = %+v, want version %q author call-other", found, recorded.ID)
+	}
+}
 
 func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *testing.T) {
 	svc := &AgentService{}

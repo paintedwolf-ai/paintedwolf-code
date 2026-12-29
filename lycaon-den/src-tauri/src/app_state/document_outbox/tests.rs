@@ -693,3 +693,55 @@ fn retire_unchanged_preserves_prior_authoritative_inventory_address() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["path"], "renamed.txt");
 }
+
+#[test]
+fn rust_writer_through_go_backup_capture_preserves_empty_pending_list() {
+    let source = TempDir::new("outbox-rust-go-src");
+    let captured = TempDir::new("outbox-rust-go-dst");
+
+    let mut checkpoint = record("checkpoint");
+    checkpoint["pendingOperations"] = serde_json::json!(["op-1"]);
+    checkpoint["synchronized"] = false.into();
+    let mut pending = record("update");
+    pending["operationId"] = "op-1".into();
+    pending["acknowledged"] = false.into();
+    commit_at(&source, &[checkpoint.clone(), pending.clone()], &[])
+        .expect("seed pending checkpoint");
+
+    pending["acknowledged"] = true.into();
+    commit_at(&source, &[pending.clone()], &[]).expect("acknowledge pending update");
+    commit_at(&source, &[], &[pending]).expect("compact acknowledged update");
+
+    let before = read_at(&source, "document").expect("read before Go capture");
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0]["pendingOperations"], serde_json::json!([]));
+
+    let lycaon_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lycaon");
+    let output = std::process::Command::new("go")
+        .current_dir(&lycaon_dir)
+        .args([
+            "test",
+            "-count=1",
+            "-run",
+            "^TestCaptureOutboxDirHelper$",
+            "./internal/editoroutbox",
+        ])
+        .env("PW_OUTBOX_CAPTURE_SRC", source.path())
+        .env("PW_OUTBOX_CAPTURE_DST", captured.path())
+        .output()
+        .expect("invoke Go editoroutbox.Capture helper");
+    assert!(
+        output.status.success(),
+        "Go editoroutbox.Capture helper failed: {} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let after = read_at(&captured, "document").expect("read after Go capture");
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0]["pendingOperations"],
+        serde_json::json!([]),
+        "empty pending list must survive Go backup capture so accepted edits do not reappear pending"
+    );
+}
