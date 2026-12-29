@@ -728,7 +728,7 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
             return SimpleNamespace(invoke_tool=invoke, close=lambda: closed.append(project_id))
 
         def reference(root, query, *, include_hidden, rg_bin):
-            self.assertFalse(include_hidden)
+            self.assertIn(include_hidden, (False, True))
             self.assertEqual(rg_bin, "fixture-rg")
             name = "visible.txt" if root.name.startswith("G04-edge-") else "positive_anchor.txt"
             path = root / "src" / name

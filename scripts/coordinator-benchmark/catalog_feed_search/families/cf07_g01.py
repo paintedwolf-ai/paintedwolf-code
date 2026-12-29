@@ -288,7 +288,7 @@ def run_g01_sidecar(
                         pre_call_written = {inst_rel} | {
                             str(w["path"])
                             for w in writes_snapshot
-                            if int(w["ts_ns"]) < call_start_ns
+                            if isinstance(w, dict) and "path" in w and ("ts_ns" not in w or int(w["ts_ns"]) < call_start_ns)
                         }
                         cmd = _command_for_route(route, inst_rel if route == "wc" else fallback_file)
                         call = session.invoke_tool("command", {"command": cmd})

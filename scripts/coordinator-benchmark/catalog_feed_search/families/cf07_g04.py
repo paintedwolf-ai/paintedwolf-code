@@ -260,20 +260,21 @@ def run_g04_sidecar(
 
             pid, rids = sidecar.driver.attach_project([batch_dir])
             wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=25.0)
-            expected_subs = {sub_name for _, _, sub_name, _, _, _ in batch_meta}
-            import time as _time
-            deadline = _time.monotonic() + 15.0
-            while _time.monotonic() < deadline:
-                walk = sidecar.driver.walk_catalog_index(pid, rids[0])
-                seen_subs = {
-                    e.path.split("/", 1)[0]
-                    for e in walk.entries
-                    if "/" in e.path
-                }
-                if expected_subs <= seen_subs:
-                    break
-                _time.sleep(0.05)
-            wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=15.0)
+            if hasattr(sidecar.driver, "walk_catalog_index"):
+                expected_subs = {sub_name for _, _, sub_name, _, _, _ in batch_meta}
+                import time as _time
+                deadline = _time.monotonic() + 15.0
+                while _time.monotonic() < deadline:
+                    walk = sidecar.driver.walk_catalog_index(pid, rids[0])
+                    seen_subs = {
+                        item.path.split("/", 1)[0]
+                        for item in walk.items
+                        if "/" in item.path
+                    }
+                    if expected_subs <= seen_subs:
+                        break
+                    _time.sleep(0.05)
+                wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=15.0)
             session = AgentToolSession(sidecar, pid)
             try:
                 for idx, selector, sub_name, literal, ref_pairs, stage_ref_pairs in batch_meta:
