@@ -35,7 +35,7 @@ class E2EDockerLifecycleTests(unittest.TestCase):
             live_proc = subprocess.Popen(["sleep", "60"])
             try:
                 dead_proc = subprocess.Popen(["true"])
-                dead_proc.wait(timeout=5)
+                dead_proc.wait()
                 live_started = subprocess.check_output(
                     ["ps", "-p", str(live_proc.pid), "-o", "lstart="],
                     text=True,
@@ -106,7 +106,7 @@ exit 0
                 self.assertIn("lycae2eunkn004", proc.stderr, "unknown project must be listed on stderr")
             finally:
                 live_proc.terminate()
-                live_proc.wait(timeout=5)
+                live_proc.wait()
 
     def test_e2e_den_passes_grep_to_shard_listing(self) -> None:
         script = (REPO_ROOT / "scripts/e2e-den.sh").read_text(encoding="utf-8")
