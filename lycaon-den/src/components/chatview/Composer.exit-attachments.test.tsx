@@ -30,6 +30,20 @@ describe("Composer /exit with staged attachments", () => {
 
   it("clears only the /exit text when ending a workflow and sends staged file attachments with the next message", async () => {
     const appStore = createAppStore();
+    const session = {
+      id: sessionId,
+      project_id: projectId,
+      root_session_id: sessionId,
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      mode: "agent" as const,
+      started: true,
+      posture: "build" as const,
+      status: "idle" as const,
+      created_at: "2026-01-01T00:00:00Z",
+      activity_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    appStore.actions.setSession(session);
     const activeRun: WorkflowRun = {
       id: "run-1",
       session_id: sessionId,
@@ -41,7 +55,11 @@ describe("Composer /exit with staged attachments", () => {
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };
-    appStore.actions.setWorkflowRuns([activeRun], activeRun);
+    appStore.actions.setWorkflowState(sessionId, appStore.state.sessionEpoch, {
+      activeWorkflowRun: activeRun,
+      workflowRuns: [activeRun],
+      workflowCatalog: [],
+    });
 
     const exitedRun: WorkflowRun = { ...activeRun, status: "canceled", revision: 4 };
     const exitWorkflowRun = vi.fn(async () => exitedRun);
@@ -54,19 +72,7 @@ describe("Composer /exit with staged attachments", () => {
     const client = stubClient({
       exitWorkflowRun,
       sendPrompt,
-      getSession: vi.fn(async () => ({
-        id: sessionId,
-        project_id: projectId,
-        root_session_id: sessionId,
-        owner_person_id: "00000000-0000-4000-8000-000000000002",
-        mode: "agent" as const,
-        started: true,
-        posture: "build" as const,
-        status: "idle" as const,
-        created_at: "2026-01-01T00:00:00Z",
-        activity_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      })),
+      getSession: vi.fn(async () => session),
     });
     setLycaonClientForTest(client);
 
