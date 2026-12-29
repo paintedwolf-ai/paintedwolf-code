@@ -12,7 +12,7 @@ export type RecentChatSwitcherProps = {
   onCommit: (entry: MruEntry) => void;
 };
 
-export type RecentChatSwitcherStepOptions = {
+type RecentChatSwitcherStepOptions = {
   /** Commit the selected chat when the opening Control or Meta modifier releases. */
   holdToCommit?: boolean;
 };
