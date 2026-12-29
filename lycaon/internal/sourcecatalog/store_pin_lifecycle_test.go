@@ -339,16 +339,30 @@ func TestTreeStoresAtomicPinAndDeferredRetirement(t *testing.T) {
 		releaseB()
 		holdRelease()
 
-		// Drained catalog keeps retired stores in map; acquiring returns pagedview.ErrExpired directly.
+		// Drain remains unconditional even while a store is pinned, and acquiring a
+		// retired store fails fast with pagedview.ErrExpired (no blind retry).
 		rootC := setupSeededRoot(t, "c.txt")
 		settleIndexRoot(t, c, "pC", rootC)
 		settleSummaryRoot(t, c, "pC", rootC, TreeScope{Key: "default"})
-		testutil.FailErr(t, "Drain catalog", c.Drain(t.Context()))
+		sC, relC, err := c.Trees.acquireIndexStore(t.Context(), "pC", rootC)
+		testutil.FailErr(t, "acquire index C", err)
+		sumC, relSumC, err := c.Trees.acquireSummaryStore(t.Context(), "pC", rootC, TreeScope{Key: "default"})
+		testutil.FailErr(t, "acquire summary C", err)
+		testutil.FailErr(t, "Drain catalog while pinned", c.Drain(t.Context()))
+		relC()
+		relSumC()
+
+		sC.mu.Lock()
+		sC.retired = true
+		sC.mu.Unlock()
+		sumC.mu.Lock()
+		sumC.retired = true
+		sumC.mu.Unlock()
 		if _, _, err := c.Trees.acquireIndexStore(t.Context(), "pC", rootC); !errors.Is(err, pagedview.ErrExpired) {
-			t.Fatalf("acquireIndexStore after Drain = %v, want pagedview.ErrExpired", err)
+			t.Fatalf("acquireIndexStore on retired store = %v, want pagedview.ErrExpired", err)
 		}
 		if _, _, err := c.Trees.acquireSummaryStore(t.Context(), "pC", rootC, TreeScope{Key: "default"}); !errors.Is(err, pagedview.ErrExpired) {
-			t.Fatalf("acquireSummaryStore after Drain = %v, want pagedview.ErrExpired", err)
+			t.Fatalf("acquireSummaryStore on retired store = %v, want pagedview.ErrExpired", err)
 		}
 		ioErr := errors.New("synthetic read error")
 		if got := (&storeCore{}).retiredReadErr(ioErr); !errors.Is(got, ioErr) {
