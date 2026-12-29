@@ -52,7 +52,7 @@ func boundedTerminalGrid(screen bgprocess.ScreenSnapshot) (terminalSnapshotGrid,
 			coverage.Truncated = true
 			break
 		}
-		line := runeclamp.ClampBytesMiddle(screen.Lines[index], remaining)
+		line := runeclamp.FitBytesMiddle(screen.Lines[index], remaining)
 		if len(line) < len(screen.Lines[index]) {
 			coverage.Truncated = true
 		}

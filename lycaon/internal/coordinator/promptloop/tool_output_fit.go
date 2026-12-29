@@ -320,11 +320,7 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 		} else {
 			const suffix = runeclamp.TruncatedSuffix
 			base := strings.TrimSuffix(body, suffix)
-			if targetBody <= len(suffix) {
-				trimmedBody = runeclamp.CutBytes(base, targetBody)
-			} else {
-				trimmedBody = runeclamp.CutBytes(base, targetBody-len(suffix)) + suffix
-			}
+			trimmedBody = runeclamp.FitBytesWithMarker(base, targetBody, suffix)
 		}
 		next := prefix.String() + trimmedBody + banner
 		if trimmedBody == "" && strings.HasPrefix(banner, "\n\n") {
