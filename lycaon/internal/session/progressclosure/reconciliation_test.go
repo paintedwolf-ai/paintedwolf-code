@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
@@ -18,12 +21,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"time"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type ackFixture struct {
@@ -321,5 +325,60 @@ func TestReleaseDropsAccountedFinishes(t *testing.T) {
 	f.closure.Release("session", []string{"job-2"})
 	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
 		t.Fatalf("latch kept after last release: %v", got)
+	}
+}
+
+func TestArmIgnoresAccountedResultAndAdmitsStart(t *testing.T) {
+	f := newAckFixture(t)
+	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
+	_, h2 := f.seedWorkerResult(t, "session", "verifier", "child-2", "job-2")
+	f.closure.Arm(t.Context(), "session", "job-1")
+
+	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	_, err := handler(t.Context(), map[string]any{
+		"acknowledge_results": []any{h1},
+	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
+	testutil.FailErr(t, "acknowledge accounted result", err)
+	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
+		t.Fatalf("unaccounted handles after acknowledgement = %v, want empty", got)
+	}
+
+	// Re-arming an already-accounted job leaves the latch unarmed and admits a start.
+	f.closure.Arm(t.Context(), "session", "job-1")
+	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
+		t.Fatalf("unaccounted handles after re-arming accounted job = %v, want empty", got)
+	}
+	pipeline := oartest.NewCoordinatorGuardPipeline(t)
+	if pipeline == nil {
+		t.Fatal("stock progress guard rules failed to load")
+	}
+	baseline, armed := f.closure.Baseline("session")
+	if armed {
+		t.Fatalf("accounted job re-armed closure baseline: %+v", baseline)
+	}
+	facts := oar.NewGuardContext()
+	guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "session"}, 1, "instruct_worker", baseline, armed, facts)
+	res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
+	testutil.FailErr(t, "evaluate guard after accounted re-arm", err)
+	if res != nil && res.Decision != nil {
+		t.Fatalf("guard blocked start after accounted re-arm: %s", res.Decision.Code)
+	}
+
+	// An unaccounted job still latches and blocks a start.
+	f.closure.Arm(t.Context(), "session", "job-2")
+	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
+		t.Fatalf("unaccounted handles after arming unaccounted job = %v, want [%s]", got, h2)
+	}
+	baseline, armed = f.closure.Baseline("session")
+	if !armed {
+		t.Fatal("unaccounted job did not arm closure baseline")
+	}
+	facts = oar.NewGuardContext()
+	guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "session"}, 1, "instruct_worker", baseline, armed, facts)
+	res, err = pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
+	testutil.FailErr(t, "evaluate guard for unaccounted job", err)
+	if res == nil || res.Decision == nil || res.Decision.Code != policycode.ProgressReconciliationRequired {
+		t.Fatalf("guard decision for unaccounted job = %+v, want %s", res, policycode.ProgressReconciliationRequired)
 	}
 }

@@ -227,7 +227,15 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	}
 	sort.Strings(out.Orphaned)
 	if s.Accounted != nil {
-		s.Accounted(sessionID, []string{overlayID})
+		var accounted []string
+		for _, update := range updates {
+			if update.Status == api.WorkerMergeStatusRejected {
+				accounted = append(accounted, update.JobID)
+			}
+		}
+		if len(accounted) > 0 {
+			s.Accounted(sessionID, accounted)
+		}
 	}
 	return out, nil
 }
