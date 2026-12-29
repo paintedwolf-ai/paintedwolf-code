@@ -321,4 +321,46 @@ describe("sendChatPrompt", () => {
     });
     expect(client.getSession).toHaveBeenCalledWith("sess-1");
   });
+
+  it("reports /exit post-mutation refresh failure via notice reporter without rejecting the send", async () => {
+    const notices = createNoticeStore();
+    bindAppConnection(connectionServicesFixture({ notices }));
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const activeRun = {
+      id: "run-1",
+      session_id: "sess-1",
+      workflow_id: "implement",
+      workflow_version: "1.0.0",
+      revision: 1,
+      attach_policy: "session_create" as const,
+      status: "running" as const,
+      current_phase: "boot",
+      created_at: "t",
+      updated_at: "t",
+    };
+    appStore.actions.setWorkflowState("sess-1", appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: activeRun,
+      workflowRuns: [activeRun],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+    const exitWorkflowRun = vi.fn().mockResolvedValue({ ...activeRun, status: "complete" as const });
+    const getActiveWorkflowRun = vi.fn().mockRejectedValue(new Error("refresh offline"));
+    const client = promptClient({
+      exitWorkflowRun,
+      getActiveWorkflowRun,
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "/exit",
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(exitWorkflowRun).toHaveBeenCalledOnce();
+    expect(getActiveWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(selectSessionNotices(notices.index(), "sess-1")).toHaveLength(1);
+  });
 });

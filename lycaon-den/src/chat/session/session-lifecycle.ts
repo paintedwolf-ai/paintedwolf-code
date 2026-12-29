@@ -461,7 +461,11 @@ export async function sendChatPrompt(
       exitClient = await prepareSend();
       requirePreparedClient(exitClient);
       backendRead = beginSessionSnapshotRead(appStore, sessionId);
-      await exitActiveWorkflow(appStore, exitClient, sessionId, projectDir, projects);
+      await exitActiveWorkflow(appStore, exitClient, sessionId, projectDir, projects, undefined, undefined, {
+        onRefreshError: (err) => {
+          if (isSameBackend()) reporter.reportError(err);
+        },
+      });
     } catch (err) {
       if ((!backendRead || isSameBackend()) && !(err instanceof DOMException && err.name === "AbortError")) reporter.reportError(err);
       throw err;
