@@ -2,10 +2,12 @@
 
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
-from verification_execute import Executor, StageEvents
+from verification_execute import Executor
+from verification_lifecycle.stage_events import StageEvents
 from verification_lifecycle.package_workers import PackageTail
 from verification_resources import Reservation
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
@@ -25,7 +27,9 @@ class PackageTailTests(TerminalFixture):
             return Reservation(self.queue, self.queue.lock_file, batch, name, {"locks": [lock], "workers": workers},
                                workers)
 
-        with patch("verification_resources.capacity", return_value=8), patch("verification_resources.time.time", return_value=100):
+        with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), \
+                patch("verification_resources.capacity", return_value=8), \
+                patch("verification_resources.time.time", return_value=100):
             with reserve("first", "go", "build", 8) as stage, reserve("second", "lint", "lint", 3) as waiting:
                 self.assertTrue(stage.try_acquire())
                 job = {"events": watcher, "reservation": stage, "failures": {}, "result": {"workers": 8}}
@@ -108,7 +112,8 @@ class PackageTailTests(TerminalFixture):
                     print(json.dumps(payload), file=stream)
                 Executor.early_failures(None, job)
 
-            with patch("verification_resources.capacity", return_value=8):
+            with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), \
+                    patch("verification_resources.capacity", return_value=8):
                 reservation = Reservation(self.queue, self.queue.lock_file, "first", "go",
                                           {"locks": ["build"], "workers": 8}, 8)
                 with reservation as stage:

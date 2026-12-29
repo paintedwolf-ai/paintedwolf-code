@@ -32,9 +32,14 @@ class GrantTests(unittest.TestCase):
         self.assertEqual(inherited["GIT_CONFIG_COUNT"], "1")
 
     def test_shrinking_cannot_borrow_an_estimate_for_more_workers(self):
+        from verification_lifecycle.admission import choose_grant, memory_context
         from verification_lifecycle.grants import allocated
-        from verification_resources import blocked_reason, shadow_start
+        from verification_resources import shadow_start
         from unittest.mock import patch
+
+        def blocker_reason(candidate, records, now):
+            _, blocker = choose_grant(candidate, records, mem_ctx=memory_context(dedicated=True), now=now)
+            return blocker["reason"] if blocker is not None else None
 
         active = {"ticket": "a", "name": "build", "locks": ["build"], "state": "running", "order": 1,
                   "workers": 7, "started_at": 100, "estimate": 30}
@@ -44,15 +49,15 @@ class GrantTests(unittest.TestCase):
                  "workers": 6, "floor": 2, "estimate": 1}
         with patch("verification_resources.capacity", return_value=12):
             self.assertEqual(shadow_start(older, [active], 100), 100)
-            self.assertIsNotNone(blocked_reason(later, [active, older], 100))
-            self.assertIsNone(blocked_reason(older, [active, later], 100))
-            self.assertIsNotNone(blocked_reason({**older, "locks": ["build"]}, [active], 100))
+            self.assertIsNotNone(blocker_reason(later, [active, older], 100))
+            self.assertIsNone(blocker_reason(older, [active, later], 100))
+            self.assertIsNotNone(blocker_reason({**older, "locks": ["build"]}, [active], 100))
             grant_now = allocated(older, [active], 12)
             self.assertEqual(grant_now["workers"], 5)
             self.assertEqual(older["workers"], 6)
             protected = {**older, "workers": 12, "locks": ["*"], "floor": 12}
-            self.assertIsNotNone(blocked_reason(later, [active, protected], 100))
-            self.assertIsNone(blocked_reason({**later, "workers": 5}, [active, protected], 100))
+            self.assertIsNotNone(blocker_reason(later, [active, protected], 100))
+            self.assertIsNone(blocker_reason({**later, "workers": 5}, [active, protected], 100))
 
     def test_package_bounds_preserve_single_package_and_weighted_work(self):
         from verification_lifecycle.grants import useful_width
@@ -78,8 +83,11 @@ class GrantTests(unittest.TestCase):
         import verification_resources as resources
         from verification_tests.support import execution
 
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
         with tempfile.TemporaryDirectory() as root, patch.object(resources, "capacity", return_value=12), \
-                patch.object(resources, "dedicated_host", return_value=False):
+                patch.object(resources, "dedicated_host", return_value=False), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             queue = execution.Queue(Path(root) / "queue", Path(root) / "history")
             catalog = plan.catalog()
             digest, = plan.expand(["test:digest"], ["./internal/api"])
