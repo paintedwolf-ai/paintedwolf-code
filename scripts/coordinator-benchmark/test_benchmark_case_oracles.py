@@ -87,9 +87,9 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
 
     def test_gb03_v03_08_fails_when_trust_changes_across_supersession(self):
         ctx = SimpleNamespace(workspace=self.root, artifacts_dir=self.root, run_session=Mock())
-        r1_pre = ProductRecord(handle="read#1", kind="file_read", trust="trusted")
-        r1_post = ProductRecord(handle="read#1", kind="file_read", trust="untrusted", superseded_by="read#2")
-        r2_post = ProductRecord(handle="read#2", kind="file_read", trust="trusted")
+        r1_pre = ProductRecord(handle="read#1", kind="file_read", session_id="s", worker_leg="", source_revision="r1", trust="trusted")
+        r1_post = ProductRecord(handle="read#1", kind="file_read", session_id="s", worker_leg="", source_revision="r1", trust="untrusted", superseded_by="read#2")
+        r2_post = ProductRecord(handle="read#2", kind="file_read", session_id="s", worker_leg="", source_revision="r2", trust="trusted")
         art1 = SidecarRunArtifact("s", None, (), (), (), DeliveryLog(), (r1_pre,), ())
         art2 = SidecarRunArtifact("s", None, (), (), (), DeliveryLog(), (r1_post, r2_post), ())
         ctx.run_session.side_effect = [
@@ -511,8 +511,18 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
 
     def test_portable_command_observe_digest_and_obligations(self):
         base_audit = {
-            "invocation_receipts": [],
-            "invocation_programs": [{"id": "p1", "parent_receipt_id": "r1"}],
+            "tool_result_messages": [{
+                "tool_result_call_id": "call-1",
+                "tool_result_json": json.dumps({
+                    "outcome": "completed",
+                    "result": {"program_id": "p1", "stdout": "abc", "stderr": "", "status": 0},
+                }),
+            }],
+            "invocation_receipts": [{
+                "id": "r1", "tool_name": "command", "tool_call_id": "call-1",
+                "owner": "command", "status": "completed",
+            }],
+            "invocation_programs": [{"id": "p1", "parent_receipt_id": "r1", "state": "completed", "status_code": 0}],
             "invocation_program_executions": [],
             "invocation_program_revision_pins": [],
             "invocation_program_publications": [],
@@ -522,10 +532,10 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             "source_command_windows": [],
             "session_progress": [],
         }
-        base_turn = [{"program": "cat bin.dat", "receipt_id": "r1", "payload": {"program_id": "p1", "stdout": "abc", "stderr": "", "status": 0}, "raw": {}}]
+        base_turn = [{"program": "cat bin.dat", "command_call_id": "call-1", "call_ids": ["call-1"]}]
+        sidecar_ok = {"available": True, "complete": True, "external_launches": []}
 
         with self.subTest("wrong_full_stream_digest_rejected"):
-            expected_bytes = b"expected-bytes"
             wrong_sha = hashlib.sha256(b"other-bytes").hexdigest()
             audit = copy.deepcopy(base_audit)
             audit["invocation_program_outputs"] = [{
@@ -538,10 +548,15 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 "expected": {"stdout": "expected-bytes", "obligations": []},
                 "setup": {"files": {}},
             }
-            with patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])):
+            with (
+                patch.object(pc_observe, "query_db_audit", return_value=audit),
+                patch.object(pc_observe, "scan_sidecar_launches", return_value=sidecar_ok),
+                patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])),
+            ):
                 obs, _ = pc_observe.build_observation(
-                    case, "s1", {"profile": "implement"}, str(self.root), [], [], audit,
-                    base_turn, [], {}, {}, {},
+                    case, session_id="s1", identity={"profile": "implement"}, project_dir=str(self.root),
+                    db_path=self.root / "db.sqlite", sidecar_log=self.root / "sidecar.log",
+                    turn_records=base_turn, prelude_records=[],
                 )
             self.assertFalse(obs["facts"].get("full_stream_digest", False))
 
@@ -553,10 +568,15 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 "expected": {"stdout": "abc", "obligations": [{"kind": "browser_view"}]},
                 "setup": {"files": {}},
             }
-            with patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])):
+            with (
+                patch.object(pc_observe, "query_db_audit", return_value=audit),
+                patch.object(pc_observe, "scan_sidecar_launches", return_value=sidecar_ok),
+                patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])),
+            ):
                 obs, bundle = pc_observe.build_observation(
-                    case, "s1", {"profile": "implement"}, str(self.root), [], [], audit,
-                    base_turn, [], {}, {}, {},
+                    case, session_id="s1", identity={"profile": "implement"}, project_dir=str(self.root),
+                    db_path=self.root / "db.sqlite", sidecar_log=self.root / "sidecar.log",
+                    turn_records=base_turn, prelude_records=[],
                 )
             self.assertEqual(obs["capture_kind"], "unavailable")
             self.assertIn("unavailable:obligations_not_produced", bundle["observation_gaps"])
