@@ -44,6 +44,10 @@ def state_key(family: str, channel: str, architecture: str | None, *, storage_pr
     return "/".join([storage_prefix, "channels", family, channel, *([architecture] if architecture else []), "current.json"])
 
 
+def pending_key(family: str, channel: str, architecture: str | None, *, storage_prefix=STORAGE_PREFIX) -> str:
+    return "/".join([storage_prefix, "channels", family, channel, *([architecture] if architecture else []), "pending.json"])
+
+
 class MissingRetainedGeneration(ValueError):
     def __init__(self, family, channel, architecture, selected, versions, *, code="NATIVE_REPLACEMENT_UNAVAILABLE"):
         self.reason = {"code": code, "family": family, "channel": channel, "architecture": architecture,
@@ -75,6 +79,36 @@ def retained_generations(read, directory, *, enumerate_prefixes=None, storage_pr
     return records
 
 
+def _pending_withdrawal(selected, family, channel, architecture, active,
+                        read, directory, catalog, rehearsal, storage_prefix):
+    if (active is None or active.get("operation") != "withdraw"
+            or active.get("withdrawn_version") != selected["bad"]):
+        return None
+    pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
+    if not isinstance(pending, dict) or pending.get("state") != "pending":
+        return None
+    plan = pending.get("plan")
+    if (not isinstance(plan, dict) or plan.get("operation") != "withdraw"
+            or plan.get("generation") != active.get("generation")
+            or plan.get("expected") != active.get("previous")
+            or plan.get("activation_sha256") != hashlib.sha256(encoded(active)).hexdigest()):
+        raise ValueError("repository pending activation requires exact operation recovery")
+    receipt = read(f"{storage_prefix}/generations/{active['generation']}/generation.json", directory)
+    if not isinstance(receipt, dict) or hashlib.sha256(encoded(receipt)).hexdigest() != active["generation"]:
+        raise ValueError("retained generation manifest is unavailable")
+    good = selected["last_good"]
+    expected_version = good if good is not None and not selected["last_good_legacy"] else selected["bad"]
+    expected_empty = good is None or selected["last_good_legacy"]
+    if receipt.get("version") != expected_version or (receipt.get("packages") == []) is not expected_empty:
+        raise ValueError("repository pending activation requires exact operation recovery")
+    validator = pacman_validation if family == "pacman" else repository_validation
+    validator.validate_manifest(receipt, catalog, rehearsal)
+    return {"action": "withdraw", "storage_prefix": storage_prefix, "rehearsal": rehearsal,
+            "family": family, "channel": channel, "architecture": architecture, "bad": selected["bad"],
+            "active": active["previous"], "replacement": active["generation"],
+            "receipt": receipt, "resign": False}
+
+
 def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehearsal=False, catalog=None,
             storage_prefix=STORAGE_PREFIX, base_url=ORIGIN, transport=None) -> list[dict]:
     """Resolve only the common plan's per-channel replacements from authenticated retained manifests."""
@@ -97,6 +131,11 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                 if active is not None and active["version"] == selected["bad"] and active.get("packages") != []:
                     targets.append((selected, family, channel, architecture, active))
                 else:
+                    resumed = _pending_withdrawal(selected, family, channel, architecture, active,
+                                                  read, directory, catalog, rehearsal, storage_prefix)
+                    if resumed is not None:
+                        rows.append(resumed)
+                        continue
                     kept.append({"action": "keep", "storage_prefix": storage_prefix, "rehearsal": rehearsal,
                                  "family": family, "channel": channel, "architecture": architecture, "bad": selected["bad"],
                                  "active": active["generation"] if active else None,
