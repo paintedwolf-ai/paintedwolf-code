@@ -26,42 +26,19 @@ type RecoveryConflictNotice struct {
 	Path        string
 }
 
-// ConflictNotifier optionally receives typed conflict notices during recovery.
-type ConflictNotifier interface {
-	ExtensionRecoveryConflict(ctx context.Context, notice RecoveryConflictNotice)
-}
-
 // SQLJournal persists extension operations in extension_operations.
 type SQLJournal struct {
-	db              db.Handle
-	mu              sync.Mutex
-	OnConflict      func(ctx context.Context, notice RecoveryConflictNotice)
-	conflictNotices []RecoveryConflictNotice
+	db         db.Handle
+	mu         sync.Mutex
+	OnConflict func(ctx context.Context, notice RecoveryConflictNotice)
 }
 
-// TakeConflictNotices returns and clears any conflict notices recorded during
-// recovery so each kept-file notice is surfaced once.
-func (j *SQLJournal) TakeConflictNotices() []RecoveryConflictNotice {
+func (j *SQLJournal) notifyConflict(ctx context.Context, notice RecoveryConflictNotice) {
 	j.mu.Lock()
-	defer j.mu.Unlock()
-	if len(j.conflictNotices) == 0 {
-		return nil
-	}
-	out := append([]RecoveryConflictNotice(nil), j.conflictNotices...)
-	j.conflictNotices = nil
-	return out
-}
-
-func (j *SQLJournal) recordConflict(ctx context.Context, events Emitter, notice RecoveryConflictNotice) {
-	j.mu.Lock()
-	j.conflictNotices = append(j.conflictNotices, notice)
 	handler := j.OnConflict
 	j.mu.Unlock()
 	if handler != nil {
 		handler(ctx, notice)
-	}
-	if notifier, ok := events.(ConflictNotifier); ok {
-		notifier.ExtensionRecoveryConflict(ctx, notice)
 	}
 }
 
@@ -191,7 +168,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 			if err := j.Finish(ctx, row.ID); err != nil {
 				return err
 			}
-			j.recordConflict(ctx, events, RecoveryConflictNotice{
+			j.notifyConflict(ctx, RecoveryConflictNotice{
 				OperationID: row.ID,
 				Scope:       scope,
 				Path:        op.DesiredPath,
@@ -207,7 +184,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 				if err := j.Finish(ctx, row.ID); err != nil {
 					return err
 				}
-				j.recordConflict(ctx, events, RecoveryConflictNotice{
+				j.notifyConflict(ctx, RecoveryConflictNotice{
 					OperationID: row.ID,
 					Scope:       scope,
 					Path:        op.LockPath,

@@ -51,10 +51,14 @@ const (
 	CodeNoProviderConfigured      = "NO_PROVIDER_CONFIGURED"
 	CodeLiteUnavailable           = "LITE_UNAVAILABLE"
 	CodeCommandPathLimited        = "COMMAND_PATH_LIMITED"
+	CodeExtensionRecoveryConflict = "EXTENSION_RECOVERY_CONFLICT"
 )
 
 // ProbeLiteSlot is the wire id for observed lite-slot liveness.
 const ProbeLiteSlot = "lite_slot"
+
+// ProbeExtensionRecovery is the wire id for interrupted extension recovery notices.
+const ProbeExtensionRecovery = "extension_recovery"
 
 // Discriminators select notice variants.
 const (
@@ -137,6 +141,9 @@ type Env struct {
 	CheckBrowser func(context.Context) (BrowserReason, error)
 	// CheckDecisionEngine reports why the decision engine cannot answer, or "" when it can.
 	CheckDecisionEngine func(context.Context) DecisionReason
+	// ExtensionRecoveryConflicts reports file paths kept during startup recovery
+	// when an interrupted extension change conflicted with later edits.
+	ExtensionRecoveryConflicts func() []string
 }
 
 // Registry holds the probes in wire order.
@@ -190,5 +197,6 @@ func Default() *Registry {
 		ocrEngineProbe{available: ocrengine.Available},
 		providerConfiguredProbe{},
 		liteSlotProbe{},
+		extensionRecoveryProbe{},
 	)
 }
