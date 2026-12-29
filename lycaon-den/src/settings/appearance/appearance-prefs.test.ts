@@ -228,7 +228,7 @@ describe("syncAppearanceFromSnapshot", () => {
   it("active watcher publishes palette updates on contribution and OS events and respects forced mode and cleanup", async () => {
     const { onActiveThemeChange, startAppearanceWatch } = await import("./appearance-prefs.ts");
     const nightshade = customDarkTheme();
-    const observed: string[] = [];
+    const observed: Array<string | null> = [];
     const unsubscribe = onActiveThemeChange(() => {
       observed.push(activeThemePaintKey());
     });
@@ -242,7 +242,8 @@ describe("syncAppearanceFromSnapshot", () => {
 
     try {
       observed.length = 0;
-      applyContributionThemeFrame(frameWith(nightshade));
+      seedContributionFrameForTest(frameWith(nightshade));
+      applyContributionThemeFrame(contributionFrameState());
       expect(observed.length).toBeGreaterThan(0);
 
       observed.length = 0;
