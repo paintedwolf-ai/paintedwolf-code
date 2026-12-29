@@ -36,13 +36,13 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 		Kind:                        "openai",
 		Label:                       "Custom OpenAI",
 		BaseURL:                     "https://example.invalid/v1",
-		EndpointStyle:               EndpointStyleChatCompletions,
-		ReasoningWire:               providerprofile.ReasoningWireReasoningContent,
+		EndpointStyle:               EndpointStyleURL,
+		ReasoningWire:               providerprofile.ReasoningWireContent,
 		AdaptiveOrchestrationEffort: "high",
 		APIKeyEnv:                   "CUSTOM_OPENAI_API_KEY",
 		RequiresAPIKey:              &reqKey,
 		AmbientAuth:                 "none",
-		Models:                      []modelinfo.Entry{{ID: "gpt-4o", Name: "GPT-4o"}},
+		Models:                      []modelinfo.Entry{{ID: "gpt-4o"}},
 		LocalFree:                   true,
 		Platforms:                   []string{"darwin", "linux"},
 		HTTPRetryProfile:            "hosted",
@@ -96,7 +96,7 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 		t.Helper()
 		raw, err := os.ReadFile(catalog.localPath)
 		testutil.FailErr(t, "read providers.local.yaml", err)
-		var cfg ProvidersConfig
+		var cfg ProviderConfig
 		testutil.FailErr(t, "unmarshal providers.local.yaml", yaml.Unmarshal(raw, &cfg))
 		for _, p := range cfg.Providers {
 			if p.ID == want.ID {

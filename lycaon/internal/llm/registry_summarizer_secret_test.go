@@ -21,10 +21,8 @@ func TestSummarizeRetryWithoutFormatPreservesSecretScreenBlock(t *testing.T) {
 					t.Fatal("first call must request structured response format")
 				}
 				return nil, &providerretry.ProviderHTTPError{
-					ProviderID: "lite",
-					Model:      "lite",
-					Status:     http.StatusBadRequest,
-					Message:    "response_format not supported",
+					Status:  http.StatusBadRequest,
+					Message: "response_format not supported",
 				}
 			}
 			if req.ResponseFormat != nil {
