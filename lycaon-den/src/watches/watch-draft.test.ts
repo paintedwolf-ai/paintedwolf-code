@@ -153,4 +153,57 @@ describe("estimated runs", () => {
     expect(previewNextRuns(seed.conditions, "", now, now)).toEqual([]);
     expect(previewNextRuns(seed.conditions, zone, now, now + 3600000, 1)).toEqual([now + 7200000]);
   });
+
+  it("allows metadata-only edit on live mixed timer with unchanged elapsed At while rejecting modified past times, zone changes, and all-expired schedules", () => {
+    const atNow = Date.parse("2026-11-24T14:10:00Z");
+    const mixedSeed: StandingWatchEditorSeed = {
+      ...seed,
+      mode: "edit",
+      watchId: "w-mixed",
+      revision: 2,
+      timeZone: "UTC",
+      conditions: [
+        { kind: "timer", at: "2026-11-24T14:05:00Z" },
+        { kind: "timer", every_minutes: 30 },
+      ],
+    };
+    const renamed = { ...draftFromSeed(mixedSeed), name: "Mixed timer renamed" };
+    const normalized = normalizeDraft(renamed, folders, ["default"], true, atNow, mixedSeed);
+    expect("field" in normalized).toBe(false);
+    if (!("field" in normalized)) {
+      const patch = editPatch(mixedSeed, normalized, 2, false);
+      expect(patch).toEqual({ revision: 2, name: "Mixed timer renamed" });
+    }
+
+    // Modified past At is still rejected.
+    const modifiedPast = {
+      ...renamed,
+      conditions: [
+        { ...renamed.conditions[0]!, at: "2026-11-24T14:01:00Z" },
+        renamed.conditions[1]!,
+      ],
+    };
+    expect(normalizeDraft(modifiedPast, folders, ["default"], true, atNow, mixedSeed))
+      .toMatchObject({ field: "condition-0-at" });
+
+    // Time zone change with elapsed At is still rejected.
+    expect(normalizeDraft({ ...renamed, timeZone: "America/New_York" }, folders, ["default"], true, atNow, mixedSeed))
+      .toMatchObject({ field: "condition-0-at" });
+
+    // All-expired multi-At schedule is still rejected.
+    const expiredSeed: StandingWatchEditorSeed = {
+      ...mixedSeed,
+      conditions: [
+        { kind: "timer", at: "2026-11-24T14:05:00Z" },
+        { kind: "timer", at: "2026-11-24T14:08:00Z" },
+      ],
+    };
+    expect(normalizeDraft({ ...draftFromSeed(expiredSeed), name: "Expired rename" }, folders, ["default"], true, atNow, expiredSeed))
+      .toMatchObject({ field: "condition-0-at" });
+
+    // Keep mode still refuses elapsed At.
+    const keepSeed: StandingWatchEditorSeed = { ...mixedSeed, mode: "keep" };
+    expect(normalizeDraft(draftFromSeed(keepSeed), folders, ["default"], true, atNow, keepSeed))
+      .toMatchObject({ field: "condition-0-at" });
+  });
 });

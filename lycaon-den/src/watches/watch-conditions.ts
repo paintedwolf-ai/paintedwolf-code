@@ -3,6 +3,7 @@ import type { WatchCondition } from "../api/types.ts";
 import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import { isValidTimeZone, type Day } from "./watch-format.ts";
 import { resolveWatchInstant } from "./watch-instant.ts";
+import { scheduleKey } from "./watch-schedule-key.ts";
 import { prepareSelector, type FieldProblem, type Folder } from "./watch-selectors.ts";
 
 export type ConditionDraft = Omit<WatchCondition, "every_minutes" | "calendar"> & {
@@ -39,15 +40,34 @@ export function wholeNumber(value: string, min: number, max: number) {
   return /^\d+$/.test(value) && n >= min && n <= max ? n : undefined;
 }
 
+function inheritedScheduleStillLive(
+  conditions: readonly WatchCondition[],
+  zone: string,
+  nextMinuteMs: number,
+): boolean {
+  for (const condition of conditions) {
+    if (condition.kind !== WATCH_CONDITION_KIND.TIMER) return true;
+    if (condition.every_minutes !== undefined || condition.calendar !== undefined) return true;
+    if (condition.at !== undefined) {
+      const when = resolveWatchInstant(condition.at.trim(), zone);
+      if (when !== undefined && when >= nextMinuteMs) return true;
+    }
+  }
+  return false;
+}
+
 export function prepareConditions(
   rows: readonly ConditionDraft[],
   zone: string,
   now: number,
   folders: readonly Folder[],
+  inherited?: { readonly conditions: readonly WatchCondition[]; readonly timeZone: string },
 ): WatchCondition[] | FieldProblem {
   if (rows.length < CONDITIONS.minItems || rows.length > CONDITIONS.maxItems) {
     return { field: "conditions", reason: `Use ${countText(CONDITIONS.minItems)} to ${countText(CONDITIONS.maxItems)} conditions.` };
   }
+  const nextMinuteMs = Math.floor(now / 60_000) * 60_000 + 60_000;
+  let firstElapsedAtPrefix: string | undefined;
   const conditions: WatchCondition[] = [];
   for (const row of rows) {
     const prefix = "condition-" + row.id;
@@ -74,8 +94,14 @@ export function prepareConditions(
     } else if (at !== undefined) {
       if (!isValidTimeZone(zone)) return { field: "zone", reason: "Enter an IANA time zone." };
       const when = resolveWatchInstant(at.trim(), zone);
-      if (when === undefined || when < Math.floor(now / 60_000) * 60_000 + 60_000) {
+      if (when === undefined) {
         return { field: prefix + "-at", reason: "Choose a real date and time at or after the next minute." };
+      }
+      if (when < nextMinuteMs) {
+        if (!inherited || zone !== inherited.timeZone) {
+          return { field: prefix + "-at", reason: "Choose a real date and time at or after the next minute." };
+        }
+        firstElapsedAtPrefix ??= prefix;
       }
       conditions.push({ kind: "timer", at: at.trim() });
     } else if (calendar) {
@@ -96,6 +122,18 @@ export function prepareConditions(
         };
       }
       conditions.push({ kind: "timer", calendar: { days: [...days], times } });
+    }
+  }
+  if (firstElapsedAtPrefix !== undefined) {
+    const unchanged = inherited !== undefined &&
+      zone === inherited.timeZone &&
+      scheduleKey(conditions) === scheduleKey(inherited.conditions) &&
+      inheritedScheduleStillLive(inherited.conditions, zone, nextMinuteMs);
+    if (!unchanged) {
+      return {
+        field: firstElapsedAtPrefix + "-at",
+        reason: "Choose a real date and time at or after the next minute.",
+      };
     }
   }
   return conditions;
