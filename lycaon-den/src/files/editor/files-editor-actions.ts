@@ -204,6 +204,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       fileId: isOutside ? buf.fileId ?? undefined : undefined,
       path: buf.path,
       bufferKey: buf.key,
+      documentId: buf.documentId,
       rootLabel: buf.rootLabel,
       multiRoot: filesRoots().length > 1,
       view,

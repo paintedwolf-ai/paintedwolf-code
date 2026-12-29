@@ -46,7 +46,10 @@ function buildGuides(view: EditorView): DecorationSet {
           visual++;
         }
         at++;
-        if (visual === nextMark) {
+        while (nextMark < visual) {
+          nextMark += unit;
+        }
+        if (visual === nextMark && nextMark < col) {
           builder.add(line.from + at, line.from + at, guideMark);
           nextMark += unit;
         }
