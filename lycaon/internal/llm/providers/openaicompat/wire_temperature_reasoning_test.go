@@ -11,30 +11,24 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 	zero := 0.0
 	nonzero := 0.7
-	thinkingOn := true
-	thinkingOff := false
 
-	for _, thinking := range []*bool{&thinkingOff, &thinkingOn} {
-		t.Run(map[bool]string{false: "thinking_off", true: "thinking_on"}[*thinking], func(t *testing.T) {
-			p := New(Config{
-				BaseURL: "http://127.0.0.1:1",
-				Model:   "test-model",
-				Models: []modelinfo.Entry{{
-					ID: "test-model",
-					Thinking: &modelinfo.ThinkingCapabilities{
-						State:        "supported",
-						Supported:    true,
-						EffortLevels: []string{"low", "medium", "high"},
-					},
-				}},
-			})
+	thinkingModes := []struct {
+		name     string
+		override *modelcall.ThinkingOverride
+	}{
+		{name: "thinking_off", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeOff}},
+		{name: "thinking_on", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeOn, Effort: "medium"}},
+	}
 
+	for _, tm := range thinkingModes {
+		t.Run(tm.name, func(t *testing.T) {
 			cases := []struct {
 				name    string
 				temp    *float64
@@ -47,11 +41,20 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
+					p := New("temp-test", "http://127.0.0.1:1", "", []modelinfo.Entry{{
+						ID:          "test-model",
+						Temperature: tc.temp,
+						Thinking: &modelinfo.ThinkingCapabilities{
+							State:      api.ThinkingCapabilitySupported,
+							Efforts:    []string{"low", "medium", "high"},
+							CanEnable:  true,
+							CanDisable: true,
+						},
+					}})
 					req := modelcall.CompletionRequest{
 						Model:            "test-model",
 						Messages:         []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
-						Temperature:      tc.temp,
-						ThinkingOverride: thinking,
+						ThinkingOverride: tm.override,
 					}
 					body, err := encodeChatCompletionRequest(req, p, false, controlOpts{})
 					if err != nil {
@@ -78,7 +81,7 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 }
 
 func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
-	p := New(Config{BaseURL: "http://127.0.0.1:1", Model: "test-model"})
+	p := New("stream-test", "http://127.0.0.1:1", "", []modelinfo.Entry{{ID: "test-model"}})
 	orders := []struct {
 		name         string
 		chunks       []string
@@ -144,7 +147,6 @@ func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
 					finalDetails = chunk.ReasoningDetails
 				}
 			}
-			// Reconstruct final text from finalDetails in index order.
 			var finalText strings.Builder
 			for _, raw := range finalDetails {
 				var d reasoningDetailDelta
@@ -182,19 +184,16 @@ func TestReasoningFallbackCachedForDefaultModel(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New(Config{
-		ProviderID: "default-model-cache-test",
-		BaseURL:    srv.URL,
-		Model:      "default-thinking-model",
-		Models: []modelinfo.Entry{{
-			ID: "default-thinking-model",
-			Thinking: &modelinfo.ThinkingCapabilities{
-				State:        "supported",
-				Supported:    true,
-				EffortLevels: []string{"low", "medium", "high"},
-			},
-		}},
-	})
+	p := New("default-model-cache-test", srv.URL, "", []modelinfo.Entry{{
+		ID:              "default-thinking-model",
+		ReasoningEffort: "medium",
+		Thinking: &modelinfo.ThinkingCapabilities{
+			State:      api.ThinkingCapabilitySupported,
+			Efforts:    []string{"low", "medium", "high"},
+			CanEnable:  true,
+			CanDisable: true,
+		},
+	}})
 
 	req := modelcall.CompletionRequest{
 		// Model intentionally empty to exercise default model resolution.
@@ -215,18 +214,15 @@ func TestReasoningFallbackCachedForDefaultModel(t *testing.T) {
 }
 
 func TestWireProvenanceOmitsNonCallableTools(t *testing.T) {
-	p := New(Config{
-		BaseURL: "http://127.0.0.1:1",
-		Model:   "test-model",
-		Profile: providerprofile.Profile{
-			OmitToolsWhenNotCallable: true,
-		},
-	})
+	prof := providerprofile.OpenAI()
+	prof.OmitToolsWhenNotCallable = true
+	p := New("prov-test", "http://127.0.0.1:1", "", []modelinfo.Entry{{ID: "test-model"}}).WithProfile(prof)
+
 	req := &modelcall.CompletionRequest{
-		Model:      "test-model",
-		Messages:   []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
-		Tools:      []api.ToolDefinition{{Name: "read_file", Description: "read"}},
-		ToolChoice: "none",
+		Model:    "test-model",
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
+		Tools:    []tools.ToolMeta{{Name: "read_file", Description: "read"}},
+		ToolUse:  modelcall.ToolUseNone,
 		Provenance: &modelcall.PromptProvenance{
 			Sources: []modelcall.PromptSourceEntry{
 				{SourceID: "tools:read_file", Tier: modelcall.PromptSourceTierTools, MessageIndex: -1},

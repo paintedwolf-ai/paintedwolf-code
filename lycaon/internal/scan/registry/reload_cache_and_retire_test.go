@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	"github.com/lycaon/lycaon/internal/scan/scanoutput"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,10 +21,10 @@ type ctxOnlyClosingScanner struct {
 }
 
 func (s *ctxOnlyClosingScanner) ID() string { return s.id }
-func (s *ctxOnlyClosingScanner) Metadata() scan.ScannerMetadata {
-	return scan.ScannerMetadata{ID: s.id}
+func (s *ctxOnlyClosingScanner) Categories() []api.ScanCategory {
+	return []api.ScanCategory{api.ScanCategorySAST}
 }
-func (s *ctxOnlyClosingScanner) Scan(context.Context, scan.ScanRequest) (*api.ScanResult, error) {
+func (s *ctxOnlyClosingScanner) Run(context.Context, scan.ScanRequest) (*scanoutput.Result, error) {
 	return nil, nil
 }
 func (s *ctxOnlyClosingScanner) Close(context.Context) error {

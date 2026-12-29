@@ -18,7 +18,7 @@ func TestSecretRemoveRefusesAmbiguousAndRefusedEntries(t *testing.T) {
 	// Two identical entries without an ID share one key; two duplicate-ID entries are refused by List.
 	const dupID = "11111111-1111-4111-8111-111111111111"
 	const uniqueID = "22222222-2222-4222-8222-222222222222"
-	yamlBody := "secrets:\n" +
+	yamlBody := "overlay_format: 3\nsecrets:\n" +
 		"  - value: tok-ambiguous\n    reason: fixture\n" +
 		"  - value: tok-ambiguous\n    reason: fixture\n" +
 		"  - id: " + dupID + "\n    value: tok-dup-1\n    reason: dup one\n" +
