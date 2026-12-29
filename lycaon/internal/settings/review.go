@@ -32,18 +32,16 @@ type ReviewConfig struct {
 
 // ReviewStore loads bundled, global, and project review overlays.
 type ReviewStore struct {
-	mu           sync.RWMutex
-	globalPath   string
-	bundled      ReviewConfig
-	global       *ReviewConfig
-	projectCache map[string]ReviewConfig
+	mu         sync.RWMutex
+	globalPath string
+	bundled    ReviewConfig
+	global     *ReviewConfig
 }
 
 // NewReviewStoreAt loads the global overlay at globalPath.
 func NewReviewStoreAt(globalPath string) (*ReviewStore, error) {
 	s := &ReviewStore{
-		globalPath:   globalPath,
-		projectCache: make(map[string]ReviewConfig),
+		globalPath: globalPath,
 	}
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
@@ -109,25 +107,28 @@ func normalizeReviewConfig(cfg ReviewConfig) ReviewConfig {
 	return cfg
 }
 
+func (s *ReviewStore) readProject(projectDir string) (ReviewConfig, bool, *ProjectRejection) {
+	if projectDir == "" {
+		return ReviewConfig{}, false, nil
+	}
+	return readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+}
+
 // Get returns effective review config for scope.
 func (s *ReviewStore) Get(scope llm.SettingsScope, projectDir string) ReviewConfig {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	cfg := s.bundled
 	if s.global != nil {
 		cfg = mergeReviewConfig(cfg, *s.global)
 	}
+	s.mu.RUnlock()
 	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if cached, ok := s.projectCache[projectDir]; ok {
-			cfg = mergeReviewConfig(cfg, cached)
-		} else {
-			proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
-			switch {
-			case ok:
-				cfg = mergeReviewConfig(cfg, proj)
-			case rejected != nil:
-				cfg = mergeReviewConfig(cfg, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
-			}
+		proj, ok, rejected := s.readProject(projectDir)
+		switch {
+		case ok:
+			cfg = mergeReviewConfig(cfg, proj)
+		case rejected != nil:
+			cfg = mergeReviewConfig(cfg, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
 		}
 	}
 	return cfg
@@ -141,13 +142,7 @@ func reviewEverythingRule(rejected ProjectRejection) ContentReviewRule {
 
 // ProjectRejected reports a project review.yaml the host could not apply.
 func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
-	s.mu.RLock()
-	_, cached := s.projectCache[projectDir]
-	s.mu.RUnlock()
-	if cached || projectDir == "" {
-		return nil
-	}
-	_, _, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+	_, _, rejected := s.readProject(projectDir)
 	return rejections(rejected)
 }
 
@@ -163,15 +158,13 @@ func mergeReviewConfig(base, overlay ReviewConfig) ReviewConfig {
 func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []string {
 	var layers []string
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	layers = append(layers, "bundled")
 	if s.global != nil {
 		layers = append(layers, "global")
 	}
+	s.mu.RUnlock()
 	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if _, ok := s.projectCache[projectDir]; ok {
-			layers = append(layers, "project")
-		} else if _, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile); ok {
+		if _, ok, _ := s.readProject(projectDir); ok {
 			layers = append(layers, "project")
 		}
 	}
@@ -206,13 +199,7 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := writeSettingsFile(path, data); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.projectCache[projectDir] = cfg
-	s.mu.Unlock()
-	return nil
+	return writeSettingsFile(path, data)
 }
 
 // MatchesReviewPath reports whether tool/path requires human edit review.

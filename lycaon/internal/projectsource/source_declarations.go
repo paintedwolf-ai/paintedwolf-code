@@ -151,7 +151,7 @@ func ReadSourceDeclarationsVersioned(ctx context.Context, p ProjectSource, rootI
 		return nil, "", "", false
 	}
 	read, err := ReadProjectSource(p, SourceReadRequest{Path: rel, RootID: rootID})
-	if err != nil {
+	if err != nil || read.OverLimit {
 		return nil, "", "", false
 	}
 	syms, err := SourceSymbolsForContent(ctx, rel, []byte(read.Content))
