@@ -2280,7 +2280,7 @@
         },
         "background": {
           "description": "Page backdrop behind every surface. Must be opaque.",
-          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "pattern": "^#[0-9a-fA-F]{6}([fF]{2})?$",
           "type": "string"
         },
         "border": {
@@ -2415,7 +2415,7 @@
         },
         "surface-chrome": {
           "description": "The plane window chrome sits on: the nav rail, its title bar, and the resize seam that carries the divider. Recessed or lifted relative to the page is the theme's choice — what matters is that chrome reads as frame rather than content. Flat with the page when unset. Setting it moves every mark on the rail with it, not just the fill: see [Planes](#planes). Must be opaque. Optional: derived from other tokens when unset.",
-          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "pattern": "^#[0-9a-fA-F]{6}([fF]{2})?$",
           "type": "string"
         },
         "surface-elevated": {
@@ -2430,12 +2430,12 @@
         },
         "surface-offset": {
           "description": "Wash a seated block sits on — the project cluster, a segmented track. One step off the page: down on light, up on dark. Must be opaque. Optional: derived from other tokens when unset.",
-          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "pattern": "^#[0-9a-fA-F]{6}([fF]{2})?$",
           "type": "string"
         },
         "surface-raised": {
           "description": "Plane of something lifted out of a well — the chosen segment in a track. Must read above surface-offset, not below it. Must be opaque. Optional: derived from other tokens when unset.",
-          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "pattern": "^#[0-9a-fA-F]{6}([fF]{2})?$",
           "type": "string"
         },
         "text": {

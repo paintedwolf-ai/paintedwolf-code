@@ -12,6 +12,7 @@ import {
   formatWatchConditionsSummary,
   formatWatchRunStatus,
   isValidTimeZone,
+  promptPreviewOmitsContent,
   viewerTimeZone,
 } from "./watch-format.ts";
 import {
@@ -360,9 +361,14 @@ describe("watch formatting and schedule preview", () => {
     ]);
 
     expect(formatFirstPromptLine("  First line\nSecond line", 40)).toBe(
-      "First line",
+      "First line…",
     );
+    expect(formatFirstPromptLine("  First line\n   \n", 40)).toBe("First line");
     expect(formatFirstPromptLine("1234567890abcdef", 10)).toBe("123456789…");
+    expect(promptPreviewOmitsContent("  First line\nSecond line", 40)).toBe(true);
+    expect(promptPreviewOmitsContent("1234567890abcdef", 10)).toBe(true);
+    expect(promptPreviewOmitsContent("  First line\n   \n", 40)).toBe(false);
+    expect(promptPreviewOmitsContent("Short prompt", 40)).toBe(false);
 
     expect(
       formatHostWatchError(
