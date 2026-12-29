@@ -98,48 +98,29 @@ class SchedulerHardeningTests(unittest.TestCase):
         self.assertEqual(direct_pkgs, want)
         self.assertEqual(sharded_pkgs, want)
 
-    def test_prune_jobs_skips_locked_finished_job_and_supervise_holds_lock_during_callback(self):
+    def test_callback_can_wait_for_own_job_while_running(self):
         with tempfile.TemporaryDirectory() as tmp:
-            jobs_dir = Path(tmp) / "jobs"
-            jobs_dir.mkdir()
-
-            def make_job(name, mtime, finished=True):
-                d = jobs_dir / name
-                d.mkdir()
-                job_file = d / "job.json"
-                job_file.write_text(json.dumps({"job_id": name}), encoding="utf-8")
-                os.utime(job_file, (mtime, mtime))
-                if finished:
-                    (d / "result.json").write_text(json.dumps({"job_id": name}), encoding="utf-8")
-                return d
-
-            locked_old = make_job("a" * 32, 100.0)
-            unlocked_old = make_job("b" * 32, 101.0)
-            make_job("c" * 32, 200.0)
-
-            with (locked_old / "completion.lock").open("a+") as handle:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                verification_jobs.prune_jobs(jobs_dir, keep=1)
-                self.assertTrue(locked_old.is_dir(), "prune_jobs deleted a job whose completion.lock was held")
-                self.assertFalse(unlocked_old.is_dir(), "prune_jobs did not delete an unlocked old job")
-
-            # Verify supervise holds completion.lock while running on_complete callback.
-            job_dir = Path(tmp) / ("d" * 32)
-            job_dir.mkdir()
-            lock_state_file = Path(tmp) / "lock_observed.txt"
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            job_id = "d" * 32
+            jobs_dir = verification_jobs.artifact_root(root) / "jobs"
+            job_dir = jobs_dir / job_id
+            job_dir.mkdir(parents=True)
+            wait_out = Path(tmp) / "wait_result.json"
             probe_code = (
-                "import fcntl, sys; "
-                "f = open(sys.argv[1], 'a+'); "
-                "held = False\n"
-                "try:\n"
-                "    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
-                "except BlockingIOError:\n"
-                "    held = True\n"
-                "open(sys.argv[2], 'w').write('held' if held else 'unlocked')\n"
+                "import fcntl, io, json, signal, sys\n"
+                "from contextlib import redirect_stdout\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import verification_jobs\n"
+                "signal.alarm(3)\n"
+                "buf = io.StringIO()\n"
+                "with redirect_stdout(buf):\n"
+                "    rc = verification_jobs.wait(sys.argv[2], sys.argv[3], lambda s: fcntl.flock(s.fileno(), fcntl.LOCK_EX))\n"
+                "open(sys.argv[4], 'w').write(json.dumps({'rc': rc, 'payload': json.loads(buf.getvalue())}))\n"
             )
-            callback = [sys.executable, "-c", probe_code, str(job_dir / "completion.lock"), str(lock_state_file)]
+            callback = [sys.executable, "-c", probe_code, str(SCRIPTS_DIR), str(root), job_id, str(wait_out)]
             (job_dir / "job.json").write_text(
-                json.dumps({"job_id": job_dir.name, "on_complete": callback}),
+                json.dumps({"job_id": job_id, "on_complete": callback}),
                 encoding="utf-8",
             )
             fake_child = mock.MagicMock()
@@ -158,9 +139,80 @@ class SchedulerHardeningTests(unittest.TestCase):
             with mock.patch.object(verification_jobs.subprocess, "Popen", side_effect=selective_popen):
                 with mock.patch.object(verification_jobs.sys, "stdout", io.StringIO()):
                     verification_jobs.supervise(
+                        str(job_dir), "task", str(root), ["check-fast"], "script.py", lock_file, names=["check-fast"]
+                    )
+
+            notification = json.loads((job_dir / "notification.json").read_text(encoding="utf-8"))
+            self.assertEqual(notification["exit_code"], 0)
+            observed = json.loads(wait_out.read_text(encoding="utf-8"))
+            self.assertEqual(observed["rc"], 0)
+            self.assertEqual(observed["payload"]["job_id"], job_id)
+            self.assertEqual(observed["payload"]["state"], "completed")
+
+    def test_prune_jobs_keeps_job_while_callback_is_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            jobs_dir = Path(tmp) / "jobs"
+            jobs_dir.mkdir()
+            job_id = "a" * 32
+            job_dir = jobs_dir / job_id
+            job_dir.mkdir()
+
+            def make_finished_job(name, mtime):
+                d = jobs_dir / name
+                d.mkdir()
+                job_file = d / "job.json"
+                job_file.write_text(json.dumps({"job_id": name}), encoding="utf-8")
+                os.utime(job_file, (mtime, mtime))
+                (d / "result.json").write_text(json.dumps({"job_id": name}), encoding="utf-8")
+                return d
+
+            unlocked_old = make_finished_job("b" * 32, 101.0)
+            make_finished_job("c" * 32, 200.0)
+
+            prune_report = Path(tmp) / "prune_report.json"
+            probe_code = (
+                "import json, pathlib, sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import verification_jobs\n"
+                "jobs_dir = pathlib.Path(sys.argv[2])\n"
+                "own_dir = pathlib.Path(sys.argv[3])\n"
+                "unlocked_dir = pathlib.Path(sys.argv[4])\n"
+                "verification_jobs.prune_jobs(jobs_dir, keep=1)\n"
+                "pathlib.Path(sys.argv[5]).write_text(json.dumps({\n"
+                "    'own_exists': own_dir.is_dir(),\n"
+                "    'unlocked_exists': unlocked_dir.is_dir(),\n"
+                "}))\n"
+            )
+            callback = [
+                sys.executable, "-c", probe_code, str(SCRIPTS_DIR),
+                str(jobs_dir), str(job_dir), str(unlocked_old), str(prune_report),
+            ]
+            job_file = job_dir / "job.json"
+            job_file.write_text(json.dumps({"job_id": job_id, "on_complete": callback}), encoding="utf-8")
+            os.utime(job_file, (100.0, 100.0))
+
+            fake_child = mock.MagicMock()
+            fake_child.wait.return_value = 0
+
+            def lock_file(stream):
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+
+            real_popen = subprocess.Popen
+
+            def selective_popen(cmd, *args, **kwargs):
+                if len(cmd) > 1 and cmd[1] == "script.py":
+                    return fake_child
+                return real_popen(cmd, *args, **kwargs)
+
+            with mock.patch.object(verification_jobs.subprocess, "Popen", side_effect=selective_popen):
+                with mock.patch.object(verification_jobs.sys, "stdout", io.StringIO()):
+                    verification_jobs.supervise(
                         str(job_dir), "task", tmp, ["check-fast"], "script.py", lock_file, names=["check-fast"]
                     )
-            self.assertEqual(lock_state_file.read_text(encoding="utf-8"), "held")
+
+            observed = json.loads(prune_report.read_text(encoding="utf-8"))
+            self.assertTrue(observed["own_exists"], "prune_jobs deleted a job whose callback was still running")
+            self.assertFalse(observed["unlocked_exists"], "prune_jobs did not delete an unlocked old job")
             self.assertTrue((job_dir / "notification.json").is_file())
 
     def test_vitest_digest_shows_load_failing_file_alongside_test_failure(self):
@@ -310,6 +362,15 @@ class SchedulerHardeningTests(unittest.TestCase):
             got = lifecycle_digest.job_digest(d, {"state": "completed", "exit_code": 1})
             self.assertEqual(got, second)
 
+    def test_job_digest_caps_oversized_output_after_marker_to_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            tail = "".join(f"extra trailing line {i:04d}\n" for i in range(250))
+            (d / "output.log").write_text(lifecycle_digest.MARKER + "\nfailure summary\n" + tail, encoding="utf-8")
+            got = lifecycle_digest.job_digest(d, {"state": "completed", "exit_code": 1})
+            self.assertTrue(got.startswith(lifecycle_digest.MARKER + "\nfailure summary\n"))
+            self.assertLessEqual(len(got.encode("utf-8")), lifecycle_digest.budget())
+
     def test_verification_history_tolerates_non_list_package_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             q = FakeQueue(tmp)
@@ -320,7 +381,7 @@ class SchedulerHardeningTests(unittest.TestCase):
             verification_history.record_package_durations(q, "stage", {"pkg/a": {"exit_code": 0, "elapsed": 2.5}})
             self.assertEqual(verification_history.package_durations(q, "stage")["pkg/a"], 2.5)
 
-    def test_change_report_git_ignores_inherited_foreign_git_dir(self):
+    def test_change_report_git_and_blob_counts_ignore_foreign_git_dir_and_preserve_cr_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo_a = Path(tmp) / "a"
             repo_b = Path(tmp) / "b"
@@ -333,9 +394,35 @@ class SchedulerHardeningTests(unittest.TestCase):
                     ["git", "-C", str(r), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"],
                     check=True,
                 )
+            base = subprocess.run(
+                ["git", "-C", str(repo_b), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            cr_tracked = "bad\rname.py"
+            cr_untracked = "untracked\rfile.py"
+            (repo_b / cr_tracked).write_text("line1\nline2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo_b), "add", cr_tracked], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo_b), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "add cr"],
+                check=True,
+            )
+            (repo_b / cr_untracked).write_text("u1\n", encoding="utf-8")
+
             with mock.patch.dict(os.environ, {"GIT_DIR": str(repo_a / ".git"), "GIT_WORK_TREE": str(repo_a)}):
-                files = change_report.git(repo_b, "ls-files").stdout.strip().splitlines()
-            self.assertEqual(files, ["b.txt"])
+                files = change_report.git(repo_b, "ls-files", text=False).stdout.split(b"\n")
+                self.assertIn(b"b.txt", files)
+                paths = change_report.changed_paths(repo_b, base)
+                self.assertIn(cr_tracked, paths)
+                self.assertIn(cr_untracked, paths)
+                added, removed = change_report.added_and_removed(repo_b, base)
+                self.assertIn(cr_tracked, added)
+                self.assertIn(cr_untracked, added)
+                self.assertEqual(removed, [])
+                blobs = change_report.tree_blobs(repo_b, "HEAD")
+                self.assertIn(cr_tracked, blobs)
+                counts = change_report.blob_line_counts(repo_b, {cr_tracked: blobs[cr_tracked]})
+                self.assertEqual(counts, {cr_tracked: 2})
+                lines = change_report.changed_lines(repo_b, base, [cr_tracked], head="HEAD")
+                self.assertEqual(lines, {cr_tracked: {1, 2}})
 
 
 if __name__ == "__main__":

@@ -37,7 +37,6 @@ NAME="go-test"
 SHORT_FLAG=(-short)
 RACE_FLAG=()
 BUILD_TAGS=""
-EXCLUDE_PKG=""
 RAW="${LOGDIR}/go-test.json"
 GO_TEST_TIMEOUT_SECONDS="${PW_GO_TEST_TIMEOUT_SECONDS:-}"
 
@@ -45,11 +44,6 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --name)
       NAME="$2"
-      shift 2
-      ;;
-    --exclude-pkg)
-      # Extended regex matched against package import paths.
-      EXCLUDE_PKG="$2"
       shift 2
       ;;
     --tags)
@@ -71,6 +65,10 @@ while [[ $# -gt 0 ]]; do
     --)
       shift
       break
+      ;;
+    --*)
+      echo "go-test-digest: unknown option: $1" >&2
+      exit 2
       ;;
     *)
       break
@@ -164,41 +162,6 @@ if [[ -n "${REPLAY_MANIFEST}" ]]; then
   P_INTRA="${GO_TEST_PARALLEL:?replay manifest has no test concurrency}"
   GO_TEST_TIMEOUT_SECONDS="${PW_GO_TEST_TIMEOUT_SECONDS:?replay manifest has no watchdog timeout}"
 else
-  if [[ -n "${EXCLUDE_PKG}" ]]; then
-    LIST_FLAGS=()
-    LIST_TARGETS=()
-    i=0
-    while (( i < ${#PKGS[@]} )); do
-      arg="${PKGS[$i]}"
-      if [[ "${arg}" == "-args" ]]; then
-        break
-      elif [[ "${arg}" == -* ]]; then
-        LIST_FLAGS+=("${arg}")
-        if [[ "${arg}" != *=* && ( "${arg}" == "-tags" || "${arg}" == "-run" || "${arg}" == "-skip" || "${arg}" == "-count" || "${arg}" == "-p" || "${arg}" == "-parallel" || "${arg}" == "-timeout" || "${arg}" == "-cpu" || "${arg}" == "-bench" || "${arg}" == "-ldflags" || "${arg}" == "-gcflags" || "${arg}" == "-asmflags" ) && $((i + 1)) -lt ${#PKGS[@]} ]]; then
-          i=$((i + 1))
-          LIST_FLAGS+=("${PKGS[$i]}")
-        fi
-      else
-        LIST_TARGETS+=("${arg}")
-      fi
-      i=$((i + 1))
-    done
-    TRAIL_ARGS=("${PKGS[@]:$i}")
-    if ((${#LIST_TARGETS[@]} == 0)); then
-      LIST_TARGETS=("./...")
-    fi
-    GO_LIST_OUT="$(go list "${LIST_TARGETS[@]}")"
-    FILTERED=()
-    while IFS= read -r pkg; do
-      [[ -n "${pkg}" ]] && FILTERED+=("$pkg")
-    done < <(printf '%s\n' "${GO_LIST_OUT}" | grep -Ev "${EXCLUDE_PKG}" || true)
-    if ((${#FILTERED[@]} == 0)); then
-      echo "go-test-digest: no packages left after --exclude-pkg ${EXCLUDE_PKG}" >&2
-      exit 1
-    fi
-    PKGS=("${LIST_FLAGS[@]}" "${FILTERED[@]}" "${TRAIL_ARGS[@]}")
-  fi
-
   P_PKGS="${GO_TEST_P:?verification admission must set GO_TEST_P}"
   P_INTRA="${GO_TEST_PARALLEL:?verification admission must set GO_TEST_PARALLEL}"
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then
