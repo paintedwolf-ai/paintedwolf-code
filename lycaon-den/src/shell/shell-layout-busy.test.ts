@@ -201,4 +201,44 @@ describe("shell-layout-busy", () => {
 
     await flushShellLayoutSettleForTests();
   });
+
+  it("settles after the quiet window even when wall time rolls backward", async () => {
+    vi.useFakeTimers();
+    const startWall = Date.parse("2026-12-01T12:00:00Z");
+    vi.setSystemTime(startWall);
+
+    sustainShellLayoutBusy();
+    expect(isShellLayoutBusy()).toBe(true);
+
+    // Wall clock jumps backward by 60s while monotonic time advances normally.
+    vi.setSystemTime(startWall - 60_000);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(isShellLayoutBusy()).toBe(false);
+    await flushShellLayoutSettleForTests();
+  });
+
+  it("measures the quiet window by elapsed time independently of wall time", async () => {
+    vi.useFakeTimers();
+    let elapsed = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T12:00:00Z"));
+
+    sustainShellLayoutBusy();
+    expect(isShellLayoutBusy()).toBe(true);
+
+    elapsed += 60;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(isShellLayoutBusy()).toBe(true);
+
+    // A second resize extends the deadline by 120ms of elapsed time.
+    sustainShellLayoutBusy();
+    elapsed += 60;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(isShellLayoutBusy()).toBe(true);
+
+    elapsed += 60;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(isShellLayoutBusy()).toBe(false);
+    await flushShellLayoutSettleForTests();
+  });
 });

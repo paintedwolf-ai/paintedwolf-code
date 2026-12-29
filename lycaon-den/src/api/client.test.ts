@@ -226,6 +226,17 @@ describe("LycaonClient", () => {
     expect(new URL(String(at(fetchMock.mock.calls, 1)[0])).searchParams.get("cursor")).toBe(cursor);
   });
 
+  it("requires sessionId in listWorkers query type", () => {
+    const typeCheck = (client: ReturnType<typeof createLycaonClient>) => {
+      // @ts-expect-error listWorkers requires a query with sessionId
+      void client.listWorkers("proj-uuid");
+      // @ts-expect-error listWorkers requires sessionId
+      void client.listWorkers("proj-uuid", {});
+      void client.listWorkers("proj-uuid", { sessionId: "sess-1" });
+    };
+    expect(typeof typeCheck).toBe("function");
+  });
+
   it("passes stream identity and cancellation to fetch", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
