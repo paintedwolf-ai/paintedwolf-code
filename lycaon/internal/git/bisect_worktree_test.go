@@ -48,14 +48,14 @@ func TestBisectMainAndLinkedWorktreeAreIndependent(t *testing.T) {
 		"BISECT_START": "main\n",
 		"BISECT_TERMS": "bad\ngood\n",
 	}, "# main bisect\n", map[string]string{
-		"refs/bisect/bad":           oids[2],
+		"refs/bisect/bad":             oids[2],
 		"refs/bisect/good-" + oids[0]: oids[0],
 	}))
 	testutil.FailErr(t, "WriteBisect linked", WriteBisect(ctx, wtDir, map[string]string{
 		"BISECT_START": "wt-branch\n",
 		"BISECT_TERMS": "bad\ngood\n",
 	}, "# linked bisect\n", map[string]string{
-		"refs/bisect/bad":           oids[1],
+		"refs/bisect/bad":             oids[1],
 		"refs/bisect/good-" + oids[0]: oids[0],
 	}))
 
