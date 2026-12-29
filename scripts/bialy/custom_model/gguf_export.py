@@ -153,10 +153,16 @@ def convert_owned(args):
     after = stage(quantized, "quantization.json", lambda dest: [str(args.quantizer), str(raw), str(dest), args.quantization])
     if before["metadata"] != after["metadata"] or {k:v["shape"] for k,v in before["tensors"].items()} != {k:v["shape"] for k,v in after["tensors"].items()}:
         raise ValueError("quantization changed tensor names, shapes, or tokenizer metadata")
+    quantized_any = False
     for name, tensor in before["tensors"].items():
         other = after["tensors"][name]
-        if tensor["type"] == other["type"] and tensor["sha256"] != other["sha256"]:
-            raise ValueError("quantizer changed an unquantized tensor")
+        if tensor["type"] == other["type"]:
+            if tensor["sha256"] != other["sha256"]:
+                raise ValueError("quantizer changed an unquantized tensor")
+        else:
+            quantized_any = True
+    if not quantized_any or after["sha256"] == before["sha256"]:
+        raise ValueError("quantizer left GGUF unquantized")
     template = manifest["template_sha256"]
     if template_sha256(after["metadata"]["tokenizer.chat_template"]) != template:
         raise ValueError("GGUF does not embed the template its rows were rendered with")
