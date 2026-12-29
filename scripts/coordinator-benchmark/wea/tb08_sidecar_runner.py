@@ -33,6 +33,21 @@ import pathlib
 import platform
 import re
 import shutil
+import sys
+
+BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
+if str(BENCHMARK_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCHMARK_DIR))
+
+import benchmark_verdict as bv
+
+_TB08_VERDICT_MAP: dict[object, str] = {
+    "pass": bv.PASS,
+    "fail": bv.FAIL,
+    "unknown": bv.UNKNOWN,
+    "blocked": bv.UNAVAILABLE,
+    "unavailable": bv.UNAVAILABLE,
+}
 import signal
 import socket
 import sqlite3
@@ -1232,6 +1247,10 @@ def run_tb08_sidecar_slots(
 
     verdict_counts = Counter(r["verdict"] for r in receipts)
     family_counts = Counter(r["family"] for r in receipts)
+    verdict_summary = bv.summarize_verdicts(
+        [s.slot_id for s in selected],
+        [(r["slot_id"], bv.map_verdict(r["verdict"], _TB08_VERDICT_MAP)) for r in receipts],
+    )
     manifest = {
         "schema": "wea-tb08-sidecar-manifest-v1",
         "run_id": run_id,
@@ -1243,7 +1262,9 @@ def run_tb08_sidecar_slots(
         "total_slots": len(receipts),
         "counts_by_family": dict(sorted(family_counts.items())),
         "counts_by_verdict": dict(sorted(verdict_counts.items())),
-        "all_passed": verdict_counts.get("fail", 0) == 0 and verdict_counts.get("unknown", 0) == 0 and verdict_counts.get("blocked", 0) == 0 and len(receipts) > 0,
+        "unavailable_ids": verdict_summary["unavailable_ids"],
+        "verdict_summary": verdict_summary,
+        "all_passed": verdict_summary["passed"],
         "elapsed_seconds": round(time.monotonic() - t_start, 3),
         "receipts": [
             {
@@ -1287,16 +1308,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         families=families,
         slot_ids=slots,
     )
+    verdict_summary = manifest.get("verdict_summary")
+    if not isinstance(verdict_summary, dict):
+        receipts = manifest.get("receipts") or []
+        verdict_summary = bv.summarize_verdicts(
+            [str(r["slot_id"]) for r in receipts],
+            [(str(r["slot_id"]), bv.map_verdict(r["verdict"], _TB08_VERDICT_MAP)) for r in receipts],
+        )
     print(json.dumps({
         "run_id": manifest["run_id"],
         "total_slots": manifest["total_slots"],
         "counts_by_family": manifest["counts_by_family"],
         "counts_by_verdict": manifest["counts_by_verdict"],
-        "all_passed": manifest["all_passed"],
+        "unavailable_ids": verdict_summary["unavailable_ids"],
+        "all_passed": verdict_summary["passed"],
+        "reason": verdict_summary["reason"],
         "elapsed_seconds": manifest["elapsed_seconds"],
         "manifest_path": str(args.out.resolve() / "manifest.json"),
     }, indent=2, sort_keys=True))
-    return 0 if manifest["all_passed"] else 1
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":

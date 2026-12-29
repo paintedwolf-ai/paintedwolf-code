@@ -12,6 +12,20 @@ import sys
 import tempfile
 import uuid
 
+_BENCHMARK_DIR = Path(__file__).resolve().parents[2]
+if str(_BENCHMARK_DIR) not in sys.path:
+    sys.path.insert(0, str(_BENCHMARK_DIR))
+
+import benchmark_verdict as bv
+
+_K06_VERDICT_MAP: dict[object, str] = {
+    "PASS": bv.PASS,
+    "DEFECT": bv.FAIL,
+    "FAIL": bv.FAIL,
+    "UNKNOWN": bv.UNKNOWN,
+    "UNAVAILABLE": bv.UNAVAILABLE,
+}
+
 from ..driver_provenance import collect_run_provenance
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
@@ -577,14 +591,32 @@ def main(argv: list[str] | None = None) -> int:
         rg_bin=args.rg_bin,
         repo_root=Path(args.repo_root) if args.repo_root else None,
     )
+    observed_rows = [*(report.get("generated_results") or ()), *(report.get("edge_results") or ())]
+    planned_total = int(report.get("generated_planned", 0)) + int(report.get("edges_planned", 0))
+    results: list[tuple[str, str]] = []
+    planned_ids: list[str] = []
+    for idx, row in enumerate(observed_rows):
+        cid = str(row.get("name") or f"k06-{idx}")
+        planned_ids.append(cid)
+        results.append((cid, bv.map_verdict(row.get("verdict"), _K06_VERDICT_MAP)))
+    for missing_idx in range(len(observed_rows), planned_total):
+        planned_ids.append(f"k06-missing-{missing_idx}")
+    batch_errors: list[str] = []
+    if report.get("generated_failed") and not any(v == bv.FAIL for _, v in results):
+        batch_errors.append("generated_failed reported without failing result rows")
+    if report.get("edges_failed") and not any(v == bv.FAIL for _, v in results):
+        batch_errors.append("edges_failed reported without failing result rows")
+    verdict_summary = bv.summarize_verdicts(planned_ids, results, batch_errors=batch_errors)
+    summary_payload = sidecar_summary(report)
+    summary_payload["verdict_summary"] = verdict_summary
     print(
         json.dumps(
-            sidecar_summary(report),
+            summary_payload,
             indent=2,
             sort_keys=True,
         )
     )
-    return 1 if report["generated_failed"] or report["edges_failed"] else 0
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":  # pragma: no cover

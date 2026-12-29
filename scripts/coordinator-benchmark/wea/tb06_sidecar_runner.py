@@ -35,6 +35,15 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import benchmark_verdict as bv
+
+_TB06_VERDICT_MAP: dict[object, str] = {
+    "pass": bv.PASS,
+    "fail": bv.FAIL,
+    "unknown": bv.UNKNOWN,
+    "unavailable": bv.UNAVAILABLE,
+}
+
 from capture_storage import config_directory, ledger_path
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
@@ -1998,14 +2007,22 @@ def run_tb06_sidecar_batch(
     for r in receipts:
         record_family_verdict(by_family, r["family"], r["verdict"])
 
+    verdict_summary = bv.summarize_verdicts(
+        [s.slot_id for s in selected],
+        [(r["slot_id"], bv.map_verdict(r["verdict"], _TB06_VERDICT_MAP)) for r in receipts],
+    )
     summary = {
         "schema": "wea-tb06-sidecar-summary-v1",
         "card": "TB06",
         "lane": "sidecar",
         "total_slots": len(receipts),
-        "passed": sum(1 for r in receipts if r["verdict"] == "pass"),
-        "failed": sum(1 for r in receipts if r["verdict"] == "fail"),
-        "unknown": sum(1 for r in receipts if r["verdict"] == "unknown"),
+        "passed": verdict_summary["pass"],
+        "failed": verdict_summary["fail"],
+        "unknown": verdict_summary["unknown"],
+        "unavailable": verdict_summary["unavailable"],
+        "unavailable_ids": verdict_summary["unavailable_ids"],
+        "all_passed": verdict_summary["passed"],
+        "verdict_summary": verdict_summary,
         "by_family": by_family,
         "product_source": prov["product_source"],
         "harness_source": prov["harness_source"],
@@ -2056,8 +2073,23 @@ def main(argv: list[str] | None = None) -> int:
         families=fams,
         slot_ids=sids,
     )
+    verdict_summary = summary.get("verdict_summary")
+    if not isinstance(verdict_summary, dict):
+        passed_n = int(summary.get("passed", 0))
+        failed_n = int(summary.get("failed", 0))
+        unknown_n = int(summary.get("unknown", 0))
+        unavail_n = int(summary.get("unavailable", 0))
+        total_n = max(int(summary.get("total_slots", 0)), passed_n + failed_n + unknown_n + unavail_n)
+        planned = [f"slot-{i}" for i in range(total_n)]
+        results = (
+            [(f"slot-{i}", bv.PASS) for i in range(passed_n)]
+            + [(f"slot-{passed_n + i}", bv.FAIL) for i in range(failed_n)]
+            + [(f"slot-{passed_n + failed_n + i}", bv.UNKNOWN) for i in range(unknown_n)]
+            + [(f"slot-{passed_n + failed_n + unknown_n + i}", bv.UNAVAILABLE) for i in range(unavail_n)]
+        )
+        verdict_summary = bv.summarize_verdicts(planned, results)
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["total_slots"] > 0 and summary["passed"] == summary["total_slots"] and summary["failed"] == 0 and summary["unknown"] == 0 else 1
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,20 @@ import time
 import urllib.error
 import uuid
 
+_BENCHMARK_DIR = Path(__file__).resolve().parents[2]
+if str(_BENCHMARK_DIR) not in sys.path:
+    sys.path.insert(0, str(_BENCHMARK_DIR))
+
+import benchmark_verdict as bv
+
+_CF05_VERDICT_MAP: dict[object, str] = {
+    "PASS": bv.PASS,
+    "PASS_DECLARED_GAP": bv.PASS,
+    "DEFECT": bv.FAIL,
+    "UNKNOWN": bv.UNKNOWN,
+    "UNAVAILABLE": bv.UNAVAILABLE,
+}
+
 from ..change_runner import ChangeOp, ChangeRunner, ChangeScript, WriteLog, WriteLogEntry
 from ..checker import check_catalog, walk_entries_to_catalog_items
 from ..checker_feed import check_change_feed
@@ -1362,7 +1376,9 @@ def main(argv: list[str] | None = None) -> int:
 
             artifacts: dict[str, Path] = {"launch_receipt": receipt_path}
             family_summaries: dict[str, object] = {}
-            any_defect = False
+            planned_ids: list[str] = []
+            verdict_results: list[tuple[str, str]] = []
+            batch_errors: list[str] = []
 
             for fam in families:
                 print(f"[CF05] Running {fam} (seed={args.seed})...", flush=True)
@@ -1376,8 +1392,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 summary = summarize_outcomes(outcomes)
                 family_summaries[fam] = summary
-                if summary["defects"] or summary["unknown"]:
-                    any_defect = True
+                if not outcomes:
+                    batch_errors.append(f"family {fam} executed zero cases")
+                for o in outcomes:
+                    cid = f"{fam}:{o.case_id}"
+                    planned_ids.append(cid)
+                    verdict_results.append((cid, bv.map_verdict(o.verdict, _CF05_VERDICT_MAP)))
                 fam_file = out_dir / f"{fam.lower()}_results.json"
                 fam_file.write_text(
                     json.dumps(
@@ -1443,7 +1463,8 @@ def main(argv: list[str] | None = None) -> int:
             launch_receipt=sidecar.launch_receipt(),
         )
 
-    return 1 if any_defect else 0
+        verdict_summary = bv.summarize_verdicts(planned_ids, verdict_results, batch_errors=batch_errors)
+        return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":
