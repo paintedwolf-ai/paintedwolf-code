@@ -367,107 +367,6 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	return c, nil
 }
 
-func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, error) {
-	if sockets.CommandEndpoint {
-		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
-			return "", err
-		}
-		if err := c.SocketError(); err != nil {
-			return "", err
-		}
-		for _, grant := range c.SocketGrants {
-			if c.socketEndpoints[socketEndpointKey(grant.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(grant.Binding, "unixgram")] == "" {
-				return "", &SocketResolveError{Code: SocketResolveChanged, Path: grant.ApprovedPath, Err: socketref.ErrUnbound}
-			}
-		}
-		for _, own := range c.OwnSockets {
-			if own.Binding.Mode() != socketref.RetainedObject || c.socketEndpoints[socketEndpointKey(own.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(own.Binding, "unixgram")] == "" {
-				return "", &SocketResolveError{Code: SocketResolveChanged, Path: own.Path, Err: socketref.ErrUnbound}
-			}
-		}
-	} else if err := validateSocketRealization(c.SocketGrants, socketref.KernelPathname); err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	deny := denyReport(c.refusalTag, "")
-	denyDir := denyReport(c.refusalTag, " "+refusalDirectoryMarker)
-	b.WriteString("(version 1)\n")
-	b.WriteString("(deny default" + deny + ")\n")
-	writeProcessAllows(&b, c.ProcessControl)
-	if c.Browser {
-		writeBrowserAllows(&b)
-	}
-	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
-		return "", err
-	}
-	if err := writeNetworkRules(&b, c); err != nil {
-		return "", err
-	}
-	writeViewListenerDenials(&b, c.View, deny)
-	writeHostCapabilityDenials(&b, deny)
-	return b.String(), nil
-}
-
-// denyReport is the modifier a deny rule carries so the kernel's report of
-// what it refused names the action (and optional marker); empty when unbound.
-func denyReport(tag, suffix string) string {
-	if tag == "" {
-		return ""
-	}
-	return " (with message " + sbplString(refusalTagPrefix+tag+suffix) + ")"
-}
-
-func writeProcessAllows(b *strings.Builder, processControl bool) {
-	b.WriteString("(allow process-fork)\n")
-	b.WriteString("(allow process-exec*)\n")
-	// Child signaling stays within the same boundary.
-	if processControl {
-		b.WriteString("(allow signal)\n")
-	} else {
-		b.WriteString("(allow signal (target same-sandbox))\n")
-	}
-	b.WriteString("(allow sysctl-read)\n")
-	// Where macOS gates statfs and volume-space attributes, denial rounds the
-	// values and reports a refusal for every program that asks.
-	b.WriteString("(allow system-info (info-type \"vfs.disk-space\"))\n")
-	b.WriteString("(allow mach-lookup)\n")
-	b.WriteString("(allow ipc-posix-shm)\n")
-	b.WriteString("(allow ipc-sysv-shm ipc-sysv-sem)\n")
-	// Programs control the terminals they hold and may allocate more;
-	// addTerminalRules decides which they can open.
-	b.WriteString("(allow file-ioctl)\n")
-	b.WriteString("(allow pseudo-tty)\n")
-}
-
-func writeBrowserAllows(b *strings.Builder) {
-	b.WriteString("(allow process*)\n")
-	b.WriteString("(allow process-info-pidinfo)\n")
-	b.WriteString("(allow sysctl*)\n")
-	b.WriteString("(allow mach*)\n")
-	b.WriteString("(allow iokit*)\n")
-	b.WriteString("(allow ipc*)\n")
-	b.WriteString("(allow system-socket)\n")
-	b.WriteString("(allow user-preference-read)\n")
-	b.WriteString("(allow distributed-notification-post)\n")
-	b.WriteString("(allow dynamic-code-generation)\n")
-	b.WriteString("(allow hid-control)\n")
-	b.WriteString("(allow file-map-executable)\n")
-	b.WriteString("(allow file-clone)\n")
-	b.WriteString("(allow nvram-get)\n")
-	b.WriteString("(allow appleevent-send)\n")
-	b.WriteString("(allow device-microphone)\n")
-	b.WriteString("(allow device-camera)\n")
-}
-
-func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
-	rules, err := filesystemRules(c)
-	if err != nil {
-		return err
-	}
-	rules.render(b, deny, denyDir)
-	return nil
-}
-
 // filesystemRules builds the ordered filesystem policy for a confinement.
 // Later rules override earlier decisions.
 func filesystemRules(c Confinement) (FilesystemRules, error) {
@@ -686,19 +585,6 @@ func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []Pr
 	rules.add(fsRule{op: opCreate, matches: matches})
 }
 
-func writeHostCapabilityDenials(b *strings.Builder, deny string) {
-	b.WriteString("(deny mach-lookup\n")
-	b.WriteString("  (global-name \"com.apple.system.powerd\")\n")
-	b.WriteString("  (global-name \"com.apple.PowerManagement.control\")\n")
-	if deny != "" {
-		b.WriteString("  " + strings.TrimSpace(deny) + "\n")
-	}
-	b.WriteString(")\n")
-	// A process that could detach its own view would lose the only path to its work.
-	b.WriteString("(deny file-mount" + deny + ")\n")
-	b.WriteString("(deny file-unmount" + deny + ")\n")
-}
-
 // pathUnder reports whether path is root or lies beneath it, with the remainder
 // after root.
 func pathUnder(path, root string) (string, bool) {
@@ -709,16 +595,6 @@ func pathUnder(path, root string) (string, bool) {
 		return strings.TrimPrefix(path, root), true
 	}
 	return "", false
-}
-
-// sbplString renders a Scheme string literal for SBPL, escaping backslashes and quotes.
-func sbplString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	s = strings.ReplaceAll(s, "\r", `\r`)
-	s = strings.ReplaceAll(s, "\t", `\t`)
-	return `"` + s + `"`
 }
 
 // IsHelperInvocation reports whether argv requests helper dispatch.

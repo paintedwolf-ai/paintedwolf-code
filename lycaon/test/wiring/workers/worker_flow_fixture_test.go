@@ -196,10 +196,12 @@ func (f *workerFlow) lane(name string) workerrecords.PreparationRecord {
 // which accounts for every worker finish the coordinator has been shown.
 func (f *workerFlow) account(item string) {
 	f.t.Helper()
-	unaccounted := f.h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(f.sess.ID)
-	if len(unaccounted) == 0 {
+	rec, err := f.h.Sessions.Manager.Coordinator.ProgressClosure.Reconciliation(f.ctx, f.sess.ID)
+	testutil.FailErr(f.t, "read progress reconciliation", err)
+	if rec == nil || len(rec.Unaccounted) == 0 {
 		f.t.Fatal("no worker finish awaits acknowledgement")
 	}
+	unaccounted := rec.Unaccounted
 	args := f.h.ProgressUpdateArgs(f.t, f.ctx, f.sess.ID, "## Progress\n- [x] "+item+"\n")
 	rawHandles := make([]any, len(unaccounted))
 	for i, u := range unaccounted {

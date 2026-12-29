@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -107,6 +108,9 @@ func insertProgram(ctx context.Context, tx *sql.Tx, in toolcontract.ProgramStart
 	}
 	if state != api.InvocationStatusRunning {
 		return fmt.Errorf("program parent is not running")
+	}
+	if _, err := db.New(tx).MarkInvocationReceiptStarted(ctx, in.Version.ParentReceiptID); err != nil {
+		return fmt.Errorf("mark program parent started: %w", err)
 	}
 	events, bytes := programTraceFootprint(in)
 	v := in.Version
@@ -245,7 +249,7 @@ func validateChildParent(ctx context.Context, tx *sql.Tx, in toolcontract.Progra
 	var receiptStatus api.InvocationStatus
 	var start, end int64
 	var line, column int
-	var receiptInvoked bool
+	var receiptInvoked sql.NullBool
 	id := in.Invocation.Identity
 	err := tx.QueryRowContext(ctx, `SELECT p.parent_receipt_id,p.root_execution_id,r.session_id,p.state,p.catalog_digest,n.source_unit_id,n.start_byte,n.end_byte,n.line,n.column_number,r.status,r.tool_call_id,r.invoked FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id JOIN invocation_program_nodes n ON n.program_id=p.id AND n.node_id=? WHERE p.id=? AND p.syntax_validated=1`, id.NodeID, id.ProgramID).Scan(&parent, &root, &session, &state, &catalog, &unit, &start, &end, &line, &column, &receiptStatus, &receiptToolCall, &receiptInvoked)
 	if err != nil {
@@ -257,7 +261,7 @@ func validateChildParent(ctx context.Context, tx *sql.Tx, in toolcontract.Progra
 	}
 	if in.StartOwner != nil {
 		ownerIn := in.StartOwner.Invocation()
-		if in.ModelToolCallID == "" || (receiptStatus != api.InvocationStatusRunning && (receiptStatus != api.InvocationStatusCompleted || !receiptInvoked)) || receiptToolCall != in.ModelToolCallID || ownerIn.Identity != v.Identity || ownerIn.ActorID != v.ActorID || ownerIn.Scope != v.Scope || in.StartOwner.Definition().Digest() != in.Definition.Digest() {
+		if in.ModelToolCallID == "" || (receiptStatus != api.InvocationStatusRunning && (receiptStatus != api.InvocationStatusCompleted || !receiptInvoked.Valid || !receiptInvoked.Bool)) || receiptToolCall != in.ModelToolCallID || ownerIn.Identity != v.Identity || ownerIn.ActorID != v.ActorID || ownerIn.Scope != v.Scope || in.StartOwner.Definition().Digest() != in.Definition.Digest() {
 			return fmt.Errorf("child owner start differs from its retained program")
 		}
 	}

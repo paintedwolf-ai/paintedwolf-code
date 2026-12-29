@@ -90,6 +90,29 @@ class Contracts(unittest.TestCase):
         facts = self.build()["execution"]["calls"][0]
         self.assertEqual((facts["settlement"], facts["effect_state"], facts["operation_ids"]), ("unsettled", "unknown", ["receipt", "receipt-op0"]))
 
+    def test_unknown_invoked_call_is_carried_without_dropping_sibling_calls(self):
+        other_args = {"path": "other.txt"}
+        self.record["response"]["tool_calls"] = [
+            {"id": "call-unknown", "name": "read", "args": self.args},
+            {"id": "call-known", "name": "read", "args": other_args},
+            {"id": "call-unstarted", "name": "read", "args": other_args},
+        ]
+        unknown_op = operation("receipt-unknown", call="call-unknown", args_sha256=digest(self.args), outcome="unknown", effects="unknown")
+        del unknown_op["invoked"]
+        known_op = operation("receipt-known", call="call-known", args_sha256=digest(other_args))
+        unstarted_op = operation("receipt-unstarted", call="call-unstarted", args_sha256=digest(other_args), outcome="failure", effects="none")
+        unstarted_op["invoked"] = False
+        self.operations = [unknown_op, known_op, unstarted_op]
+
+        built = self.build()
+        check("training-candidate", {**built, "source": {"bundle_sha256": "d" * 64, "capture_sha256": "e" * 64}})
+        by_id = {call["call_id"]: call for call in built["execution"]["calls"]}
+        self.assertEqual(by_id["call-unknown"]["invoked"], "unknown")
+        self.assertEqual((by_id["call-unknown"]["recorded"], by_id["call-unknown"]["effect_state"]), (True, "unknown"))
+        self.assertIs(by_id["call-known"]["invoked"], True)
+        self.assertEqual((by_id["call-known"]["recorded"], by_id["call-known"]["semantic_outcome"]), (True, "success"))
+        self.assertIs(by_id["call-unstarted"]["invoked"], False)
+
     def test_effect_certainty_tracks_every_operation_in_a_call(self):
         self.operations.append(operation("child", parent="receipt", tool="cat"))
         # A known effect on either operation survives a no-op. Uncertainty dominates both.

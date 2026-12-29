@@ -15,18 +15,17 @@ type History interface{ ForgetSessionState(string) }
 
 // TurnState invalidates captures, ledgers, and derived facts from a released run.
 type TurnState struct {
-	Capture         Capture
-	Streams         Streams
-	ProgressClosure Forgetter
-	Closeouts       Forgetter
-	Settlement      Forgetter
-	Spend           ContextForgetter
-	Batch           Batch
-	Promotion       Forgetter
-	History         History
-	Gate            Forgetter
-	PolicyIndex     Forgetter
-	Protection      Forgetter
+	Capture     Capture
+	Streams     Streams
+	Closeouts   Forgetter
+	Settlement  Forgetter
+	Spend       ContextForgetter
+	Batch       Batch
+	Promotion   Forgetter
+	History     History
+	Gate        Forgetter
+	PolicyIndex Forgetter
+	Protection  Forgetter
 }
 
 func (s *TurnState) Forget(ctx context.Context, id string) {
@@ -35,9 +34,6 @@ func (s *TurnState) Forget(ctx context.Context, id string) {
 	}
 	if s.Streams != nil {
 		s.Streams.Finish(ctx, id)
-	}
-	if s.ProgressClosure != nil {
-		s.ProgressClosure.Forget(id)
 	}
 	if s.Closeouts != nil {
 		s.Closeouts.Forget(id)

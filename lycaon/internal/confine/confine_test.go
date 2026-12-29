@@ -233,11 +233,9 @@ func TestBuildProfileDeniesPerActionSecretReads(t *testing.T) {
 	secret := filepath.Join(project, ".env.local")
 	testutil.FailErr(t, "create per-action secret fixture", os.WriteFile(secret, []byte("TOKEN=fixture\n"), 0o600))
 	c := confine.Confinement{ProjectID: "project", Roots: []string{project}, ReadDenyPaths: []string{secret}, Network: confine.NetworkDeny}
-	profile, err := confine.BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "build per-action read-deny profile", err)
 	resolvedSecret := fspath.CanonicalPath(secret)
-	if !strings.Contains(profile, "(subpath \""+resolvedSecret+"\")") {
-		t.Fatalf("profile does not deny per-action secret read %q: %s", secret, profile)
+	if v := confine.BoundaryOf(&c).Filesystem.Verdict(confine.AccessRead, resolvedSecret); v.Allowed || v.Layer != confine.FloorReadConfigured {
+		t.Fatalf("boundary must deny per-action secret read %q: %+v", secret, v)
 	}
 }
 func TestProxyEnvHTTPOnlyByDefault(t *testing.T) {
@@ -956,30 +954,6 @@ func TestBrowserConfinementIsLoopbackOnly(t *testing.T) {
 	if b := confine.BoundaryOf(c); !b.LoopbackConnect || b.Network != confine.NetworkDeny {
 		t.Fatalf("browser boundary = %+v", b)
 	}
-	p, err := confine.BuildSeatbeltProfile(*c)
-	testutil.FailErr(t, "confine.BuildSeatbeltProfile failed", err)
-	for _, want := range []string{
-		"(allow process-info-pidinfo)",
-		"(allow iokit*)",
-		"(allow mach*)",
-		"(allow hid-control)",
-		"(allow file-map-executable)",
-		"(allow device-microphone)",
-		`(allow network-outbound (remote ip "localhost:*"))`,
-		"(deny default)",
-	} {
-		if !strings.Contains(p, want) {
-			t.Fatalf("browser profile missing %q:\n%s", want, p)
-		}
-	}
-	for _, forbidden := range []string{
-		`(allow network-outbound (remote ip "*:*"))`,
-		`(remote tcp`,
-	} {
-		if strings.Contains(p, forbidden) {
-			t.Fatalf("browser profile widened public or proxy egress %q:\n%s", forbidden, p)
-		}
-	}
 }
 
 // Draft roots activate confinement.
@@ -1001,8 +975,8 @@ func TestDefaultConfinementEnabledForDraftScratchRoot(t *testing.T) {
 	lease, err := confine.BindAction(c, confine.EgressCommand{ToolCallID: "draft-scratch-test"})
 	testutil.FailErr(t, "bind draft scratch egress", err)
 	defer lease.Close(t.Context())
-	if _, err := confine.BuildSeatbeltProfile(*c); err != nil {
-		t.Fatalf("draft scratch confinement must render a profile: %v", err)
+	if !confine.BoundaryOf(c).Applied {
+		t.Fatal("draft scratch confinement must project an applied boundary")
 	}
 }
 

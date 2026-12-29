@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,7 +17,6 @@ import (
 var (
 	_ WorkerResultProjection = (*workeroutcomes.Results)(nil)
 	_ WorkerCycleWakeState   = (*workeroutcomes.State)(nil)
-	_ ProgressClosureArm     = (*progressclosure.Service)(nil)
 )
 
 type invariantMockSessions struct {
@@ -97,7 +95,6 @@ func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 		Results: mock,
 		State:   mock,
 		Workers: mock,
-		Closure: mock,
 	}
 
 	err := bridge.OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: "complete"})
@@ -134,7 +131,6 @@ func TestSessionOutcomeBridge_InvariantRecordTerminalProofError(t *testing.T) {
 		Results: mock,
 		State:   mock,
 		Workers: mock,
-		Closure: mock,
 	}
 
 	err := bridge.OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: "complete"})
@@ -171,7 +167,6 @@ func TestSessionOutcomeBridge_InvariantProjectFailureError(t *testing.T) {
 		Results: mock,
 		State:   mock,
 		Workers: mock,
-		Closure: mock,
 	}
 
 	err := bridge.OnWorkerFailed(ctx, "job-1", errors.New("worker crash"))

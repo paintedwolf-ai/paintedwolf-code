@@ -39,12 +39,21 @@ JOIN turn_attempts a ON a.turn_id = s.turn_id
 WHERE l.session_id = sqlc.arg(session_id) AND l.id = sqlc.arg(lease_id)
   AND a.id = sqlc.arg(attempt_id) AND l.resume_delivered_at IS NOT NULL;
 
+-- name: ReadWorkerSummaryMessage :one
+SELECT CAST(COALESCE(json_extract(m.worker_summary_json, '$.result_handle'), '') AS TEXT) AS result_id,
+       CAST(COALESCE(json_extract(m.worker_summary_json, '$.worker_id'), '') AS TEXT) AS job_id
+FROM messages m
+WHERE m.session_id = sqlc.arg(session_id)
+  AND m.id = sqlc.arg(message_id)
+  AND m.worker_summary_json IS NOT NULL
+  AND m.worker_summary_json != '';
+
 -- name: InsertWorkerResultPresentation :exec
-INSERT INTO worker_result_presentations(result_id, output_id, notice_id, lease_id)
-VALUES (sqlc.arg(result_id), sqlc.arg(output_id), sqlc.arg(notice_id), sqlc.arg(lease_id));
+INSERT INTO worker_result_presentations(result_id, output_id, notice_id, lease_id, summary_id)
+VALUES (sqlc.arg(result_id), sqlc.arg(output_id), sqlc.arg(notice_id), sqlc.arg(lease_id), sqlc.arg(summary_id));
 
 -- name: ListWorkerResultPresentations :many
-SELECT p.result_id, p.notice_id, p.lease_id, r.worker_job_id, a.attempt
+SELECT p.result_id, p.notice_id, p.lease_id, p.summary_id, r.worker_job_id, a.attempt
 FROM worker_result_presentations p
 JOIN worker_results r ON r.id = p.result_id
 LEFT JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = r.worker_job_id

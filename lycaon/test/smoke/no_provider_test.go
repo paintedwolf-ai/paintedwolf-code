@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -25,13 +24,6 @@ func TestServeWithoutMockLLMPromptFails(t *testing.T) {
 	moduleRoot := smokeModuleRoot
 	bin := sharedServeBin
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-
 	apiToken := "lycaon-smoke-no-mock-token"
 	home := t.TempDir()
 	projectDir := filepath.Join(home, "project")
@@ -44,15 +36,13 @@ func TestServeWithoutMockLLMPromptFails(t *testing.T) {
 	proc.Env = append(os.Environ(),
 		"HOME="+home,
 		"LYCAON_LLM_MOCK=0",
-		"LYCAON_ADDR="+addr,
 		"LYCAON_API_TOKEN="+apiToken,
 		"OPENAI_API_KEY=",
 		"FIREWORKS_API_KEY=",
 	)
-	child := startSmokeProcess(t, proc)
+	child := startSmokeEngine(t, proc)
 
-	baseURL := "http://" + addr
-	child.waitForHealth(t, baseURL)
+	baseURL := child.waitForReady(t)
 
 	sessionID := createSmokeSession(t, baseURL, apiToken, createSmokeProject(t, baseURL, apiToken, projectDir))
 

@@ -66,6 +66,9 @@ type Spec struct {
 	ArgsDigest   string
 	// Budget is how long the caller waits before the call is held.
 	Budget time.Duration
+	// Started, when non-nil, defers starting Budget until the channel closes
+	// after the call's start mark is recorded.
+	Started <-chan struct{}
 }
 
 // Settled is a call's terminal result as its original tool produced it.
@@ -152,6 +155,19 @@ func (r *Registry) Run(ctx context.Context, spec Spec, fn Func) (Outcome, error)
 	c, err := r.start(ctx, spec, fn)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if spec.Started != nil {
+		select {
+		case <-spec.Started:
+		case <-c.done:
+			r.discard(spec.SessionID, c)
+			return Outcome{Settled: c.settled}, nil
+		case <-ctx.Done():
+			c.cancel()
+			<-c.done
+			r.discard(spec.SessionID, c)
+			return Outcome{Settled: c.settled}, nil
+		}
 	}
 	timer := time.NewTimer(spec.Budget)
 	defer timer.Stop()

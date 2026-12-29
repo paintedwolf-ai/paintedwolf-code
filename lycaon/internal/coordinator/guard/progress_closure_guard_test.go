@@ -13,9 +13,10 @@ import (
 func TestObserveProgressReconciliationBeforeDispatch_blocksWhenArmed(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 2, "task", ProgressClosureBaseline{
+	ObserveProgressReconciliationBeforeDispatch(sess, 2, "task", &progress.Reconciliation{
+		Jobs:        []string{"job-1"},
 		Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}},
-	}, true, gc)
+	}, gc)
 	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatalf("want %s in %v", policycode.ProgressReconciliationRequired, gc.Invocation.ArgValidationErrors)
 	}
@@ -24,7 +25,7 @@ func TestObserveProgressReconciliationBeforeDispatch_blocksWhenArmed(t *testing.
 func TestObserveProgressReconciliationBeforeDispatch_allowsWhenUnarmed(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", ProgressClosureBaseline{}, false, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", nil, gc)
 	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("unarmed latch must not observe reject")
 	}
@@ -33,7 +34,7 @@ func TestObserveProgressReconciliationBeforeDispatch_allowsWhenUnarmed(t *testin
 func TestObserveProgressReconciliationBeforeDispatch_allowsRead(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "read", ProgressClosureBaseline{}, true, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 1, "read", &progress.Reconciliation{Jobs: []string{"job-1"}}, gc)
 	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("read must not observe reject")
 	}
@@ -42,7 +43,7 @@ func TestObserveProgressReconciliationBeforeDispatch_allowsRead(t *testing.T) {
 func TestObserveProgressReconciliationBeforeDispatch_terminalDocumentStillNeedsAcknowledgement(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 0, "task", ProgressClosureBaseline{}, true, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 0, "task", &progress.Reconciliation{Jobs: []string{"job-1"}}, gc)
 	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("document transition bypassed worker acknowledgement")
 	}
@@ -51,7 +52,7 @@ func TestObserveProgressReconciliationBeforeDispatch_terminalDocumentStillNeedsA
 func TestObserveProgressReconciliationBeforeDispatch_skipsWorkerChild(t *testing.T) {
 	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", ProgressClosureBaseline{}, true, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", &progress.Reconciliation{Jobs: []string{"job-1"}}, gc)
 	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("worker child must not observe reject")
 	}
@@ -68,7 +69,8 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 	if pipeline == nil {
 		t.Fatal("stock progress rules failed to load")
 	}
-	baseline := ProgressClosureBaseline{
+	rec := &progress.Reconciliation{
+		Jobs:        []string{"job-1"},
 		Settled:     []string{"worker"},
 		Unaccounted: []progress.UnaccountedResult{{Handle: "worker#1"}},
 	}
@@ -91,7 +93,11 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 				session.ParentSessionID = "root"
 			}
 			facts := oar.NewGuardContext()
-			ObserveProgressReconciliationBeforeDispatch(session, tc.openSteps, tc.tool, baseline, tc.armed, facts)
+			var active *progress.Reconciliation
+			if tc.armed {
+				active = rec
+			}
+			ObserveProgressReconciliationBeforeDispatch(session, tc.openSteps, tc.tool, active, facts)
 			result, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
 			if err != nil {
 				t.Fatalf("stock progress selection failed: %v", err)

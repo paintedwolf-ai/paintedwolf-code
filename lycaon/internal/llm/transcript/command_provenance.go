@@ -20,7 +20,7 @@ func commandReceiptBound(result *api.ToolResult) bool {
 		return false
 	}
 	p, inv := result.CommandProgram, result.Invocation
-	return p.ID != "" && inv.ID != "" && p.ParentReceiptID == inv.ID && commandResultTool(inv.Tool) && inv.ToolCallID != "" && inv.ToolCallID == result.ToolCallID && (inv.Invoked || (p.State == api.CommandProgramStateRejected && inv.Status == api.InvocationStatusRejected))
+	return p.ID != "" && inv.ID != "" && p.ParentReceiptID == inv.ID && commandResultTool(inv.Tool) && inv.ToolCallID != "" && inv.ToolCallID == result.ToolCallID && (inv.WasInvoked() || (p.State == api.CommandProgramStateInterrupted && inv.Status == api.InvocationStatusInterrupted && inv.InvokedUnknown()) || (p.State == api.CommandProgramStateRejected && inv.Status == api.InvocationStatusRejected))
 }
 
 func CommandProvenance(result *api.ToolResult) *CommandResultProvenance {
@@ -32,6 +32,9 @@ func CommandProvenance(result *api.ToolResult) *CommandResultProvenance {
 	if p.StatusCode != nil {
 		n := *p.StatusCode
 		out.program.StatusCode = &n
+	}
+	if inv.Invoked != nil {
+		out.invocation.Invoked = api.InvocationInvokedPtr(*inv.Invoked)
 	}
 	if inv.Failure != nil {
 		failure := *inv.Failure
@@ -53,6 +56,9 @@ func (p *CommandResultProvenance) Restore(result *api.ToolResult) {
 	if program.StatusCode != nil {
 		n := *program.StatusCode
 		program.StatusCode = &n
+	}
+	if invocation.Invoked != nil {
+		invocation.Invoked = api.InvocationInvokedPtr(*invocation.Invoked)
 	}
 	if invocation.Failure != nil {
 		failure := *invocation.Failure

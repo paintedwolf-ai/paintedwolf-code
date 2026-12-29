@@ -315,3 +315,85 @@ func TestDisposeSessionCancelsAndForgetsHeldCalls(t *testing.T) {
 		testutil.FailErr(t, "close", err)
 	}
 }
+
+func TestStartedDefersBudgetUntilStartMark(t *testing.T) {
+	t.Run("finishes_before_start", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			registry := New(nil, nil)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			s := spec("survey_repo", "a", 20*time.Millisecond)
+			s.Started = started
+			doneCh := make(chan Outcome, 1)
+			go func() {
+				out, err := registry.Run(t.Context(), s, func(context.Context) Settled {
+					<-release
+					return Settled{Content: "refused", Outcome: api.ToolResultOutcomeRejected}
+				})
+				testutil.FailErr(t, "run", err)
+				doneCh <- out
+			}()
+			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+			if registry.HasHandles("s") {
+				t.Fatal("handle issued before Started closed")
+			}
+			close(release)
+			out := <-doneCh
+			if out.Settled == nil || out.Settled.Content != "refused" || out.Handle != "" {
+				t.Fatalf("outcome = %+v, want inline refusal", out)
+			}
+		})
+	})
+
+	t.Run("canceled_before_start", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			registry := New(nil, nil)
+			started := make(chan struct{})
+			s := spec("survey_repo", "a", 20*time.Millisecond)
+			s.Started = started
+			ctx, cancel := context.WithCancel(t.Context())
+			doneCh := make(chan Outcome, 1)
+			go func() {
+				out, err := registry.Run(ctx, s, blocked(make(chan struct{})))
+				testutil.FailErr(t, "run", err)
+				doneCh <- out
+			}()
+			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+			cancel()
+			out := <-doneCh
+			if out.Settled == nil || out.Settled.Content != "canceled" || out.Handle != "" {
+				t.Fatalf("outcome = %+v, want inline cancel", out)
+			}
+		})
+	})
+
+	t.Run("holds_after_start_plus_budget", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			registry := New(nil, nil)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			s := spec("survey_repo", "a", 20*time.Millisecond)
+			s.Started = started
+			doneCh := make(chan Outcome, 1)
+			go func() {
+				out, err := registry.Run(t.Context(), s, blocked(release))
+				testutil.FailErr(t, "run", err)
+				doneCh <- out
+			}()
+			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+			if registry.HasHandles("s") {
+				t.Fatal("handle issued before Started closed")
+			}
+			close(started)
+			out := <-doneCh
+			if out.Settled != nil || out.Handle == "" {
+				t.Fatalf("outcome = %+v, want held handle after start+budget", out)
+			}
+			testutil.FailErr(t, "close", registry.Close(t.Context()))
+		})
+	})
+}

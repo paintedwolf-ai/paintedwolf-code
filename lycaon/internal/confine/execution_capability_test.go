@@ -17,16 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestProcessControlOnlyWidensSignals(t *testing.T) {
-	base := confine.Confinement{Roots: []string{t.TempDir()}, Network: confine.NetworkDeny}
-	ordinary, err := confine.BuildSeatbeltProfile(base)
-	testutil.FailErr(t, "ordinary profile", err)
-	base.ProcessControl = true
-	widened, err := confine.BuildSeatbeltProfile(base)
-	testutil.FailErr(t, "process-control profile", err)
-	if widened != strings.Replace(ordinary, "(allow signal (target same-sandbox))", "(allow signal)", 1) {
-		t.Fatal("process control changed something other than signal authority")
-	}
+func TestProcessControlReportReflectsBoundary(t *testing.T) {
+	base := confine.Confinement{Roots: []string{t.TempDir()}, Network: confine.NetworkDeny, ProcessControl: true}
 	report := confine.ReportOf(confine.BoundaryOf(&base))
 	if !report.Confined || !report.ProcessControl || report.HostExecution {
 		t.Fatalf("incorrect report: %+v", report)
@@ -54,9 +46,6 @@ func TestHostExecutionSelectsExplicitUnconfinedCommand(t *testing.T) {
 	}
 	if len(command.ExtraFiles) != 1 || command.ExtraFiles[0] == nil {
 		t.Fatal("host command lost its inherited profile transport")
-	}
-	if _, err := confine.BuildSeatbeltProfile(*c); err == nil {
-		t.Fatal("host execution produced sandbox profile")
 	}
 }
 

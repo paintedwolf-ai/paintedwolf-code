@@ -22,7 +22,7 @@ func largeRecordedCommand() []api.Message {
 		{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build and verify the game"},
 		{ID: "call-row", Ord: 3, Seq: 3, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": strings.Repeat("large source ", 6000)}}}},
 		{ID: "result-row", Ord: 4, Seq: 4, Role: api.MessageRoleTool, EvidenceHandles: []string{"command#1"}, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Outcome: api.ToolResultOutcomeCompleted,
-			Invocation:     &api.InvocationReceipt{ID: "receipt", ToolCallID: "call", Status: "completed", Invoked: true, SourceRevision: "source-revision"},
+			Invocation:     &api.InvocationReceipt{ID: "receipt", ToolCallID: "call", Status: "completed", Invoked: api.InvocationInvokedPtr(true), SourceRevision: "source-revision"},
 			CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "receipt", SourceRef: "output:program-source:program", State: "completed", StatusCode: &exit, SettledAt: &settled}}},
 	}
 }

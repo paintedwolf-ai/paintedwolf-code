@@ -157,7 +157,7 @@ type ContinuationExecution struct {
 	ReceiptID         string               `json:"receipt_id,omitempty"`
 	Outcome           string               `json:"outcome,omitempty"`
 	Status            string               `json:"status,omitempty"`
-	Invoked           bool                 `json:"invoked"`
+	Invoked           *bool                `json:"invoked,omitempty"`
 	SourceRevision    string               `json:"source_revision,omitempty"`
 	SourceVerdict     string               `json:"source_verdict,omitempty"`
 	ProcessHandle     string               `json:"process_handle,omitempty"`

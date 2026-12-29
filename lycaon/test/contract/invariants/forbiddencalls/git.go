@@ -251,3 +251,174 @@ func leftmostIsStringConstant(e ast.Expr) bool {
 		e = bin.X
 	}
 }
+
+var gitListingStreams = []invariants.Invariant{{
+	// Unbounded Git listing commands must stream through gitexec.RunLines,
+	// gitexec.RunRecords, or gitexec.RunTo rather than buffered gitexec.Run.
+	Name: "git-listing-commands-stream-output",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitexec", "Run"),
+		invariants.Func("internal/gitexec", "RunLines"),
+		invariants.Func("internal/gitexec", "RunTo"),
+	},
+	Check: func(r *invariants.Run) {
+		gitRun := invariants.Identity{Pkg: gitexecPkg, Name: "Run"}
+		checked := 0
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if invariants.Under(f, "internal/testutil") {
+				continue
+			}
+			f.Funcs(func(fd *ast.FuncDecl) {
+				if fd.Body == nil {
+					return
+				}
+				locals := localStringSlices(fd.Body)
+				r.RefsTo(f, fd.Body, func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
+						return
+					}
+					call := ref.Node.(*ast.CallExpr)
+					if len(call.Args) < 3 {
+						return
+					}
+					tokens := gitArgvTokens(call.Args[2], locals)
+					if len(tokens) == 0 {
+						return
+					}
+					checked++
+					if reason := forbiddenBufferedGitListing(tokens); reason != "" {
+						r.ReportAt(call.Pos(), "%s must stream via gitexec.RunLines, gitexec.RunRecords, or gitexec.RunTo", reason)
+					}
+				}, gitRun)
+			})
+		}
+		r.Expect(checked, "gitexec.Run calls with inspectable argv")
+	},
+}}
+
+func localStringSlices(body *ast.BlockStmt) map[string][]string {
+	locals := map[string][]string{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+			return true
+		}
+		id, ok := assign.Lhs[0].(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if toks := extractSliceTokens(assign.Rhs[0], locals); len(toks) > 0 {
+			locals[id.Name] = toks
+		}
+		return true
+	})
+	return locals
+}
+
+func gitArgvTokens(expr ast.Expr, locals map[string][]string) []string {
+	if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+		return locals[id.Name]
+	}
+	return extractSliceTokens(expr, locals)
+}
+
+func extractSliceTokens(expr ast.Expr, locals map[string][]string) []string {
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.CompositeLit:
+		var out []string
+		for _, elt := range e.Elts {
+			if s, ok := stringExprPrefix(elt); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case *ast.CallExpr:
+		id, ok := e.Fun.(*ast.Ident)
+		if !ok || id.Name != "append" || len(e.Args) == 0 {
+			return nil
+		}
+		var out []string
+		out = append(out, gitArgvTokens(e.Args[0], locals)...)
+		for _, arg := range e.Args[1:] {
+			if s, ok := stringExprPrefix(arg); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func stringExprPrefix(expr ast.Expr) (string, bool) {
+	if s, ok := invariants.StringLit(expr); ok {
+		return s, true
+	}
+	if bin, ok := ast.Unparen(expr).(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+		if s, ok := invariants.StringLit(bin.X); ok {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+func forbiddenBufferedGitListing(tokens []string) string {
+	cmdIdx := -1
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok == "-C" || tok == "-c" || tok == "--git-dir" || tok == "--work-tree" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		cmdIdx = i
+		break
+	}
+	if cmdIdx < 0 {
+		return ""
+	}
+	cmd := tokens[cmdIdx]
+	rest := tokens[cmdIdx+1:]
+	hasAny := func(flags ...string) bool {
+		for _, tok := range rest {
+			for _, f := range flags {
+				if tok == f {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	hasPrefix := func(prefix string) bool {
+		for _, tok := range rest {
+			if strings.HasPrefix(tok, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	switch cmd {
+	case "for-each-ref", "ls-tree", "ls-files", "ls-remote":
+		return "git " + cmd
+	case "rev-list":
+		if hasAny("--count", "--quiet", "-q", "--bisect-vars") {
+			return ""
+		}
+		return "unbounded git rev-list"
+	case "cat-file":
+		if hasPrefix("--batch") {
+			return "git cat-file --batch*"
+		}
+	case "verify-pack":
+		if hasAny("-v", "--verbose") {
+			return "git verify-pack -v"
+		}
+	case "diff":
+		if hasAny("--name-only", "--name-status") {
+			return "git diff --name-only/--name-status"
+		}
+	}
+	return ""
+}

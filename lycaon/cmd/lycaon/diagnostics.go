@@ -162,18 +162,18 @@ func probeGitRemote(ctx context.Context, remote string, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	output, code, err := gitexec.Run(ctx, dir, []string{"ls-remote", "--", remote}, gitexec.Opts{Profile: gitexec.ProfileNetwork, RemoteURL: remote})
+	refs := 0
+	diag, code, err := gitexec.RunLines(ctx, dir, []string{"ls-remote", "--", remote}, gitexec.Opts{Profile: gitexec.ProfileNetwork, RemoteURL: remote}, func(line []byte) error {
+		if strings.TrimSpace(string(line)) != "" {
+			refs++
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("git ls-remote exited %d: %s", code, strings.TrimSpace(string(output)))
-	}
-	refs := 0
-	for _, line := range strings.Split(string(output), "\n") {
-		if strings.TrimSpace(line) != "" {
-			refs++
-		}
+		return fmt.Errorf("git ls-remote exited %d: %s", code, strings.TrimSpace(string(diag)))
 	}
 	_, err = fmt.Fprintf(out, "refs=%d\n", refs)
 	return err

@@ -49,10 +49,21 @@ func (m *Service) BeforeTool(
 	}
 	implState := m.state.ForSession(ctx, sess)
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, currentProgress := m.progressPrerequisitesWithSnapshot(ctx, sess)
-	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
-	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
-	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
+	progressState, currentProgress, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	if err != nil {
+		return "", false, err
+	}
+	reviewLoopActive := progressState.ReviewLoopActive
+	reconciliation := progressState.Reconciliation
+	if reconciliation != nil && len(reconciliation.Jobs) > 0 {
+		exempt, err := m.accountsLatchedResult(ctx, sess, tool, args, reconciliation)
+		if err != nil {
+			return "", false, err
+		}
+		if exempt {
+			reconciliation = nil
+		}
+	}
 	guardDeps := m.WorkerAdmission()
 	declaredVerify := ""
 	if tool == "verify" {
@@ -67,7 +78,7 @@ func (m *Service) BeforeTool(
 		guard.ObserveTaskWhilePendingUserInput(sess, implState, tool, gc)
 		guard.ObserveCoordinatorWorkerBranchPath(sess, tool, args, gc)
 		guard.ObserveProgressMissingBeforeDispatch(sess, progressState.Missing, tool, reviewLoopActive, gc)
-		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
+		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, reconciliation, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
 		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
 		guard.ObserveVerifyCommandUndeclared(tool, declaredVerify, args, gc)

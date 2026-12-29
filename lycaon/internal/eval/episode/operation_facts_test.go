@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -59,13 +62,15 @@ func TestReceiptOperationsReadOutcomeFromStatusAndVerdict(t *testing.T) {
 		effects EffectState
 		failure string
 	}{
-		{"completed", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
-		{"failed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SourceVerdict: "failed", SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, "source_verdict_failed"},
-		{"passed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SourceVerdict: "passed", SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
-		{"rejected before invocation", api.InvocationReceipt{Status: api.InvocationStatusRejected, Failure: &api.InvocationFailure{Code: "SCOPE_DENIED"}, SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsNone, "SCOPE_DENIED"},
-		{"error after invocation", api.InvocationReceipt{Status: api.InvocationStatusError, Invoked: true, SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, ""},
-		{"interrupted", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: true, SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
-		{"running", api.InvocationReceipt{Status: api.InvocationStatusRunning, Invoked: true}, Unsettled, OutcomeUnknown, EffectsUnknown, ""},
+		{"completed", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
+		{"failed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SourceVerdict: "failed", SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, "source_verdict_failed"},
+		{"passed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SourceVerdict: "passed", SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
+		{"rejected before invocation", api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(false), Failure: &api.InvocationFailure{Code: "SCOPE_DENIED"}, SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsNone, "SCOPE_DENIED"},
+		{"error after invocation", api.InvocationReceipt{Status: api.InvocationStatusError, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, ""},
+		{"interrupted before start", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: api.InvocationInvokedPtr(false), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsNone, ""},
+		{"interrupted after start", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, OwnerStarted: true, Invoked: nil, SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
+		{"interrupted after return", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsKnown, ""},
+		{"running unknown", api.InvocationReceipt{Status: api.InvocationStatusRunning, OwnerStarted: true, Invoked: nil}, Unsettled, OutcomeUnknown, EffectsUnknown, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,7 +104,7 @@ func programPages(program api.CommandProgramReceipt, executions ...api.CommandEx
 func programOperations(t *testing.T, program api.CommandProgramReceipt, executions ...api.CommandExecutionReceipt) []Operation {
 	t.Helper()
 	reads := fakeProgramReads{programs: map[string]string{"r1": "p1"}, pages: map[string][]api.CommandProgramReceiptPage{"p1": programPages(program, executions...)}}
-	receipt := api.InvocationReceipt{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()}
+	receipt := api.InvocationReceipt{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}
 	ops, err := programSource{reads}.Operations(t.Context(), receipt, "s1", "m1")
 	testutil.FailErr(t, "read program operations", err)
 	return ops
@@ -159,8 +164,8 @@ func TestOperationsJoinCallsToTheirMessagesAndUseTheProgramWhenOneExists(t *test
 		ID:       "s1",
 		Messages: []api.Message{{ID: "m1", ToolCalls: []api.ToolCall{{ID: "c1"}, {ID: "c2"}}}},
 		Invocations: []api.InvocationReceipt{
-			{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()},
-			{ID: "r2", Tool: "read", ToolCallID: "c2", Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()},
+			{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()},
+			{ID: "r2", Tool: "read", ToolCallID: "c2", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()},
 		},
 	}}}
 	program := api.CommandProgramReceipt{State: "completed", StatusCode: code(0), SettledAt: settledAt()}
@@ -195,5 +200,85 @@ func TestTheContractListsEverySourceAndClosedVocabulary(t *testing.T) {
 	}
 	if !slices.Contains(contract.OfferSources, "standing") || !slices.Contains(contract.OfferSources, "companion") {
 		t.Fatalf("offer sources = %v", contract.OfferSources)
+	}
+}
+
+func TestReceiptEffectStateFollowsInvokedAcrossEveryStatus(t *testing.T) {
+	statuses := []api.InvocationStatus{
+		api.InvocationStatusRunning,
+		api.InvocationStatusCompleted,
+		api.InvocationStatusRejected,
+		api.InvocationStatusError,
+		api.InvocationStatusInterrupted,
+	}
+	invokedStates := []struct {
+		name    string
+		invoked *bool
+		want    EffectState
+	}{
+		{"unknown", nil, EffectsUnknown},
+		{"false", api.InvocationInvokedPtr(false), EffectsNone},
+		{"true", api.InvocationInvokedPtr(true), EffectsKnown},
+	}
+	for _, status := range statuses {
+		for _, state := range invokedStates {
+			t.Run(string(status)+"_"+state.name, func(t *testing.T) {
+				receipt := api.InvocationReceipt{
+					ID: "r1", Tool: "write", ToolCallID: "c1",
+					Status: status, OwnerStarted: state.invoked == nil || *state.invoked,
+					Invoked: state.invoked,
+				}
+				if status != api.InvocationStatusRunning {
+					receipt.SettledAt = settledAt()
+				}
+				ops, err := receiptSource{}.Operations(t.Context(), receipt, "s1", "m1")
+				testutil.FailErr(t, "receiptSource.Operations", err)
+				if len(ops) != 1 || ops[0].EffectState != state.want {
+					t.Fatalf("status=%s invoked=%s effect_state=%v, want %v", status, state.name, ops, state.want)
+				}
+			})
+		}
+	}
+}
+
+func TestStoredHostFaultWithUnknownInvokedExportsUnknownEffects(t *testing.T) {
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
+	rec := invocation.NewSQLRecorder(database)
+	contract, ok := toolcontract.Lookup("write")
+	if !ok {
+		t.Fatal("missing write contract")
+	}
+	begun, err := rec.Begin(t.Context(), invocation.Start{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1",
+		ToolCallID: "tc-fault", ToolName: "write", Args: map[string]any{"path": "a.txt"}, Contract: contract,
+	})
+	testutil.FailErr(t, "Begin", err)
+	testutil.FailErr(t, "MarkStarted", rec.MarkStarted(t.Context(), begun.ID))
+
+	// A refused settlement with InvokedUnknown=true stores a host-fault error
+	// receipt whose invoked column stays NULL.
+	_, settleErr := rec.Settle(t.Context(), begun.ID, invocation.Settlement{
+		Status: api.InvocationStatusCompleted, InvokedUnknown: true, EvidenceKind: "attempt",
+	})
+	var refused *invocation.SettlementRefusedError
+	if !errors.As(settleErr, &refused) {
+		t.Fatalf("Settle err = %v, want *SettlementRefusedError", settleErr)
+	}
+	stored, err := rec.ListSession(t.Context(), "session-1")
+	testutil.FailErr(t, "ListSession", err)
+	ev := Evidence{Sessions: []Session{{
+		ID:          "session-1",
+		Messages:    []api.Message{{ID: "m1", ToolCalls: []api.ToolCall{{ID: "tc-fault", Name: "write"}}}},
+		Invocations: stored,
+	}}}
+	ops, err := ev.ReadOperations(t.Context(), fakeProgramReads{})
+	testutil.FailErr(t, "ReadOperations", err)
+	if len(ops) != 1 {
+		t.Fatalf("ops = %+v, want 1", ops)
+	}
+	op := ops[0]
+	if op.Invoked != nil || op.EffectState != EffectsUnknown || op.SemanticOutcome != OutcomeFailure || op.Settlement != Settled {
+		t.Fatalf("host fault operation = %+v, want invoked=nil effect_state=unknown outcome=failure settled", op)
 	}
 }

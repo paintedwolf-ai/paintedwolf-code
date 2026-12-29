@@ -45,12 +45,26 @@ func (l *argValidationLedger) Begin(_ context.Context, in invocation.Start) (*ap
 	return r, nil
 }
 
+func (l *argValidationLedger) MarkStarted(_ context.Context, id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.receipts[id]; r != nil {
+		r.OwnerStarted = true
+		r.Invoked = nil
+	}
+	return nil
+}
+
 func (l *argValidationLedger) Settle(_ context.Context, id string, in invocation.Settlement) (*api.InvocationReceipt, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := l.receipts[id]
 	r.Status = in.Status
-	r.Invoked = in.Invoked
+	if in.InvokedUnknown {
+		r.Invoked = nil
+	} else {
+		r.Invoked = api.InvocationInvokedPtr(in.Invoked)
+	}
 	r.Failure = in.Failure
 	return r, nil
 }

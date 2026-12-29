@@ -186,7 +186,6 @@
         "session_id",
         "source",
         "contract",
-        "invoked",
         "settlement",
         "semantic_outcome",
         "effect_state",

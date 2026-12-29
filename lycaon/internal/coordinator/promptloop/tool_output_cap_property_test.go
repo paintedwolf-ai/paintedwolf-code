@@ -403,7 +403,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 					Tool:           "command",
 					ToolCallID:     "tc-" + id,
 					Status:         api.InvocationStatusRejected,
-					Invoked:        false,
+					Invoked:        api.InvocationInvokedPtr(false),
 					SourceRevision: rev,
 					Failure:        &api.InvocationFailure{Code: policycode.ToolResultTooLarge.String()},
 				},
@@ -487,7 +487,7 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
 			Status:     api.InvocationStatusCompleted,
-			Invoked:    true,
+			Invoked:    api.InvocationInvokedPtr(true),
 		}
 		tagged := guidance.PrependHandleTag(msg.Content, "command#9999")
 		msg.Content = tagged

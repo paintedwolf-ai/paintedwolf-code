@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
-	"errors"
 	"fmt"
 	"math"
-	"strings"
 )
 
 //go:embed declared_vocabulary_lists.go
@@ -60,73 +58,13 @@ func rebuildCheckpointsWithGuidance(ctx context.Context, tx *sql.Tx) error {
 	if undeclared != 0 {
 		return fmt.Errorf("%w: %d checkpoints hold a status no published build wrote", ErrUnsupported, undeclared)
 	}
-	columns, err := tableColumns(ctx, tx, "checkpoints")
-	if err != nil {
-		return err
-	}
-	triggers, err := suspendTriggers(ctx, tx, "checkpoints")
-	if err != nil {
-		return err
-	}
-	views, err := suspendViews(ctx, tx)
-	if err != nil {
-		return err
-	}
-	var ddl string
-	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='checkpoints'`).Scan(&ddl); err != nil {
-		return err
-	}
-	tail, err := replaceOnce(ddl[strings.IndexByte(ddl, '('):], checkpointStatusReleased, checkpointStatusDeclared)
-	if err != nil {
-		return err
-	}
-	if tail, err = replaceOnce(tail, checkpointAuthorityBody, checkpointAuthorityBody+"\n    "+checkpointGuidance); err != nil {
-		return err
-	}
-	indexes, err := tableIndexes(ctx, tx, "checkpoints")
-	if err != nil {
-		return err
-	}
-	statement := fmt.Sprintf(string(declaredVocabularyListsRebuildSQL), "checkpoints_rebuild", "checkpoints", tail,
-		strings.Join(columns, ", "), checkpointGuidanceBackfill)
-	if _, err := tx.ExecContext(ctx, statement); err != nil {
-		return fmt.Errorf("rebuild checkpoints: %w", err)
-	}
-	return restoreSchemaObjects(ctx, tx, append(append(indexes, views...), triggers...))
-}
-
-func tableColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var columns []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
+	return rebuildTableWithBackfill(ctx, tx, "checkpoints", declaredVocabularyListsRebuildSQL, checkpointGuidanceBackfill, func(tail string) (string, error) {
+		var err error
+		if tail, err = replaceOnce(tail, checkpointStatusReleased, checkpointStatusDeclared); err != nil {
+			return "", err
 		}
-		columns = append(columns, `"`+strings.ReplaceAll(name, `"`, `""`)+`"`)
-	}
-	return columns, errors.Join(rows.Err(), rows.Close())
-}
-
-func tableIndexes(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_master WHERE tbl_name=? AND type='index' AND sql IS NOT NULL ORDER BY name`, table)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var indexes []string
-	for rows.Next() {
-		var definition string
-		if err := rows.Scan(&definition); err != nil {
-			return nil, err
-		}
-		indexes = append(indexes, definition)
-	}
-	return indexes, errors.Join(rows.Err(), rows.Close())
+		return replaceOnce(tail, checkpointAuthorityBody, checkpointAuthorityBody+"\n    "+checkpointGuidance)
+	})
 }
 
 // Charge the rebuilt checkpoints table and its indexes, plus the recreated

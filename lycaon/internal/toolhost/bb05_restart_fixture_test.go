@@ -212,7 +212,7 @@ func (h *bb05RestartHost) call(t *testing.T, ctx context.Context, source string)
 	tc.Identity.SessionID = h.env.sessionID
 	tc.Identity.ToolCallID = callID
 	tc.Identity.UserTurn = 1
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, h.recorder, testdbseed.DefaultProjectID, h.env.sessionID, "", callID, "command", parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir = h.env.scratchDir
 	tc.Host.SessionOutputDir = h.env.outputDir
 	tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }

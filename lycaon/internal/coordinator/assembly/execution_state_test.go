@@ -46,7 +46,7 @@ func TestExecutionStateRefreshesForCurrentIntent(t *testing.T) {
 }
 
 func toolRow(ord int64, batch, call, tool string, status api.InvocationStatus, code string) api.Message {
-	receipt := &api.InvocationReceipt{ID: "receipt-" + call, Tool: tool, ToolCallID: call, ArgsDigest: call, Status: status, Invoked: status == api.InvocationStatusCompleted}
+	receipt := &api.InvocationReceipt{ID: "receipt-" + call, Tool: tool, ToolCallID: call, ArgsDigest: call, Status: status, Invoked: api.InvocationInvokedPtr(status == api.InvocationStatusCompleted)}
 	if code != "" {
 		receipt.Failure = &api.InvocationFailure{Code: code}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -27,22 +28,34 @@ func branchTreeExistsOnDisk(configDir, branchRel string) bool {
 	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
 }
 
-func readWorkerCheckpointMetaOnDisk(configDir, branchRel string) (workerCheckpointMeta, bool) {
+func readWorkerCheckpointMetaOnDisk(ctx context.Context, configDir, branchRel string) (workerCheckpointMeta, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return workerCheckpointMeta{}, false, err
+	}
 	metaPath := filepath.Join(configDir, filepath.FromSlash(branchRel+".meta/state.json"))
 	raw, err := os.ReadFile(metaPath)
 	if err != nil {
-		return workerCheckpointMeta{}, false
+		if errors.Is(err, os.ErrNotExist) {
+			return workerCheckpointMeta{}, false, nil
+		}
+		return workerCheckpointMeta{}, false, fmt.Errorf("read retained worker metadata %s: %w", branchRel, err)
 	}
 	var meta workerCheckpointMeta
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		return workerCheckpointMeta{}, false
+		return workerCheckpointMeta{}, false, &InvalidError{Detail: fmt.Sprintf("retained worker metadata is invalid: %s.meta/state.json", branchRel)}
 	}
-	return meta, true
+	return meta, true, nil
 }
 
-func branchDeclaresPublishedCheckpoint(configDir, branchRel string) bool {
-	meta, ok := readWorkerCheckpointMetaOnDisk(configDir, branchRel)
-	return ok && strings.TrimSpace(meta.LastPublishedCheckpointID) != ""
+func branchDeclaresPublishedCheckpoint(ctx context.Context, configDir, branchRel string) (bool, error) {
+	meta, ok, err := readWorkerCheckpointMetaOnDisk(ctx, configDir, branchRel)
+	if err != nil {
+		if errors.Is(err, ErrInvalid) {
+			return false, nil
+		}
+		return false, err
+	}
+	return ok && strings.TrimSpace(meta.LastPublishedCheckpointID) != "", nil
 }
 
 func candidateCheckpointStoreDirsOnDisk(configDir string, declared string) []string {
@@ -73,19 +86,32 @@ const (
 	checkpointVisitVerified uint8 = 2
 )
 
-func hasVerifiedPublishedCheckpointWithState(ctx context.Context, configDir, branchRel string, visitState map[string]uint8) bool {
+func hasVerifiedPublishedCheckpointWithState(ctx context.Context, configDir, branchRel string, visitState map[string]uint8) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("verify published checkpoint for worker %s: %w", branchRel, err)
+	}
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
-	meta, ok := readWorkerCheckpointMetaOnDisk(configDir, branchRel)
+	meta, ok, err := readWorkerCheckpointMetaOnDisk(ctx, configDir, branchRel)
+	if err != nil {
+		if errors.Is(err, ErrInvalid) {
+			return false, nil
+		}
+		return false, fmt.Errorf("verify published checkpoint for worker %s: %w", branchRel, err)
+	}
 	if !ok || strings.TrimSpace(meta.LastPublishedCheckpointID) == "" {
-		return false
+		return false, nil
 	}
 	for _, storeDir := range candidateCheckpointStoreDirsOnDisk(configDir, meta.CheckpointStoreDir) {
-		if verifyCheckpointChainOnDisk(ctx, configDir, branchRel, storeDir, meta.LastPublishedCheckpointID, visitState) == nil {
-			return true
+		err := verifyCheckpointChainOnDisk(ctx, configDir, branchRel, storeDir, meta.LastPublishedCheckpointID, visitState)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, ErrInvalid) {
+			return false, fmt.Errorf("verify published checkpoint for worker %s: %w", branchRel, err)
 		}
 	}
-	return false
+	return false, nil
 }
 
 func canonicalStoreIdentityOnDisk(configDir, storeDir string) string {
@@ -119,7 +145,7 @@ func verifyCheckpointChainOnDisk(ctx context.Context, configDir, branchRel, stor
 	}
 	visitState[visitKey] = checkpointVisitActive
 
-	m, err := readCheckpointManifestOnDisk(storeDir, checkpointID)
+	m, err := readCheckpointManifestOnDisk(ctx, storeDir, checkpointID)
 	if err != nil {
 		delete(visitState, visitKey)
 		return err
@@ -160,31 +186,43 @@ func verifyCheckpointChainOnDisk(ctx context.Context, configDir, branchRel, stor
 	return nil
 }
 
-func readCheckpointManifestOnDisk(storeDir, checkpointID string) (checkpoint.Manifest, error) {
+func readCheckpointManifestOnDisk(ctx context.Context, storeDir, checkpointID string) (checkpoint.Manifest, error) {
+	if err := ctx.Err(); err != nil {
+		return checkpoint.Manifest{}, err
+	}
 	raw, err := os.ReadFile(filepath.Join(storeDir, "checkpoints", checkpointID, "manifest.json"))
 	if err != nil {
-		return checkpoint.Manifest{}, fmt.Errorf("checkpoint manifest %s not found", checkpointID)
+		if errors.Is(err, os.ErrNotExist) {
+			return checkpoint.Manifest{}, &InvalidError{Detail: "retained worker checkpoint manifest is missing: " + checkpointID}
+		}
+		return checkpoint.Manifest{}, fmt.Errorf("read checkpoint manifest %s: %w", checkpointID, err)
 	}
 	var m checkpoint.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return checkpoint.Manifest{}, err
+		return checkpoint.Manifest{}, &InvalidError{Detail: "checkpoint manifest is invalid: " + checkpointID}
 	}
 	if m.FormatVersion != checkpoint.FormatVersion || m.CheckpointID != checkpointID {
-		return checkpoint.Manifest{}, fmt.Errorf("invalid checkpoint manifest %s", checkpointID)
+		return checkpoint.Manifest{}, &InvalidError{Detail: "checkpoint manifest version or id mismatch: " + checkpointID}
 	}
 	return m, nil
 }
 
 func verifyBlobOnDisk(ctx context.Context, storeDir, sha string, expectedSize int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if len(sha) != 64 {
-		return fmt.Errorf("invalid blob sha256 %q", sha)
+		return &InvalidError{Detail: "checkpoint manifest names invalid blob sha256: " + sha}
 	}
 	actual, size, err := sha256FileInSession(ctx, filepath.Join(storeDir, "blobs", sha))
 	if err != nil {
-		return fmt.Errorf("missing blob %s", sha)
+		if errors.Is(err, os.ErrNotExist) {
+			return &InvalidError{Detail: "retained checkpoint blob is missing: " + sha}
+		}
+		return fmt.Errorf("read checkpoint blob %s: %w", sha, err)
 	}
 	if actual != sha || (expectedSize >= 0 && size != expectedSize) {
-		return fmt.Errorf("corrupt blob %s", sha)
+		return &InvalidError{Detail: "checkpoint blob digest or size mismatch: " + sha}
 	}
 	return nil
 }

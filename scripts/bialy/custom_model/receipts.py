@@ -89,7 +89,8 @@ def call_facts(bundle, record, call, offered):
     prior_unknown = any(prior.get("tool") == operation["tool"] and prior.get("args_sha256") == digest_
                         and any(item["effect_state"] == "unknown" for item in [prior, *bundle.children.get(prior["id"], [])])
                         for prior in bundle.earlier(operation))
-    facts.update(operation_ids=[item["id"] for item in family], invoked=operation["invoked"],
+    invoked = operation["invoked"] if isinstance(operation.get("invoked"), bool) else "unknown"
+    facts.update(operation_ids=[item["id"] for item in family], invoked=invoked,
                  settlement="settled" if all(item["settlement"] == "settled" for item in family) else "unsettled",
                  semantic_outcome=operation["semantic_outcome"],
                  effect_state="unknown" if "unknown" in observed_states else

@@ -55,8 +55,6 @@ func TestAgentPolicyFloorCoversEveryRegisteredRootWithReadableFilters(t *testing
 	roots := registeredLongRoots(t, 8)
 	project := t.TempDir()
 	c := packageExecutionConfinement(t, project)
-	_, err := confine.BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "BuildSeatbeltProfile", err)
 	boundary := confine.BoundaryOf(&c)
 	if !boundary.Applied {
 		t.Fatal("package-execution confinement did not project an applied boundary")
@@ -103,10 +101,12 @@ func TestAgentPolicySourceReleasePreservesCurrentFloor(t *testing.T) {
 	releaseOld()
 	releaseOld()
 	c := confine.Confinement{Roots: []string{t.TempDir()}, Network: confine.NetworkDeny}
-	_, err := confine.BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "build current floor", err)
+	boundary := confine.BoundaryOf(&c)
+	if !boundary.Applied {
+		t.Fatal("replacement policy floor did not project an applied boundary")
+	}
 	path := filepath.Join(roots[1], "AGENTS.md")
-	if got := confine.BoundaryOf(&c).Filesystem.Verdict(confine.AccessWrite, path); got.Allowed || got.Layer != confine.FloorAgentPolicy {
+	if got := boundary.Filesystem.Verdict(confine.AccessWrite, path); got.Allowed || got.Layer != confine.FloorAgentPolicy {
 		t.Fatalf("replacement policy floor = %+v", got)
 	}
 	releaseCurrent()
@@ -130,9 +130,10 @@ func TestAgentPolicySpecsResolveSymlinkAndDanglingSymlinkPolicyDirs(t *testing.T
 
 	roots := []string{rootSymlink, extDir, rootNested, rootAbsent}
 	c := confine.Confinement{Roots: roots, Network: confine.NetworkDeny}
-	_, err := confine.BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "BuildSeatbeltProfile", err)
 	boundary := confine.BoundaryOf(&c)
+	if !boundary.Applied {
+		t.Fatal("symlink policy floor did not project an applied boundary")
+	}
 
 	resolvedSettings := filepath.Join(fspath.CanonicalPath(extDir), "approvals.yaml")
 	if got := boundary.Filesystem.Verdict(confine.AccessWrite, resolvedSettings); got.Allowed || got.Layer != confine.FloorAgentPolicy {

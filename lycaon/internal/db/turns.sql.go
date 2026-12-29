@@ -152,6 +152,39 @@ func (q *Queries) DeleteTurnsFromSessionOrd(ctx context.Context, arg DeleteTurns
 	return err
 }
 
+const deleteWorkerPresentationsFromSessionOrd = `-- name: DeleteWorkerPresentationsFromSessionOrd :exec
+DELETE FROM worker_result_presentations
+WHERE output_id IN (
+    SELECT output.id
+    FROM model_outputs output
+    JOIN turn_attempts attempt ON attempt.id = output.turn_attempt_id
+    WHERE output.session_id = ?1
+      AND attempt.turn_id IN (
+          SELECT submission.turn_id
+          FROM turn_submissions submission
+          JOIN messages message ON message.id = submission.submission_id
+          WHERE message.session_id = ?1 AND message.ord >= ?2
+          UNION
+          SELECT attempt2.turn_id
+          FROM model_outputs output2
+          JOIN messages message ON message.id = output2.message_id
+          JOIN turn_attempts attempt2 ON attempt2.id = output2.turn_attempt_id
+          WHERE output2.session_id = ?1
+            AND message.session_id = ?1 AND message.ord >= ?2
+      )
+)
+`
+
+type DeleteWorkerPresentationsFromSessionOrdParams struct {
+	TargetSessionID string `json:"target_session_id"`
+	Ord             int64  `json:"ord"`
+}
+
+func (q *Queries) DeleteWorkerPresentationsFromSessionOrd(ctx context.Context, arg DeleteWorkerPresentationsFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkerPresentationsFromSessionOrd, arg.TargetSessionID, arg.Ord)
+	return err
+}
+
 const findRecoverableTurnByWorkerJob = `-- name: FindRecoverableTurnByWorkerJob :one
 
 SELECT turns.id

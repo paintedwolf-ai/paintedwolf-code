@@ -51,6 +51,11 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	}); err != nil {
 		return 0, nil, nil, err
 	}
+	if err := qtx.DeleteWorkerPresentationsFromSessionOrd(ctx, db.DeleteWorkerPresentationsFromSessionOrdParams{
+		TargetSessionID: sessionID, Ord: anchorOrd,
+	}); err != nil {
+		return 0, nil, nil, err
+	}
 	if err := qtx.DeleteTurnsFromSessionOrd(ctx, db.DeleteTurnsFromSessionOrdParams{
 		TargetSessionID: sessionID, Ord: anchorOrd,
 	}); err != nil {

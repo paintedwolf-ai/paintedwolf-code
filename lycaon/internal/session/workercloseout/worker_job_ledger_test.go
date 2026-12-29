@@ -159,12 +159,12 @@ func TestWorkerJobLedgerBindsNativeSourceToItsActualCommandResponse(t *testing.T
 	})}
 	for _, mode := range []string{"current", "assistant", "uninvoked", "wrong-call", "blank-call", "wrong-tool"} {
 		t.Run(mode, func(t *testing.T) {
-			message := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-current", Invocation: &api.InvocationReceipt{ID: "current-response", Tool: "command", ToolCallID: "call-current", Invoked: true}}}
+			message := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-current", Invocation: &api.InvocationReceipt{ID: "current-response", Tool: "command", ToolCallID: "call-current", Invoked: api.InvocationInvokedPtr(true)}}}
 			switch mode {
 			case "assistant":
 				message.Role = api.MessageRoleAssistant
 			case "uninvoked":
-				message.ToolResult.Invocation.Invoked = false
+				message.ToolResult.Invocation.Invoked = api.InvocationInvokedPtr(false)
 			case "wrong-call":
 				message.ToolResult.Invocation.ToolCallID = "other-call"
 			case "blank-call":

@@ -118,7 +118,7 @@ func TestReviewFeedbackRetainsExactIDsOnModelProjection(t *testing.T) {
 }
 
 func TestToolFeedbackIncludesSettledInvocationOutcome(t *testing.T) {
-	receipt := &api.InvocationReceipt{ID: "receipt-1", Tool: "edit", ToolCallID: "edit-call", Status: api.InvocationStatusRejected, Invoked: false,
+	receipt := &api.InvocationReceipt{ID: "receipt-1", Tool: "edit", ToolCallID: "edit-call", Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(false),
 		Failure: &api.InvocationFailure{Code: "PROGRESS_MISSING", Class: "precondition"},
 	}
 	message := api.Message{Role: api.MessageRoleTool, Content: "The requested edit needs a checklist.", ToolResult: &api.ToolResult{Tool: "edit", ToolCallID: "edit-call", Outcome: api.ToolResultOutcomeRejected, Invocation: receipt}}
@@ -149,7 +149,7 @@ func TestToolFeedbackIncludesSettledInvocationOutcome(t *testing.T) {
 func TestToolFeedbackInvocationStatesAndSourceEvidence(t *testing.T) {
 	for _, status := range []api.InvocationStatus{api.InvocationStatusRunning, api.InvocationStatusCompleted, api.InvocationStatusError, api.InvocationStatusInterrupted} {
 		t.Run(string(status), func(t *testing.T) {
-			receipt := &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Status: status, Invoked: true, SourceRevision: "revision", SourceRootDigest: "root", SourceVerdict: "failed"}
+			receipt := &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Status: status, Invoked: api.InvocationInvokedPtr(true), SourceRevision: "revision", SourceRootDigest: "root", SourceVerdict: "failed"}
 			message := api.Message{Role: api.MessageRoleTool, Content: `{"invocation":{"status":"completed","source_verdict":"passed"}}`, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Invocation: receipt}}
 			before, _ := json.Marshal(message)
 			parts := toolFeedbackParts(message)
@@ -158,7 +158,7 @@ func TestToolFeedbackInvocationStatesAndSourceEvidence(t *testing.T) {
 			}
 			testutil.FailErr(t, "decode invocation", json.Unmarshal([]byte(parts[0].Content), &payload))
 			got := payload.Invocation
-			if got.Status != status || !got.Invoked || got.SourceVerdict != "failed" || got.SourceRevision != "revision" || got.SourceRootDigest != "root" {
+			if got.Status != status || !got.WasInvoked() || got.SourceVerdict != "failed" || got.SourceRevision != "revision" || got.SourceRootDigest != "root" {
 				t.Fatalf("result text replaced receipt: %+v", got)
 			}
 			projected := projectOne(t, message)
@@ -185,7 +185,7 @@ func TestToolFeedbackRejectsUnpairedInvocation(t *testing.T) {
 func TestToolFeedbackBoundsInvocationAndCombinedPayload(t *testing.T) {
 	message := feedbackMessage()
 	message.ID = "durable-result"
-	message.ToolResult.Invocation = &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Status: api.InvocationStatusCompleted, Invoked: true}
+	message.ToolResult.Invocation = &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true)}
 	for i := 0; i < 40; i++ {
 		message.ToolResult.Feedback = append(message.ToolResult.Feedback, api.ToolFeedback{Code: "REPAIR", Details: map[string]any{"value": strings.Repeat("x", 2048)}})
 	}
@@ -209,6 +209,35 @@ func TestToolFeedbackBoundsInvocationAndCombinedPayload(t *testing.T) {
 		if !oversized && (payload.Omitted || len(payload.Invocation) == 0 || payload.Reference != "") {
 			t.Fatalf("small receipt omitted: %+v", payload)
 		}
+	}
+}
+
+func TestInvocationFeedbackOmitsInvokedWhenUnknown(t *testing.T) {
+	msg := api.Message{
+		ID:   "msg-interrupted",
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			Tool:       "write",
+			ToolCallID: "call-1",
+			Invocation: &api.InvocationReceipt{
+				ID: "receipt-1", Tool: "write", ToolCallID: "call-1",
+				Status: api.InvocationStatusInterrupted, OwnerStarted: true, Invoked: nil,
+				Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED"},
+			},
+		},
+	}
+	parts := toolFeedbackParts(msg)
+	if len(parts) != 1 {
+		t.Fatalf("parts = %d, want 1", len(parts))
+	}
+	if strings.Contains(parts[0].Content, `"invoked"`) {
+		t.Fatalf("unknown invocation state emitted invoked field: %s", parts[0].Content)
+	}
+	msg.ToolResult.Invocation.OwnerStarted = false
+	msg.ToolResult.Invocation.Invoked = api.InvocationInvokedPtr(false)
+	parts = toolFeedbackParts(msg)
+	if !strings.Contains(parts[0].Content, `"invoked":false`) {
+		t.Fatalf("unstarted invocation omitted invoked:false: %s", parts[0].Content)
 	}
 }
 

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -208,6 +210,364 @@ func TestCredentialStoreSeatbeltKeychainAPIReadDoesNotPermitMutation(t *testing.
 	}
 	if got := strings.TrimSpace(run(read...)); got != value {
 		t.Fatalf("read grant changed fixture credential: %q", got)
+	}
+}
+
+// Block-scoped assertions isolate Seatbelt rule precedence.
+const (
+	blockAllowWrite = "(allow file-write*"
+	blockDenyWrite  = "(deny file-write*"
+)
+
+func profileBlock(t *testing.T, profile, opener string, from int) (body string, at int) {
+	t.Helper()
+	idx := strings.Index(profile[from:], opener)
+	if idx < 0 {
+		t.Fatalf("profile has no %s block:\n%s", opener, profile)
+	}
+	at = from + idx
+	rest := profile[at:]
+	if end := strings.Index(rest, ")\n("); end >= 0 {
+		return rest[:end], at
+	}
+	return rest, at
+}
+
+func profileBlockContaining(t *testing.T, profile, opener, needle string) (body string, at int) {
+	t.Helper()
+	for from := 0; from < len(profile); {
+		idx := strings.Index(profile[from:], opener)
+		if idx < 0 {
+			break
+		}
+		body, at = profileBlock(t, profile, opener, from)
+		if strings.Contains(body, needle) {
+			return body, at
+		}
+		from = at + len(body)
+	}
+	t.Fatalf("profile has no %s block containing %q:\n%s", opener, needle, profile)
+	return "", -1
+}
+
+func assertBlockCoversPath(t *testing.T, block, path, what string) {
+	t.Helper()
+	if !strings.Contains(block, `(subpath "`+fspath.CanonicalPath(path)+`")`) {
+		t.Fatalf("%s must cover %q, block was:\n%s", what, path, block)
+	}
+}
+
+func assertBlockMentions(t *testing.T, block, needle, what string) {
+	t.Helper()
+	if !strings.Contains(block, needle) {
+		t.Fatalf("%s must mention %q, block was:\n%s", what, needle, block)
+	}
+}
+
+func TestListenGrantProfileRules(t *testing.T) {
+	t.Parallel()
+	p, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkProxyOnly,
+		ProxyAddr: "127.0.0.1:8472", SocksProxyAddr: "127.0.0.1:8473",
+		LocalListen: true,
+	})
+	testutil.FailErr(t, "BuildProfile proxy-only+listen", err)
+	for _, want := range []string{
+		`(allow network-bind (local ip "localhost:*"))`,
+		`(allow network-inbound (local ip "localhost:*"))`,
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("granted profile missing %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, `(allow network-outbound (remote ip "*:*"))`) {
+		t.Fatalf("listen grant must not widen egress:\n%s", p)
+	}
+
+	pn, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkProxyOnly,
+		ProxyAddr: "127.0.0.1:8472", SocksProxyAddr: "127.0.0.1:8473",
+		LocalListen: true, LocalListenPorts: []uint16{8000, 9000},
+	})
+	testutil.FailErr(t, "BuildProfile narrowed listen", err)
+	for _, want := range []string{
+		`(allow network-bind (local ip "localhost:8000"))`,
+		`(allow network-inbound (local ip "localhost:8000"))`,
+		`(allow network-bind (local ip "localhost:9000"))`,
+	} {
+		if !strings.Contains(pn, want) {
+			t.Fatalf("narrowed profile missing %q:\n%s", want, pn)
+		}
+	}
+	if strings.Contains(pn, `"localhost:*"`) {
+		t.Fatalf("narrowed grant must not emit wildcard listener scope:\n%s", pn)
+	}
+
+	pu, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkProxyOnly,
+		ProxyAddr: "127.0.0.1:8472", SocksProxyAddr: "127.0.0.1:8473",
+	})
+	testutil.FailErr(t, "BuildProfile ungranted", err)
+	if strings.Contains(pu, "(allow network-bind") {
+		t.Fatalf("ungranted proxy-only profile carries listener authority:\n%s", pu)
+	}
+}
+
+func TestLoopbackConnectProfileIsIndependentAndPortNarrowed(t *testing.T) {
+	t.Parallel()
+	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkProxyOnly,
+		ProxyAddr: "127.0.0.1:8472", SocksProxyAddr: "127.0.0.1:8473",
+		LoopbackConnect: true, LoopbackConnectPorts: []uint16{8123},
+	})
+	testutil.FailErr(t, "build loopback profile", err)
+	if !strings.Contains(profile, `(allow network-outbound (remote ip "localhost:8123"))`) {
+		t.Fatalf("profile missing local destination rule:\n%s", profile)
+	}
+	for _, forbidden := range []string{
+		`(allow network-bind`, `(remote ip "localhost:8124")`, `(remote ip "*:*"))`,
+	} {
+		if strings.Contains(profile, forbidden) {
+			t.Fatalf("loopback grant widened unrelated authority %q:\n%s", forbidden, profile)
+		}
+	}
+}
+
+func TestBrowserProfileFollowsTheRequestedLoopbackPorts(t *testing.T) {
+	t.Parallel()
+	narrowed := confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkDeny,
+		Browser: true, LoopbackConnect: true, LoopbackConnectPorts: []uint16{8123},
+	}
+	profile, err := confine.BuildSeatbeltProfile(narrowed)
+	testutil.FailErr(t, "build narrowed browser profile", err)
+	if !strings.Contains(profile, `(allow network-outbound (remote ip "localhost:8123"))`) {
+		t.Fatalf("narrowed browser profile missing its reviewed port:\n%s", profile)
+	}
+	if strings.Contains(profile, `(allow network-outbound (remote ip "localhost:*"))`) {
+		t.Fatalf("narrowed browser profile still opened every local port:\n%s", profile)
+	}
+
+	floorC := confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkDeny,
+		Browser: true, LoopbackConnect: true,
+	}
+	floor, err := confine.BuildSeatbeltProfile(floorC)
+	testutil.FailErr(t, "build browser floor profile", err)
+	if !strings.Contains(floor, `(allow network-outbound (remote ip "localhost:*"))`) {
+		t.Fatalf("browser floor lost local reach:\n%s", floor)
+	}
+	if strings.Contains(floor, `(allow network-outbound (remote ip "*:*"))`) {
+		t.Fatalf("browser profile must never carry public egress:\n%s", floor)
+	}
+}
+
+func TestWriteRootsForBoundaryMatchesBuildSeatbeltProfile(t *testing.T) {
+	proj := t.TempDir()
+	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "/opt/customcache-1451")
+	roots, err := confine.WriteRootsForBoundary([]string{proj}, nil, "")
+	testutil.FailErr(t, "admit write roots", err)
+	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{proj}})
+	testutil.FailErr(t, "BuildSeatbeltProfile", err)
+	allowWrite, _ := profileBlock(t, profile, blockAllowWrite, 0)
+	for _, r := range roots {
+		assertBlockCoversPath(t, allowWrite, r, "write-root allow")
+	}
+	assertBlockCoversPath(t, allowWrite, "/opt/customcache-1451", "LYCAON_SANDBOX_WRITE_ROOTS extra")
+}
+
+func TestProcessControlOnlyWidensSignalsSeatbelt(t *testing.T) {
+	base := confine.Confinement{Roots: []string{t.TempDir()}, Network: confine.NetworkDeny}
+	ordinary, err := confine.BuildSeatbeltProfile(base)
+	testutil.FailErr(t, "ordinary profile", err)
+	base.ProcessControl = true
+	widened, err := confine.BuildSeatbeltProfile(base)
+	testutil.FailErr(t, "process-control profile", err)
+	if widened != strings.Replace(ordinary, "(allow signal (target same-sandbox))", "(allow signal)", 1) {
+		t.Fatal("process control changed something other than signal authority")
+	}
+	if _, err := confine.BuildSeatbeltProfile(confine.Confinement{HostExecution: true, Roots: []string{t.TempDir()}}); err == nil {
+		t.Fatal("host execution produced sandbox profile")
+	}
+}
+
+func TestReviewedWriteRootOverridesBaselineSeatbeltOrder(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", configDir)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/"} })
+	t.Cleanup(func() { confine.SetCredentialStorePathsSource(nil) })
+
+	readRoot := filepath.Join(home, "reviewed-read-root")
+	project := t.TempDir()
+	sink := filepath.Join(project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
+	p, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{project}, ReadRoots: []string{readRoot},
+		GrantedWriteRoots:    []string{readRoot},
+		ProtectedWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: sink}},
+	})
+	testutil.FailErr(t, "BuildSeatbeltProfile", err)
+
+	firstDeny, firstDenyAt := profileBlock(t, p, blockDenyWrite, 0)
+	assertBlockCoversPath(t, firstDeny, readRoot, "baseline read-root deny")
+	reviewedAllow, reviewedAllowAt := profileBlock(t, p, blockAllowWrite, firstDenyAt+len(firstDeny))
+	assertBlockCoversPath(t, reviewedAllow, readRoot, "reviewed write-root allow-back")
+	protectedDeny, protectedDenyAt := profileBlock(t, p, blockDenyWrite, reviewedAllowAt+len(reviewedAllow))
+	assertBlockCoversPath(t, protectedDeny, filepath.Join(home, ".aws"), "protected-store re-deny")
+	policyDeny, policyDenyAt := profileBlockContaining(t, p, blockDenyWrite, sink)
+	assertBlockMentions(t, policyDeny, sink, "agent-policy deny after protected grants")
+	if !(firstDenyAt < reviewedAllowAt && reviewedAllowAt < protectedDenyAt && protectedDenyAt < policyDenyAt) {
+		t.Fatalf("write authority layers out of order: baseline=%d reviewed=%d protected=%d policy=%d", firstDenyAt, reviewedAllowAt, protectedDenyAt, policyDenyAt)
+	}
+}
+
+func TestViewSeatbeltProfileRules(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve", err)
+	storage := filepath.Join(base, "storage")
+	testutil.FailErr(t, "mkdir", os.Mkdir(storage, 0o700))
+	alias := filepath.Join(base, "alias")
+	testutil.FailErr(t, "symlink", os.Symlink(storage, alias))
+	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{base}, View: confine.ViewBoundary{DeniedPaths: []string{alias}}})
+	testutil.FailErr(t, "profile", err)
+	if strings.Contains(profile, `"`+alias+`"`) {
+		t.Fatal("the profile names the alias")
+	}
+
+	listenerProfile, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{t.TempDir()}, LoopbackConnect: true,
+		View: confine.ViewBoundary{DeniedLoopbackPorts: []uint16{2049}},
+	})
+	testutil.FailErr(t, "profile", err)
+	allow := strings.Index(listenerProfile, `(allow network-outbound (remote ip "localhost:*"))`)
+	deny := strings.Index(listenerProfile, `(deny network-outbound (remote ip "localhost:2049"))`)
+	if allow < 0 || deny < allow {
+		t.Fatalf("listener denial must follow the loopback grant: allow=%d deny=%d", allow, deny)
+	}
+
+	renderNarrowed := func(ports ...uint16) string {
+		p, err := confine.BuildSeatbeltProfile(confine.Confinement{
+			Roots: []string{t.TempDir()}, LoopbackConnect: true, LoopbackConnectPorts: ports,
+			View: confine.ViewBoundary{DeniedLoopbackPorts: []uint16{2049}},
+		})
+		testutil.FailErr(t, "profile", err)
+		return p
+	}
+	if p := renderNarrowed(2049, 8080); strings.Contains(p, `(allow network-outbound (remote ip "localhost:2049"))`) || !strings.Contains(p, `(allow network-outbound (remote ip "localhost:8080"))`) {
+		t.Fatalf("narrowed grant: %s", p)
+	}
+	if p := renderNarrowed(2049); strings.Contains(p, `(allow network-outbound (remote ip "localhost:`) {
+		t.Fatalf("an emptied grant allows loopback: %s", p)
+	}
+
+	mountProfile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{t.TempDir()}})
+	testutil.FailErr(t, "profile", err)
+	for _, want := range []string{"(deny file-mount)", "(deny file-unmount)"} {
+		if !strings.Contains(mountProfile, want) {
+			t.Fatalf("profile lacks %s", want)
+		}
+	}
+}
+
+func TestPerActionSecretAndBrowserSeatbeltProfiles(t *testing.T) {
+	project := t.TempDir()
+	secret := filepath.Join(project, ".env.local")
+	testutil.FailErr(t, "create per-action secret fixture", os.WriteFile(secret, []byte("TOKEN=fixture\n"), 0o600))
+	c := confine.Confinement{ProjectID: "project", Roots: []string{project}, ReadDenyPaths: []string{secret}, Network: confine.NetworkDeny}
+	profile, err := confine.BuildSeatbeltProfile(c)
+	testutil.FailErr(t, "build per-action read-deny profile", err)
+	resolvedSecret := fspath.CanonicalPath(secret)
+	if !strings.Contains(profile, "(subpath \""+resolvedSecret+"\")") {
+		t.Fatalf("profile does not deny per-action secret read %q: %s", secret, profile)
+	}
+
+	admissiontest.Enable(t)
+	bc, ok := confine.BrowserConfinement(confine.Request{Roots: []string{project}})
+	if !ok || bc == nil {
+		t.Fatal("browser confinement unavailable")
+	}
+	p, err := confine.BuildSeatbeltProfile(*bc)
+	testutil.FailErr(t, "confine.BuildSeatbeltProfile failed", err)
+	for _, want := range []string{
+		"(allow process-info-pidinfo)",
+		"(allow iokit*)",
+		"(allow mach*)",
+		"(allow hid-control)",
+		"(allow file-map-executable)",
+		"(allow device-microphone)",
+		`(allow network-outbound (remote ip "localhost:*"))`,
+		"(deny default)",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("browser profile missing %q:\n%s", want, p)
+		}
+	}
+	for _, forbidden := range []string{
+		`(allow network-outbound (remote ip "*:*"))`,
+		`(remote tcp`,
+	} {
+		if strings.Contains(p, forbidden) {
+			t.Fatalf("browser profile widened public or proxy egress %q:\n%s", forbidden, p)
+		}
+	}
+}
+
+func TestDirectIPProfileRules(t *testing.T) {
+	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{"/proj"}, Network: confine.NetworkDirectIP})
+	testutil.FailErr(t, "BuildProfile direct", err)
+	if strings.Contains(profile, "(allow network*)") {
+		t.Fatalf("direct profile must not contain network*:\n%s", profile)
+	}
+	if strings.Contains(profile, "(allow network-outbound)\n") || strings.Contains(profile, "(allow network-outbound )") {
+		t.Fatalf("direct profile must not bare-allow network-outbound:\n%s", profile)
+	}
+	if strings.Contains(profile, "(allow network-outbound (subpath") {
+		t.Fatalf("direct profile must not use socket subpath:\n%s", profile)
+	}
+	if !strings.Contains(profile, `(allow network-outbound (remote ip "*:*"))`) {
+		t.Fatalf("direct profile missing remote IP rule:\n%s", profile)
+	}
+
+	narrowed, err := confine.BuildSeatbeltProfile(confine.Confinement{
+		Roots: []string{"/proj"}, Network: confine.NetworkDirectIP,
+		DirectIPPermits: []confine.DirectIPPermit{{Protocol: "udp", Port: 123}},
+	})
+	testutil.FailErr(t, "BuildProfile narrowed", err)
+	if !strings.Contains(narrowed, `(remote udp "*:123")`) {
+		t.Fatalf("narrowed profile must emit the declared transport: %s", narrowed)
+	}
+	if strings.Contains(narrowed, `(remote ip "*:*")`) {
+		t.Fatalf("narrowed profile must not keep the wide-open allowance: %s", narrowed)
+	}
+
+	dir := shortTempDir(t)
+	sockPath := filepath.Join(dir, "svc.sock")
+	listenUnix(t, sockPath)
+	resolvedSock, err := filepath.EvalSymlinks(sockPath)
+	testutil.FailErr(t, "eval socket", err)
+	grant, err := captureSocketGrant(t, sockPath, resolvedSock)
+	testutil.FailErr(t, "capture reviewed socket", err)
+	c := confine.Confinement{Roots: []string{dir}, Network: confine.NetworkDeny, SocketGrants: []confine.SocketGrant{grant}}
+	lease, err := confine.BindAction(&c, confine.EgressCommand{ToolCallID: t.Name()})
+	testutil.FailErr(t, "bind socket endpoints", err)
+	t.Cleanup(func() { _ = lease.Close(t.Context()) })
+	args, _, err := confine.ResolveSocketArguments(&c, []string{"{{paintedwolf-socket:" + grant.ApprovedPath + "}}"}, nil)
+	testutil.FailErr(t, "resolve socket endpoint", err)
+	want, err := filepath.EvalSymlinks(args[0])
+	testutil.FailErr(t, "resolve endpoint literal", err)
+	profile, err = confine.BuildSeatbeltProfile(c)
+	testutil.FailErr(t, "BuildProfile with socket grant", err)
+	if !strings.Contains(profile, `(allow network-outbound (literal "`+want+`"))`) {
+		t.Fatalf("socket grant missing its exact literal:\n%s", profile)
+	}
+	for _, line := range strings.Split(profile, "\n") {
+		if !strings.HasPrefix(line, "(allow network") {
+			continue
+		}
+		if !strings.HasPrefix(line, "(allow network-outbound (literal ") {
+			t.Errorf("socket-only profile allows network beyond exact literals: %s", line)
+		}
 	}
 }
 

@@ -55,7 +55,6 @@ func (m *Host) SetWorkerQueue(q WorkerCycleLister, branches workerworkspace.Bran
 		m.Workers.Workspaces.SetTasks(q)
 		m.Workers.Workspaces.SetBranches(branches)
 		m.Coordinator.Guidance.SetWorkers(q)
-		m.Coordinator.ProgressClosure.SetTasks(q)
 		m.Coordinator.Loading.SetWorkers(q)
 		m.Runner.Transcript.SetWorkers(q)
 	}

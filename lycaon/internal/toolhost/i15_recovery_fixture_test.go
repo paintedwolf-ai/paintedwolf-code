@@ -240,7 +240,7 @@ func (h *i15Host) call(t *testing.T, ctx context.Context, source string) (string
 	tc.Identity.SessionID = h.env.sessionID
 	tc.Identity.ToolCallID = callID
 	tc.Identity.UserTurn = 1
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, h.recorder, testdbseed.DefaultProjectID, h.env.sessionID, "", callID, "command", parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir = h.env.scratchDir
 	tc.Host.SessionOutputDir = h.env.outputDir
 	tc.Local.OwnedLoopbackPorts = append([]uint16(nil), h.env.ownedPorts...)

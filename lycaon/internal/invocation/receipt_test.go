@@ -1,13 +1,16 @@
 package invocation_test
 
 import (
+	"database/sql"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
 )
 
 func TestSQLRecorderRejectsNilDatabase(t *testing.T) {
@@ -50,7 +53,7 @@ func TestSQLRecorderSettlesContractReceipt(t *testing.T) {
 		EvidenceKind: string(contract.Evidence()), EvidenceRef: "message-1", OwnerRef: "job-1",
 	})
 	testutil.FailErr(t, "settle receipt", err)
-	if settled.Status != api.InvocationStatusCompleted || settled.Evidence.OwnerRef != "job-1" || !settled.Invoked {
+	if settled.Status != api.InvocationStatusCompleted || settled.Evidence.OwnerRef != "job-1" || !settled.WasInvoked() {
 		t.Fatalf("settled receipt = %+v", settled)
 	}
 	if _, err := recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
@@ -207,5 +210,134 @@ func TestSQLRecorderRefusesUnknownSourceVerdict(t *testing.T) {
 		SourceVerdict: "probably-fine",
 	}); err == nil {
 		t.Fatal("ledger accepted a verdict that is not a terminal reading")
+	}
+}
+
+func TestSQLRecorderInterruptsByStartStateAndRecoveryPolicy(t *testing.T) {
+	for _, toolName := range []string{"read", "write"} {
+		for _, stage := range []string{"before_start", "during_work", "after_work"} {
+			for _, mode := range []string{"restart", "user_stop"} {
+				t.Run(toolName+"/"+stage+"/"+mode, func(t *testing.T) {
+					database := testdbfixture.Open(t, "store.db")
+					testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
+					contract, ok := toolcontract.Lookup(toolName)
+					if !ok {
+						t.Fatalf("%s contract is not declared", toolName)
+					}
+					recorder := invocation.NewSQLRecorder(database)
+					receipt, err := recorder.Begin(t.Context(), invocation.Start{
+						ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1",
+						ToolCallID: "call-1", ToolName: toolName,
+						Args: map[string]any{"path": "README.md"}, Contract: contract,
+					})
+					testutil.FailErr(t, "begin receipt", err)
+					if !receipt.NotInvoked() || receipt.OwnerStarted {
+						t.Fatalf("new receipt = %+v, want owner_started=false invoked=false", receipt)
+					}
+					if stage == "during_work" || stage == "after_work" {
+						testutil.FailErr(t, "mark started", recorder.MarkStarted(t.Context(), receipt.ID))
+					}
+					if stage == "after_work" {
+						_, err = recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
+							Status: api.InvocationStatusCompleted, Invoked: true,
+							EvidenceKind: string(contract.Evidence()),
+						})
+						testutil.FailErr(t, "settle receipt", err)
+					}
+					var count int64
+					if mode == "restart" {
+						count, err = recorder.InterruptRunning(t.Context())
+					} else {
+						count, err = recorder.InterruptRunningSession(t.Context(), "session-1")
+					}
+					testutil.FailErr(t, "interrupt receipts", err)
+					items, err := recorder.ListSession(t.Context(), "session-1")
+					testutil.FailErr(t, "list receipts", err)
+					if len(items) != 1 {
+						t.Fatalf("items = %d, want 1", len(items))
+					}
+					got := items[0]
+					switch stage {
+					case "before_start":
+						if count != 1 || got.Status != api.InvocationStatusInterrupted || got.OwnerStarted || !got.NotInvoked() {
+							t.Fatalf("before_start receipt = %+v (count=%d)", got, count)
+						}
+						if got.Failure == nil || !got.Failure.Retryable {
+							t.Fatalf("before_start failure = %+v, want retryable=true", got.Failure)
+						}
+						if err := recorder.MarkStarted(t.Context(), receipt.ID); err == nil {
+							t.Fatal("MarkStarted succeeded after interruption")
+						}
+					case "during_work":
+						wantRetryable := contract.Recovery() == toolcontract.RecoveryNone
+						if count != 1 || got.Status != api.InvocationStatusInterrupted || !got.OwnerStarted || !got.InvokedUnknown() {
+							t.Fatalf("during_work receipt = %+v (count=%d)", got, count)
+						}
+						if got.Failure == nil || got.Failure.Retryable != wantRetryable {
+							t.Fatalf("during_work failure = %+v, want retryable=%v", got.Failure, wantRetryable)
+						}
+					case "after_work":
+						if count != 0 || got.Status != api.InvocationStatusCompleted || !got.OwnerStarted || !got.WasInvoked() || got.Failure != nil {
+							t.Fatalf("after_work receipt = %+v (count=%d)", got, count)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestSQLInterruptRetryableMatchesContractAcrossEveryPolicyAndStartState(t *testing.T) {
+	for _, scope := range []string{"global", "session"} {
+		for _, policy := range toolcontract.AllRecoveryPolicyValues() {
+			for _, ownerStarted := range []bool{false, true} {
+				name := scope + "/" + string(policy) + "/started="
+				if ownerStarted {
+					name += "true"
+				} else {
+					name += "false"
+				}
+				t.Run(name, func(t *testing.T) {
+					database := testdbfixture.Open(t, "store.db")
+					testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
+					q := db.New(database)
+					id := "rcpt-" + scope + "-" + string(policy)
+					startedInt := int64(0)
+					invoked := sql.NullInt64{Int64: 0, Valid: true}
+					if ownerStarted {
+						startedInt = 1
+						invoked = sql.NullInt64{}
+					}
+					_, err := database.ExecContext(t.Context(), `
+						INSERT INTO invocation_receipts (
+							id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest,
+							owner, lifecycle, reversibility, evidence_policy, recovery_policy,
+							status, owner_started, invoked, started_at
+						) VALUES (?, ?, ?, 'tc-1', 'write', 'cd', 'ad', 'filesystem', 'effect_attempt', 'reversible', 'attempt', ?, 'running', ?, ?, '2026-01-01T00:00:00Z')`,
+						id, testdbseed.DefaultProjectID, "session-1", string(policy), startedInt, invoked)
+					testutil.FailErr(t, "seed running receipt", err)
+
+					settledAt := sql.NullString{String: "2026-01-01T00:01:00Z", Valid: true}
+					var count int64
+					if scope == "global" {
+						count, err = q.InterruptRunningInvocationReceipts(t.Context(), settledAt)
+					} else {
+						count, err = q.InterruptRunningSessionInvocationReceipts(t.Context(), db.InterruptRunningSessionInvocationReceiptsParams{
+							SettledAt: settledAt, SessionID: "session-1",
+						})
+					}
+					testutil.FailErr(t, "interrupt running receipts", err)
+					if count != 1 {
+						t.Fatalf("interrupted count = %d, want 1", count)
+					}
+					row, err := q.GetInvocationReceipt(t.Context(), id)
+					testutil.FailErr(t, "read interrupted receipt", err)
+					want := toolcontract.InterruptedRetryable(policy, ownerStarted)
+					if (row.FailureRetryable == 1) != want {
+						t.Fatalf("SQL failure_retryable = %d, want %v (policy=%s ownerStarted=%v)", row.FailureRetryable, want, policy, ownerStarted)
+					}
+				})
+			}
+		}
 	}
 }

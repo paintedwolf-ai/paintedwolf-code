@@ -385,6 +385,12 @@ func (c Contract) Recovery() RecoveryPolicy {
 	}
 }
 
+// InterruptedRetryable reports whether an interrupted call may be repeated:
+// true when execution never started or the recovery policy is none.
+func InterruptedRetryable(policy RecoveryPolicy, ownerStarted bool) bool {
+	return !ownerStarted || policy == RecoveryNone
+}
+
 // Digest binds invocation receipts to execution and recovery policy.
 func (c Contract) Digest() string {
 	fields := []string{

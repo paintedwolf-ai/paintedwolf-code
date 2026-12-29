@@ -167,7 +167,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 		if got := DeliveredInstructions(recipientProfile, admitted.ID, requests[admitted.ID], known); len(got) != 1 || !got[0].Offered {
 			t.Errorf("admitted request lost the specific action: %v", got)
 		}
-		if len(repairedAdmitted.receipts) != 1 || repairedAdmitted.receipts[0].Status != api.InvocationStatusCompleted || !repairedAdmitted.receipts[0].Invoked {
+		if len(repairedAdmitted.receipts) != 1 || repairedAdmitted.receipts[0].Status != api.InvocationStatusCompleted || !repairedAdmitted.receipts[0].WasInvoked() {
 			t.Errorf("admitted call did not complete through its owner: %+v", repairedAdmitted.receipts)
 		}
 	})
@@ -179,7 +179,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 		}
 		r := declined.receipts[0]
 		decline := rejectinventory.Witness{Tool: r.Tool, Recipient: recipientProfile, State: admitted.ID, Inputs: fixture.Args(),
-			Code: r.Failure.Code, FailureClass: r.Failure.Class, Status: string(r.Status), Invoked: r.Invoked}
+			Code: r.Failure.Code, FailureClass: r.Failure.Class, Status: string(r.Status), Invoked: r.WasInvoked()}
 		if r.Isolation != nil {
 			decline.Disposition = r.Isolation.Disposition
 		}
@@ -191,7 +191,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 		if !disc.Pass || !guide.Pass {
 			t.Errorf("a later decline contradicted an earlier offer: discovery %v guidance %v", disc.Findings, guide.Findings)
 		}
-		if r.Invoked || r.Status != api.InvocationStatusRejected {
+		if r.WasInvoked() || r.Status != api.InvocationStatusRejected {
 			t.Errorf("declined receipt = %+v, want a rejected receipt the owner never ran", r)
 		}
 	})

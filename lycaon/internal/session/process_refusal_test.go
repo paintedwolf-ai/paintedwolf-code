@@ -315,6 +315,9 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 			manager := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 			recorder := invocation.NewSQLRecorder(database)
 			manager.SetInvocationRecorder(recorder)
+			hints, err := guidance.LoadHintConfigStock()
+			testutil.FailErr(t, "load stock hints", err)
+			manager.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create interrupted session", err)
 			for _, tool := range []string{"read", "command", "http_request"} {

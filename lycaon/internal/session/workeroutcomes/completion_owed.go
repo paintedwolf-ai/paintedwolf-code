@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,11 +43,6 @@ type CompletionObservation struct {
 	HasNotice bool
 	Attempt   int
 	Decision  api.WorkerDecisionRequest
-}
-
-// ProgressClosureReader inspects the session's progress closure latch.
-type ProgressClosureReader interface {
-	Baseline(rootID string) (guard.ProgressClosureBaseline, bool)
 }
 
 // ResultFactsLookup reads live disposition and acknowledgement state for a job
@@ -98,10 +90,6 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
-	closure := m.closureArmedForJob(ctx, sessionID, jobID)
-	if closure {
-		facts.Acknowledged = false
-	}
 	if m.decisions != nil {
 		_, pending, err := m.decisions.GetByJob(ctx, jobID)
 		if err != nil {
@@ -116,7 +104,7 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 		}
 		facts.Presented = presented
 	}
-	return closure || facts.Owed(), facts, nil
+	return facts.Owed(), facts, nil
 }
 
 // ObserveCompletion takes a single coherent live snapshot of jobID for kick
@@ -188,13 +176,6 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
-	closure := m.closureArmedForJob(ctx, sessionID, jobID)
-	if closure {
-		facts.Acknowledged = false
-		if notice != nil {
-			notice["acknowledged"] = false
-		}
-	}
 	if m.decisions != nil {
 		req, pending, err := m.decisions.GetByJob(ctx, jobID)
 		if err != nil {
@@ -219,28 +200,13 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 		facts.Presented = presented
 	}
 	return CompletionObservation{
-		Owed:      closure || facts.Owed(),
+		Owed:      facts.Owed(),
 		Facts:     facts,
 		Notice:    notice,
 		HasNotice: hasNotice,
 		Attempt:   attempt,
 		Decision:  decision,
 	}, nil
-}
-
-func (m *Results) closureArmedForJob(ctx context.Context, sessionID, jobID string) bool {
-	if m == nil || m.closure == nil || jobID == "" {
-		return false
-	}
-	rootID := strings.TrimSpace(sessionID)
-	if rootID == "" {
-		return false
-	}
-	if m.sessions != nil {
-		rootID = sessiontree.RootID(ctx, m.sessions, rootID)
-	}
-	baseline, armed := m.closure.Baseline(rootID)
-	return armed && slices.Contains(baseline.JobIDs, jobID)
 }
 
 func normalizeResultDisposition(disp string) string {

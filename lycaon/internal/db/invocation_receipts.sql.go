@@ -14,8 +14,8 @@ const createInvocationReceipt = `-- name: CreateInvocationReceipt :exec
 INSERT INTO invocation_receipts (
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
     contract_digest, args_digest, owner, lifecycle, reversibility,
-    evidence_policy, recovery_policy, status, invoked, started_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?)
+    evidence_policy, recovery_policy, status, owner_started, invoked, started_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, 0, ?)
 `
 
 type CreateInvocationReceiptParams struct {
@@ -59,7 +59,7 @@ const getInvocationReceipt = `-- name: GetInvocationReceipt :one
 SELECT
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
     contract_digest, args_digest, owner, lifecycle, reversibility,
-    evidence_policy, recovery_policy, status, invoked, evidence_kind,
+    evidence_policy, recovery_policy, status, owner_started, invoked, evidence_kind,
 	evidence_ref, owner_ref, source_revision, source_root_digest, source_verdict,
 	isolation_code, isolation_disposition,
 	failure_code, failure_class, failure_retryable, failure_owner_ref, started_at, settled_at
@@ -85,6 +85,7 @@ func (q *Queries) GetInvocationReceipt(ctx context.Context, id string) (Invocati
 		&i.EvidencePolicy,
 		&i.RecoveryPolicy,
 		&i.Status,
+		&i.OwnerStarted,
 		&i.Invoked,
 		&i.EvidenceKind,
 		&i.EvidenceRef,
@@ -106,8 +107,18 @@ func (q *Queries) GetInvocationReceipt(ctx context.Context, id string) (Invocati
 
 const interruptRunningInvocationReceipts = `-- name: InterruptRunningInvocationReceipts :execrows
 UPDATE invocation_receipts
-SET status = 'interrupted', evidence_kind = 'recovery', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+SET status = 'interrupted',
+	evidence_kind = 'recovery',
+	invoked = CASE WHEN owner_started = 1 THEN NULL ELSE 0 END,
+	failure_code = 'TOOL_OWNER_INTERRUPTED',
+	failure_class = 'interrupted',
+	failure_retryable = CASE
+		WHEN owner_started = 0 THEN 1
+		WHEN recovery_policy = 'none' THEN 1
+		ELSE 0
+	END,
+	failure_owner_ref = owner,
+	settled_at = ?
 WHERE status = 'running'
 `
 
@@ -121,8 +132,18 @@ func (q *Queries) InterruptRunningInvocationReceipts(ctx context.Context, settle
 
 const interruptRunningSessionInvocationReceipts = `-- name: InterruptRunningSessionInvocationReceipts :execrows
 UPDATE invocation_receipts
-SET status = 'interrupted', evidence_kind = 'user_stop', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+SET status = 'interrupted',
+	evidence_kind = 'user_stop',
+	invoked = CASE WHEN owner_started = 1 THEN NULL ELSE 0 END,
+	failure_code = 'TOOL_OWNER_INTERRUPTED',
+	failure_class = 'interrupted',
+	failure_retryable = CASE
+		WHEN owner_started = 0 THEN 1
+		WHEN recovery_policy = 'none' THEN 1
+		ELSE 0
+	END,
+	failure_owner_ref = owner,
+	settled_at = ?
 WHERE session_id = ? AND status = 'running'
 `
 
@@ -143,7 +164,7 @@ const listSessionInvocationReceipts = `-- name: ListSessionInvocationReceipts :m
 SELECT
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
     contract_digest, args_digest, owner, lifecycle, reversibility,
-    evidence_policy, recovery_policy, status, invoked, evidence_kind,
+    evidence_policy, recovery_policy, status, owner_started, invoked, evidence_kind,
 	evidence_ref, owner_ref, source_revision, source_root_digest, source_verdict,
 	isolation_code, isolation_disposition,
 	failure_code, failure_class, failure_retryable, failure_owner_ref, started_at, settled_at
@@ -176,6 +197,7 @@ func (q *Queries) ListSessionInvocationReceipts(ctx context.Context, sessionID s
 			&i.EvidencePolicy,
 			&i.RecoveryPolicy,
 			&i.Status,
+			&i.OwnerStarted,
 			&i.Invoked,
 			&i.EvidenceKind,
 			&i.EvidenceRef,
@@ -209,7 +231,7 @@ const listSessionInvocationReceiptsAfterKeyset = `-- name: ListSessionInvocation
 SELECT
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
     contract_digest, args_digest, owner, lifecycle, reversibility,
-    evidence_policy, recovery_policy, status, invoked, evidence_kind,
+    evidence_policy, recovery_policy, status, owner_started, invoked, evidence_kind,
 	evidence_ref, owner_ref, source_revision, source_root_digest, source_verdict,
 	isolation_code, isolation_disposition,
 	failure_code, failure_class, failure_retryable, failure_owner_ref, started_at, settled_at
@@ -256,6 +278,7 @@ func (q *Queries) ListSessionInvocationReceiptsAfterKeyset(ctx context.Context, 
 			&i.EvidencePolicy,
 			&i.RecoveryPolicy,
 			&i.Status,
+			&i.OwnerStarted,
 			&i.Invoked,
 			&i.EvidenceKind,
 			&i.EvidenceRef,
@@ -289,7 +312,7 @@ const listSessionInvocationReceiptsFirstPage = `-- name: ListSessionInvocationRe
 SELECT
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
     contract_digest, args_digest, owner, lifecycle, reversibility,
-    evidence_policy, recovery_policy, status, invoked, evidence_kind,
+    evidence_policy, recovery_policy, status, owner_started, invoked, evidence_kind,
 	evidence_ref, owner_ref, source_revision, source_root_digest, source_verdict,
 	isolation_code, isolation_disposition,
 	failure_code, failure_class, failure_retryable, failure_owner_ref, started_at, settled_at
@@ -328,6 +351,7 @@ func (q *Queries) ListSessionInvocationReceiptsFirstPage(ctx context.Context, ar
 			&i.EvidencePolicy,
 			&i.RecoveryPolicy,
 			&i.Status,
+			&i.OwnerStarted,
 			&i.Invoked,
 			&i.EvidenceKind,
 			&i.EvidenceRef,
@@ -362,7 +386,7 @@ SELECT
     receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
     receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
     receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
-    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
+    receipt.recovery_policy, receipt.status, receipt.owner_started, receipt.invoked, receipt.evidence_kind,
     receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
     receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
     receipt.isolation_disposition, receipt.failure_code,
@@ -422,6 +446,7 @@ func (q *Queries) ListSessionSettledInvocationReceiptsWithoutResult(ctx context.
 			&i.EvidencePolicy,
 			&i.RecoveryPolicy,
 			&i.Status,
+			&i.OwnerStarted,
 			&i.Invoked,
 			&i.EvidenceKind,
 			&i.EvidenceRef,
@@ -456,7 +481,7 @@ SELECT
     receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
     receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
     receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
-    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
+    receipt.recovery_policy, receipt.status, receipt.owner_started, receipt.invoked, receipt.evidence_kind,
     receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
     receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
     receipt.isolation_disposition, receipt.failure_code,
@@ -515,6 +540,7 @@ func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context
 			&i.EvidencePolicy,
 			&i.RecoveryPolicy,
 			&i.Status,
+			&i.OwnerStarted,
 			&i.Invoked,
 			&i.EvidenceKind,
 			&i.EvidenceRef,
@@ -544,18 +570,45 @@ func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context
 	return items, nil
 }
 
+const markInvocationReceiptStarted = `-- name: MarkInvocationReceiptStarted :execrows
+UPDATE invocation_receipts
+SET owner_started = 1, invoked = NULL
+WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) MarkInvocationReceiptStarted(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markInvocationReceiptStarted, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const settleInvocationReceipt = `-- name: SettleInvocationReceipt :execrows
 UPDATE invocation_receipts
-SET status = ?, invoked = ?, evidence_kind = ?, evidence_ref = ?, owner_ref = ?,
-	failure_code = ?, failure_class = ?, failure_retryable = ?, failure_owner_ref = ?,
-	isolation_code = ?, isolation_disposition = ?,
-	source_revision = ?, source_root_digest = ?, source_verdict = ?, settled_at = ?
-WHERE id = ? AND status = 'running'
+SET status = ?1,
+	owner_started = CASE WHEN owner_started = 1 OR CAST(?2 AS INTEGER) = 1 THEN 1 ELSE 0 END,
+	invoked = ?3,
+	evidence_kind = ?4,
+	evidence_ref = ?5,
+	owner_ref = ?6,
+	failure_code = ?7,
+	failure_class = ?8,
+	failure_retryable = ?9,
+	failure_owner_ref = ?10,
+	isolation_code = ?11,
+	isolation_disposition = ?12,
+	source_revision = ?13,
+	source_root_digest = ?14,
+	source_verdict = ?15,
+	settled_at = ?16
+WHERE id = ?17 AND status = 'running'
 `
 
 type SettleInvocationReceiptParams struct {
 	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
+	OwnerStarted         int64          `json:"owner_started"`
+	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
 	OwnerRef             string         `json:"owner_ref"`
@@ -575,6 +628,7 @@ type SettleInvocationReceiptParams struct {
 func (q *Queries) SettleInvocationReceipt(ctx context.Context, arg SettleInvocationReceiptParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, settleInvocationReceipt,
 		arg.Status,
+		arg.OwnerStarted,
 		arg.Invoked,
 		arg.EvidenceKind,
 		arg.EvidenceRef,

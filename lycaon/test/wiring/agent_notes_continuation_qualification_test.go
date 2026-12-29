@@ -1144,7 +1144,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 					Tool:           "command",
 					Outcome:        wire.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("evict-step-%02d output: %s", i, strings.Repeat("measurement-data ", 160)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("evict-rcpt-%02d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("evict-rcpt-%02d", i), ToolCallID: callID, Tool: "command", Invoked: wire.InvocationInvokedPtr(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("evict-prog-%02d", i), ParentReceiptID: fmt.Sprintf("evict-rcpt-%02d", i), State: "completed", StatusCode: &exitZero},
 				},
 			},
