@@ -145,10 +145,24 @@ impl UpdateService {
             _lease: launch.lease,
         }
     }
-    pub async fn automatic_install_ready(&self) -> bool {
+    pub(crate) async fn automatic_install_ready_with(
+        &self,
+        supported: bool,
+        dir: &std::path::Path,
+    ) -> bool {
         let mut inner = self.inner.lock().await;
-        inner.state.refresh_capabilities(installer::supported());
-        inner.state.capabilities.can_install_automatically
+        inner.state.refresh_capabilities(supported);
+        if !inner.state.capabilities.can_install_automatically {
+            return false;
+        }
+        persistence::automatic_updates_allowed_in(dir, inner.state.automatic_updates_enabled)
+    }
+    pub async fn automatic_install_ready(&self) -> bool {
+        let Ok(dir) = persistence::preferences_dir() else {
+            return false;
+        };
+        self.automatic_install_ready_with(installer::supported(), &dir)
+            .await
     }
     /// Drains engine starts in flight and refuses new ones until startup finishes again.
     pub async fn close_startup(&self) {

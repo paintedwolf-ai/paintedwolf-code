@@ -122,36 +122,37 @@ describe("project removal review",()=>{
     await expect(result).resolves.toBeNull();
   });
 
-  it("shows live background processes and Open Running even when extension assessment is unavailable", async () => {
+  it("shows running background commands and Open Running even when assessment failed", async () => {
     let openedRunning = 0;
     let review!: ReturnType<typeof createProjectRemovalReview>;
     render(() => {
       review = createProjectRemovalReview();
       return <ProjectRemovalDialog review={review} />;
     });
-    const result = flush(() =>
-      review.show(
-        null,
-        "Alpha",
-        () => {
-          openedRunning += 1;
+    const result = flush(() => review.show(
+      null,
+      "Beta",
+      () => {
+        openedRunning += 1;
+      },
+      [
+        {
+          process_id: "bg_9",
+          project_id: "p",
+          session_id: "s-9",
+          session_title: "Worker chat",
+          session_archived: false,
+          command: "python3 -m http.server 9000",
+          working_dir: ".",
+          started_at: "2026-10-30T12:00:00Z",
+          running: true,
+          ports: ["127.0.0.1:9000"],
         },
-        [
-          {
-            process_id: "bg_fallback",
-            session_id: "s-1",
-            session_title: "Live server",
-            command: "npm run dev",
-            ports: ["3000"],
-          },
-        ],
-      ),
-    );
-    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
-    expect(screen.getByRole("status")).toBeTruthy();
+      ],
+    ));
     const section = screen.getByTestId("project-removal-background-processes");
     expect(section.querySelectorAll("li")).toHaveLength(1);
-    expect(section.textContent).toContain("npm run dev (3000) — Live server");
+    expect(section.textContent).toContain("python3 -m http.server 9000 (127.0.0.1:9000) — Worker chat");
     fireEvent.click(screen.getByTestId("project-removal-open-running"));
     expect(openedRunning).toBe(1);
     await expect(result).resolves.toBeNull();

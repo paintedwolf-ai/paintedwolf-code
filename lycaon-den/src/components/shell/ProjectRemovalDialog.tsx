@@ -1,7 +1,12 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
-import type { ProjectRemovalAssessment, ProjectRemovalCheck, ProjectRemovalReason } from "../../api/types.ts";
+import type {
+  ProjectBackgroundProcess,
+  ProjectRemovalAssessment,
+  ProjectRemovalCheck,
+  ProjectRemovalReason,
+} from "../../api/types.ts";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
-import { formatBackgroundCommandWithChat, type RunningCommandSummary } from "../../session/confirm-chat-delete.ts";
+import { formatBackgroundCommandWithChat } from "../../session/confirm-chat-delete.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -12,9 +17,9 @@ import { PROJECT_REMOVAL_CHECK_STATE } from "../../api/vocab.generated.ts";
 
 type Review = {
   assessment: ProjectRemovalAssessment | null;
+  backgroundProcesses?: readonly ProjectBackgroundProcess[];
   projectName: string;
   onOpenRunning?: () => void;
-  backgroundProcesses?: readonly RunningCommandSummary[];
   resolve: (ids: string[] | null) => void;
 };
 
@@ -42,11 +47,11 @@ export function createProjectRemovalReview() {
       assessment: ProjectRemovalAssessment | null,
       projectName = "this project",
       onOpenRunning?: () => void,
-      backgroundProcesses?: readonly RunningCommandSummary[],
+      backgroundProcesses?: readonly ProjectBackgroundProcess[],
     ): Promise<string[] | null> => {
       if (disposed) return Promise.resolve(null);
       return new Promise((resolve) => {
-        const request = { assessment, projectName, onOpenRunning, backgroundProcesses, resolve };
+        const request = { assessment, backgroundProcesses, projectName, onOpenRunning, resolve };
         if (active) queue.push(request);
         else {
           active = request;
@@ -91,7 +96,7 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
   return (
     <Show when={props.review.pending()} keyed>{(request) => {
       const backgroundProcesses = () =>
-        request.assessment?.background_processes ?? request.backgroundProcesses ?? [];
+        request.backgroundProcesses ?? request.assessment?.background_processes ?? [];
       return (
       <ResidentPortal mount={document.body}>
         <div class="den-dialog-backdrop">

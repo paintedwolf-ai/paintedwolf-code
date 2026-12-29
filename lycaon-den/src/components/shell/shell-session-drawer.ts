@@ -54,6 +54,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
     createSignal<WorkerDrawerFocus>(null);
   let returnFocusEl: HTMLElement | null = null;
   let returnScrollTop: number | null = null;
+  let notificationVisit = 0;
 
   const clearReturnAnchor = () => {
     returnFocusEl = null;
@@ -100,6 +101,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
   const openNotificationSession = (sessionId: string) => {
     const sid = sessionId.trim();
     if (!sid) return;
+    const visit = ++notificationVisit;
 
     const direct = recents.state.recents.find((r) => r.sessionId === sid);
     if (direct) {
@@ -131,19 +133,18 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
       title: "",
     };
     const workerId = worker.id;
+    const isVisitCurrent = () => {
+      if (visit !== notificationVisit) return false;
+      const chat = activeChat();
+      return chat?.projectId === projectId && chat?.sessionId === parentSessionId;
+    };
     void Promise.resolve(resumeSession(row)).then((admitted) => {
-      if (admitted === false) return;
+      if (admitted === false || !isVisitCurrent()) return;
       queueMicrotask(() => {
-        const current = activeChat();
-        if (
-          current?.projectId !== projectId ||
-          current.sessionId !== parentSessionId
-        ) {
-          return;
-        }
+        if (!isVisitCurrent()) return;
         openWorkers(workerId);
       });
-    });
+    }, () => undefined);
   };
 
   const openWorklog = () => {

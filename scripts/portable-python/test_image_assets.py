@@ -16,6 +16,7 @@ from image_assets import (
     apply_wasi_package_patches,
     resolve_builder_layout,
     write_standalone_marker,
+    write_third_party_notices,
 )
 
 
@@ -216,6 +217,103 @@ class TestImageAssetsFpdfPatch(unittest.TestCase):
                 for name in list(sys.modules):
                     if name == mod_prefix or name.startswith(f"{mod_prefix}."):
                         sys.modules.pop(name, None)
+
+
+class TestThirdPartyNoticesSourceControls(unittest.TestCase):
+    def _synthetic_interpreter(self) -> dict[str, object]:
+        return {
+            "version": "3.99.1",
+            "wasi_sdk": "99.0",
+            "builtin_extensions": {
+                "zlib": "9.1.0",
+                "bzip2": "9.2.0",
+                "sqlite3": "9.3.0",
+                "libjpeg": "9z",
+                "libxml2": "9.4.0",
+                "libxslt": "9.5.0",
+                "pillow": "9.6.0",
+                "lxml": "9.7.0",
+                "regex": "9.8.0",
+                "numpy": "9.9.0",
+                "pandas": "9.10.0",
+            },
+        }
+
+    def _dist(self, name: str, version: str) -> dict[str, object]:
+        return {
+            "name": name,
+            "normalized_name": name.lower(),
+            "version": version,
+            "license": "MIT",
+            "public": True,
+            "source_url": f"https://example.invalid/{name.lower()}-{version}.whl",
+        }
+
+    def test_notices_track_interpreter_sdk_and_builtin_metadata_dynamically(self) -> None:
+        interp = self._synthetic_interpreter()
+        dists = [self._dist("Pillow", "9.6.0"), self._dist("PyYAML", "8.0.0")]
+        with tempfile.TemporaryDirectory() as td:
+            rel = write_third_party_notices(Path(td), dists, [], locked=dists, interpreter=interp)
+            text = (Path(td) / rel).read_text(encoding="utf-8")
+        self.assertIn("- CPython 3.99.1 (PSF-2.0)", text)
+        self.assertIn("- WASI-SDK 99.0 / wasi-libc", text)
+        self.assertIn("- zlib 9.1.0 ", text)
+        self.assertIn("- libxml2 9.4.0 & libxslt 9.5.0 ", text)
+        self.assertIn("- Pillow 9.6.0 built-in PIL._imaging", text)
+        self.assertIn("- pandas 9.10.0 built-in WASI", text)
+
+    def test_missing_duplicated_and_wrong_version_source_controls_fail_closed(self) -> None:
+        interp = self._synthetic_interpreter()
+        base_dist = self._dist("PyYAML", "8.0.0")
+        pillow_dist = self._dist("Pillow", "9.6.0")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Missing interpreter version, SDK, or builtin key.
+            bad_no_ver = {**interp, "version": ""}
+            bad_no_sdk = {**interp, "wasi_sdk": ""}
+            bad_missing_builtin = {
+                **interp,
+                "builtin_extensions": {k: v for k, v in interp["builtin_extensions"].items() if k != "zlib"},
+            }
+            for label, bad_interp in (
+                ("missing_version", bad_no_ver),
+                ("missing_wasi_sdk", bad_no_sdk),
+                ("missing_builtin", bad_missing_builtin),
+            ):
+                with self.subTest(case=label), self.assertRaises(ValueError):
+                    write_third_party_notices(root, [base_dist], [], locked=[base_dist], interpreter=bad_interp)
+
+            # Missing distribution in lock, duplicated manifest/lock, wrong version vs lock, wrong version vs builtin.
+            for label, m_dists, l_dists in (
+                ("missing_from_lock", [base_dist], [pillow_dist]),
+                ("duplicate_manifest", [base_dist, base_dist], [base_dist]),
+                ("duplicate_lock", [base_dist], [base_dist, base_dist]),
+                ("wrong_version_vs_lock", [self._dist("PyYAML", "8.0.1")], [base_dist]),
+                ("wrong_version_vs_builtin", [self._dist("Pillow", "9.6.1")], [self._dist("Pillow", "9.6.1")]),
+            ):
+                with self.subTest(case=label), self.assertRaises(ValueError):
+                    write_third_party_notices(root, m_dists, [], locked=l_dists, interpreter=interp)
+
+    def test_notices_with_repo_lock_metadata_without_duplicating_literals(self) -> None:
+        import json
+
+        lock_path = Path(__file__).resolve().with_name("lock.json")
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        interp = lock["interpreter"]
+        with tempfile.TemporaryDirectory() as td:
+            rel = write_third_party_notices(
+                Path(td),
+                lock["distributions"],
+                [],
+                locked=lock["distributions"],
+                interpreter=interp,
+            )
+            text = (Path(td) / rel).read_text(encoding="utf-8")
+        self.assertIn(f"- CPython {interp['version']} (PSF-2.0)", text)
+        self.assertIn(f"- WASI-SDK {interp['wasi_sdk']} / wasi-libc", text)
+        for ext_ver in interp["builtin_extensions"].values():
+            self.assertIn(ext_ver, text)
 
 
 if __name__ == "__main__":

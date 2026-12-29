@@ -72,7 +72,7 @@ export function createProjectRemoval(options: {
   review: (
     assessment: ProjectRemovalAssessment | null,
     projectId: string,
-    backgroundProcesses?: readonly RunningCommandSummary[],
+    backgroundProcesses?: readonly ProjectBackgroundProcess[],
   ) => Promise<string[] | null>;
   prepare: (projectId: string) => Promise<void>;
   retire: (projectId: string) => Promise<void>;
@@ -96,7 +96,7 @@ export function createProjectRemoval(options: {
   ): Promise<{
     request: ProjectRemovalRequest;
     assessment: ProjectRemovalAssessment | null;
-    backgroundProcesses: readonly RunningCommandSummary[];
+    backgroundProcesses: readonly ProjectBackgroundProcess[];
   }> => {
     let assessment: ProjectRemovalAssessment | null = null;
     try {
@@ -104,17 +104,17 @@ export function createProjectRemoval(options: {
     } catch {
       // Deletion can proceed while keeping extensions.
     }
-    let reviewedProcesses: readonly RunningCommandSummary[] =
+    let shownBackground: readonly ProjectBackgroundProcess[] =
       assessment?.background_processes ?? [];
     for (;;) {
-      const hasBackground = reviewedProcesses.length > 0;
+      const hasBackground = shownBackground.length > 0;
       const skipReview = Boolean(
         opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
       );
       const selected = skipReview
         ? []
-        : !assessment && reviewedProcesses.length > 0
-          ? await options.review(assessment, projectId, reviewedProcesses)
+        : shownBackground.length > 0
+          ? await options.review(assessment, projectId, shownBackground)
           : await options.review(assessment, projectId);
       if (selected === null) throw new RemovalCancelled();
       if (typeof client.listProjectBackgroundProcesses === "function") {
@@ -127,9 +127,9 @@ export function createProjectRemoval(options: {
         }
         if (
           liveRunning !== null &&
-          !sameRunningCommandList(reviewedProcesses, liveRunning)
+          !sameRunningCommandList(shownBackground, liveRunning)
         ) {
-          reviewedProcesses = liveRunning;
+          shownBackground = liveRunning;
           if (assessment) {
             assessment = { ...assessment, background_processes: liveRunning };
           }
@@ -144,7 +144,7 @@ export function createProjectRemoval(options: {
           force: false,
         },
         assessment,
-        backgroundProcesses: reviewedProcesses,
+        backgroundProcesses: shownBackground,
       };
     }
   };
@@ -212,22 +212,18 @@ export function createProjectRemoval(options: {
     }
     try {
       let request = pending.get(projectId);
-      let reviewedAssessment: ProjectRemovalAssessment | null = null;
-      let reviewedProcesses: readonly RunningCommandSummary[] | undefined;
+      let reviewedBackground: readonly ProjectBackgroundProcess[] | undefined;
       if (!request) {
         await options.prepare(projectId);
         const reviewed = await review(client, projectId, opts);
         request = reviewed.request;
-        reviewedAssessment = reviewed.assessment;
-        reviewedProcesses = reviewed.backgroundProcesses;
+        reviewedBackground = reviewed.backgroundProcesses;
       }
       let result = await settle(client, projectId, request);
       if (result.failure_code === "root_busy") {
         pending.delete(projectId);
         let fallbackBg: readonly RunningCommandSummary[] | undefined =
-          result.background_processes ??
-          reviewedAssessment?.background_processes ??
-          reviewedProcesses;
+          result.background_processes ?? reviewedBackground;
         for (;;) {
           const force = await options.confirm({
             title: "Delete project",

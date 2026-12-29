@@ -73,7 +73,7 @@ func (p projectFolders) answer(target string, createsDirectory bool) *ProjectFol
 			}
 		}
 		slices.Sort(out.Made)
-		if neverCheckedOut(above) {
+		if neverCheckedOut(above, out.Made) {
 			out.UnfinishedClone = above
 		}
 		return out
@@ -101,16 +101,51 @@ func (p projectFolders) create(name string) bool {
 }
 
 // neverCheckedOut reports a repository at root whose HEAD names a commit while
-// it has no index: Git writes the index when a first checkout succeeds.
-func neverCheckedOut(root string) bool {
+// it has no index and no existing working-tree content outside .git and the
+// empty folders the host just created.
+func neverCheckedOut(root string, made []string) bool {
 	if _, err := os.Lstat(filepath.Join(root, ".git", "index")); !os.IsNotExist(err) {
 		return false
 	}
 	head := gitLine(root, "HEAD")
 	if ref, branch := strings.CutPrefix(head, "ref: "); branch {
-		return gitLine(root, ref) != ""
+		if gitLine(root, ref) == "" {
+			return false
+		}
+	} else if head == "" {
+		return false
 	}
-	return head != ""
+	return worktreeEmpty(root, made)
+}
+
+// worktreeEmpty reports whether root contains only .git and the empty folders
+// in made. A populated working tree lacking .git/index may still hold user
+// edits and must not be classified as an unchecked-out clone.
+func worktreeEmpty(root string, made []string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	allowed := make(map[string]bool, len(made))
+	for _, folder := range made {
+		if PathEqual(filepath.Dir(folder), root) {
+			allowed[filepath.Base(folder)] = true
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == ".git" {
+			continue
+		}
+		if !allowed[name] || !entry.IsDir() {
+			return false
+		}
+		children, err := os.ReadDir(filepath.Join(root, name))
+		if err != nil || len(children) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // gitLine reads one short file of the repository at root; a program may have

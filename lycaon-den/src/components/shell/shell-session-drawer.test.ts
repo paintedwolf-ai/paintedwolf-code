@@ -100,6 +100,39 @@ describe("session drawer", () => {
     dispose();
   });
 
+  it("does not open a notification worker drawer if the user moved to another chat", async () => {
+    let finishResume!: () => void;
+    const { value, appStore, setChat, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+    );
+    resumeSession.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { finishResume = resolve; }),
+    );
+    appStore.actions.setWorkers([
+      {
+        label: "implementer",
+        id: "job-child",
+        child_session_id: "child-sess",
+        parent_session_id: "s-parent",
+        project_id: "p",
+        agent_type: "implementer",
+        status: "complete",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    value.openNotificationSession("child-sess");
+    flush(() => setChat({ projectId: "p", sessionId: "s-other" }));
+    finishResume();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(value.drawerContent()).toBeNull();
+    expect(value.selectedWorkerId()).toBeNull();
+    dispose();
+  });
+
   it("reveals transcript anchors and opens worker drawers on search navigation", async () => {
     const { value, appStore, navigateFromSearch, revealFromSearch, dispose } = drawer({
       projectId: "p",
