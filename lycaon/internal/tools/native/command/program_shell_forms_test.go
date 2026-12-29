@@ -180,10 +180,9 @@ func checkNestedDestination(t *testing.T, f *programtest.Fixture, leaf string, r
 		}
 		return owners, err
 	}
-	raw, err := f.Call(t, t.Context(), "env "+leaf)
-	testutil.FailErr(t, "single nested write", err)
+	out, _ := f.RunToCompletion(t, "env "+leaf)
 	if !called || !available || (refuse && !recorded) {
-		t.Fatalf("env %s: wrote=%t dispatcher available=%t sibling refused=%t result=%s", leaf, called, available, recorded, raw)
+		t.Fatalf("env %s: wrote=%t dispatcher available=%t sibling refused=%t result=%+v", leaf, called, available, recorded, out)
 	}
 }
 
@@ -211,9 +210,7 @@ func TestNestedCommandDestinations(t *testing.T) {
 				if gitCheck {
 					source = "git bisect start HEAD HEAD~2 && " + source
 				}
-				raw, err := f.Call(t, t.Context(), source)
-				testutil.FailErr(t, source, err)
-				out := decodeOutcome(t, raw)
+				out, _ := f.RunToCompletion(t, source)
 				got, status := out.Stdout, 0
 				if leaf.name == "stderr" {
 					got = out.Stderr
@@ -222,7 +219,7 @@ func TestNestedCommandDestinations(t *testing.T) {
 					}
 				}
 				if out.Refusal != nil || out.Status != status || strings.Count("\n"+got, "\n"+leaf.want) != 1 {
-					t.Fatalf("%s: want line %q and status %d, got %s", source, leaf.want, status, raw)
+					t.Fatalf("%s: want line %q and status %d, got %+v", source, leaf.want, status, out)
 				}
 			})
 		}
