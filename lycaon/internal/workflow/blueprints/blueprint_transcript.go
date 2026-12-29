@@ -102,6 +102,25 @@ func findBlueprintTranscriptMessage(msgs []api.Message, blueprintPath string) (a
 	return api.Message{}, false
 }
 
+func findBlueprintTranscriptMessageForRun(msgs []api.Message, blueprintPath, runID string) (api.Message, bool) {
+	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
+		return existing, true
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return api.Message{}, false
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if !api.IsBlueprintMessage(msgs[i]) || msgs[i].Blueprint == nil {
+			continue
+		}
+		if strings.TrimSpace(msgs[i].WorkflowRunID) == runID {
+			return msgs[i], true
+		}
+	}
+	return api.Message{}, false
+}
+
 // SyncBlueprintTranscript updates the blueprint proposal message.
 func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, blueprintPath string, changedWarning bool) error {
 	if m == nil || m.TranscriptStore == nil || m.Getter == nil {
@@ -163,7 +182,7 @@ func (m *Service) syncBlueprintTranscript(
 	if err != nil {
 		return err
 	}
-	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
+	if existing, ok := findBlueprintTranscriptMessageForRun(msgs, blueprintPath, active.ID); ok {
 		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && existing.Blueprint != nil && *existing.Blueprint == metaCopy {
 			return nil
 		}
