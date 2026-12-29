@@ -234,6 +234,7 @@ func TestGitConfigArgvRule(t *testing.T) {
 		{"mixed", `return []string{"config", "--local", "--list", "--unset", key}, nil`, invariantstest.Violates},
 		{"global", `return []string{"config", "--global", "--get", "--", key}, nil`, invariantstest.Violates},
 		{"missing separator", `return []string{"config", "--local", "--get", key}, nil`, invariantstest.Violates},
+		{"non-separator fourth element", `return []string{"config", "--local", "--get", "user.name", key}, nil`, invariantstest.Violates},
 		{"dynamic action", `return []string{"config", "--local", key}, nil`, invariantstest.Violates},
 		{"dynamic tail", `return append([]string{"config", "--local", "--list"}, tail...), nil`, invariantstest.Violates},
 		{"prefix", `return append([]string{"config", "--local", "--get", "--"}, tail...), nil`, invariantstest.Violates},
