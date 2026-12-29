@@ -176,7 +176,7 @@ class LowDiskAndContentGuardTests(unittest.TestCase):
                 patch.object(desktop_low_disk, 'InstalledApp', side_effect=make_app),
                 patch.object(desktop_low_disk, 'interactive_window', return_value={'visible': True}),
                 patch.object(desktop_low_disk, '_mount_bounded_tmpfs', return_value=(False, ['mount'])),
-                patch.object(desktop_low_disk, '_unmount_bounded_tmpfs'),
+                patch.object(desktop_low_disk, '_unmount_bounded_tmpfs', return_value={'unmounted': True}),
                 patch.object(desktop_low_disk, '_find_sqlite_databases', return_value=[tmpfs_dir / 'store.db']),
                 patch.object(desktop_low_disk, '_check_sqlite_integrity', return_value=[{'path': 'store.db', 'ok': True}]),
                 patch.object(desktop_low_disk, '_fill_to_enospc',
