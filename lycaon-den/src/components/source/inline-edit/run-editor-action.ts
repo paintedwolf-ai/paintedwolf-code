@@ -492,6 +492,7 @@ async function executeEditorAction(
     projectId: ctx.projectId,
     sessionId: ctx.sessionId,
     rootId: ctx.rootId,
+    worktreeId: ctx.worktreeId,
     path: ctx.path,
     before,
     after,

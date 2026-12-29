@@ -130,6 +130,7 @@ describe("inline action completion", () => {
       worktreeId: "wt-2",
     });
     expect(onHunkReview).toHaveBeenCalledWith(expect.objectContaining({
+      worktreeId: "wt-2",
       before: "wt2-before",
       after: "wt2-after",
       headSha256: "wt2-after-sha",
