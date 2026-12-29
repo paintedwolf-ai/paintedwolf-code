@@ -142,6 +142,79 @@ func TestJSONTextPreservesExactLargeIntegersAndLongDecimals(t *testing.T) {
 	}
 }
 
+func TestJSONTextRefusesOutOfRangeNumbersWithoutPanic(t *testing.T) {
+	boundedNumber := map[string]any{
+		"type":    "number",
+		"minimum": -100.0,
+		"maximum": 100.0,
+	}
+	objectSchema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []any{"payload"},
+		"properties": map[string]any{
+			"payload": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []any{"n"},
+				"properties": map[string]any{
+					"n": boundedNumber,
+				},
+			},
+		},
+	}
+	listSchema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []any{"payload"},
+		"properties": map[string]any{
+			"payload": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []any{"values"},
+				"properties": map[string]any{
+					"values": map[string]any{
+						"type":  "array",
+						"items": boundedNumber,
+					},
+				},
+			},
+		},
+	}
+
+	type testCase struct {
+		name   string
+		schema map[string]any
+		text   string
+		num    string
+	}
+	cases := []testCase{
+		{name: "complete_1e2000000", schema: objectSchema, text: `{"n": 1e2000000}`, num: "1e2000000"},
+		{name: "broken_1e2000000", schema: objectSchema, text: `{"n": 1e2000000`, num: "1e2000000"},
+		{name: "complete_neg_1e2000000", schema: objectSchema, text: `{"n": -1e2000000}`, num: "-1e2000000"},
+		{name: "broken_neg_1e2000000", schema: objectSchema, text: `{"n": -1e2000000`, num: "-1e2000000"},
+		{name: "complete_1e400", schema: objectSchema, text: `{"n": 1e400}`, num: "1e400"},
+		{name: "broken_1e400", schema: objectSchema, text: `{"n": 1e400`, num: "1e400"},
+		{name: "list_complete_1e2000000", schema: listSchema, text: `{"values": [1e2000000]}`, num: "1e2000000"},
+		{name: "list_broken_1e2000000", schema: listSchema, text: `{"values": [1e2000000`, num: "1e2000000"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reject := tools.ValidateCallArguments("bounded_numeric_tool", map[string]any{"payload": tc.text}, tc.schema, tools.ToolContext{})
+			if reject == nil || reject.Code != policycode.ToolArgsInvalid {
+				t.Fatalf("expected TOOL_ARGS_INVALID, got %#v", reject)
+			}
+			if gotJSON, _ := reject.Data["replacement_args_json"].(string); strings.Contains(gotJSON, tc.num) {
+				t.Fatalf("replacement_args_json unexpectedly contained out-of-range number %s: %s", tc.num, gotJSON)
+			}
+			if _, hasReplacement := reject.Data["replacement_args"]; hasReplacement {
+				t.Fatalf("unexpected replacement_args for out-of-range number %s: %#v", tc.num, reject.Data["replacement_args"])
+			}
+		})
+	}
+}
+
 func TestDiagnoseMalformedJSONTextNamesTheUnclosedObject(t *testing.T) {
 	data := rejectArgs(t, verdictCallSchema(), map[string]any{"verdict": unclosedCoverageText(1)})
 

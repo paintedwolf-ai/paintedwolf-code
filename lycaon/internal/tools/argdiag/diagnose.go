@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -348,6 +349,8 @@ func memberOrder(n objectNode) []string {
 	return keys
 }
 
+var errNonFiniteJSONNumber = errors.New("json number out of finite float64 range")
+
 func decodeJSONWithNumbers(text string, dst *any) error {
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
@@ -356,7 +359,35 @@ func decodeJSONWithNumbers(text string, dst *any) error {
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		*dst = nil
 		return io.ErrUnexpectedEOF
+	}
+	if err := validateFiniteJSONNumbers(*dst); err != nil {
+		*dst = nil
+		return err
+	}
+	return nil
+}
+
+func validateFiniteJSONNumbers(v any) error {
+	switch x := v.(type) {
+	case json.Number:
+		f, err := strconv.ParseFloat(string(x), 64)
+		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+			return errNonFiniteJSONNumber
+		}
+	case map[string]any:
+		for _, val := range x {
+			if err := validateFiniteJSONNumbers(val); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, elem := range x {
+			if err := validateFiniteJSONNumbers(elem); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
