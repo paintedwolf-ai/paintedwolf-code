@@ -53,8 +53,10 @@ func (s *SourceMutationService) InspectEffectReceipt(ctx context.Context, effect
 			return sourceeffect.EffectReceiptCommitted, nil
 		}
 		return sourceeffect.EffectReceiptUnapplied, nil
-	default:
+	case SourceMutationDiverged, SourceMutationFailed:
 		return sourceeffect.EffectReceiptUnapplied, nil
+	default:
+		return "", fmt.Errorf("unknown source mutation status %q", existing.Status)
 	}
 }
 
