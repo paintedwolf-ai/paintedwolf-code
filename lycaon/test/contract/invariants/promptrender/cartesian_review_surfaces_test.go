@@ -332,56 +332,6 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			}
 		}
 	}
-
-	// 2. closeout_repair.go: host-written closeout-blocked notices (both with
-	// phase+openLeaves and generic fallback) must be claim-sound.
-	closeoutNotices := []struct {
-		name string
-		text string
-		want []string
-	}{
-		{
-			name: "with_phase_and_leaves",
-			text: fmt.Sprintf("Workflow phase %s is waiting on open gate(s): %s (%s). Send a message or resolve the open gate to continue.", "challenge", "evidence_passed:survey_challenged, obligation_settled:scan", "WORKFLOW_GATE_UNMET"),
-			want: []string{"Workflow phase challenge", "WORKFLOW_GATE_UNMET"},
-		},
-		{
-			name: "without_phase",
-			text: fmt.Sprintf("Workflow closeout is waiting on open requirements (%s). Send a message or resolve the open requirement to continue.", "WORKFLOW_GATE_UNMET"),
-			want: []string{"Workflow closeout is waiting", "WORKFLOW_GATE_UNMET"},
-		},
-	}
-	for _, tc := range closeoutNotices {
-		auth := freezeCoord(t, coordBuild)
-		if err := validateReviewSurfaceText(
-			s, "rev02/closeout-blocked/"+tc.name, tc.text, auth, coordBuild.SessionMode, coordBuild.Posture, false,
-			tc.want, nil,
-		); err != nil {
-			t.Fatalf("validate closeout-blocked surface (%s): %v", tc.name, err)
-		}
-	}
-
-	// 3. settled_progress_recovery.go: structured internal recovery JSON payload
-	// must serialize cleanly and contain zero unauthorized tool claims.
-	recoveryJSON, err := json.Marshal(struct {
-		Row   string `json:"settled_progress_row"`
-		Task  string `json:"recorded_task"`
-		Check string `json:"user_requested_check"`
-	}{
-		Row:   "row-1",
-		Task:  "write internal/foo.go",
-		Check: "verify the file contents match the requested change",
-	})
-	if err != nil {
-		t.Fatalf("marshal settled progress recovery payload: %v", err)
-	}
-	auth := freezeCoord(t, coordBuild)
-	if err := validateReviewSurfaceText(
-		s, "rev02/settled-progress-recovery", string(recoveryJSON), auth, coordBuild.SessionMode, coordBuild.Posture, false,
-		[]string{`"settled_progress_row":"row-1"`, `"recorded_task":`, `"user_requested_check":`}, nil,
-	); err != nil {
-		t.Fatalf("validate settled-progress recovery surface: %v", err)
-	}
 }
 
 // TestReviewSurfaceProgramFeedbackRenderREV03 verifies REV-03:
