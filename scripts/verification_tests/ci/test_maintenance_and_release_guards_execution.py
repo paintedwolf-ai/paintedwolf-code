@@ -434,6 +434,52 @@ digest_release_lock
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(child_pid, 9)
 
+    def test_stderr_survives_after_release_and_after_refused_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lockdir = Path(tmp) / "stderr.lockdir"
+            after_release = f"""
+set -euo pipefail
+source "{SCRIPTS / 'digest-run-lock.sh'}"
+digest_acquire_lock "{lockdir}" 5
+digest_release_lock
+echo "stderr-after-release" >&2
+"""
+            res_rel = subprocess.run(["bash", "-c", after_release], capture_output=True, text=True)
+            self.assertEqual(res_rel.returncode, 0, res_rel.stderr)
+            self.assertIn("stderr-after-release", res_rel.stderr)
+
+            # Hold lock in a background process and verify stderr still arrives after a refused acquire.
+            held_ready = Path(tmp) / "held.ready"
+            holder_proc = subprocess.Popen(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{SCRIPTS / "digest-run-lock.sh"}"; digest_acquire_lock "{lockdir}" 5; touch "{held_ready}"; sleep 30',
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not held_ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(held_ready.exists(), "holder failed to acquire lock")
+                after_refused = f"""
+set -uo pipefail
+source "{SCRIPTS / 'digest-run-lock.sh'}"
+digest_acquire_lock "{lockdir}" 0.1
+rc=$?
+echo "stderr-after-refused rc=$rc" >&2
+exit 0
+"""
+                res_ref = subprocess.run(["bash", "-c", after_refused], capture_output=True, text=True)
+                self.assertEqual(res_ref.returncode, 0, res_ref.stderr)
+                self.assertIn("stderr-after-refused rc=1", res_ref.stderr)
+            finally:
+                holder_proc.kill()
+                holder_proc.wait(timeout=5)
+
 
 class UpgradeRehearseAndPrepareTests(unittest.TestCase):
     def test_boot_engine_stops_child_when_semantics_check_fails(self):
