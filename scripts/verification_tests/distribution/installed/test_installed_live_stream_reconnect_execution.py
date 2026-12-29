@@ -251,22 +251,43 @@ class DiagnosticControlTests(unittest.TestCase):
         ui = FakeUI([])
         node = FakeNode('Full debug logging', 'check')
 
-        def activate(target):
+        def activate_on(target):
             target.states.add('checked')
             return True
         with patch.object(self.diagnostics, 'time', clock(0, 1, 2)), \
-                patch.object(self.diagnostics, '_activate_control', side_effect=activate), \
+                patch.object(self.diagnostics, '_activate_control', side_effect=activate_on), \
                 patch.object(self.diagnostics, 'saved_diagnostics', side_effect=[False, True]):
             self.diagnostics.set_diagnostics(ui, node, True)
         self.assertIn('checked', node.states)
+
+        def activate_off(target):
+            target.states.discard('checked')
+            return True
+        with patch.object(self.diagnostics, 'time', clock(0, 1, 2)), \
+                patch.object(self.diagnostics, '_activate_control', side_effect=activate_off), \
+                patch.object(self.diagnostics, 'saved_diagnostics', side_effect=[True, False]):
+            self.diagnostics.set_diagnostics(ui, node, False)
+        self.assertNotIn('checked', node.states)
 
     def test_set_diagnostics_reports_a_refusal_or_an_unsaved_state(self):
         ui = FakeUI([])
         with patch.object(self.diagnostics, '_activate_control', return_value=False):
             with self.assertRaisesRegex(self.diagnostics.CaseUnavailable, 'refused its diagnostics'):
                 self.diagnostics.set_diagnostics(ui, FakeNode('Full debug logging', 'check'), True)
+        # Checkbox reaches target state immediately, but saved preference stays stale through deadline.
+        def activate_on(target):
+            target.states.add('checked')
+            return True
         with patch.object(self.diagnostics, 'time', clock(0, 1, 99)), \
-                patch.object(self.diagnostics, '_activate_control', return_value=True), \
+                patch.object(self.diagnostics, '_activate_control', side_effect=activate_on), \
+                patch.object(self.diagnostics, 'saved_diagnostics', return_value=False):
+            with self.assertRaisesRegex(self.diagnostics.CaseUnavailable, 'did not persist'):
+                self.diagnostics.set_diagnostics(ui, FakeNode('Full debug logging', 'check'), True)
+        def activate_off(target):
+            target.states.discard('checked')
+            return True
+        with patch.object(self.diagnostics, 'time', clock(0, 1, 99)), \
+                patch.object(self.diagnostics, '_activate_control', side_effect=activate_off), \
                 patch.object(self.diagnostics, 'saved_diagnostics', return_value=True):
             with self.assertRaisesRegex(self.diagnostics.CaseUnavailable, 'did not persist'):
                 self.diagnostics.set_diagnostics(ui, FakeNode('Full debug logging', 'check', states={'checked'}), False)

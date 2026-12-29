@@ -48,29 +48,31 @@ class InstalledSecurityTests(unittest.TestCase):
                 security.inhibitors()
 
     def test_successful_cli_requires_owned_inhibitor_and_release(self):
-        for observed_pid in [123, 456]:
+        for observed_pid, linger, want in [(123, False, 'passed'), (456, False, 'failed'), (123, True, 'failed')]:
             active = threading.Event()
             observed = threading.Event()
             def product(*args, **kwargs):
                 active.set()
-                observed.wait()
+                self.assertTrue(observed.wait(timeout=5), 'inhibitor observer never polled')
                 active.clear()
                 return {'exit_code': 0, 'timed_out': False, 'output_limit': False,
                         'launch_identity': {'pid': 123, 'start_time_ticks': '42'},
                         'stdout': b'', 'stderr': b'success'}
             def observer():
                 if not active.is_set():
+                    if linger and observed.is_set():
+                        return [['sleep', '', '', 'block', 1000, observed_pid]]
                     return []
                 row = ['sleep', '', '', 'block', 1000, observed_pid]
                 observed.set()
                 return [row]
-            with self.subTest(observed_pid=observed_pid), patch.object(security, 'run', side_effect=product), \
+            with self.subTest(observed_pid=observed_pid, linger=linger), patch.object(security, 'run', side_effect=product), \
                     patch.object(security, 'inhibitors', side_effect=observer), patch.object(
                     security, 'execution_session', return_value={'Remote': False, 'Active': True, 'Type': 'wayland'}), \
                     patch.object(security.os, 'getuid', return_value=1000):
                 status, facts, streams = security.inhibitor_lifetime({})
-                self.assertEqual(status, 'passed' if observed_pid == 123 else 'failed')
-                self.assertEqual(facts['after'], [])
+                self.assertEqual(status, want)
+                self.assertEqual(bool(facts['after']), linger)
 
     def test_memory_observer_never_reads_content_and_refuses_unexpected_errors(self):
         for code in [errno.EPERM, errno.EACCES]:

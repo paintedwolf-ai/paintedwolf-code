@@ -33,10 +33,27 @@ def canonical(document):
 
 
 def api(path):
-    result = subprocess.run(["gh", "api", path], capture_output=True, timeout=180)
-    if result.returncode or len(result.stdout) > 16 << 20:
+    limit = 16 << 20
+    with subprocess.Popen(["gh", "api", path], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        chunks = []
+        total = 0
+        exceeded = False
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(min(65536, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                exceeded = True
+                proc.kill()
+                break
+        rc = proc.wait(timeout=180)
+    if exceeded or rc != 0:
         raise ValueError("cannot independently select the protected controller artifact")
-    return json.loads(result.stdout)
+    return json.loads(b"".join(chunks))
 
 
 def context(repository: str):

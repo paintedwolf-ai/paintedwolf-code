@@ -51,11 +51,27 @@ UNIT = 'paintedwolf-vault-identity.service'
 
 
 def observe(arguments: list[str]) -> bytes:
-    result = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
-                            env={**os.environ, 'LC_ALL': 'C'})
-    if result.returncode or len(result.stdout) > 1 << 20:
+    limit = 1 << 20
+    with subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env={**os.environ, 'LC_ALL': 'C'}) as proc:
+        chunks = []
+        total = 0
+        exceeded = False
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(min(65536, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                exceeded = True
+                proc.kill()
+                break
+        rc = proc.wait(timeout=10)
+    if exceeded or rc != 0:
         raise OSError('native observer unavailable or exceeded its evidence bound')
-    return result.stdout
+    return b"".join(chunks)
 
 
 def bus_value(arguments: list[str], expected: str):

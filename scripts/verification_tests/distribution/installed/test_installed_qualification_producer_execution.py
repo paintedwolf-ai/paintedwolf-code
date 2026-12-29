@@ -106,6 +106,15 @@ class InstalledQualificationProducerTests(unittest.TestCase):
             admission.assert_not_called()
             self.assertFalse(args.output.exists())
 
+            # Plan-only change with identical driver registry must also refuse before admission.
+            (execution/"driver-registry.json").write_bytes(b"drivers")
+            (execution/"plan.json").write_text('{"targets":[{"id":"changed"}]}')
+            with patch.object(producer,"validate_inputs",return_value={"targets":[]}), \
+                    patch.object(producer,"admit") as admission, self.assertRaisesRegex(ValueError,"fixed driver"):
+                producer.retain_verified(args,{},"a"*40,{},b"drivers",{"selections":{}},Path(temporary))
+            admission.assert_not_called()
+            self.assertFalse(args.output.exists())
+
     def test_stale_guest_nonce_refuses_before_campaign_admission(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)

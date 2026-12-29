@@ -45,13 +45,32 @@ def executed(root: Path, targets: list, receipts=RECEIPTS) -> argparse.Namespace
 
 class QualificationSelectionTests(unittest.TestCase):
     def test_api_reads_bounded_json_from_the_github_cli(self):
-        with patch.object(producer.subprocess, "run", return_value=argparse.Namespace(returncode=0, stdout=b'{"id": 7}')) as run:
+        import io
+        def fake_proc(stdout_bytes, returncode=0):
+            class _Proc:
+                def __init__(self):
+                    self.stdout = io.BytesIO(stdout_bytes)
+                    self.killed = False
+                def kill(self):
+                    self.killed = True
+                def wait(self, timeout=None):
+                    return returncode
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    self.stdout.close()
+            return _Proc()
+
+        with patch.object(producer.subprocess, "Popen", return_value=fake_proc(b'{"id": 7}')) as popen:
             self.assertEqual(producer.api("repos/owner/repo"), {"id": 7})
-        self.assertEqual(run.call_args.args[0], ["gh", "api", "repos/owner/repo"])
-        for result in [argparse.Namespace(returncode=1, stdout=b"{}"),
-                       argparse.Namespace(returncode=0, stdout=b"[" + b"0," * (8 << 20) + b"0]")]:
-            with patch.object(producer.subprocess, "run", return_value=result), self.assertRaises(ValueError):
-                producer.api("repos/owner/repo")
+        self.assertEqual(popen.call_args.args[0], ["gh", "api", "repos/owner/repo"])
+        oversized = fake_proc(b"[" + b"0," * (9 << 20) + b"0]", returncode=0)
+        with patch.object(producer.subprocess, "Popen", return_value=oversized), self.assertRaises(ValueError):
+            producer.api("repos/owner/repo")
+        self.assertTrue(oversized.killed)
+        with patch.object(producer.subprocess, "Popen", return_value=fake_proc(b"{}", returncode=1)), \
+                self.assertRaises(ValueError):
+            producer.api("repos/owner/repo")
 
     def test_selected_inputs_need_exactly_the_declared_root_entries(self):
         with tempfile.TemporaryDirectory() as temporary:

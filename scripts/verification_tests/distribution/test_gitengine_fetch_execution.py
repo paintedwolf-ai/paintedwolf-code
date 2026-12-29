@@ -225,6 +225,7 @@ class GitEngineFetchLocalArchiveTests(unittest.TestCase):
     def test_deferred_run_checks_apply_when_the_staged_tree_is_rerun(self):
         with tempfile.TemporaryDirectory(prefix="pw-gitengine-defer-") as tmp:
             root = Path(tmp)
+            probe_log = root / "git-probe.log"
             archive = root / "local.tar.gz"
             sha = _build_gitengine_tarball(archive, git_version="2.53.0", lfs_version="3.8.1")
             pin = _linux_pin(root / "pin.yaml", (root / "absent.tar.gz").as_uri(), sha)
@@ -233,9 +234,27 @@ class GitEngineFetchLocalArchiveTests(unittest.TestCase):
             deferred = _run_fetch(pin, dest, target="x86_64-unknown-linux-gnu",
                                   args=("--archive", str(archive), "--defer-run-checks"))
             self.assertEqual(deferred.returncode, 0, msg=deferred.stderr)
+            # Wrap staged git so we prove rerun actually invokes the staged binary before failing.
+            staged_git = dest / "bin/git"
+            original = staged_git.read_text(encoding="utf-8")
+            staged_git.write_text(f"#!/bin/sh\necho invoked >> {probe_log}\n" + original.split("\n", 1)[1], encoding="utf-8")
+            staged_git.chmod(0o755)
+            self.assertFalse(probe_log.exists())
 
             rerun = _run_fetch(pin, dest, target="x86_64-unknown-linux-gnu")
             self.assertNotEqual(rerun.returncode, 0)
+            self.assertTrue(probe_log.exists() and "invoked" in probe_log.read_text(encoding="utf-8"))
+
+            # Matching deferred tree succeeds offline on rerun when its version matches.
+            good_archive = root / "good.tar.gz"
+            good_sha = _build_gitengine_tarball(good_archive, git_version="2.56.1", lfs_version="3.8.1")
+            good_pin = _linux_pin(root / "good-pin.yaml", (root / "absent.tar.gz").as_uri(), good_sha)
+            good_dest = root / "good-staged"
+            good_deferred = _run_fetch(good_pin, good_dest, target="x86_64-unknown-linux-gnu",
+                                       args=("--archive", str(good_archive), "--defer-run-checks"))
+            self.assertEqual(good_deferred.returncode, 0, msg=good_deferred.stderr)
+            good_rerun = _run_fetch(good_pin, good_dest, target="x86_64-unknown-linux-gnu")
+            self.assertEqual(good_rerun.returncode, 0, msg=good_rerun.stderr)
 
 
 if __name__ == "__main__":
