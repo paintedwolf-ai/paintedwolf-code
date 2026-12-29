@@ -320,7 +320,7 @@ export function parseModelRefKey(key: string): ModelRef | null {
   };
 }
 
-export function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
+function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 

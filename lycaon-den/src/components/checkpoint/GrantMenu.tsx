@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
-import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
+import { focusFirstWithoutScroll, focusWithoutScroll } from "../../platform/interaction/focus.ts";
 import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 
@@ -66,8 +66,7 @@ export function GrantMenu(p: {
     return -1;
   };
 
-  const focusItem = () => {
-    const idx = active();
+  const focusItem = (idx: number) => {
     if (idx < 0) return;
     queueMicrotask(() => {
       if (!p.open) return;
@@ -79,9 +78,15 @@ export function GrantMenu(p: {
 
   createEffect(() => p.open, (open) => {
     if (!open) return;
-    const first = firstEnabledIndex();
-    setActive(first);
-    if (first >= 0) focusItem();
+    setActive(firstEnabledIndex());
+    queueMicrotask(() => {
+      if (p.open) {
+        focusFirstWithoutScroll<HTMLButtonElement>(
+          menuEl,
+          "[role=menuitem]:not([disabled])",
+        );
+      }
+    });
   });
 
   const onMenuKeyDown = (event: KeyboardEvent) => {
@@ -96,7 +101,7 @@ export function GrantMenu(p: {
         const next = nextEnabledIndex(active(), 1);
         if (next >= 0) {
           setActive(next);
-          focusItem();
+          focusItem(next);
         }
         break;
       }
@@ -105,7 +110,7 @@ export function GrantMenu(p: {
         const prev = nextEnabledIndex(active(), -1);
         if (prev >= 0) {
           setActive(prev);
-          focusItem();
+          focusItem(prev);
         }
         break;
       }
@@ -114,7 +119,7 @@ export function GrantMenu(p: {
         const first = firstEnabledIndex();
         if (first >= 0) {
           setActive(first);
-          focusItem();
+          focusItem(first);
         }
         break;
       }
@@ -123,7 +128,7 @@ export function GrantMenu(p: {
         const last = lastEnabledIndex();
         if (last >= 0) {
           setActive(last);
-          focusItem();
+          focusItem(last);
         }
         break;
       }
