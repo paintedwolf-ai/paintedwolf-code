@@ -991,7 +991,14 @@ raise RuntimeError("py10 boom before settlement")
 		go func() {
 			select {
 			case <-started:
-				cancel()
+				// Let the guest finish closing started.txt and enter the pure CPU loop before cancelling.
+				timer := time.NewTimer(300 * time.Millisecond)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+					cancel()
+				case <-cancelCtx.Done():
+				}
 			case <-cancelCtx.Done():
 			}
 		}()

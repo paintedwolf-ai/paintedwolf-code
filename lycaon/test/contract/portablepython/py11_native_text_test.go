@@ -118,7 +118,14 @@ print(json.dumps({
 		go func() {
 			select {
 			case <-started:
-				cancel()
+				// Let the guest finish closing started.txt and enter native regex backtracking before cancelling.
+				timer := time.NewTimer(300 * time.Millisecond)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+					cancel()
+				case <-ctx.Done():
+				}
 			case <-ctx.Done():
 			}
 		}()
