@@ -388,3 +388,85 @@ func TestLinuxTrashBindMountBoundary(t *testing.T) {
 		t.Fatalf("mountns bind-mount test failed: %v\n%s", err, out)
 	}
 }
+
+func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
+	setup := func(t *testing.T) (srcRoot, dstRoot, treeDir string, from, to fseffect.Location, identity string) {
+		t.Helper()
+		base := t.TempDir()
+		srcRoot = filepath.Join(base, "src")
+		dstRoot = filepath.Join(base, "dst")
+		treeDir = filepath.Join(srcRoot, "tree")
+		testutil.FailErr(t, "create dirs", errors.Join(
+			os.MkdirAll(filepath.Join(treeDir, "nested"), 0o700),
+			os.MkdirAll(dstRoot, 0o700),
+		))
+		testutil.FailErr(t, "seed original file", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("original"), 0o600))
+		testutil.FailErr(t, "seed symlink", os.Symlink("nested/item.txt", filepath.Join(treeDir, "link")))
+		id, err := fspath.EntryIdentity(treeDir)
+		testutil.FailErr(t, "read tree identity", err)
+		return srcRoot, dstRoot, treeDir, fseffect.Location{Root: srcRoot, Rel: "tree"}, fseffect.Location{Root: dstRoot, Rel: "tree"}, id
+	}
+
+	t.Run("new file added after copy keeps original and reports error", func(t *testing.T) {
+		_, dstRoot, treeDir, from, to, identity := setup(t)
+		prev := afterSubvolumeClone
+		afterSubvolumeClone = func() {
+			testutil.FailErr(t, "add new file after copy", os.WriteFile(filepath.Join(treeDir, "nested", "added.txt"), []byte("new-work"), 0o600))
+		}
+		t.Cleanup(func() { afterSubvolumeClone = prev })
+
+		err := relocateSameMountSubvolume(from, to, identity)
+		if !errors.Is(err, fseffect.ErrPostcondition) {
+			t.Fatalf("relocateSameMountSubvolume with added file = %v, want ErrPostcondition", err)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "added.txt")); readErr != nil || string(body) != "new-work" {
+			t.Fatalf("added file lost or changed: %q, %v", body, readErr)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "item.txt")); readErr != nil || string(body) != "original" {
+			t.Fatalf("original file lost or changed: %q, %v", body, readErr)
+		}
+		if _, statErr := os.Lstat(filepath.Join(dstRoot, "tree")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("destination copy was not cleaned up: %v", statErr)
+		}
+	})
+
+	t.Run("existing file changed after copy keeps original and reports error", func(t *testing.T) {
+		_, dstRoot, treeDir, from, to, identity := setup(t)
+		prev := afterSubvolumeClone
+		afterSubvolumeClone = func() {
+			testutil.FailErr(t, "modify file after copy", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("modified-after-copy"), 0o600))
+		}
+		t.Cleanup(func() { afterSubvolumeClone = prev })
+
+		err := relocateSameMountSubvolume(from, to, identity)
+		if !errors.Is(err, fseffect.ErrPostcondition) {
+			t.Fatalf("relocateSameMountSubvolume with modified file = %v, want ErrPostcondition", err)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "item.txt")); readErr != nil || string(body) != "modified-after-copy" {
+			t.Fatalf("modified file lost or changed: %q, %v", body, readErr)
+		}
+		if _, statErr := os.Lstat(filepath.Join(dstRoot, "tree")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("destination copy was not cleaned up: %v", statErr)
+		}
+	})
+
+	t.Run("unchanged tree relocates and removes original", func(t *testing.T) {
+		_, dstRoot, treeDir, from, to, identity := setup(t)
+		prev := afterSubvolumeClone
+		afterSubvolumeClone = nil
+		t.Cleanup(func() { afterSubvolumeClone = prev })
+
+		if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+			t.Fatalf("relocateSameMountSubvolume on unchanged tree = %v, want nil", err)
+		}
+		if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("original tree still exists after unchanged relocation: %v", statErr)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", "item.txt")); readErr != nil || string(body) != "original" {
+			t.Fatalf("relocated file = %q, %v", body, readErr)
+		}
+		if link, readErr := os.Readlink(filepath.Join(dstRoot, "tree", "link")); readErr != nil || link != "nested/item.txt" {
+			t.Fatalf("relocated symlink = %q, %v", link, readErr)
+		}
+	})
+}

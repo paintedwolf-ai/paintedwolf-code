@@ -22,11 +22,15 @@ type registry struct {
 	rows      map[string]*project.Project
 	listError error
 	getError  error
+	getErrors map[string]error
 }
 
 func (r *registry) Get(_ context.Context, id string) (*project.Project, error) {
 	if r.getError != nil {
 		return nil, r.getError
+	}
+	if err := r.getErrors[id]; err != nil {
+		return nil, err
 	}
 	p, ok := r.rows[id]
 	if !ok {
