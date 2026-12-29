@@ -35,6 +35,7 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { SECRET_SPAN_STATE } from "../../api/vocab.generated.ts";
@@ -200,6 +201,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       projectId: pid,
       sessionId,
       rootId: buf.rootId,
+      worktreeId: bufferCheckoutWorktreeId(pid, buf, activeProjectWorktreeIds(pid)),
       isOutside,
       fileId: isOutside ? buf.fileId ?? undefined : undefined,
       path: buf.path,

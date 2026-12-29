@@ -59,6 +59,7 @@ export type EditorActionContext = {
   projectId: string;
   sessionId: string;
   rootId: string;
+  worktreeId?: string | readonly string[];
   isOutside?: boolean;
   fileId?: string;
   path: string;
@@ -104,6 +105,7 @@ export async function resolveScopeForView(
     projectId: args.projectId,
     sessionId: args.sessionId,
     rootId: args.rootId,
+    worktreeId: args.worktreeId,
     isOutside: args.isOutside,
     fileId: args.fileId,
     path: args.path,
@@ -401,6 +403,7 @@ async function executeEditorAction(
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
+    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
   });
   throwIfAborted(ctx.abortSignal);
   const before = beforeRead.content ?? "";
@@ -475,6 +478,7 @@ async function executeEditorAction(
   const afterRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
+    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
   });
   throwIfAborted(ctx.abortSignal);
   const after = afterRead.content ?? "";
