@@ -2,6 +2,7 @@ package providerretry
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -35,6 +36,9 @@ func TestCapacityWindowExpiryPreservesCapacityFaultBodyOverLater429Body(t *testi
 		ProviderID: "fixture",
 		Model:      "m",
 		Policy:     policy,
+		Describe: func(status int, body []byte) error {
+			return fmt.Errorf("status=%d body=%s", status, string(body))
+		},
 		Send: func(context.Context) (*http.Response, error) {
 			calls++
 			if calls == 1 {

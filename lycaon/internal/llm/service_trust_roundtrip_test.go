@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -17,12 +16,9 @@ import (
 )
 
 func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "providers.local.yaml")
-	catalog, err := LoadProviderCatalog(localPath)
-	testutil.FailErr(t, "load catalog", err)
-	creds := credentialstest.NewMemoryStore()
-	registry, err := NewRegistry(t.Context(), catalog, creds, nil)
+	catalog := mustCatalogCloneShipToLocal(t, trustTestShipYAML)
+	creds := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
+	registry, err := fixtureRegistry(t, catalog, creds, nil)
 	testutil.FailErr(t, "new registry", err)
 	svc := &Service{Catalog: catalog, Registry: registry}
 
@@ -30,8 +26,9 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 	reqKey := true
 	retryOverride := &providerretry.ProviderHTTPRetry{
 		MaxRetries: 4,
-		BaseDelay:  providerretry.Duration(250 * time.Millisecond),
-		MaxDelay:   providerretry.Duration(5 * time.Second),
+		MaxWaitMs:  15000,
+		BackoffMs:  []int{250, 500},
+		Statuses:   []int{429, 503},
 	}
 	want := ProviderEntry{
 		MaxConcurrentRequests:       &maxConc,
@@ -97,7 +94,7 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 
 	readStored := func() ProviderEntry {
 		t.Helper()
-		raw, err := os.ReadFile(localPath)
+		raw, err := os.ReadFile(catalog.localPath)
 		testutil.FailErr(t, "read providers.local.yaml", err)
 		var cfg ProvidersConfig
 		testutil.FailErr(t, "unmarshal providers.local.yaml", yaml.Unmarshal(raw, &cfg))
@@ -106,7 +103,7 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 				return p
 			}
 		}
-		t.Fatalf("provider %q not found in %s", want.ID, localPath)
+		t.Fatalf("provider %q not found in %s", want.ID, catalog.localPath)
 		return ProviderEntry{}
 	}
 

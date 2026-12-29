@@ -6,9 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
 func TestSummarizeRetryWithoutFormatPreservesSecretScreenBlock(t *testing.T) {
@@ -21,24 +20,21 @@ func TestSummarizeRetryWithoutFormatPreservesSecretScreenBlock(t *testing.T) {
 				if req.ResponseFormat == nil {
 					t.Fatal("first call must request structured response format")
 				}
-				return nil, &failure.ProviderHTTPError{
+				return nil, &providerretry.ProviderHTTPError{
 					ProviderID: "lite",
 					Model:      "lite",
-					StatusCode: http.StatusBadRequest,
+					Status:     http.StatusBadRequest,
 					Message:    "response_format not supported",
 				}
 			}
 			if req.ResponseFormat != nil {
 				t.Fatal("retry call must omit response format")
 			}
-			return nil, &SecretScreenBlockedError{
-				ProviderID: "lite",
-				Matches:    []secretmatch.Match{{Kind: "api_key", Label: "API key"}},
-			}
+			return nil, ErrModelRequestSecretWithheld
 		},
 	}
 	coord := &scriptedUtilityProvider{id: "coord"}
-	summarizer := newDualProviderSummarizer(t, lite, coord, UtilityClassRequired)
+	summarizer := newDualProviderSummarizer(t, lite, coord, UtilityClassRequested)
 
 	ctx := compaction.WithSummaryFormat(t.Context())
 	_, err := summarizer.Summarize(ctx, "system", "user", 128)
