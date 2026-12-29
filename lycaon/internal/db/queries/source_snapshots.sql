@@ -109,6 +109,10 @@ CROSS JOIN source_manifest_entries e ON e.chunk_id = l.chunk_id
 WHERE r.snapshot_id = ? AND r.root_path = ?
 ORDER BY l.first_path, e.path;
 
+-- name: DeleteSourceSnapshotBoundaries :exec
+DELETE FROM source_snapshot_boundaries
+WHERE snapshot_id = ?;
+
 -- name: InsertSourceSnapshotBoundary :exec
 INSERT INTO source_snapshot_boundaries (snapshot_id, root_path, path, reason, detail, entries)
 VALUES (?, ?, ?, ?, ?, ?)

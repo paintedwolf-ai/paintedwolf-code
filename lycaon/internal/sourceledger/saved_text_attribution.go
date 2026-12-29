@@ -55,17 +55,34 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 	if err != nil {
 		return fallback, err
 	}
-	authors := identityAuthors{}
-	metadata := map[Contributor]AttributionInterval{}
-	for _, c := range contributions {
+	type contributionRange struct {
+		start, end uint32
+		index      int
+		through    uint32
+	}
+	byClient := map[uint32][]contributionRange{}
+	metadata := make([]AttributionInterval, len(contributions))
+	for i, c := range contributions {
 		if c.Revision > state.Revision {
 			break
 		}
-		author := Contributor{Origin: c.Origin, PersonID: c.PersonID, SessionID: c.SessionID, Turn: c.Turn,
-			ToolCallID: c.ToolCallID, ToolName: c.ToolName, ActorLabel: labels[c.SessionID]}
-		authors.add(c.Inserted, author)
-		metadata[author] = AttributionInterval{Origin: c.Origin, ActorLabel: author.ActorLabel, PersonID: c.PersonID,
-			SessionID: c.SessionID, Turn: c.Turn, ToolCallID: c.ToolCallID, TS: c.CreatedAt, EffectID: effects[c.ID]}
+		metadata[i] = AttributionInterval{
+			Origin: c.Origin, ActorLabel: labels[c.SessionID], PersonID: c.PersonID,
+			SessionID: c.SessionID, Turn: c.Turn, ToolCallID: c.ToolCallID, JobID: c.JobID,
+			TS: c.CreatedAt, EffectID: effects[c.ID],
+		}
+		for _, r := range c.Inserted {
+			byClient[r.Client] = append(byClient[r.Client], contributionRange{start: r.Start, end: r.End, index: i})
+		}
+	}
+	for client, entries := range byClient {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].start < entries[j].start })
+		through := uint32(0)
+		for i := range entries {
+			through = max(through, entries[i].end)
+			entries[i].through = through
+		}
+		byClient[client] = entries
 	}
 	text := utf16.Encode([]rune(attributionText(side.Content)))
 	starts := []int{0}
@@ -77,22 +94,48 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 	lineAt := func(index uint32) int { return sort.SearchInts(starts, int(index)+1) }
 	result := fallback
 	result.Intervals = nil
-	// Runs arrive in text order; one author's runs on shared lines merge.
-	latest := map[Contributor]int{}
-	for _, run := range attributeText(state.Spans, authors, Baseline{}, ScopeComparisonOptions{}) {
-		if run.Length == 0 {
-			continue
-		}
-		start, end := lineAt(run.Index), lineAt(run.Index+run.Length-1)
-		for _, author := range run.Contributors {
-			if i, ok := latest[author]; ok && start <= result.Intervals[i].EndLine {
-				result.Intervals[i].EndLine = max(result.Intervals[i].EndLine, end)
+	// Runs arrive in text order; one contribution's runs on shared lines merge.
+	latest := map[int]int{}
+	for _, span := range state.Spans {
+		spanEnd := span.Clock + span.Length
+		boundaries := []uint32{span.Clock, spanEnd}
+		entries := byClient[span.Client]
+		first := sort.Search(len(entries), func(i int) bool { return entries[i].through > span.Clock })
+		var overlaps []contributionRange
+		for _, entry := range entries[first:] {
+			if entry.start >= spanEnd {
+				break
+			}
+			if entry.end <= span.Clock {
 				continue
 			}
-			latest[author] = len(result.Intervals)
-			interval := metadata[author]
-			interval.StartLine, interval.EndLine = start, end
-			result.Intervals = append(result.Intervals, interval)
+			overlaps = append(overlaps, entry)
+			boundaries = append(boundaries, max(span.Clock, entry.start), min(spanEnd, entry.end))
+		}
+		sort.Slice(boundaries, func(i, j int) bool { return boundaries[i] < boundaries[j] })
+		for i := 1; i < len(boundaries); i++ {
+			segStart, segStop := boundaries[i-1], boundaries[i]
+			if segStart == segStop {
+				continue
+			}
+			runIndex := span.Index + segStart - span.Clock
+			runLen := segStop - segStart
+			startLine, endLine := lineAt(runIndex), lineAt(runIndex+runLen-1)
+			seen := map[int]bool{}
+			for _, ov := range overlaps {
+				if ov.start > segStart || ov.end < segStop || seen[ov.index] {
+					continue
+				}
+				seen[ov.index] = true
+				if pos, ok := latest[ov.index]; ok && startLine <= result.Intervals[pos].EndLine {
+					result.Intervals[pos].EndLine = max(result.Intervals[pos].EndLine, endLine)
+					continue
+				}
+				latest[ov.index] = len(result.Intervals)
+				interval := metadata[ov.index]
+				interval.StartLine, interval.EndLine = startLine, endLine
+				result.Intervals = append(result.Intervals, interval)
+			}
 		}
 	}
 	return result, nil
