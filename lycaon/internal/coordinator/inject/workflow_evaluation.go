@@ -15,6 +15,7 @@ func WorkflowEvaluation(frame CoordinatorTurnFrame) feedback.WorkflowEvaluationC
 		FailedLeaves:       append([]string(nil), runCtx.FailedLeaves...),
 		RunActive:          strings.TrimSpace(runCtx.RunStatus) == string(api.WorkflowRunStatusRunning),
 		AdvanceWhenGateMet: strings.TrimSpace(runCtx.AdvanceWhenGateMet),
+		RequireThreatModel: frame.Runtime.PhaseRequireThreatModel,
 	}
 	if frame.Runtime.PhaseExit != nil {
 		out.PhaseExitKind = frame.Runtime.PhaseExit.Kind
