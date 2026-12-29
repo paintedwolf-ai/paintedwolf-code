@@ -228,8 +228,7 @@ export const APPROVALS_COPY = {
       again: "Asked again for the same reason. Allowing for this chat stops the ask.",
       scopeNote:
         "Each was decided separately. This card decides only the action above.",
-      truncated: (n: number) =>
-        n === 1 ? "…and 1 more" : `…and ${n} more`,
+      truncated: "…and more",
       suppressed: (n: number) =>
         n === 1
           ? "1 more was blocked without showing a card."
