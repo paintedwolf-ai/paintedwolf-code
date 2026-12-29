@@ -208,11 +208,11 @@ def go_diagnostics(record):
     # A parent fails because a child did; the child holds the assertion.
     leaves = [test for test in failed if not any(other.startswith(test + "/") for other in failed)]
     lead, lines = [], []
-    pending = list(dict.fromkeys(record["pending"]))
-    lead.extend("Waiting: " + wait for wait in pending[:MAX_TEST_NAMES])
     if leaves:
         more = len(leaves) - MAX_TEST_NAMES
         lead.append("Tests: " + ", ".join(leaves[:MAX_TEST_NAMES]) + (f" (+{more} more)" if more > 0 else ""))
+    pending = list(dict.fromkeys(record["pending"]))
+    lead.extend("Waiting: " + wait for wait in pending[:MAX_TEST_NAMES])
     for test in leaves:
         captured = record["tests"].get(test, ())
         if isinstance(captured, dict):
@@ -268,7 +268,8 @@ def target_header(target):
 def target_block(target, available_bytes, available_lines):
     block = [target_header(target)]
     left = available_bytes - size(block)
-    lead = target["lead"][:max(0, available_lines - 1)]
+    ordered_lead = sorted(target["lead"], key=lambda line: not line.startswith("Tests:"))
+    lead = ordered_lead[:max(0, available_lines - 1)]
     for line in [*lead, *representative(target["lines"], available_lines - 1 - len(lead))]:
         room = min(LINE_BYTES, left - 1)
         if room < EXCERPT_FLOOR_BYTES:

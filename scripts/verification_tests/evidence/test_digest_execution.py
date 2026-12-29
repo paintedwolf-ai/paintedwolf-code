@@ -304,6 +304,17 @@ class LifecycleDigestTests(unittest.TestCase):
         }
         block = lifecycle_digest.target_block(target, available_bytes=2000, available_lines=3)
         self.assertLessEqual(len(block), 3, block)
+        self.assertTrue(any("Tests: TestOne" in line for line in block), block)
+
+        record = {
+            "failed": ["TestOne"],
+            "tests": {},
+            "package": [],
+            "build": [],
+            "pending": ["w1", "w2", "w3"],
+        }
+        lead, _ = lifecycle_digest.go_diagnostics(record)
+        self.assertTrue(lead and lead[0].startswith("Tests: TestOne"), lead)
 
 
 class VitestDigestTests(unittest.TestCase):
