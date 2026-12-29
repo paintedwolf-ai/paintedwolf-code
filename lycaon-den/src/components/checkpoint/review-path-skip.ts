@@ -32,10 +32,22 @@ export function canSafelySkipReviewPath(
   tool: string,
   rawPath: string,
   nowMs = Date.now(),
+  inheritedRules?: readonly ContentReviewRule[],
 ): boolean {
   const targetPath = normalizeLiteralRelPath(rawPath);
   if (!targetPath) return false;
   const normalizedTool = tool.trim() || "write";
+
+  for (const rule of inheritedRules ?? []) {
+    if (!ruleIsActive(rule, nowMs)) continue;
+    const ruleTool = rule.tool?.trim() ?? "";
+    if (ruleTool !== "" && ruleTool !== normalizedTool) continue;
+    const patternLiteral = normalizeLiteralRelPath(rule.path.trim());
+    if (!patternLiteral || patternLiteral === targetPath || targetPath.startsWith(patternLiteral + "/")) {
+      return false;
+    }
+  }
+
   const current = rules ?? [];
 
   let exactMatches = 0;

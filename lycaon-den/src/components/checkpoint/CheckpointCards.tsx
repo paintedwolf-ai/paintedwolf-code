@@ -168,7 +168,16 @@ export function CheckpointCards(props: Props) {
       try {
         void Promise.resolve(untrack(() => props.client, false).getReviewSettings(target.pid))
           .then((cfg) => {
-            if (active && canSafelySkipReviewPath(cfg.review_paths, target.tool, target.path)) {
+            if (
+              active &&
+              canSafelySkipReviewPath(
+                cfg.owned_review_paths,
+                target.tool,
+                target.path,
+                undefined,
+                cfg.inherited_review_paths,
+              )
+            ) {
               setSkipEligibleId(target.id);
             }
           })

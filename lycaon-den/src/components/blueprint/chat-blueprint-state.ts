@@ -96,7 +96,8 @@ export type ChatBlueprintState = {
   reject: () => void;
   composerPlaceholder: Accessor<string | undefined>;
   openReview: (opts?: { blueprintPath?: string; view?: BlueprintReviewView }) => void;
-  closeReview: () => void;
+  closeReview: (expectedInstance?: number) => void;
+  reviewInstance: () => number;
   openInFiles: () => void;
   setDocumentSession: (session: ProjectFileDocumentSession | null) => void;
   savePendingEdits: () => Promise<boolean>;
@@ -351,7 +352,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     setReviewOpen(true);
   };
 
-  const closeReview = () => finishReview(returnToDrawerOnEditEnd());
+  const closeReview = (expectedInstance?: number) => {
+    if (expectedInstance !== undefined && expectedInstance !== reviewInstance) return;
+    finishReview(returnToDrawerOnEditEnd());
+  };
 
   const openInFiles = () => {
     if (!selectedBlueprintPath()) return;
@@ -651,6 +655,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     composerPlaceholder,
     openReview,
     closeReview,
+    reviewInstance: () => reviewInstance,
     openInFiles,
     setDocumentSession,
     savePendingEdits: async () => (await flushPendingEdits()).ok,

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { LycaonApiError } from "../api/http.ts";
 import type { CostSummary, SettingsLimitsResponse } from "../api/types.ts";
 import { API_ERROR_CODE } from "../api/vocab.generated.ts";
@@ -1111,5 +1111,146 @@ describe("SpendCeilingReachedNudge", () => {
     resolveResume3(false);
     await new Promise((r) => setTimeout(r, 0));
     expect(spendCeilingReachedNotice(notices3, "sess-3")).toBeDefined();
+  });
+
+  it("treats a repeated spend-ceiling notice occurrence as a fresh stop instead of reusing raised recovery", async () => {
+    let limits = limitsDoc();
+    const updateLimitsSettings = vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">) => {
+      limits = { ...limits, ...body };
+      return limits;
+    });
+    const client = {
+      getCostSummary: vi.fn().mockResolvedValue({ estimated_nano_usd: 5 * NANO_PER_USD }),
+      getLimitsSettings: vi.fn(async () => limits),
+      updateLimitsSettings,
+    };
+    const notices = createNoticeStore();
+    const scope = sessionScope("proj-1", "sess-repeat");
+    notices.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $5.00.",
+      code: "session_spend_ceiling_reached",
+    }, scope);
+
+    const onResume = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-repeat"
+        projectId="proj-1"
+        onResume={onResume}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    // First occurrence raises the ceiling, then resume fails -> recovery remembers raised=true.
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(screen.getByTestId("system-nudge-primary").textContent).toBe("Resume"));
+    expect(updateLimitsSettings).toHaveBeenCalledTimes(1);
+
+    // A repeated spend-ceiling stop arrives on the same notice id (repeats incremented).
+    const firstId = spendCeilingReachedNotice(notices, "sess-repeat")?.id;
+    notices.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $10.00.",
+      code: "session_spend_ceiling_reached",
+    }, scope);
+    flush();
+    expect(spendCeilingReachedNotice(notices, "sess-repeat")?.id).toBe(firstId);
+    expect(spendCeilingReachedNotice(notices, "sess-repeat")?.repeats).toBe(2);
+
+    // The new occurrence must ask to raise the ceiling again rather than showing Resume.
+    await waitFor(() =>
+      expect(screen.getByTestId("system-nudge-primary").textContent).toBe("Raise ceiling & resume"),
+    );
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(spendCeilingReachedNotice(notices, "sess-repeat")).toBeUndefined());
+  });
+
+  it("blocks a repeated occurrence from starting a concurrent raise while an earlier raise is in flight, then lets it run after release", async () => {
+    let limits = limitsDoc();
+    let releaseFirstUpdate!: (value: SettingsLimitsResponse) => void;
+    let updateCalls = 0;
+    const updateLimitsSettings = vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">) => {
+      updateCalls += 1;
+      const next = { ...limits, ...body };
+      if (updateCalls === 1) {
+        return await new Promise<SettingsLimitsResponse>((resolve) => {
+          releaseFirstUpdate = (val) => {
+            limits = val;
+            resolve(val);
+          };
+        });
+      }
+      limits = next;
+      return limits;
+    });
+    const client = {
+      getCostSummary: vi.fn().mockResolvedValue({ estimated_nano_usd: 5 * NANO_PER_USD }),
+      getLimitsSettings: vi.fn(async () => limits),
+      updateLimitsSettings,
+    };
+    const notices = createNoticeStore();
+    const scope = sessionScope("proj-1", "sess-inflight-repeat");
+    notices.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $5.00.",
+      code: "session_spend_ceiling_reached",
+    }, scope);
+
+    const onResume = vi.fn().mockResolvedValue(true);
+
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-inflight-repeat"
+        projectId="proj-1"
+        onResume={onResume}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    // Start the first raise and hold updateLimitsSettings in flight.
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledTimes(1));
+    expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(true);
+
+    // Notice repeats while the first raise is still running.
+    notices.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $5.00 again.",
+      code: "session_spend_ceiling_reached",
+    }, scope);
+    flush();
+    expect(spendCeilingReachedNotice(notices, "sess-inflight-repeat")?.repeats).toBe(2);
+
+    // New occurrence must stay locked while the first raise runs; clicking must not start a second raise.
+    expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(updateLimitsSettings).toHaveBeenCalledTimes(1);
+
+    // Release the first raise -> lock clears, new occurrence shows its own unraised state and works.
+    releaseFirstUpdate({ ...limits, session_spend_ceiling_nano_usd: 10 * NANO_PER_USD });
+    await waitFor(() => {
+      const btn = screen.getByTestId("system-nudge-primary") as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      expect(btn.textContent).toBe("Raise ceiling & resume");
+    });
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(spendCeilingReachedNotice(notices, "sess-inflight-repeat")).toBeUndefined());
   });
 });
