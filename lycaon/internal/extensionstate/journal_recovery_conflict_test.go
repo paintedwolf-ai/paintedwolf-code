@@ -4,22 +4,25 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *testing.T) {
+func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("desired modified in between keeps both files", func(t *testing.T) {
-		rawDB := testdbfixture.Open(t, "ext-journal-desired-conflict.db")
-		j := NewSQLJournal(rawDB)
-		dir := t.TempDir()
-		desiredPath := filepath.Join(dir, "extensions.yaml")
-		lockPath := filepath.Join(dir, "extensions.lock.yaml")
+	t.Run("desired modified in between keeps both files, closes conflict, and unblocks same and other project", func(t *testing.T) {
+		sqlDB := journalDB(t)
+		_, err := sqlDB.ExecContext(ctx, `INSERT INTO projects(id, name, last_opened_at, created_at) VALUES('proj-2','P2','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+		testutil.FailErr(t, "seed proj-2", err)
+		j := NewSQLJournal(sqlDB)
+		dir1 := t.TempDir()
+		dir2 := t.TempDir()
+		desiredPath := filepath.Join(dir1, "extensions.yaml")
+		lockPath := filepath.Join(dir1, "extensions.lock.yaml")
 
 		prevDesired := []byte("desired: old\n")
 		nextDesired := []byte("desired: staged\n")
@@ -30,9 +33,10 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 		testutil.FailErr(t, "write edited desired", os.WriteFile(desiredPath, editedDesired, 0o600))
 		testutil.FailErr(t, "write staged lock", os.WriteFile(lockPath, nextLock, 0o600))
 
-		_, err := j.Prepare(ctx, Operation{
+		id, err := j.Begin(ctx, Operation{
 			Scope:       api.ExtensionsScopeProject,
-			ProjectDir:  dir,
+			ProjectID:   "proj-1",
+			ProjectDir:  dir1,
 			DesiredPath: desiredPath,
 			LockPath:    lockPath,
 			PrevDesired: prevDesired,
@@ -40,11 +44,14 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 			PrevLock:    prevLock,
 			NextLock:    nextLock,
 		})
-		testutil.FailErr(t, "prepare", err)
+		testutil.FailErr(t, "begin", err)
 
 		err = j.Recover(ctx, nil, nil)
-		if !errors.Is(err, ErrRecoveryConflict) {
-			t.Fatalf("Recover err = %v, want ErrRecoveryConflict", err)
+		if !errors.Is(err, ErrRecoveryConflict) || !strings.Contains(err.Error(), desiredPath) {
+			t.Fatalf("Recover err = %v, want ErrRecoveryConflict naming %s", err, desiredPath)
+		}
+		if journalPresent(t, sqlDB, id) {
+			t.Fatal("conflicting operation remained pending in journal")
 		}
 		gotDesired, readErr := os.ReadFile(desiredPath)
 		testutil.FailErr(t, "read desired", readErr)
@@ -56,11 +63,60 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 		if string(gotLock) != string(nextLock) {
 			t.Fatalf("lock modified despite desired conflict: got %q, want %q", gotLock, nextLock)
 		}
+
+		// Subsequent recovery succeeds cleanly with zero pending blockers.
+		testutil.FailErr(t, "recover after conflict closed", j.Recover(ctx, nil, nil))
+
+		// Later change in the SAME project succeeds.
+		sameNext := []byte("desired: after-conflict\n")
+		sameNextLock := []byte("lock: after-conflict\n")
+		sameID, err := j.Begin(ctx, Operation{
+			Scope:       api.ExtensionsScopeProject,
+			ProjectID:   "proj-1",
+			ProjectDir:  dir1,
+			DesiredPath: desiredPath,
+			LockPath:    lockPath,
+			PrevDesired: editedDesired,
+			NextDesired: sameNext,
+			PrevLock:    nextLock,
+			NextLock:    sameNextLock,
+		})
+		testutil.FailErr(t, "begin same project", err)
+		testutil.FailErr(t, "write same desired", os.WriteFile(desiredPath, sameNext, 0o600))
+		testutil.FailErr(t, "write same lock", os.WriteFile(lockPath, sameNextLock, 0o600))
+		testutil.FailErr(t, "recover same project", j.Recover(ctx, nil, nil))
+		if journalPresent(t, sqlDB, sameID) {
+			t.Fatal("same-project operation remained pending after recover")
+		}
+
+		// Later change in ANOTHER project also succeeds.
+		otherDesired := filepath.Join(dir2, "extensions.yaml")
+		otherLock := filepath.Join(dir2, "extensions.lock.yaml")
+		otherNext := []byte("desired: proj2\n")
+		otherNextLock := []byte("lock: proj2\n")
+		otherID, err := j.Begin(ctx, Operation{
+			Scope:           api.ExtensionsScopeProject,
+			ProjectID:       "proj-2",
+			ProjectDir:      dir2,
+			DesiredPath:     otherDesired,
+			LockPath:        otherLock,
+			PrevDesiredGone: true,
+			PrevLockGone:    true,
+			NextDesired:     otherNext,
+			NextLock:        otherNextLock,
+		})
+		testutil.FailErr(t, "begin other project", err)
+		testutil.FailErr(t, "write other desired", os.WriteFile(otherDesired, otherNext, 0o600))
+		testutil.FailErr(t, "write other lock", os.WriteFile(otherLock, otherNextLock, 0o600))
+		testutil.FailErr(t, "recover other project", j.Recover(ctx, nil, nil))
+		if journalPresent(t, sqlDB, otherID) {
+			t.Fatal("other-project operation remained pending after recover")
+		}
 	})
 
-	t.Run("lock modified in between keeps desired untouched too", func(t *testing.T) {
-		rawDB := testdbfixture.Open(t, "ext-journal-lock-conflict.db")
-		j := NewSQLJournal(rawDB)
+	t.Run("lock modified in between keeps desired untouched and closes conflict", func(t *testing.T) {
+		sqlDB := journalDB(t)
+		j := NewSQLJournal(sqlDB)
 		dir := t.TempDir()
 		desiredPath := filepath.Join(dir, "extensions.yaml")
 		lockPath := filepath.Join(dir, "extensions.lock.yaml")
@@ -74,8 +130,9 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 		testutil.FailErr(t, "write staged desired", os.WriteFile(desiredPath, nextDesired, 0o600))
 		testutil.FailErr(t, "write edited lock", os.WriteFile(lockPath, editedLock, 0o600))
 
-		_, err := j.Prepare(ctx, Operation{
+		id, err := j.Begin(ctx, Operation{
 			Scope:       api.ExtensionsScopeProject,
+			ProjectID:   "proj-1",
 			ProjectDir:  dir,
 			DesiredPath: desiredPath,
 			LockPath:    lockPath,
@@ -84,11 +141,14 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 			PrevLock:    prevLock,
 			NextLock:    nextLock,
 		})
-		testutil.FailErr(t, "prepare", err)
+		testutil.FailErr(t, "begin", err)
 
 		err = j.Recover(ctx, nil, nil)
-		if !errors.Is(err, ErrRecoveryConflict) {
-			t.Fatalf("Recover err = %v, want ErrRecoveryConflict", err)
+		if !errors.Is(err, ErrRecoveryConflict) || !strings.Contains(err.Error(), lockPath) {
+			t.Fatalf("Recover err = %v, want ErrRecoveryConflict naming %s", err, lockPath)
+		}
+		if journalPresent(t, sqlDB, id) {
+			t.Fatal("conflicting lock operation remained pending in journal")
 		}
 		gotDesired, readErr := os.ReadFile(desiredPath)
 		testutil.FailErr(t, "read desired", readErr)
@@ -103,8 +163,8 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 	})
 
 	t.Run("partial staged write with no external edit restores cleanly", func(t *testing.T) {
-		rawDB := testdbfixture.Open(t, "ext-journal-partial-restore.db")
-		j := NewSQLJournal(rawDB)
+		sqlDB := journalDB(t)
+		j := NewSQLJournal(sqlDB)
 		dir := t.TempDir()
 		desiredPath := filepath.Join(dir, "extensions.yaml")
 		lockPath := filepath.Join(dir, "extensions.lock.yaml")
@@ -117,8 +177,9 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 		testutil.FailErr(t, "write staged desired", os.WriteFile(desiredPath, nextDesired, 0o600))
 		testutil.FailErr(t, "write prev lock", os.WriteFile(lockPath, prevLock, 0o600))
 
-		_, err := j.Prepare(ctx, Operation{
+		_, err := j.Begin(ctx, Operation{
 			Scope:       api.ExtensionsScopeProject,
+			ProjectID:   "proj-1",
 			ProjectDir:  dir,
 			DesiredPath: desiredPath,
 			LockPath:    lockPath,
@@ -127,7 +188,7 @@ func TestJournalRecoverReportsConflictAndPreservesBothFilesOnInterveningEdit(t *
 			PrevLock:    prevLock,
 			NextLock:    nextLock,
 		})
-		testutil.FailErr(t, "prepare", err)
+		testutil.FailErr(t, "begin", err)
 
 		testutil.FailErr(t, "recover partial", j.Recover(ctx, nil, nil))
 		gotDesired, readErr := os.ReadFile(desiredPath)

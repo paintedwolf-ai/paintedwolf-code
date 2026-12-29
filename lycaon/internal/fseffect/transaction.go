@@ -61,7 +61,6 @@ type ReplaceRequest struct {
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.
 	BeforeCommit func(Target, Result) error
-	noReplace    bool
 }
 
 // RemoveRequest describes a descriptor-relative deletion.
@@ -191,13 +190,6 @@ func lockTarget(loc Location) func() {
 
 // Replace atomically commits a stream through one held parent.
 func Replace(req ReplaceRequest) (Result, error) {
-	return replace(req, nil)
-}
-
-// CreateExclusive atomically creates a new file through one held parent,
-// refusing to replace an existing destination with os.ErrExist.
-func CreateExclusive(req ReplaceRequest) (Result, error) {
-	req.noReplace = true
 	return replace(req, nil)
 }
 

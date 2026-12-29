@@ -160,7 +160,7 @@ func isKnownScanSpillSubdir(spillRoot *os.Root, name string) bool {
 	}
 	entries, err := d.ReadDir(-1)
 	_ = d.Close()
-	if err != nil || len(entries) == 0 {
+	if err != nil {
 		return false
 	}
 	for _, e := range entries {

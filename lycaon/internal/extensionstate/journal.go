@@ -142,12 +142,14 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	if row.Status == journalPrepared && !published {
 		// Verify both files before writing either: restore only when each file
 		// still matches either the recorded previous state or the staged bytes.
+		// On conflict, keep both files untouched, close the conflicting journal
+		// row so later changes can proceed, and report which file conflicted.
 		desiredOK, err := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
 		if err != nil {
 			return err
 		}
 		if !desiredOK {
-			return fmt.Errorf("%w: %s", ErrRecoveryConflict, op.DesiredPath)
+			return errors.Join(fmt.Errorf("%w: %s", ErrRecoveryConflict, op.DesiredPath), j.Finish(ctx, row.ID))
 		}
 		if strings.TrimSpace(op.LockPath) != "" {
 			lockOK, err := fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
@@ -155,7 +157,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 				return err
 			}
 			if !lockOK {
-				return fmt.Errorf("%w: %s", ErrRecoveryConflict, op.LockPath)
+				return errors.Join(fmt.Errorf("%w: %s", ErrRecoveryConflict, op.LockPath), j.Finish(ctx, row.ID))
 			}
 		}
 		// Restore the recorded source state.

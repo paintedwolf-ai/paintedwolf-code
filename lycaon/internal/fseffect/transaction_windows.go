@@ -325,7 +325,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, !req.noReplace); err != nil {
+		if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -490,12 +490,6 @@ func Remove(req RemoveRequest) error {
 // Rename moves a target through held source and destination parent handles.
 func Rename(root, fromRel, toRel string) error {
 	return renameEntry(root, fromRel, toRel, true, "")
-}
-
-// RenameNoReplace moves a target through held handles without replacing an
-// existing destination.
-func RenameNoReplace(root, fromRel, toRel string) error {
-	return renameEntry(root, fromRel, toRel, false, "")
 }
 
 // RenameGuarded refuses replacement and checks the source through its held parent.

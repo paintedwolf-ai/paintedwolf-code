@@ -27,12 +27,17 @@ func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T
 	testutil.FailErr(t, "mkdir proj-link", os.MkdirAll(projSymlink, 0o755))
 	testutil.FailErr(t, "symlink scan-results", os.Symlink(outsideDir, filepath.Join(projSymlink, ScanResultSpillDir)))
 
-	// Real scan-results directory containing an orphan spill file, an unrelated
-	// subdirectory, and an unrelated file.
+	// Real scan-results directory containing an orphan spill file, an empty
+	// orphan scan directory, a known chunks orphan scan directory, and an
+	// unrelated directory with unknown content.
 	projReal := filepath.Join(dataDir, project.HostProjectsDirName, "proj-real", ScanResultSpillDir)
 	testutil.FailErr(t, "mkdir proj-real", os.MkdirAll(projReal, 0o755))
 	orphanJSON := filepath.Join(projReal, "orphan-scan.json")
 	testutil.FailErr(t, "write orphan json", os.WriteFile(orphanJSON, []byte(`{}`), 0o600))
+	emptyOrphanDir := filepath.Join(projReal, "orphan-empty-scan")
+	testutil.FailErr(t, "mkdir empty orphan dir", os.MkdirAll(emptyOrphanDir, 0o755))
+	chunksOrphanDir := filepath.Join(projReal, "orphan-chunks-scan", "chunks")
+	testutil.FailErr(t, "mkdir chunks orphan dir", os.MkdirAll(chunksOrphanDir, 0o755))
 	unrelatedDir := filepath.Join(projReal, "unrelated-dir")
 	testutil.FailErr(t, "mkdir unrelated dir", os.MkdirAll(unrelatedDir, 0o755))
 	unrelatedFile := filepath.Join(unrelatedDir, "notes.txt")
@@ -44,12 +49,14 @@ func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T
 	if _, err := os.Stat(outsideFile); err != nil {
 		t.Fatalf("symlinked scan-results deleted unrelated outside file: %v", err)
 	}
-	// Unrelated folder inside real scan-results must NOT be deleted (not a known scan artifact).
+	// Unrelated folder inside real scan-results must NOT be deleted (contains unknown content).
 	if _, err := os.Stat(unrelatedFile); err != nil {
 		t.Fatalf("ReconcileSpills deleted unrelated directory inside scan-results: %v", err)
 	}
-	// Orphan scan JSON spill file SHOULD be removed.
-	if _, err := os.Stat(orphanJSON); !os.IsNotExist(err) {
-		t.Fatalf("expected orphan spill JSON removed, stat err = %v", err)
+	// Orphan scan JSON spill file, empty orphan dir, and known chunks orphan dir SHOULD be removed.
+	for _, gone := range []string{orphanJSON, emptyOrphanDir, filepath.Dir(chunksOrphanDir)} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed, stat err = %v", filepath.Base(gone), err)
+		}
 	}
 }

@@ -215,11 +215,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		rename := unix.Renameat
-		if req.noReplace {
-			rename = renameNoReplace
-		}
-		if err := rename(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -412,12 +408,6 @@ func verifyTarget(target Target, want Result, buffer []byte) error {
 // Rename atomically moves a target beneath one verified root.
 func Rename(root, fromRel, toRel string) error {
 	return renameEntry(root, fromRel, toRel, true, "")
-}
-
-// RenameNoReplace atomically moves a target beneath one verified root without
-// replacing an existing destination (returning os.ErrExist if taken).
-func RenameNoReplace(root, fromRel, toRel string) error {
-	return renameEntry(root, fromRel, toRel, false, "")
 }
 
 // RenameGuarded refuses replacement and checks the source through its held parent.
