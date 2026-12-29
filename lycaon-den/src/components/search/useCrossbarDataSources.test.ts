@@ -397,7 +397,11 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
         symbols: [{ name: "recoveredFn", kind: "function", line: 7 }],
         truncated: false,
       });
-    const client = stubClient({ listProjectSourceSymbols: list });
+    const listGitWorktrees = vi.fn<LycaonClient["listGitWorktrees"]>(async () => ({
+      repo_id: "repo-1",
+      worktrees: [],
+    }));
+    const client = stubClient({ listProjectSourceSymbols: list, listGitWorktrees });
     vi.mocked(getLycaonClient).mockReturnValue(client);
     const appStore = createAppStore();
     pickRepoWorktree(appStore, "proj-retry", "", "repo-1", "stale-wt");
