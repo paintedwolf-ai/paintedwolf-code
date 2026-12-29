@@ -68,6 +68,10 @@ def names(row):
 
 
 def satisfied(rows, accepted):
+    return [row for row in rows if (row_names := names(row)) and row_names <= accepted]
+
+
+def mentions_any(rows, accepted):
     return [row for row in rows if names(row) & accepted]
 
 
@@ -92,7 +96,12 @@ class LinuxRuntimeDependencyTests(unittest.TestCase):
         for requirement, accepted in REQUIRED[family].items():
             with self.subTest(family=family, requirement=requirement):
                 self.assertEqual(len(satisfied(depends, accepted)), 1, f"{family} must depend on {requirement} once")
-                self.assertEqual(satisfied(recommends, accepted), [], f"{family} must not merely recommend {requirement}")
+                self.assertEqual(mentions_any(recommends, accepted), [], f"{family} must not merely recommend {requirement}")
+
+    def test_unaccepted_alternative_does_not_satisfy_hard_dependency(self):
+        self.assertEqual(satisfied(["python3-apt | python3"], {"python3-apt"}), [])
+        self.assertEqual(satisfied(["libasound2t64 | libasound2"], {"libasound2t64", "libasound2"}),
+                         ["libasound2t64 | libasound2"])
 
     def test_every_catalog_family_declares_the_runtime_it_loads(self):
         families = {key for key, value in self.catalog.items() if isinstance(value, dict)}
