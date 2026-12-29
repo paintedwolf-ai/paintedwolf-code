@@ -67,54 +67,54 @@ describe("createPastedTextAttachmentController retry limit checks", () => {
   });
 
   it("enforces attachment count and byte limits on retry just like initial stage", async () => {
-    await createRoot(async (dispose) => {
-      try {
-        const controller = createPastedTextAttachmentController({
-          destination: () => destination,
-          clearError: () => {},
-        });
-
-        // Initial stage fails because client is disconnected.
-        activeClient = null;
-        controller.stage("hello pasted content");
-        await vi.waitFor(() => {
-          expect(controller.visibleUploads()).toHaveLength(1);
-          expect(controller.visibleUploads()[0]?.status).toBe("failed");
-        });
-
-        // Reconnect, but session now already has max_attachments pending.
-        activeClient = mockClient;
-        mockPendingAttachments = [
-          { id: "a1", kind: "text", byte_size: 10 },
-          { id: "a2", kind: "text", byte_size: 10 },
-        ];
-        const failedItem = controller.visibleUploads()[0]!;
-        await controller.retry(failedItem);
-
-        expect(fileToComposerAttachmentMock).not.toHaveBeenCalled();
+    const { controller, dispose } = createRoot((disposeRoot) => ({
+      controller: createPastedTextAttachmentController({
+        destination: () => destination,
+        clearError: () => {},
+      }),
+      dispose: disposeRoot,
+    }));
+    try {
+      // Initial stage fails because client is disconnected.
+      activeClient = null;
+      controller.stage("hello pasted content");
+      await vi.waitFor(() => {
+        expect(controller.visibleUploads()).toHaveLength(1);
         expect(controller.visibleUploads()[0]?.status).toBe("failed");
-        expect(controller.visibleUploads()[0]?.error).toBe(
-          "rejected:attachment_too_large",
-        );
+      });
 
-        // Also enforce turn byte ceiling on retry.
-        mockPendingAttachments = [{ id: "a1", kind: "text", byte_size: 145 }];
-        await controller.retry(controller.visibleUploads()[0]!);
-        expect(fileToComposerAttachmentMock).not.toHaveBeenCalled();
-        expect(controller.visibleUploads()[0]?.status).toBe("failed");
-        expect(controller.visibleUploads()[0]?.error).toBe(
-          "rejected:attachment_too_large",
-        );
+      // Reconnect, but session now already has max_attachments pending.
+      activeClient = mockClient;
+      mockPendingAttachments = [
+        { id: "a1", kind: "text", byte_size: 10 },
+        { id: "a2", kind: "text", byte_size: 10 },
+      ];
+      const failedItem = controller.visibleUploads()[0]!;
+      await controller.retry(failedItem);
 
-        // Positive control: once within limits, retry uploads and clears the pending entry.
-        mockPendingAttachments = [{ id: "a1", kind: "text", byte_size: 10 }];
-        await controller.retry(controller.visibleUploads()[0]!);
-        expect(fileToComposerAttachmentMock).toHaveBeenCalledTimes(1);
-        expect(stageComposerMutationMock).toHaveBeenCalledTimes(1);
-        expect(controller.visibleUploads()).toHaveLength(0);
-      } finally {
-        dispose();
-      }
-    });
+      expect(fileToComposerAttachmentMock).not.toHaveBeenCalled();
+      expect(controller.visibleUploads()[0]?.status).toBe("failed");
+      expect(controller.visibleUploads()[0]?.error).toBe(
+        "rejected:attachment_too_large",
+      );
+
+      // Also enforce turn byte ceiling on retry.
+      mockPendingAttachments = [{ id: "a1", kind: "text", byte_size: 145 }];
+      await controller.retry(controller.visibleUploads()[0]!);
+      expect(fileToComposerAttachmentMock).not.toHaveBeenCalled();
+      expect(controller.visibleUploads()[0]?.status).toBe("failed");
+      expect(controller.visibleUploads()[0]?.error).toBe(
+        "rejected:attachment_too_large",
+      );
+
+      // Positive control: once within limits, retry uploads and clears the pending entry.
+      mockPendingAttachments = [{ id: "a1", kind: "text", byte_size: 10 }];
+      await controller.retry(controller.visibleUploads()[0]!);
+      expect(fileToComposerAttachmentMock).toHaveBeenCalledTimes(1);
+      expect(stageComposerMutationMock).toHaveBeenCalledTimes(1);
+      expect(controller.visibleUploads()).toHaveLength(0);
+    } finally {
+      dispose();
+    }
   });
 });
