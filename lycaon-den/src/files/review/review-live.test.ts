@@ -10,7 +10,7 @@ import {
   reviewLiveSnapshot,
   syncReviewPresence,
 } from "./review-live.ts";
-import { reviewRowKey } from "./review-model.ts";
+import { liveRowsInScope, reviewRowKey } from "./review-model.ts";
 import { resetFilesStagePaneForTests } from "./review-pane.ts";
 import { resetScopeResolutionForTests, resolveScope } from "../tree/scope-resolution.ts";
 
@@ -67,7 +67,7 @@ describe("projectLiveRows", () => {
     expect([...rows.values()].map((row) => row.path)).toEqual(["write.ts"]);
   });
 
-  it("keeps the strongest state per file and every call and job behind it", () => {
+  it("keeps per-session/turn rows in projectLiveRows and aggregates strongest state in shared scope", () => {
     const rows = projectLiveRows(sessions(
       chat("s1", {
         worker_drafts: [{ worker_id: "j1", state: "ready", root_id: "r1", path: "a.ts", extent: "whole_file", ranges: [] }],
@@ -78,10 +78,17 @@ describe("projectLiveRows", () => {
           root_id: "r1", path: "a.ts", extent: "range", ranges: [] }],
       }),
     ));
-    expect(rows.get(reviewRowKey("r1", "a.ts"))).toEqual({
+    expect(rows.size).toBe(2);
+    const shared = liveRowsInScope([...rows.values()], {
+      scope: { kind: "commit" },
+      subject: null,
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(shared).toEqual([{
       rootId: "r1", path: "a.ts", state: "waiting", chatId: "s2", chatTitle: "Chat s2", turn: 7,
       toolCallIds: ["c2"], jobIds: ["j1"],
-    });
+    }]);
   });
 
   it("names worker draft states the way Review reads them", () => {
@@ -194,5 +201,85 @@ describe("review live rows", () => {
     expect(reviewLiveSnapshot(PROJECT).stats.get(reviewRowKey("r1", "a.ts"))).toEqual({ added: 3, removed: 1 });
     noteReviewLanding(PROJECT, landing("a.ts"));
     expect(reviewLiveSnapshot(PROJECT).stats.has(reviewRowKey("r1", "a.ts"))).toBe(false);
+  });
+
+  it("keeps concurrent same-path writers separate across sessions, lands only the matching operation, and aggregates in shared scope", () => {
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 2,
+        intents: [{ id: "i1", tool_call_id: "c1", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "shared.ts", extent: "range", ranges: [] }],
+      }),
+      chat("s2", {
+        turn: 4,
+        activities: [{ tool_call_id: "c2", tool: "write", root_id: "r1", path: "shared.ts", kind: "editing" }],
+      }),
+    ));
+
+    const snapshot = reviewLiveSnapshot(PROJECT).rows;
+    // Session-scoped s2 sees its own live row even though s1 has a higher-rank waiting state on shared.ts.
+    const s2Rows = liveRowsInScope(snapshot, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(s2Rows).toHaveLength(1);
+    expect(s2Rows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
+
+    // Session-scoped views isolate s1 and s2 to their own live rows on shared.ts.
+    const s1SessionRows = liveRowsInScope(snapshot, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s1", title: "Chat s1", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    const s2SessionRows = liveRowsInScope(snapshot, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(s1SessionRows).toHaveLength(1);
+    expect(s1SessionRows[0]).toMatchObject({ path: "shared.ts", chatId: "s1", state: "waiting" });
+    expect(s2SessionRows).toHaveLength(1);
+    expect(s2SessionRows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
+
+    // Shared-checkout commit view (sessionScoped: false) aggregates into one strongest row.
+    const sharedCommitRows = liveRowsInScope(snapshot, {
+      scope: { kind: "commit" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: false },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(sharedCommitRows).toHaveLength(1);
+    expect(sharedCommitRows[0]).toMatchObject({ path: "shared.ts", chatId: "s1", state: "waiting" });
+
+    // Landing s2's c2 transitions ONLY s2 to landing; s1 remains waiting.
+    noteReviewLanding(PROJECT, landing("shared.ts", { session_id: "s2", tool_call_id: "c2" }));
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 2,
+        intents: [{ id: "i1", tool_call_id: "c1", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "shared.ts", extent: "range", ranges: [] }],
+      }),
+    ));
+    const afterLanding = reviewLiveSnapshot(PROJECT).rows;
+    const s1After = liveRowsInScope(afterLanding, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s1", title: "Chat s1", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    const s2After = liveRowsInScope(afterLanding, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(s1After).toHaveLength(1);
+    expect(s1After[0]!.state).toBe("waiting");
+    expect(s2After).toHaveLength(1);
+    expect(s2After[0]!.state).toBe("landing");
   });
 });

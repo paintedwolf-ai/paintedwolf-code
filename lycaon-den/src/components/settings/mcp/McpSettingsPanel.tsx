@@ -32,7 +32,6 @@ import { SettingsListChrome } from "../SettingsListChrome.tsx";
 import { SettingsListGroup } from "../SettingsListGroup.tsx";
 import { ListSurfaceInbox } from "../../list/ListSurfaceInbox.tsx";
 import { SettingsListPanel } from "../SettingsListPanel.tsx";
-import { draftFromProvider } from "./mcp-connection-draft.ts";
 import {
   McpProviderDetailCard,
   McpProviderListRow,
@@ -99,8 +98,8 @@ export function McpSettingsPanel(props: Props) {
   const { addOpen, addStep, setAddStep, addCustomClass, setAddCustomClass, recipes,
     addDraft, setAddDraft, addError, setAddError, addBusy, addReady, openAdd, closeAdd, saveAdd,
     addRecipe } = createMcpAddProvider({ ...scope, selectProviderId: setSelectedProviderId });
-  const { connectionDraft, setConnectionDraft, connectionBusy, connectionError,
-    setConnectionError, saveConnection } = createMcpConnectionEditor(scope);
+  const { connectionDraft, setConnectionDraft, resetConnectionDraft, connectionBusy, connectionError,
+    saveConnection } = createMcpConnectionEditor(scope);
   const { toolsOpenId, setToolsOpenId, toolsById, toolsLoadingId, resyncingId,
     observeProviderTools, toggleTools, resyncProvider } = createMcpProviderTools(scope);
   const { oauthBusyId, oauthPending, oauthCode, setOauthCode, oauthError, oauthManual,
@@ -158,11 +157,15 @@ export function McpSettingsPanel(props: Props) {
   });
 
   createEffect(selectedProviderId, (id) => {
-    if (!id) return;
+    if (!id) {
+      resetConnectionDraft();
+      return;
+    }
     const provider = untrack(listProviders).find((s) => s.id === id);
     if (provider && !isRejectedProvider(provider)) {
-      setConnectionDraft(draftFromProvider(provider));
-      setConnectionError(undefined);
+      resetConnectionDraft(provider);
+    } else {
+      resetConnectionDraft();
     }
   });
 

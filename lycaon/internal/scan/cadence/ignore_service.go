@@ -189,3 +189,31 @@ func (s *IgnoreService) FindingLedger(ctx context.Context, projectDir string, re
 	}
 	return s.Store.FindingLedger(ctx, canonical, req)
 }
+
+// FindingLedgerExport reads all matching project findings up to maxEntries from
+// one consistent snapshot for document export.
+func (s *IgnoreService) FindingLedgerExport(
+	ctx context.Context,
+	projectDir string,
+	req api.FindingLedgerQueryRequest,
+	maxEntries int,
+) ([]api.FindingLedgerEntry, error) {
+	if s == nil || s.Store == nil {
+		return nil, fmt.Errorf("scan cadence not configured")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	canonical, err := scanbase.CanonicalPath(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	roots, err := s.ignoreRoots(ctx, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.Store.SyncIgnores(ctx, canonical, roots); err != nil {
+		return nil, err
+	}
+	return s.Store.FindingLedgerExport(ctx, canonical, req, maxEntries)
+}

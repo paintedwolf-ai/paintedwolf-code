@@ -1,8 +1,8 @@
-use super::storage::{document_dir, header_at, log_generation, log_name, sync_directory};
+use super::storage::{document_dir, frames_at, header_at, log_generation, log_name, sync_directory};
 use super::{digest, field, format, now, record_kind, record_name, Frame, Header, RecordKind};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -257,6 +257,97 @@ pub(super) fn commit_transaction(
         let _ = fs::remove_file(directory.join(retired));
     }
     Ok(())
+}
+
+/// Atomically retires only stored frames whose logical current record still matches `expected`.
+/// Returns the number of surviving frames in the document after the transaction.
+pub(super) fn retire_unchanged(
+    root: &Path,
+    document_id: &str,
+    expected: &[Value],
+) -> Result<usize, String> {
+    if document_id.is_empty() || document_id.len() > 256 {
+        return Err("Invalid document identity.".into());
+    }
+    let mut expected_by_name = HashMap::with_capacity(expected.len());
+    for record in expected {
+        if field(record, "documentId")? != document_id {
+            return Err("An editor transaction must belong to one document.".into());
+        }
+        let _ = record_kind(record)?;
+        let name = record_name(record)?;
+        expected_by_name.insert(name, record);
+    }
+    let directory = document_dir(root, document_id)?;
+    let Some(previous) = header_at(&directory)? else {
+        return Ok(0);
+    };
+    if expected_by_name.is_empty() {
+        return Ok(previous.frames.len());
+    }
+    if previous.live_bytes() > format().max_document_bytes {
+        return Err(
+            "The editor recovery record grew beyond its memory reservation. Retry opening it."
+                .into(),
+        );
+    }
+    let Some(current_records) = frames_at(&directory, &previous, document_id)? else {
+        return Err("Preserved editor records were replaced while retiring.".into());
+    };
+
+    let mut frames = Vec::with_capacity(previous.frames.len());
+    let mut removed = Vec::new();
+    for (frame, logical) in previous.frames.into_iter().zip(current_records) {
+        if expected_by_name
+            .get(&frame.name)
+            .is_some_and(|candidate| **candidate == logical)
+        {
+            removed.push(logical);
+            continue;
+        }
+        frames.push(frame);
+    }
+    if removed.is_empty() {
+        return Ok(frames.len());
+    }
+    acknowledge_checkpoints(&mut frames, &[], &removed);
+    let mut retained_clients = previous.retained_clients;
+    retained_clients.retain(|client| {
+        frames.iter().any(|frame| {
+            frame.kind == RecordKind::Checkpoint
+                && frame.name == digest(format!("{client}\0checkpoint\0checkpoint").as_bytes())
+        })
+    });
+    if frames.is_empty() {
+        if directory.exists() {
+            fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+            sync_directory(&root.join(&format().directory))?;
+        }
+        return Ok(0);
+    }
+
+    let remaining = frames.len();
+    let mut header = Header {
+        format: format().version,
+        address: previous.address,
+        updated_at: now(),
+        synchronized: Header::synchronized_by_frames(&frames),
+        log: previous.log,
+        log_bytes: previous.log_bytes,
+        frames,
+        retained_clients,
+    };
+    let dead = header.log_bytes.saturating_sub(header.live_bytes());
+    let retired = if dead >= format().compaction_bytes && dead >= header.live_bytes() {
+        Some(compact(&directory, &mut header)?)
+    } else {
+        None
+    };
+    write_header(&directory, &header)?;
+    if let Some(retired) = retired {
+        let _ = fs::remove_file(directory.join(retired));
+    }
+    Ok(remaining)
 }
 
 pub(super) fn next_generation(directory: &Path) -> Result<u64, String> {

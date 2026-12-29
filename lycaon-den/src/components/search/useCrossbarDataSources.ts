@@ -45,7 +45,22 @@ export type IndexPage = {
   outside?: SourceSearchOutside;
 };
 
+export type CrossbarSymbolStatus = "idle" | "loading" | "ready" | "unavailable";
+
+export type CrossbarRevisions = {
+  projectId: string;
+  sessionId: string | undefined;
+  query: string;
+  comparisons: SourceRevisionComparison[];
+};
+
 const EMPTY_INDEX_PAGE: IndexPage = { query: "", files: [] };
+const EMPTY_REVISIONS: CrossbarRevisions = {
+  projectId: "",
+  sessionId: undefined,
+  query: "",
+  comparisons: [],
+};
 
 export type UseCrossbarDataSourcesOptions = {
   open: () => boolean;
@@ -66,14 +81,12 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   const [indexCoverage, setIndexCoverage] = createSignal<SourceIndexRootCoverage[]>([]);
   const [indexRevision, setIndexRevision] = createSignal(0);
   const [symbolRows, setSymbolRows] = createSignal<CrossbarSymbolRow[]>([]);
+  const [symbolStatus, setSymbolStatus] = createSignal<CrossbarSymbolStatus>("idle");
   const [sourceResults, setSourceResults] = createSignal<ContributionSearchResult[]>([]);
   const [sourceError, setSourceError] = createSignal("");
   const [searchErrorNote, setSearchErrorNote] = createSignal("");
   const [searchCoverage, setSearchCoverage] = createSignal<Pick<SearchResponse, "issues" | "exhaustive"> | null>(null);
-  const [revisions, setRevisions] = createSignal<{ query: string; comparisons: SourceRevisionComparison[] }>({
-    query: "",
-    comparisons: [],
-  });
+  const [revisions, setRevisions] = createSignal<CrossbarRevisions>(EMPTY_REVISIONS);
 
   const searchBusy = () => searching() || indexing();
   const projectId = () => options.originProjectId()?.trim() ?? "";
@@ -123,6 +136,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
 
   createEffect(projectId, () => {
     const query = untrack(() => options.open() ? options.query() : undefined, false);
+    setRevisions(EMPTY_REVISIONS);
     if (query === undefined) return;
     setHits([]);
     setSearchCoverage(null);
@@ -321,10 +335,13 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   }, (request) => {
     if (!request) {
       setSymbolRows([]);
+      setSymbolStatus("idle");
       return;
     }
     const { client, pid, sessionId, worktreeId, rootId, isOutside, fileId, path, sha256, bufferKey } = request;
-    let cancelled = false;
+    const controller = new AbortController();
+    setSymbolRows([]);
+    setSymbolStatus("loading");
     const timer = setTimeout(() => {
       void recoverPickRefusal("read", { projectId: pid, worktreeIds: worktreeId }, (wt) => fetchCachedSourceSymbols({
         client,
@@ -336,8 +353,9 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
         fileId,
         path,
         sha256,
+        signal: controller.signal,
       })).then((symbols) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setSymbolRows(
           symbols.map((s) => ({
             name: s.name,
@@ -348,11 +366,16 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
             bufferKey,
           })),
         );
+        setSymbolStatus("ready");
+      }).catch(() => {
+        if (controller.signal.aborted) return;
+        setSymbolRows([]);
+        setSymbolStatus("unavailable");
       });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
-      cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   });
 
@@ -386,8 +409,15 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     }
     return { q, pid, client, sid: sessionId() };
   }, (request) => {
-    if (!request) return;
+    if (!request) {
+      setRevisions(EMPTY_REVISIONS);
+      return;
+    }
     const { q, pid, client, sid } = request;
+    const current = untrack(revisions, false);
+    if (current.projectId !== pid || current.sessionId !== sid || current.query !== q) {
+      setRevisions(EMPTY_REVISIONS);
+    }
     const controller = new AbortController();
     const timer = setTimeout(
       () =>
@@ -401,7 +431,9 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
           } catch {
             // Not a revision here; other results still answer the query.
           }
-          if (!controller.signal.aborted) setRevisions({ query: q, comparisons });
+          if (!controller.signal.aborted) {
+            setRevisions({ projectId: pid, sessionId: sid, query: q, comparisons });
+          }
         })(),
       SEARCH_DEBOUNCE_MS,
     );
@@ -416,6 +448,9 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     setSearchErrorNote("");
     setSearchCoverage(null);
     setSearching(false);
+    setRevisions(EMPTY_REVISIONS);
+    setSymbolRows([]);
+    setSymbolStatus("idle");
   };
 
   return {
@@ -424,6 +459,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     searchBusy,
     indexPage,
     symbolRows,
+    symbolStatus,
     sourceResults,
     sourceError,
     searchSources,
