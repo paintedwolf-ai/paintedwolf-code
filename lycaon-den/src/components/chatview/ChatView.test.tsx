@@ -850,7 +850,8 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       secrets: undefined,
     });
 
-    // 2. Switching to a new run in the same phase WITHOUT response_type drops old run's dock and blocks submit until the new run's message arrives.
+    // 2. Switching to a new run in the same phase without response_type drops the old dock
+    // and blocks submit until the new run's message arrives.
     const thirdRunNoType: WorkflowRun = {
       ...workflowRun({
         phase_id: "intake",

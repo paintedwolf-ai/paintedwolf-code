@@ -119,7 +119,8 @@ func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing
 		t.Fatalf("PendingFeedbackFromVars(user_decision) = %+v ok=%v", pf, ok)
 	}
 
-	// 2. ComputeRunUI projects multi_choice cardinality, effective options, and allow_other even without a transcript announcement.
+	// 2. ComputeRunUI projects multi_choice cardinality, effective options, and allow_other
+	// even without a transcript announcement.
 	_, err = mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, cur map[string]any) (map[string]any, bool, error) {
 		return runstate.SetDecisionPending(cur, "pick-multi", "Select targets", []string{"linux", "macos", "windows"}), true, nil
 	})
