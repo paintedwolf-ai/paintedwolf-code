@@ -381,3 +381,44 @@ describe("Line layout", () => {
     expect(labels(view.submenu)).not.toContain("Toggle wrap");
   });
 });
+
+describe("Shortcut overrides", () => {
+  it("shows live user shortcut overrides on contributed menu items", async () => {
+    const {
+      resetShortcutPrefsForTests,
+      saveShortcutOverride,
+      clearShortcutOverride,
+    } = await import("../../settings/system/shortcut-prefs.ts");
+    const { stockBindingId } = await import("../../contributions/stock-frame-test.ts");
+    const { displayBinding } = await import("../../shortcuts/chord.ts");
+    resetShortcutPrefsForTests();
+    try {
+      flush(() => seedStockFrame());
+      const bindingId = stockBindingId("help-shortcuts");
+      const itemTestId = `app-menu-item-${stockId("help-shortcuts")}`;
+      const before = section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === itemTestId,
+      );
+      expect(before?.shortcut).toBeDefined();
+
+      tauri = false;
+      const saved = await saveShortcutOverride(bindingId, "Mod+Shift+L");
+      tauri = true;
+      expect(saved).toEqual({ ok: true });
+      const rebound = section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === itemTestId,
+      );
+      expect(rebound?.shortcut).toBe(displayBinding("Mod+Shift+L"));
+
+      tauri = false;
+      await clearShortcutOverride(bindingId);
+      tauri = true;
+      const restored = section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === itemTestId,
+      );
+      expect(restored?.shortcut).toBe(before?.shortcut);
+    } finally {
+      resetShortcutPrefsForTests();
+    }
+  });
+});
