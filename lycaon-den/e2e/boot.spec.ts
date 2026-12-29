@@ -67,6 +67,9 @@ webE2e.describe("boot", () => {
       heldBundleRequests += 1;
       return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
     });
+    // Unmount the mounted shell from step 2 before mutating colorScheme/localStorage so its
+    // matchMedia listener cannot rewrite paintedwolf.boot-theme after removeItem.
+    await page.goto("/", { waitUntil: "domcontentloaded" });
 
     const readBootState = () =>
       page.evaluate(() => {
