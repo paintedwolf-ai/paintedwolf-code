@@ -1,14 +1,22 @@
 package contract
 
 import (
+	"context"
+	"errors"
 	"go/ast"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/tools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
 
 // agentProcessStarts start a process for an agent's call, or feed one input
@@ -123,4 +131,98 @@ func launchDraftCalls(fn *ast.FuncDecl, toolsName string) (saved token.Pos, star
 		return true
 	})
 	return saved, started, gitLaunch
+}
+
+func importName(file *ast.File, importPath string) string {
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || path != importPath {
+			continue
+		}
+		if spec.Name != nil && spec.Name.Name != "" {
+			return spec.Name.Name
+		}
+		parts := strings.Split(path, "/")
+		return parts[len(parts)-1]
+	}
+	return ""
+}
+
+type launchDraftSaveStub struct {
+	tools.EditorDocuments
+	save  func() error
+	calls int
+}
+
+func (s *launchDraftSaveStub) SaveForAgentLaunch(_ context.Context, _ string, _ sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	s.calls++
+	if s.save != nil {
+		if err := s.save(); err != nil {
+			return tools.EditorLaunchSave{}, err
+		}
+	}
+	return tools.EditorLaunchSave{Published: true}, nil
+}
+
+// Starting an external process through the command tool must fail without
+// starting a process when saving drafts fails, and must expose the newly saved
+// bytes to the started process when saving succeeds.
+func TestAgentProcessStartBehaviorRespectsLaunchDraftSave(t *testing.T) {
+	t.Run("failed save starts no process", func(t *testing.T) {
+		fix := toolfixture.NewProgramFixture(t)
+		root := t.TempDir()
+		marker := filepath.Join(root, "ran.txt")
+		docs := &launchDraftSaveStub{
+			save: func() error { return errors.New("draft save failed") },
+		}
+		tc := tools.ToolContext{
+			Source: tools.InvocationSource{
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Path: root, Label: "app", IsPrimary: true}},
+				ProjectSourceBranch: sourcebranch.Trunk,
+				EditorDocuments:     docs,
+			},
+		}
+		out, err := fix.Invoke(t, `/bin/sh -c 'echo started > ran.txt'`, tc)
+		if err == nil && out.Status == 0 && out.Refusal == nil {
+			t.Fatalf("expected process start to fail when draft save fails, got %+v", out)
+		}
+		if docs.calls != 1 {
+			t.Fatalf("SaveForAgentLaunch calls = %d, want 1", docs.calls)
+		}
+		if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("process started despite failed draft save (marker stat err = %v)", statErr)
+		}
+	})
+
+	t.Run("good save starts a process seeing the new bytes", func(t *testing.T) {
+		fix := toolfixture.NewProgramFixture(t)
+		root := t.TempDir()
+		draftPath := filepath.Join(root, "draft.txt")
+		contractcheck.FailErr(t, "seed stale draft file", os.WriteFile(draftPath, []byte("stale-bytes\n"), 0o644))
+		docs := &launchDraftSaveStub{
+			save: func() error {
+				return os.WriteFile(draftPath, []byte("saved-draft-bytes\n"), 0o644)
+			},
+		}
+		tc := tools.ToolContext{
+			Source: tools.InvocationSource{
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Path: root, Label: "app", IsPrimary: true}},
+				ProjectSourceBranch: sourcebranch.Trunk,
+				EditorDocuments:     docs,
+			},
+		}
+		out, err := fix.Invoke(t, `/bin/sh -c 'cat draft.txt'`, tc)
+		contractcheck.FailErr(t, "invoke command after good draft save", err)
+		if out.Status != 0 || out.Refusal != nil {
+			t.Fatalf("command failed after good draft save: %+v", out)
+		}
+		if docs.calls != 1 {
+			t.Fatalf("SaveForAgentLaunch calls = %d, want 1", docs.calls)
+		}
+		if got := strings.TrimSpace(out.Stdout); got != "saved-draft-bytes" {
+			t.Fatalf("started process observed %q, want %q", got, "saved-draft-bytes")
+		}
+	})
 }

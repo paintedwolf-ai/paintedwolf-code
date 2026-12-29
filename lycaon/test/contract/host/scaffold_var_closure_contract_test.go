@@ -21,19 +21,50 @@ type hostVarKey struct {
 	constant string
 }
 
-// Every host variable a workflow writes has a reader: a use of its key outside
-// the SetHostVar key argument that produced it.
+// Every host variable a workflow writes has a reader: a real read of its key
+// outside the SetHostVar key argument that produced it and outside deletions.
 func TestHostVarProducerConsumerClosure(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "internal")
 	corpus, err := contractcheck.LoadGoASTCorpusMode(dir, parser.SkipObjectResolution)
 	contractcheck.FailErr(t, "load internal corpus", err)
-	files := corpus.Production()
+	astFiles := make([]*ast.File, 0, len(corpus.Production()))
+	for _, file := range corpus.Production() {
+		astFiles = append(astFiles, file.AST)
+	}
+	keysCount, orphans := hostVarOrphans(astFiles)
+	if keysCount == 0 {
+		t.Fatal("no SetHostVar key found in lycaon/internal")
+	}
+	if len(orphans) > 0 {
+		t.Errorf("host variables written with no reader: %v", orphans)
+	}
+}
 
+func TestHostVarClosureIgnoresDeletionAsReader(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fixture.go", `package fixture
+const staleKey = "stale_only_deleted"
+func writeAndClean(vars map[string]any) {
+	vars = SetHostVar(vars, "ephemeral_only_deleted", true)
+	vars = SetHostVar(vars, staleKey, true)
+	delete(vars, "ephemeral_only_deleted")
+	delete(vars, staleKey)
+}
+`, parser.SkipObjectResolution)
+	contractcheck.FailErr(t, "parse fixture", err)
+	_, orphans := hostVarOrphans([]*ast.File{file})
+	if len(orphans) != 2 {
+		t.Fatalf("orphans = %v, want both deleted-only keys reported", orphans)
+	}
+}
+
+func hostVarOrphans(files []*ast.File) (int, []string) {
 	constants := map[string]string{}
 	constantDecls := map[ast.Node]bool{}
 	for _, file := range files {
-		for _, decl := range file.AST.Decls {
+		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || gen.Tok != token.CONST {
 				continue
@@ -56,35 +87,41 @@ func TestHostVarProducerConsumerClosure(t *testing.T) {
 	}
 
 	keys := map[string]hostVarKey{}
-	keyNodes := map[ast.Node]bool{}
-	for _, file := range files {
-		ast.Inspect(file.AST, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || calleeName(call.Fun) != "SetHostVar" || len(call.Args) < 2 {
-				return true
-			}
-			arg := call.Args[1]
-			if key, ok := hostVarKeyOf(arg, constants); ok {
-				keys[key.value+"|"+key.constant] = key
-				ast.Inspect(arg, func(inner ast.Node) bool {
-					if inner != nil {
-						keyNodes[inner] = true
-					}
-					return true
-				})
+	nonReadNodes := map[ast.Node]bool{}
+	markNonRead := func(expr ast.Expr) {
+		ast.Inspect(expr, func(inner ast.Node) bool {
+			if inner != nil {
+				nonReadNodes[inner] = true
 			}
 			return true
 		})
 	}
-	if len(keys) == 0 {
-		t.Fatal("no SetHostVar key found in lycaon/internal")
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := calleeName(call.Fun)
+			if name == "SetHostVar" && len(call.Args) >= 2 {
+				arg := call.Args[1]
+				if key, ok := hostVarKeyOf(arg, constants); ok {
+					keys[key.value+"|"+key.constant] = key
+					markNonRead(arg)
+				}
+			} else if name == "delete" && len(call.Args) >= 2 {
+				// Deleting or cleaning up a key is not a reader.
+				markNonRead(call.Args[1])
+			}
+			return true
+		})
 	}
 
 	literals := map[string]bool{}
 	identifiers := map[string]bool{}
 	for _, file := range files {
-		ast.Inspect(file.AST, func(n ast.Node) bool {
-			if n == nil || keyNodes[n] {
+		ast.Inspect(file, func(n ast.Node) bool {
+			if n == nil || nonReadNodes[n] {
 				return true
 			}
 			switch node := n.(type) {
@@ -114,9 +151,7 @@ func TestHostVarProducerConsumerClosure(t *testing.T) {
 		}
 	}
 	sort.Strings(orphans)
-	if len(orphans) > 0 {
-		t.Errorf("host variables written with no reader: %v", orphans)
-	}
+	return len(keys), orphans
 }
 
 func calleeName(fun ast.Expr) string {
