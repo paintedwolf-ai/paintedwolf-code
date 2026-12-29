@@ -1,5 +1,7 @@
 import { deep, reconcile, snapshot } from "solid-js";
 import type { HomeStart, SessionMode } from "../../api/types.ts";
+import { APP_SCOPE } from "../../notices/notice-scope.ts";
+import { getRegisteredNoticeStore, publishNotice } from "../../notices/notice-store.ts";
 import { afterPaint } from "../../ui/surface-reveal.ts";
 import {
   FORGOTTEN_CAP,
@@ -399,14 +401,14 @@ export function updateLaunch(launchId: string, change: (record: LaunchRecord) =>
   setState((draft) => {
     reconcile({ ...next, localRevision: Math.max(next.localRevision, current.localRevision + 1) })(draft.records[launchId]!);
   });
-  void writeManifest(() => undefined, launchId);
+  scheduleManifestWrite(() => undefined, launchId);
 }
 
 /** Writes the launch again, as after a failed save. */
 export function persistLaunch(launchId: string): void {
   if (!snapshot(state.records)[launchId]) return;
   setLaunchRuntime(launchId, { save: "pending" });
-  void writeManifest(() => undefined, launchId).catch(() => undefined);
+  scheduleManifestWrite(() => undefined, launchId);
 }
 
 export function applyHostState(launchId: string, host: HomeStart): void {
@@ -417,7 +419,7 @@ export function applyHostState(launchId: string, host: HomeStart): void {
   setState((draft) => { reconcile(next)(draft.records[launchId]!); });
   if (firstPromptAdmitted(next)) markLaunch(launchId, "admission");
   else if (next.hostState?.session_id && !current.hostState?.session_id) markLaunch(launchId, "binding");
-  void writeManifest(() => undefined, launchId);
+  scheduleManifestWrite(() => undefined, launchId);
 }
 
 export function setLaunchRuntime(launchId: string, patch: Partial<LaunchRuntime>): void {
@@ -440,14 +442,14 @@ export function rememberHost(host: HostBinding): void {
   const { knownHost } = snapshot(state);
   if (knownHost?.storeId === host.storeId && knownHost.personId === host.personId) return;
   setState((draft) => { draft.knownHost = host; });
-  void writeManifest((manifest) => { manifest.knownHost = host; });
+  scheduleManifestWrite((manifest) => { manifest.knownHost = host; });
 }
 
 export function setForegroundLaunch(launchId: string | undefined): void {
   if (snapshot(state).foregroundLaunchId === launchId) return;
   setState((draft) => { draft.foregroundLaunchId = launchId; });
   if (launchId && pendingSubmissions.has(launchId)) return;
-  void writeManifest((manifest) => { manifest.foregroundLaunchId = launchId; });
+  scheduleManifestWrite((manifest) => { manifest.foregroundLaunchId = launchId; });
 }
 
 /** Removes the launch here and from saved state; its chat, if any, keeps its history. */
@@ -509,6 +511,35 @@ export async function readLaunchBytes(itemId: string): Promise<Blob | undefined>
 
 export function fingerprintPath(path: string) {
   return outbox().fingerprint(path).catch(() => undefined);
+}
+
+const HOME_STATE_SAVE_NOTICE_CODE = "home_state_save_failed";
+
+/** Runs a fire-and-forget manifest write and routes any failure without an unhandled rejection. */
+function scheduleManifestWrite(
+  extra: (manifest: HomeOutboxManifest, stored: HomeOutboxManifest) => boolean | void,
+  savingLaunchId?: string,
+): void {
+  void writeManifest(extra, savingLaunchId).then(
+    () => {
+      if (!savingLaunchId) {
+        getRegisteredNoticeStore()?.withdraw(HOME_STATE_SAVE_NOTICE_CODE, APP_SCOPE);
+      }
+    },
+    (error: unknown) => {
+      if (savingLaunchId) return;
+      const message = error instanceof Error ? error.message.trim() : String(error).trim();
+      publishNotice(
+        {
+          code: HOME_STATE_SAVE_NOTICE_CODE,
+          title: "Home state could not be saved",
+          message: message || "Storage could not be updated.",
+          suggestedAction: "Changes stay in memory while this window is open.",
+        },
+        APP_SCOPE,
+      );
+    },
+  );
 }
 
 /**
