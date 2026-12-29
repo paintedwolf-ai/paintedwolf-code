@@ -269,7 +269,7 @@ describe("goto prompt-backed scenarios", () => {
   it.each(["mid-stream", "plan-awaiting"] as const)(
     "carries session_id when awaiting pending completion in %s",
     async (scenario) => {
-      const fetchSpy = vi.fn(async () =>
+      const fetchSpy = vi.fn(async (_input: RequestInfo | URL) =>
         new Response(JSON.stringify({ pending: true, id: "req-1", session_id: "session-1" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
