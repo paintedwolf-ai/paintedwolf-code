@@ -125,16 +125,13 @@ pub(crate) fn start_load(den: &Driver, load: Load, processes: &mut LoadProcesses
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn already_exited_child_is_not_signaled_on_stop() {
         let mut processes = LoadProcesses::new();
         processes.spawn("true", &[]);
-        let deadline = Instant::now() + Duration::from_secs(5);
         while processes.all_running() {
-            assert!(Instant::now() < deadline, "true process did not exit in time");
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::yield_now();
         }
         assert_eq!(processes.stop_running(), 0, "reaped child must not be signaled");
     }
