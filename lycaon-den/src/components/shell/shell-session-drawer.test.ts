@@ -1,7 +1,32 @@
 import { createRoot, createSignal, flush } from "solid-js";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellSessionDrawer } from "./shell-session-drawer.ts";
+
+const connectionMocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  publishNotice: vi.fn(),
+  reportError: vi.fn(),
+  connected: true,
+}));
+
+vi.mock("../../platform/connection/app-connection.ts", () => ({
+  getLycaonClient: () =>
+    connectionMocks.connected ? { getSession: connectionMocks.getSession } : null,
+  noticeReporterFor: () => ({
+    publish: connectionMocks.publishNotice,
+    reportError: connectionMocks.reportError,
+  }),
+}));
+
+beforeEach(() => {
+  connectionMocks.getSession.mockReset();
+  connectionMocks.publishNotice.mockReset();
+  connectionMocks.reportError.mockReset();
+  connectionMocks.connected = true;
+});
 
 function drawer(
   initial: { projectId: string; sessionId: string } | null = { projectId: "p", sessionId: "s1" },
@@ -213,6 +238,95 @@ describe("session drawer", () => {
       await new Promise((r) => setTimeout(r, 0));
       expect(value.workersOpen()).toBe(true);
       expect(value.selectedWorkerId()).toBe("w-notif");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("looks up an older chat not in recents by id and opens it", async () => {
+    connectionMocks.getSession.mockResolvedValueOnce({
+      id: "s-old",
+      project_id: "p-old",
+      title: "Older chat",
+    });
+    const { value, revealConversation, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [{ projectId: "p", sessionId: "s1", title: "Current" }],
+    );
+    try {
+      value.openNotificationSession("s-old");
+      await vi.waitFor(() =>
+        expect(resumeSession).toHaveBeenCalledWith({
+          projectId: "p-old",
+          sessionId: "s-old",
+          title: "Older chat",
+        }),
+      );
+      expect(connectionMocks.getSession).toHaveBeenCalledWith("s-old");
+      expect(revealConversation).toHaveBeenCalledTimes(1);
+      expect(connectionMocks.publishNotice).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reports when a notification points to a deleted chat", async () => {
+    connectionMocks.getSession.mockRejectedValueOnce(
+      new LycaonApiError("session not found", 404, API_ERROR_CODE.SESSION_NOT_FOUND),
+    );
+    const { value, revealConversation, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [],
+    );
+    try {
+      value.openNotificationSession("s-deleted");
+      await vi.waitFor(() =>
+        expect(connectionMocks.publishNotice).toHaveBeenCalledTimes(1),
+      );
+      expect(connectionMocks.publishNotice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: API_ERROR_CODE.SESSION_NOT_FOUND,
+        }),
+      );
+      expect(revealConversation).not.toHaveBeenCalled();
+      expect(resumeSession).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("ignores a late host lookup result or missing-chat error when the user moves on", async () => {
+    let resolveLookup!: (session: { id: string; project_id: string; title: string }) => void;
+    let rejectDeleted!: (err: unknown) => void;
+    connectionMocks.getSession
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveLookup = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectDeleted = reject; }),
+      );
+    const { value, setChat, revealConversation, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [],
+    );
+    try {
+      value.openNotificationSession("s-slow-old");
+      flush(() => setChat({ projectId: "p", sessionId: "s-moved-on" }));
+      resolveLookup({ id: "s-slow-old", project_id: "p-old", title: "Late chat" });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(revealConversation).not.toHaveBeenCalled();
+      expect(resumeSession).not.toHaveBeenCalled();
+
+      value.openNotificationSession("s-slow-deleted");
+      flush(() => setChat({ projectId: "p", sessionId: "s-moved-again" }));
+      rejectDeleted(
+        new LycaonApiError("session not found", 404, API_ERROR_CODE.SESSION_NOT_FOUND),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(connectionMocks.publishNotice).not.toHaveBeenCalled();
+      expect(connectionMocks.reportError).not.toHaveBeenCalled();
     } finally {
       dispose();
     }
