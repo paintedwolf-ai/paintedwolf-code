@@ -66,18 +66,58 @@ func TestFitBytesProperties(t *testing.T) {
 			return
 		}
 		if len(mark) <= maxBytes {
+			budget := maxBytes - len(mark)
 			switch mode {
 			case fitHead:
 				if !strings.HasSuffix(got, mark) {
 					t.Fatalf("%s(%q, %d, mark=%q) = %q, missing suffix mark", name, s, maxBytes, mark, got)
 				}
+				kept := strings.TrimSuffix(got, mark)
+				if !strings.HasPrefix(s, kept) {
+					t.Fatalf("%s(%q, %d, mark=%q) kept=%q is not a prefix of s", name, s, maxBytes, mark, kept)
+				}
+				if len(kept) < len(s) {
+					_, nextSize := utf8.DecodeRuneInString(s[len(kept):])
+					if len(kept)+nextSize+len(mark) <= maxBytes {
+						t.Fatalf("%s(%q, %d, mark=%q) kept=%q not maximal: next rune (%d bytes) also fits", name, s, maxBytes, mark, kept, nextSize)
+					}
+				}
 			case fitTail:
 				if !strings.HasPrefix(got, mark) {
 					t.Fatalf("%s(%q, %d, mark=%q) = %q, missing prefix mark", name, s, maxBytes, mark, got)
 				}
+				kept := strings.TrimPrefix(got, mark)
+				if !strings.HasSuffix(s, kept) {
+					t.Fatalf("%s(%q, %d, mark=%q) kept=%q is not a suffix of s", name, s, maxBytes, mark, kept)
+				}
+				if len(kept) < len(s) {
+					_, prevSize := utf8.DecodeLastRuneInString(s[:len(s)-len(kept)])
+					if len(kept)+prevSize+len(mark) <= maxBytes {
+						t.Fatalf("%s(%q, %d, mark=%q) kept=%q not maximal: preceding rune (%d bytes) also fits", name, s, maxBytes, mark, kept, prevSize)
+					}
+				}
 			case fitMiddle:
-				if !strings.Contains(got, mark) {
-					t.Fatalf("%s(%q, %d, mark=%q) = %q, missing middle mark", name, s, maxBytes, mark, got)
+				headBudget := budget / 2
+				tailBudget := budget - headBudget
+				head := CutBytes(s, headBudget)
+				tail := CutBytesTail(s, tailBudget)
+				if got != head+mark+tail {
+					t.Fatalf("%s(%q, %d, mark=%q) = %q, want prefix+mark+suffix %q", name, s, maxBytes, mark, got, head+mark+tail)
+				}
+				if !strings.HasPrefix(s, head) || !strings.HasSuffix(s, tail) {
+					t.Fatalf("%s(%q, %d, mark=%q) head=%q tail=%q not prefix/suffix of s", name, s, maxBytes, mark, head, tail)
+				}
+				if len(head) < len(s) {
+					_, nextSize := utf8.DecodeRuneInString(s[len(head):])
+					if len(head)+nextSize <= headBudget {
+						t.Fatalf("%s(%q, %d, mark=%q) head=%q not maximal for headBudget=%d", name, s, maxBytes, mark, head, headBudget)
+					}
+				}
+				if len(tail) < len(s) {
+					_, prevSize := utf8.DecodeLastRuneInString(s[:len(s)-len(tail)])
+					if len(tail)+prevSize <= tailBudget {
+						t.Fatalf("%s(%q, %d, mark=%q) tail=%q not maximal for tailBudget=%d", name, s, maxBytes, mark, tail, tailBudget)
+					}
 				}
 			}
 		} else {

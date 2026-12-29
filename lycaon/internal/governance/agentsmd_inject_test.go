@@ -132,3 +132,13 @@ func TestCapAgentsMDBodySanitizesBeforeCapping(t *testing.T) {
 		t.Fatalf("got %q, want %q (strip then cap, not cap then strip)", got, visible)
 	}
 }
+
+func TestCapAgentsMDBodyFitsSmallLimit(t *testing.T) {
+	got := governance.CapAgentsMDBody("abcdefghijklmnopqrstuvwxyz", 10, "AGENTS.md")
+	if len(got) > 10 {
+		t.Fatalf("CapAgentsMDBody(_, 10, _) len=%d exceeds 10: %q", len(got), got)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("CapAgentsMDBody(_, 10, _) produced invalid UTF-8: %q", got)
+	}
+}
