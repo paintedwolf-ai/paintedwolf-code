@@ -224,7 +224,7 @@ func TestIgnoreServiceSharedPreviewConversionRoundTrip(t *testing.T) {
 			if len(projectRules) != 1 {
 				t.Fatalf("expected 1 project rule returned by service, got %+v", catalog.Rules)
 			}
-			gotAPI := projectRules[0].FindingIgnoreEntry
+			gotAPI := projectRules[0]
 			if gotAPI.Path != tc.Entry.Path ||
 				gotAPI.Kind != tc.Entry.Kind ||
 				gotAPI.Scanner != tc.Entry.Scanner ||
