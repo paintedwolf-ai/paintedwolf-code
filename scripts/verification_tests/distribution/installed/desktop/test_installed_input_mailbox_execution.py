@@ -93,8 +93,73 @@ class NativeInputMailboxTests(unittest.TestCase):
                     patch.object(mailbox.sys, 'stdout', output):
                 mailbox.serve(self.execution, 'owned-fedora')
             self.assertEqual(mailbox.decode(output.buffer.getvalue()), {'state': 'waiting'})
-            with patch.object(mailbox.sys, 'stdin', Pipe(b'{"operation":"exec","command":"foreign"}\n')):
+            with patch.object(mailbox, 'Mailbox', return_value=selected), \
+                    patch.object(mailbox.sys, 'stdin', Pipe(b'{"operation":"exec","command":"foreign"}\n')):
                 with self.assertRaises(ValueError):
+                    mailbox.serve(self.execution, 'owned-fedora')
+
+    def test_server_stores_valid_acknowledgment_and_rejects_replay(self):
+        class Pipe:
+            def __init__(self, raw=b''):
+                self.buffer = io.BytesIO(raw)
+
+        proc = {'pid': 10, 'parent_pid': 1, 'start_time_ticks': 42}
+        pending = {
+            'format_version': 1,
+            'binding': self.execution,
+            'transaction_id': '1' * 32,
+            'operation': 'editor-find-needle-v1',
+            'ordinal': 0,
+            'focus': {
+                'launch': proc,
+                'entry': proc,
+                'frame': proc,
+                'entry_focused': True,
+                'frame_active': True,
+                'frame_visible': True,
+            },
+        }
+        ack = {
+            'format_version': 1,
+            'request_sha256': protocol.request_sha256(pending),
+            'delivery': {
+                'format_version': 1,
+                'execution_nonce': self.execution['execution_nonce'],
+                'vm_id': 'owned-fedora',
+                'transaction_id': '1' * 32,
+                'operation': 'editor-find-needle-v1',
+                'ordinal': 0,
+                'event_sha256': protocol.event_sha256('editor-find-needle-v1', 0),
+                'lease': {'vm_id': 'owned-fedora'},
+                'qmp_ack': {'id': 1, 'return': {}},
+            },
+        }
+        commands = b''.join([
+            protocol.canonical({'operation': 'poll'}),
+            protocol.canonical({'operation': 'ack', 'acknowledgment': ack}),
+            protocol.canonical({'operation': 'poll'}),
+            protocol.canonical({'operation': 'close'}),
+        ])
+        output = Pipe()
+        with tempfile.TemporaryDirectory() as directory:
+            selected = self.selected(directory)
+            selected.write('request.json', pending)
+            with patch.object(mailbox, 'Mailbox', return_value=selected), \
+                    patch.object(mailbox.sys, 'stdin', Pipe(commands)), \
+                    patch.object(mailbox.sys, 'stdout', output):
+                mailbox.serve(self.execution, 'owned-fedora')
+            responses = [mailbox.decode(line + b'\n') for line in output.buffer.getvalue().splitlines()]
+            self.assertEqual(responses, [
+                {'state': 'request', 'request': pending},
+                {'state': 'acknowledged'},
+                {'state': 'acknowledged'},
+            ])
+            self.assertEqual(selected.read('ack.json'), ack)
+            replay = protocol.canonical({'operation': 'ack', 'acknowledgment': ack})
+            with patch.object(mailbox, 'Mailbox', return_value=selected), \
+                    patch.object(mailbox.sys, 'stdin', Pipe(replay)), \
+                    patch.object(mailbox.sys, 'stdout', Pipe()):
+                with self.assertRaisesRegex(ValueError, 'replayed'):
                     mailbox.serve(self.execution, 'owned-fedora')
 
 
