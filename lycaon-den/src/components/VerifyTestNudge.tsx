@@ -27,12 +27,12 @@ export function VerifyTestNudge(props: Props) {
         }
         primaryAction={{
           label: busy() ? "Setting…" : "Set command",
-          onClick: () => void suggestion().accept(),
+          onClick: () => void suggestion().accept().catch(() => {}),
           disabled: busy(),
         }}
         secondaryAction={{
           label: "Dismiss",
-          onClick: () => void suggestion().dismiss(),
+          onClick: () => void suggestion().dismiss().catch(() => {}),
           disabled: busy(),
         }}
         tertiaryAction={
@@ -44,7 +44,7 @@ export function VerifyTestNudge(props: Props) {
               }
             : undefined
         }
-        onDismiss={() => void suggestion().dismiss()}
+        onDismiss={() => void suggestion().dismiss().catch(() => {})}
       />
     </Show>
   );

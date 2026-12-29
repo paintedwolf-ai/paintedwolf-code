@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { stubFilesClient as stubClient, type FileClientStubs } from "../../test/source-client-fixture.ts";
@@ -131,7 +131,8 @@ function mockAppStore(): AppStore {
 }
 
 let notices = createNoticeStore();
-const noticeRows = () => selectProjectNoticeGroups(notices.index()).find((group) => group.projectId === "p1")?.notices ?? [];
+const noticeRows = (projectId = "p1") =>
+  selectProjectNoticeGroups(notices.index()).find((group) => group.projectId === projectId)?.notices ?? [];
 beforeEach(() => {
   notices = createNoticeStore();
   registerNoticePublisher(notices);
@@ -902,5 +903,67 @@ describe("ReviewLens names and lists the answer on screen", () => {
     await resolveScope("p1", mockClient({ listProjectSourceWalk }), { sessionId: "s1", title: "Focus", sessionScoped: true });
     await waitFor(() => expect(listProjectSourceWalk).toHaveBeenCalledTimes(2));
     expect(screen.getByText("stable.ts").closest("[data-path]")).toBe(before);
+  });
+
+  it("selects last row on ArrowUp and first row on ArrowDown when no row is selected", async () => {
+    const onOpenFile = vi.fn();
+    const listProjectSourceWalk = vi.fn(async () => page([
+      walkFile("first.ts", [walkEffect("e1", "first.ts", 3)]),
+      walkFile("middle.ts", [walkEffect("e2", "middle.ts", 2)]),
+      walkFile("last.ts", [walkEffect("e3", "last.ts", 1)]),
+    ]));
+    render(() => (
+      <ReviewLens projectId="p1" appStore={mockAppStore()} client={mockClient({ listProjectSourceWalk })} onOpenFile={onOpenFile} />
+    ));
+    await screen.findByText("last.ts");
+    const list = screen.getByTestId("review-lens-list");
+
+    fireEvent.keyDown(list, { key: "ArrowUp" });
+    expect(onOpenFile).toHaveBeenLastCalledWith("r1", "last.ts", undefined, "file-last.ts");
+
+    cleanup();
+    onOpenFile.mockClear();
+    render(() => (
+      <ReviewLens projectId="p1" appStore={mockAppStore()} client={mockClient({ listProjectSourceWalk })} onOpenFile={onOpenFile} />
+    ));
+    await screen.findByText("first.ts");
+    fireEvent.keyDown(screen.getByTestId("review-lens-list"), { key: "ArrowDown" });
+    expect(onOpenFile).toHaveBeenLastCalledWith("r1", "first.ts", undefined, "file-first.ts");
+  });
+
+  it("surfaces rejected storage fetch as files_inventory_unavailable and clears on successful retry without leaking across projects", async () => {
+    const getProjectSourceStorage = vi.fn()
+      .mockRejectedValueOnce(new Error("storage 503"))
+      .mockResolvedValueOnce({
+        inventory: { status: "ready", complete: true, roots_generation: 3, indexed_files: 5 },
+        storage: { lanes: [{ lane: "source_blobs", scope: "device", used_bytes: 0 }] },
+      })
+      .mockRejectedValueOnce(new Error("storage 503"));
+    const [visible, setVisible] = createSignal(true);
+    const [projectId, setProjectId] = createSignal("p1");
+    const client = mockClient({ getProjectSourceStorage });
+
+    render(() => (
+      <Show keyed when={projectId()}>
+        {(id) => (
+          <ReviewLens projectId={id} visible={visible()} appStore={mockAppStore()} client={client} onOpenFile={vi.fn()} />
+        )}
+      </Show>
+    ));
+
+    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
+    for (const notice of noticeRows("p1")) notices.dismiss(notice.id);
+    await waitFor(() => expect(noticeRows("p1")).toHaveLength(0));
+
+    // Switching projects clears the error without leaking p1's failure onto p2.
+    setProjectId("p2");
+    await waitFor(() => expect(getProjectSourceStorage).toHaveBeenCalledTimes(2));
+    expect(noticeRows("p2").map((n) => n.code)).not.toContain("files_inventory_unavailable");
+
+    // Re-showing p1 with an identical failure fires a fresh notice because the prior error cleared.
+    setVisible(false);
+    setProjectId("p1");
+    setVisible(true);
+    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
   });
 });

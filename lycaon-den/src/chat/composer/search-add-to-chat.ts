@@ -2,14 +2,49 @@ import { SEARCH_HIT_KIND } from "../../api/vocab.generated.ts";
 import type { SearchHit } from "../../api/types.ts";
 import {
   basenameOfPath,
-  relativeUnderRoot,
   longestMatchingRoot,
+  relativeUnderRoot,
   resolveProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
 import type { ChatAttachmentRef } from "./add-to-chat.ts";
 
+export type ResolvedSearchHitPath = {
+  rootId: string;
+  rootPath: string;
+  relativePath: string;
+};
+
+/**
+ * Resolves a search hit path against attached project roots.
+ * When an explicit root id is present, resolution is restricted to that root
+ * and fails closed (returns null) if the root is not attached.
+ */
+export function resolveSearchHitPath(
+  path: string,
+  explicitRootId: string | undefined,
+  rootRefs: readonly ResolveProjectRoot[],
+): ResolvedSearchHitPath | null {
+  const trimmedPath = path.trim();
+  if (!trimmedPath || rootRefs.length === 0) return null;
+  const explicit = explicitRootId?.trim();
+  const candidates = explicit
+    ? rootRefs.filter((root) => root.id === explicit)
+    : rootRefs;
+  if (candidates.length === 0) return null;
+  const resolved = resolveProjectFile({ roots: candidates }, trimmedPath);
+  if ("error" in resolved) return null;
+  const containingRoot = longestMatchingRoot(resolved.absolutePath, candidates);
+  if (!containingRoot) return null;
+  const rel = relativeUnderRoot(resolved.absolutePath, containingRoot.path);
+  if (rel == null) return null;
+  return {
+    rootId: containingRoot.id,
+    rootPath: containingRoot.path,
+    relativePath: rel,
+  };
+}
 
 // Returns null without host-resolvable coordinates.
 export function chatRefForSearchHit(
@@ -21,23 +56,21 @@ export function chatRefForSearchHit(
 
   const display = searchHitDisplay(hit);
   const openPath = display.openPath?.path?.trim();
+  const explicitRootId = hit.root_id?.trim() || undefined;
   if (openPath && rootRefs.length > 0) {
-    const resolved = resolveProjectFile({ roots: rootRefs }, openPath);
-    if (!("error" in resolved)) {
-      const containingRoot = longestMatchingRoot(resolved.absolutePath, rootRefs);
-      const rel = containingRoot
-        ? relativeUnderRoot(resolved.absolutePath, containingRoot.path)
-        : null;
-      if (containingRoot && rel != null) {
-        return {
-          kind: "path-file",
-          projectId,
-          rootId: containingRoot.id,
-          path: rel,
-          name: basenameOfPath(rel === "." ? containingRoot.path : rel),
-        };
-      }
+    const resolved = resolveSearchHitPath(openPath, explicitRootId, rootRefs);
+    if (resolved) {
+      return {
+        kind: "path-file",
+        projectId,
+        rootId: resolved.rootId,
+        path: resolved.relativePath,
+        name: basenameOfPath(
+          resolved.relativePath === "." ? resolved.rootPath : resolved.relativePath,
+        ),
+      };
     }
+    if (explicitRootId) return null;
   }
 
   const sourceRef = hit.source_ref?.trim() ?? "";

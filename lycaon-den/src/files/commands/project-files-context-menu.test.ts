@@ -606,6 +606,18 @@ describe("filesContextMenuItems", () => {
     if (target.surface === "editor") {
       expect(target.hasSelection).toBe(true);
     }
+
+    // Collapsed/empty DOM selection yields hasSelection: false on the editor surface.
+    sel?.removeAllRanges();
+    const collapsed = document.createRange();
+    collapsed.setStart(content.firstChild!, 2);
+    collapsed.collapse(true);
+    sel?.addRange(collapsed);
+    const emptyTarget = resolveFilesContextTarget(content);
+    expect(emptyTarget.surface).toBe("editor");
+    if (emptyTarget.surface === "editor") {
+      expect(emptyTarget.hasSelection).toBe(false);
+    }
     host.remove();
   });
 
@@ -646,12 +658,22 @@ describe("filesContextMenuItems", () => {
       },
       actions,
     )!;
-    const labels = flattenMenu(items).map((i) => i.label).filter(Boolean);
+    const allItems = flattenMenu(items);
+    const labels = allItems.map((i) => i.label).filter(Boolean);
     expect(labels).toContain("Add to chat");
-    expect(items.find((item) => item.testId === "files-ctx-editor-add-to-chat")?.shortcut).toBe("⌘L");
+    const addToChat = items.find((item) => item.testId === "files-ctx-editor-add-to-chat");
+    expect(addToChat?.shortcut).toBe("⌘L");
     expect(labels).toContain("Inline edit");
     expect(labels).not.toContain("Improve selection");
     expect(labels).not.toContain("Fix this finding");
+    actions.editorAddSelectionToChat.mockClear();
+    actions.editorSelectionVerb.mockClear();
+    addToChat?.onSelect?.();
+    expect(actions.editorAddSelectionToChat).toHaveBeenCalledTimes(1);
+    allItems.find((i) => i.testId === "files-ctx-editor-explain")?.onSelect?.();
+    allItems.find((i) => i.testId === "files-ctx-editor-document")?.onSelect?.();
+    allItems.find((i) => i.testId === "files-ctx-editor-add-test")?.onSelect?.();
+    expect(actions.editorSelectionVerb.mock.calls).toEqual([["explain"], ["document"], ["addTest"]]);
     el.remove();
   });
 
@@ -761,6 +783,14 @@ describe("filesContextMenuItems", () => {
     expect(
       items.find((i) => i.testId === "files-ctx-editor-ask")?.submenu,
     ).toContain(explain);
+    actions.editorAddSelectionToChat.mockClear();
+    actions.editorSelectionVerb.mockClear();
+    items.find((item) => item.testId === "files-ctx-editor-add-to-chat")?.onSelect?.();
+    expect(actions.editorAddSelectionToChat).toHaveBeenCalledTimes(1);
+    explain?.onSelect?.();
+    documentVerb?.onSelect?.();
+    addTest?.onSelect?.();
+    expect(actions.editorSelectionVerb.mock.calls).toEqual([["explain"], ["document"], ["addTest"]]);
     el.remove();
   });
 

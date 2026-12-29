@@ -48,8 +48,9 @@ function escapeXml(value: string): string {
 
 function truncate(value: string, max: number): string {
   const compact = value.trim().replace(/\s+/g, " ");
-  if (compact.length <= max) return compact;
-  return `${compact.slice(0, Math.max(0, max - 1))}…`;
+  const codePoints = Array.from(compact);
+  if (codePoints.length <= max) return compact;
+  return `${codePoints.slice(0, Math.max(0, max - 1)).join("")}…`;
 }
 
 /** Builds the fixed project-card preview from project state. */

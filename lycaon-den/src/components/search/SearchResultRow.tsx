@@ -67,6 +67,7 @@ export function SearchResultRow(props: Props) {
               size="sm"
               truncate
               projectId={projectId()}
+              rootId={props.hit.root_id?.trim() || undefined}
               path={pathInfo.path}
               line={pathInfo.line}
               label={display().context}

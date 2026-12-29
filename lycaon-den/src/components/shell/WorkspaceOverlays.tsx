@@ -144,9 +144,9 @@ export function WorkspaceOverlays(props: Props) {
         onFocus={(view) => {
           void focusEditorWindow(view);
         }}
-        onClose={(view) => {
-          if (view.nativeLabel) void closeItemWindow(view.nativeLabel);
-        }}
+        onClose={(view) =>
+          view.nativeLabel ? closeItemWindow(view.nativeLabel) : false
+        }
       />
       <ShortcutHelpOverlay
         open={helpOpen()}

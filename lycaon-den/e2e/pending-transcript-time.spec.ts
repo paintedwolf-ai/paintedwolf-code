@@ -46,7 +46,8 @@ async function readerPosition(page: Page) {
 }
 
 webE2e.describe("pending transcript time", () => {
-  webE2e.use({ timezoneId: "UTC" });
+  // Choose a midday-safe timezone so -61m never crosses local midnight.
+  webE2e.use({ timezoneId: new Date().getUTCHours() < 2 ? "Etc/GMT+12" : "UTC" });
   webE2e.afterEach(async ({ page }) => {
     await page.evaluate(async () => {
       const harness = (window as unknown as { __harness?: HarnessApi }).__harness;
@@ -85,22 +86,35 @@ webE2e.describe("pending transcript time", () => {
       const held = await holdPromptRequest(page, prompt);
       await composer.fill(prompt);
       const sampling = stage.evaluate(async (root, text) => {
-        const samples: { top: number; height: number; pending: boolean; composerHeight: number; offset: number }[] = [];
+        const samples: {
+          count: number;
+          top: number;
+          height: number;
+          pending: boolean;
+          composerHeight: number;
+          offset: number;
+        }[] = [];
+        let seenFirst = false;
         let confirmedFrames = 0;
         while (confirmedFrames < 30) {
           // Resize observers settle geometry after animation callbacks, before paint.
           await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-          const bubble = [...root.querySelectorAll<HTMLElement>(".bubble--user")]
-            .find(element => element.textContent?.includes(text));
-          if (!bubble) continue;
-          const rect = bubble.getBoundingClientRect();
-          const pending = bubble.dataset.testid === "pending-send-bubble";
+          const matches = [...root.querySelectorAll<HTMLElement>(".bubble--user")]
+            .filter(element => element.textContent?.includes(text));
+          if (!seenFirst && matches.length === 0) continue;
+          seenFirst = true;
+          const bubble = matches[0];
+          const rect = bubble?.getBoundingClientRect();
+          const pending = bubble ? bubble.dataset.testid === "pending-send-bubble" : false;
           samples.push({
-            top: rect.top, height: rect.height, pending,
+            count: matches.length,
+            top: rect?.top ?? -1,
+            height: rect?.height ?? -1,
+            pending,
             composerHeight: root.querySelector(".den-composer")?.getBoundingClientRect().height ?? 0,
             offset: root.querySelector(".den-chat-stream")?.scrollTop ?? 0,
           });
-          if (!pending) confirmedFrames += 1;
+          if (matches.length === 1 && !pending) confirmedFrames += 1;
         }
         return samples;
       }, marker);
@@ -115,11 +129,18 @@ webE2e.describe("pending transcript time", () => {
       await expect(stage.getByTestId("transcript-article-user").filter({ hasText: prompt })).toBeVisible();
       const samples = await sampling;
       await testInfo.attach("submission-layout", { body: JSON.stringify(samples, null, 2), contentType: "application/json" });
-      expect(samples.some(sample => sample.pending)).toBe(true);
-      expect(samples.some(sample => !sample.pending)).toBe(true);
+      expect(samples.length).toBeGreaterThan(0);
+      // Every frame from first paint must show exactly one bubble (no gap frames, no duplicates).
+      expect(samples.filter(sample => sample.count !== 1)).toEqual([]);
+      // Strict monotonic pending -> bound handoff with no regression back to pending.
+      const firstBound = samples.findIndex(sample => !sample.pending);
+      expect(firstBound).toBeGreaterThan(0);
+      expect(samples.slice(0, firstBound).every(sample => sample.pending)).toBe(true);
+      expect(samples.slice(firstBound).every(sample => !sample.pending)).toBe(true);
       expect(Math.max(...samples.map(sample => sample.top)) - Math.min(...samples.map(sample => sample.top))).toBeLessThan(2);
       expect(Math.max(...samples.map(sample => sample.height)) - Math.min(...samples.map(sample => sample.height))).toBeLessThan(2);
       await finishReply(page);
+      await expect(stage.getByTestId("transcript-article-assistant").last()).toContainText("Finished.");
     });
   }
   for (const scenario of ["first send", "new day", "quiet hour"] as const) {
@@ -127,14 +148,10 @@ webE2e.describe("pending transcript time", () => {
       await bootstrapChatSession(page, request);
       const sessionId = await settledChatSessionId(page);
       await manualReplies(page);
-      let markerTestId = "transcript-day";
+      const markerTestId = scenario === "quiet hour" ? "transcript-gap-time" : "transcript-day";
       if (scenario !== "first send") {
         const age = scenario === "new day" ? 48 * 60 * 60_000 : 61 * 60_000;
-        const now = new Date();
-        const previous = new Date(now.getTime() - age);
-        if (scenario === "quiet hour" && previous.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)) {
-          markerTestId = "transcript-gap-time";
-        }
+        const previous = new Date(Date.now() - age);
         await apiSeedSessionTranscript(request, sessionId, transcriptMessages([{
           id: crypto.randomUUID(), role: "assistant", content: "Earlier conversation.",
           created_at: previous.toISOString(), seq: 1, ord: 1,
@@ -174,12 +191,19 @@ webE2e.describe("pending transcript time", () => {
         const previous = bubble.closest(".transcript-viewport-row")?.previousElementSibling;
         if (!previous) throw new Error("Confirmed row has no time marker");
         const bounds = bubble.getBoundingClientRect();
-        return { top: bounds.top, height: bounds.height, gap: bounds.top - previous.getBoundingClientRect().bottom };
+        return {
+          top: bounds.top,
+          height: bounds.height,
+          gap: bounds.top - previous.getBoundingClientRect().bottom,
+          marker: previous.getAttribute("data-testid") ?? previous.querySelector("[data-testid]")?.getAttribute("data-testid") ?? null,
+        };
       });
+      expect(after.marker).toBe(markerTestId);
       expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
       expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
       expect(Math.abs(after.gap - before.gap)).toBeLessThanOrEqual(1);
       await finishReply(page);
+      await expect(stage.getByTestId("transcript-article-assistant").last()).toContainText("Finished.");
       await expect(page.getByTestId("stream-scroll-jump")).toHaveAttribute("aria-hidden", "true");
     });
   }
@@ -309,5 +333,21 @@ webE2e.describe("pending transcript time", () => {
         ? "same row"
         : JSON.stringify({ before, after });
     }).toBe("same row");
+    // Verify post-reopen stabilization across consecutive frames, scrollTop===0, and day label visibility.
+    await expect(stage.getByTestId("transcript-day").first()).toBeVisible();
+    const stabilized = await stage.locator(".den-chat-stream").evaluate(async (host) => {
+      for (let frame = 0; frame < 10; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (host.scrollTop !== 0) return { ok: false, scrollTop: host.scrollTop };
+      }
+      const day = host.querySelector<HTMLElement>('[data-testid="transcript-day"]');
+      const firstMsg = host.querySelector<HTMLElement>("[data-msg-id]");
+      if (!day || !firstMsg) return { ok: false, scrollTop: host.scrollTop };
+      return {
+        ok: day.getBoundingClientRect().bottom <= firstMsg.getBoundingClientRect().top + 1,
+        scrollTop: host.scrollTop,
+      };
+    });
+    expect(stabilized).toEqual({ ok: true, scrollTop: 0 });
   });
 });

@@ -184,8 +184,16 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
   createEffect(() => undefined, () => {
     const unregisterEffects = registerUIEffectSink({
       navigate: navigateContributionDestination,
-      composerPrefill: (text) => {
-        void runComposerPrefillEffect(options.shell.state.activeProjectId, text);
+      composerPrefill: (text, initiatingProjectId) => {
+        const activeProjectId = options.shell.state.activeProjectId;
+        if (initiatingProjectId !== undefined) {
+          if (!initiatingProjectId || activeProjectId !== initiatingProjectId) {
+            return;
+          }
+          void runComposerPrefillEffect(initiatingProjectId, text);
+          return;
+        }
+        void runComposerPrefillEffect(activeProjectId, text);
       },
     });
     const unregisterContext = registerCommandContextProvider((projectId) =>

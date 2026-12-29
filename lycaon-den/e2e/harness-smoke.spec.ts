@@ -58,4 +58,8 @@ webE2e("den:harness — window.__harness drives a chat end-to-end", async ({ pag
   });
 
   expect(transcript.text).toContain("hello from the harness driver");
+  expect(transcript.text).toContain("Harness response received.");
+  const assistant = page.getByTestId("transcript-article-assistant").last();
+  await expect(assistant).toBeVisible({ timeout: 30_000 });
+  await expect(assistant).toContainText("Harness response received.");
 });

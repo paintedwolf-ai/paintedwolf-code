@@ -276,3 +276,229 @@ func TestCCommentFindingsStillValidateSyntax(t *testing.T) {
 		t.Fatalf("C potential finding lost syntax validation: %+v", result)
 	}
 }
+
+func TestRustLifetimesAndCharLiteralsValidateTrailingComments(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		source        string
+		wantValidated bool
+		wantRule      string
+		wantLine      int
+		wantCol       int
+	}{
+		{
+			name:          "lifetime followed by trailing work marker",
+			source:        "fn borrow<'a>(x: &str) -> &str { x } // TODO missing issue\n",
+			wantValidated: true,
+			wantRule:      "work-marker",
+			wantLine:      1,
+			wantCol:       38,
+		},
+		{
+			name:          "lifetimes surrounding block work marker",
+			source:        "fn pair<'a>(/* TODO missing issue */ x: &'a str) -> &'a str { x }\n",
+			wantValidated: true,
+			wantRule:      "work-marker",
+			wantLine:      1,
+			wantCol:       13,
+		},
+		{
+			name:          "lifetime with marker only inside string literal",
+			source:        "fn borrow<'a>(x: &'a str) -> &'static str { \"// TODO inside string\" }\n",
+			wantValidated: true,
+		},
+		{
+			name:          "lifetime with valid issue exception",
+			source:        "fn borrow<'a>(x: &str) -> &str { x } // TODO #123\n",
+			wantValidated: true,
+		},
+		{
+			name:          "char literal followed by trailing work marker",
+			source:        "const SLASH: char = '/'; // TODO missing issue\n",
+			wantValidated: true,
+			wantRule:      "work-marker",
+			wantLine:      1,
+			wantCol:       26,
+		},
+		{
+			name:          "escaped char literal with marker only inside string literal",
+			source:        "const QUOTE: char = '\\''; const S: &str = \"// TODO inside string\";\n",
+			wantValidated: false,
+		},
+	}
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			rel := "fixture.rs"
+			path := filepath.Join(dir, rel)
+			if err := os.WriteFile(path, []byte(tc.source), 0o600); err != nil {
+				t.Fatalf("write rust fixture: %v", err)
+			}
+			opts := options{
+				root: dir, maxLineLength: 120, workMarkersRequireIssue: true,
+				issuePattern: regexp.MustCompile(`#[0-9]+`), parseTimeout: 10 * time.Second,
+			}
+			result := scanFile(opts, fileJob{path: path, rel: rel}, map[string]syntaxParser{}, &languageRegistry{values: map[string]*gotreesitter.Language{}})
+			if result.err != nil || result.timedOut {
+				t.Fatalf("scan rust fixture: %+v", result)
+			}
+			if result.validated != tc.wantValidated {
+				t.Fatalf("validated = %t, want %t (result=%+v)", result.validated, tc.wantValidated, result)
+			}
+			if tc.wantRule == "" {
+				if len(result.findings) != 0 {
+					t.Fatalf("unexpected findings: %+v", result.findings)
+				}
+				return
+			}
+			if len(result.findings) != 1 {
+				t.Fatalf("got %d findings, want 1: %+v", len(result.findings), result.findings)
+			}
+			got := result.findings[0]
+			if got.Path != rel || got.Line != tc.wantLine || got.Column != tc.wantCol || got.Rule != tc.wantRule {
+				t.Fatalf("finding = %+v, want path=%q line=%d col=%d rule=%q", got, rel, tc.wantLine, tc.wantCol, tc.wantRule)
+			}
+		})
+	}
+}
+
+func TestJSTemplateApostropheValidatesTrailingComments(t *testing.T) {
+	t.Parallel()
+	exts := []string{".js", ".ts", ".tsx"}
+	tests := []struct {
+		name          string
+		source        string
+		wantValidated bool
+		wantRule      string
+		wantLine      int
+		wantCol       int
+	}{
+		{
+			name:          "template apostrophe followed by trailing work marker",
+			source:        "const msg = `don't skip`; // TODO missing issue\n",
+			wantValidated: true,
+			wantRule:      "work-marker",
+			wantLine:      1,
+			wantCol:       27,
+		},
+		{
+			name:          "template apostrophe with paired quote after block marker",
+			source:        "const a = `don't`; /* TODO missing issue */ const b = 'ok';\n",
+			wantValidated: true,
+			wantRule:      "work-marker",
+			wantLine:      1,
+			wantCol:       20,
+		},
+		{
+			name:          "template apostrophe with marker only inside literal",
+			source:        "const msg = `don't // TODO inside template`;\n",
+			wantValidated: true,
+		},
+		{
+			name:          "template apostrophe with valid issue exception",
+			source:        "const msg = `don't skip`; // TODO #123\n",
+			wantValidated: true,
+		},
+		{
+			name:          "plain template literal without quotes stays lexical",
+			source:        "const msg = `plain template`; // ordinary note\n",
+			wantValidated: false,
+		},
+	}
+	for _, ext := range exts {
+		ext := ext
+		for _, tc := range tests {
+			tc := tc
+			t.Run(ext+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				rel := "fixture" + ext
+				path := filepath.Join(dir, rel)
+				if err := os.WriteFile(path, []byte(tc.source), 0o600); err != nil {
+					t.Fatalf("write %s fixture: %v", ext, err)
+				}
+				opts := options{
+					root: dir, maxLineLength: 120, workMarkersRequireIssue: true,
+					issuePattern: regexp.MustCompile(`#[0-9]+`), parseTimeout: 10 * time.Second,
+				}
+				result := scanFile(opts, fileJob{path: path, rel: rel}, map[string]syntaxParser{}, &languageRegistry{values: map[string]*gotreesitter.Language{}})
+				if result.err != nil || result.timedOut {
+					t.Fatalf("scan %s fixture: %+v", ext, result)
+				}
+				if result.validated != tc.wantValidated {
+					t.Fatalf("validated = %t, want %t (result=%+v)", result.validated, tc.wantValidated, result)
+				}
+				if tc.wantRule == "" {
+					if len(result.findings) != 0 {
+						t.Fatalf("unexpected findings: %+v", result.findings)
+					}
+					return
+				}
+				if len(result.findings) != 1 {
+					t.Fatalf("got %d findings, want 1: %+v", len(result.findings), result.findings)
+				}
+				got := result.findings[0]
+				if got.Path != rel || got.Line != tc.wantLine || got.Column != tc.wantCol || got.Rule != tc.wantRule {
+					t.Fatalf("finding = %+v, want path=%q line=%d col=%d rule=%q", got, rel, tc.wantLine, tc.wantCol, tc.wantRule)
+				}
+			})
+		}
+	}
+}
+
+func TestManyPlainLiteralsBeforeFinalAmbiguousMarker(t *testing.T) {
+	t.Parallel()
+	const plainCount = 2000
+	tests := []struct {
+		name      string
+		file      string
+		prefix    string
+		finalLine string
+		wantCol   int
+	}{
+		{
+			name:      "rust char literals before lifetime and trailing marker",
+			file:      "many.rs",
+			prefix:    strings.Repeat("const C: char = 'x';\n", plainCount),
+			finalLine: "fn borrow<'a>(x: &str) -> &str { x } // TODO missing issue\n",
+			wantCol:   38,
+		},
+		{
+			name:      "ts plain templates before apostrophe template and trailing marker",
+			file:      "many.ts",
+			prefix:    strings.Repeat("const v = `plain`;\n", plainCount),
+			finalLine: "const msg = `don't skip`; // TODO missing issue\n",
+			wantCol:   27,
+		},
+	}
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, tc.file)
+			if err := os.WriteFile(path, []byte(tc.prefix+tc.finalLine), 0o600); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			opts := options{
+				root: dir, maxLineLength: 120, workMarkersRequireIssue: true,
+				issuePattern: regexp.MustCompile(`#[0-9]+`), parseTimeout: 10 * time.Second,
+			}
+			result := scanFile(opts, fileJob{path: path, rel: tc.file}, map[string]syntaxParser{}, &languageRegistry{values: map[string]*gotreesitter.Language{}})
+			if result.err != nil || result.timedOut || !result.validated {
+				t.Fatalf("scan %s: %+v", tc.file, result)
+			}
+			if len(result.findings) != 1 {
+				t.Fatalf("got %d findings, want 1: %+v", len(result.findings), result.findings)
+			}
+			got := result.findings[0]
+			wantLine := plainCount + 1
+			if got.Path != tc.file || got.Line != wantLine || got.Column != tc.wantCol || got.Rule != "work-marker" {
+				t.Fatalf("finding = %+v, want path=%q line=%d col=%d rule=%q", got, tc.file, wantLine, tc.wantCol, "work-marker")
+			}
+		})
+	}
+}

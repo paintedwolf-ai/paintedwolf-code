@@ -24,8 +24,11 @@ function keepRequest(seed: StandingWatchEditorSeed, value: CreateStandingWatchRe
   if (value.target?.kind === STANDING_WATCH_TARGET_KIND.EXISTING_CHAT) body.workflow_id = SCHEMA_CONSTANTS.DefaultWorkflowId;
   if (seed.name !== name) body.name = name;
   if (seed.prompt !== prompt) body.prompt = prompt;
-  // An unchanged source is converted by the host against the actual timer cursor.
-  if (scheduleKey(seed.conditions) !== scheduleKey(conditions)) body.conditions = conditions;
+  // Pin converted one-shot relative delays to the reviewed firing instant so crossing a
+  // minute boundary before Keep does not let the host recompute a later wall minute.
+  if (seed.convertedRelativeDelay || scheduleKey(seed.conditions) !== scheduleKey(conditions)) {
+    body.conditions = conditions;
+  }
   return body;
 }
 

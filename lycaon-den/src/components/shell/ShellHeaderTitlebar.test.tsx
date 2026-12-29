@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
@@ -112,11 +112,16 @@ describe("ShellHeaderTitlebar session tabs", () => {
     ));
 
     expect(screen.getByTestId("stage-tab-progress")).toBeTruthy();
-    setContent("worker");
-    const closeButtons = document.querySelectorAll('button[aria-label*="Close"]');
-    if (closeButtons[0]) {
-      fireEvent.click(closeButtons[0]);
-      expect(onClose).toHaveBeenCalled();
-    }
+    expect(screen.getByTestId("worklog-panel")).toBeTruthy();
+    expect(screen.queryByTestId("workers-drawer")).toBeNull();
+
+    flush(() => setContent("worker"));
+    expect(screen.queryByTestId("worklog-panel")).toBeNull();
+    const workerDrawer = screen.getByTestId("workers-drawer");
+    expect(
+      within(workerDrawer).getByRole("heading", { name: "implementer" }),
+    ).toBeTruthy();
+    fireEvent.click(within(workerDrawer).getByTestId("workers-drawer-close"));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

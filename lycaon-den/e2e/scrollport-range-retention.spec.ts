@@ -16,13 +16,19 @@ const PROBE_PX = 240;
  * Past any fill, growing a zero-width spacer at the end of a scrollport's extent grows its
  * range at least as much; shrinkable or row-flex extents absorb it instead.
  */
-async function scrollportsAbsorbingRetainedRange(page: Page): Promise<string[]> {
+async function scrollportsAbsorbingRetainedRange(
+  page: Page,
+): Promise<{ measuredCount: number; measuredChatStream: boolean; failures: string[] }> {
   return page.evaluate((probePx) => {
     const failures: string[] = [];
+    let measuredCount = 0;
+    let measuredChatStream = false;
     for (const frame of document.querySelectorAll<HTMLElement>('[data-den-scrollport="y"], [data-den-scrollport="both"]')) {
       const viewport = frame.querySelector<HTMLElement>(":scope > .den-scrollport__viewport");
       const extent = viewport?.querySelector<HTMLElement>(":scope > .den-scrollport__content");
       if (!viewport || !extent || viewport.clientHeight === 0) continue;
+      measuredCount++;
+      if (viewport.classList.contains("den-chat-stream")) measuredChatStream = true;
       const probe = document.createElement("div");
       probe.style.cssText = `height:${viewport.clientHeight}px;width:0;flex-shrink:0;pointer-events:none`;
       extent.appendChild(probe);
@@ -32,7 +38,7 @@ async function scrollportsAbsorbingRetainedRange(page: Page): Promise<string[]> 
       probe.remove();
       if (grown < probePx - 1) failures.push(`${frame.className.trim()}: +${grown}px of ${probePx}px`);
     }
-    return failures;
+    return { measuredCount, measuredChatStream, failures };
   }, PROBE_PX);
 }
 
@@ -85,7 +91,10 @@ webE2e("every vertical scrollport extends its range with retained extent", async
   await expect(liveChatStage(page).getByTestId("activity-span-card").first()).toBeVisible({ timeout: 30_000 });
 
   expect(await liveChatStage(page).locator('[data-den-scrollport="y"] > .den-scrollport__viewport.den-chat-stream').count()).toBe(1);
-  expect(await scrollportsAbsorbingRetainedRange(page)).toEqual([]);
+  const probe = await scrollportsAbsorbingRetainedRange(page);
+  expect(probe.measuredCount).toBeGreaterThan(0);
+  expect(probe.measuredChatStream).toBe(true);
+  expect(probe.failures).toEqual([]);
 });
 
 /** A transcript scrolled to its end with the last activity card expanded, and the pointer on its header. */

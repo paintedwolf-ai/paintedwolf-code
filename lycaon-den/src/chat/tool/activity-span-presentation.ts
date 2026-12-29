@@ -49,18 +49,29 @@ export function formatActivityCountChip(
       ((classifyToolKind(entry.part.tool) === TOOL_CARD_KIND.COMMAND && isFormProgramTool(entry.part.tool)) ||
         Boolean(entry.part.commandActivity)),
   );
-  // Rows fold and split command calls; only rows that are one call each count as commands.
+  // Rows fold and split command calls; only a strict 1:1 mapping of rows to distinct calls counts as commands.
+  let oneToOne = allCommands;
   const calls = new Set<string>();
   if (allCommands) {
     for (const entry of nonWaits) {
       if (entry.kind !== "tool") continue;
       const ids = entry.part.commandActivity?.calls.map((call) => call.toolCallId).filter(Boolean) ?? [];
-      for (const id of ids.length > 0 ? ids : [entry.part.toolCallId || entry.part.id]) calls.add(id);
+      const rowCallIds = new Set(ids.length > 0 ? ids : [entry.part.toolCallId || entry.part.id]);
+      if (rowCallIds.size !== 1) {
+        oneToOne = false;
+        break;
+      }
+      const [id] = rowCallIds;
+      if (!id || calls.has(id)) {
+        oneToOne = false;
+        break;
+      }
+      calls.add(id);
     }
   }
   const count = nonWaits.length;
   if (count <= 1 && waitCount === 0) return null;
-  const commands = allCommands && calls.size === count;
+  const commands = oneToOne && calls.size === count;
   const unit = commands ? (count === 1 ? "command" : "commands") : count === 1 ? "action" : "actions";
   return waitText ? `${count} ${unit} · ${waitText}` : `${count} ${unit}`;
 }

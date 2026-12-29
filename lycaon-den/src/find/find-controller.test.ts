@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { search } from "@codemirror/search";
 import {
   closeFind,
   editorCommandBarPlacement,
@@ -7,9 +10,17 @@ import {
   findEverywhereSeed,
   findNext,
   findPrev,
+  findSupportsReplacement,
   isChatScopedFindable,
   openFind,
+  replaceAllFindMatches,
+  replaceCurrentFindMatch,
+  selectAllFindMatches,
+  setFindReplaceOpen,
+  setFindReplacement,
+  setFindScopeToSelection,
   toggleFind,
+  toggleFindReplace,
   registerFindableView,
   resetFindControllerForTests,
   setFindCaseSensitive,
@@ -401,5 +412,198 @@ describe("FindController", () => {
     setPrimaryFindableView("files-editor");
     openFind();
     expect(editorCommandBarPlacement()).toBe("files-editor");
+  });
+
+  it("flushes debounced query before replace, replace-all, and select-all on a writable CodeMirror editor", () => {
+    vi.useFakeTimers();
+    vi.stubEnv("MODE", "development");
+    const mount = (doc: string) => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const view = new EditorView({
+        state: EditorState.create({
+          doc,
+          extensions: [search(), EditorState.allowMultipleSelections.of(true)],
+        }),
+        parent: host,
+      });
+      const unregister = registerFindableView({
+        id: "files-editor:debounce",
+        rootEl: () => host,
+        scrollMatchIntoView: () => {},
+        provider: "codemirror",
+        getEditorView: () => view,
+      });
+      setPrimaryFindableView("files-editor:debounce");
+      return { view, unregister };
+    };
+    try {
+      // 1. Replace All during 120ms debounce replaces visible "beta", not stale "alpha".
+      const all = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      setFindQuery("beta");
+      setFindReplacement("GAMMA");
+      expect(replaceAllFindMatches()).toEqual({ replaced: 1, capped: false });
+      expect(all.view.state.doc.toString()).toBe("alpha and GAMMA");
+      closeFind();
+      all.unregister();
+      all.view.destroy();
+
+      // 2. Replace Current during 120ms debounce replaces visible "beta", not stale "alpha".
+      const one = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      setFindQuery("beta");
+      setFindReplacement("GAMMA");
+      expect(replaceCurrentFindMatch()).toBe(true);
+      expect(one.view.state.doc.toString()).toBe("alpha and GAMMA");
+      closeFind();
+      one.unregister();
+      one.view.destroy();
+
+      // 3. Select All during 120ms debounce selects visible "beta" (10..14), not stale "alpha".
+      const sel = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      setFindQuery("beta");
+      expect(selectAllFindMatches()).toBe(true);
+      expect(sel.view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[10, 14]]);
+      sel.unregister();
+      sel.view.destroy();
+
+      // 4. Prior stale selection with no match for current query makes zero edits.
+      const miss = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      findNext();
+      setFindQuery("missing");
+      setFindReplacement("GAMMA");
+      expect(replaceCurrentFindMatch()).toBe(false);
+      expect(replaceAllFindMatches()).toEqual({ replaced: 0, capped: false });
+      expect(miss.view.state.doc.toString()).toBe("alpha and beta");
+      closeFind();
+      miss.unregister();
+      miss.view.destroy();
+
+      // 5. Literal regex-invalid pattern during debounce matches literally without error or widening.
+      const lit = mount("keep [a-z( end");
+      openFind();
+      setFindQuery("keep");
+      vi.advanceTimersByTime(200);
+      setFindQuery("[a-z(");
+      setFindReplacement("REPL");
+      expect(replaceAllFindMatches()).toEqual({ replaced: 1, capped: false });
+      expect(lit.view.state.doc.toString()).toBe("keep REPL end");
+      closeFind();
+      lit.unregister();
+      lit.view.destroy();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses replacement on read-only and missing CodeMirror views and keeps selected text inside replacement scope after edits", () => {
+    // 1. Read-only CodeMirror view in actual controller path.
+    const roHost = document.createElement("div");
+    document.body.appendChild(roHost);
+    const roView = new EditorView({
+      state: EditorState.create({
+        doc: "alpha\nalpha",
+        extensions: [search(), EditorState.readOnly.of(true)],
+      }),
+      parent: roHost,
+    });
+    const unregisterRo = registerFindableView({
+      id: "files-editor:readonly",
+      rootEl: () => roHost,
+      scrollMatchIntoView: () => {},
+      provider: "codemirror",
+      getEditorView: () => roView,
+    });
+    setPrimaryFindableView("files-editor:readonly");
+    openFind();
+    setFindQuery("alpha");
+    setFindReplacement("BETA");
+    expect(findSupportsReplacement()).toBe(false);
+    setFindReplaceOpen(true);
+    expect(findController.replaceOpen()).toBe(false);
+    toggleFindReplace();
+    expect(findController.replaceOpen()).toBe(false);
+    expect(replaceCurrentFindMatch()).toBe(false);
+    expect(replaceAllFindMatches()).toEqual({ replaced: 0, capped: false });
+    expect(roView.state.doc.toString()).toBe("alpha\nalpha");
+    closeFind();
+    unregisterRo();
+    roView.destroy();
+
+    // 2. Missing EditorView (getEditorView returns null) in actual controller path.
+    const missingHost = document.createElement("div");
+    document.body.appendChild(missingHost);
+    const unregisterMissing = registerFindableView({
+      id: "files-editor:missing",
+      rootEl: () => missingHost,
+      scrollMatchIntoView: () => {},
+      provider: "codemirror",
+      getEditorView: () => null,
+    });
+    setPrimaryFindableView("files-editor:missing");
+    openFind();
+    setFindQuery("alpha");
+    setFindReplacement("BETA");
+    expect(findSupportsReplacement()).toBe(false);
+    setFindReplaceOpen(true);
+    expect(findController.replaceOpen()).toBe(false);
+    expect(replaceCurrentFindMatch()).toBe(false);
+    expect(replaceAllFindMatches()).toEqual({ replaced: 0, capped: false });
+    closeFind();
+    unregisterMissing();
+
+    // 3. Writable scoped edits: selected text after replace and select-all matches replacement scope only.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: "aa\naa\naa",
+        extensions: [search(), EditorState.allowMultipleSelections.of(true)],
+      }),
+      parent: host,
+    });
+    const unregister = registerFindableView({
+      id: "files-editor:scoped",
+      rootEl: () => host,
+      scrollMatchIntoView: () => {},
+      provider: "codemirror",
+      getEditorView: () => view,
+    });
+    setPrimaryFindableView("files-editor:scoped");
+    view.dispatch({ selection: EditorSelection.range(0, 5) });
+    openFind();
+    expect(setFindScopeToSelection(true)).toBe(true);
+    expect(findSupportsReplacement()).toBe(true);
+    setFindQuery("aa");
+    setFindReplacement("LONG_BB");
+    expect(replaceCurrentFindMatch()).toBe(true);
+    const afterFirst = view.state.selection.main;
+    expect(view.state.doc.sliceString(afterFirst.from, afterFirst.to)).toBe("aa");
+    expect(afterFirst.to).toBeLessThan(view.state.doc.length - 2);
+    expect(replaceCurrentFindMatch()).toBe(true);
+    expect(view.state.doc.toString()).toBe("LONG_BB\nLONG_BB\naa");
+
+    // Selecting all matches of the replacement token stays strictly inside the mapped scope.
+    setFindQuery("LONG_BB");
+    expect(selectAllFindMatches()).toBe(true);
+    const selectedTexts = view.state.selection.ranges.map((r) =>
+      view.state.doc.sliceString(r.from, r.to),
+    );
+    expect(selectedTexts).toEqual(["LONG_BB", "LONG_BB"]);
+    expect(view.state.doc.toString()).toBe("LONG_BB\nLONG_BB\naa");
+    unregister();
+    view.destroy();
   });
 });

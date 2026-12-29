@@ -13,6 +13,7 @@ export function SettingsSectionSurface(props: {
   client: LycaonClient | null;
   store: SettingsStore;
   projects: readonly Project[];
+  projectId?: string;
   projectDir?: string;
   projectScope?: boolean;
   children: JSX.Element;
@@ -26,15 +27,24 @@ export function SettingsSectionSurface(props: {
     retry: () => {
       if (!props.client || !props.panel) return;
       props.store.invalidate();
-      void loadSettingsPanel(props.store, props.client, props.projects, props.panel, props.projectDir, { alwaysProjectScope: props.projectScope });
+      void loadSettingsPanel(props.store, props.client, props.projects, props.panel, props.projectDir, {
+        alwaysProjectScope: props.projectScope,
+        projectId: props.projectId,
+      });
     },
   });
   let activated = false;
-  createEffect(() => [live(), props.client, props.panel, props.store] as const, ([active, client, panel, store]) => {
-    if (!active || !client || !panel) return;
-    if (activated) store.invalidate();
-    activated = true;
-    void loadSettingsPanel(store, client, props.projects, panel, props.projectDir, { alwaysProjectScope: props.projectScope });
-  });
+  createEffect(
+    () => [live(), props.client, props.panel, props.store, props.projectId] as const,
+    ([active, client, panel, store, projectId]) => {
+      if (!active || !client || !panel) return;
+      if (activated) store.invalidate();
+      activated = true;
+      void loadSettingsPanel(store, client, props.projects, panel, props.projectDir, {
+        alwaysProjectScope: props.projectScope,
+        projectId,
+      });
+    },
+  );
   return <>{props.children}</>;
 }
