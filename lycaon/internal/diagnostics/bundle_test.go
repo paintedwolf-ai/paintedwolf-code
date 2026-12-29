@@ -511,8 +511,8 @@ func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
 
 func TestBundleRedactsSecretsInJSONFieldNamesAndPreservesCollisions(t *testing.T) {
 	const (
-		keySecretA = fakeKey
-		keySecretB = "sk-live-9876543210zyxwvutsrqponmlk"
+		keySecretA = fakeToken
+		keySecretB = "ghp_9876543210zyxwvutsrqponmlkjihgfedcba"
 	)
 	redactor, err := NewRedactor()
 	testutil.FailErr(t, "build diagnostics redactor", err)
@@ -521,8 +521,8 @@ func TestBundleRedactsSecretsInJSONFieldNamesAndPreservesCollisions(t *testing.T
 		Health: map[string]any{
 			"status": "ok",
 			"map": map[string]any{
-				"entry " + keySecretA: "first-entry-value",
-				"entry " + keySecretB: "second-entry-value",
+				"entry-" + keySecretA: "first-entry-value",
+				"entry-" + keySecretB: "second-entry-value",
 			},
 		},
 		Preflight:   map[string]any{"overall": "ok"},
