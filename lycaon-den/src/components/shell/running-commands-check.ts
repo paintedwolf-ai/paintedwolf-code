@@ -6,9 +6,9 @@ import type { RunningCommandSummary } from "../../session/confirm-chat-delete.ts
  * Result of checking whether background commands are currently running.
  * Callers must distinguish a confirmed empty list from a failed check.
  */
-export type RunningCommandsCheck =
-  | { status: "known"; processes: readonly RunningCommandSummary[] }
-  | { status: "unknown"; processes: readonly RunningCommandSummary[]; cause: unknown };
+export type RunningCommandsCheck<T extends RunningCommandSummary = RunningCommandSummary> =
+  | { status: "known"; processes: readonly T[] }
+  | { status: "unknown"; processes: readonly T[]; cause: unknown };
 
 export type ProjectRunningCommandsClient = Partial<
   Pick<LycaonClient, "listProjectBackgroundProcesses">
@@ -21,7 +21,7 @@ export type ProjectRunningCommandsClient = Partial<
 export async function checkProjectRunningCommands(
   client: ProjectRunningCommandsClient | null | undefined,
   projectId: string,
-): Promise<RunningCommandsCheck> {
+): Promise<RunningCommandsCheck<ProjectBackgroundProcess>> {
   if (!client || typeof client.listProjectBackgroundProcesses !== "function") {
     return { status: "known", processes: [] };
   }
