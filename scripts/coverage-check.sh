@@ -42,7 +42,8 @@ if total_stmts <= 0:
     raise SystemExit(1)
 covered_stmts = sum(stmts for (_, stmts), count in blocks.items() if count > 0)
 pct = (Decimal(covered_stmts) * Decimal(100)) / Decimal(total_stmts)
-print(format(pct.normalize(), "f"))
+one_decimal = pct.quantize(Decimal("0.1"))
+print(f"{one_decimal:.1f}" if pct == one_decimal else format(pct.normalize(), "f"))
 PYCOV
 )" || true
 if [[ -z "${total}" ]]; then

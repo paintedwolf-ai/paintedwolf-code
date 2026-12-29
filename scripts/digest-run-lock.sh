@@ -49,11 +49,15 @@ PYLOCK
     exec 9>&- 2>/dev/null || true
     return 1
   fi
+  mkdir -p "${lockdir}"
+  printf '%s\n' "$$" >"${lockdir}/pid"
   export DIGEST_LOCK_DIR="${lockdir}"
 }
 
 digest_release_lock() {
   if [[ -n "${DIGEST_LOCK_DIR:-}" ]]; then
+    rm -f "${DIGEST_LOCK_DIR}/pid" 2>/dev/null || true
+    rmdir "${DIGEST_LOCK_DIR}" 2>/dev/null || rm -rf "${DIGEST_LOCK_DIR}" 2>/dev/null || true
     exec 9>&- 2>/dev/null || true
     unset DIGEST_LOCK_DIR
   fi

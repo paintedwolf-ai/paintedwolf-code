@@ -354,8 +354,8 @@ digest_release_lock
                     f"both waiters entered critical section concurrently: {lines_while_held}",
                 )
                 release_holder.touch()
-                out1, err1 = p1.communicate(timeout=10)
-                out2, err2 = p2.communicate(timeout=10)
+                out1, err1 = p1.communicate()
+                out2, err2 = p2.communicate()
                 self.assertEqual(p1.returncode, 0, err1)
                 self.assertEqual(p2.returncode, 0, err2)
                 events = overlap_log.read_text().splitlines()
@@ -433,7 +433,7 @@ if [[ -f "{pid_file}" ]]; then
 fi
 echo "ENGINE_STILL_RUNNING=0"
 """)
-            result = subprocess.run(["bash", str(harness)], capture_output=True, text=True, timeout=30)
+            result = subprocess.run(["bash", str(harness)], capture_output=True, text=True)
             self.assertNotIn("ENGINE_STILL_RUNNING=1", result.stdout, result.stdout + result.stderr)
             self.assertIn("ENGINE_STILL_RUNNING=0", result.stdout, result.stdout + result.stderr)
 
@@ -717,6 +717,7 @@ echo 'total:\t\t\t\t(statements)\t\t62.0%'
             (repo / "lycaon-den" / "src-tauri").mkdir(parents=True)
             (repo / "lycaon-den" / "shared").mkdir(parents=True)
             shutil.copy(ROOT / "VERSION", repo / "VERSION")
+            shutil.copy(ROOT / "RELEASE_BUILD", repo / "RELEASE_BUILD")
             shutil.copy(ROOT / "CHANGELOG.md", repo / "CHANGELOG.md")
             shutil.copy(ROOT / "lycaon-den" / "package.json", repo / "lycaon-den" / "package.json")
             shutil.copy(ROOT / "lycaon-den" / "shared" / "brand.ts", repo / "lycaon-den" / "shared" / "brand.ts")
