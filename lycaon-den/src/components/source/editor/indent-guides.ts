@@ -61,13 +61,26 @@ function buildGuides(view: EditorView): DecorationSet {
 export const indentGuides = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    unit: number;
+    tabSize: number;
     constructor(view: EditorView) {
+      this.unit = Math.max(1, getIndentUnit(view.state));
+      this.tabSize = view.state.tabSize;
       this.decorations = buildGuides(view);
     }
     update(update: ViewUpdate) {
+      const unit = Math.max(1, getIndentUnit(update.state));
+      const tabSize = update.state.tabSize;
       // Height-map discovery sets geometryChanged during scroll; indent
-      // columns do not move with that.
-      if (update.docChanged || update.viewportChanged) {
+      // columns move only when text, viewport, or indent facets change.
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        unit !== this.unit ||
+        tabSize !== this.tabSize
+      ) {
+        this.unit = unit;
+        this.tabSize = tabSize;
         this.decorations = buildGuides(update.view);
       }
     }

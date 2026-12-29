@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { STOCK_FRAME } from "./stock-frame.generated.ts";
+import { STOCK_LIGHT_THEME } from "./theme-application.ts";
 import { adjustedTokens, NO_SYSTEM_ADJUSTMENTS } from "./theme-adjustments.ts";
 import { contrastRatio, parseHexColor } from "./theme-color.ts";
 
@@ -40,5 +42,19 @@ describe("system theme adjustments", () => {
     expect(ratioOnPage(out["accent-text"])).toBeGreaterThanOrEqual(7);
     expect(ratioOnPage(out.border)).toBeGreaterThanOrEqual(3);
     expect(out.accent).toBeUndefined();
+  });
+
+  it("keeps brand-glyph-mark legible against Daylight's dark brand-field plate across dark, mid, and bright system accents", () => {
+    const daylight = STOCK_FRAME.themes.find((t) => t.id === STOCK_LIGHT_THEME)!;
+    const plate = parseHexColor(daylight.tokens["brand-field"]!)!;
+    const page = parseHexColor(daylight.tokens["background"]!)!;
+
+    for (const accent of ["#1e3a5f", "#4a4a4a", "#007aff", "#ffc600"]) {
+      const out = adjustedTokens(daylight.tokens, { accent, increaseContrast: false });
+      const glyphMark = parseHexColor(out["brand-glyph-mark"] ?? "")!;
+      const signal = parseHexColor(out["accent-signal"] ?? "")!;
+      expect(contrastRatio(glyphMark, plate, plate)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(signal, page, page)).toBeGreaterThanOrEqual(3);
+    }
   });
 });

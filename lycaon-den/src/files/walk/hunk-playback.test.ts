@@ -4,7 +4,6 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   PLAYBACK_BURST_BUDGET_MS,
-  PLAYBACK_EVENT_BUDGET_MS,
   applySettledDoc,
   computeLineHunks,
   hunkPlaybackExtension,
@@ -159,21 +158,73 @@ describe("hunk-playback", () => {
     view.destroy();
   });
 
-  it("budget overrun lands settled document immediately", async () => {
+  it("budget overrun lands settled document immediately and finishes visual feedback within event and burst budgets", async () => {
     const before = Array.from({ length: 40 }, (_, i) => `L${i}`).join("\n");
     const after = Array.from({ length: 40 }, (_, i) => `R${i}`).join("\n");
     const view = makeView(before);
     const onSettled = vi.fn();
+    let doneSettled = false;
     const session = playHunks(view, before, after, {
       eventBudgetMs: 1,
       burstRemainingMs: PLAYBACK_BURST_BUDGET_MS,
       onSettled,
     });
-    await vi.advanceTimersByTimeAsync(PLAYBACK_EVENT_BUDGET_MS);
-    await session.done;
+    void session.done.then(() => { doneSettled = true; });
     expect(view.state.doc.toString()).toBe(after);
     expect(onSettled).toHaveBeenCalledWith(after, expect.any(Object));
+    await vi.advanceTimersByTimeAsync(1);
+    await session.done;
+    expect(doneSettled).toBe(true);
+    expect(view.dom.querySelector(".cm-den-hunk-del, .cm-den-hunk-add")).toBeNull();
     view.destroy();
+  });
+
+  it("clamps delete and insert playback durations to both eventBudgetMs and burstRemainingMs using one clock", async () => {
+    // Delete hunk clamped to 10ms (not 150ms).
+    const delView = makeView("old line\n");
+    let delDone = false;
+    const delSession = playHunks(delView, "old line\n", "", {
+      eventBudgetMs: 10,
+      burstRemainingMs: 800,
+      onSettled: () => {},
+    });
+    void delSession.done.then(() => { delDone = true; });
+    expect(delView.state.doc.toString()).toBe("");
+    await vi.advanceTimersByTimeAsync(10);
+    await delSession.done;
+    expect(delDone).toBe(true);
+    expect(delView.dom.querySelector(".cm-den-hunk-del")).toBeNull();
+    delView.destroy();
+
+    // Insert hunk clamped to small burstRemainingMs (10ms, not 600ms or 50ms floor) even when opts.now differs.
+    const insView = makeView("");
+    let insDone = false;
+    const insSession = playHunks(insView, "", "added line\n", {
+      now: Date.now() + 5000,
+      eventBudgetMs: 800,
+      burstRemainingMs: 10,
+      onSettled: () => {},
+    });
+    void insSession.done.then(() => { insDone = true; });
+    expect(insView.state.doc.toString()).toBe("added line\n");
+    await vi.advanceTimersByTimeAsync(10);
+    await insSession.done;
+    expect(insDone).toBe(true);
+    expect(insView.dom.querySelector(".cm-den-hunk-add")).toBeNull();
+    insView.destroy();
+
+    // Zero event budget settles immediately with zero visual timers.
+    const zeroView = makeView("a\n");
+    const timersBefore = vi.getTimerCount();
+    const zeroSession = playHunks(zeroView, "a\n", "b\n", {
+      eventBudgetMs: 0,
+      burstRemainingMs: 500,
+      onSettled: () => {},
+    });
+    expect(zeroView.state.doc.toString()).toBe("b\n");
+    expect(vi.getTimerCount()).toBe(timersBefore);
+    await zeroSession.done;
+    zeroView.destroy();
   });
 
   it("property: every settle path yields byte-exact after", async () => {

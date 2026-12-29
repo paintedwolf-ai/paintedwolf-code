@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type {
   CodeScan,
   FindingLedgerEntry,
@@ -18,7 +19,7 @@ import { downloadExport } from "../../platform/files/save-file.ts";
 import { fixFindingsWithAgent } from "./fix-findings-with-agent.ts";
 import { addFindingsToChat, type FindingChatContext } from "./add-findings-to-chat.ts";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
-import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 export type UseSecurityFindingsActionsOptions = {
   client: () => LycaonClient | undefined;
@@ -71,16 +72,43 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
     await downloadExport(blob, findingsExportFilename(id, format, scope));
   };
 
+  const formatExportError = (error: unknown): string => {
+    if (error instanceof LycaonApiError) {
+      const reason =
+        typeof error.details?.reason === "string" ? error.details.reason.trim() : "";
+      const base =
+        error.code === API_ERROR_CODE.INVALID_REQUEST && reason
+          ? reason
+          : error.message.trim() || reason;
+      const suggestion = error.suggestedAction?.trim() ?? "";
+      if (base && suggestion) {
+        return `${base} ${suggestion}`;
+      }
+      if (base) return base;
+    }
+    return error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : String(error);
+  };
+
   /** Exports all matching findings using the current filters. */
   const exportLedger = async (format: "sarif" | "openvex") => {
     const c = options.client();
     const projectId = options.projectId()?.trim();
     if (!c || !projectId) return;
-    const { blob, filename } = await c.exportProjectFindings(projectId, {
-      format,
-      query: options.ledger.exportQuery(),
-    });
-    await downloadExport(blob, filename);
+    options.setError(null);
+    try {
+      const { blob, filename } = await c.exportProjectFindings(projectId, {
+        format,
+        query: options.ledger.exportQuery(),
+      });
+      if (options.projectId()?.trim() !== projectId) return;
+      await downloadExport(blob, filename);
+    } catch (error) {
+      if (options.projectId()?.trim() === projectId) {
+        options.setError(formatExportError(error));
+      }
+    }
   };
 
   const exportLedgerRows = async (format: ScanExportFormat) => {
@@ -134,14 +162,12 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
         contextAction("exportSarif", {
           testId: "ledger-export-sarif",
           disabled: empty(),
-          onSelect: () =>
-            void exportLedger("sarif").catch((err) => options.setError(String(err))),
+          onSelect: () => void exportLedger("sarif"),
         }),
         contextAction("exportOpenVex", {
           testId: "ledger-export-openvex",
           disabled: empty(),
-          onSelect: () =>
-            void exportLedger("openvex").catch((err) => options.setError(String(err))),
+          onSelect: () => void exportLedger("openvex"),
         }),
         contextAction("exportCsvPage", {
           testId: "ledger-export-csv",

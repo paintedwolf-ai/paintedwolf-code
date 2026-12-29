@@ -18,7 +18,7 @@ const SETTLED_SCROLL_MEASURING_CHECKS = 900;
 const SETTLED_SCROLL_STABLE = 2;
 
 // The settle loop each view is running; starting another ends it.
-const activeSettles = new WeakMap<EditorView, object>();
+const activeSettles = new WeakMap<EditorView, { token: object; releaseListeners: () => void }>();
 // The reader's place a running restore holds; a change made meanwhile keeps it.
 const heldAnchors = new WeakMap<EditorView, ScrollAnchor>();
 /** Reader input that ends automatic corrections. */
@@ -73,16 +73,22 @@ function settleScroll(
   read: (view: EditorView) => SettleOffset | null,
   fallback: (view: EditorView) => StateEffect<unknown>,
   onRelease?: () => void,
+  keepHeldAnchor = false,
 ): () => void {
+  activeSettles.get(view)?.releaseListeners();
+  if (!keepHeldAnchor) heldAnchors.delete(view);
   const token = {};
-  activeSettles.set(view, token);
-  settleStarts.set(view, settleGeneration(view) + 1);
-  const release = (): void => {
+  const releaseListeners = (): void => {
     for (const type of READER_INPUT) view.scrollDOM.removeEventListener(type, release, true);
-    if (activeSettles.get(view) !== token) return;
+  };
+  const release = (): void => {
+    releaseListeners();
+    if (activeSettles.get(view)?.token !== token) return;
     activeSettles.delete(view);
     onRelease?.();
   };
+  activeSettles.set(view, { token, releaseListeners });
+  settleStarts.set(view, settleGeneration(view) + 1);
   for (const type of READER_INPUT) view.scrollDOM.addEventListener(type, release, { capture: true, passive: true });
   let checks = 0;
   let repeats = 0;
@@ -91,12 +97,12 @@ function settleScroll(
   let lastSign = 0;
   let lastSize = `${view.scrollDOM.scrollWidth}x${view.scrollDOM.scrollHeight}`;
   const check = (): void => {
-    if (activeSettles.get(view) !== token) return;
+    if (activeSettles.get(view)?.token !== token) return;
     if (!view.dom.isConnected) return release();
     view.requestMeasure<SettleOffset | null>({
       read,
       write: (offset, v) => {
-        if (activeSettles.get(v) !== token) return;
+        if (activeSettles.get(v)?.token !== token) return;
         checks += 1;
         // Wrapped lines revise their height as they are drawn; unwrapped ones, their width.
         const size = `${v.scrollDOM.scrollWidth}x${v.scrollDOM.scrollHeight}`;
@@ -113,7 +119,7 @@ function settleScroll(
             stable = 0;
             // A measure's write phase may not dispatch.
             queueMicrotask(() => {
-              if (activeSettles.get(v) === token && v.dom.isConnected) v.dispatch({ effects: fallback(v) });
+              if (activeSettles.get(v)?.token === token && v.dom.isConnected) v.dispatch({ effects: fallback(v) });
             });
           } else {
             const before = { top: v.scrollDOM.scrollTop, left: v.scrollDOM.scrollLeft };
@@ -224,6 +230,7 @@ export function restoreScrollAnchor(view: EditorView, anchor: ScrollAnchor): () 
     },
     (v) => EditorView.scrollIntoView(pos(v), { y: "start", yMargin: Math.max(0, anchor.offset) }),
     () => { if (heldAnchors.get(view) === anchor) heldAnchors.delete(view); },
+    true,
   );
 }
 

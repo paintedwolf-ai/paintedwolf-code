@@ -46,8 +46,15 @@ function deriveSecretVariableName(label: string): string {
 }
 
 /**
- * Computes an honest preview of the derived variable name accounting for
+ * Computes a preview of the derived variable name accounting for static
  * shell/environment reservations and currently known variables in scope.
+ * Matches backend secretmatch.DeriveUniqueSecretVariableName for any shared
+ * finite occupied set (server-only live host env keys and concurrent DB rows
+ * are not visible here). Normal occupancy exits on the first few iterations
+ * via O(1) Set lookups; if every bounded fallback candidate (base 2..1024,
+ * SECRET_<base> 1..1024, SECRET 2..100000) is exhausted, it terminates by
+ * returning "SECRET", which does not guarantee uniqueness under complete
+ * exhaustion.
  */
 export function previewDerivedSecretVariableName(
   label: string,
@@ -55,13 +62,33 @@ export function previewDerivedSecretVariableName(
 ): string {
   const occupied = new Set(existing ?? []);
   const taken = (cand: string) => RESERVED_SECRET_VARIABLES.has(cand) || occupied.has(cand);
+  const tryStem = (stem: string, maxN: number): string | null => {
+    for (let n = 2; n <= maxN; n++) {
+      const suffix = `_${n}`;
+      const stemLen = Math.min(stem.length, MAX_SECRET_VARIABLE_LENGTH - suffix.length);
+      const cand = stem.slice(0, stemLen) + suffix;
+      if (!taken(cand)) return cand;
+    }
+    return null;
+  };
+
   const base = deriveSecretVariableName(label);
   if (!taken(base)) return base;
-  for (let n = 2; n <= 1024; n++) {
-    const suffix = `_${n}`;
-    const stemLen = Math.min(base.length, MAX_SECRET_VARIABLE_LENGTH - suffix.length);
-    const cand = base.slice(0, stemLen) + suffix;
-    if (!taken(cand)) return cand;
+
+  const primary = tryStem(base, 1024);
+  if (primary !== null) return primary;
+
+  let prefixed = `SECRET_${base}`;
+  if (prefixed.length > MAX_SECRET_VARIABLE_LENGTH) {
+    prefixed = prefixed.slice(0, MAX_SECRET_VARIABLE_LENGTH).replace(/_+$/g, "");
   }
-  return `SECRET_${base}`.slice(0, MAX_SECRET_VARIABLE_LENGTH);
+  if (!taken(prefixed)) return prefixed;
+
+  const prefixedCand = tryStem(prefixed, 1024);
+  if (prefixedCand !== null) return prefixedCand;
+
+  const secretCand = tryStem("SECRET", 100000);
+  if (secretCand !== null) return secretCand;
+
+  return "SECRET";
 }

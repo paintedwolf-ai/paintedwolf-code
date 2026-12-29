@@ -1,5 +1,5 @@
 import { contextAction } from "./context-actions.ts";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import type { ProjectRoot } from "../api/types.ts";
 import { pickProjectFolder } from "../platform/files/folder.ts";
 import {
@@ -36,6 +36,17 @@ export function WorkspaceFoldersPanel(props: WorkspaceFoldersPanelProps) {
     anchor: ContextMenuAnchor;
     root: ProjectRoot;
   } | null>(null);
+  let openGeneration = 0;
+
+  createEffect(() => props.open, (isOpen) => {
+    if (!isOpen) {
+      openGeneration += 1;
+      setConfirmRemoveId(null);
+      setRenamingRootId(null);
+      setError(null);
+      setMenu(null);
+    }
+  });
 
   createModalFocusTrap(
     () => props.open,
@@ -60,31 +71,40 @@ export function WorkspaceFoldersPanel(props: WorkspaceFoldersPanelProps) {
 
   const run = async (action: () => Promise<void>) => {
     if (busy()) return;
+    const generation = openGeneration;
     setBusy(true);
     setError(null);
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed");
+      if (generation === openGeneration) {
+        setError(err instanceof Error ? err.message : "Request failed");
+      }
     } finally {
       setBusy(false);
     }
   };
 
   const addFolder = async () => {
+    const generation = openGeneration;
     try {
       const path = await pickProjectFolder();
-      if (!path) return;
+      if (!path || generation !== openGeneration) return;
       await run(() => props.onAttach(path));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't open folder picker");
+      if (generation === openGeneration) {
+        setError(err instanceof Error ? err.message : "Couldn't open folder picker");
+      }
     }
   };
 
   const removeRoot = async (rootId: string) => {
+    const generation = openGeneration;
     await run(async () => {
       await props.onDetach(rootId);
-      setConfirmRemoveId(null);
+      if (generation === openGeneration) {
+        setConfirmRemoveId(null);
+      }
     });
   };
 

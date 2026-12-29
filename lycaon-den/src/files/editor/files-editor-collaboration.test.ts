@@ -54,4 +54,43 @@ describe("editor collaboration attachment", () => {
       await replica.close();
     }
   });
+
+  it("severs both directions of collaboration while replica and view remain alive, then resumes on reattach", async () => {
+    const host = new DocumentFixture("initial shared");
+    const client = stubClient({ syncEditorDocument: host.sync, submitEditorDocumentUpdate: host.submit });
+    const replica = new DocumentReplica(host.snapshot(), () => client, () => {}, memoryDocumentOutbox());
+    await replica.initialize();
+    const view = new EditorView({ state: EditorState.create({ doc: "", extensions: filesCollaborationExtension(undefined) }) });
+    try {
+      rebindFilesCollaboration(view, replica);
+      expect(view.state.doc.toString()).toBe("initial shared");
+
+      // Detach while BOTH replica and view remain alive.
+      rebindFilesCollaboration(view, undefined);
+
+      // View -> Replica must be severed: view edits must not reach replica or host.
+      view.dispatch({ changes: { from: view.state.doc.length, insert: " local-detached" }, userEvent: "input.type" });
+      await replica.flush();
+      expect(view.state.doc.toString()).toBe("initial shared local-detached");
+      expect(host.text.toString()).toBe("initial shared");
+      expect(replica.text.toString()).toBe("initial shared");
+
+      // Replica -> View must be severed: live replica updates must not mutate the detached view.
+      replica.doc.transact(() => {
+        replica.text.insert(replica.text.length, " remote-live");
+      }, "remote");
+      expect(replica.text.toString()).toBe("initial shared remote-live");
+      expect(view.state.doc.toString()).toBe("initial shared local-detached");
+
+      // Positive control: reattaching synchronizes the view with the live replica and restores sync.
+      rebindFilesCollaboration(view, replica);
+      expect(view.state.doc.toString()).toBe("initial shared remote-live");
+      view.dispatch({ changes: { from: view.state.doc.length, insert: " reattached" }, userEvent: "input.type" });
+      await replica.flush();
+      expect(host.text.toString()).toBe("initial shared remote-live reattached");
+    } finally {
+      view.destroy();
+      await replica.close();
+    }
+  });
 });

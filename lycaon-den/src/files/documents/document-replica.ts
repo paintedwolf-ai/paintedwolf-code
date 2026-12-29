@@ -356,10 +356,24 @@ export class DocumentReplica {
   private preserveBatch(): void {
     if (this.deliveryBoundaries.size) return;
     const context = this.authorContext();
-    const records = [...this.records.values()].filter((record) => !record.acknowledged && !record.attempted
-      && record.sessionId === context.sessionId
-      && record.clientId === this.clientId && record.replicaId === this.doc.clientID && record.epoch === this.accepted.epoch);
+    const ordered = [...this.records.values()].sort((a, b) => a.sequence - b.sequence);
+    const records: PendingDocumentUpdate[] = [];
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const record = ordered[i]!;
+      if (
+        record.acknowledged ||
+        record.attempted ||
+        record.sessionId !== context.sessionId ||
+        record.clientId !== this.clientId ||
+        record.replicaId !== this.doc.clientID ||
+        record.epoch !== this.accepted.epoch
+      ) {
+        break;
+      }
+      records.push(record);
+    }
     if (records.length < 2) return;
+    records.reverse();
     const latest = records[records.length - 1]!;
     const merged: PendingDocumentUpdate = { ...latest, operationId: crypto.randomUUID(),
       update: encodeUpdate(Y.mergeUpdates(records.map((record) => decodeUpdate(record.update)))) };

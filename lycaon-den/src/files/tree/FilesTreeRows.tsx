@@ -432,17 +432,17 @@ function DirEntryRow(props: {
     return `${scope} · ${grant.tree ? "Folder" : "Exact file"} · ${grant.path}${expiry}`;
   };
   const isRenamingSelf = createMemo(
-    () => !sticky() && ctx.props.renaming?.rootId === row().rootId && ctx.props.renaming?.path === row().path,
+    () => !sticky() && !isWorker() && ctx.props.renaming?.rootId === row().rootId && ctx.props.renaming?.path === row().path,
   );
   const isDropTarget = createMemo(
-    () => !sticky() && ctx.dropTarget()?.rootId === row().rootId && ctx.dropTarget()?.dir === row().path,
+    () => !sticky() && !isWorker() && ctx.dropTarget()?.rootId === row().rootId && ctx.dropTarget()?.dir === row().path,
   );
   const isInvalidDropTarget = createMemo(() => isDropTarget() && ctx.dropAssessment()?.valid === false);
   const isPendingTarget = createMemo(
-    () => !sticky() && ctx.movePending()?.target.rootId === row().rootId && ctx.movePending()?.target.dir === row().path,
+    () => !sticky() && !isWorker() && ctx.movePending()?.target.rootId === row().rootId && ctx.movePending()?.target.dir === row().path,
   );
   const isDragSource = createMemo(
-    () => !sticky() && ctx.dragSource()?.rootId === row().rootId && ctx.dragSource()?.path === row().path,
+    () => !sticky() && !isWorker() && ctx.dragSource()?.rootId === row().rootId && ctx.dragSource()?.path === row().path,
   );
   const isSelected = createMemo(
     () =>
@@ -580,7 +580,7 @@ function DirEntryRow(props: {
               {location()?.available === false ? "Unavailable" : access()?.mode === TASK_SCOPE_MODE.WRITE ? "Agent write" : access()?.mode === TASK_SCOPE_MODE.READ ? "Agent read" : "No saved access"}
             </span>
           </Show>
-          <Show when={isRoot() && !location()}>
+          <Show when={isRoot() && !location() && !isWorker()}>
             <FilesRootWorktreeTag projectId={ctx.props.projectId} rootId={row().rootId} />
           </Show>
           <Show when={row().deleted}>

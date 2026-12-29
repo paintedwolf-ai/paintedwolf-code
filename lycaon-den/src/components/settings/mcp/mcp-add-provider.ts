@@ -73,11 +73,7 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
       };
       if (d.transport === "stdio") {
         body.command = d.command.trim();
-        const args = d.args
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
-        if (args.length) body.args = args;
+        if (d.args.length) body.args = [...d.args];
         const env = parseEnvText(d.envText);
         if (env) body.env = env;
       } else {

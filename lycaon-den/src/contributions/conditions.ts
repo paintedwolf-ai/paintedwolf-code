@@ -26,6 +26,6 @@ export function evaluateCondition(
   }
   if (condition.not) return !evaluateCondition(condition.not, lookup);
   const fact = condition.fact ?? "";
-  if (!(fact in CONTRIBUTION_FACTS)) return false;
+  if (!Object.hasOwn(CONTRIBUTION_FACTS, fact)) return false;
   return lookup(fact as ContributionFactId, condition.is ?? "");
 }
