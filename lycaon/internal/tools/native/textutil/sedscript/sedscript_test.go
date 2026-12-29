@@ -170,7 +170,7 @@ func TestFilesExitCodesAndSeparateStreams(t *testing.T) {
 	}
 	files := map[string][]byte{"ins": []byte("X\n"), "lines": []byte("1\n2")}
 	got, _, _, err = fixture{script: "1r ins\nR lines\n$r missing", files: files, inputs: []string{"a\nb\nc\n"}}.run(t, false)
-	if err != nil || got != "a\nX\n1\nb\n2\nc\n" {
+	if err != nil || got != "a\nX\n1\nb\n2c\n" {
 		t.Fatalf("r and R: %q %v", got, err)
 	}
 	got, _, _, err = fixture{script: "$!d;F", inputs: []string{"a\nb\n", "c\n"}}.run(t, true)
@@ -246,7 +246,6 @@ func TestSedNulDelimiterRestoresNulNotNewline(t *testing.T) {
 		{"c ends with nul", "1c changed", false, []string{"x\x00"}, nil, "changed\x00"},
 		{"= ends with nul", "=", false, []string{"x\x00"}, nil, "1\x00x\x00"},
 		{"F ends with nul", "F", false, []string{"x\x00"}, nil, "-\x00x\x00"},
-		{"R ends with nul", "1R rf", false, []string{"x\x00"}, map[string][]byte{"rf": []byte("rline\n")}, "x\x00rline\x00"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -19,6 +19,50 @@ func TestSeqHexFloatFormat(t *testing.T) {
 	}
 	upper := h.run("seq -f %A 1 2", "")
 	upper.expectOutput(t, "seq -f %A", "0X1P+0\n0X1P+1\n", 0)
+	h.run("seq -f %10a 1 1", "").expectOutput(t, "seq -f %10a", "    0x1p+0\n", 0)
+	h.run("seq -f %-10a 1 1", "").expectOutput(t, "seq -f %-10a", "0x1p+0    \n", 0)
+	h.run("seq -f %010a 1 1", "").expectOutput(t, "seq -f %010a", "0x00001p+0\n", 0)
+}
+
+func TestSedReadLineMatchesGNUSedAcrossDelimiters(t *testing.T) {
+	cases := []struct {
+		name  string
+		rf    string
+		nul   bool
+		stdin string
+		want  string
+	}{
+		{"nl_term_with_z", "l1\nl2\n", true, "x\x00y\x00", "x\x00l1\nl2\ny\x00"},
+		{"nl_term_normal", "l1\nl2\n", false, "x\ny\n", "x\nl1\ny\nl2\n"},
+		{"nl_unterm_with_z", "l1\nl2", true, "x\x00y\x00", "x\x00l1\nl2y\x00"},
+		{"nl_unterm_normal", "l1\nl2", false, "x\ny\n", "x\nl1\ny\nl2"},
+		{"nul_term_with_z", "l1\x00l2\x00", true, "x\x00y\x00", "x\x00l1\x00y\x00l2\x00"},
+		{"nul_term_normal", "l1\x00l2\x00", false, "x\ny\n", "x\nl1\x00l2\x00y\n"},
+		{"nul_unterm_with_z", "l1\x00l2", true, "x\x00y\x00", "x\x00l1\x00y\x00l2"},
+		{"nul_unterm_normal", "l1\x00l2", false, "x\ny\n", "x\nl1\x00l2y\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.seed("rf", tc.rf)
+			cmd := "sed 'R rf'"
+			if tc.nul {
+				cmd = "sed -z 'R rf'"
+			}
+			h.run(cmd, tc.stdin).expectOutput(t, tc.name, tc.want, 0)
+		})
+	}
+}
+
+func TestSedWriteFileKeepsEarlierFilesOnPartialMissingInput(t *testing.T) {
+	h := newHarness(t)
+	h.seed("good.txt", "x1\ny1\n")
+	h.seed("out", "keep\n")
+	r := h.run("sed -n '/x/w out' good.txt missing.txt", "")
+	r.expectOutput(t, "sed w partial missing", "", 2)
+	if got := h.read("out"); got != "x1\n" {
+		t.Fatalf("out after partial missing input = %q, want %q", got, "x1\n")
+	}
 }
 
 type countingLineReader struct {

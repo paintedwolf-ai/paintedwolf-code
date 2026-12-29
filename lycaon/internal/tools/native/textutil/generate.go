@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -123,17 +124,13 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 		if inv.flag("-w") {
 			return nil, inv.usage(value, "-f or -w, not both")
 		}
-		prefix, conv, suffix, hexFloat, ok := parseSeqFloatFormat(value.Value)
+		spec, ok := parseSeqFloatFormat(value.Value)
 		if !ok {
 			return nil, inv.usage(value, "a FORMAT with exactly one %e, %f, %g, %E, %F, %G, %a or %A conversion")
 		}
 		return func(v *big.Rat) string {
 			f, _ := v.Float64()
-			formatted := fmt.Sprintf(conv, f)
-			if hexFloat {
-				formatted = formatCHexFloatExponent(formatted)
-			}
-			return prefix + formatted + suffix
+			return spec.format(f)
 		}, nil
 	}
 	precision := max(first.precision, step.precision)
@@ -153,10 +150,27 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 	}, nil
 }
 
+type seqFloatSpec struct {
+	prefix, conv, suffix string
+	hexFloat             bool
+	width                int
+	leftAlign, zeroPad   bool
+}
+
+func (s seqFloatSpec) format(f float64) string {
+	formatted := fmt.Sprintf(s.conv, f)
+	if s.hexFloat {
+		formatted = formatCHexFloatExponent(formatted)
+		formatted = padSeqHexFloat(formatted, s.width, s.leftAlign, s.zeroPad)
+	}
+	return s.prefix + formatted + s.suffix
+}
+
 // parseSeqFloatFormat admits literal text, %% and one floating conversion with
 // flags, width and precision, splitting it into literal prefix/suffix and a Go
 // conversion verb (translating C %a/%A to Go's %x/%X).
-func parseSeqFloatFormat(format string) (prefix, conv, suffix string, hexFloat, ok bool) {
+func parseSeqFloatFormat(format string) (seqFloatSpec, bool) {
+	var spec seqFloatSpec
 	var pre, suf strings.Builder
 	conversions := 0
 	for i := 0; i < len(format); i++ {
@@ -178,33 +192,61 @@ func parseSeqFloatFormat(format string) (prefix, conv, suffix string, hexFloat, 
 			}
 			continue
 		}
+		flagsStart := i
 		for i < len(format) && strings.IndexByte("-+ #0", format[i]) >= 0 {
 			i++
 		}
+		flags := format[flagsStart:i]
+		widthStart := i
 		for i < len(format) && format[i] >= '0' && format[i] <= '9' {
 			i++
 		}
+		widthText := format[widthStart:i]
+		precStart := i
 		if i < len(format) && format[i] == '.' {
 			i++
 			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
 				i++
 			}
 		}
+		prec := format[precStart:i]
 		if i >= len(format) || strings.IndexByte("efgEFGaA", format[i]) < 0 {
-			return "", "", "", false, false
+			return seqFloatSpec{}, false
 		}
 		verb := format[i]
-		if verb == 'a' {
-			verb = 'x'
-			hexFloat = true
-		} else if verb == 'A' {
-			verb = 'X'
-			hexFloat = true
+		if verb == 'a' || verb == 'A' {
+			spec.hexFloat = true
+			if verb == 'a' {
+				verb = 'x'
+			} else {
+				verb = 'X'
+			}
+			var nonPad strings.Builder
+			for j := 0; j < len(flags); j++ {
+				switch flags[j] {
+				case '-':
+					spec.leftAlign = true
+				case '0':
+					spec.zeroPad = true
+				default:
+					nonPad.WriteByte(flags[j])
+				}
+			}
+			if widthText != "" {
+				w, err := strconv.Atoi(widthText)
+				if err != nil {
+					return seqFloatSpec{}, false
+				}
+				spec.width = w
+			}
+			spec.conv = "%" + nonPad.String() + prec + string(verb)
+		} else {
+			spec.conv = format[start:i] + string(verb)
 		}
-		conv = format[start:i] + string(verb)
 		conversions++
 	}
-	return pre.String(), conv, suf.String(), hexFloat, conversions == 1
+	spec.prefix, spec.suffix = pre.String(), suf.String()
+	return spec, conversions == 1
 }
 
 // formatCHexFloatExponent strips the leading zero Go adds to single-digit %x/%X
@@ -218,6 +260,27 @@ func formatCHexFloatExponent(s string) string {
 		return s[:idx+2] + s[idx+3:]
 	}
 	return s
+}
+
+func padSeqHexFloat(s string, width int, leftAlign, zeroPad bool) string {
+	if len(s) >= width {
+		return s
+	}
+	pad := width - len(s)
+	if leftAlign {
+		return s + strings.Repeat(" ", pad)
+	}
+	if zeroPad {
+		prefixLen := 0
+		if len(s) > 0 && (s[0] == '+' || s[0] == '-' || s[0] == ' ') {
+			prefixLen = 1
+		}
+		if len(s) >= prefixLen+2 && s[prefixLen] == '0' && (s[prefixLen+1] == 'x' || s[prefixLen+1] == 'X') {
+			prefixLen += 2
+			return s[:prefixLen] + strings.Repeat("0", pad) + s[prefixLen:]
+		}
+	}
+	return strings.Repeat(" ", pad) + s
 }
 
 // runYes repeats its operands (default y) as lines until the consumer closes
