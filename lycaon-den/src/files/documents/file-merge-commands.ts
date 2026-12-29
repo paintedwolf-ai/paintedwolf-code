@@ -1,6 +1,7 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
-import { filesBufferText } from "../documents/files-buffer-state.ts";
+import { filesBufferText, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { createSignal } from "solid-js";
 import { normalizeEolForEditor } from "../../components/source/editor/eol.ts";
 import { isSourceWriteConflict, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
@@ -19,6 +20,18 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
   );
   const [mergeNote, setMergeNote] = createSignal<string | null>(null);
   const [mergeApplying, setMergeApplying] = createSignal(false);
+  const readDiskVersion = (c: NonNullable<ReturnType<typeof client>>, buf: FileBuffer) => {
+    const worktreeId = !buf.workspaceKey
+      ? bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()))
+      : undefined;
+    return c.getProjectSource(projectId(), buf.path, {
+      ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
+      ...(worktreeId !== undefined ? { worktreeId } : {}),
+      rootId: buf.rootId || undefined,
+      fileId: outsideFileId(projectId(), buf),
+      sessionId: sourceSessionId(),
+    });
+  };
   const openMergeForBuffer = async (key: FileBufferKey) => {
     flushFilesDraftSyncFor(projectId(), key);
     const buf = state().byKey[key];
@@ -31,12 +44,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       const reviewedRevision = editorReplica(buf.documentId)?.accepted.revision;
       if (reviewedRevision == null) throw new Error("The editor document is unavailable.");
       if (buf.jobId && !buf.workspaceKey) throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
-      const res = await c.getProjectSource(projectId(), buf.path, {
-        ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
-        rootId: buf.rootId || undefined,
-        fileId: outsideFileId(projectId(), buf),
-        sessionId: sourceSessionId(),
-      });
+      const res = await readDiskVersion(c, buf);
       const { text } = normalizeEolForEditor(res.content);
       setMergeNote(null);
       setMergeModel({
@@ -88,12 +96,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
     } catch (err: unknown) {
       if (isSourceWriteConflict(err)) {
         if (buf.jobId && !buf.workspaceKey) throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
-        const res = await c.getProjectSource(projectId(), buf.path, {
-          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
-          rootId: buf.rootId || undefined,
-          fileId: outsideFileId(projectId(), buf),
-          sessionId: sourceSessionId(),
-        });
+        const res = await readDiskVersion(c, buf);
         const { text } = normalizeEolForEditor(res.content);
         const replica = editorReplica(buf.documentId);
         await replica?.synchronize();

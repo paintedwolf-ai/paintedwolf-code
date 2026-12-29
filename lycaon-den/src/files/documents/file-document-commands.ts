@@ -10,7 +10,7 @@ import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { LatestOperation } from "./files-buffer-request-tracking.ts";
 import { flushFilesDraftSyncFor } from "./files-draft-sync.ts";
 import { filesBufferText, type FileBuffer } from "./files-buffer-state.ts";
-import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferEditorDocument, discardFilesBufferDraft, markFilesBufferLoading, setFilesBufferEol } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
@@ -144,6 +144,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     if (!c || isWorkerFileBuffer(buffer) || !buffer.baseSha256 || !buffer.rootId) return;
     const change = beginEditorStateChange();
     setSaveError(null);
+    const worktreeId = bufferCheckoutWorktreeId(projectId(), buffer, activeProjectWorktreeIds(projectId()));
     void c.makeProjectSourceEditable(
       projectId(),
       {
@@ -152,6 +153,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         base_sha256: buffer.baseSha256,
       },
       sourceSessionId(),
+      worktreeId,
     ).then(
       () => reloadBuffer(buffer.key),
       (err) => {
