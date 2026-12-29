@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -14,6 +15,9 @@ import (
 
 // stagingBatch bounds entries buffered before a staging write.
 const stagingBatch = 2048
+
+// stagingReleaseTimeout bounds staging row cleanup after a canceled build.
+const stagingReleaseTimeout = 5 * time.Second
 
 // The process prefix separates abandoned builds from active builds.
 var buildPrefix = func() string {
@@ -195,13 +199,15 @@ func (c *rootCandidate) close(ctx context.Context, s *Store) {
 		return
 	}
 	c.baseline.close()
-	c.pin.release()
 	if c.build != "" {
-		if err := s.releaseBuild(ctx, c.build); err != nil {
-			slog.WarnContext(ctx, "source snapshot staging release", "root", c.root.Path, "error", err)
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stagingReleaseTimeout)
+		defer cancel()
+		if err := s.releaseBuild(releaseCtx, c.build); err != nil {
+			slog.WarnContext(releaseCtx, "source snapshot staging release", "root", c.root.Path, "error", err)
 		}
 		c.build = ""
 	}
+	c.pin.release()
 }
 
 // releaseBuild deletes one build's staging a page at a time.
