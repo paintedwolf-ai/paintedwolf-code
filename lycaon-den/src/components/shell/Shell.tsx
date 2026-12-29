@@ -357,7 +357,7 @@ export function Shell(props: ShellProps) {
     openFileInNewWindow, beginFileWindowDrag, transferFileTab, closeStageWindows, focusedPeerSubject, ...peerWindows } = createShellPeerWindows({
       ...scope, itemSubject, stageColumnStageId, placeableStageId, splitLive, openStage: (stage) => stageOpeners[stage](),
     });
-  const { focusedPeerViews, projectPeerViews } = peerWindows;
+  const { projectPeerViews } = peerWindows;
 
   const { crossbarActions } = createShellContributions({
     shell: props.shell, appStore: props.appStore, activeChat, readyChat, nav,

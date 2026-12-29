@@ -19,7 +19,6 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { createAppStore } from "../../store/app-state.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
 import { createShellStore } from "../../store/shell-store.ts";
-import { stubClient } from "../../test/client-fixture.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createHomeLaunchController } from "./home-launch-controller.ts";

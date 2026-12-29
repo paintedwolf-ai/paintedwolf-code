@@ -470,7 +470,7 @@ describe("session drawer", () => {
     try {
       value.openNotificationSession("child-from-server");
       await vi.waitFor(() => expect(value.drawerContent()).toBe("worker"));
-      expect(connectionMocks.listWorkers).toHaveBeenCalledWith("s-parent-fetch");
+      expect(connectionMocks.listWorkers).toHaveBeenCalledWith("p-old", { sessionId: "s-parent-fetch" });
       expect(value.selectedWorkerId()).toBe("job-from-server");
 
       // Moving on while listWorkers is in flight must not open the drawer.
@@ -486,7 +486,7 @@ describe("session drawer", () => {
       );
       value.openNotificationSession("child-slow-workers");
       await vi.waitFor(() =>
-        expect(connectionMocks.listWorkers).toHaveBeenCalledWith("s-parent-slow-workers"),
+        expect(connectionMocks.listWorkers).toHaveBeenCalledWith("p-old", { sessionId: "s-parent-slow-workers" }),
       );
       expect(resumeSession).toHaveBeenCalledWith({
         projectId: "p-old",

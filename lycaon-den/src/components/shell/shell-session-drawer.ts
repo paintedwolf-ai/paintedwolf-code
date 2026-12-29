@@ -206,7 +206,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
               openWorkers(loadedWorker.id);
               return;
             }
-            void client.listWorkers(resolvedParentId).then((workers) => {
+            void client.listWorkers(projectId, { sessionId: resolvedParentId }).then((workers) => {
               if (!isParentVisitCurrent()) return;
               const fetchedWorker =
                 latestWorkerForChildSession(workers, resolvedSessionId) ??
