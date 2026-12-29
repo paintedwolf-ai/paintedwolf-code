@@ -68,7 +68,7 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 	maxConc := 7
 	reqKey := true
 	retryOverride := &providerretry.ProviderHTTPRetry{
-		MaxRetries:  4,
+		MaxRetries:  2,
 		MaxWaitMs:   15000,
 		BackoffMs:   []int{250, 500},
 		Statuses:    []int{429, 503},
