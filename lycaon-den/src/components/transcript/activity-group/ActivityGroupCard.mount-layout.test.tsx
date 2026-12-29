@@ -582,6 +582,14 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
     });
     scroller.getBoundingClientRect = () =>
       ({ top: 100, bottom: 700, left: 0, right: 600, width: 600, height: 600, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
+    scroller.scrollBy = (optionsOrX?: ScrollToOptions | number, y?: number) => {
+      const dy = typeof optionsOrX === "number" ? (y ?? 0) : (optionsOrX?.top ?? 0);
+      scrollTopValue = Math.max(0, Math.min(1000, scrollTopValue + dy));
+    };
+    scroller.scrollTo = (optionsOrX?: ScrollToOptions | number, y?: number) => {
+      const next = typeof optionsOrX === "number" ? (y ?? 0) : (optionsOrX?.top ?? scrollTopValue);
+      scrollTopValue = Math.max(0, Math.min(1000, next));
+    };
     bindScrollportMotion(host, scroller, content);
 
     let disposeController: (() => void) | undefined;

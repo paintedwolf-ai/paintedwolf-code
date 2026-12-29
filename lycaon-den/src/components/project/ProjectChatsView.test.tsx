@@ -102,13 +102,13 @@ describe("project chats rows", () => {
     expect(archivedIndicator.getAttribute("data-tip")).toBe("2 background commands running");
   });
 
-  it("targets the selected second row for archive and delete lifecycle actions without hitting siblings or missing sessions", async () => {
+  it("targets the selected second row for archive and pin lifecycle actions without hitting siblings or missing sessions", async () => {
     const onSetArchived = vi.fn(async () => true);
-    const onDeleteSession = vi.fn(async () => true);
+    const onSetPinned = vi.fn(async () => true);
     listProjectSessions.mockResolvedValue({
       sessions: [
-        chat({ id: "chat-1", title: "First chat" }),
-        chat({ id: "chat-2", title: "Second chat" }),
+        chat({ id: "chat-1", title: "First chat", pin_rank: undefined }),
+        chat({ id: "chat-2", title: "Second chat", pin_rank: undefined }),
       ],
       total: 2,
     });
@@ -118,8 +118,8 @@ describe("project chats rows", () => {
         appStore={createAppStore()}
         onOpenSession={vi.fn()}
         onSetArchived={onSetArchived}
-        onSetPinned={vi.fn(async () => true)}
-        onDeleteSession={onDeleteSession}
+        onSetPinned={onSetPinned}
+        onDeleteSession={vi.fn(async () => true)}
       />
     ));
 
@@ -136,9 +136,10 @@ describe("project chats rows", () => {
 
     fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
     flush();
-    fireEvent.click(screen.getByTestId("chat-list-menu-delete"));
-    expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith(
+    fireEvent.click(screen.getByTestId("chat-list-menu-pin"));
+    expect(onSetPinned).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ id: "chat-2" }),
+      true,
     );
   });
 });
