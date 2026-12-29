@@ -400,13 +400,7 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		return "", ""
 	}
 	base := strings.TrimSuffix(preview, runeclamp.TruncatedSuffix)
-	const suffix = runeclamp.TruncatedSuffix
-	var cut string
-	if bodyBudget <= len(suffix) {
-		cut = runeclamp.CutBytes(base, bodyBudget)
-	} else {
-		cut = runeclamp.CutBytes(base, bodyBudget-len(suffix)) + suffix
-	}
+	cut := runeclamp.FitBytesWithMarker(base, bodyBudget, runeclamp.TruncatedSuffix)
 	if strings.TrimSpace(cut) == "" {
 		return banner, banner
 	}

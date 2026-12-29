@@ -50,7 +50,7 @@ func shapeMCPOutput(providerID, toolName, text string) (string, error) {
 	if err != nil {
 		// Preserve the output cap.
 		if len(text) > max {
-			return runeclamp.CutBytes(text, max) + runeclamp.TruncatedSuffix, nil
+			return runeclamp.FitBytesWithMarker(text, max, runeclamp.TruncatedSuffix), nil
 		}
 		return text, nil
 	}

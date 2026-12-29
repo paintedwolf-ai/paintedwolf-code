@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/promptattach/attacherr"
 	"github.com/lycaon/lycaon/internal/promptattach/docformat"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/tsawler/tabula"
 )
 
@@ -181,9 +181,5 @@ func truncateExtractedText(text string, maxBytes int) string {
 	if maxBytes <= 0 || len(text) <= maxBytes {
 		return text
 	}
-	kept := maxBytes
-	for kept > 0 && kept < len(text) && !utf8.RuneStart(text[kept]) {
-		kept--
-	}
-	return text[:kept]
+	return runeclamp.CutBytes(text, maxBytes)
 }

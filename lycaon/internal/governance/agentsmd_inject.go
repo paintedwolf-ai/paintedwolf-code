@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textguard"
 )
 
@@ -115,12 +116,7 @@ func CapAgentsMDBody(content string, maxBytes int, path string) string {
 }
 
 func hardTruncateAgentsMDBody(content string, maxBytes int) string {
-	marker := AgentsMDBodyTruncatedMarker
-	keep := maxBytes - len(marker)
-	if keep < 0 {
-		keep = 0
-	}
-	return truncateRuneSafe(content, keep) + marker
+	return runeclamp.FitBytesWithMarker(content, maxBytes, AgentsMDBodyTruncatedMarker)
 }
 
 // FirstConcreteScopePath picks the first non-glob scope or leg path suitable for chain resolution.
