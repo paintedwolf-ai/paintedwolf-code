@@ -71,9 +71,9 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
 	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		input, ok := results.TaskByID(held.ID)
-		if !ok {
-			t.Fatal("worker task unavailable")
+		input, ok, err := results.ReadTask(ctx, held.ID)
+		if err != nil || !ok {
+			t.Fatalf("worker task unavailable: ok=%v err=%v", ok, err)
 		}
 		bridge.scheduleParentWake(ctx, input, held.ID, string(status))
 		env := sink.terminalEnvelope

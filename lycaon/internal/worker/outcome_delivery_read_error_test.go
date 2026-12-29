@@ -48,10 +48,6 @@ type outcomeDeliveryProbe struct {
 	terminal atomic.Int32
 }
 
-func (p *outcomeDeliveryProbe) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	return p.results.TaskByID(jobID)
-}
-
 func (p *outcomeDeliveryProbe) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	return p.results.ReadTask(ctx, jobID)
 }
