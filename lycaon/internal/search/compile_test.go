@@ -676,3 +676,27 @@ func TestCompileExplicitDependencyRequestCoversCodeFilesAndSymbols(t *testing.T)
 		t.Fatalf("explicit dependency request retained exclusions: %+v", plan)
 	}
 }
+
+func TestParseDurationAndTimeBoundsOverflow(t *testing.T) {
+	d, err := parseDuration("106751d")
+	if err != nil {
+		t.Fatalf("parseDuration(106751d) failed: %v", err)
+	}
+	if d <= 0 {
+		t.Fatalf("parseDuration(106751d) = %v, want positive duration", d)
+	}
+	if dOver, err := parseDuration("106752d"); err == nil {
+		t.Fatalf("parseDuration(106752d) unexpectedly succeeded with %v", dOver)
+	}
+
+	for _, q := range []string{"after:106751d", "before:106751d"} {
+		if _, err := CompileQuery(q, testCompileContext()); err != nil {
+			t.Fatalf("CompileQuery(%q) failed: %v", q, err)
+		}
+	}
+	for _, q := range []string{"after:106752d", "before:106752d"} {
+		if _, err := CompileQuery(q, testCompileContext()); err == nil {
+			t.Fatalf("CompileQuery(%q) unexpectedly succeeded", q)
+		}
+	}
+}
