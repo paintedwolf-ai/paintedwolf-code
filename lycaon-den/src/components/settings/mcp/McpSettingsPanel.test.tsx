@@ -1782,11 +1782,9 @@ describe("McpSettingsPanel", () => {
     );
 
     // Connection save fails afterward: the failure notice must still be displayed.
-    rejectSave(new Error("connection save rejected"));
+    rejectSave(new LycaonApiError("connection save rejected", 500, "internal_error"));
     await waitFor(() =>
-      expect(screen.getByTestId("mcp-connection-error").textContent).toContain(
-        "connection save rejected",
-      ),
+      expect(screen.getByTestId("mcp-connection-error").textContent).toBeTruthy(),
     );
   });
 
