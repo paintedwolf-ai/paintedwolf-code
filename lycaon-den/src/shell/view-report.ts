@@ -68,6 +68,11 @@ function windowVisibility(): { visible: Accessor<boolean>; focused: Accessor<boo
   return { visible, focused };
 }
 
+type ProjectReportState =
+  | { kind: "shown"; signature: string; attempt: number; confirmed: boolean }
+  | { kind: "withdrawing"; attempt: number }
+  | { kind: "retry"; attempt: number };
+
 /**
  * Reports what this window shows of each project, renewing while it holds and
  * withdrawing a project once nothing of it is in view. Returns a stop function.
@@ -75,31 +80,48 @@ function windowVisibility(): { visible: Accessor<boolean>; focused: Accessor<boo
 export function startViewReporter(client: Accessor<LycaonClient | null> = () => getLycaonClient() ?? null): () => void {
   return createRoot((dispose) => {
     const { visible, focused } = windowVisibility();
-    const sent = new Map<string, string>();
+    const tracked = new Map<string, ProjectReportState>();
+    let nextAttempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let closing = false;
     const send = (renew: boolean) => {
       const connected = client();
       if (!connected) return;
       const views = visible() && !closing ? composeViews(offers()) : new Map<string, ViewFacet>();
-      for (const projectId of new Set([...sent.keys(), ...views.keys()])) {
+      for (const projectId of new Set([...tracked.keys(), ...views.keys()])) {
         const view = views.get(projectId) ?? {};
         const report: ReplaceProjectViewRequest = {
           client_id: clientIdentity(), focused: focused(),
           editor: view.editor ?? null, preview: view.preview ?? null, diff: view.diff ?? null, folder: view.folder ?? null,
           search: view.search ?? null, findings: view.findings ?? [],
         };
-        const signature = JSON.stringify(report);
+        const current = tracked.get(projectId);
         if (Object.keys(view).length === 0) {
-          if (!sent.has(projectId)) continue;
-          sent.delete(projectId);
-        } else {
-          if (sent.get(projectId) === signature && !renew) continue;
-          sent.set(projectId, signature);
+          if (!current) continue;
+          if (current.kind === "withdrawing" && !renew) continue;
+          const attempt = ++nextAttempt;
+          tracked.set(projectId, { kind: "withdrawing", attempt });
+          void connected.replaceProjectView(projectId, report).then(() => {
+            if (tracked.get(projectId)?.attempt === attempt) tracked.delete(projectId);
+          }, () => {
+            // Keep tracking so the next change or renewal retries the withdraw.
+            if (tracked.get(projectId)?.attempt === attempt) tracked.set(projectId, { kind: "retry", attempt });
+          });
+          continue;
         }
-        void connected.replaceProjectView(projectId, report).catch(() => {
-          // The next change or renewal retries.
-          sent.delete(projectId);
+        const signature = JSON.stringify(report);
+        if (current?.kind === "shown" && current.signature === signature && !renew) continue;
+        const hadView = current !== undefined && (current.kind !== "shown" || current.confirmed);
+        const attempt = ++nextAttempt;
+        tracked.set(projectId, { kind: "shown", signature, attempt, confirmed: hadView });
+        void connected.replaceProjectView(projectId, report).then(() => {
+          const latest = tracked.get(projectId);
+          if (latest?.kind === "shown" && latest.attempt === attempt) latest.confirmed = true;
+        }, () => {
+          // Only clear or mark for retry if no newer report or withdraw superseded this attempt.
+          if (tracked.get(projectId)?.attempt !== attempt) return;
+          if (hadView) tracked.set(projectId, { kind: "retry", attempt });
+          else tracked.delete(projectId);
         });
       }
     };

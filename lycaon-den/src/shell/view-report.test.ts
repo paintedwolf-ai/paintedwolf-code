@@ -82,4 +82,140 @@ describe("startViewReporter", () => {
     dispose();
     stop();
   });
+
+  it("retries a failed withdraw instead of forgetting the project view", async () => {
+    vi.useFakeTimers();
+    const calls: Array<[string, ReplaceProjectViewRequest]> = [];
+    let failNextWithdraw = true;
+    const client = stubClient({
+      replaceProjectView: vi.fn(async (projectId: string, req: ReplaceProjectViewRequest) => {
+        calls.push([projectId, req]);
+        if (req.folder === null && failNextWithdraw) {
+          failNextWithdraw = false;
+          throw new Error("temporary failure");
+        }
+      }),
+    });
+    const stop = startViewReporter(() => client);
+    setStageShown(true);
+    const dispose = createRoot((dispose) => { offerViewFacet(() => "p", () => ({ folder: { root_id: "r", path: "src" } })); return dispose; });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[1].folder).toEqual({ root_id: "r", path: "src" });
+
+    dispose();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.[1].folder).toBeNull();
+
+    // First withdraw failed; renewal must retry it.
+    await vi.advanceTimersByTimeAsync(VIEW_RENEW_MS);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.[0]).toBe("p");
+    expect(calls[2]?.[1].folder).toBeNull();
+
+    // Once the retry succeeds, subsequent renewals stay quiet.
+    await vi.advanceTimersByTimeAsync(VIEW_RENEW_MS);
+    expect(calls).toHaveLength(3);
+    stop();
+  });
+
+  it("ignores a late failure from an older report after a newer report succeeds", async () => {
+    vi.useFakeTimers();
+    const calls: Array<[string, ReplaceProjectViewRequest]> = [];
+    let rejectFirst!: (err: Error) => void;
+    const client = stubClient({
+      replaceProjectView: vi.fn((projectId: string, req: ReplaceProjectViewRequest) => {
+        calls.push([projectId, req]);
+        if (calls.length === 1) {
+          return new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
+        }
+        return Promise.resolve();
+      }),
+    });
+    const stop = startViewReporter(() => client);
+    setStageShown(true);
+    const [facet, setFacet] = createSignal<ViewFacet | null>({ folder: { root_id: "r", path: "src/a" } });
+    const dispose = createRoot((dispose) => { offerViewFacet(() => "p", facet); return dispose; });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(1);
+
+    setFacet({ folder: { root_id: "r", path: "src/b" } });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.[1].folder).toEqual({ root_id: "r", path: "src/b" });
+
+    // Older report fails after the newer report already succeeded.
+    rejectFirst(new Error("stale report failed"));
+    await Promise.resolve();
+
+    // An unrelated project change must not resend the newer report as if it were forgotten.
+    const disposeOther = createRoot((dispose) => { offerViewFacet(() => "other", () => ({ folder: { root_id: "r2", path: "docs" } })); return dispose; });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls.filter(([id]) => id === "p")).toHaveLength(2);
+
+    // Withdrawing still fires because the newer report remains tracked.
+    dispose();
+    await vi.advanceTimersByTimeAsync(200);
+    const pCalls = calls.filter(([id]) => id === "p");
+    expect(pCalls).toHaveLength(3);
+    expect(pCalls[2]?.[1].folder).toBeNull();
+
+    disposeOther();
+    stop();
+  });
+
+  it("ignores a late failure from an older withdraw after a newer report succeeds", async () => {
+    vi.useFakeTimers();
+    const calls: Array<[string, ReplaceProjectViewRequest]> = [];
+    let rejectWithdraw!: (err: Error) => void;
+    const client = stubClient({
+      replaceProjectView: vi.fn((projectId: string, req: ReplaceProjectViewRequest) => {
+        calls.push([projectId, req]);
+        if (calls.length === 2) {
+          return new Promise<void>((_resolve, reject) => { rejectWithdraw = reject; });
+        }
+        return Promise.resolve();
+      }),
+    });
+    const stop = startViewReporter(() => client);
+    setStageShown(true);
+    const [facet, setFacet] = createSignal<ViewFacet | null>({ folder: { root_id: "r", path: "src/a" } });
+    const dispose = createRoot((dispose) => { offerViewFacet(() => "p", facet); return dispose; });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(1);
+
+    // Withdraw begins and stays in flight.
+    setFacet(null);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.[1].folder).toBeNull();
+
+    // A newer report supersedes the in-flight withdraw and succeeds.
+    setFacet({ folder: { root_id: "r", path: "src/b" } });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.[1].folder).toEqual({ root_id: "r", path: "src/b" });
+
+    // The superseded withdraw fails late; it must not erase or schedule retry over the newer report.
+    rejectWithdraw(new Error("stale withdraw failed"));
+    await Promise.resolve();
+
+    const disposeOther = createRoot((dispose) => { offerViewFacet(() => "other", () => ({ folder: { root_id: "r2", path: "docs" } })); return dispose; });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls.filter(([id]) => id === "p")).toHaveLength(3);
+
+    // Later closing the surface still withdraws the newer report.
+    dispose();
+    await vi.advanceTimersByTimeAsync(200);
+    const pCalls = calls.filter(([id]) => id === "p");
+    expect(pCalls).toHaveLength(4);
+    expect(pCalls[3]?.[1].folder).toBeNull();
+
+    disposeOther();
+    stop();
+  });
 });
