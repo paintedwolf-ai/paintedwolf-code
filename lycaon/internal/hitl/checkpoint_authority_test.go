@@ -127,7 +127,7 @@ func TestResolveCheckpointGrantBlockedWhenAuthzLedgerFails(t *testing.T) {
 	}
 	final, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "PollCheckpoint", err)
-	if final.Status != hitl.DecisionStatusPending {
+	if final.Status != api.CheckpointStatusPending {
 		t.Fatalf("approve must not apply when ledger append fails; status = %q", final.Status)
 	}
 }
@@ -200,7 +200,7 @@ func TestManagerResolveExactReplayReturnsCommittedDecision(t *testing.T) {
 	approveCurrentOption(t, ctx, mgr, sessionID, resp.CheckpointID)
 	replayed, err := mgr.Authority.ResolveApprovalOption(ctx, sessionID, resp.CheckpointID, "approve_current_action")
 	testutil.FailErr(t, "replay approval option", err)
-	if replayed.Status != hitl.DecisionStatusApproved || replayed.Result == nil || replayed.Result.OptionID != "approve_current_action" {
+	if replayed.Status != api.CheckpointStatusApproved || replayed.Result == nil || replayed.Result.OptionID != "approve_current_action" {
 		t.Fatalf("replayed = %+v", replayed)
 	}
 }

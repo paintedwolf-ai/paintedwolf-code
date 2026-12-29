@@ -128,8 +128,8 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	if row.Kind != api.CheckpointKindToolApproval {
 		return nil, ErrCheckpointKindMismatch
 	}
-	if row.Status != DecisionStatusPending {
-		if row.Status == DecisionStatusApproved && row.Result != nil && row.Result.OptionID == optionID {
+	if row.Status != api.CheckpointStatusPending {
+		if row.Status == api.CheckpointStatusApproved && row.Result != nil && row.Result.OptionID == optionID {
 			return storedToCheckpointResponse(row), nil
 		}
 		return nil, ErrCheckpointNotPending
@@ -220,12 +220,12 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 		}
 	}
 	sealed := *row
-	sealed.Status = DecisionStatusApproved
+	sealed.Status = api.CheckpointStatusApproved
 	sealed.Result = result
 	sealed.ResolvedAt = &now
 	sealed.Resolution = &resolution
 	seal := func(tx *sql.Tx) error {
-		if err := m.authzRecorder.AppendApprovalGateTx(ctx, tx, approvalRecordInput(sealed, DecisionStatusApproved)); err != nil {
+		if err := m.authzRecorder.AppendApprovalGateTx(ctx, tx, approvalRecordInput(sealed, api.CheckpointStatusApproved)); err != nil {
 			return err
 		}
 		if err := recordChatGrantsTx(ctx, tx, checkpointID, option, approved, now); err != nil {
@@ -236,7 +236,7 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 				return err
 			}
 		}
-		return m.sealDetectionResolvedTx(ctx, tx, sealed, DecisionStatusApproved)
+		return m.sealDetectionResolvedTx(ctx, tx, sealed, api.CheckpointStatusApproved)
 	}
 	rollbackAuthority, err := m.authorityInstaller.InstallApprovalOption(ctx, checkpointID, option)
 	if err != nil {
@@ -255,12 +255,12 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	if opened != nil {
 		m.presence.CommitUnlock(ctx, *opened, checkpointID)
 	}
-	row.Status = DecisionStatusApproved
+	row.Status = api.CheckpointStatusApproved
 	row.Result = result
 	row.ResolvedAt = &now
 	row.Resolution = &resolution
 	m.checkpoints.announceResolved(ctx, *row, viaOutbox)
-	m.notifyToolApprovalTerminal(*row, DecisionStatusApproved)
+	m.notifyToolApprovalTerminal(*row, api.CheckpointStatusApproved)
 	observeApprovalResolutionWEA(sessionID, checkpointID, plan, option, result)
 	return storedToCheckpointResponse(row), nil
 }
@@ -289,7 +289,7 @@ type ApprovalAuthority struct {
 	checkpoints            checkpointSettlement
 	sessions               *SessionCoupling
 	presence               heldPresence
-	onToolApprovalTerminal func(string, string, DecisionStatus)
+	onToolApprovalTerminal func(string, string, api.CheckpointStatus)
 	onToolApprovalRestored func(StoredCheckpoint)
 	// nativeAdmission is the host aggregate ledger that admits restoring native
 	// authority; without it, native rows refuse rather than fall back.
