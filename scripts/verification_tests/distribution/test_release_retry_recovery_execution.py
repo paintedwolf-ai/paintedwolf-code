@@ -348,6 +348,219 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         after_rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
         self.assertTrue(all(row["action"] == "keep" for row in after_rows))
 
+    def test_withdrawal_retry_before_current_upload_resumes_first_generation(self):
+        for family in ("deb", "rpm"):
+            for stop_point in ("after_pending", "before_current"):
+                with self.subTest(family=family, stop_point=stop_point):
+                    origin = RehearsalOrigin()
+                    published = {}
+                    for version in ("1.2.2", "1.2.3"):
+                        receipt, directory = self.assemble(
+                            family, version, self.work / f"{family}-{stop_point}-{version}"
+                        )
+                        expected = published["1.2.2"]["generation"] if published else None
+                        published[version] = repository_r2.publish_r2(
+                            receipt, directory, self.catalog, PREFIX, ORIGIN, expected, True, transport=origin
+                        )
+                    halted_gen = published["1.2.3"]["generation"]
+                    options = {"rehearsal": True, "catalog": self.catalog, "storage_prefix": PREFIX}
+                    plan = halt_distribution("1.2.3", "1.2.2", channels=("preview",))
+
+                    rows1 = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                    signed1 = self.work / f"{family}-{stop_point}-signed1"
+                    signed1.mkdir()
+                    prepared1 = repository_withdrawal.resign(
+                        rows1, ORIGIN, signed1, self.private, fetch=origin.fetch, read=origin.read, **options
+                    )
+                    [withdraw1] = [row for row in prepared1 if row["action"] == "withdraw"]
+                    first_replacement_id = withdraw1["replacement"]
+
+                    if stop_point == "after_pending":
+                        origin.fail_after_put = "/pending.json"
+                    else:
+                        origin.fail_before_put = "/current.json"
+                    with self.assertRaisesRegex(ValueError, "needs a retry"):
+                        repository_withdrawal.apply(
+                            prepared1, ORIGIN, signed=signed1 if family == "deb" else None,
+                            fetch=origin.fetch, transport=origin, **options
+                        )
+
+                    state_key = f"{PREFIX}/channels/{family}/preview/current.json"
+                    pending_key = f"{PREFIX}/channels/{family}/preview/pending.json"
+                    self.assertEqual(origin.current(state_key)["generation"], halted_gen)
+                    self.assertEqual(origin.current(pending_key)["state"], "pending")
+                    self.assertEqual(origin.current(pending_key)["plan"]["generation"], first_replacement_id)
+
+                    origin.fail_after_put = None
+                    origin.fail_before_put = None
+                    # Fresh prepare + fresh resign + apply on run 2 must reuse first_replacement_id.
+                    rows2 = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                    [withdraw2] = [row for row in rows2 if row["action"] == "withdraw"]
+                    self.assertEqual(withdraw2["replacement"], first_replacement_id)
+                    self.assertFalse(withdraw2["resign"])
+                    signed2 = self.work / f"{family}-{stop_point}-signed2"
+                    signed2.mkdir()
+                    prepared2 = repository_withdrawal.resign(
+                        rows2, ORIGIN, signed2, self.private, fetch=origin.fetch, read=origin.read, **options
+                    )
+                    repository_withdrawal.apply(
+                        prepared2, ORIGIN, signed=signed2 if family == "deb" else None,
+                        fetch=origin.fetch, transport=origin, **options
+                    )
+
+                    self.assertEqual(origin.current(state_key)["generation"], first_replacement_id)
+                    self.assertEqual(origin.current(pending_key)["state"], "completed")
+                    self.assertEqual(origin.current(pending_key)["plan"]["generation"], first_replacement_id)
+                    gen_marker = origin.current(f"{PREFIX}/withdrawn/{halted_gen}.json")
+                    ver_marker = origin.current(f"{PREFIX}/withdrawn-versions/{family}/preview/all/1.2.3.json")
+                    self.assertEqual(gen_marker["replacement_generation"], first_replacement_id)
+                    self.assertEqual(ver_marker["replacement_generation"], first_replacement_id)
+
+                    receipt_next, dir_next = self.assemble(
+                        family, "1.2.4", self.work / f"{family}-{stop_point}-1.2.4"
+                    )
+                    next_state = repository_r2.publish_r2(
+                        receipt_next, dir_next, self.catalog, PREFIX, ORIGIN,
+                        first_replacement_id, True, transport=origin
+                    )
+                    self.assertEqual(next_state["version"], "1.2.4")
+
+    def test_first_release_pacman_withdrawal_retry_before_current_upload(self):
+        for stop_point in ("after_pending", "before_current"):
+            with self.subTest(stop_point=stop_point):
+                origin = RehearsalOrigin()
+                destination = self.work / f"pacman-{stop_point}-withdrawal"
+                empty = pacman_repository.assemble(
+                    {"format_version": 1, "source_commit": SOURCE, "version": "1.2.3",
+                     "architecture": "x86_64", "packages": []},
+                    self.work, destination, "preview", self.catalog, self.private, True,
+                )
+                offer = {**empty, "packages": [{"file": "painted-wolf-code.pkg.tar.zst", "sha256": "0" * 64}],
+                         "inventory_sha256": "0" * 64}
+                release_repositories.retain_withdrawal(
+                    empty, offer, destination, ORIGIN, lambda _s: None,
+                    rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin,
+                )
+                halted_gen = identity(offer)
+                empty_gen = identity(empty)
+                state_key = release_repositories.channel_key(offer, storage_prefix=PREFIX)
+                pending_key = state_key.removesuffix("current.json") + "pending.json"
+                origin.objects[state_key] = encoded({
+                    "format_version": 1, "operation": "publish", "generation": halted_gen, "previous": None,
+                    **{key: offer[key] for key in ("family", "channel", "architecture", "version", "source_commit",
+                                                   "packages", "inventory_sha256", "signing_generation",
+                                                   "key_fingerprint", "rehearsal")},
+                })
+                options = {"rehearsal": True, "catalog": self.catalog, "storage_prefix": PREFIX}
+                plan = halt_distribution("1.2.3", None, channels=("preview",))
+                rows1 = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+
+                if stop_point == "after_pending":
+                    origin.fail_after_put = "/pending.json"
+                else:
+                    origin.fail_before_put = "/current.json"
+                with self.assertRaisesRegex(ValueError, "needs a retry"):
+                    repository_withdrawal.apply(rows1, ORIGIN, fetch=origin.fetch, transport=origin, **options)
+
+                self.assertEqual(origin.current(state_key)["generation"], halted_gen)
+                self.assertEqual(origin.current(pending_key)["state"], "pending")
+                self.assertEqual(origin.current(pending_key)["plan"]["generation"], empty_gen)
+
+                origin.fail_after_put = None
+                origin.fail_before_put = None
+                rows2 = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                [withdraw2] = [row for row in rows2 if row["action"] == "withdraw"]
+                self.assertEqual(withdraw2["replacement"], empty_gen)
+                repository_withdrawal.apply(rows2, ORIGIN, fetch=origin.fetch, transport=origin, **options)
+
+                self.assertEqual(origin.current(state_key)["generation"], empty_gen)
+                self.assertEqual(origin.current(pending_key)["state"], "completed")
+                gen_marker = origin.current(f"{PREFIX}/withdrawn/{halted_gen}.json")
+                ver_marker = origin.current(f"{PREFIX}/withdrawn-versions/pacman/preview/x86_64/1.2.3.json")
+                self.assertEqual(gen_marker["replacement_generation"], empty_gen)
+                self.assertEqual(ver_marker["replacement_generation"], empty_gen)
+
+    def test_withdrawal_retry_refuses_different_last_good_after_pending_stop(self):
+        origin = RehearsalOrigin()
+        published = {}
+        for version in ("1.2.1", "1.2.2", "1.2.3"):
+            receipt, directory = self.assemble("deb", version, self.work / f"deb-diffgood-{version}")
+            prev = {"1.2.1": None, "1.2.2": published.get("1.2.1", {}).get("generation"),
+                    "1.2.3": published.get("1.2.2", {}).get("generation")}[version]
+            published[version] = repository_r2.publish_r2(
+                receipt, directory, self.catalog, PREFIX, ORIGIN, prev, True, transport=origin
+            )
+        options = {"rehearsal": True, "catalog": self.catalog, "storage_prefix": PREFIX}
+        plan_122 = halt_distribution("1.2.3", "1.2.2", channels=("preview",))
+        rows1 = repository_withdrawal.prepare(plan_122, base_url=ORIGIN, transport=origin, **options)
+        signed1 = self.work / "deb-diffgood-signed1"
+        signed1.mkdir()
+        prepared1 = repository_withdrawal.resign(
+            rows1, ORIGIN, signed1, self.private, fetch=origin.fetch, read=origin.read, **options
+        )
+        origin.fail_after_put = "/pending.json"
+        with self.assertRaisesRegex(ValueError, "needs a retry"):
+            repository_withdrawal.apply(
+                prepared1, ORIGIN, signed=signed1, fetch=origin.fetch, transport=origin, **options
+            )
+        origin.fail_after_put = None
+        before = dict(origin.objects)
+        plan_121 = halt_distribution("1.2.3", "1.2.1", channels=("preview",))
+        with self.assertRaisesRegex(ValueError, "requires exact operation recovery"):
+            repository_withdrawal.prepare(plan_121, base_url=ORIGIN, transport=origin, **options)
+        self.assertEqual(origin.objects, before)
+
+    def test_repeated_halt_keeps_channel_with_unrelated_later_pending_release(self):
+        origin = RehearsalOrigin()
+        published = {}
+        for family in ("deb", "rpm"):
+            for version in ("1.2.2", "1.2.3"):
+                receipt, directory = self.assemble(family, version, self.work / f"later-pend-{family}-{version}")
+                expected = published[(family, "1.2.2")]["generation"] if version == "1.2.3" else None
+                published[(family, version)] = repository_r2.publish_r2(
+                    receipt, directory, self.catalog, PREFIX, ORIGIN, expected, True, transport=origin
+                )
+        options = {"rehearsal": True, "catalog": self.catalog, "storage_prefix": PREFIX}
+        plan = halt_distribution("1.2.3", "1.2.2", channels=("preview",))
+        # Complete halt of 1.2.3 on deb/preview only (rpm/preview stays on 1.2.3).
+        rows_deb = [row for row in repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                    if row["family"] == "deb"]
+        signed = self.work / "later-pend-signed"
+        signed.mkdir()
+        prepared_deb = repository_withdrawal.resign(
+            rows_deb, ORIGIN, signed, self.private, fetch=origin.fetch, read=origin.read, **options
+        )
+        repository_withdrawal.apply(
+            prepared_deb, ORIGIN, signed=signed, fetch=origin.fetch, transport=origin, **options
+        )
+        deb_state_key = f"{PREFIX}/channels/deb/preview/current.json"
+        deb_pending_key = f"{PREFIX}/channels/deb/preview/pending.json"
+        restored_deb_gen = origin.current(deb_state_key)["generation"]
+        self.assertEqual(origin.current(deb_pending_key)["state"], "completed")
+
+        # Now start publishing 1.2.4 on deb/preview and stop before current.json upload.
+        receipt_124, dir_124 = self.assemble("deb", "1.2.4", self.work / "later-pend-deb-1.2.4")
+        origin.fail_before_put = "/current.json"
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(
+                receipt_124, dir_124, self.catalog, PREFIX, ORIGIN, restored_deb_gen, True, transport=origin
+            )
+        origin.fail_before_put = None
+        self.assertEqual(origin.current(deb_pending_key)["state"], "pending")
+        self.assertEqual(origin.current(deb_pending_key)["plan"]["operation"], "publish")
+        self.assertNotEqual(origin.current(deb_pending_key)["plan"]["generation"], restored_deb_gen)
+        deb_pending_before = origin.objects[deb_pending_key]
+
+        # Re-running halt of 1.2.3 must keep deb/preview and still withdraw rpm/preview.
+        rows_again = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+        deb_row = next(row for row in rows_again if row["family"] == "deb" and row["channel"] == "preview")
+        rpm_row = next(row for row in rows_again if row["family"] == "rpm" and row["channel"] == "preview")
+        self.assertEqual(deb_row["action"], "keep")
+        self.assertEqual(rpm_row["action"], "withdraw")
+        repository_withdrawal.apply(rows_again, ORIGIN, fetch=origin.fetch, transport=origin, **options)
+        self.assertEqual(origin.objects[deb_pending_key], deb_pending_before)
+        self.assertEqual(origin.current(f"{PREFIX}/channels/rpm/preview/current.json")["version"], "1.2.2")
+
 
 if __name__ == "__main__":
     unittest.main()

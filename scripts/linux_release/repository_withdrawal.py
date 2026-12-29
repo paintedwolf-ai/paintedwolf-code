@@ -88,8 +88,11 @@ def _pending_withdrawal(selected, family, channel, architecture, active,
     if not isinstance(pending, dict) or pending.get("state") != "pending":
         return None
     plan = pending.get("plan")
-    if (not isinstance(plan, dict) or plan.get("operation") != "withdraw"
-            or plan.get("generation") != active.get("generation")
+    if not isinstance(plan, dict):
+        raise ValueError("repository pending activation requires exact operation recovery")
+    if plan.get("generation") != active.get("generation"):
+        return None
+    if (plan.get("operation") != "withdraw"
             or plan.get("expected") != active.get("previous")
             or plan.get("activation_sha256") != hashlib.sha256(encoded(active)).hexdigest()):
         raise ValueError("repository pending activation requires exact operation recovery")
@@ -107,6 +110,34 @@ def _pending_withdrawal(selected, family, channel, architecture, active,
             "family": family, "channel": channel, "architecture": architecture, "bad": selected["bad"],
             "active": active["previous"], "replacement": active["generation"],
             "receipt": receipt, "resign": False}
+
+
+def _resume_pending_target(family, channel, architecture, active, target_receipt,
+                           read, directory, catalog, rehearsal, storage_prefix, base_url):
+    pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
+    if not isinstance(pending, dict) or pending.get("state") != "pending":
+        return None
+    plan = pending.get("plan")
+    if (not isinstance(plan, dict) or plan.get("operation") != "withdraw"
+            or plan.get("expected") != active["generation"]
+            or plan.get("storage_prefix") != storage_prefix
+            or plan.get("base_url") != base_url
+            or plan.get("phase") != "activate"
+            or not isinstance(plan.get("generation"), str)
+            or not re.fullmatch("[0-9a-f]{64}", plan["generation"])):
+        raise ValueError("repository pending activation requires exact operation recovery")
+    pending_gen = plan["generation"]
+    pending_receipt = read(f"{storage_prefix}/generations/{pending_gen}/generation.json", directory)
+    if not isinstance(pending_receipt, dict) or hashlib.sha256(encoded(pending_receipt)).hexdigest() != pending_gen:
+        raise ValueError("retained generation manifest is unavailable")
+    validator = pacman_validation if family == "pacman" else repository_validation
+    validator.validate_manifest(pending_receipt, catalog, rehearsal)
+    matches = (restores_same(target_receipt, pending_receipt)
+               if family == "deb" and bool(target_receipt["packages"])
+               else pending_receipt == target_receipt)
+    if not matches:
+        raise ValueError("repository pending activation requires exact operation recovery")
+    return pending_receipt, pending_gen
 
 
 def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehearsal=False, catalog=None,
@@ -167,10 +198,20 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                     raise ValueError(f"Linux {family} {channel} has no retained withdrawal generation for {bad}")
             validator = pacman_validation if family == "pacman" else repository_validation
             validator.validate_manifest(receipt, catalog, rehearsal)
-            # apt keeps an index cached from a later Release, so restoring an earlier apt offer needs a fresh one.
+            resumed_target = _resume_pending_target(
+                family, channel, architecture, active, receipt,
+                read, directory, catalog, rehearsal, storage_prefix, base_url,
+            )
+            if resumed_target is not None:
+                receipt, replacement = resumed_target
+                needs_resign = False
+            else:
+                replacement = hashlib.sha256(encoded(receipt)).hexdigest()
+                # apt keeps an index cached from a later Release, so restoring an earlier apt offer needs a fresh one.
+                needs_resign = family == "deb" and bool(receipt["packages"])
             rows.append({"action": "withdraw", "storage_prefix": storage_prefix, "rehearsal": rehearsal, "family": family, "channel": channel, "architecture": architecture, "bad": bad,
-                         "active": active["generation"], "replacement": hashlib.sha256(encoded(receipt)).hexdigest(),
-                         "receipt": receipt, "resign": family == "deb" and bool(receipt["packages"])})
+                         "active": active["generation"], "replacement": replacement,
+                         "receipt": receipt, "resign": needs_resign})
     return rows + kept
 
 
