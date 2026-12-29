@@ -72,7 +72,15 @@ type SubmittedComposerOrigin = {
   draft: string;
   attachmentIds: readonly string[];
   ready: Promise<void>;
+  cancelled?: boolean;
 };
+
+/** Marks a submitted origin cancelled (e.g. on failed send restore) so late cleanup never removes restored content. */
+export function cancelSubmittedComposerConsume(
+  origin: SubmittedComposerOrigin | undefined,
+): void {
+  if (origin) origin.cancelled = true;
+}
 
 function beginDocOp(documentKey: string): number {
   inFlightOps.set(documentKey, (inFlightOps.get(documentKey) ?? 0) + 1);
@@ -781,13 +789,21 @@ export async function consumeComposerDocument(
     const removeSubmittedAttachmentsIfMovedByThisWindow = async (
       doc: SharedComposerDocument | undefined,
     ): Promise<void> => {
-      if (!eagerLocalClear || expected.attachmentIds.length === 0) return;
+      if (!eagerLocalClear || expected.cancelled) return;
       const localMoved =
         (localDraftChangeSeq.get(documentKey) ?? 0) !== preEagerChangeSeq ||
         (localAttachmentChangeSeq.get(documentKey) ?? 0) !== preEagerAttachmentSeq;
       if (!localMoved || !doc || doc.leaseClientId !== windowViewId()) return;
+      if (
+        expected.draft &&
+        (localDraftChangeSeq.get(documentKey) ?? 0) === preEagerChangeSeq &&
+        doc.draft === expected.draft
+      ) {
+        await publishSharedComposerDraft(destination, "");
+        if (retiredSince(documentKey, epoch) || expected.cancelled) return;
+      }
       for (const attachmentId of expected.attachmentIds) {
-        if (retiredSince(documentKey, epoch)) return;
+        if (retiredSince(documentKey, epoch) || expected.cancelled) return;
         const latest = sharedComposerDocument(destination);
         if (!latest || latest.leaseClientId !== windowViewId()) return;
         if (!latest.attachments.some((attachment) => attachment.id === attachmentId)) {
@@ -804,7 +820,7 @@ export async function consumeComposerDocument(
     }
 
     await expected.ready;
-    if (retiredSince(documentKey, epoch)) return false;
+    if (retiredSince(documentKey, epoch) || expected.cancelled) return false;
     const expectedRevision = expected.revision;
     if (expectedRevision === undefined) {
       if (eagerLocalClear) {
@@ -821,7 +837,7 @@ export async function consumeComposerDocument(
       }
     }
     await flushComposerDraftsToDisk();
-    if (retiredSince(documentKey, epoch)) return false;
+    if (retiredSince(documentKey, epoch) || expected.cancelled) return false;
     if (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected)) return false;
     if (eagerLocalClear) {
       const currentDoc = sharedComposerDocument(destination);

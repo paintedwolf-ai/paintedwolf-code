@@ -13,6 +13,7 @@ import {
 } from "../../chat/composer/composer-attachments.ts";
 import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
+  cancelSubmittedComposerConsume,
   captureSubmittedComposerOrigin,
   consumeComposerDocument,
   removeComposerDocumentAttachment,
@@ -195,9 +196,12 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
       clearSubmittedParts("all", false);
       options.setComposerError(submittedDestination, null);
     };
-    // Restore a failed send only when no newer input exists.
+    // Restore a failed send once only when no newer input exists, cancelling any late consume cleanup.
+    let restored = false;
     const restoreDraft = () => {
-      if (!eagerCleared) return;
+      if (!eagerCleared || restored) return;
+      restored = true;
+      cancelSubmittedComposerConsume(submittedOrigin);
       if (
         value &&
         composerDraftForSession(submittedDestination.sessionId) === ""
