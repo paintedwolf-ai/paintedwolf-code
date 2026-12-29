@@ -379,7 +379,12 @@ describe("briefing live store", () => {
       status: "complete",
       result: { summary: [], evidence_ref: { project_id: "proj-b", record_id: "rec-b" } },
     });
-    setBriefingClient(() => stubClient([snapA, snapB]));
+    setBriefingClient(() => ({
+      requestBriefing: async (project) => (project === "proj-a" ? snapA : snapB),
+      getBriefingRecord: async () => {
+        throw new Error("unused");
+      },
+    }));
     const viewA = watch("proj-a", target);
     const viewB = watch("proj-b", target);
     clock.advance(BRIEFING_DEBOUNCE_MS);
