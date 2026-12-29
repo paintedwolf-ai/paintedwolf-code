@@ -136,9 +136,19 @@ func (s *Service) finalizeResponse(
 		RuntimeImageID:  s.runtimeManifest.ImageID,
 		StartedAt:       startedAt.UTC(),
 	}
+	recordPersistErr := func(err error) {
+		if err == nil {
+			return
+		}
+		msg, _ := scr.ScreenText(err.Error())
+		resp.ReceiptPersistErrors = append(resp.ReceiptPersistErrors, msg)
+	}
 	var ledger *pythonevidence.ExecutionLedger
 	if s.receiptSink != nil {
-		if prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, scr, s.receiptSink, s.clock.Now); err == nil {
+		prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, scr, s.receiptSink, s.clock.Now)
+		if err != nil {
+			recordPersistErr(err)
+		} else {
 			ledger = prodLedger
 		}
 	}
@@ -148,10 +158,10 @@ func (s *Service) finalizeResponse(
 
 	if memAdm != nil {
 		for _, adm := range memAdm.Admissions() {
-			ledger.RecordAdmission(adm, parentOpID, nil)
+			recordPersistErr(ledger.RecordAdmission(adm, parentOpID, nil))
 		}
 		for _, h := range memAdm.HTTPRecords() {
-			_ = ledger.RecordHTTP(h, parentOpID)
+			recordPersistErr(ledger.RecordHTTP(h, parentOpID))
 		}
 		for _, pl := range memAdm.PreviewListeners() {
 			_ = ledger.RecordPreviewListener(pl, parentOpID)
@@ -173,7 +183,7 @@ func (s *Service) finalizeResponse(
 		}
 		for i, pub := range memDoc.Publications() {
 			pubID := fmt.Sprintf("pub-%s-%d", resp.ExecutionID, i+1)
-			_ = ledger.RecordPublication(pub, cmp.Or(pub.ParentOperationID, parentOpID), pubID, pythonevidence.AttributionPythonWorkspacePublication, nil, nil)
+			recordPersistErr(ledger.RecordPublication(pub, cmp.Or(pub.ParentOperationID, parentOpID), pubID, pythonevidence.AttributionPythonWorkspacePublication, nil, nil))
 		}
 	}
 
@@ -184,7 +194,7 @@ func (s *Service) finalizeResponse(
 	if resp.Stderr != "" || resp.RetainedStderrArtifactID != "" {
 		ledger.RecordDerivedOutput("stderr", resp.Stderr, resp.RetainedStderrArtifactID)
 	}
-	ledger.RecordCompletion(resp.CleanCompletion, resp.ExitCode, resp.Stop)
+	recordPersistErr(ledger.RecordCompletion(resp.CleanCompletion, resp.ExitCode, resp.Stop))
 
 	if receiptStore := s.ReceiptStore(); receiptStore != nil && strings.TrimSpace(req.SessionID) != "" {
 		var reads []pythondocuments.DocumentReadRecord
@@ -206,7 +216,9 @@ func (s *Service) finalizeResponse(
 			Admissions:   admissions,
 			HTTPRecords:  httpRecords,
 		}, s.screener)
-		if err := receiptStore.SavePythonReceipt(ctx, receipt); err == nil {
+		if err := receiptStore.SavePythonReceipt(ctx, receipt); err != nil {
+			recordPersistErr(fmt.Errorf("save python receipt: %w", err))
+		} else {
 			resp.ReceiptID = receipt.ExecutionID
 		}
 	}

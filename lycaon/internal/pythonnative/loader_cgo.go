@@ -139,7 +139,7 @@ import (
 	"unsafe"
 )
 
-// NativeAOTSupported reports true on cgo builds for darwin/arm64 and linux/amd64.
+// NativeAOTSupported reports true on cgo builds for declared shipping targets.
 func NativeAOTSupported() bool { return true }
 
 // Library owns a dlopen handle to a verified libpw_cpython_wasi shared library.

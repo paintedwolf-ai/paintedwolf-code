@@ -349,8 +349,10 @@ func newExecutionLedger(exec ExecutionRecord, scr SecretScreener, sink ReceiptSi
 	}
 }
 
-// RecordCompletion finalizes the execution outcome on the ledger.
-func (l *ExecutionLedger) RecordCompletion(clean bool, exitCode int, stop *pythonruntime.TerminalStop) {
+// RecordCompletion finalizes the execution outcome on the ledger and persists
+// it to the durable receipt sink when configured. The in-memory outcome is
+// preserved even when persistence fails, and any persistence error is returned.
+func (l *ExecutionLedger) RecordCompletion(clean bool, exitCode int, stop *pythonruntime.TerminalStop) error {
 	l.mu.Lock()
 	l.exec.CleanCompletion = clean
 	l.exec.ExitCode = exitCode
@@ -364,13 +366,16 @@ func (l *ExecutionLedger) RecordCompletion(clean bool, exitCode int, stop *pytho
 	sink := l.sink
 	l.mu.Unlock()
 	if sink != nil {
-		_ = sink.PersistExecution(l.persist, execCopy)
+		if err := sink.PersistExecution(l.persist, execCopy); err != nil {
+			return fmt.Errorf("persist execution completion: %w", err)
+		}
 	}
+	return nil
 }
 
 // RecordAdmission records a reached syscall admission with strict frame
-// attribution and secret screening.
-func (l *ExecutionLedger) RecordAdmission(rec pythonadmission.AdmissionRecord, parentOpID string, proof *SourceBindingProof) {
+// attribution and secret screening, persisting it when a sink is configured.
+func (l *ExecutionLedger) RecordAdmission(rec pythonadmission.AdmissionRecord, parentOpID string, proof *SourceBindingProof) error {
 	screened, n := ScreenAdmissionRecord(l.screener, rec)
 	entry := LedgerAdmission{
 		ParentOperationID: parentOpID,
@@ -383,8 +388,11 @@ func (l *ExecutionLedger) RecordAdmission(rec pythonadmission.AdmissionRecord, p
 	sink := l.sink
 	l.mu.Unlock()
 	if sink != nil {
-		_ = sink.PersistAdmission(l.persist, entry)
+		if err := sink.PersistAdmission(l.persist, entry); err != nil {
+			return fmt.Errorf("persist admission receipt: %w", err)
+		}
 	}
+	return nil
 }
 
 // RecordDocumentRead records a document read event, enforcing parent ancestry
