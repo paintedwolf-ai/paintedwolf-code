@@ -44,6 +44,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	hints, err := guidance.LoadHintConfigStock()
 	contractcheck.FailErr(t, "load refusal guidance", err)
+	beforeToolRunCalls := 0
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools: reg,
@@ -51,9 +52,16 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 				return limits
 			},
 		},
-		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
-			return policycode.Resolve(id)
-		}},
+		Tools: promptloop.ToolsDeps{
+			HeldCalls: fullHeldRegistry{},
+			PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
+				return policycode.Resolve(id)
+			},
+			BeforeToolRun: func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
+				beforeToolRunCalls++
+				return "", false, nil
+			},
+		},
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
@@ -104,6 +112,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 				t.Fatalf("bindingDenial TOOL_NOT_OFFERED witness tool %q must be registered", tc.tool)
 			}
 		}
+		beforeCalls := beforeToolRunCalls
 		sess := &api.Session{ID: tc.code, AgentType: orchestration.ProfileCoordinator, Posture: api.SessionPostureBuild}
 		call := api.ToolCall{ID: "call", Name: tc.tool}
 		history, err := loop.ExecuteBatchForContract(t.Context(), sess, api.CoordinatorRunContext{}, nil, tc.surfaceID, tc.turn, []api.ToolCall{call})
@@ -111,6 +120,9 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		msg := history[len(history)-1]
 		if msg.ToolResult == nil || len(msg.ToolResult.Codes) == 0 || msg.ToolResult.Codes[0] != tc.code {
 			t.Fatalf("%s: settled result = %+v", tc.code, msg.ToolResult)
+		}
+		if tc.decision == binding && tc.code == policycode.ToolNotOffered.String() && beforeToolRunCalls != beforeCalls {
+			t.Fatalf("bindingDenial witness for %q bypassed dispatch check and reached BeforeToolRun", tc.tool)
 		}
 		out = append(out, rejectinventory.Witness{
 			Tool: tc.tool, Code: msg.ToolResult.Codes[0], Decision: tc.decision, Sources: tc.sources,
