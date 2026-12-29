@@ -16,8 +16,8 @@ import (
 func TestLoadPendingRestoreReverifiesRecordedAppliedFiles(t *testing.T) {
 	configDir := t.TempDir()
 	txID := uuid.New().String()
-	stagingDir := filepath.Join(configDir, localdata.RestoreStagingDirPrefix+txID)
-	recoveryDir := filepath.Join(configDir, localdata.RestorePreImageDirPrefix+txID)
+	stagingDir := filepath.Join(configDir, localdata.RestoreStagingDirPrefix+"-"+txID)
+	recoveryDir := filepath.Join(configDir, localdata.RestorePreImageDirPrefix+"-"+txID)
 	testutil.FailErr(t, "mkdir staging", os.MkdirAll(stagingDir, 0o700))
 	testutil.FailErr(t, "mkdir recovery", os.MkdirAll(recoveryDir, 0o700))
 
@@ -31,7 +31,6 @@ func TestLoadPendingRestoreReverifiesRecordedAppliedFiles(t *testing.T) {
 	testutil.FailErr(t, "write modified live store", os.WriteFile(livePath, []byte("corrupted-after-failure"), 0o600))
 
 	marker := PendingMarker{
-		TransactionID:     txID,
 		LiveStoreFilename: storeRelPath,
 		Operation:         PendingOperationRestore,
 		StagingDir:        stagingDir,
