@@ -132,7 +132,14 @@ def evaluate_g01_observation(
             extra = sorted(observed - union_ref)
             if extra:
                 issues.append(f"grep claimed files absent from reference window: {extra[:5]}")
-            if not observed and union_ref and not call.declared_gaps:
+            if ref_files_after is not None and observed != ref_files_after:
+                answer_matches_after = False
+                if ref_files_before is not None and observed != ref_files_before and not call.declared_gaps:
+                    always_present = ref_files_before & ref_files_after
+                    missing_stable = sorted(always_present - observed)
+                    if missing_stable:
+                        issues.append(f"grep omitted stable matching files without declared gap: {missing_stable[:5]}")
+            elif not observed and union_ref and not call.declared_gaps:
                 issues.append("grep returned zero matches on non-empty matching reference without declared gap")
         elif route == "wc" and expected_wc_lines is not None:
             got_lines = _parse_wc_lines(call.stdout)
@@ -191,6 +198,17 @@ def _walk_visible_files(root_dir: Path, boundary_config: BoundaryConfig | None) 
     }
 
 
+def _walk_matching_files(root_dir: Path, boundary_config: BoundaryConfig | None, needle: bytes = b"alpha") -> set[str]:
+    matched: set[str] = set()
+    for rel in _walk_visible_files(root_dir, boundary_config):
+        try:
+            if needle in (root_dir / rel).read_bytes():
+                matched.add(rel)
+        except OSError:
+            continue
+    return matched
+
+
 def run_g01_sidecar(
     sidecar: D1SidecarProcess,
     *,
@@ -244,12 +262,20 @@ def run_g01_sidecar(
                             encoding="utf-8",
                         )
 
-                        ref_before = _walk_visible_files(tree_dir, boundary_config)
+                        ref_before = (
+                            _walk_matching_files(tree_dir, boundary_config)
+                            if route == "grep"
+                            else _walk_visible_files(tree_dir, boundary_config)
+                        )
                         writes_before = len(writer.writes)
                         cmd = _command_for_route(route, inst_rel if route == "wc" else fallback_file)
                         call = session.invoke_tool("command", {"command": cmd})
                         writes_after = len(writer.writes)
-                        ref_after = _walk_visible_files(tree_dir, boundary_config)
+                        ref_after = (
+                            _walk_matching_files(tree_dir, boundary_config)
+                            if route == "grep"
+                            else _walk_visible_files(tree_dir, boundary_config)
+                        )
 
                         # Strictly > 0 background writes proves concurrent tree mutation during call.
                         mutated = writes_after > writes_before

@@ -100,8 +100,6 @@ def evaluate_g04_agreement(
     agent_raw = parse_rg_path_lines(agent_call.stdout)
     stage_raw = extract_search_stage_path_lines(search_resp, project_id=project_id)
 
-    agent_proj = _apply_agent_exclusions(agent_raw)
-    stage_proj = _apply_agent_exclusions(stage_raw)
     ref_proj = _apply_agent_exclusions(ref_pairs)
 
     agent_gaps = tuple(agent_call.declared_gaps)
@@ -116,6 +114,8 @@ def evaluate_g04_agreement(
     declared_gaps = tuple(dict.fromkeys((*agent_gaps, *all_stage_issues)))
 
     issues: list[str] = []
+    if agent_call.outcome != "completed":
+        issues.append(f"agent route failed unexpectedly: outcome={agent_call.outcome}, code={agent_call.rejection_code}")
     if require_nonempty_reference and not ref_proj:
         issues.append("positive control violated: reference hit set is empty")
 
@@ -127,17 +127,17 @@ def evaluate_g04_agreement(
     if not generation_stable:
         issues.append(f"catalog generation drifted during G04 pair: {generation_before} -> {generation_after}")
 
-    # 1. Agent route vs reference (only agent_gaps may excuse agent omissions).
-    agent_extra = sorted(agent_proj - ref_proj)
-    agent_missing = sorted(ref_proj - agent_proj)
+    # 1. Agent route vs reference (only agent_gaps may excuse agent omissions; hidden/.paintedwolf leaks are extra defects).
+    agent_extra = sorted(agent_raw - ref_proj)
+    agent_missing = sorted(ref_proj - agent_raw)
     if agent_extra:
         issues.append(f"agent route claimed hits absent from reference: {agent_extra[:5]}")
     if agent_missing and not agent_gaps:
         issues.append(f"agent route omitted {len(agent_missing)} reference hits without agent declared gap: {agent_missing[:5]}")
 
     # 2. Search stage vs reference (only code-leg stage_gaps may excuse stage omissions).
-    stage_extra = sorted(stage_proj - ref_proj)
-    stage_missing = sorted(ref_proj - stage_proj)
+    stage_extra = sorted(stage_raw - ref_proj)
+    stage_missing = sorted(ref_proj - stage_raw)
     if stage_extra:
         issues.append(f"search stage claimed hits absent from reference: {stage_extra[:5]}")
     if stage_missing and not stage_gaps:
@@ -153,8 +153,8 @@ def evaluate_g04_agreement(
     return {
         "verdict": verdict,
         "issues": issues,
-        "agent_count": len(agent_proj),
-        "stage_count": len(stage_proj),
+        "agent_count": len(agent_raw),
+        "stage_count": len(stage_raw),
         "reference_count": len(ref_proj),
         "agent_missing_count": len(agent_missing),
         "stage_missing_count": len(stage_missing),

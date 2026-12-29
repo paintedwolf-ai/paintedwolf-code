@@ -54,25 +54,29 @@ class CF08SidecarRunner:
         self._rg_bin = rg_bin
 
     def _remove_project(self, project_id: str) -> None:
-        try:
-            assess = self._transport.request(
-                f"/v1/projects/{project_id}/removal-assessment", method="GET"
-            )
-            token = str(assess.get("assessment_token") or "")
-            if token:
-                self._transport.request(
-                    f"/v1/projects/{project_id}/removals",
-                    project_removal_request(operation_id=str(uuid.uuid4()), assessment_token=token),
-                    method="POST",
-                )
-        except Exception:
-            pass
+        assess = self._transport.request(
+            f"/v1/projects/{project_id}/removal-assessment", method="GET"
+        )
+        token = str(assess.get("assessment_token") or "")
+        if not token:
+            raise RuntimeError(f"project {project_id} removal assessment omitted assessment_token: {assess}")
+        self._transport.request(
+            f"/v1/projects/{project_id}/removals",
+            project_removal_request(operation_id=str(uuid.uuid4()), assessment_token=token),
+            method="POST",
+        )
 
     def _attach_settled(self, root_dir: Path, *, settle: bool = True) -> tuple[str, str]:
         project_id, root_ids = self._driver.attach_project([root_dir])
         root_id = root_ids[0] if root_ids else "root-0"
         if settle:
-            wait_catalog_settled(self._driver, project_id, root_id, max_wait_s=15.0, poll_interval_s=0.05)
+            settled, polls, summary = wait_catalog_settled(
+                self._driver, project_id, root_id, max_wait_s=15.0, poll_interval_s=0.05
+            )
+            if not settled:
+                raise TimeoutError(
+                    f"catalog did not settle for project={project_id} root={root_id} after {polls} polls: {summary}"
+                )
         return project_id, root_id
 
     def _person_write(self, project_id: str, root_id: str, rel_path: str, new_text: str) -> bool:
@@ -341,6 +345,13 @@ class CF08SidecarRunner:
             preview = self._preview_until_not_preparing(spec, pid)
             if preview.get("state") != "ready":
                 return False, f"preview not ready: {preview}"
+            preview_items = [item for item in (preview.get("files") or []) if isinstance(item, dict)]
+            preview_keys = [
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./"))
+                for item in preview_items
+            ]
+            if len(preview_keys) != len(set(preview_keys)) or set(preview_keys) != set(ref_map):
+                return False, f"preview (root, path) mismatch: got={sorted(preview_keys)} want={sorted(ref_map)}"
 
             drifted_keys: set[tuple[str, str]] = set()
             drifted_hashes: dict[tuple[str, str], str] = {}
@@ -385,12 +396,21 @@ class CF08SidecarRunner:
                 preview, query=spec.pattern, replacement=spec.replacement, origin_project_id=pid,
                 regex=spec.regex, case_sensitive=spec.case_sensitive, whole_word=spec.whole_word,
             )
+            answer_items = [item for item in (apply_resp.get("files") or []) if isinstance(item, dict)]
+            answer_keys = [
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./"))
+                for item in answer_items
+            ]
+            if len(answer_keys) != len(set(answer_keys)) or set(answer_keys) != set(ref_map):
+                return False, f"apply (root, path) mismatch: got={sorted(answer_keys)} want={sorted(ref_map)}"
 
-            for item in apply_resp.get("files") or []:
-                if not isinstance(item, dict):
-                    continue
-                rel = str(item.get("path") or "").removeprefix("./")
-                key = (rid, rel)
+            by_key = {
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./")): item
+                for item in answer_items
+            }
+            for key, ref_res in ref_map.items():
+                item = by_key[key]
+                rel = key[1]
                 applied = bool(item.get("applied"))
                 skipped = bool(item.get("skipped"))
                 reason = str(item.get("reason") or "")
@@ -409,7 +429,7 @@ class CF08SidecarRunner:
                 else:
                     if not applied or skipped:
                         return False, f"unaffected {rel} not applied: {item}"
-                    if file_sha256(full) != ref_map[key].after_sha256:
+                    if not full.is_file() or file_sha256(full) != ref_res.after_sha256:
                         return False, f"unaffected {rel} hash mismatch after apply"
 
             for rel, want_sha in created_hashes.items():
@@ -646,6 +666,13 @@ class CF08SidecarRunner:
             preview = self._preview_until_not_preparing(spec, pid)
             if preview.get("state") != "ready":
                 return False, f"preview not ready: {preview}"
+            preview_items = [item for item in (preview.get("files") or []) if isinstance(item, dict)]
+            preview_keys = [
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./"))
+                for item in preview_items
+            ]
+            if len(preview_keys) != len(set(preview_keys)) or set(preview_keys) != set(ref_map):
+                return False, f"preview (root, path) mismatch: got={sorted(preview_keys)} want={sorted(ref_map)}"
 
             answer = self._driver.replace_apply(
                 preview,
@@ -666,15 +693,25 @@ class CF08SidecarRunner:
                 if got != ref.after_sha256:
                     return False, f"post-apply hash mismatch on {rel}: got={got} want={ref.after_sha256}"
 
-            # 2. Verify open draft documents reconciled per contract (reopen returns valid doc with updated base_sha256).
+            # 2. Verify open draft documents reconciled per contract (reopen preserves identity and updates base_sha256).
             for rel_path in open_drafts:
                 doc_after = self._transport.request(
                     f"/v1/projects/{pid}/editor-documents",
                     editor_open_request(root_id=rid, path=rel_path, client_id="cfs-driver"),
                     method="POST",
                 )
-                if not doc_after.get("id") or not doc_after.get("file_id"):
-                    return False, f"open document lost identity for {rel_path}: {doc_after}"
+                opened = opened_docs[rel_path]
+                if (
+                    not doc_after.get("id")
+                    or not doc_after.get("file_id")
+                    or doc_after.get("id") != opened.get("id")
+                    or doc_after.get("file_id") != opened.get("file_id")
+                ):
+                    return False, f"open document identity mismatch for {rel_path}: before={opened} after={doc_after}"
+                want_base_sha = ref_raw[rel_path].after_sha256 if rel_path in ref_raw else before_hashes[rel_path]
+                got_base_sha = str(doc_after.get("base_sha256") or "")
+                if got_base_sha != want_base_sha:
+                    return False, f"open document base_sha256 mismatch for {rel_path}: got={got_base_sha} want={want_base_sha}"
 
             # 3. Verify each changed file gets a person-attributed version (`origin == "user"`)
             #    and restoring its pre-replace version returns the exact original bytes by SHA-256.
@@ -830,6 +867,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--launch-receipt", default="")
     args = parser.parse_args(argv)
+    valid_families = ("R01", "R02", "R03", "R04")
+    requested = tuple(f.strip().upper() for f in args.families.split(","))
+    if (
+        not requested
+        or any(not f for f in requested)
+        or len(set(requested)) != len(requested)
+        or not all(f in valid_families for f in requested)
+    ):
+        parser.error("--families must list distinct CF08 family IDs (R01,R02,R03,R04)")
+    for flag, val in (
+        ("--r01-count", args.r01_count),
+        ("--r02-count", args.r02_count),
+        ("--r03-count", args.r03_count),
+        ("--r04-count", args.r04_count),
+    ):
+        if val < 1:
+            parser.error(f"{flag} must be >= 1")
 
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -838,7 +892,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         transport = HTTPTransport(args.base_url, args.token)
         runner = CF08SidecarRunner(transport, work_root, base_seed=args.seed, rg_bin=args.rg_bin)
-        selected = {f.strip().upper() for f in args.families.split(",") if f.strip()}
+        selected = set(requested)
         summaries: dict[str, dict[str, object]] = {}
         if "R01" in selected:
             summaries["R01"] = runner.run_r01(args.r01_count).to_dict()
@@ -850,8 +904,14 @@ def main(argv: list[str] | None = None) -> int:
             summaries["R04"] = runner.run_r04(args.r04_count).to_dict()
 
         summary_path = out_dir / "sidecar_summary.json"
-        all_passed = all(
-            int(s["failed"]) == 0 and int(s["edges_failed"]) == 0 and int(s["blocked"]) == 0
+        all_passed = set(summaries) == selected and all(
+            int(s["executed"]) == int(s["planned"])
+            and int(s["passed"]) == int(s["planned"])
+            and int(s["edges_executed"]) == int(s["edges_planned"])
+            and int(s["edges_passed"]) == int(s["edges_planned"])
+            and int(s["failed"]) == 0
+            and int(s["edges_failed"]) == 0
+            and int(s["blocked"]) == 0
             for s in summaries.values()
         )
         payload = {
@@ -887,10 +947,22 @@ def main(argv: list[str] | None = None) -> int:
                 "python3",
                 "-m",
                 "catalog_feed_search.families.cf08_replace",
+                "--base-url",
+                args.base_url,
+                "--binary",
+                args.binary,
+                "--harness-repo",
+                args.harness_repo,
+                "--d1-commit",
+                args.d1_commit,
+                "--d1-tree",
+                args.d1_tree,
+                "--rg-bin",
+                args.rg_bin,
                 "--seed",
                 args.seed,
                 "--families",
-                args.families,
+                ",".join(requested),
                 "--r01-count",
                 str(args.r01_count),
                 "--r02-count",
@@ -899,6 +971,8 @@ def main(argv: list[str] | None = None) -> int:
                 str(args.r03_count),
                 "--r04-count",
                 str(args.r04_count),
+                "--out-dir",
+                ".",
             ],
             launch_receipt=launch_receipt,
         )

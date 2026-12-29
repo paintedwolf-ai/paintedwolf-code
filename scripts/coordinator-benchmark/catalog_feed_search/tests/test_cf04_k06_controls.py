@@ -48,6 +48,8 @@ class K06Fixture:
                 row["is_primary"] = False
         if "swap-identity" in self.faults and update.get("is_primary"):
             roots[0]["id"] = "replacement"
+        else:
+            self.roots = roots
         return reply({"roots": roots})
 
     def get_source_workspace(self, project_id):

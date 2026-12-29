@@ -1109,14 +1109,19 @@ def run_f06_instance(
                 if not reopened.wait_ready(max_wait_s=10.0):
                     defects.append("reopened surface failed to reconnect")
 
-            # 3. Perform drop/reconnect cycles mid-burst
+            # 3. Perform drop/reconnect cycles mid-burst and write all burst_writes files
             drops_done = 0
+            dropped_indices: set[int] = set()
+            written_burst_paths: list[str] = []
             for d in range(case.drop_count):
                 victim_idx = d % len(subs)
+                dropped_indices.add(victim_idx)
                 cursor = subs[victim_idx].last_cursor()
                 subs[victim_idx].close()
                 if d < case.burst_writes:
-                    (root_dir / f"burst_{d:02d}.txt").write_bytes(f"burst payload {d}\n".encode("utf-8"))
+                    rel_burst = f"burst_{d:02d}.txt"
+                    (root_dir / rel_burst).write_bytes(f"burst payload {d}\n".encode("utf-8"))
+                    written_burst_paths.append(rel_burst)
                 reconn = CursorSSESubscriber(
                     client.base_url,
                     client.token,
@@ -1143,6 +1148,10 @@ def run_f06_instance(
                     else:
                         defects.append(f"reconnect failed on drop {d}: status={reconn.http_status}")
                 drops_done += 1
+            for b_idx in range(len(written_burst_paths), case.burst_writes):
+                rel_burst = f"burst_{b_idx:02d}.txt"
+                (root_dir / rel_burst).write_bytes(f"burst payload {b_idx}\n".encode("utf-8"))
+                written_burst_paths.append(rel_burst)
 
             # Final sentinel write — ALL currently connected subscribers must wake!
             final_marker = root_dir / "final_wake.txt"
@@ -1156,6 +1165,10 @@ def run_f06_instance(
                 wakes_per_client.append(len(fs))
                 if not ok_w:
                     defects.append(f"subscriber {idx_s} missed final_wake.txt after reconnects")
+                if idx_s not in dropped_indices:
+                    for rel_burst in written_burst_paths:
+                        if not _has_matching_change(fs, project_id, root_id, rel_burst, allow_resync=True):
+                            defects.append(f"surviving subscriber {idx_s} missed {rel_burst} without explicit resync")
         finally:
             for s in subs:
                 s.close()
@@ -1312,8 +1325,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rg-bin", default="rg", help="Path to ripgrep 15.2.0")
     parser.add_argument("--max-instances", type=int, default=None, help="Optional cap on generated instances per family")
     args = parser.parse_args(argv)
-
-    families = [f.strip().upper() for f in args.families.split(",") if f.strip()]
+    families = [f.strip().upper() for f in args.families.split(",")]
+    if (
+        not families
+        or any(not f for f in families)
+        or len(set(families)) != len(families)
+        or not all(f in CF05_LEDGER_SIDECAR_COUNTS for f in families)
+    ):
+        parser.error("--families must list distinct CF05 family IDs")
+    if args.max_instances is not None and args.max_instances < 1:
+        parser.error("--max-instances must be >= 1")
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     d1_worktree = Path(args.d1_worktree).resolve()
@@ -1376,7 +1397,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 summary = summarize_outcomes(outcomes)
                 family_summaries[fam] = summary
-                if summary["defects"] or summary["unknown"]:
+                if summary["total"] == 0 or summary["defects"] or summary["unknown"]:
                     any_defect = True
                 fam_file = out_dir / f"{fam.lower()}_results.json"
                 fam_file.write_text(
@@ -1418,28 +1439,35 @@ def main(argv: list[str] | None = None) -> int:
         )
         artifacts["cf05_summary"] = summary_file
 
+        if set(family_summaries) != set(families):
+            any_defect = True
+
+        replay_command = [
+            "python3",
+            "-m",
+            "catalog_feed_search.families.cf05_change_feed",
+            "--families",
+            ",".join(families),
+            "--seed",
+            args.seed,
+            "--binary",
+            args.binary,
+            "--d1-worktree",
+            args.d1_worktree,
+            "--out-dir",
+            ".",
+            "--rg-bin",
+            args.rg_bin,
+        ]
+        if args.max_instances is not None:
+            replay_command.extend(["--max-instances", str(args.max_instances)])
+
         write_evidence_manifest(
             out_dir,
             provenance,
             artifacts,
             extra={"families": family_summaries},
-            replay_command=[
-                "python3",
-                "-m",
-                "catalog_feed_search.families.cf05_change_feed",
-                "--families",
-                ",".join(families),
-                "--seed",
-                args.seed,
-                "--binary",
-                args.binary,
-                "--d1-worktree",
-                args.d1_worktree,
-                "--out-dir",
-                ".",
-                "--rg-bin",
-                args.rg_bin,
-            ],
+            replay_command=replay_command,
             launch_receipt=sidecar.launch_receipt(),
         )
 
