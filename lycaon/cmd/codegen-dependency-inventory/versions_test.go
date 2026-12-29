@@ -27,10 +27,33 @@ func TestCargoMatches(t *testing.T) {
 		{"~1.2", "1.3.0", false},
 		{"1", "1.0.0-rc.1", false},
 		{"*", "9.9.9", true},
+		{">=1.0, <2", "1.5.0", true},
+		{">=1.0, <2", "2.1.0", false},
+		{">=1.0, <2", "0.9.9", false},
+		{">1.0, <=2.0", "1.1.0", true},
+		{">1.0, <=2.0", "1.0.9", false},
+		{">1.0, <=2.0", "2.0.9", true},
+		{">1.0, <=2.0", "2.1.0", false},
+		{">=1.2.3, <1.3.0", "1.2.9", true},
+		{">=1.2.3, <1.3.0", "1.3.0", false},
+		{"1.*", "1.9.4", true},
+		{"1.*", "2.0.0", false},
+		{"1.2.*", "1.2.9", true},
+		{"1.2.*", "1.3.0", false},
 	}
 	for _, c := range cases {
-		if got := cargoMatches(c.req, c.version); got != c.want {
+		got, err := cargoMatches(c.req, c.version)
+		if err != nil {
+			t.Errorf("cargoMatches(%q, %q) unexpected error: %v", c.req, c.version, err)
+			continue
+		}
+		if got != c.want {
 			t.Errorf("cargoMatches(%q, %q) = %v, want %v", c.req, c.version, got, c.want)
+		}
+	}
+	for _, bad := range []string{"!=1.0", ">=1.0,", ", <2", ">=1.0 <2.0", "not-a-version", "^1.2.3.4", "1.0 || 2.0"} {
+		if _, err := cargoMatches(bad, "1.5.0"); err == nil {
+			t.Errorf("cargoMatches(%q, \"1.5.0\") accepted unsupported requirement", bad)
 		}
 	}
 }
@@ -159,5 +182,33 @@ func TestCargoRowsInventoryOnlyRegistryCrates(t *testing.T) {
 	testutil.FailErr(t, "collect cargo rows", err)
 	if len(rows) != 1 || rows[0].dependency != "serde" || rows[0].pins[0].text != "1.0.2" {
 		t.Fatalf("rows = %+v, want only the registry crate serde 1.0.2", rows)
+	}
+}
+
+func TestCargoRowsRespectsFullVersionRange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"Cargo.toml": "[dependencies]\nfoo = \">=1.0, <2\"\n",
+		"Cargo.lock": "[[package]]\nname = \"foo\"\nversion = \"1.5.0\"\n\n[[package]]\nname = \"foo\"\nversion = \"2.1.0\"\n",
+	}
+	for name, body := range files {
+		testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+	}
+	rows, err := cargoRows(newPinReader(dir), &manifestConfig{Kind: "cargo", Path: "Cargo.toml", Lock: "Cargo.lock"})
+	testutil.FailErr(t, "collect cargo rows", err)
+	if len(rows) != 1 || rows[0].dependency != "foo" || rows[0].pins[0].text != "1.5.0" {
+		t.Fatalf("rows = %+v, want foo 1.5.0 (not 2.1.0)", rows)
+	}
+
+	badDir := t.TempDir()
+	for name, body := range map[string]string{
+		"Cargo.toml": "[dependencies]\nfoo = \"!=1.0\"\n",
+		"Cargo.lock": "[[package]]\nname = \"foo\"\nversion = \"1.5.0\"\n",
+	} {
+		testutil.FailErr(t, "write invalid fixture", os.WriteFile(filepath.Join(badDir, name), []byte(body), 0o600))
+	}
+	if _, err := cargoRows(newPinReader(badDir), &manifestConfig{Kind: "cargo", Path: "Cargo.toml", Lock: "Cargo.lock"}); err == nil {
+		t.Fatal("cargoRows accepted unsupported requirement !=1.0")
 	}
 }

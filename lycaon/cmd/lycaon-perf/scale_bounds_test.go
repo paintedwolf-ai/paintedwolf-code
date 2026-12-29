@@ -95,3 +95,61 @@ func TestScaleBoundsRefuseEachUnboundedShape(t *testing.T) {
 		})
 	}
 }
+
+func TestScaleBoundsRefuseMissingCounters(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(base *scaleUpgrade, small, large *scaleMeasurement)
+		want   string
+	}{
+		{"missing small boot pages_fetched", func(_ *scaleUpgrade, small, _ *scaleMeasurement) {
+			delete(small.Boot.Work, "pages_fetched")
+		}, boundBootPagesSpread},
+		{"missing large boot statements", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Boot.Work, "statements")
+		}, boundBootStatements},
+		{"missing large boot rows_returned", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Boot.Work, "rows_returned")
+		}, boundBootRowsSpread},
+		{"missing large delete rows_changed", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Delete.Work, "rows_changed")
+		}, boundDeleteRows},
+		{"missing large delete peak_statement_rows_changed", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Delete.Work, "peak_statement_rows_changed")
+		}, boundDeleteStepRows},
+		{"missing large delete peak_transaction_rows_changed", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Delete.Work, "peak_transaction_rows_changed")
+		}, boundDeleteStepRows},
+		{"missing large delete peak_statement_rows_returned", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Delete.Work, "peak_statement_rows_returned")
+		}, boundDeleteStepRows},
+		{"missing small delete statements", func(_ *scaleUpgrade, small, _ *scaleMeasurement) {
+			delete(small.Delete.Work, "statements")
+		}, boundDeleteGrowth},
+		{"missing large delete pages_fetched", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Delete.Work, "pages_fetched")
+		}, boundDeleteGrowth},
+		{"missing base upgrade pages_fetched", func(base *scaleUpgrade, _, _ *scaleMeasurement) {
+			delete(base.Work, "pages_fetched")
+		}, boundUpgradeRate},
+		{"missing large upgrade pages_fetched", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Upgrade.Work, "pages_fetched")
+		}, boundUpgradeRate},
+		{"missing large upgrade peak_statement_rows_returned", func(_ *scaleUpgrade, _, large *scaleMeasurement) {
+			delete(large.Upgrade.Work, "peak_statement_rows_returned")
+		}, boundUpgradeStepRows},
+		{"missing small upgrade peak_resident_bytes", func(_ *scaleUpgrade, small, _ *scaleMeasurement) {
+			delete(small.Upgrade.Work, "peak_resident_bytes")
+		}, boundUpgradeResident},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := scaleUpgrade{Work: map[string]int64{"pages_fetched": upgradeBase.Work["pages_fetched"]}}
+			small, large := healthyScale()
+			tc.mutate(&base, &small, &large)
+			violations := evaluateScale(base, small, large)
+			if !slices.ContainsFunc(violations, func(v scaleViolation) bool { return v.Bound == tc.want }) {
+				t.Fatalf("violations = %v, want bound %s", violations, tc.want)
+			}
+		})
+	}
+}
