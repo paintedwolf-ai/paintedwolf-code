@@ -269,7 +269,8 @@ func (d *displayCapture) settle() StreamDisplay {
 	}
 	var preview []byte
 	if len(d.preview) > 0 {
-		preview = bytes.Clone(d.preview)
+		preview = make([]byte, len(d.preview))
+		copy(preview, d.preview)
 	}
 	return StreamDisplay{Preview: preview, Tail: d.tail.bytes(), Lines: lines}
 }
