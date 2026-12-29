@@ -175,6 +175,25 @@ describe("installLiveRegionBridge", () => {
     expect(announce).not.toHaveBeenCalled();
     root.remove();
   });
+
+  it("announces nested assertive regions once when inserted inside a wrapper", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const announce = vi.fn();
+    const dispose = installLiveRegionBridge(root, announce);
+    try {
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML =
+        '<div role="alert">Save failed</div><div role="status">Idle status</div>';
+      root.append(wrapper);
+      await settle();
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith("Save failed", "assertive");
+    } finally {
+      dispose();
+      root.remove();
+    }
+  });
 });
 
 describe("setupLiveRegionBridge", () => {

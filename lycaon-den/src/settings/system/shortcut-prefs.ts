@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { DenShortcutPrefs } from "../../../shared/app-state-types.ts";
+import { COMMAND_SCOPE } from "../../../shared/shell-vocabulary.generated.ts";
 import { contributionFrame } from "../../contributions/contribution-store.ts";
 import { liveKeymapSource } from "../../contributions/frame-keymap.ts";
 import {
@@ -127,7 +128,8 @@ function validateDeclarationBinding(
   next: Record<string, string>,
   source: KeymapSource,
 ): ShortcutSaveResult {
-  if (!source.declarations.some((row) => row.id === bindingId)) {
+  const declaration = source.declarations.find((row) => row.id === bindingId);
+  if (!declaration) {
     return refuse("That shortcut can’t be changed.");
   }
   const policy = policyRefusal(binding);
@@ -135,6 +137,9 @@ function validateDeclarationBinding(
   const parsed = parseBinding(binding);
   if (!parsed) {
     return refuse("That key combination can’t be used as a shortcut.");
+  }
+  if (parsed.kind === "sequence" && declaration.scope === COMMAND_SCOPE.OVERLAY) {
+    return refuse("Two-key shortcuts can’t be used for overlay commands.");
   }
   const leaderChord = resolveKeymap(currentOverrides, source).leaderChord;
   if (parsed.kind === "chord" && parsed.chord === leaderChord) {

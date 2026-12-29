@@ -547,3 +547,28 @@ describe("matchesShortcutQuery", () => {
     expect(match("+")).toBe(true);
   });
 });
+
+describe("Overlay command sequence restriction", () => {
+  it("refuses saving a two-key sequence for an overlay command and keeps the default for a saved one", async () => {
+    const { liveResolvedKeymap } = await import("../../../contributions/frame-keymap.ts");
+    const overlayBindingId = stockBindingId("overlay.dismiss");
+    const defaultChords = liveResolvedKeymap("macos", {}).byDeclaration.get(overlayBindingId);
+    expect(defaultChords?.length).toBeGreaterThan(0);
+
+    const leader = liveResolvedKeymap("macos", {}).leaderChord;
+    const seq = `${leader} x`;
+    const result = await saveShortcutOverride(overlayBindingId, seq);
+    expect(result.ok).toBe(false);
+    expect(shortcutOverrides()[overlayBindingId]).toBeUndefined();
+
+    // Even if a two-key sequence for an overlay command was persisted earlier,
+    // keymap resolution ignores it and keeps the default chord.
+    setAppStateSnapshot({
+      ...EMPTY_APP_STATE_V1,
+      shortcuts: { bindings: { [overlayBindingId]: seq } },
+    });
+    syncShortcutPrefsFromSnapshot();
+    const resolved = liveResolvedKeymap("macos", shortcutOverrides());
+    expect(resolved.byDeclaration.get(overlayBindingId)).toEqual(defaultChords);
+  });
+});

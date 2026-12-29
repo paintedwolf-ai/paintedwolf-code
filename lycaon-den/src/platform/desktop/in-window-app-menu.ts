@@ -21,6 +21,7 @@ import {
 import { isTauriRuntime } from "../runtime.ts";
 import { currentWindow } from "../windows/current-window.ts";
 import { windowFullscreen, windowMaximized } from "../windows/window-maximized.ts";
+import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import { activateAppMenuCommand } from "./app-menu.ts";
 
 /** Each keyboard request to open the menu; the title bar button consumes them. */
@@ -147,7 +148,9 @@ function fullscreenItem(): ContextMenuEntry[] {
  * native bar adds on its own.
  */
 export function inWindowAppMenuItems(): ContextMenuItem[] {
-  const sections = new Map(buildAppMenuSpec().map((section) => [section.menu, section]));
+  const sections = new Map(
+    buildAppMenuSpec({ overrides: shortcutOverrides() }).map((section) => [section.menu, section]),
+  );
   const section = (menu: AppMenuSpec["menu"], groups: ContextMenuItem[][]): ContextMenuItem[] => {
     const items = joinGroups(groups);
     if (items.length === 0) return [];

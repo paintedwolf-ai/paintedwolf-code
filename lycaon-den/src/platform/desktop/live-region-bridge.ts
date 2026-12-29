@@ -153,6 +153,22 @@ export function installLiveRegionBridge(root: Element, announce: Announce): () =
           if (inserted.politeness === "assertive") note(node as Element, readableText(node));
           continue;
         }
+        if (node instanceof Element) {
+          for (const nested of node.querySelectorAll(LIVE_REGION_SELECTOR)) {
+            const nestedRegion = regions.get(nested);
+            if (!nestedRegion || nestedRegion.politeness !== "assertive") continue;
+            // Skip nested assertive elements already covered by an atomic assertive ancestor in this subtree.
+            let coveredByAncestor = false;
+            for (let anc = nested.parentElement; anc && anc !== node; anc = anc.parentElement) {
+              const ancRegion = regions.get(anc);
+              if (ancRegion?.politeness === "assertive" && ancRegion.atomic) {
+                coveredByAncestor = true;
+                break;
+              }
+            }
+            if (!coveredByAncestor) note(nested, readableText(nested));
+          }
+        }
         const region = owner(node);
         if (region && !hiddenBelow(node, region)) note(region, readableText(node));
       }

@@ -305,3 +305,39 @@ describe("Line layout", () => {
     expect(labels(view.submenu)).not.toContain("Toggle wrap");
   });
 });
+
+describe("Shortcut overrides", () => {
+  it("shows live user shortcut overrides on contributed menu items", async () => {
+    const {
+      resetShortcutPrefsForTests,
+      saveShortcutOverride,
+      clearShortcutOverride,
+    } = await import("../../settings/system/shortcut-prefs.ts");
+    const { stockBindingId } = await import("../../contributions/stock-frame-test.ts");
+    const { displayBinding } = await import("../../shortcuts/chord.ts");
+    resetShortcutPrefsForTests();
+    try {
+      flush(() => seedStockFrame());
+      const bindingId = stockBindingId("search.open");
+      const before = section(inWindowAppMenuItems(), "Go").submenu.find(
+        (item) => item.testId === "app-menu-item-search.open",
+      );
+      expect(before?.shortcut).toBeDefined();
+
+      const saved = await saveShortcutOverride(bindingId, "Mod+Shift+L");
+      expect(saved).toEqual({ ok: true });
+      const rebound = section(inWindowAppMenuItems(), "Go").submenu.find(
+        (item) => item.testId === "app-menu-item-search.open",
+      );
+      expect(rebound?.shortcut).toBe(displayBinding("Mod+Shift+L"));
+
+      await clearShortcutOverride(bindingId);
+      const restored = section(inWindowAppMenuItems(), "Go").submenu.find(
+        (item) => item.testId === "app-menu-item-search.open",
+      );
+      expect(restored?.shortcut).toBe(before?.shortcut);
+    } finally {
+      resetShortcutPrefsForTests();
+    }
+  });
+});

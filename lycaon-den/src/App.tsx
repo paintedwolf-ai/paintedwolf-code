@@ -133,19 +133,37 @@ function App() {
     }));
     let stopped = false;
     let stopUpdateRecovery = () => {};
+    let updateRecoveryRetryTimer: ReturnType<typeof setTimeout> | undefined;
     const releaseUpdateRecovery = () => {
+      if (updateRecoveryRetryTimer !== undefined) {
+        clearTimeout(updateRecoveryRetryTimer);
+        updateRecoveryRetryTimer = undefined;
+      }
       stopUpdateRecovery();
       stopUpdateRecovery = () => {};
     };
     if (!subject && isTauriRuntime()) {
-      void listenHostEvent("update-resume-engine", () => {
+      const registerUpdateRecovery = (delayMs: number) => {
         if (stopped || connectionBinding.signal.aborted) return;
-        disconnectAppBackend();
-        void connectAppBackend(appStore).catch(() => undefined);
-      }).then((stop) => {
-        if (stopped || connectionBinding.signal.aborted) stop();
-        else stopUpdateRecovery = stop;
-      });
+        void listenHostEvent("update-resume-engine", () => {
+          if (stopped || connectionBinding.signal.aborted) return;
+          disconnectAppBackend();
+          void connectAppBackend(appStore).catch(() => undefined);
+        }).then(
+          (stop) => {
+            if (stopped || connectionBinding.signal.aborted) stop();
+            else stopUpdateRecovery = stop;
+          },
+          () => {
+            if (stopped || connectionBinding.signal.aborted) return;
+            updateRecoveryRetryTimer = setTimeout(() => {
+              updateRecoveryRetryTimer = undefined;
+              registerUpdateRecovery(Math.min(delayMs * 2, 30_000));
+            }, delayMs);
+          },
+        );
+      };
+      registerUpdateRecovery(1_000);
     }
     const releaseBackground = () => {
       if (stopped) return;
