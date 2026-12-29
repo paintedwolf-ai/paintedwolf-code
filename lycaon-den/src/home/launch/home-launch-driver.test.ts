@@ -6,7 +6,9 @@ import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
 import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "./home-launch-driver.ts";
-import { applyHostState, homeLaunches, saveComposition, stageLaunchBytes, submitHomeLaunch, updateLaunch } from "./home-launches.ts";
+import { applyHostState, homeLaunches, rememberHost, saveComposition, setForegroundLaunch, stageLaunchBytes, submitHomeLaunch, updateLaunch } from "./home-launches.ts";
+import { APP_SCOPE, noticeScopeKey } from "../../notices/notice-scope.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { flushHomeLaunchWrites, resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "./home-outbox-memory.ts";
 import type { LaunchChip, LaunchRecord } from "./home-launch-model.ts";
@@ -1441,5 +1443,72 @@ describe("home launch persistence", () => {
     expect(host.prompts).toHaveLength(1);
     expect(host.prompts[0]?.text).toBe("Prompt completed mid-upload control");
     expect(handoffs).toEqual([{ launchId: controlId, sessionId: SESSION }]);
+  });
+
+  it("handles failed background manifest writes without unhandled rejections and recovers on the next write", async () => {
+    const outbox = memoryHomeOutbox();
+    const baseCommit = outbox.commit.bind(outbox);
+    let failWrites = false;
+    outbox.commit = async (...args) => {
+      if (failWrites) throw new Error("disk full");
+      return baseCommit(...args);
+    };
+    resetHomeLaunchesForTest(outbox);
+
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    const flushRejected = async () => {
+      await flushHomeLaunchWrites();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    try {
+      const id = launch("Initial");
+      await flushRejected();
+      expect(homeLaunches.runtime(id)).toMatchObject({ save: "saved" });
+
+      failWrites = true;
+      updateLaunch(id, (record) => ({ ...record, text: "Edited while failing" }));
+      await flushRejected();
+      expect(unhandled).toEqual([]);
+      expect(homeLaunches.runtime(id)).toMatchObject({ save: "failed", saveError: "disk full" });
+
+      applyHostState(id, { ...host.view(id), phase: "session_bound", revision: 2 });
+      await flushRejected();
+      expect(unhandled).toEqual([]);
+      expect(homeLaunches.runtime(id)).toMatchObject({ save: "failed", saveError: "disk full" });
+
+      rememberHost({ storeId: "store-a", personId: "person-a" });
+      await flushRejected();
+      expect(unhandled).toEqual([]);
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE)) ?? []).toMatchObject([
+        { code: "home_state_save_failed", message: "disk full" },
+      ]);
+
+      setForegroundLaunch(undefined);
+      await flushRejected();
+      expect(unhandled).toEqual([]);
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE)) ?? []).toMatchObject([
+        { code: "home_state_save_failed", message: "disk full" },
+      ]);
+
+      failWrites = false;
+      updateLaunch(id, (record) => ({ ...record, text: "Saved after recovery" }));
+      await flushRejected();
+      expect(homeLaunches.runtime(id)).toMatchObject({ save: "saved", saveError: undefined });
+      expect(outbox.manifest().launches.find((record) => record.launchId === id)?.text).toBe("Saved after recovery");
+
+      setForegroundLaunch(id);
+      await flushRejected();
+      expect(unhandled).toEqual([]);
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE)) ?? []).toHaveLength(0);
+      expect(outbox.manifest().foregroundLaunchId).toBe(id);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      registerNoticePublisher(null);
+    }
   });
 });
