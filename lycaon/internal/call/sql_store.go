@@ -18,12 +18,13 @@ type SessionLookup interface {
 type SQLStore struct {
 	Sessions SessionLookup
 
-	queries *db.Queries
+	database db.Handle
+	queries  *db.Queries
 }
 
 // NewSQLStore constructs a reservation store bound to database.
 func NewSQLStore(database db.Handle, sessions SessionLookup) *SQLStore {
-	return &SQLStore{Sessions: sessions, queries: db.New(database)}
+	return &SQLStore{Sessions: sessions, database: database, queries: db.New(database)}
 }
 
 func (s *SQLStore) projectDir(ctx context.Context, sessionID string) (string, error) {
@@ -96,7 +97,7 @@ func (s *SQLStore) ListActiveReservations(ctx context.Context, sessionID string)
 	}
 	var out []ActiveReservation
 	for _, r := range rows {
-		path := strings.TrimSpace(r.Path)
+		path := r.Path
 		agent := strings.TrimSpace(r.Agent)
 		if path == "" || agent == "" {
 			continue

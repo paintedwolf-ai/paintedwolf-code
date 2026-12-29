@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/workscope"
@@ -303,7 +304,11 @@ func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, boo
 		ProcessHandles: append([]string(nil), state.processHandles...),
 		WorkerHandles:  append([]string(nil), state.workerHandles...),
 	}
-	subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
+	if len(state.conditions) > 0 {
+		subscription.Conditions = cloneConditions(state.conditions)
+	} else {
+		subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
+	}
 	return subscription, true
 }
 func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
@@ -341,6 +346,9 @@ func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false
+	}
+	if conditions := l.activeConditions(sessionID); len(conditions) > 0 {
+		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
 	}
 	triggers := l.Triggers(sessionID)
 	if !waitSubscribesProcessDone(triggers) {
@@ -380,6 +388,12 @@ func (l *Waits) ActiveProcessHandles(sessionID string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return append([]string(nil), st.processHandles...)
+}
+func (l *Waits) activeConditions(sessionID string) []awaitstore.Condition {
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return cloneConditions(st.conditions)
 }
 func (l *Waits) activeWorkerHandles(sessionID string) []string {
 	st := l.sleep.state(sessionID)
