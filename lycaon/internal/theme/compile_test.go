@@ -218,6 +218,24 @@ func TestClosedVocabulariesReject(t *testing.T) {
 			wantField: "tokens.surface-chrome",
 		},
 		{
+			name: "translucent offset plane",
+			decl: Declaration{Name: "X", Appearance: AppearanceLight, Tokens: func() map[string]string {
+				m := minimalTokens()
+				m["surface-offset"] = "#ffffff80"
+				return m
+			}()},
+			wantField: "tokens.surface-offset",
+		},
+		{
+			name: "translucent raised plane",
+			decl: Declaration{Name: "X", Appearance: AppearanceLight, Tokens: func() map[string]string {
+				m := minimalTokens()
+				m["surface-raised"] = "#ffffff80"
+				return m
+			}()},
+			wantField: "tokens.surface-raised",
+		},
+		{
 			name:      "unknown appearance",
 			decl:      Declaration{Name: "X", Appearance: "twilight", Tokens: minimalTokens()},
 			wantField: "appearance",

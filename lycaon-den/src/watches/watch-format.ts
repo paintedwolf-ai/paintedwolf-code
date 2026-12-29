@@ -236,9 +236,17 @@ export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: st
   }
 }
 
+export function promptPreviewOmitsContent(prompt: string, maxChars = 96): boolean {
+  const lines = prompt.split(/\r?\n/);
+  const first = (lines[0] ?? "").trim();
+  return first.length > maxChars || lines.slice(1).some((line) => line.trim().length > 0);
+}
+
 export function formatFirstPromptLine(prompt: string, maxChars = 96): string {
-  const first = (prompt.split(/\r?\n/, 1)[0] ?? "").trim();
-  if (first.length <= maxChars) return first;
+  const lines = prompt.split(/\r?\n/);
+  const first = (lines[0] ?? "").trim();
+  const hasHiddenLines = lines.slice(1).some((line) => line.trim().length > 0);
+  if (first.length <= maxChars) return hasHiddenLines ? `${first}…` : first;
   return `${first.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
 }
 

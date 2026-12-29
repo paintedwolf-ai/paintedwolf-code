@@ -7,6 +7,14 @@ use std::{
 };
 
 pub struct InstallationLease(pub fs::File);
+impl Drop for InstallationLease {
+    fn drop(&mut self) {
+        // Unlock the open file description before closing fd so a concurrently
+        // forked child holding a duplicated O_CLOEXEC descriptor prior to exec
+        // cannot keep the flock held past drop.
+        let _ = self.0.unlock();
+    }
+}
 fn directory(path: &Path) -> Result<fs::File, UpdateError> {
     fs::OpenOptions::new()
         .read(true)
@@ -66,8 +74,11 @@ pub fn acquire_lease(
 }
 pub fn acquire_preparation() -> Result<InstallationLease, UpdateError> {
     let dir = super::super::persistence::update_dir()?;
+    acquire_preparation_in(&dir)
+}
+pub(crate) fn acquire_preparation_in(dir: &Path) -> Result<InstallationLease, UpdateError> {
     lock(
-        super::super::record_lock::open(&dir, "preparation.lock")?,
+        super::super::record_lock::open(dir, "preparation.lock")?,
         true,
         true,
     )
@@ -195,5 +206,20 @@ mod tests {
         await_release(&next, false);
         drop(lease);
         await_release(&app, false);
+    }
+    #[test]
+    fn dropping_lease_releases_lock_even_with_inherited_descriptor_duplicate() {
+        let root = crate::test_support::TempDir::new("update-lease-dup-drop");
+        let lease = acquire_preparation_in(&root).unwrap();
+        let inherited_dup = lease.0.try_clone().unwrap();
+        assert_eq!(
+            acquire_preparation_in(&root).err().map(|e| e.code),
+            Some(Failure::InvalidTransition)
+        );
+        drop(lease);
+        let reacquired = acquire_preparation_in(&root)
+            .expect("preparation lease should release immediately on drop despite duplicated FD");
+        drop(reacquired);
+        drop(inherited_dup);
     }
 }

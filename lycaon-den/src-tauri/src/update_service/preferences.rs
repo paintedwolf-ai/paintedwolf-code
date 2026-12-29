@@ -32,14 +32,9 @@ async fn set(
     if !inner.preferences_writable {
         return Err(Failure::PreferencesUnavailable.into());
     }
-    let mut preferences = inner.preferences.clone();
-    if let Some(value) = enabled {
-        preferences.automatic_updates_enabled = value;
-    }
-    if let Some(value) = channel {
-        preferences.channel = value;
-    }
-    persistence::write_preferences(&persistence::preferences_dir()?, &preferences)?;
+    let dir = persistence::preferences_dir()?;
+    let preferences =
+        persistence::update_preferences_in(&dir, &inner.preferences, enabled, channel).await?;
     let changed_channel = inner.state.channel != preferences.channel;
     // A committed handoff belongs to the installation, not to the channel preference.
     let committed = inner.state.installation == Installation::Committed;

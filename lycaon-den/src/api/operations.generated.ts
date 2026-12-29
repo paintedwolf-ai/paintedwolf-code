@@ -786,6 +786,9 @@ export const API_OPERATIONS = {
   ] },
   selectLocalModel: { method: "POST", path: "/v1/providers/{provider_id}/local-model/select" },
   sendPrompt: { method: "POST", path: "/v1/sessions/{id}/prompts" },
+  skipReviewPath: { method: "POST", path: "/v1/settings/review/skip-path", query: [
+    {"name":"project_id","type":"string"},
+  ] },
   startFullScan: { method: "POST", path: "/v1/projects/{id}/scans", query: [
     {"name":"root_id","type":"string"},
   ] },
@@ -1208,6 +1211,7 @@ export type OperationPathParameters = {
   searchSourceView: { id: string | number; view_id: string | number; presentation_id: string | number; };
   selectLocalModel: { provider_id: string | number; };
   sendPrompt: { id: string | number; };
+  skipReviewPath: Record<string, never>;
   startFullScan: { id: string | number; };
   startMcpOAuth: { provider_id: string | number; };
   startWorkflowRun: { id: string | number; };
