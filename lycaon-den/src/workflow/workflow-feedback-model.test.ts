@@ -299,39 +299,42 @@ describe("retainAskDockMeta", () => {
     options: ["red", "blue"],
   };
 
-  it("keeps the held object when the transcript row drops out from under it", () => {
+  it("keeps the held object when the transcript row drops out from under it for the same run", () => {
     const first = askUserDockMeta(pending, entryMeta);
     const rebuilt = askUserDockMeta(pending, undefined);
     expect(rebuilt).not.toBe(first);
 
-    const held = retainAskDockMeta(undefined, first, "intake");
-    expect(held).toBe(first);
-    expect(retainAskDockMeta(held, rebuilt, "intake")).toBe(first);
+    const held = retainAskDockMeta(undefined, first, "intake", "run-1");
+    expect(held?.meta).toBe(first);
+    expect(retainAskDockMeta(held, rebuilt, "intake", "run-1")?.meta).toBe(first);
   });
 
-  it("keeps the held object when the row returns", () => {
+  it("keeps the held object when the row returns for the same run", () => {
     const held = retainAskDockMeta(
       undefined,
       askUserDockMeta(pending, undefined),
       "intake",
+      "run-1",
     );
-    expect(retainAskDockMeta(held, askUserDockMeta(pending, entryMeta), "intake")).toBe(
-      held,
+    expect(retainAskDockMeta(held, askUserDockMeta(pending, entryMeta), "intake", "run-1")?.meta).toBe(
+      held?.meta,
     );
   });
 
-  it("adopts a genuinely changed question for the same phase", () => {
-    const held = retainAskDockMeta(undefined, entryMeta, "intake");
+  it("adopts a genuinely changed question for the same run and phase", () => {
+    const held = retainAskDockMeta(undefined, entryMeta, "intake", "run-1");
     const changed: WorkflowFeedbackMeta = { ...entryMeta, options: ["red", "green"] };
-    expect(retainAskDockMeta(held, changed, "intake")).toBe(changed);
+    expect(retainAskDockMeta(held, changed, "intake", "run-1")?.meta).toBe(changed);
   });
 
-  it("drops everything when the phase changes or the dock cannot mount", () => {
-    const held = retainAskDockMeta(undefined, entryMeta, "intake");
+  it("drops everything when the phase or run changes or the dock cannot mount", () => {
+    const held = retainAskDockMeta(undefined, entryMeta, "intake", "run-1");
     const next: WorkflowFeedbackMeta = { ...entryMeta, phase_id: "review" };
-    expect(retainAskDockMeta(held, next, "review")).toBe(next);
-    expect(retainAskDockMeta(held, next, null)).toBeUndefined();
+    expect(retainAskDockMeta(held, next, "review", "run-1")?.meta).toBe(next);
+    expect(retainAskDockMeta(held, next, null, "run-1")).toBeUndefined();
     // A phase with no row yet keeps nothing from the previous phase.
-    expect(retainAskDockMeta(held, undefined, "review")).toBeUndefined();
+    expect(retainAskDockMeta(held, undefined, "review", "run-1")).toBeUndefined();
+    // A new run with the same phase and no response_type yet keeps nothing from the old run.
+    expect(retainAskDockMeta(held, undefined, "intake", "run-2")).toBeUndefined();
   });
 });

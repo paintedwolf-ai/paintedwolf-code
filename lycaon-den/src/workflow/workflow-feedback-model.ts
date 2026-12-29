@@ -98,20 +98,35 @@ export function sameAskDockMeta(
   );
 }
 
+export type RetainedAskDockMeta = {
+  runId: string;
+  meta: WorkflowFeedbackMeta;
+};
+
 /**
- * Dock meta whose identity survives transcript churn. The dock is keyed on this
- * object and holds the unsent pick locally, so a new identity for an unchanged
- * question (as when an optimistic answer stamp drops the source row) disposes it.
+ * Dock meta whose identity survives transcript churn for the same run and phase.
+ * The dock is keyed on this object and holds the unsent pick locally, so a new
+ * identity for an unchanged question (as when an optimistic answer stamp drops
+ * the source row) disposes it, while a different run never inherits the prior
+ * run's question.
  */
 export function retainAskDockMeta(
-  previous: WorkflowFeedbackMeta | undefined,
+  previous: RetainedAskDockMeta | undefined,
   next: WorkflowFeedbackMeta | undefined,
   phaseId: string | null,
-): WorkflowFeedbackMeta | undefined {
+  runId: string | null = null,
+): RetainedAskDockMeta | undefined {
   if (!phaseId) return undefined;
-  const held = previous?.phase_id === phaseId ? previous : undefined;
+  const normalizedRun = (runId ?? "").trim();
+  const held =
+    previous &&
+    previous.meta.phase_id === phaseId &&
+    previous.runId === normalizedRun
+      ? previous
+      : undefined;
   if (next?.phase_id !== phaseId) return held;
-  return held && sameAskDockMeta(held, next) ? held : next;
+  if (held && sameAskDockMeta(held.meta, next)) return held;
+  return { runId: normalizedRun, meta: next };
 }
 
 /** Build dock meta from pending latch + optional transcript message meta. */

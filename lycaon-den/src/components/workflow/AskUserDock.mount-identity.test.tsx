@@ -156,11 +156,11 @@ function mountChatViewAskSlot(resolveWorkflowDecision: () => Promise<unknown>) {
       pendingAskFeedbackEntry(appStore.state.messages, PENDING.phase_id),
     );
     const meta = createMemo(() => askUserDockMeta(PENDING, entry()?.meta));
-    const retained = createMemo<WorkflowFeedbackMeta | undefined>((previous) =>
-      retainAskDockMeta(previous, meta(), PENDING.phase_id),
+    const retained = createMemo<ReturnType<typeof retainAskDockMeta>>((previous) =>
+      retainAskDockMeta(previous, meta(), PENDING.phase_id, "run-1"),
     );
     return (
-      <Show when={retained()} keyed>
+      <Show when={retained()?.meta} keyed>
         {(dockMeta) => (
           <AskUserDock
             meta={dockMeta}

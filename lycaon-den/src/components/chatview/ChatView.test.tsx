@@ -850,19 +850,45 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       secrets: undefined,
     });
 
-    // 2. After run-2's transcript message arrives: dock reflects run-2's card and submits to run-2.
+    // 2. Switching to a new run in the same phase WITHOUT response_type drops old run's dock and blocks submit until the new run's message arrives.
+    const thirdRunNoType: WorkflowRun = {
+      ...workflowRun({
+        phase_id: "intake",
+        prompt: "Third run question",
+      }),
+      id: "run-3",
+      revision: 9,
+      status: "running",
+    };
+    appStore.actions.setWorkflowState(SESSION, appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: thirdRunNoType,
+      workflowRuns: [oldRun, newRun, thirdRunNoType],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+    flush();
+
+    expect(screen.queryByTestId("ask-user-dock")).toBeNull();
+    expect(screen.queryByLabelText("new-x")).toBeNull();
+    expect(screen.queryByLabelText("old-a")).toBeNull();
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await Promise.resolve();
+    flush();
+    expect(resolveWorkflowDecision).toHaveBeenCalledTimes(1);
+
+    // 3. Once run-3's transcript message arrives, its choices appear and submitting answers run-3.
     appStore.actions.upsertMessage({
-      id: "msg-run-2",
+      id: "msg-run-3",
       role: "system",
       origin: "host",
       authority: "system",
       trust_tier: "trusted",
       kind: "workflow_feedback",
-      content: "New run card question",
-      workflow_run_id: "run-2",
+      content: "Third run card question",
+      workflow_run_id: "run-3",
       workflow_feedback: {
         phase_id: "intake",
-        prompt: "New run card question",
+        prompt: "Third run card question",
         response_type: "single_choice",
         options: ["card-x", "card-y"],
       },
@@ -874,8 +900,8 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     flush();
     pressComposerKey(composer(), { key: "Enter", code: "Enter" });
     await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(2));
-    expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-2", "intake", {
-      expected_revision: 5,
+    expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-3", "intake", {
+      expected_revision: 9,
       choices: ["card-y"],
       secrets: undefined,
     });

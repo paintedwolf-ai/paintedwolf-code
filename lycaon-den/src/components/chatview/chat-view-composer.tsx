@@ -129,15 +129,17 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     const runId = (activeRun()?.id ?? "").trim();
     return `${runId}:${phaseId}`;
   });
-  const retainedPendingAskMeta = createMemo<
-    ReturnType<typeof pendingAskMeta>
+  const retainedPendingAsk = createMemo<
+    ReturnType<typeof retainAskDockMeta>
   >((previous) =>
     retainAskDockMeta(
       previous,
       pendingAskMeta(),
       askDockKey() ? (pendingAsk()?.phase_id ?? "").trim() : null,
+      activeRun()?.id ?? null,
     ),
   );
+  const retainedPendingAskMeta = () => retainedPendingAsk()?.meta;
 
   createEffect(
     () => pendingAsk()?.phase_id,
