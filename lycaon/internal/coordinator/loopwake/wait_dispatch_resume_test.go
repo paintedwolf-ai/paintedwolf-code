@@ -127,7 +127,9 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 	testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{
 		Store:          store,
 		RuntimeContext: t.Context(),
-		WorkerKnown:    func(_ context.Context, _ string, handle string) bool { return handle == "worker-a" || handle == "worker-b" },
+		WorkerKnown: func(_ context.Context, _ string, handle string) bool {
+			return handle == "worker-a" || handle == "worker-b"
+		},
 	}))
 
 	// Follow the advice in coordinator-needs-decision-resume.md after answering worker-b.
@@ -138,7 +140,6 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 	case strings.Contains(advice, "next_worker_done"):
 		args = map[string]any{
 			"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"worker-b"}}},
-			"timeout_ms": 60_000,
 		}
 	default:
 		t.Fatalf("coordinator-needs-decision-resume.md gave no recognized wait invocation:\n%s", advice)

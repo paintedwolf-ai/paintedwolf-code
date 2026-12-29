@@ -35,11 +35,11 @@ func TestInventoryIssueDetailsCarryEveryIdAndTheDroppedOnes(t *testing.T) {
 
 func TestInventoryIssueDetailsBoundaryCounts(t *testing.T) {
 	for _, tc := range []struct {
-		total       int
-		wantRows    int
-		wantRowsOm  int
-		wantIDs     int
-		wantIDsOm   int
+		total      int
+		wantRows   int
+		wantRowsOm int
+		wantIDs    int
+		wantIDsOm  int
 	}{
 		{24, 24, 0, 24, 0},
 		{25, 24, 1, 25, 0},
