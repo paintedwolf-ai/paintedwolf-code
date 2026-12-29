@@ -1,10 +1,12 @@
 package runstate
 
 import (
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/pkg/api"
+	"fmt"
 	"strings"
 	"time"
+
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func StampPendingAnnouncement(run *api.WorkflowRun, vars map[string]any) (map[string]any, *api.Message) {
@@ -22,6 +24,9 @@ func StampFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	msgKey := phaseID
 	if cur := strings.TrimSpace(run.CurrentPhase); cur != "" && cur != phaseID {
 		msgKey = cur + ":" + phaseID
+	}
+	if seq := feedbackAnnouncementSeq(vars, phaseID); seq > 1 {
+		msgKey = fmt.Sprintf("%s#%d", msgKey, seq)
 	}
 	return BuildFeedbackAnnouncement(run, phaseID, fb, vars, AnnouncementMessageID(run.ID, msgKey))
 }

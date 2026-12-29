@@ -1,6 +1,7 @@
 package runstate
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -182,6 +183,28 @@ func InitializeRequestVars(vars map[string]any, request *workflowdef.ManifestReq
 	return SetFeedbackPending(vars, WorkflowRequestFeedbackID, request.Question)
 }
 
+func feedbackAnnouncementSeq(vars map[string]any, phaseID string) int {
+	switch v := vars["feedback_announced_seq:"+phaseID].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
+	}
+	return 0
+}
+
+func nextFeedbackAnnouncementSeq(vars map[string]any, phaseID string) int {
+	seq := feedbackAnnouncementSeq(vars, phaseID) + 1
+	vars["feedback_announced_seq:"+phaseID] = seq
+	return seq
+}
+
 func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]any {
 	bucket, _ := vars["user_feedback"].(map[string]any)
 	if bucket == nil {
@@ -193,6 +216,7 @@ func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]
 		"pending":      true,
 		"requested_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}
+	nextFeedbackAnnouncementSeq(vars, phaseID)
 	delete(vars, "feedback_announced:"+phaseID)
 	return vars
 }
