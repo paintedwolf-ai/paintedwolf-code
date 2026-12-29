@@ -49,7 +49,7 @@ func TrimOverlayPromoteChunk(content string) (string, bool) {
 }
 
 func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
-	out := tooloutput.OverlayToolResult{
+	return tooloutput.OverlayToolResult{
 		ResultHandle:              result.ResultHandle,
 		Mode:                      result.Mode,
 		Status:                    result.Status,
@@ -63,36 +63,54 @@ func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.
 		BlockedByOmitted:          result.BlockedByOmitted,
 		OverlapOverlayIDs:         append([]string(nil), result.OverlapOverlayIDs...),
 		OverlapOverlayIDsOmitted:  result.OverlapOverlayIDsOmitted,
+		SourceEvidence:            cloneOverlaySourceEvidence(result.SourceEvidence),
 		SourceEvidenceRefsOmitted: result.SourceEvidenceRefsOmitted,
 		SpillPath:                 strings.TrimSpace(result.SpillPath),
 		Error:                     result.Error,
+		Changed:                   cloneOverlayChangedSummary(result.Changed),
 		NotClean:                  append([]api.WorkerPromotePathStatus(nil), result.NotClean...),
 		NotCleanOmitted:           result.NotCleanOmitted,
+		ConflictDigest:            trimmedOverlayConflictDigest(result),
 		ConflictDigestOmitted:     result.ConflictDigestOmitted,
 		ReadyResolutions:          append([]api.WorkerReadyResolution(nil), result.ReadyResolutions...),
 		ReadyResolutionsOmitted:   result.ReadyResolutionsOmitted,
 	}
-	if result.SourceEvidence != nil {
-		cp := *result.SourceEvidence
-		cp.EvidenceRefs = append([]string(nil), result.SourceEvidence.EvidenceRefs...)
-		out.SourceEvidence = &cp
+}
+
+func cloneOverlaySourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {
+	if ev == nil {
+		return nil
 	}
-	if result.Changed != nil {
-		out.Changed = result.Changed.Clone()
+	cp := *ev
+	cp.EvidenceRefs = append([]string(nil), ev.EvidenceRefs...)
+	return &cp
+}
+
+func cloneOverlayChangedSummary(summary *api.ChangedPathSummary) *api.ChangedPathSummary {
+	if summary == nil {
+		return nil
 	}
+	return summary.Clone()
+}
+
+func trimmedOverlayConflictDigest(result tooloutput.OverlayToolResult) []api.WorkerPromoteConflictDigest {
+	out := make([]api.WorkerPromoteConflictDigest, 0, len(result.ConflictDigest))
 	for _, row := range result.ConflictDigest {
-		out.ConflictDigest = append(out.ConflictDigest, trimOverlayConflictDigestRow(row))
+		out = append(out, trimOverlayConflictDigestRow(row))
 	}
-	if len(out.ConflictDigest) == 0 {
+	if len(out) == 0 {
 		for _, row := range result.NotClean {
 			if row.Status != api.WorkerPromotePathOutcomeConflict {
 				continue
 			}
-			out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{
+			out = append(out, api.WorkerPromoteConflictDigest{
 				Path:         row.Path,
 				ConflictTier: row.ConflictTier,
 			})
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
