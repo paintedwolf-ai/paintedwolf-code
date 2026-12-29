@@ -122,10 +122,10 @@
       "summary": "The requested response_type {{ paintedwolf.response_type }} is not supported."
     },
     "ASK_USER_REVIEW_OPTIONS": {
-      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; omit options and pass one artifact",
+      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts and omit options",
       "category": "recoverable",
       "emit": "guard:ask_user",
-      "summary": "ask_user with 1 artifact synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
+      "summary": "ask_user for artifact review synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
     },
     "ASK_USER_SECRET_ARTIFACTS_FORBIDDEN": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
