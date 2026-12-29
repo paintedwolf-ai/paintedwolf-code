@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -57,7 +58,7 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 	testutil.FailErr(t, "write initial user scanners", os.WriteFile(userFile, []byte(contentA), 0o600))
 	testutil.FailErr(t, "pin mtime A", os.Chtimes(userFile, stamp, stamp))
 
-	reg, err := New(t.Context(), Options{HomeDir: home})
+	reg, err := New(t.Context(), Options{ModuleRoot: configlayout.FindModuleRoot(), HomeDir: home})
 	testutil.FailErr(t, "new registry", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close registry", reg.Close(context.WithoutCancel(t.Context()))) })
 
