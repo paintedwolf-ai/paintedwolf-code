@@ -166,9 +166,7 @@ func validateFeedbackSummaryMatchesManifest(summary api.ComposeEffectiveSummary,
 
 func AssertFeedbackSummaryMatchesManifest(t *testing.T, summary api.ComposeEffectiveSummary, m workflowdef.Manifest) {
 	t.Helper()
-	if err := validateFeedbackSummaryMatchesManifest(summary, m); err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "validateFeedbackSummaryMatchesManifest failed", validateFeedbackSummaryMatchesManifest(summary, m))
 }
 
 func validateDecisionSummaryMatchesManifest(summary api.ComposeEffectiveSummary, m workflowdef.Manifest) error {
@@ -219,9 +217,7 @@ func validateDecisionSummaryMatchesManifest(summary api.ComposeEffectiveSummary,
 
 func AssertDecisionSummaryMatchesManifest(t *testing.T, summary api.ComposeEffectiveSummary, m workflowdef.Manifest) {
 	t.Helper()
-	if err := validateDecisionSummaryMatchesManifest(summary, m); err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "validateDecisionSummaryMatchesManifest failed", validateDecisionSummaryMatchesManifest(summary, m))
 }
 
 func HumanInputPhases(m workflowdef.Manifest) []workflowdef.PhaseDef {
