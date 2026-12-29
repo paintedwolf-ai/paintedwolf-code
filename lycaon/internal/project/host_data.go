@@ -177,39 +177,3 @@ func RemoveDraftScratch(dataDir, projectID string) error {
 	}
 	return bloblifecycle.RemoveTree(base, enginepaths.DraftWorkspaceUnder(base, projectID))
 }
-
-// ReconcileHostStorage removes project and draft trees whose project IDs no
-// longer exist in the durable registry.
-func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (int, error) {
-	dataDir = strings.TrimSpace(dataDir)
-	if dataDir == "" {
-		return 0, fmt.Errorf("project host reconciliation requires data dir")
-	}
-	var removed int
-	var errs []error
-	for _, root := range []string{
-		filepath.Join(dataDir, HostProjectsDirName),
-		enginepaths.DraftsRootUnder(dataDir),
-	} {
-		entries, err := os.ReadDir(root)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("read %s: %w", root, err))
-			continue
-		}
-		for _, entry := range entries {
-			if _, live := liveProjectIDs[entry.Name()]; live {
-				continue
-			}
-			path := filepath.Join(root, entry.Name())
-			if err := bloblifecycle.RemoveTree(dataDir, path); err != nil {
-				errs = append(errs, fmt.Errorf("remove orphan %s: %w", path, err))
-				continue
-			}
-			removed++
-		}
-	}
-	return removed, errors.Join(errs...)
-}
