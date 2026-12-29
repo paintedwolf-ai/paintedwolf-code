@@ -3,7 +3,7 @@ id: REPLACE_LINES_BEYOND_EOF
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.command_wc_reachable, paintedwolf.end_line, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.start_line, paintedwolf.total_lines]
+requires_facts: [paintedwolf.end_line, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.start_line, paintedwolf.total_lines]
 when: paintedwolf.operation == "replace_lines" && paintedwolf.rejection_code == "REPLACE_LINES_BEYOND_EOF"
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,8 +12,8 @@ message: replace_lines range past end of file
 what: The line-range replacement on {{ paintedwolf.path }} range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} exceeds file length ({{ paintedwolf.total_lines }} lines).
 cause: Line numbers must fall within the file; check the file's line count before replacing a range.
 why: Splicing past EOF would corrupt file structure — narrow the range from a fresh read.
-fix: '{% if paintedwolf.command_wc_reachable %}Check the current line count with `wc -l {{ paintedwolf.path }}` in command (0 also handles an empty file){% else %}Re-read {{ paintedwolf.path }} to get its current line count (an empty file has none){% endif %} and select the intended replacement within it. Do not retry at the rejected out-of-range start or use zero as a line number.'
-instead: Branch on Code; lower the line range or re-read total_lines
+fix: '{{ paintedwolf.path }} currently has {{ paintedwolf.total_lines }} lines; take a fresh read of {{ paintedwolf.path }} and select a 1-based inclusive range within 1–{{ paintedwolf.total_lines }} (or start_line 1, end_line 1 when empty). Do not retry at the rejected out-of-range start or use zero as a line number.'
+instead: Branch on Code; lower the line range within total_lines after a fresh read
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -23,14 +23,11 @@ x-paintedwolf-scenarios:
       start_line: 150
       tool: replace_lines
       total_lines: 120
-  - id: command-leg
+  - id: empty-file
     vars:
-      command_wc_reachable: true
-      end_line: 200
-      path: internal/foo.go
+      end_line: 2
+      path: internal/empty.go
       profile: implement
-      start_line: 150
+      start_line: 1
       tool: replace_lines
-      total_lines: 120
-    expect_contains:
-      - '`wc -l'
+      total_lines: 0

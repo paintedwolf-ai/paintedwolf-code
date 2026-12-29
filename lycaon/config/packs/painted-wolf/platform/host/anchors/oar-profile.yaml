@@ -2080,6 +2080,9 @@ host_facts:
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
+ - name: paintedwolf.unaccounted_groups_omitted
+   type: int
+   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
