@@ -10,7 +10,7 @@ export type BoardCoalescer = {
   flush: () => void;
 };
 
-export type BoardCoalescerOptions = {
+type BoardCoalescerOptions = {
   /** Returns the current accepted board epoch; if it advances while waiting, the event is dropped. */
   acceptedEpoch?: () => string | number;
 };
