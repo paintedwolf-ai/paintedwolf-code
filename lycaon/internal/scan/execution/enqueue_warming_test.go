@@ -119,6 +119,15 @@ func TestWarmingPublishFailureHoldsThenFails(t *testing.T) {
 		if notified.ID != rec.ID || notified.Status != api.CodeScanStatusFailed {
 			t.Fatalf("terminal notification = %+v", notified)
 		}
+		if notified.FailureCode != scanbase.FailureSourceUnavailable || notified.FailureCode != failed.FailureCode {
+			t.Fatalf("notification failure code = %q, stored = %q, want %q", notified.FailureCode, failed.FailureCode, scanbase.FailureSourceUnavailable)
+		}
+		if notified.Error != failed.Error {
+			t.Fatalf("notification error = %q, stored = %q", notified.Error, failed.Error)
+		}
+		if notified.CompletedAt == nil || failed.CompletedAt == nil || !notified.CompletedAt.Equal(*failed.CompletedAt) {
+			t.Fatalf("notification completed_at = %v, stored = %v", notified.CompletedAt, failed.CompletedAt)
+		}
 	default:
 		t.Fatal("failure did not notify waiters")
 	}
