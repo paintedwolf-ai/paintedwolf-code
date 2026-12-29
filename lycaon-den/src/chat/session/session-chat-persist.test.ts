@@ -232,6 +232,11 @@ describe("session-chat-persist", () => {
     for (const session of [
       { ...persisted.session, project_id: "p-other" },
       { ...persisted.session, id: "s-other" },
+      { ...persisted.session, project_id: undefined },
+      { ...persisted.session, project_id: null },
+      { ...persisted.session, project_id: "" },
+      { ...persisted.session, project_id: "   " },
+      { ...persisted.session, project_id: 123 },
     ]) {
       expect(parsePersistedSessionSnapshot({ ...persisted, session })).toBeNull();
     }

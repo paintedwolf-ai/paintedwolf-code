@@ -414,7 +414,7 @@ export async function sendChatPrompt(
   references?: import("../../api/types.ts").PromptReferencePart[],
   secrets?: import("../../api/types.ts").PromptSecretReferencePart[],
   opts?: SendChatPromptOpts,
-): Promise<void> {
+): Promise<{ consumed: "text-only" } | void> {
   const trimmed = text.trim();
   const attachmentParts = attachments?.filter((a) => a.blob_id?.trim()) ?? [];
   const referenceParts =
@@ -452,7 +452,7 @@ export async function sendChatPrompt(
     } finally {
       backendRead?.finish();
     }
-    return;
+    return { consumed: "text-only" };
   }
 
   // The host echoes the operation id as the user message id.

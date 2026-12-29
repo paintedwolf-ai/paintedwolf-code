@@ -164,7 +164,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
 
   const sendPromptWithStreamFollow = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
-  ): Promise<boolean | void> => {
+  ): Promise<import("./Composer.tsx").ComposerSendResult> => {
     return props.onSend({
       ...payload,
       onPendingSend: (destination) => {
