@@ -76,7 +76,7 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         setConnectionDraftSignal(draftFromProvider(updated));
       }
     } catch (err) {
-      if (sameScope() && slot.canReportError() && draftEpoch === saveEpoch) {
+      if (sameScope() && draftEpoch === saveEpoch) {
         setConnectionError(catchNotice(err));
       }
     } finally {
@@ -84,12 +84,7 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         activeSaveEpoch = null;
         setConnectionBusy(false);
       }
-      if (slot.finish()) {
-        void startClient.listMcpProviders(startProjectId).then(
-          (rows) => setProviders(rows),
-          () => undefined,
-        );
-      }
+      slot.finish(startClient, setProviders);
     }
   };
 

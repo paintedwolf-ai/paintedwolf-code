@@ -52,10 +52,11 @@ type Props = {
 export type McpProviderMutationSlot = {
   /** Records this response as applied if no later response has already been applied. */
   markApplied: () => boolean;
-  /** True while no newer response has been applied for this (project, provider). */
-  canReportError: () => boolean;
-  /** Ends the request; returns true when overlapping saves for this key just settled. */
-  finish: () => boolean;
+  /** Ends the request and reconciles the project list if overlapping saves just settled. */
+  finish: (
+    client: LycaonClient,
+    setProviders: (next: McpProvider[] | ((previous: McpProvider[]) => McpProvider[])) => void,
+  ) => void;
 };
 
 /** What the panel holds and hands to its controllers; each declares the members it reads as a `Pick`. */
@@ -102,11 +103,21 @@ export function McpSettingsPanel(props: Props) {
     string,
     { nextSeq: number; appliedSeq: number; inFlight: number; overlapped: boolean }
   >();
+  const projectMutationByKey = new Map<
+    string,
+    { generation: number; inFlight: number; needsReconcile: boolean }
+  >();
   const beginProviderMutation = (
     scopeProjectId: string | undefined,
     providerId: string,
   ): McpProviderMutationSlot => {
-    const key = `${scopeProjectId ?? ""}\u0000${providerId}`;
+    const projectKey = scopeProjectId ?? "";
+    let projState = projectMutationByKey.get(projectKey);
+    if (!projState) {
+      projState = { generation: 0, inFlight: 0, needsReconcile: false };
+      projectMutationByKey.set(projectKey, projState);
+    }
+    const key = `${projectKey}\u0000${providerId}`;
     let state = providerMutationByKey.get(key);
     if (!state) {
       state = { nextSeq: 0, appliedSeq: 0, inFlight: 0, overlapped: false };
@@ -116,19 +127,42 @@ export function McpSettingsPanel(props: Props) {
     const seq = state.nextSeq;
     state.inFlight += 1;
     if (state.inFlight > 1) state.overlapped = true;
+    projState.generation += 1;
+    projState.inFlight += 1;
     return {
       markApplied: () => {
         if (seq <= state.appliedSeq) return false;
         state.appliedSeq = seq;
+        projState.generation += 1;
         return true;
       },
-      canReportError: () => seq > state.appliedSeq,
-      finish: () => {
+      finish: (client, setProviders) => {
         state.inFlight -= 1;
-        if (state.inFlight > 0) return false;
-        const shouldReload = state.overlapped;
-        state.overlapped = false;
-        return shouldReload;
+        projState.inFlight -= 1;
+        if (state.inFlight === 0 && state.overlapped) {
+          state.overlapped = false;
+          projState.needsReconcile = true;
+        }
+        if (projState.inFlight > 0 || !projState.needsReconcile) return;
+        projState.needsReconcile = false;
+        const reconcile = () => {
+          const readGen = projState.generation;
+          void client.listMcpProviders(scopeProjectId).then(
+            (rows) => {
+              if (projState.generation === readGen) {
+                setProviders(rows);
+                return;
+              }
+              if (projState.inFlight === 0) {
+                reconcile();
+              } else {
+                projState.needsReconcile = true;
+              }
+            },
+            () => undefined,
+          );
+        };
+        reconcile();
       },
     };
   };

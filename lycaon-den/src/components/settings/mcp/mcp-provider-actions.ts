@@ -77,7 +77,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
       );
       return updated;
     } catch (err) {
-      if (sameScope() && slot.canReportError()) {
+      if (sameScope()) {
         setOperationError(catchNotice(err));
       }
       return undefined;
@@ -85,12 +85,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
       if (togglingToken === myToggleToken) {
         setTogglingId(undefined);
       }
-      if (slot.finish()) {
-        void startClient.listMcpProviders(startProjectId).then(
-          (rows) => setProviders(rows),
-          () => undefined,
-        );
-      }
+      slot.finish(startClient, setProviders);
     }
   };
 
