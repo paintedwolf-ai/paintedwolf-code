@@ -458,13 +458,13 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 	testutil.FailErr(t, "insert small file", err)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
-		VALUES (?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, 1)`,
-		smallVerID, smallFileID, projectID, smallOpID, outsideRootID, smallName, fmt.Sprintf("%064x", versionCount+1), now)
+		VALUES (?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
+		smallVerID, smallFileID, projectID, smallOpID, outsideRootID, smallName, fmt.Sprintf("%064x", versionCount+1), now, versionCount+1)
 	testutil.FailErr(t, "insert small version", err)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'create', 'file', 1, ?)`,
-		smallEffID, projectID, smallOpID, smallFileID, smallVerID, outsideRootID, smallName, now)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'create', 'file', ?, ?)`,
+		smallEffID, projectID, smallOpID, smallFileID, smallVerID, outsideRootID, smallName, versionCount+1, now)
 	testutil.FailErr(t, "insert small effect", err)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
