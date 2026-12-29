@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -24,7 +25,7 @@ func (failingStreamSettlement) PrepareEffect(context.Context, sourceeffect.Plan)
 
 func (failingStreamPending) ID() string { return "pending-stream-1" }
 
-func (failingStreamPending) Finish(context.Context, error) error {
+func (failingStreamPending) Finish(context.Context, *fseffect.PublicationState, error) error {
 	return errors.New("post-replace sync failure")
 }
 
