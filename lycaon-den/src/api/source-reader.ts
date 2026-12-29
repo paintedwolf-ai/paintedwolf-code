@@ -25,13 +25,14 @@ let requestSerial = 0;
 
 /** Immutable content is shared; each mounted reader gets its own presentation intent. */
 export function sourceReaderAccess(client: LycaonClient, projectId: string,
-  request: SourceComparisonSelector | ComparisonReference, sessionId?: string, resolveSource?: () => Promise<SourceComparisonSelector>): SourceReaderAccess {
+  request: SourceComparisonSelector | ComparisonReference, sessionId?: string, resolveSource?: () => Promise<SourceComparisonSelector>, cacheVariant?: string): SourceReaderAccess {
   let cache = readers.get(client);
   if (!cache) { cache = new Map(); readers.set(client, cache); }
   const reference = request.kind === "reference" ? request : undefined;
   const source = request.kind === "reference" ? request.source : request;
   const transient = source.kind === "current" || source.kind === "text" || source.kind === "scope" || source.kind === "commit" || source.kind === "retained" && source.comparison === SOURCE_RETAINED_COMPARISON.CURRENT;
-  const key = `${projectId}\0${reference?.session_id ?? sessionId ?? ""}\0${reference?.view.id ?? (transient ? `snapshot:${++requestSerial}` : JSON.stringify(source))}`;
+  const variant = cacheVariant ? `\0${cacheVariant}` : "";
+  const key = `${projectId}\0${reference?.session_id ?? sessionId ?? ""}\0${reference?.view.id ?? (transient ? `snapshot:${++requestSerial}` : JSON.stringify(source))}${variant}`;
   const held = cache.get(key);
   if (held) { cache.delete(key); cache.set(key, held); return held.access; }
   let master: SourceComparisonSession | undefined;

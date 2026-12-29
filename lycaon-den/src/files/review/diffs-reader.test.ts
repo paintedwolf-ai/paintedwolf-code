@@ -630,6 +630,7 @@ it("binds copy access to the painted revision across pending, rejected, stale, a
   let reader!: ReturnType<typeof createDiffsReader>;
   let editor!: ReturnType<ReturnType<typeof createDiffsReader>["mount"]>;
   const onError = vi.fn();
+  const onLoaded = vi.fn();
 
   createRoot((dispose) => {
     cleanup.push(dispose);
@@ -639,6 +640,7 @@ it("binds copy access to the painted revision across pending, rejected, stale, a
       prefs: () => editorDisplayPrefs(),
       open: () => true,
       revision: () => currentRev,
+      onLoaded,
       pageHeading: () => document.createElement("div"),
       sectionHeading: () => document.createElement("div"),
       onError,
@@ -712,12 +714,12 @@ it("binds copy access to the painted revision across pending, rejected, stale, a
 
   let resolveDeferredB!: (frames: SourceComparisonFrame[]) => void;
   bPromise = new Promise<SourceComparisonFrame[]>((resolve) => { resolveDeferredB = resolve; });
+  onLoaded.mockClear();
   editor.view.scrollDOM.dispatchEvent(new Event("scroll", { bubbles: true }));
   currentRev = 0;
   reader.reload("file-1");
   resolveDeferredB([frameB]);
-  await Promise.resolve();
-  await Promise.resolve();
+  await waitFor(() => expect(onLoaded).toHaveBeenCalledWith("file-1"));
   expect(parent.querySelector(".cm-content")?.textContent).toContain("alpha line");
 
   copied.mockClear();
