@@ -128,11 +128,11 @@ func deliverableFinishedHeldHandles(reg *heldcall.Registry, sessionID string, ha
 			continue
 		}
 		if filter != nil {
-			if _, ok := filter[item.Handle]; !ok {
+			if _, ok := filter[item.ProcessID]; !ok {
 				continue
 			}
 		}
-		finished = append(finished, item.Handle)
+		finished = append(finished, item.ProcessID)
 	}
 	return finished
 }

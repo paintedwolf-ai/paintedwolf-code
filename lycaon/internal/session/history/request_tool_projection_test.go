@@ -264,10 +264,10 @@ func TestNonRecallToolWithHistoryEntriesIsNotProjectedAsRecallPage(t *testing.T)
 		ToolResult:      &api.ToolResult{Tool: "read", Content: string(raw), Outcome: api.ToolResultOutcomeCompleted},
 	}
 	projected := projectRecordedToolBodies(recallReachCtx(t), true, []api.Message{row})[0].Content
-	if strings.Contains(projected, "bogus-cursor-target") || strings.Contains(projected, `"next_request"`) {
+	if strings.Contains(projected, `"next_offset"`) || strings.Contains(projected, `"next_request"`) {
 		t.Fatalf("non-recall tool output was projected as a recall history page: %s", projected)
 	}
-	if !strings.Contains(projected, `"wire_compacted":true`) {
+	if !strings.Contains(projected, `"wire_compacted":true`) || !strings.Contains(projected, `"message_id":"read-result"`) {
 		t.Fatalf("expected normal structured compaction for non-recall tool output: %s", projected)
 	}
 }
