@@ -1232,4 +1232,51 @@ describe("atomic home launch replacement and intake sweep safety", () => {
       dispose();
     }
   });
+
+  it("reopens the old launch with its text when startAgain fails to save", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "44444444-4444-4444-8444-444444444444";
+    const launchId = "launch-failed-save-restart";
+
+    let dispose!: () => void;
+    let controller!: ReturnType<typeof createHomeLaunchController>;
+    let shell!: ReturnType<typeof createShellStore>;
+    createRoot((end) => {
+      dispose = end;
+      shell = createShellStore("connected");
+      controller = createHomeLaunchController({
+        shell,
+        appStore: createAppStore(),
+        recents: createRecentsStore(),
+        showProjects: vi.fn(),
+        resumeSession: vi.fn(async () => undefined),
+      });
+    });
+
+    try {
+      const base = makeFailedLaunch(launchId, itemId);
+      await outbox.putBlob(itemId, new Blob(["kept-bytes"]));
+      await outbox.commit({ ...emptyManifest(), launches: [base], foregroundLaunchId: launchId }, 0);
+      await loadHomeLaunches();
+      shell.openLaunch(launchId);
+
+      // Simulate durable commit failure during startAgain.
+      bridge.setFailCommits(true);
+      controller.startAgain(launchId);
+      const optimisticNext = shell.state.launch?.launchId;
+      expect(optimisticNext).toBeTruthy();
+      expect(optimisticNext).not.toBe(launchId);
+
+      flushPaintCallbacks();
+      await vi.waitFor(() => {
+        expect(shell.state.launch?.launchId).toBe(launchId);
+      });
+      expect(homeLaunches.record(optimisticNext!)).toBeUndefined();
+      expect(homeLaunches.record(launchId)?.text).toBe("Fix workspace setup");
+      expect(bridge.manifest()?.launches.find((l) => l.launchId === launchId)?.text).toBe("Fix workspace setup");
+    } finally {
+      dispose();
+    }
+  });
 });
