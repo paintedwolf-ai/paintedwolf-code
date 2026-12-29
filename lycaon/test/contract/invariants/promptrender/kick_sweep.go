@@ -195,11 +195,20 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	var nextTurn *toolvocabtest.ActorAuthority
 	data := maps.Clone(envBase)
 	if kick == "coordinator-turn-closeout" || kick == "session-agent-enabled" {
-		closeR, err := closeoutTurnReader(cr.state, false)
-		if err != nil {
-			return err
+		if hasHeld, _ := data["has_held_calls"].(bool); kick == "session-agent-enabled" && hasHeld {
+			auth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{HeldCalls: true})
+			if err != nil {
+				return err
+			}
+			cr.auth = auth
+			reader = auth.Reader
+		} else {
+			closeR, err := closeoutTurnReader(cr.state, false)
+			if err != nil {
+				return err
+			}
+			reader = closeR
 		}
-		reader = closeR
 		active := cr.auth.ActorAuthority()
 		nextTurn = &active
 		writes := cr.state.SessionMode != api.SessionModeAsk && cr.auth.Reader.Held()["command_mutation"]
@@ -367,7 +376,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
+			map[string]any{"has_running_jobs": true, "has_held_calls": true},
 			map[string]any{"has_running_jobs": true},
+			map[string]any{"has_held_calls": true},
 			map[string]any{"has_active_workers": true},
 		)
 	}

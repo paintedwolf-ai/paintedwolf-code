@@ -195,17 +195,37 @@ func newRunState(cfg runConfig) (*runState, error) {
 		},
 	}
 	state.dbPath = filepath.Join(state.configDir, "store.db")
-	if err := os.MkdirAll(state.configDir, 0o700); err != nil {
+	createdConfigDir := false
+	if cfg.installed {
+		if err := os.MkdirAll(filepath.Dir(state.configDir), 0o700); err != nil {
+			_ = os.RemoveAll(scratch)
+			return nil, err
+		}
+		if err := os.Mkdir(state.configDir, 0o700); err != nil {
+			_ = os.RemoveAll(scratch)
+			if errors.Is(err, os.ErrExist) {
+				return nil, fmt.Errorf("installed mode needs a disposable account without %s", state.configDir)
+			}
+			return nil, err
+		}
+		createdConfigDir = true
+	} else if err := os.MkdirAll(state.configDir, 0o700); err != nil {
 		_ = os.RemoveAll(scratch)
 		return nil, err
 	}
-	if err := os.MkdirAll(state.projectDir, 0o750); err != nil {
+	cleanup := func() {
 		_ = os.RemoveAll(scratch)
+		if createdConfigDir {
+			_ = os.RemoveAll(state.configDir)
+		}
+	}
+	if err := os.MkdirAll(state.projectDir, 0o750); err != nil {
+		cleanup()
 		return nil, err
 	}
 	state.fixture, err = buildFixture(state.projectDir, cfg.scale)
 	if err != nil {
-		_ = os.RemoveAll(scratch)
+		cleanup()
 		return nil, err
 	}
 	return state, nil

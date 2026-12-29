@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/eval/episode"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -20,6 +22,9 @@ func runEvalTrainingContract(args []string) error {
 	}
 	if *out == "" || flags.NArg() != 0 {
 		return errors.New("eval training-contract requires --out")
+	}
+	if !filepath.IsAbs(*out) {
+		return fmt.Errorf("eval training-contract requires an absolute --out path: %s", *out)
 	}
 	if err := os.Mkdir(*out, 0o700); err != nil {
 		return err
