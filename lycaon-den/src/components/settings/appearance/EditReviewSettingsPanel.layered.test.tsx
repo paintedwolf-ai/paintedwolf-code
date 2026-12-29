@@ -910,4 +910,109 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       "proj-late",
     );
   });
+
+  it("does not overwrite a foreign rule when a newer draft exists after conflict or when a newer revision arrives while a draft waits", async () => {
+    vi.useFakeTimers();
+    try {
+      let hostRev = "rev-1";
+      let hostRules = [{ tool: "write", path: "src/a.ts" }];
+      let rejectFirst!: (err: Error) => void;
+      const firstCall = new Promise<ReviewSettingsResponse>((_resolve, reject) => {
+        rejectFirst = reject;
+      });
+      const updateReviewSettings = vi.fn(
+        async (req: { review_paths?: ReviewSettingsResponse["review_paths"]; expected_revision?: string }) => {
+          if (updateReviewSettings.mock.calls.length === 1) {
+            return firstCall;
+          }
+          if (req.expected_revision !== hostRev) {
+            throw new LycaonApiError("conflict", 409, API_ERROR_CODE.SOURCE_WRITE_CONFLICT);
+          }
+          hostRules = [...(req.review_paths ?? [])];
+          hostRev = "rev-3";
+          return {
+            scope: "project" as const,
+            review_paths: hostRules,
+            owned_review_paths: hostRules,
+            inherited_review_paths: [],
+            revision: hostRev,
+            merged_from: ["bundled", "project"],
+          };
+        },
+      );
+      const getReviewSettings = vi.fn(async () => ({
+        scope: "project" as const,
+        review_paths: hostRules,
+        owned_review_paths: hostRules,
+        inherited_review_paths: [],
+        revision: hostRev,
+        merged_from: ["bundled", "project"],
+      }));
+      const client = stubClient({ updateReviewSettings, getReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [...hostRules],
+        owned_review_paths: [...hostRules],
+        inherited_review_paths: [],
+        revision: hostRev,
+        merged_from: ["bundled", "project"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+      ] as never);
+
+      render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      // Edit 1 starts saving at rev-1.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+
+      // Meanwhile a foreign writer adds src/foreign.ts (rev-2), and the user types src/c.ts.
+      hostRules = [{ tool: "write", path: "src/a.ts" }, { tool: "write", path: "src/foreign.ts" }];
+      hostRev = "rev-2";
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/c.ts" } });
+      flush();
+
+      // First save rejects with 409; panel reloads rev-2, but must NOT save the stale rev-1 draft under rev-2.
+      rejectFirst(new LycaonApiError("conflict", 409, API_ERROR_CODE.SOURCE_WRITE_CONFLICT));
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign.ts" });
+
+      // Even if a newer foreign revision arrives while a draft waits, nothing overwrites it.
+      hostRules = [...hostRules, { tool: "write", path: "src/foreign-2.ts" }];
+      hostRev = "rev-2b";
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [...hostRules],
+        owned_review_paths: [...hostRules],
+        inherited_review_paths: [],
+        revision: hostRev,
+        merged_from: ["bundled", "project"],
+      });
+      flush();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign.ts" });
+      expect(hostRules).toContainEqual({ tool: "write", path: "src/foreign-2.ts" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

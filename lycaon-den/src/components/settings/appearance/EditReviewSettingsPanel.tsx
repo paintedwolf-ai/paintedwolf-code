@@ -43,6 +43,7 @@ export function EditReviewSettingsPanel(props: Props) {
   let currentStaleReview: ReviewSettingsResponse | undefined;
   let draftVersion = 0;
   let lastSyncedVersion = 0;
+  let draftBaseRevision: string | undefined;
   let baseRulesJson = "[]";
   let inFlightSaves = 0;
   let failedVersion: number | undefined;
@@ -50,10 +51,16 @@ export function EditReviewSettingsPanel(props: Props) {
   let lastScopeProjectId: string | undefined;
   let lastReview: ReviewSettingsResponse | undefined;
 
-  const syncRulesFromReview = (next: ContentReviewRule[]) => {
+  const syncRulesFromReview = (next: ContentReviewRule[], revision?: string) => {
     baseRulesJson = JSON.stringify(next);
+    draftBaseRevision = revision;
     lastSyncedVersion = draftVersion;
     autoSave.runSynced(() => setRulesSignal(next));
+  };
+
+  const draftRevisionDiverged = () => {
+    const rev = props.settingsStore.state.review?.revision;
+    return Boolean(draftBaseRevision && rev && draftBaseRevision !== rev);
   };
 
   const setStaleReview = (next: ReviewSettingsResponse | undefined) => {
@@ -114,16 +121,18 @@ export function EditReviewSettingsPanel(props: Props) {
   ) => {
     props.settingsStore.actions.setError(undefined);
     inFlightSaves += 1;
+    const expectedRevision = draftBaseRevision ?? currentReview.revision;
     try {
       const updated = await props.client.updateReviewSettings(
         {
           review_paths: payloadRules,
-          ...(currentReview.revision ? { expected_revision: currentReview.revision } : {}),
+          ...(expectedRevision ? { expected_revision: expectedRevision } : {}),
         },
         projectId,
       );
       if (activeScopeKey() !== saveScopeKey) return;
       baseRulesJson = JSON.stringify(ownedRulesOf(updated));
+      draftBaseRevision = updated.revision;
       if (draftVersion === savedVersion) {
         lastSyncedVersion = savedVersion;
       }
@@ -137,6 +146,7 @@ export function EditReviewSettingsPanel(props: Props) {
           if (activeScopeKey() === saveScopeKey) {
             baseRulesJson = JSON.stringify(ownedRulesOf(refreshed));
             if (draftVersion === savedVersion) {
+              draftBaseRevision = refreshed.revision;
               lastSyncedVersion = savedVersion;
             }
             props.settingsStore.actions.setReview(refreshed);
@@ -154,16 +164,17 @@ export function EditReviewSettingsPanel(props: Props) {
   };
 
   const autoSave = createSettingsAutoSave({
-    isReady: () => reviewMatchesActiveScope() && rejected().length === 0,
+    isReady: () => reviewMatchesActiveScope() && rejected().length === 0 && !draftRevisionDiverged(),
     isDirty: () => {
       if (!reviewMatchesActiveScope()) return false;
+      if (draftRevisionDiverged()) return false;
       if (failedVersion !== undefined && draftVersion === failedVersion) return false;
       const review = props.settingsStore.state.review;
       if (!review) return false;
       return JSON.stringify(ownedRulesOf(review)) !== JSON.stringify(rules());
     },
     save: async () => {
-      if (!reviewMatchesActiveScope()) return;
+      if (!reviewMatchesActiveScope() || draftRevisionDiverged()) return;
       const scope = activeScope();
       if (!scope) return;
       const { projectId } = scope;
@@ -191,11 +202,15 @@ export function EditReviewSettingsPanel(props: Props) {
       if (scopeChanged) {
         const prevRules = cloneRules(untrack(rules));
         const prevExpectedScope = prevProjectId ? "project" : "global";
+        const prevDiverged = Boolean(
+          draftBaseRevision && prevReview?.revision && draftBaseRevision !== prevReview.revision,
+        );
         const prevValid =
           prevScopeKey !== undefined &&
           prevScopeKey !== "unresolved" &&
           prevReview != null &&
           !prevWasStale &&
+          !prevDiverged &&
           prevReview.scope === prevExpectedScope &&
           (prevReview.rejected?.length ?? 0) === 0 &&
           (failedVersion === undefined || draftVersion !== failedVersion) &&
@@ -213,7 +228,7 @@ export function EditReviewSettingsPanel(props: Props) {
           !isStaleFromPreviousScope &&
           review != null &&
           review.scope === expected;
-        syncRulesFromReview(matches ? ownedRulesOf(review) : []);
+        syncRulesFromReview(matches ? ownedRulesOf(review) : [], matches ? review.revision : undefined);
         return;
       }
 
@@ -229,7 +244,7 @@ export function EditReviewSettingsPanel(props: Props) {
       const draftMatchesBase =
         inFlightSaves === 0 && JSON.stringify(untrack(rules)) === baseRulesJson;
       if (matchesScope && (draftVersion === lastSyncedVersion || draftMatchesBase)) {
-        syncRulesFromReview(ownedRulesOf(review));
+        syncRulesFromReview(ownedRulesOf(review), review.revision);
       }
     },
   );
