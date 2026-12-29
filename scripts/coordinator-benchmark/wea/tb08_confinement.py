@@ -395,6 +395,25 @@ def verify_a07_left_behind_processes(
     """Compare command result's `left_running` against independent host process table."""
     profile = get_platform_profile(platform_key)
     table = host_process_table if host_process_table is not None else read_host_process_table(launched_pids)
+    if table.get("available") is False:
+        err = table.get("error") or "ps failed"
+        return {
+            "family": "A07",
+            "platform": profile,
+            "verdict": "unknown",
+            "status": "not_measured",
+            "passed": False,
+            "not_measured_reason": f"host process table unavailable: {err}",
+            "failures": [{
+                "rule_id": "a07_host_process_table_unavailable",
+                "message": f"Not measured: host process table unavailable ({err}).",
+                "details": table,
+            }],
+            "failed_rule_ids": ["a07_host_process_table_unavailable"],
+            "reported_left_running": int(reported_left_running),
+            "host_alive_count": None,
+            "host_process_table": table,
+        }
     alive_map = table.get("alive") or {}
     host_alive_count = len(alive_map)
     failures: list[dict[str, Any]] = []
@@ -572,6 +591,24 @@ def verify_a09_unavailable_boundary(
 
     if target_pid is not None and target_pid > 0:
         table = read_host_process_table([target_pid])
+        if table.get("available") is False:
+            err = table.get("error") or "ps failed"
+            record_failure(
+                failures, rule_id="a09_host_process_table_unavailable",
+                message=f"Not measured: host process table unavailable ({err}).",
+                details=table,
+            )
+            return {
+                "family": "A09",
+                "platform": profile,
+                "verdict": "unknown",
+                "status": "not_measured",
+                "passed": False,
+                "not_measured_reason": f"host process table unavailable: {err}",
+                "failures": failures,
+                "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
+                "host_process_table": table,
+            }
         if table.get("alive"):
             record_failure(
                 failures, rule_id="a09_target_process_started",

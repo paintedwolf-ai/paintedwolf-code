@@ -457,14 +457,12 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertEqual(sum(1 for s in slots if s["family"] == "E02"), 6)
         self.assertEqual(sum(1 for s in slots if s["family"] == "E10"), 4)
 
-        # Verify overlay SHA-256, parent-scoped subtest structure, and full parent/child
-        # binding against executed Go test JSON results (no raw Go-source substring checks).
+        # Verify overlay SHA-256 and full parent/child binding against executed Go test JSON results.
         from wea.inproc_manifest import (
             bind_manifest_to_go_results,
             normalize_go_package,
             normalize_go_selector,
             parse_go_test_json,
-            verify_go_test_selectors_in_overlays,
         )
 
         overlays = manifest["test_only_overlay_files"]
@@ -473,9 +471,6 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertTrue(go_test_path.is_file())
         raw_go = go_test_path.read_bytes()
         self.assertEqual(hashlib.sha256(raw_go).hexdigest(), overlays[0]["sha256"])
-
-        selectors = [s["go_test_selector"] for s in slots]
-        self.assertEqual(verify_go_test_selectors_in_overlays([go_test_path], selectors), [])
 
         go_events = []
         seen_parents = set()

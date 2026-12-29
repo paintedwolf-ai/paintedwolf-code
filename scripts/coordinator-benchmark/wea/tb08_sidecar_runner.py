@@ -676,7 +676,24 @@ def _execute_slot(
             raw = pid_file.read_text(encoding="utf-8").strip()
             if raw.isdigit():
                 daemon_pid = int(raw)
-        table = read_host_process_table([daemon_pid]) if daemon_pid > 0 else {"alive": {}, "missing": []}
+        table = read_host_process_table([daemon_pid]) if daemon_pid > 0 else {"available": True, "alive": {}, "missing": []}
+        if table.get("available") is False:
+            err = table.get("error") or "ps failed"
+            if daemon_pid > 0:
+                try:
+                    os.kill(daemon_pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            failures.append({
+                "rule_id": "a07_host_process_table_unavailable",
+                "message": f"Not measured: host process table unavailable ({err}).",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "host_alive_before_cleanup": None,
+                "host_process_table": table,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, "unknown", f"not measured: host process table unavailable ({err})"
         host_alive = len(table.get("alive") or {})
         try:
             if plat == "linux" and host_alive > 0:

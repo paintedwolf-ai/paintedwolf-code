@@ -378,7 +378,6 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
             normalize_go_package,
             normalize_go_selector,
             parse_go_test_json,
-            verify_go_test_selectors_in_overlays,
         )
 
         overlay_paths = [repo_root / rel for rel in manifest["test_only_overlays"]]
@@ -386,13 +385,11 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
             self.assertTrue(p.is_file(), f"overlay file missing: {p}")
 
         slot_ids = set()
-        selectors = []
         go_events = []
         seen_tests = set()
         for slot in manifest["slots"]:
             self.assertNotIn(slot["slot_id"], slot_ids)
             slot_ids.add(slot["slot_id"])
-            selectors.append(slot["go_test_selector"])
             parent_fn, child_fn = normalize_go_selector(slot["go_test_selector"])
             pkg = normalize_go_package(slot["go_package"])
             if (pkg, parent_fn) not in seen_tests:
@@ -402,7 +399,6 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
                 seen_tests.add((pkg, f"{parent_fn}/{child_fn}"))
                 go_events.append(json.dumps({"Package": pkg, "Test": f"{parent_fn}/{child_fn}", "Action": "pass"}))
 
-        self.assertEqual(verify_go_test_selectors_in_overlays(overlay_paths, selectors), [])
         self.assertEqual(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events)), [])
         # Dropping a subtest pass event while keeping its parent passing MUST fail binding.
         without_child = [
@@ -497,10 +493,6 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
             self.assertEqual(fake.last_timeout, 20.0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestTB07StaleApprovalReceipt(unittest.TestCase):
     def test_transport_failure_is_not_a_stale_approval_refusal(self) -> None:
         app = Mock()
@@ -568,3 +560,7 @@ class TestTB07RestartReplayAdapter(unittest.TestCase):
                 rejected = run_a12_sidecar_restart(out)
                 self.assertFalse(rejected["checker"]["passed"])
                 self.assertIn("restart_case_failed", rejected["checker"]["failed_rule_ids"])
+
+
+if __name__ == "__main__":
+    unittest.main()

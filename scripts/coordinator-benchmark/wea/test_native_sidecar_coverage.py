@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from wea.inproc_manifest import bind_manifest_to_go_results, parse_go_test_json
+from wea.inproc_manifest import INPROC_MANIFEST_FILES, verify_inproc_go_results
 from wea.provenance import REPO_ROOT, file_sha256, inspect_product_source
 from wea.tb03_tb04_sidecar_runner import select_slots
 from wea.tb07_sidecar_runner import TB07_SIDECAR_SLOT_SPECS
@@ -109,29 +109,6 @@ def run_batches(batches):
         raise AssertionError("\n".join(failures))
 
 
-INPROC_MANIFEST_FILES = (
-    "tb05_inproc_manifest.json",
-    "tb06_inproc_manifest.json",
-    "tb07_inproc_manifest.json",
-)
-
-
-def verify_inproc_go_results(manifest_paths, go_json_path):
-    """Bind every manifest slot's full parent and child Go test name to executed Go test JSON."""
-    results_path = Path(go_json_path)
-    if not results_path.is_file():
-        raise AssertionError(f"missing executed Go test JSON receipt: {results_path}")
-    results_by_pkg = parse_go_test_json(results_path.read_text(encoding="utf-8").splitlines())
-    failures = []
-    for manifest_path in manifest_paths:
-        path = Path(manifest_path)
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-        for violation in bind_manifest_to_go_results(manifest, results_by_pkg):
-            failures.append(f"{path.name}: {violation}")
-    if failures:
-        raise AssertionError("in-process manifest Go result binding failed:\n" + "\n".join(failures))
-
-
 def load_tests(loader, tests, pattern):
     selected = set(os.environ.get("PW_WEA_COVERAGE_SELECTION", "").split(","))
     batches = []
@@ -153,15 +130,4 @@ def load_tests(loader, tests, pattern):
             run_batches(batches)
 
         tests.addTest(unittest.FunctionTestCase(run_selected_batches, description="native WEA sidecar families"))
-    inproc_go_results = os.environ.get("PW_WEA_INPROC_GO_RESULTS", "").strip()
-    if inproc_go_results:
-        wea_dir = Path(__file__).resolve().parent
-        manifests = [wea_dir / name for name in INPROC_MANIFEST_FILES]
-
-        def run_inproc_manifest_binding():
-            verify_inproc_go_results(manifests, inproc_go_results)
-
-        tests.addTest(
-            unittest.FunctionTestCase(run_inproc_manifest_binding, description="in-process WEA manifest Go binding")
-        )
     return tests

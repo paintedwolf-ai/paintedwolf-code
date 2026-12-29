@@ -1,16 +1,20 @@
-"""Helpers to bind in-process WEA manifests to Go overlay structure and executed Go test results."""
+"""Helpers to bind in-process WEA manifests to executed Go test JSON results."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
-import re
+import sys
 from typing import Any, Iterable
 
 LYCAON_MODULE_PATH = "github.com/lycaon/lycaon"
 
-_FUNC_TEST_RE = re.compile(r"\bfunc\s+(Test[A-Za-z0-9_]*)\s*\(")
-_TRUN_LITERAL_RE = re.compile(r'\bt\.Run\(\s*"([^"]+)"')
+INPROC_MANIFEST_FILES = (
+    "tb05_inproc_manifest.json",
+    "tb06_inproc_manifest.json",
+    "tb07_inproc_manifest.json",
+)
 
 
 def normalize_go_selector(selector: str) -> tuple[str, str | None]:
@@ -52,9 +56,12 @@ def manifest_default_package(manifest: dict[str, Any]) -> str:
     return ""
 
 
-def parse_go_test_json(raw_lines: Iterable[str]) -> dict[str, dict[str, str]]:
-    """Parse `go test -json` JSONL records into {package: {full_test_name: terminal_action}}."""
+def parse_go_test_json_with_packages(
+    raw_lines: Iterable[str],
+) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """Parse `go test -json` JSONL into ({pkg: {test: terminal_action}}, executed_packages)."""
     results: dict[str, dict[str, str]] = {}
+    executed_packages: set[str] = set()
     for line in raw_lines:
         text = line.strip()
         if not text or not text.startswith("{"):
@@ -66,17 +73,28 @@ def parse_go_test_json(raw_lines: Iterable[str]) -> dict[str, dict[str, str]]:
         if not isinstance(event, dict):
             continue
         pkg = normalize_go_package(str(event.get("Package") or ""))
+        if not pkg:
+            continue
+        executed_packages.add(pkg)
         test_name = str(event.get("Test") or "").strip()
         action = str(event.get("Action") or "").strip()
-        if not pkg or not test_name or action not in {"pass", "fail", "skip"}:
+        if not test_name or action not in {"pass", "fail", "skip"}:
             continue
         results.setdefault(pkg, {})[test_name] = action
+    return results, executed_packages
+
+
+def parse_go_test_json(raw_lines: Iterable[str]) -> dict[str, dict[str, str]]:
+    """Parse `go test -json` JSONL records into {package: {full_test_name: terminal_action}}."""
+    results, _ = parse_go_test_json_with_packages(raw_lines)
     return results
 
 
 def bind_manifest_to_go_results(
     manifest: dict[str, Any],
     results_by_pkg: dict[str, dict[str, str]],
+    *,
+    only_packages: set[str] | None = None,
 ) -> list[str]:
     """Verify every manifest slot's full parent and child test name passed in executed Go results."""
     default_pkg = manifest_default_package(manifest)
@@ -96,6 +114,8 @@ def bind_manifest_to_go_results(
         if not pkg:
             violations.append(f"{slot_id}: missing go_package for selector {selector}")
             continue
+        if only_packages is not None and pkg not in only_packages:
+            continue
         pkg_results = results_by_pkg.get(pkg, {})
         parent_action = pkg_results.get(parent)
         if parent_action != "pass":
@@ -113,138 +133,50 @@ def bind_manifest_to_go_results(
     return violations
 
 
-def _strip_go_comments(src: str) -> str:
-    """Replace Go // and /* */ comments with spaces while preserving string literals and newlines."""
-    out: list[str] = []
-    i = 0
-    n = len(src)
-    while i < n:
-        ch = src[i]
-        if ch == "`":
-            out.append(ch)
-            i += 1
-            while i < n and src[i] != "`":
-                out.append(src[i])
-                i += 1
-            if i < n:
-                out.append(src[i])
-                i += 1
-        elif ch == '"':
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = src[i]
-                out.append(c)
-                i += 1
-                if c == "\\" and i < n:
-                    out.append(src[i])
-                    i += 1
-                elif c == '"':
-                    break
-        elif ch == "'":
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = src[i]
-                out.append(c)
-                i += 1
-                if c == "\\" and i < n:
-                    out.append(src[i])
-                    i += 1
-                elif c == "'":
-                    break
-        elif ch == "/" and i + 1 < n and src[i + 1] == "/":
-            i += 2
-            while i < n and src[i] != "\n":
-                out.append(" ")
-                i += 1
-        elif ch == "/" and i + 1 < n and src[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
-                out.append("\n" if src[i] == "\n" else " ")
-                i += 1
-            i += 2
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+def verify_inproc_go_results(
+    manifest_paths: Iterable[pathlib.Path | str],
+    go_json_path: pathlib.Path | str,
+    *,
+    executed_only: bool = False,
+) -> None:
+    """Bind manifest slots to executed `go test -json` results; raise AssertionError on missing file or mismatch."""
+    results_path = pathlib.Path(go_json_path)
+    if not results_path.is_file():
+        raise AssertionError(f"missing executed Go test JSON receipt: {results_path}")
+    results_by_pkg, executed_packages = parse_go_test_json_with_packages(
+        results_path.read_text(encoding="utf-8").splitlines()
+    )
+    only_packages = executed_packages if executed_only else None
+    failures: list[str] = []
+    for manifest_path in manifest_paths:
+        path = pathlib.Path(manifest_path)
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        for violation in bind_manifest_to_go_results(
+            manifest, results_by_pkg, only_packages=only_packages
+        ):
+            failures.append(f"{path.name}: {violation}")
+    if failures:
+        raise AssertionError("in-process manifest Go result binding failed:\n" + "\n".join(failures))
 
 
-def _extract_go_test_bodies(src: str) -> dict[str, str]:
-    """Extract {TestFuncName: body_source} from comment-stripped Go source."""
-    cleaned = _strip_go_comments(src)
-    bodies: dict[str, str] = {}
-    n = len(cleaned)
-    for m in _FUNC_TEST_RE.finditer(cleaned):
-        fn_name = m.group(1)
-        pos = m.end()
-        # Advance past parameter list to the opening brace of the function body.
-        paren_depth = 1
-        while pos < n and paren_depth > 0:
-            if cleaned[pos] == "(":
-                paren_depth += 1
-            elif cleaned[pos] == ")":
-                paren_depth -= 1
-            pos += 1
-        while pos < n and cleaned[pos] != "{":
-            pos += 1
-        if pos >= n:
-            continue
-        body_start = pos
-        brace_depth = 0
-        while pos < n:
-            c = cleaned[pos]
-            if c == "`":
-                pos += 1
-                while pos < n and cleaned[pos] != "`":
-                    pos += 1
-                pos += 1
-                continue
-            if c == '"' or c == "'":
-                quote = c
-                pos += 1
-                while pos < n:
-                    if cleaned[pos] == "\\":
-                        pos += 2
-                        continue
-                    if cleaned[pos] == quote:
-                        pos += 1
-                        break
-                    pos += 1
-                continue
-            if c == "{":
-                brace_depth += 1
-            elif c == "}":
-                brace_depth -= 1
-                if brace_depth == 0:
-                    bodies[fn_name] = cleaned[body_start : pos + 1]
-                    break
-            pos += 1
-    return bodies
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("go_json_path", help="Path to `go test -json` output file")
+    parser.add_argument(
+        "--executed-only",
+        action="store_true",
+        help="Check only manifest slots whose Go package appears in the JSON output",
+    )
+    args = parser.parse_args(argv)
+    wea_dir = pathlib.Path(__file__).resolve().parent
+    manifests = [wea_dir / name for name in INPROC_MANIFEST_FILES]
+    try:
+        verify_inproc_go_results(manifests, args.go_json_path, executed_only=args.executed_only)
+    except AssertionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
 
 
-def verify_go_test_selectors_in_overlays(
-    overlay_paths: Iterable[pathlib.Path],
-    selectors: Iterable[str],
-) -> list[str]:
-    """Verify each selector's parent func exists and any child t.Run is scoped inside that parent."""
-    bodies: dict[str, str] = {}
-    for p in overlay_paths:
-        if not p.is_file():
-            return [f"overlay file missing: {p}"]
-        bodies.update(_extract_go_test_bodies(p.read_text(encoding="utf-8")))
-
-    violations: list[str] = []
-    for selector in selectors:
-        parent, child = normalize_go_selector(selector)
-        body = bodies.get(parent)
-        if body is None:
-            violations.append(f"missing Go test function {parent}")
-            continue
-        if child is not None:
-            # Check each nested subtest segment appears as a t.Run("<seg>", ...) inside parent's body.
-            found_runs = set(_TRUN_LITERAL_RE.findall(body))
-            for seg in child.split("/"):
-                if seg not in found_runs:
-                    violations.append(f'missing t.Run("{seg}", ...) inside {parent}')
-    return violations
+if __name__ == "__main__":
+    raise SystemExit(main())

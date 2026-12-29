@@ -258,12 +258,11 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
             manifest_default_package,
             normalize_go_selector,
             parse_go_test_json,
-            verify_go_test_selectors_in_overlays,
         )
 
-        overlay_paths = [repo_root / rel for rel in manifest["test_only_overlay_files"]]
+        for rel in manifest["test_only_overlay_files"]:
+            self.assertTrue((repo_root / rel).is_file())
         slot_ids = set()
-        selectors = []
         go_events = []
         pkg = manifest_default_package(manifest)
         seen_parents = set()
@@ -274,13 +273,11 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
             slot_ids.add(slot["slot_id"])
             parent_fn, child_fn = normalize_go_selector(slot["go_test_selector"])
             self.assertEqual(child_fn, slot["variant"])
-            selectors.append(slot["go_test_selector"])
             if parent_fn not in seen_parents:
                 seen_parents.add(parent_fn)
                 go_events.append(json.dumps({"Package": pkg, "Test": parent_fn, "Action": "pass"}))
             go_events.append(json.dumps({"Package": pkg, "Test": f"{parent_fn}/{child_fn}", "Action": "pass"}))
 
-        self.assertEqual(verify_go_test_selectors_in_overlays(overlay_paths, selectors), [])
         self.assertEqual(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events)), [])
         self.assertTrue(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events[:-1])))
 

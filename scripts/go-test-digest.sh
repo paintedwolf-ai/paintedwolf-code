@@ -288,9 +288,25 @@ python3 "${DIGEST}" --name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${
 DIGEST_RC=$?
 set -e
 
+MANIFEST_RC=0
+if [[ ${GO_RC} -eq 0 && ${DIGEST_RC} -eq 0 ]]; then
+  HAS_TEST_FILTER=0
+  for arg in "${TEST_ARGS[@]}"; do
+    case "${arg}" in
+      -run|-run=*|-skip|-skip=*) HAS_TEST_FILTER=1 ;;
+    esac
+  done
+  if [[ ${HAS_TEST_FILTER} -eq 0 ]]; then
+    set +e
+    python3 "${ROOT}/scripts/coordinator-benchmark/wea/inproc_manifest.py" --executed-only "${TMP_RAW}"
+    MANIFEST_RC=$?
+    set -e
+  fi
+fi
+
 FAILED=0
 FAILURE_REL=""
-if [[ ${GO_RC} -ne 0 ]] || [[ ${DIGEST_RC} -ne 0 ]]; then
+if [[ ${GO_RC} -ne 0 ]] || [[ ${DIGEST_RC} -ne 0 ]] || [[ ${MANIFEST_RC} -ne 0 ]]; then
   FAILED=1
   python3 "${MANIFEST_TOOL}" finalize --manifest "${MANIFEST}" --failed-packages "${RUN_FAILED_PKGS}"
   FAILURE_REL="failures/go-test-${RUN_ID}"
