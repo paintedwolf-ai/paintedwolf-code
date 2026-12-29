@@ -93,6 +93,9 @@ export async function patchAppState(
       const windowIntent = incoming?.byWindow[identity];
       if (!windowIntent) throw new Error("Missing window tree configuration.");
       value = { byWindow: { ...current?.byWindow, [identity]: windowIntent } };
+    } else if (key === "display" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const current = parseAppState(readLocalDoc()).display;
+      value = { ...(current ?? {}), ...value };
     }
     const storageKey = appStateStorageSliceKey(key);
     if (value === null) localStorage.removeItem(storageKey);

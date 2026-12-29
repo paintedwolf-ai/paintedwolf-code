@@ -149,7 +149,7 @@ describe("app-state-snapshot", () => {
     expect(patchAppState).toHaveBeenCalledTimes(1);
     const [patch] = patchAppState.mock.calls[0]!;
     expect(Object.keys(patch).sort()).toEqual(["contextNav", "display"]);
-    expect(patch.display).toEqual({ diffWordWrap: true });
+    expect(patch.display).toEqual({ diffCollapsed: true, diffWordWrap: true });
   });
 
   it("merges patches issued while a write is in flight", async () => {
@@ -277,6 +277,97 @@ describe("app-state-snapshot", () => {
       display: { diffCollapsed: true },
       contextNav: { visible: ["files"] },
     });
+  });
+
+  it("retries a change queued while an earlier flush is failing and stops on persistent failure", async () => {
+    vi.useFakeTimers();
+    let rejectFirst!: (error: Error) => void;
+    patchAppState
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...EMPTY_APP_STATE_V1,
+        display: { diffCollapsed: true, diffWordWrap: true },
+      });
+
+    const first = persistAppState({ display: { diffCollapsed: true } });
+    const firstFlush = flushAppState();
+    await Promise.resolve();
+
+    // Queue a second distinct display field while the first save is in flight.
+    const second = persistAppState({ display: { diffWordWrap: true } });
+    let secondSettled = false;
+    void second.then(() => {
+      secondSettled = true;
+    });
+
+    rejectFirst(new Error("transient io error"));
+    await expect(Promise.all([first, firstFlush])).rejects.toThrow("transient io error");
+    expect(secondSettled).toBe(false);
+    expect(patchAppState).toHaveBeenCalledTimes(1);
+
+    // Delayed retry runs after debounce and persists both merged fields.
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(second).resolves.toBeUndefined();
+    expect(patchAppState).toHaveBeenCalledTimes(2);
+    expect(patchAppState.mock.calls[1]?.[0]).toEqual({
+      display: { diffCollapsed: true, diffWordWrap: true },
+    });
+  });
+
+  it("does not loop without delay when saves keep failing", async () => {
+    vi.useFakeTimers();
+    let rejectFirst!: (error: Error) => void;
+    patchAppState
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockRejectedValue(new Error("persistent disk failure"));
+
+    const first = persistAppState({ display: { diffCollapsed: true } });
+    const firstFlush = flushAppState();
+    await Promise.resolve();
+
+    const second = persistAppState({ display: { diffWordWrap: true } });
+    const secondOutcome = second.then(
+      () => "resolved",
+      (err: unknown) => (err instanceof Error ? err.message : String(err)),
+    );
+
+    rejectFirst(new Error("first failure"));
+    await expect(Promise.all([first, firstFlush])).rejects.toThrow("first failure");
+
+    // Advance past the single delayed retry; it fails and blocks further automatic retries.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await secondOutcome).toBe("persistent disk failure");
+    expect(patchAppState).toHaveBeenCalledTimes(2);
+
+    // Advancing far into the future must not trigger an unbounded retry loop.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(patchAppState).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges peer display broadcasts without overwriting locally unwritten display fields", async () => {
+    const { mergePeerDisplayPatch } = await import("./app-state-snapshot.ts");
+    const pending = persistAppState({ display: { diffWordWrap: true } });
+
+    const merged = mergePeerDisplayPatch(getAppStateSnapshot().display, {
+      diffWordWrap: false,
+      diffCollapsed: false,
+    });
+    expect(merged).toEqual({
+      diffWordWrap: true,
+      diffCollapsed: false,
+    });
+
+    await Promise.all([pending, flushAppState()]);
   });
 });
 

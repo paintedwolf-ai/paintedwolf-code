@@ -134,6 +134,10 @@ vi.mock("../../files/review/review-pane.ts", () => ({
 }));
 vi.mock("../../store/app-state-snapshot.ts", () => ({
   appStateUnwritten: (key: string) => snapshotState.unwrittenKeys.has(key),
+  mergePeerDisplayPatch: (
+    current: Record<string, unknown> | undefined,
+    peer: Record<string, unknown>,
+  ) => ({ ...(current ?? {}), ...peer }),
   setAppStateSnapshot: (...args: unknown[]) => setAppStateSnapshot(...args),
   getAppStateSnapshot: () => snapshotState.current,
 }));
