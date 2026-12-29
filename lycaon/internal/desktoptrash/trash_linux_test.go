@@ -538,8 +538,11 @@ func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
 		t.Cleanup(func() { removeSubvolumeSource = prevRemove })
 
 		receipt, err := platformMove(treeDir)
-		if !errors.Is(err, errSubvolumeSourceCleanupIncomplete) {
-			t.Fatalf("platformMove = %v, want errSubvolumeSourceCleanupIncomplete", err)
+		if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
+			t.Fatalf("platformMove = %v, want ErrSubvolumeSourceCleanupIncomplete", err)
+		}
+		if !strings.Contains(err.Error(), ".pw-trash-remove-") {
+			t.Fatalf("cleanup incomplete error must name private staged path, got: %v", err)
 		}
 		if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
 			t.Fatalf(".trashinfo was deleted after removal began: %v", statErr)
@@ -549,6 +552,127 @@ func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
 		}
 		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "b.txt")); readErr != nil || string(body) != "beta" {
 			t.Fatalf("trash copy missing b.txt: %q, %v", body, readErr)
+		}
+	})
+
+	t.Run("tree change with old path recreated before rename back keeps copy, trashinfo, and original", func(t *testing.T) {
+		base := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+		srcParent := filepath.Join(base, "src")
+		treeDir := filepath.Join(srcParent, "tree")
+		testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
+		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
+
+		prevRelocate := relocateGuarded
+		relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
+		t.Cleanup(func() { relocateGuarded = prevRelocate })
+
+		prevAfterClone := afterSubvolumeClone
+		afterSubvolumeClone = func() {
+			testutil.FailErr(t, "mutate tree after clone", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha-mutated"), 0o600))
+		}
+		t.Cleanup(func() { afterSubvolumeClone = prevAfterClone })
+
+		prevAfterStage := afterSubvolumeStage
+		afterSubvolumeStage = func() {
+			testutil.FailErr(t, "recreate old path", os.WriteFile(treeDir, []byte("replacement"), 0o600))
+		}
+		t.Cleanup(func() { afterSubvolumeStage = prevAfterStage })
+
+		receipt, err := platformMove(treeDir)
+		if !errors.Is(err, ErrSubvolumeSourceLeftover) {
+			t.Fatalf("platformMove = %v, want ErrSubvolumeSourceLeftover", err)
+		}
+		if !strings.Contains(err.Error(), ".pw-trash-remove-") {
+			t.Fatalf("leftover error must name private staged path, got: %v", err)
+		}
+		if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
+			t.Fatalf(".trashinfo was deleted when rename back failed: %v", statErr)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
+			t.Fatalf("trash copy was deleted or corrupted: %q, %v", body, readErr)
+		}
+		if body, readErr := os.ReadFile(treeDir); readErr != nil || string(body) != "replacement" {
+			t.Fatalf("recreated old path was overwritten: %q, %v", body, readErr)
+		}
+		matches, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
+		testutil.FailErr(t, "glob staged path", globErr)
+		if len(matches) != 1 {
+			t.Fatalf("staged original entries = %v, want 1", matches)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(matches[0], "a.txt")); readErr != nil || string(body) != "alpha-mutated" {
+			t.Fatalf("staged original content = %q, %v", body, readErr)
+		}
+	})
+
+	t.Run("error after stage rename restores original when free and keeps copy when occupied", func(t *testing.T) {
+		for _, occupyOldPath := range []bool{false, true} {
+			name := "free_old_path"
+			if occupyOldPath {
+				name = "occupied_old_path"
+			}
+			t.Run(name, func(t *testing.T) {
+				base := t.TempDir()
+				t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+				srcParent := filepath.Join(base, "src")
+				treeDir := filepath.Join(srcParent, "tree")
+				testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
+				testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
+
+				prevRelocate := relocateGuarded
+				relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
+				t.Cleanup(func() { relocateGuarded = prevRelocate })
+
+				syncErr := errors.New("simulated directory sync failure after rename")
+				prevStage := stageSubvolumeSource
+				stageSubvolumeSource = func(from, to fseffect.Location, id string) error {
+					if err := fseffect.RelocateGuarded(from, to, id); err != nil {
+						return err
+					}
+					if occupyOldPath {
+						if err := os.WriteFile(filepath.Join(from.Root, from.Rel), []byte("replacement"), 0o600); err != nil {
+							return err
+						}
+					}
+					return syncErr
+				}
+				t.Cleanup(func() { stageSubvolumeSource = prevStage })
+
+				receipt, err := platformMove(treeDir)
+				if !errors.Is(err, syncErr) {
+					t.Fatalf("platformMove = %v, want wrapped sync error", err)
+				}
+				if !occupyOldPath {
+					if HasSourceLeftover(err) {
+						t.Fatalf("unexpected leftover error after clean restore: %v", err)
+					}
+					if body, readErr := os.ReadFile(filepath.Join(treeDir, "a.txt")); readErr != nil || string(body) != "alpha" {
+						t.Fatalf("original was not restored to old path: %q, %v", body, readErr)
+					}
+					if _, statErr := os.Lstat(receipt.Path); !errors.Is(statErr, os.ErrNotExist) {
+						t.Fatalf("trash copy was not cleaned up after restore: %v", statErr)
+					}
+					if _, statErr := os.Lstat(receipt.Metadata); !errors.Is(statErr, os.ErrNotExist) {
+						t.Fatalf(".trashinfo was not cleaned up after restore: %v", statErr)
+					}
+					return
+				}
+				if !errors.Is(err, ErrSubvolumeSourceLeftover) {
+					t.Fatalf("platformMove = %v, want ErrSubvolumeSourceLeftover", err)
+				}
+				if !strings.Contains(err.Error(), ".pw-trash-remove-") {
+					t.Fatalf("leftover error must name private staged path, got: %v", err)
+				}
+				if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
+					t.Fatalf("trash copy was deleted when old path was occupied: %q, %v", body, readErr)
+				}
+				if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
+					t.Fatalf(".trashinfo was deleted when old path was occupied: %v", statErr)
+				}
+				if body, readErr := os.ReadFile(treeDir); readErr != nil || string(body) != "replacement" {
+					t.Fatalf("recreated old path was overwritten: %q, %v", body, readErr)
+				}
+			})
 		}
 	})
 }

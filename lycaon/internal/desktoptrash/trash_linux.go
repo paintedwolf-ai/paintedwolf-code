@@ -59,7 +59,7 @@ func platformMove(path string) (Receipt, error) {
 	receipt := Receipt{Path: filepath.Join(files, name), Metadata: infoPath}
 	err = relocateLinuxEntry(fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}, fseffect.Location{Root: files, Rel: name}, identity)
 	if err != nil {
-		if !errors.Is(err, errSubvolumeSourceCleanupIncomplete) {
+		if !HasSourceLeftover(err) {
 			if _, statErr := os.Lstat(path); statErr == nil { // #nosec G703 -- This checks the caller's selected source after a guarded move failed.
 				_ = os.Remove(infoPath) // #nosec G703 -- Removes only the UUID metadata file created above.
 			}
