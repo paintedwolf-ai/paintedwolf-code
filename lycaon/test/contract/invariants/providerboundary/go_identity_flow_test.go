@@ -27,6 +27,7 @@ func evalIdentityFixture(t *testing.T, files map[string]string) []invariants.Fin
 	}
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "provider-identity-flow",
+		Claim:   "Code outside the provider adapters does not branch on a model or provider name.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/svc")},
 		Check:   checkGoIdentityReads,
 	})
