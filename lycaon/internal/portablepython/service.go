@@ -513,7 +513,6 @@ type ToolResponse struct {
 	PreviewRecord            *pythonadmission.PreviewListenerRecord   `json:"preview,omitempty"`
 	Diagnostic               *pythoncatalog.Diagnostic                `json:"diagnostic,omitempty"`
 	RuntimeDiagnostics       []string                                 `json:"runtime_diagnostics,omitempty"`
-	ReceiptPersistErrors     []string                                 `json:"receipt_persist_errors,omitempty"`
 	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
 	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
 	ReceiptID                string                                   `json:"-"`

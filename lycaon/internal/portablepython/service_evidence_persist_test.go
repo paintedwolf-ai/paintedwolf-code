@@ -3,7 +3,9 @@ package portablepython
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,14 +25,14 @@ type failingReceiptSink struct {
 func (s *failingReceiptSink) PersistExecution(_ context.Context, _ pythonevidence.ExecutionRecord) error {
 	s.execCalls++
 	if s.failCompletion && s.execCalls >= 2 {
-		return errors.New("completion sink error")
+		return errors.New("completion sink error secret=TOPSECRET")
 	}
 	return nil
 }
 
 func (s *failingReceiptSink) PersistAdmission(_ context.Context, _ pythonevidence.LedgerAdmission) error {
 	if s.failAdmission {
-		return errors.New("admission sink error")
+		return errors.New("admission sink error secret=TOPSECRET")
 	}
 	return nil
 }
@@ -41,41 +43,95 @@ func (s *failingReceiptSink) PersistHTTP(_ context.Context, _ pythonevidence.Led
 
 func (s *failingReceiptSink) PersistPublication(_ context.Context, _ pythonevidence.LedgerPublication) error {
 	if s.failPublication {
-		return errors.New("publication sink error")
+		return errors.New("publication sink error secret=TOPSECRET")
 	}
 	return nil
 }
 
-func TestFinalizeResponseKeepsRunResultAndReportsEachFailedSaveAndNormalReopen(t *testing.T) {
-	t.Parallel()
+type redactingScreener struct{}
 
+func (redactingScreener) ScreenText(text string) (string, int) {
+	if strings.Contains(text, "TOPSECRET") {
+		return strings.ReplaceAll(text, "TOPSECRET", "[REDACTED]"), 1
+	}
+	return text, 0
+}
+
+type capturedWarnRecord struct {
+	level slog.Level
+	msg   string
+	attrs map[string]string
+}
+
+type capturingLogHandler struct {
+	mu      sync.Mutex
+	records []capturedWarnRecord
+}
+
+func (h *capturingLogHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelWarn
+}
+
+func (h *capturingLogHandler) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]string)
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	h.mu.Lock()
+	h.records = append(h.records, capturedWarnRecord{level: r.Level, msg: r.Message, attrs: attrs})
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *capturingLogHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+func (h *capturingLogHandler) WithGroup(_ string) slog.Handler      { return h }
+
+func (h *capturingLogHandler) snapshot() []capturedWarnRecord {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]capturedWarnRecord, len(h.records))
+	copy(out, h.records)
+	return out
+}
+
+func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalReopen(t *testing.T) {
 	cases := []struct {
 		name     string
 		sink     *failingReceiptSink
+		wantStep string
 		wantText string
 	}{
 		{
 			name:     "finished run save failure",
 			sink:     &failingReceiptSink{failCompletion: true},
-			wantText: "completion sink error",
+			wantStep: "completion",
+			wantText: "completion sink error secret=[REDACTED]",
 		},
 		{
 			name:     "admission save failure",
 			sink:     &failingReceiptSink{failAdmission: true},
-			wantText: "admission sink error",
+			wantStep: "admission",
+			wantText: "admission sink error secret=[REDACTED]",
 		},
 		{
 			name:     "publication save failure",
 			sink:     &failingReceiptSink{failPublication: true},
-			wantText: "publication sink error",
+			wantStep: "publication",
+			wantText: "publication sink error secret=[REDACTED]",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			handler := &capturingLogHandler{}
+			prev := slog.Default()
+			slog.SetDefault(slog.New(handler))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
 			svc := &Service{
 				receiptSink:     tc.sink,
-				screener:        pythonevidence.TestSecretScreener{},
+				screener:        redactingScreener{},
 				clock:           pythonruntime.NewSystemClock(),
 				runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
 			}
@@ -107,13 +163,32 @@ func TestFinalizeResponseKeepsRunResultAndReportsEachFailedSaveAndNormalReopen(t
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != "ok\n" {
 				t.Fatalf("run result altered on save failure: %+v", resp)
 			}
-			if len(resp.ReceiptPersistErrors) == 0 || !strings.Contains(strings.Join(resp.ReceiptPersistErrors, "; "), tc.wantText) {
-				t.Fatalf("ReceiptPersistErrors = %v, want substring %q", resp.ReceiptPersistErrors, tc.wantText)
+			records := handler.snapshot()
+			if len(records) != 1 {
+				t.Fatalf("warning log count = %d, want 1 (%+v)", len(records), records)
+			}
+			rec := records[0]
+			if rec.level != slog.LevelWarn {
+				t.Fatalf("log level = %v, want WARN", rec.level)
+			}
+			if rec.attrs["execution_id"] != "exec-1" {
+				t.Fatalf("execution_id attr = %q, want %q", rec.attrs["execution_id"], "exec-1")
+			}
+			if rec.attrs["step"] != tc.wantStep {
+				t.Fatalf("step attr = %q, want %q", rec.attrs["step"], tc.wantStep)
+			}
+			if !strings.Contains(rec.attrs["error"], tc.wantText) || strings.Contains(rec.attrs["error"], "TOPSECRET") {
+				t.Fatalf("error attr = %q, want screened substring %q without raw secret", rec.attrs["error"], tc.wantText)
 			}
 		})
 	}
 
 	t.Run("normal reopen preserves completed run admission and publication", func(t *testing.T) {
+		handler := &capturingLogHandler{}
+		prev := slog.Default()
+		slog.SetDefault(slog.New(handler))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
 		dir := t.TempDir()
 		store, err := NewFileReceiptStore(dir)
 		if err != nil {
@@ -150,13 +225,12 @@ func TestFinalizeResponseKeepsRunResultAndReportsEachFailedSaveAndNormalReopen(t
 			Code:      "print('hello')",
 		}, resp, time.Now().UTC(), memAdm, memDoc)
 
-		if len(resp.ReceiptPersistErrors) != 0 {
-			t.Fatalf("unexpected ReceiptPersistErrors on normal save: %v", resp.ReceiptPersistErrors)
+		if len(handler.snapshot()) != 0 {
+			t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
 		}
-
 		reopened, err := NewFileReceiptStore(dir)
 		if err != nil {
-			t.Fatalf("reopen FileReceiptStore: %v", err)
+			t.Fatalf("reopen NewFileReceiptStore: %v", err)
 		}
 		scope := pythonevidence.ViewerScope{
 			Role:      pythonevidence.RoleCoordinator,
@@ -166,18 +240,17 @@ func TestFinalizeResponseKeepsRunResultAndReportsEachFailedSaveAndNormalReopen(t
 		}
 		proj, err := reopened.ProjectPersistedForDen("exec-reopen", scope)
 		if err != nil {
-			t.Fatalf("ProjectPersistedForDen: %v", err)
+			t.Fatalf("ProjectPersistedForDen after reopen: %v", err)
 		}
-		if !proj.CleanCompletion || proj.ExitCode != 0 {
-			t.Fatalf("reopened projection did not preserve clean completion: %+v", proj)
+		if proj.Execution.ExecutionID != "exec-reopen" || !proj.Execution.Completed || !proj.Execution.CleanCompletion {
+			t.Fatalf("reopened execution = %+v, want completed clean run", proj.Execution)
 		}
 		adms, err := reopened.LoadAdmissionsForScope("exec-reopen", scope)
 		if err != nil || len(adms) != 1 {
-			t.Fatalf("reopened admissions = (%d, %v), want (1, nil)", len(adms), err)
+			t.Fatalf("reopened admissions = (%v, %v), want 1 admission", adms, err)
 		}
-		pubs, err := reopened.LoadPublications("exec-reopen")
-		if err != nil || len(pubs) != 1 {
-			t.Fatalf("reopened publications = (%d, %v), want (1, nil)", len(pubs), err)
+		if len(proj.Publications) != 1 {
+			t.Fatalf("reopened publications = %+v, want 1 publication", proj.Publications)
 		}
 	})
 }
