@@ -3,11 +3,13 @@
 package textutil
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestSeqHexFloatFormat(t *testing.T) {
@@ -22,6 +24,27 @@ func TestSeqHexFloatFormat(t *testing.T) {
 	h.run("seq -f %10a 1 1", "").expectOutput(t, "seq -f %10a", "    0x1p+0\n", 0)
 	h.run("seq -f %-10a 1 1", "").expectOutput(t, "seq -f %-10a", "0x1p+0    \n", 0)
 	h.run("seq -f %010a 1 1", "").expectOutput(t, "seq -f %010a", "0x00001p+0\n", 0)
+}
+
+func TestSeqFormatFieldLimit(t *testing.T) {
+	h := newHarness(t)
+	const limit = 32 << 10
+	over := limit + 1
+	for _, cmd := range []string{
+		fmt.Sprintf("seq -f %%%da 1 1", over),
+		fmt.Sprintf("seq -f %%%df 1 1", over),
+		fmt.Sprintf("seq -f %%.%de 1 1", over),
+	} {
+		r := h.run(cmd, "")
+		r.expectRefusal(t, cmd, "COMMAND_OPERAND_INVALID")
+		reject := toolrejection.AsToolReject(r.err)
+		if reject == nil || !strings.Contains(fmt.Sprint(reject.Data["expected"]), fmt.Sprintf("%d", limit)) {
+			t.Fatalf("%s refusal %+v does not name limit %d", cmd, reject, limit)
+		}
+	}
+	atLimit := h.run(fmt.Sprintf("seq -f %%%da 1 1", limit), "")
+	want := strings.Repeat(" ", limit-len("0x1p+0")) + "0x1p+0\n"
+	atLimit.expectOutput(t, "seq -f at width limit", want, 0)
 }
 
 func TestSedReadLineMatchesGNUSedAcrossDelimiters(t *testing.T) {

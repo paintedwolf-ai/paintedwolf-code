@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -124,7 +123,14 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 		if inv.flag("-w") {
 			return nil, inv.usage(value, "-f or -w, not both")
 		}
-		spec, ok := parseSeqFloatFormat(value.Value)
+		limit := maxSeqFormatField
+		if recordLimit := inv.limit("record_bytes"); recordLimit > 0 && recordLimit < int64(limit) {
+			limit = int(recordLimit)
+		}
+		spec, fieldTooLarge, ok := parseSeqFloatFormat(value.Value, limit)
+		if fieldTooLarge {
+			return nil, inv.usage(value, fmt.Sprintf("width and precision at most %d", limit))
+		}
 		if !ok {
 			return nil, inv.usage(value, "a FORMAT with exactly one %e, %f, %g, %E, %F, %G, %a or %A conversion")
 		}
@@ -150,6 +156,11 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 	}, nil
 }
 
+// maxSeqFormatField caps -f width and precision below Go fmt's 1,000,000
+// cutoff so oversized fields refuse while reading the format without large
+// allocations or %!(BADWIDTH)/%!(BADPREC) output.
+const maxSeqFormatField = 32 << 10
+
 type seqFloatSpec struct {
 	prefix, conv, suffix string
 	hexFloat             bool
@@ -166,11 +177,22 @@ func (s seqFloatSpec) format(f float64) string {
 	return s.prefix + formatted + s.suffix
 }
 
+func parseBoundedSeqField(digits string, limit int) (int, bool) {
+	n := 0
+	for i := 0; i < len(digits); i++ {
+		d := int(digits[i] - '0')
+		if n > (limit-d)/10 {
+			return 0, false
+		}
+		n = n*10 + d
+	}
+	return n, true
+}
+
 // parseSeqFloatFormat admits literal text, %% and one floating conversion with
-// flags, width and precision, splitting it into literal prefix/suffix and a Go
-// conversion verb (translating C %a/%A to Go's %x/%X).
-func parseSeqFloatFormat(format string) (seqFloatSpec, bool) {
-	var spec seqFloatSpec
+// flags, width and precision (bounded by maxField), splitting it into literal
+// prefix/suffix and a Go conversion verb (translating C %a/%A to Go's %x/%X).
+func parseSeqFloatFormat(format string, maxField int) (spec seqFloatSpec, fieldTooLarge, ok bool) {
 	var pre, suf strings.Builder
 	conversions := 0
 	for i := 0; i < len(format); i++ {
@@ -203,15 +225,25 @@ func parseSeqFloatFormat(format string) (seqFloatSpec, bool) {
 		}
 		widthText := format[widthStart:i]
 		precStart := i
+		precDigits := ""
 		if i < len(format) && format[i] == '.' {
 			i++
+			digitsStart := i
 			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
 				i++
 			}
+			precDigits = format[digitsStart:i]
 		}
 		prec := format[precStart:i]
 		if i >= len(format) || strings.IndexByte("efgEFGaA", format[i]) < 0 {
-			return seqFloatSpec{}, false
+			return seqFloatSpec{}, false, false
+		}
+		width, widthOK := parseBoundedSeqField(widthText, maxField)
+		if !widthOK {
+			return seqFloatSpec{}, true, false
+		}
+		if _, precOK := parseBoundedSeqField(precDigits, maxField); !precOK {
+			return seqFloatSpec{}, true, false
 		}
 		verb := format[i]
 		if verb == 'a' || verb == 'A' {
@@ -232,13 +264,7 @@ func parseSeqFloatFormat(format string) (seqFloatSpec, bool) {
 					nonPad.WriteByte(flags[j])
 				}
 			}
-			if widthText != "" {
-				w, err := strconv.Atoi(widthText)
-				if err != nil {
-					return seqFloatSpec{}, false
-				}
-				spec.width = w
-			}
+			spec.width = width
 			spec.conv = "%" + nonPad.String() + prec + string(verb)
 		} else {
 			spec.conv = format[start:i] + string(verb)
@@ -246,7 +272,7 @@ func parseSeqFloatFormat(format string) (seqFloatSpec, bool) {
 		conversions++
 	}
 	spec.prefix, spec.suffix = pre.String(), suf.String()
-	return spec, conversions == 1
+	return spec, false, conversions == 1
 }
 
 // formatCHexFloatExponent strips the leading zero Go adds to single-digit %x/%X
