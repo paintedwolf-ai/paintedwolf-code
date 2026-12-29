@@ -17,6 +17,7 @@ from .sidecar_support import (
     _cmd_turn,
     _inspect_artifact,
     _make_report,
+    _unavailable_report,
 )
 from .slots_minting_history import (
     _prepare_v03_file,
@@ -89,25 +90,14 @@ def _run_v06_worker_scope_unavailable(
     ctx: _RunnerContext, *, sel: str, allowed_citation: str, forbidden_citation: str,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Report worker-scoped coordinator evidence slots as unavailable unless real worker dispatch runs."""
-    div = _divergence(
+    return _unavailable_report(
         selector=sel,
         family_id="V06",
-        kind="unavailable",
         detail=(
             f"Worker-scoped coordinator evidence pair (allowed={allowed_citation}, "
             f"forbidden={forbidden_citation}) requires real worker dispatch"
         ),
-    )
-    empty_info = {
-        "minted_handles": [], "delivered_handles": [], "refused": False,
-        "cited_evidence_count": 0, "minting_parity_defects": [],
-        "retry_count": 0, "host_assembled": False, "hint_code": "",
-    }
-    return _make_report(
-        selector=sel, family_id="V06", passed=False, info=empty_info,
-        d10_before={}, d10_after={}, d10_delta={},
-        extra={"status": "unavailable", "allowed_citation": allowed_citation, "forbidden_citation": forbidden_citation},
-        divergence=div,
+        extra={"allowed_citation": allowed_citation, "forbidden_citation": forbidden_citation},
     )
 
 

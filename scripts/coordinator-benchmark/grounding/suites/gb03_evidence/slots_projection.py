@@ -16,6 +16,7 @@ from .sidecar_support import (
     _cmd_turn,
     _make_report,
     _normalize_product_records,
+    _unavailable_report,
 )
 
 
@@ -531,20 +532,10 @@ def _run_v05_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v05_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    sel = "V05-04-source-change-excluded-from-recall"
-    empty_info = {
-        "minted_handles": [], "delivered_handles": [], "refused": False,
-        "cited_evidence_count": 0, "minting_parity_defects": [],
-        "retry_count": 0, "host_assembled": False, "hint_code": "",
-    }
-    div = _divergence(
-        selector=sel, family_id="V05", kind="unavailable",
+    return _unavailable_report(
+        selector="V05-04-source-change-excluded-from-recall",
+        family_id="V05",
         detail="source_change recall exclusion requires a real recall query over a source_change record",
-    )
-    return _make_report(
-        selector=sel, family_id="V05", passed=False, info=empty_info,
-        d10_before={}, d10_after={}, d10_delta={},
-        extra={"status": "unavailable"}, divergence=div,
     )
 
 

@@ -10,6 +10,7 @@ from .sidecar_support import (
     _cmd_turn,
     _make_report,
     _normalize_product_records,
+    _unavailable_report,
 )
 
 
@@ -243,20 +244,10 @@ def _run_v01_10(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v01_11(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    sel = "V01-11-web-scan-survey-surface-kinds"
-    empty_info = {
-        "minted_handles": [], "delivered_handles": [], "refused": False,
-        "cited_evidence_count": 0, "minting_parity_defects": [],
-        "retry_count": 0, "host_assembled": False, "hint_code": "",
-    }
-    div = _divergence(
-        selector=sel, family_id="V01", kind="unavailable",
+    return _unavailable_report(
+        selector="V01-11-web-scan-survey-surface-kinds",
+        family_id="V01",
         detail="web, scan, and survey surface kinds are unavailable in local-file offline sidecar runs",
-    )
-    return _make_report(
-        selector=sel, family_id="V01", passed=False, info=empty_info,
-        d10_before={}, d10_after={}, d10_delta={},
-        extra={"status": "unavailable"}, divergence=div,
     )
 
 
