@@ -33,6 +33,7 @@ import { isTauriRuntime } from "../runtime.ts";
 import {
   appStateUnwritten,
   getAppStateSnapshot,
+  mergePeerDisplayPatch,
   setAppStateSnapshot,
 } from "../../store/app-state-snapshot.ts";
 import { listenHostEvent } from "../windows/window-channel.ts";
@@ -109,6 +110,13 @@ export function subscribeAppStateBroadcast(): () => void {
           if (key === "version") continue;
           if (key === "filesTreeIntent") {
             next[key] = mergePeerTreeIntents(getAppStateSnapshot().filesTreeIntent, value, `window:${thisLabel}`);
+            continue;
+          }
+          if (key === "display" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+            next[key] = mergePeerDisplayPatch(
+              getAppStateSnapshot().display,
+              value as Record<string, unknown>,
+            );
             continue;
           }
           if (key === "hiddenProposalOverflows" && appStateUnwritten("hiddenProposalOverflows")) {
