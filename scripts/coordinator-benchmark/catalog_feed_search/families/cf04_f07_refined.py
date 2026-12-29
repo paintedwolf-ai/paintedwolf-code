@@ -185,7 +185,7 @@ from catalog_feed_search.families.cf04_common import (
     CF04SidecarClient, count_workspace_live_watchers, start_sidecar, wait_root_watch_state,
 )
 from catalog_feed_search.driver_sse import LiveSSESubscriber
-from catalog_feed_search.families.cf04_f07_refined import _wait_sse_path
+from catalog_feed_search.families.cf04_f07_refined import _wait_sse_path, outage_observed_in_polls
 from catalog_feed_search.live_controls import wait_catalog_settled
 
 def mountinfo_has(pid, target_str):
@@ -251,10 +251,7 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
 
         subprocess.run(["umount", "-l", str(mnt)], check=False)
 
-        explicit_outage_states = {"faulted", "unwatched"}
-        valid_during_polls = bool(during_samples) and all(s["status"] == 200 and s["watch_state"] is not None for s in during_samples)
-        remained_live_all_5s = valid_during_polls and all(s["watch_state"] == "live" for s in during_samples)
-        outage_detected = valid_during_polls and any(s["watch_state"] in explicit_outage_states for s in during_samples)
+        valid_during_polls, remained_live_all_5s, outage_detected = outage_observed_in_polls(during_samples)
         passed = bool(mi_before and not mi_during and mi_after) and bound and outage_detected
         passed = passed and (400 <= read_during.status < 600) and (400 <= browse_during.status < 600) and read_after.status == 200
         passed = passed and sse_ready and post_remount_sse_observed

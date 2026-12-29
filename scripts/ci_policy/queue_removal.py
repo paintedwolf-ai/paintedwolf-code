@@ -5,16 +5,21 @@ import os
 from ci_policy.github import api, pages
 
 
-FAILURE_REASONS = frozenset({'CI_FAILURE', 'CI_TIMEOUT'})
+FAILURE_REASONS = frozenset({'CI_FAILURE', 'CI_TIMEOUT', 'FAILED_CHECKS'})
 
 TIMELINE_QUERY = """
 query($owner: String!, $name: String!, $pr: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $pr) {
-      timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT], last: 20) {
+      timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT], last: 40) {
         nodes {
+          __typename
           ... on AddedToMergeQueueEvent {
             createdAt
+          }
+          ... on RemovedFromMergeQueueEvent {
+            createdAt
+            reason
           }
         }
       }
@@ -24,8 +29,12 @@ query($owner: String!, $name: String!, $pr: Int!) {
 """
 
 
-def stay_started_at(repository, number, removed_at=None):
-    """Newest AddedToMergeQueueEvent.createdAt before removal, or None when unavailable."""
+def _is_failure_reason(reason):
+    return str(reason or '').upper() in FAILURE_REASONS
+
+
+def latest_stay(repository, number):
+    """Return (enqueued_at, removed_at, removal_reason) for the newest removal and entry before it."""
     owner, name = repository.split('/', 1)
     data = api('graphql', 'POST', {
         'query': TIMELINE_QUERY,
@@ -34,13 +43,25 @@ def stay_started_at(repository, number, removed_at=None):
     nodes = ((((data or {}).get('data') or {}).get('repository') or {}).get('pullRequest') or {}).get(
         'timelineItems', {},
     ).get('nodes') or []
-    times = [node['createdAt'] for node in nodes if isinstance(node, dict) and node.get('createdAt')]
-    if removed_at:
-        times = [stamp for stamp in times if stamp <= removed_at]
-    return max(times) if times else None
+    added = []
+    removed = []
+    for node in nodes:
+        if not isinstance(node, dict) or not node.get('createdAt'):
+            continue
+        kind = node.get('__typename')
+        if kind == 'RemovedFromMergeQueueEvent' or (kind is None and 'reason' in node):
+            removed.append((node['createdAt'], node.get('reason')))
+        elif kind == 'AddedToMergeQueueEvent' or kind is None:
+            added.append(node['createdAt'])
+    if not removed:
+        return None, None, None
+    removed_at, removal_reason = max(removed, key=lambda item: item[0])
+    prior_added = [stamp for stamp in added if stamp <= removed_at]
+    enqueued_at = max(prior_added) if prior_added else None
+    return enqueued_at, removed_at, removal_reason
 
 
-def failed_group(repository, number, *, enqueued_at=None):
+def failed_group(repository, number, *, enqueued_at=None, removed_at=None):
     """The newest merge group run for this PR's current stay, when it has failed jobs."""
     if not enqueued_at:
         return None, []
@@ -48,22 +69,30 @@ def failed_group(repository, number, *, enqueued_at=None):
     runs = api(f'repos/{repository}/actions/workflows/ci.yml/runs?event=merge_group&per_page=100')['workflow_runs']
     for run in runs:
         if run['head_branch'].startswith(prefix):
-            if (run.get('created_at') or '') < enqueued_at:
+            created = run.get('created_at') or ''
+            if removed_at and created > removed_at:
+                continue
+            if created < enqueued_at:
                 return None, []
             jobs = pages(f'repos/{repository}/actions/runs/{run["id"]}/jobs', 'jobs')
             return run, sorted(job['name'] for job in jobs if job['conclusion'] == 'failure')
     return None, []
 
 
-def notify(repository, number, *, reason=None, removed_at=None, enqueued_at=None):
+def notify(repository, number, *, reason=None, enqueued_at=None, removed_at=None):
     # Only CI failures and timeouts in the current queue stay warrant a failure comment.
-    if str(reason or '').upper() not in FAILURE_REASONS:
+    if reason is not None and not _is_failure_reason(reason):
         return False
+    timeline_reason = None
     if enqueued_at is None:
-        enqueued_at = stay_started_at(repository, number, removed_at=removed_at)
+        enqueued_at, removed_at, timeline_reason = latest_stay(repository, number)
+        if timeline_reason is not None and not _is_failure_reason(timeline_reason):
+            return False
+    if not (_is_failure_reason(reason) or _is_failure_reason(timeline_reason)):
+        return False
     if not enqueued_at:
         return False
-    run, failed = failed_group(repository, number, enqueued_at=enqueued_at)
+    run, failed = failed_group(repository, number, enqueued_at=enqueued_at, removed_at=removed_at)
     # A manual removal or batch withdrawal has no failed job to report.
     if not failed:
         return False
@@ -80,12 +109,7 @@ def main(event_path=None, repository=None):
     with open(path, encoding='utf-8') as event:
         payload = json.load(event)
     pr = payload.get('pull_request') or {}
-    return notify(
-        repo,
-        pr['number'],
-        reason=payload.get('reason'),
-        removed_at=pr.get('updated_at'),
-    )
+    return notify(repo, pr['number'], reason=payload.get('reason'))
 
 
 if __name__ == '__main__':

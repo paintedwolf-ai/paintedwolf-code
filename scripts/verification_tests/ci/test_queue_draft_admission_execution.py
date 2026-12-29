@@ -176,16 +176,14 @@ class QueueRemovalTests(unittest.TestCase):
         from pathlib import Path
 
         jobs = [{'name': 'lint', 'conclusion': 'failure'}, {'name': 'native', 'conclusion': 'timed_out'}]
-        old_run = {**RUN, 'id': 7, 'created_at': '2026-10-01T12:00:00Z'}
-        new_run = {**RUN, 'id': 99, 'created_at': '2026-10-01T12:06:00Z'}
 
-        def run_entry(reason, timeline_times, runs):
+        def run_entry(number, reason, timeline_nodes, runs, *, updated_at='2026-12-25T00:00:00Z'):
             posted = []
 
             def api(path, method='GET', body=None):
                 if path == 'graphql':
                     return {'data': {'repository': {'pullRequest': {'timelineItems': {
-                        'nodes': [{'createdAt': ts} for ts in timeline_times],
+                        'nodes': timeline_nodes,
                     }}}}}
                 if method == 'POST':
                     posted.append((path, body['body']))
@@ -194,35 +192,72 @@ class QueueRemovalTests(unittest.TestCase):
 
             with tempfile.TemporaryDirectory() as directory:
                 event_file = Path(directory) / 'event.json'
-                event_file.write_text(json.dumps({
-                    'action': 'dequeued',
-                    'reason': reason,
-                    'pull_request': {'number': 12, 'updated_at': '2026-10-01T12:10:00Z'},
-                }))
+                payload = {'action': 'dequeued', 'pull_request': {'number': number, 'updated_at': updated_at}}
+                if reason is not None:
+                    payload['reason'] = reason
+                event_file.write_text(json.dumps(payload))
                 with patch.object(queue_removal, 'api', api), patch.object(queue_removal, 'pages', lambda *_: jobs):
                     result = queue_removal.main(str(event_file), 'o/r')
             return result, posted
 
-        # CI_FAILURE in current stay -> 1 comment.
-        ok, posted = run_entry('CI_FAILURE', ['2026-10-01T11:55:00Z', '2026-10-01T12:05:00Z'], [new_run, old_run])
+        # Single stay with stale pull_request.updated_at still uses timeline removal time.
+        pr4392_nodes = [
+            {'__typename': 'AddedToMergeQueueEvent', 'createdAt': '2026-12-25T03:47:42Z'},
+            {'__typename': 'RemovedFromMergeQueueEvent', 'createdAt': '2026-12-25T04:43:22Z', 'reason': 'failed_checks'},
+        ]
+        pr4392_run = {'id': 439201, 'head_branch': 'gh-readonly-queue/main/pr-4392-abc',
+                      'created_at': '2026-12-25T03:50:00Z', 'html_url': 'https://example.test/runs/439201'}
+        ok, posted = run_entry(4392, 'CI_FAILURE', pr4392_nodes, [pr4392_run], updated_at='2026-12-25T01:00:00Z')
         self.assertTrue(ok)
         self.assertEqual(len(posted), 1)
         self.assertIn('`lint` failed', posted[0][1])
 
+        # Timeline failed_checks alone (without event reason) also posts.
+        ok_tl, posted_tl = run_entry(4392, None, pr4392_nodes, [pr4392_run])
+        self.assertTrue(ok_tl)
+        self.assertEqual(len(posted_tl), 1)
+
+        # Second entry after removal still attributes the notice to the first stay.
+        pr4403_requeued_nodes = [
+            {'__typename': 'AddedToMergeQueueEvent', 'createdAt': '2026-12-25T12:02:10Z'},
+            {'__typename': 'RemovedFromMergeQueueEvent', 'createdAt': '2026-12-25T13:26:31Z', 'reason': 'failed_checks'},
+            {'__typename': 'AddedToMergeQueueEvent', 'createdAt': '2026-12-25T14:08:17Z'},
+        ]
+        pr4403_first_run = {'id': 440301, 'head_branch': 'gh-readonly-queue/main/pr-4403-abc',
+                            'created_at': '2026-12-25T12:15:00Z', 'html_url': 'https://example.test/runs/440301'}
+        pr4403_second_run = {'id': 440302, 'head_branch': 'gh-readonly-queue/main/pr-4403-def',
+                             'created_at': '2026-12-25T14:15:00Z', 'html_url': 'https://example.test/runs/440302'}
+        ok_4403, posted_4403 = run_entry(4403, 'CI_FAILURE', pr4403_requeued_nodes, [pr4403_second_run, pr4403_first_run])
+        self.assertTrue(ok_4403)
+        self.assertEqual(len(posted_4403), 1)
+        self.assertIn('https://example.test/runs/440301', posted_4403[0][1])
+
+        # Once a later stay ends in merged, no failure notice is posted.
+        pr4403_merged_nodes = pr4403_requeued_nodes + [
+            {'__typename': 'RemovedFromMergeQueueEvent', 'createdAt': '2026-12-25T15:23:10Z', 'reason': 'merged'},
+        ]
+        self.assertEqual(run_entry(4403, 'CI_FAILURE', pr4403_merged_nodes, [pr4403_first_run]), (False, []))
+
         # CI_TIMEOUT still names only failed jobs -> 1 comment.
-        ok_to, posted_to = run_entry('CI_TIMEOUT', ['2026-10-01T12:05:00Z'], [new_run])
+        pr4392_timeout_nodes = [
+            {'__typename': 'AddedToMergeQueueEvent', 'createdAt': '2026-12-25T03:47:42Z'},
+            {'__typename': 'RemovedFromMergeQueueEvent', 'createdAt': '2026-12-25T04:43:22Z', 'reason': 'ci_timeout'},
+        ]
+        ok_to, posted_to = run_entry(4392, 'CI_TIMEOUT', pr4392_timeout_nodes, [pr4392_run])
         self.assertTrue(ok_to)
         self.assertEqual(len(posted_to), 1)
         self.assertNotIn('native', posted_to[0][1])
 
         # MANUAL removal -> 0 comments.
-        self.assertEqual(run_entry('MANUAL', ['2026-10-01T12:05:00Z'], [new_run]), (False, []))
+        self.assertEqual(run_entry(4392, 'MANUAL', pr4392_nodes, [pr4392_run]), (False, []))
 
         # Failed merge group from an earlier stay -> 0 comments.
-        self.assertEqual(run_entry('CI_FAILURE', ['2026-10-01T12:05:00Z'], [old_run]), (False, []))
+        old_run = {'id': 439200, 'head_branch': 'gh-readonly-queue/main/pr-4392-old',
+                   'created_at': '2026-12-25T03:00:00Z', 'html_url': 'https://example.test/runs/439200'}
+        self.assertEqual(run_entry(4392, 'CI_FAILURE', pr4392_nodes, [old_run]), (False, []))
 
-        # No stay start time on timeline -> 0 comments.
-        self.assertEqual(run_entry('CI_FAILURE', [], [new_run]), (False, []))
+        # No removal or stay start time on timeline -> 0 comments.
+        self.assertEqual(run_entry(4392, 'CI_FAILURE', [], [pr4392_run]), (False, []))
 
 
 class MaintenancePublishTests(unittest.TestCase):
