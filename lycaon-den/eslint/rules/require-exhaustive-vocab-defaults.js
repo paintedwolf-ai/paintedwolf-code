@@ -160,9 +160,13 @@ function analyzeStatements(program, checker, statements) {
   return { canContinue, hasOrdinaryExit };
 }
 
-function analyzeStatement(program, checker, stmt) {
+function analyzeStatement(program, checker, stmt, loopLabels = new Set()) {
   if (ts.isBlock(stmt)) return analyzeStatements(program, checker, stmt.statements);
-  if (ts.isLabeledStatement(stmt)) return analyzeStatement(program, checker, stmt.statement);
+  if (ts.isLabeledStatement(stmt)) {
+    const nextLabels = new Set(loopLabels);
+    nextLabels.add(stmt.label.text);
+    return analyzeStatement(program, checker, stmt.statement, nextLabels);
+  }
   if (ts.isThrowStatement(stmt)) return { canContinue: false, hasOrdinaryExit: false };
   if (ts.isExpressionStatement(stmt)) {
     return isNeverReturningCall(checker, stmt.expression)
@@ -226,18 +230,24 @@ function analyzeStatement(program, checker, stmt) {
     ts.isWhileStatement(stmt) ||
     ts.isDoStatement(stmt)
   ) {
-    // Only an ordinary return inside the loop body exits the enclosing default clause;
-    // break/continue inside the loop remain local to the loop and allow continuation.
-    const hasOrdinaryReturn = containsOrdinaryReturn(program, checker, stmt.statement);
-    return { canContinue: true, hasOrdinaryExit: hasOrdinaryReturn };
+    // An ordinary return or a labeled break/continue targeting outside the loop
+    // exits the enclosing default clause; unlabeled and locally labeled jumps stay local.
+    const hasOrdinaryExit = loopHasOrdinaryExit(program, checker, stmt.statement, loopLabels);
+    return { canContinue: true, hasOrdinaryExit };
   }
   return { canContinue: true, hasOrdinaryExit: false };
 }
 
-function containsOrdinaryReturn(program, checker, root) {
+function loopHasOrdinaryExit(program, checker, root, outerLoopLabels) {
   let found = false;
-  const visit = (node) => {
+  const visit = (node, localLabels) => {
     if (found || ts.isFunctionLike(node)) return;
+    if (ts.isLabeledStatement(node)) {
+      const nextLabels = new Set(localLabels);
+      nextLabels.add(node.label.text);
+      visit(node.statement, nextLabels);
+      return;
+    }
     if (ts.isReturnStatement(node)) {
       const rejects =
         node.expression !== undefined &&
@@ -247,9 +257,15 @@ function containsOrdinaryReturn(program, checker, root) {
         return;
       }
     }
-    ts.forEachChild(node, visit);
+    if ((ts.isBreakStatement(node) || ts.isContinueStatement(node)) && node.label) {
+      if (!localLabels.has(node.label.text)) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, localLabels));
   };
-  visit(root);
+  visit(root, outerLoopLabels);
   return found;
 }
 
@@ -331,4 +347,7 @@ export const cases = [
   { code: "function f() { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (debug) return x; } throw new Error('bad'); } }", errors: 1 },
   { code: "function f() { switch (status) { case IDLE: return 1; default: while (debug) { if (debug) return 0; } throw new Error('bad'); } }", errors: 1 },
   { code: "function f() { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) break; } throw new Error('bad'); } }", errors: 0 },
+  { code: "function f() { outer: switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) break outer; } throw new Error('bad'); } }", errors: 1 },
+  { code: "function f() { outer: for (const y of [0]) { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) continue outer; } throw new Error('bad'); } } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: inner: for (const x of [0]) { if (x > 0) break inner; } throw new Error('bad'); } }", errors: 0 },
 ].map((entry) => ({ ...entry, file: "src/api/http.ts", code: DECLARATIONS + entry.code }));

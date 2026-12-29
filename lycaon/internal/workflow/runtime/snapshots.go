@@ -129,6 +129,7 @@ func (m *Snapshots) Project(
 		snap.ReportDocumentEnabled = manifest.ReportEnabled() && snap.PhaseOwesReport
 		snap.CloseoutRetries = def.CloseoutRetries
 		snap.PhaseHumanApproval = def.HumanApproval != nil
+		snap.PhaseRequireThreatModel = def.Fanout.RequireThreatModel
 		if brief := manifest.ReportBrief(); snap.ReportDocumentEnabled && brief != nil {
 			snap.ReportRating = &inject.ReportRatingView{Question: brief.Question, Levels: strings.Join(brief.LevelLabels(), ", "), Dimensions: brief.DimensionIDs(), Questions: brief.PromptText()}
 		}
