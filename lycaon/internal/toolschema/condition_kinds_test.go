@@ -104,6 +104,25 @@ func TestConditionKindDeclarationsRefuseIncoherentEntries(t *testing.T) {
 	}
 }
 
+func TestConditionKindEnumRejectsNonStringValues(t *testing.T) {
+	for name, data := range conditionKindUnits(t) {
+		var doc map[string]any
+		testutil.FailErr(t, "unmarshal "+name, yaml.Unmarshal(data, &doc))
+		schema := doc["schema"].(map[string]any)
+		props := schema["properties"].(map[string]any)
+		conds := props["conditions"].(map[string]any)
+		items := conds["items"].(map[string]any)
+		itemProps := items["properties"].(map[string]any)
+		kind := itemProps["kind"].(map[string]any)
+		kind["enum"] = append(kind["enum"].([]any), 42)
+		mutated, err := yaml.Marshal(doc)
+		testutil.FailErr(t, "marshal "+name, err)
+		if _, err := toolschema.ParseEntry(name, mutated); err == nil {
+			t.Errorf("%s: non-string value in conditions kind enum was accepted", name)
+		}
+	}
+}
+
 func asStrings(v any) []any {
 	items, _ := v.([]any)
 	return append([]any(nil), items...)

@@ -187,6 +187,32 @@ func TestInstalledModeRequiresAnAccountWithoutReleaseConfiguration(t *testing.T)
 	}
 }
 
+func TestNewRunStateInstalledCleansUpCreatedConfigDirOnFixtureFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := filepath.Join(home, ".config", configdir.DirNameProd)
+	bin := filepath.Join(t.TempDir(), "sidecar")
+	testutil.FailErr(t, "write sidecar script", os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700))
+
+	if _, err := newRunState(runConfig{binary: bin, scale: "bogus", installed: true}); err == nil {
+		t.Fatal("expected unknown scale to fail newRunState")
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("newRunState left installed configDir behind after buildFixture failure: %v", err)
+	}
+
+	// A pre-existing configuration directory must be refused and left untouched.
+	marker := filepath.Join(root, "keep.txt")
+	testutil.FailErr(t, "create pre-existing configDir", os.MkdirAll(root, 0o700))
+	testutil.FailErr(t, "write marker in pre-existing configDir", os.WriteFile(marker, []byte("keep"), 0o600))
+	if _, err := newRunState(runConfig{binary: bin, scale: "bogus", installed: true}); err == nil {
+		t.Fatal("expected pre-existing configDir to be refused")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("pre-existing configDir marker was removed: %v", err)
+	}
+}
+
 func TestInstalledWorkloadRunsQueriesWithoutPrompts(t *testing.T) {
 	failQueries := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -27,16 +27,23 @@ const sourceRootArgument = "root"
 
 // ConditionKindEnum returns the kinds a schema's conditions items enumerate.
 func ConditionKindEnum(schema map[string]any) []string {
+	out, _ := conditionKindEnumChecked(schema)
+	return out
+}
+
+func conditionKindEnumChecked(schema map[string]any) ([]string, error) {
 	props, _ := conditionItem(schema)["properties"].(map[string]any)
 	kind, _ := props[conditionKindArgument].(map[string]any)
 	values, _ := kind["enum"].([]any)
 	out := make([]string, 0, len(values))
 	for _, value := range values {
-		if s, ok := value.(string); ok {
-			out = append(out, s)
+		s, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("conditions kind enum contains non-string value %v (%T)", value, value)
 		}
+		out = append(out, s)
 	}
-	return out
+	return out, nil
 }
 
 // ConditionArguments returns the fields a schema's conditions items declare.
@@ -60,10 +67,13 @@ func conditionItem(schema map[string]any) map[string]any {
 // does not enumerate, an argument the condition items do not declare, or an
 // incoherent property combination.
 func validateConditionKinds(entry Entry) error {
+	enum, err := conditionKindEnumChecked(entry.Schema)
+	if err != nil {
+		return err
+	}
 	if len(entry.ConditionKinds) == 0 {
 		return nil
 	}
-	enum := ConditionKindEnum(entry.Schema)
 	arguments := ConditionArguments(entry.Schema)
 	for kind, decl := range entry.ConditionKinds {
 		if !slices.Contains(enum, kind) {
