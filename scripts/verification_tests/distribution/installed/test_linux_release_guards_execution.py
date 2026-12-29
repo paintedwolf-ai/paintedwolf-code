@@ -98,7 +98,7 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
                     patch.object(execution, "execute_case", side_effect=fake_execute_case):
                 report = execution.execute(
                     catalog=catalog,
-                    final={},
+                    final={"artifacts": [artifact]},
                     source="0" * 40,
                     artifact_id="native-deb-amd64.deb",
                     file_root=Path(tmp),
@@ -110,7 +110,7 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
                     variant_id="var-1",
                     snapshot={"kind": "dpkg", "value": "0" * 64},
                 )
-            self.assertEqual(report["rows"][0]["status"], "failed")
+            self.assertEqual(report["results"][0]["status"], "failed")
             self.assertEqual(partial_path.read_text(encoding="utf-8"), "partial-output\n")
             failure_doc = json.loads((partial_path.parent / "driver-failure.json").read_text(encoding="utf-8"))
             self.assertEqual(failure_doc["reason"], "case-time-budget-exceeded")
@@ -218,7 +218,7 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             turn = MagicMock()
             turn.__enter__.return_value = turn
             turn.__exit__.return_value = False
-            turn.session_id = "sess-1"
+            turn.session_id = "00000000-0000-4000-8000-000000000001"
             turn.observations = {}
             turn.app = app
             turn.wait.return_value = [
