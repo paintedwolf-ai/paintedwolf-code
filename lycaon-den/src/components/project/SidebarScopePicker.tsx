@@ -213,8 +213,8 @@ export function SidebarScopePicker(props: Props) {
   const availability = createMemo(() => ({ chatSelected: selectedChat() != null, commitAvailable: commitAvailable() }));
   const offered = (scope: ReviewLensScope) => reviewScopeAvailable(scope, availability());
 
-  let currentPinsTarget: { client: LycaonClient | undefined; projectId: string } = {
-    client: undefined,
+  let currentPinsTarget: { client: LycaonClient | null | undefined; projectId: string } = {
+    client: null,
     projectId: "",
   };
   const pinsLoadOp = new LatestOperation({
