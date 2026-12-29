@@ -203,7 +203,7 @@ window.__scrollThread = {
     }
     if (!on) return true;
     const row = [...v.querySelectorAll(".transcript-viewport-row")].at(-1);
-    if (!row) return false;
+    if (!row || !row.isConnected) return false;
     let n = 0;
     let wheelAt = -Infinity;
     const flap = () => {
@@ -248,7 +248,7 @@ window.__scrollThread = {
   /** Grows the newest row every frame for `ms`, as a streaming reply does. */
   streamTail(ms) {
     const row = [...this.stream().querySelectorAll(".transcript-viewport-row")].at(-1);
-    if (!row) return false;
+    if (!row || !row.isConnected) return false;
     const body = document.createElement("div");
     row.append(body);
     const end = performance.now() + ms;
@@ -276,7 +276,8 @@ window.__scrollThread = {
       this.above = undefined;
     }
     if (!delta) return true;
-    const rows = new Set(v.querySelectorAll(".transcript-viewport-row"));
+    const rows = new Set([...v.querySelectorAll(".transcript-viewport-row")].filter((r) => r.isConnected));
+    if (rows.size === 0) return false;
     // Rows that settle shorter mount tall, before any glide starts.
     if (delta < 0) for (const row of rows) row.style.paddingTop = `${-delta}px`;
     const pending = new Set(rows);
@@ -390,17 +391,21 @@ window.__scrollThread = {
     return `${open ? "close" : "open"} ${el.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}`;
   },
 
-  /** A pointer-shaped press on the newest visible disclosure; returns its label. */
-  pressNewestDisclosure() {
+  /** A pointer-shaped press on the newest visible disclosure; returns observed state change after next frame. */
+  async pressNewestDisclosure() {
     const v = this.stream();
     const vr = v.getBoundingClientRect();
     const el = [...v.querySelectorAll("summary, [aria-expanded]")]
       .filter((e) => {
         const r = e.getBoundingClientRect();
-        return r.top > vr.top && r.bottom < vr.bottom;
+        return e.isConnected && r.top > vr.top && r.bottom < vr.bottom;
       })
       .at(-1);
-    if (!el) return "none";
+    if (!el) return { pressed: false, label: "none", changed: false };
+    const readState = () => (el.tagName === "SUMMARY"
+      ? String(Boolean(el.closest("details")?.open))
+      : String(el.getAttribute("aria-expanded")));
+    const before = readState();
     const r = el.getBoundingClientRect();
     const init = { bubbles: true, cancelable: true, detail: 1, clientX: r.left + 40, clientY: r.top + r.height / 2, view: window };
     el.dispatchEvent(new PointerEvent("pointerdown", { ...init, pointerType: "mouse" }));
@@ -408,7 +413,15 @@ window.__scrollThread = {
     el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerType: "mouse" }));
     el.dispatchEvent(new MouseEvent("mouseup", init));
     el.dispatchEvent(new MouseEvent("click", init));
-    return el.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
+    const deadline = performance.now() + 600;
+    let after = before;
+    while (performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      after = readState();
+      if (after !== before) break;
+    }
+    const label = el.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
+    return { pressed: true, label, changed: before !== after, before, after };
   },
 };
 true;

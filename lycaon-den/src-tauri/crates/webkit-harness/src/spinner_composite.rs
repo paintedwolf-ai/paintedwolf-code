@@ -161,7 +161,7 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
         eprintln!("FAIL: {HIDDEN}");
         return 1;
     }
-    let mut processes = LoadProcesses(Vec::new());
+    let mut processes = LoadProcesses::new();
     if let Some(Load::Cpu) = load {
         start_load(&den, Load::Cpu, &mut processes);
     }
@@ -300,17 +300,68 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
             .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
     }
     // A load run qualifies its verdicts, not its sample count, since the load may
-    // slow sampling; it must still reach the park's conditions read.
-    let enough = evidence.checked >= evidence.required_checked && (load.is_none() || evidence.host_conditions.is_some());
-    let passed = evidence.failures == 0 && enough && evidence.woke;
+    // slow sampling; it must still observe at least one judged rotation advance
+    // and reach the park's conditions read.
+    let advanced = evidence.rotations.get("advanced").copied().unwrap_or(0);
+    let passed = evaluate_verdict(&evidence, load);
     println!("SPINNER_COMPOSITE_EVIDENCE:{}", serde_json::to_string(&evidence).expect("encode evidence"));
     if passed {
         0
     } else {
         eprintln!(
-            "FAIL: {} failing samples, {} checked of {} required, resumed={}",
-            evidence.failures, evidence.checked, evidence.required_checked, evidence.woke
+            "FAIL: {} failing samples, {} checked of {} required, {} judged advances, resumed={}",
+            evidence.failures, evidence.checked, evidence.required_checked, advanced, evidence.woke
         );
         1
+    }
+}
+
+fn evaluate_verdict(evidence: &Evidence, load: Option<Load>) -> bool {
+    let advanced = evidence.rotations.get("advanced").copied().unwrap_or(0);
+    let enough = evidence.checked >= evidence.required_checked
+        && evidence.checked >= 1
+        && advanced >= 1
+        && (load.is_none() || evidence.host_conditions.is_some());
+    evidence.failures == 0 && enough && evidence.woke
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_requires_judged_rotation_advance_with_and_without_load() {
+        let mut no_load = Evidence {
+            required_checked: REQUIRED_CHECKED,
+            checked: REQUIRED_CHECKED,
+            woke: true,
+            ..Evidence::default()
+        };
+        no_load.rotations.insert("first", 1);
+        no_load.rotations.insert("unjudged", REQUIRED_CHECKED - 1);
+        assert!(!evaluate_verdict(&no_load, None), "zero judged advances must fail without load");
+
+        no_load.rotations.insert("advanced", 1);
+        assert!(evaluate_verdict(&no_load, None), "judged advance with required checks must pass");
+
+        let mut under_load = Evidence {
+            required_checked: 0,
+            load: Some("cpu"),
+            host_conditions: Some(host_conditions::HostConditions::Unsupported),
+            woke: true,
+            ..Evidence::default()
+        };
+        assert!(!evaluate_verdict(&under_load, Some(Load::Cpu)), "zero checked samples must fail under load");
+
+        under_load.checked = 5;
+        under_load.rotations.insert("first", 1);
+        under_load.rotations.insert("unjudged", 4);
+        assert!(!evaluate_verdict(&under_load, Some(Load::Cpu)), "zero judged advances must fail under load");
+
+        under_load.rotations.insert("advanced", 1);
+        assert!(evaluate_verdict(&under_load, Some(Load::Cpu)), "judged advance under load with conditions must pass");
+
+        under_load.host_conditions = None;
+        assert!(!evaluate_verdict(&under_load, Some(Load::Cpu)), "missing host conditions must fail under load");
     }
 }

@@ -34,10 +34,20 @@ impl Load {
 }
 
 
+struct ManagedChild {
+    child: std::process::Child,
+    exited: bool,
+}
+
 /// Load processes this run started, stopped by PID when it ends.
-pub(crate) struct LoadProcesses(pub(crate) Vec<std::process::Child>);
+#[derive(Default)]
+pub(crate) struct LoadProcesses(Vec<ManagedChild>);
 
 impl LoadProcesses {
+    pub(crate) fn new() -> Self {
+        Self(Vec::new())
+    }
+
     fn spawn(&mut self, program: &str, args: &[&str]) {
         let child = std::process::Command::new(program)
             .args(args)
@@ -45,23 +55,53 @@ impl LoadProcesses {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap_or_else(|error| panic!("start {program}: {error}"));
-        self.0.push(child);
+        self.0.push(ManagedChild {
+            child,
+            exited: false,
+        });
     }
 
     /// Whether every load process is still running, so the load was applied.
     pub(crate) fn all_running(&mut self) -> bool {
-        self.0.iter_mut().all(|child| matches!(child.try_wait(), Ok(None)))
+        let mut running = true;
+        for entry in &mut self.0 {
+            if entry.exited {
+                running = false;
+                continue;
+            }
+            if !matches!(entry.child.try_wait(), Ok(None)) {
+                entry.exited = true;
+                running = false;
+            }
+        }
+        running
+    }
+
+    /// Signals only children confirmed still running and reaps them, returning how many were signaled.
+    fn stop_running(&mut self) -> usize {
+        let mut signaled = 0;
+        for entry in &mut self.0 {
+            if entry.exited {
+                continue;
+            }
+            if !matches!(entry.child.try_wait(), Ok(None)) {
+                entry.exited = true;
+                continue;
+            }
+            // SIGTERM, which sudo relays to the process it runs; SIGKILL would orphan it.
+            // SAFETY: the PID is this run's own child, confirmed unreaped above.
+            unsafe { libc::kill(entry.child.id() as libc::pid_t, libc::SIGTERM) };
+            let _ = entry.child.wait();
+            entry.exited = true;
+            signaled += 1;
+        }
+        signaled
     }
 }
 
 impl Drop for LoadProcesses {
     fn drop(&mut self) {
-        for child in &mut self.0 {
-            // SIGTERM, which sudo relays to the process it runs; SIGKILL would orphan it.
-            // SAFETY: the PID is this run's own child, not yet reaped.
-            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
-            let _ = child.wait();
-        }
+        let _ = self.stop_running();
     }
 }
 
@@ -79,5 +119,29 @@ pub(crate) fn start_load(den: &Driver, load: Load, processes: &mut LoadProcesses
         // Simulating pressure needs root; `sudo -n` fails at once rather than prompt.
         // The simulation holds for the rest of the park, then resets itself.
         Load::Memory => processes.spawn("sudo", &["-n", "memory_pressure", "-S", "-l", "critical", "-s", "75"]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn already_exited_child_is_not_signaled_on_stop() {
+        let mut processes = LoadProcesses::new();
+        processes.spawn("true", &[]);
+        while processes.all_running() {
+            std::thread::yield_now();
+        }
+        assert_eq!(processes.stop_running(), 0, "reaped child must not be signaled");
+    }
+
+    #[test]
+    fn running_child_is_signaled_and_reaped_once() {
+        let mut processes = LoadProcesses::new();
+        processes.spawn("sleep", &["60"]);
+        assert!(processes.all_running(), "sleep child should still be running");
+        assert_eq!(processes.stop_running(), 1, "running child must be signaled once");
+        assert_eq!(processes.stop_running(), 0, "already stopped child must not be signaled again");
     }
 }
