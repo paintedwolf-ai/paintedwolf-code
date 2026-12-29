@@ -47,6 +47,7 @@ export function EditReviewSettingsPanel(props: Props) {
   let inFlightSaves = 0;
   let failedVersion: number | undefined;
   let lastScopeKey: string | undefined;
+  let lastScopeProjectId: string | undefined;
   let lastReview: ReviewSettingsResponse | undefined;
 
   const syncRulesFromReview = (next: ContentReviewRule[]) => {
@@ -68,27 +69,89 @@ export function EditReviewSettingsPanel(props: Props) {
     setRulesSignal((previous) => (typeof next === "function" ? next(previous) : next));
   };
 
-  const activeScope = () =>
-    resolveEditorSettingsScope(
+  const activeScope = () => {
+    if (props.alwaysProjectScope && props.projectId !== undefined) {
+      const id = props.projectId.trim();
+      if (!id || !props.projects.state.projects.some((entry) => entry.id === id)) {
+        return null;
+      }
+    }
+    return resolveEditorSettingsScope(
       props.alwaysProjectScope,
       undefined,
       props.projects.state.projects,
       props.projectId,
     );
-  const activeScopeKey = () => activeScope().projectId ?? "global";
-  const expectedScopeName = () => (activeScope().projectId ? "project" : "global");
+  };
+  const activeScopeKey = () => {
+    const scope = activeScope();
+    return scope ? (scope.projectId ?? "global") : "unresolved";
+  };
+  const expectedScopeName = () => {
+    const scope = activeScope();
+    return scope ? (scope.projectId ? "project" : "global") : null;
+  };
   const reviewIsStale = () => {
     const review = props.settingsStore.state.review;
     return review != null && review === staleReview();
   };
   const reviewMatchesActiveScope = () => {
+    const expected = expectedScopeName();
     const review = props.settingsStore.state.review;
-    if (!review || reviewIsStale()) return false;
-    return review.scope === expectedScopeName();
+    if (!expected || !review || reviewIsStale()) return false;
+    return review.scope === expected;
   };
   const rejected = () => (reviewIsStale() ? [] : props.settingsStore.state.review?.rejected ?? []);
   const inheritedRules = () =>
     reviewMatchesActiveScope() ? props.settingsStore.state.review?.inherited_review_paths ?? [] : [];
+
+  const saveReviewForScope = async (
+    projectId: string | undefined,
+    saveScopeKey: string,
+    currentReview: ReviewSettingsResponse,
+    payloadRules: ContentReviewRule[],
+    savedVersion: number,
+  ) => {
+    props.settingsStore.actions.setError(undefined);
+    inFlightSaves += 1;
+    try {
+      const updated = await props.client.updateReviewSettings(
+        {
+          review_paths: payloadRules,
+          ...(currentReview.revision ? { expected_revision: currentReview.revision } : {}),
+        },
+        projectId,
+      );
+      if (activeScopeKey() !== saveScopeKey) return;
+      baseRulesJson = JSON.stringify(ownedRulesOf(updated));
+      if (draftVersion === savedVersion) {
+        lastSyncedVersion = savedVersion;
+      }
+      props.settingsStore.actions.setReview(updated);
+    } catch (err) {
+      if (activeScopeKey() !== saveScopeKey) return;
+      failedVersion = savedVersion;
+      if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
+        try {
+          const refreshed = await props.client.getReviewSettings(projectId);
+          if (activeScopeKey() === saveScopeKey) {
+            baseRulesJson = JSON.stringify(ownedRulesOf(refreshed));
+            if (draftVersion === savedVersion) {
+              lastSyncedVersion = savedVersion;
+            }
+            props.settingsStore.actions.setReview(refreshed);
+          }
+        } catch {
+          // Keep conflict error visible even if reload fails.
+        }
+      }
+      props.settingsStore.actions.setError(
+        err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      inFlightSaves -= 1;
+    }
+  };
 
   const autoSave = createSettingsAutoSave({
     isReady: () => reviewMatchesActiveScope() && rejected().length === 0,
@@ -101,70 +164,55 @@ export function EditReviewSettingsPanel(props: Props) {
     },
     save: async () => {
       if (!reviewMatchesActiveScope()) return;
-      const { projectId } = activeScope();
+      const scope = activeScope();
+      if (!scope) return;
+      const { projectId } = scope;
       const saveScopeKey = projectId ?? "global";
       const currentReview = props.settingsStore.state.review;
       if (!currentReview || currentReview.scope !== (projectId ? "project" : "global")) return;
       const savedVersion = draftVersion;
       const payloadRules = cloneRules(rules());
-      props.settingsStore.actions.setError(undefined);
-      inFlightSaves += 1;
-      try {
-        const updated = await props.client.updateReviewSettings(
-          {
-            review_paths: payloadRules,
-            ...(currentReview.revision ? { expected_revision: currentReview.revision } : {}),
-          },
-          projectId,
-        );
-        if (activeScopeKey() !== saveScopeKey) return;
-        baseRulesJson = JSON.stringify(ownedRulesOf(updated));
-        if (draftVersion === savedVersion) {
-          lastSyncedVersion = savedVersion;
-        }
-        props.settingsStore.actions.setReview(updated);
-      } catch (err) {
-        if (activeScopeKey() !== saveScopeKey) return;
-        failedVersion = savedVersion;
-        if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
-          try {
-            const refreshed = await props.client.getReviewSettings(projectId);
-            if (activeScopeKey() === saveScopeKey) {
-              baseRulesJson = JSON.stringify(ownedRulesOf(refreshed));
-              if (draftVersion === savedVersion) {
-                lastSyncedVersion = savedVersion;
-              }
-              props.settingsStore.actions.setReview(refreshed);
-            }
-          } catch {
-            // Keep conflict error visible even if reload fails.
-          }
-        }
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      } finally {
-        inFlightSaves -= 1;
-      }
+      await saveReviewForScope(projectId, saveScopeKey, currentReview, payloadRules, savedVersion);
     },
   });
 
   createEffect(
-    () => [props.settingsStore.state.review, activeScopeKey()] as const,
-    ([review, scopeKey]) => {
+    () => [props.settingsStore.state.review, activeScopeKey(), activeScope()?.projectId] as const,
+    ([review, scopeKey, scopeProjectId]) => {
       const scopeChanged = lastScopeKey !== undefined && lastScopeKey !== scopeKey;
+      const prevScopeKey = lastScopeKey;
+      const prevProjectId = lastScopeProjectId;
       const prevReview = lastReview;
+      const prevWasStale = prevReview != null && prevReview === currentStaleReview;
       lastScopeKey = scopeKey;
+      lastScopeProjectId = scopeProjectId;
       lastReview = review;
 
       if (scopeChanged) {
+        const prevRules = cloneRules(untrack(rules));
+        const prevExpectedScope = prevProjectId ? "project" : "global";
+        const prevValid =
+          prevScopeKey !== undefined &&
+          prevScopeKey !== "unresolved" &&
+          prevReview != null &&
+          !prevWasStale &&
+          prevReview.scope === prevExpectedScope &&
+          (prevReview.rejected?.length ?? 0) === 0 &&
+          (failedVersion === undefined || draftVersion !== failedVersion) &&
+          JSON.stringify(ownedRulesOf(prevReview)) !== JSON.stringify(prevRules);
+        if (autoSave.hasPending() && prevValid && prevScopeKey !== undefined) {
+          autoSave.cancel();
+          void saveReviewForScope(prevProjectId, prevScopeKey, prevReview, prevRules, draftVersion);
+        }
         const isStaleFromPreviousScope = review != null && review === prevReview;
         setStaleReview(isStaleFromPreviousScope ? review : undefined);
         failedVersion = undefined;
+        const expected = scopeKey === "global" ? "global" : scopeKey === "unresolved" ? null : "project";
         const matches =
+          expected !== null &&
           !isStaleFromPreviousScope &&
           review != null &&
-          review.scope === (scopeKey === "global" ? "global" : "project");
+          review.scope === expected;
         syncRulesFromReview(matches ? ownedRulesOf(review) : []);
         return;
       }
@@ -172,10 +220,12 @@ export function EditReviewSettingsPanel(props: Props) {
       if (currentStaleReview !== undefined && review !== currentStaleReview) {
         setStaleReview(undefined);
       }
+      const expected = scopeKey === "global" ? "global" : scopeKey === "unresolved" ? null : "project";
       const matchesScope =
+        expected !== null &&
         review != null &&
         review !== currentStaleReview &&
-        (review.scope === (scopeKey === "global" ? "global" : "project") || (review.rejected?.length ?? 0) > 0);
+        (review.scope === expected || (review.rejected?.length ?? 0) > 0);
       const draftMatchesBase =
         inFlightSaves === 0 && JSON.stringify(untrack(rules)) === baseRulesJson;
       if (matchesScope && (draftVersion === lastSyncedVersion || draftMatchesBase)) {

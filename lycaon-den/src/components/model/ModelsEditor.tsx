@@ -98,15 +98,19 @@ export function ModelsEditor(props: Props) {
       const policy = draft();
       if (!policy) return;
       props.settingsStore.actions.setError(undefined);
+      const { projectId } = projectScope();
       try {
-        const { projectId } = projectScope();
         const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
         const updated = await props.client.updateModelPolicySettings(patch, projectId);
-        props.settingsStore.actions.setModelPolicy(updated);
+        if (projectScope().projectId === projectId) {
+          props.settingsStore.actions.setModelPolicy(updated);
+        }
       } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
+        if (projectScope().projectId === projectId) {
+          props.settingsStore.actions.setError(
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
     },
   });
