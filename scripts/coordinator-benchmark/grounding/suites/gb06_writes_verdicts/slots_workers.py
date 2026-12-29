@@ -397,26 +397,6 @@ def _run_surface_slot(
 ) -> dict[str, Any]:
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
-    # Unaccepted complete_leg reports remain child-local (worker/failed_attempt_result.go,
-    # workercloseout/worker_outcome.go); only record_finding writes to the findings table.
-    if selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
-        return {
-            "session_id": None,
-            "child_session_id": None,
-            "status": "unavailable",
-            "passed": False,
-            "divergences": [],
-            "unavailable_reason": "product_does_not_persist_unaccepted_complete_leg_findings",
-            "d10_before": {},
-            "d10_after": {},
-            "d10_delta": {},
-            "d10_root_delta": {},
-            "worker_report_refusals": None,
-            "observed_codes": [],
-            "verdict_receipts": [],
-            "deprecated_compat_code": None,
-            "stored_findings_count": 0,
-        }
     if selector == "W04-03-held-interactive-terminal-snapshot":
         return {
             "session_id": "",
