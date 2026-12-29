@@ -735,8 +735,8 @@ describe("inline edit and rename ownership and cancellation", () => {
         anchor: { top: 0, left: 0, width: 300 },
       });
       setInlineEditRunning(true, "Rewriting selection…");
-      setInlineEditDispatched(inlineEditOpenId());
     });
+    flush(() => setInlineEditDispatched(inlineEditOpenId()));
     expect(inlineEditDispatched()).toBe(true);
 
     flush(() => setInlineEditError("No changes were made"));

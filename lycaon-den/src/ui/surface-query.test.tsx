@@ -271,6 +271,7 @@ describe("surface queries", () => {
     const displayed = query.captureDisplayed();
     expect(displayed.source?.key).toBe("page:0");
     displayed.publish("loaded:page:0+more");
+    flush();
     expect(query.value()).toBe("loaded:page:0+more");
   });
 });
