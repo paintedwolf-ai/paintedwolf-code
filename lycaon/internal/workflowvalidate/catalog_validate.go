@@ -77,11 +77,7 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 					map[string]any{"detail": err.Error()})))
 				continue
 			}
-			// Validate reachability before orphan phases are pruned.
-			for _, d := range workflowvalidation.ValidatePhaseReachability(m) {
-				out = append(out, workflowdiag.InFile(p, d))
-			}
-			eff, err := resolveAgainstBase(m, base)
+			eff, err := resolveAgainstBaseUnpruned(m, base)
 			if err != nil {
 				out = append(out, extendsDiags(p, err)...)
 				continue
@@ -102,6 +98,19 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 	if err := assertSourceBijection(reg, sources); err != nil {
 		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "catalog", //nolint:nilerr // the bijection error is returned as a api.ComposeValidationError, which is this API's error channel
 			map[string]any{"detail": err.Error()})}, nil
+	}
+
+	var projectDir string
+	if opts.Mode == ModeProject {
+		projectDir = opts.ProjectDir
+		if projectDir == "" {
+			projectDir = "."
+		}
+	}
+	rawCatalog, _, rawErr := workflowdef.LoadRawCatalogWithSources(projectDir)
+	if rawErr != nil {
+		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "catalog", //nolint:nilerr // the load error is returned as a api.ComposeValidationError, which is this API's error channel
+			map[string]any{"detail": rawErr.Error()})}, nil
 	}
 
 	ruleConfigs, err := rules.LoadBundledRuleConfigs()
@@ -134,7 +143,13 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 			out = append(out, checkArchivedGuidance(path, m)...)
 			continue
 		}
-		out = append(out, validateOne(opts, condReg, agents, path, m, src.Origin == workflowdef.OriginOverlay)...)
+		target := m
+		if rawM, ok := rawCatalog[key]; ok {
+			if unpruned, err := workflowdef.ResolveManifestChainUnpruned(rawM, rawCatalog); err == nil {
+				target = unpruned
+			}
+		}
+		out = append(out, validateOne(opts, condReg, agents, path, target, src.Origin == workflowdef.OriginOverlay)...)
 	}
 
 	if opts.Mode == ModeBundled {
@@ -157,6 +172,9 @@ func validateOne(
 	overlayRules bool,
 ) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
+	for _, d := range validateManifestContract(m) {
+		out = append(out, workflowdiag.InFile(path, d))
+	}
 	for _, d := range workflowvalidation.ValidateComposeManifest(condReg, shippedObligationSpecs(), m) {
 		out = append(out, workflowdiag.InFile(path, d))
 	}
@@ -185,7 +203,51 @@ func validateOne(
 	return out
 }
 
-func resolveAgainstBase(m workflowdef.Manifest, base *workflowdef.Registry) (workflowdef.Manifest, error) {
+// validateManifestContract enforces manifest-level load contracts shared with
+// ResolveAllManifests without duplicating dangling-target errors already
+// emitted by ValidatePhaseReachability.
+func validateManifestContract(m workflowdef.Manifest) []api.ComposeValidationError {
+	var out []api.ComposeValidationError
+	if m.Request == nil {
+		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "request",
+			map[string]any{"detail": fmt.Sprintf("workflow manifest %s: request required", m.ID)}))
+	}
+	for _, phase := range m.PhaseDefs {
+		if phase.ReviewLoop != nil && phase.ReviewLoop.ReconcilesPhase != "" {
+			target, ok := m.PhaseByID(phase.ReviewLoop.ReconcilesPhase)
+			if !ok || target.ID == phase.ID || target.ReviewLoop == nil {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"),
+					fmt.Sprintf("phases[%s].review_loop.reconciles_phase", phase.ID),
+					map[string]any{"detail": fmt.Sprintf("phase %q: reconciles_phase must reference a different review phase", phase.ID)}))
+			} else if len(phase.ReviewLoop.CoverageReviewers) > 0 && !target.ReviewLoop.CarriesCoverage() {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"),
+					fmt.Sprintf("phases[%s].review_loop.reconciles_phase", phase.ID),
+					map[string]any{"detail": fmt.Sprintf("phase %q: coverage reviewers require a reconciled coverage verdict", phase.ID)}))
+			}
+		}
+		for _, link := range []struct{ field, target string }{
+			{field: "next", target: strings.TrimSpace(phase.Next)},
+			{field: "child_next", target: strings.TrimSpace(phase.ChildNext)},
+		} {
+			if link.target == "" {
+				continue
+			}
+			if phase.Terminal {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"),
+					fmt.Sprintf("phases[%s].%s", phase.ID, link.field),
+					map[string]any{"detail": fmt.Sprintf("workflow manifest %s: terminal phase %q cannot declare %s", m.ID, phase.ID, link.field)}))
+			}
+			if link.field == "child_next" && link.target == phase.ID {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"),
+					fmt.Sprintf("phases[%s].child_next", phase.ID),
+					map[string]any{"detail": fmt.Sprintf("workflow manifest %s: phase %q child_next must leave the phase", m.ID, phase.ID)}))
+			}
+		}
+	}
+	return out
+}
+
+func resolveAgainstBaseUnpruned(m workflowdef.Manifest, base *workflowdef.Registry) (workflowdef.Manifest, error) {
 	catalog := map[string]workflowdef.Manifest{}
 	if base != nil {
 		for k, v := range base.All() {
@@ -194,7 +256,7 @@ func resolveAgainstBase(m workflowdef.Manifest, base *workflowdef.Registry) (wor
 	}
 	key := m.ID + "@" + m.Version
 	catalog[key] = m
-	return workflowdef.ResolveManifestChain(m, catalog)
+	return workflowdef.ResolveManifestChainUnpruned(m, catalog)
 }
 
 func extendsDiags(path string, err error) []api.ComposeValidationError {
