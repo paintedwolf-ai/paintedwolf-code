@@ -38,8 +38,8 @@ func TestManagerPopStashPreservesEntryOnConflict(t *testing.T) {
 	gittest.Run(t, dir, "add", "shared.txt")
 	gittest.Run(t, dir, "commit", "-m", "conflicting commit")
 
-	res, err := mgr.PopStash(t.Context(), dir, "stash@{0}", false)
-	testutil.FailErr(t, "PopStash on conflicting stash", err)
+	res, err := PopStashWith(t.Context(), dir, "stash@{0}", false, mgr.Operate)
+	testutil.FailErr(t, "PopStashWith on conflicting stash", err)
 	if res.OID != wantOID {
 		t.Fatalf("PopStash OID = %q, want %q", res.OID, wantOID)
 	}
@@ -66,8 +66,8 @@ func TestManagerPopStashAppliesAndDropsOnCleanApply(t *testing.T) {
 	testutil.FailErr(t, "write clean stashed version", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("clean stashed version\n"), 0o644))
 	gittest.Run(t, dir, "stash", "push", "-m", "clean-stash", "--", "shared.txt")
 
-	res, err := mgr.PopStash(t.Context(), dir, "", false)
-	testutil.FailErr(t, "PopStash on clean stash", err)
+	res, err := PopStashWith(t.Context(), dir, "", false, mgr.Operate)
+	testutil.FailErr(t, "PopStashWith on clean stash", err)
 	if !res.Applied.Status.Succeeded() || !res.DropAttempted || !res.Dropped.Status.Succeeded() {
 		t.Fatalf("clean PopStash = %+v, want succeeded apply and drop", res)
 	}
