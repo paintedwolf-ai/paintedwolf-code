@@ -2,6 +2,7 @@ package oar
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -59,6 +60,55 @@ func TestMutationCandidateRejectionUsesNativeOperation(t *testing.T) {
 				t.Fatalf("missing mutation rejection: %#v", result)
 			}
 
+		})
+	}
+}
+
+func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T) {
+	ensureCatalog(t)
+	loader, err := NewLoader(schemaDir(t))
+	testutil.FailErr(t, "loader", err)
+	rules, err := loader.LoadDir(hintsDir(t))
+	testutil.FailErr(t, "load", err)
+	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
+	pipeline.EnableAnchor(AnchorToolRejected)
+
+	cases := []struct {
+		name           string
+		tool           string
+		commandSurface bool
+		teeReachable   bool
+	}{
+		{name: "direct_mutation_surface", tool: "replace_lines", commandSurface: false, teeReachable: false},
+		{name: "command_surface_with_tee", tool: "command", commandSurface: true, teeReachable: true},
+		{name: "command_surface_without_tee", tool: "command", commandSurface: true, teeReachable: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gc := NewGuardContext()
+			gc.Invocation.Tool = tc.tool
+			gc.ObservedRejectCode = policycode.MutationBrokeParse
+			gc.PutRejectData("MUTATION_BROKE_PARSE", map[string]any{
+				"path":                     "app.py",
+				"parse_error":              "line 2: missing token",
+				"mutation_new_path":        false,
+				"command_surface":          tc.commandSurface,
+				"command_tee_reachable":    tc.teeReachable,
+				"syntax_override_commands": "tee",
+			})
+			result, err := pipeline.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
+			testutil.FailErr(t, "evaluate", err)
+			if !result.Enforced || result.Decision == nil || result.Decision.Code != policycode.MutationBrokeParse {
+				t.Fatalf("missing mutation rejection: %#v", result)
+			}
+			fix := strings.TrimSpace(result.Decision.Copy["fix"])
+			if fix == "" {
+				t.Fatal("rendered fix is empty")
+			}
+			if strings.HasSuffix(fix, ",") || !strings.HasSuffix(fix, ".") {
+				t.Fatalf("rendered fix ends mid-sentence: %q", fix)
+			}
 		})
 	}
 }

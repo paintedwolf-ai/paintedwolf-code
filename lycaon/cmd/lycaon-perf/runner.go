@@ -199,13 +199,19 @@ func newRunState(cfg runConfig) (*runState, error) {
 		_ = os.RemoveAll(scratch)
 		return nil, err
 	}
-	if err := os.MkdirAll(state.projectDir, 0o750); err != nil {
+	cleanup := func() {
 		_ = os.RemoveAll(scratch)
+		if cfg.installed {
+			_ = os.RemoveAll(state.configDir)
+		}
+	}
+	if err := os.MkdirAll(state.projectDir, 0o750); err != nil {
+		cleanup()
 		return nil, err
 	}
 	state.fixture, err = buildFixture(state.projectDir, cfg.scale)
 	if err != nil {
-		_ = os.RemoveAll(scratch)
+		cleanup()
 		return nil, err
 	}
 	return state, nil

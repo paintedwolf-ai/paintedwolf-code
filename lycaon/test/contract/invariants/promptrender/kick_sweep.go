@@ -368,6 +368,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
 			map[string]any{"has_running_jobs": true},
+			map[string]any{"has_held_calls": true},
 			map[string]any{"has_active_workers": true},
 		)
 	}

@@ -58,4 +58,10 @@ func TestEmitRendersTemplates(t *testing.T) {
 	if !strings.Contains(d.Message, "nope") {
 		t.Fatalf("message missing agent: %q", d.Message)
 	}
+	if strings.Contains(d.Replacement, "config/catalog/agents") {
+		t.Fatalf("unknown_agent replacement still references nonexistent config/catalog/agents: %q", d.Replacement)
+	}
+	if !strings.Contains(d.Replacement, "agents") {
+		t.Fatalf("unknown_agent replacement does not name agents location: %q", d.Replacement)
+	}
 }
