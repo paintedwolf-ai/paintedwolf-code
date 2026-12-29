@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -101,11 +102,11 @@ type scriptedToolSequenceClient struct {
 	index int
 }
 
-func (c *scriptedToolSequenceClient) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *scriptedToolSequenceClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.index >= len(c.turns) {
+	if !req.ToolsCallable() || c.index >= len(c.turns) {
 		return &modelcall.Completion{Content: "Done checking terminal."}, nil
 	}
 	calls := c.turns[c.index]
@@ -169,6 +170,11 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 
 		deps := promptloop.StoreDeps(messages)
 		deps.Model.LLM = &scriptedToolSequenceClient{turns: turns}
+		deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits {
+			lim := settings.DefaultSessionLimits()
+			lim.MaxIterations = loopguard.DoomLoopMaxAttempts + 8
+			return lim
+		}
 		deps.Context.Tools = reg
 		deps.Context.Policy = &recordingToolPolicy{}
 		deps.Nudges.DoomLoop = guard

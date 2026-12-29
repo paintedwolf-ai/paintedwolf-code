@@ -62,6 +62,7 @@ func TestLiveSessionRecoveryRepairsOnlyTargetSessionOutputs(t *testing.T) {
 		})
 		testutil.FailErr(t, "begin turn for "+sessionID, err)
 		settled, err := st.Turns.SettleModelOutput(ctx, store.ModelOutput{
+			ID:            "out-" + sessionID,
 			TurnAttemptID: turn.Attempt.ID,
 			SessionID:     sessionID,
 			Iteration:     1,
