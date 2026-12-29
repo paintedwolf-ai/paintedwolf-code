@@ -373,18 +373,43 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
         counts = Counter(slot["family"] for slot in manifest["slots"])
         self.assertEqual(dict(counts), {"A02": 2, "A04": 4, "A12": 3})
 
-        overlay_sources = ""
-        for rel in manifest["test_only_overlays"]:
-            p = repo_root / rel
-            self.assertTrue(p.is_file(), f"overlay file missing: {rel}")
-            overlay_sources += p.read_text(encoding="utf-8") + "\n"
+        from wea.inproc_manifest import (
+            bind_manifest_to_go_results,
+            normalize_go_package,
+            normalize_go_selector,
+            parse_go_test_json,
+            verify_go_test_selectors_in_overlays,
+        )
+
+        overlay_paths = [repo_root / rel for rel in manifest["test_only_overlays"]]
+        for p in overlay_paths:
+            self.assertTrue(p.is_file(), f"overlay file missing: {p}")
 
         slot_ids = set()
+        selectors = []
+        go_events = []
+        seen_tests = set()
         for slot in manifest["slots"]:
             self.assertNotIn(slot["slot_id"], slot_ids)
             slot_ids.add(slot["slot_id"])
-            top_fn = slot["go_test_selector"].lstrip("^").rstrip("$").split("/")[0]
-            self.assertIn(f"func {top_fn}(", overlay_sources, f"missing Go test {top_fn}")
+            selectors.append(slot["go_test_selector"])
+            parent_fn, child_fn = normalize_go_selector(slot["go_test_selector"])
+            pkg = normalize_go_package(slot["go_package"])
+            if (pkg, parent_fn) not in seen_tests:
+                seen_tests.add((pkg, parent_fn))
+                go_events.append(json.dumps({"Package": pkg, "Test": parent_fn, "Action": "pass"}))
+            if child_fn is not None and (pkg, f"{parent_fn}/{child_fn}") not in seen_tests:
+                seen_tests.add((pkg, f"{parent_fn}/{child_fn}"))
+                go_events.append(json.dumps({"Package": pkg, "Test": f"{parent_fn}/{child_fn}", "Action": "pass"}))
+
+        self.assertEqual(verify_go_test_selectors_in_overlays(overlay_paths, selectors), [])
+        self.assertEqual(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events)), [])
+        # Dropping a subtest pass event while keeping its parent passing MUST fail binding.
+        without_child = [
+            line for line in go_events
+            if "h1_program_state_memory_64mib_limit_fails_closed" not in line
+        ]
+        self.assertTrue(bind_manifest_to_go_results(manifest, parse_go_test_json(without_child)))
 
     def test_sidecar_slot_schedule_matches_39_ledger_slots(self) -> None:
         self.assertEqual(len(TB07_SIDECAR_SLOT_SPECS), 39)

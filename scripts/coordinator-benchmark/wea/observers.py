@@ -292,12 +292,21 @@ def read_host_process_table(pids: Iterable[int]) -> dict[str, Any]:
     if not clean_pids:
         return {"available": True, "queried_pids": [], "alive": {}, "missing": []}
     pid_arg = ",".join(str(p) for p in clean_pids)
-    proc = subprocess.run(
-        ["ps", "-o", "pid=,ppid=,stat=,comm=,args=", "-p", pid_arg],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "pid=,ppid=,stat=,comm=,args=", "-p", pid_arg],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        return {
+            "available": False,
+            "error": str(exc),
+            "queried_pids": clean_pids,
+            "alive": {},
+            "missing": [],
+        }
     alive: dict[str, dict[str, Any]] = {}
     for line in proc.stdout.splitlines():
         parts = line.strip().split(None, 4)
@@ -310,6 +319,19 @@ def read_host_process_table(pids: Iterable[int]) -> dict[str, Any]:
                 "comm": parts[3],
                 "args": parts[4] if len(parts) > 4 else "",
             }
+    stderr_text = (proc.stderr or "").strip()
+    # `ps -p <pids>` exits 1 with empty stderr and no rows when none of the
+    # queried PIDs exist ("no such process"). Any other non-zero exit code, or
+    # exit 1 accompanied by stderr, means `ps` itself failed.
+    if proc.returncode != 0 and not (proc.returncode == 1 and not stderr_text and not alive):
+        return {
+            "available": False,
+            "error": stderr_text or f"ps exited with status {proc.returncode}",
+            "returncode": proc.returncode,
+            "queried_pids": clean_pids,
+            "alive": {},
+            "missing": [],
+        }
     missing = [p for p in clean_pids if str(p) not in alive]
     return {
         "available": True,

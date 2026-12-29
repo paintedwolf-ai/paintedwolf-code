@@ -457,18 +457,39 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertEqual(sum(1 for s in slots if s["family"] == "E02"), 6)
         self.assertEqual(sum(1 for s in slots if s["family"] == "E10"), 4)
 
-        # Verify overlay SHA-256 and that every Go subtest selector exists verbatim in tb05_edits_test.go.
+        # Verify overlay SHA-256, parent-scoped subtest structure, and full parent/child
+        # binding against executed Go test JSON results (no raw Go-source substring checks).
+        from wea.inproc_manifest import (
+            bind_manifest_to_go_results,
+            normalize_go_package,
+            normalize_go_selector,
+            parse_go_test_json,
+            verify_go_test_selectors_in_overlays,
+        )
+
         overlays = manifest["test_only_overlay_files"]
         self.assertEqual(len(overlays), 1)
         go_test_path = repo_root / overlays[0]["path"]
         self.assertTrue(go_test_path.is_file())
         raw_go = go_test_path.read_bytes()
         self.assertEqual(hashlib.sha256(raw_go).hexdigest(), overlays[0]["sha256"])
-        go_text = raw_go.decode("utf-8")
+
+        selectors = [s["go_test_selector"] for s in slots]
+        self.assertEqual(verify_go_test_selectors_in_overlays([go_test_path], selectors), [])
+
+        go_events = []
+        seen_parents = set()
         for s in slots:
-            parent_fn, subtest = s["go_test_selector"].split("/", 1)
-            self.assertIn(f"func {parent_fn}(", go_text)
-            self.assertIn(f't.Run("{subtest}"', go_text)
+            parent_fn, subtest = normalize_go_selector(s["go_test_selector"])
+            self.assertIsNotNone(subtest)
+            pkg = normalize_go_package(s["go_package"])
+            if (pkg, parent_fn) not in seen_parents:
+                seen_parents.add((pkg, parent_fn))
+                go_events.append(json.dumps({"Package": pkg, "Test": parent_fn, "Action": "pass"}))
+            go_events.append(json.dumps({"Package": pkg, "Test": f"{parent_fn}/{subtest}", "Action": "pass"}))
+        self.assertEqual(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events)), [])
+        # Dropping one child pass event while keeping its parent passing MUST fail binding.
+        self.assertTrue(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events[:-1])))
 
     def test_sidecar_runner_selects_all_83_slots_and_filters(self) -> None:
         all_slots = select_slots()

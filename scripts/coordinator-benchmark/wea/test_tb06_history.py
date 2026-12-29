@@ -253,15 +253,36 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
             ["lycaon/test/wea/tb06_history_test.go"],
         )
 
-        go_test_src = (repo_root / "lycaon" / "test" / "wea" / "tb06_history_test.go").read_text(encoding="utf-8")
+        from wea.inproc_manifest import (
+            bind_manifest_to_go_results,
+            manifest_default_package,
+            normalize_go_selector,
+            parse_go_test_json,
+            verify_go_test_selectors_in_overlays,
+        )
+
+        overlay_paths = [repo_root / rel for rel in manifest["test_only_overlay_files"]]
         slot_ids = set()
+        selectors = []
+        go_events = []
+        pkg = manifest_default_package(manifest)
+        seen_parents = set()
         for slot in manifest["slots"]:
             self.assertEqual(slot["family"], "E06")
             self.assertEqual(slot["lane"], "in-process")
             self.assertNotIn(slot["slot_id"], slot_ids)
             slot_ids.add(slot["slot_id"])
-            self.assertIn(f't.Run("{slot["variant"]}"', go_test_src)
-            self.assertIn(slot["variant"], slot["go_test_selector"])
+            parent_fn, child_fn = normalize_go_selector(slot["go_test_selector"])
+            self.assertEqual(child_fn, slot["variant"])
+            selectors.append(slot["go_test_selector"])
+            if parent_fn not in seen_parents:
+                seen_parents.add(parent_fn)
+                go_events.append(json.dumps({"Package": pkg, "Test": parent_fn, "Action": "pass"}))
+            go_events.append(json.dumps({"Package": pkg, "Test": f"{parent_fn}/{child_fn}", "Action": "pass"}))
+
+        self.assertEqual(verify_go_test_selectors_in_overlays(overlay_paths, selectors), [])
+        self.assertEqual(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events)), [])
+        self.assertTrue(bind_manifest_to_go_results(manifest, parse_go_test_json(go_events[:-1])))
 
     def test_sidecar_slot_catalog_matches_50_slot_ledger(self) -> None:
         from collections import Counter
