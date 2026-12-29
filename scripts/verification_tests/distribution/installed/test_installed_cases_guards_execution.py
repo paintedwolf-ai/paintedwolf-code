@@ -150,21 +150,26 @@ class LowDiskAndContentGuardTests(unittest.TestCase):
         # Construct real InstalledApp instances whose real stop() records observations['exit_code'].
         apps = []
 
-        def make_app(binding, timeout=30):
-            app = object.__new__(installed_app.InstalledApp)
-            idx = len(apps)
-            app.binding = binding
-            app.process = SimpleNamespace(pid=99990 + idx, poll=lambda i=idx: -11 if i == 1 else 0)
-            app.observations = {}
-            app._streams = {'stdout': b'', 'stderr': b''}
-            app._readers = []
-            app._overflow = threading.Event()
-            app.api = SimpleNamespace(request=lambda m, p, payload=None: {'status': 200, 'body': {'status': 'ok'}})
-            app.__enter__ = lambda: app
-            app.__exit__ = lambda *a: False
-            app.require_engine = lambda: None
-            apps.append(app)
-            return app
+        class TestApp(installed_app.InstalledApp):
+            def __init__(self, binding, timeout=30):
+                idx = len(apps)
+                self.binding = binding
+                self.process = SimpleNamespace(pid=99990 + idx, poll=lambda i=idx: -11 if i == 1 else 0)
+                self.observations = {}
+                self._streams = {'stdout': b'', 'stderr': b''}
+                self._readers = []
+                self._overflow = threading.Event()
+                self.api = SimpleNamespace(request=lambda m, p, payload=None: {'status': 200, 'body': {'status': 'ok'}})
+                apps.append(self)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def require_engine(self):
+                return None
 
         with tempfile.TemporaryDirectory() as tmp:
             tmpfs_dir = Path(tmp) / 'lowfs'
@@ -173,7 +178,7 @@ class LowDiskAndContentGuardTests(unittest.TestCase):
             ballast.write_bytes(b'x')
             with (
                 patch.object(installed_app, 'stop_stack'),
-                patch.object(desktop_low_disk, 'InstalledApp', side_effect=make_app),
+                patch.object(desktop_low_disk, 'InstalledApp', TestApp),
                 patch.object(desktop_low_disk, 'interactive_window', return_value={'visible': True}),
                 patch.object(desktop_low_disk, '_mount_bounded_tmpfs', return_value=(False, ['mount'])),
                 patch.object(desktop_low_disk, '_unmount_bounded_tmpfs', return_value={'unmounted': True}),
