@@ -84,6 +84,7 @@ class RepositoryR2Tests(unittest.TestCase):
         self.crash_after = None
         self.events = []
         self.fail = None
+        self.fail_readback = None
         self.reads = 0
         self.race = False
 
@@ -112,6 +113,8 @@ class RepositoryR2Tests(unittest.TestCase):
     def public(self, url, source, mutable=False):
         key = url.removeprefix("https://repository.example.invalid/")
         self.events.append(("readback", key, mutable))
+        if self.fail_readback and key == self.fail_readback:
+            raise ValueError("public readback failed for " + key)
         if self.objects.get(key) != source.read_bytes():
             raise ValueError("public bytes differ")
 
@@ -134,12 +137,30 @@ class RepositoryR2Tests(unittest.TestCase):
         self.assertTrue(writes[-1].endswith("/pending.json"))
         authority = next(index for index, (_, key, _) in enumerate(self.events)
                          if "/channels/" in key and key.endswith("/InRelease"))
-        self.assertTrue(any(event == "readback" and "/generations/" in key
-                            for event, key, _ in self.events[:authority]))
+        pre_activation = self.events[:authority]
+        written_before = [key for event, key, _ in pre_activation if event == "put"]
+        readback_before = {key for event, key, _ in pre_activation if event == "readback"}
+        self.assertTrue(any("/generations/" in key for key in written_before))
+        self.assertEqual(set(written_before) - readback_before, set(),
+                         "every pre-activation object must be read back before InRelease")
         self.assertTrue(result["public_verified"])
         self.assertTrue(all(not mutable for _, key, mutable in self.events if "/generations/" in key))
         # A retry after successful activation is safe with the originally reviewed predecessor.
         self.assertEqual(self.publish()["generation"], result["generation"])
+
+    def test_late_readback_failure_blocks_activation(self):
+        result = self.publish()
+        authority = next(index for index, (_, key, _) in enumerate(self.events)
+                         if "/channels/" in key and key.endswith("/InRelease"))
+        last_pre_activation = [key for event, key, _ in self.events[:authority] if event == "readback"][-1]
+        self.assertTrue(result["public_verified"])
+        self.objects.clear()
+        self.events.clear()
+        self.reads = 0
+        self.fail_readback = last_pre_activation
+        with self.assertRaisesRegex(ValueError, "public readback failed"):
+            self.publish()
+        self.assertFalse(self.activated())
 
     def test_interrupted_upload_never_selects_partial_content_and_retry_recovers(self):
         self.fail = "Packages"
