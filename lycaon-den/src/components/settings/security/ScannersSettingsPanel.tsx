@@ -212,11 +212,7 @@ export function ScannersSettingsPanel(props: Props) {
           });
         }
       } else {
-        for (const scanner of engines()) {
-          await props.client.updateProjectScanner(projectId, scanner.id, {
-            enabled: false,
-          });
-        }
+        await props.client.deleteProjectScanners(projectId);
       }
       await reload();
     } catch (err) {

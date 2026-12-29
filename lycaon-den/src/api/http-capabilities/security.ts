@@ -157,6 +157,8 @@ export interface SecurityClient {
     scannerId: string,
     body: UpdateProjectScannerRequest,
   ): Promise<ScannerSummary>;
+  /** Removes the project scanner override file so the project follows device settings. */
+  deleteProjectScanners(projectId: string): Promise<void>;
   getApprovalsSettings(projectId?: string): Promise<ApprovalConfigResponse>;
   updateApprovalsSettings(req: UpdateApprovalsSettingsRequest, projectId?: string): Promise<ApprovalConfigResponse>;
   getElevatedAccess(sessionId: string): Promise<ElevatedAccessSummary>;
@@ -283,6 +285,10 @@ export function createSecurityClient(j: JsonRequester, connection: BackendConnec
       j(`/v1/projects/${encodeURIComponent(projectId)}/scanners/${encodeURIComponent(scannerId)}`, {
         method: "PATCH",
         body: JSON.stringify(body),
+      }),
+    deleteProjectScanners: (projectId) =>
+      j(`/v1/projects/${encodeURIComponent(projectId)}/scanners`, {
+        method: "DELETE",
       }),
     getApprovalsSettings: (projectId) =>
       j(

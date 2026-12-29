@@ -394,6 +394,7 @@ func (s *Server) registerScanRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationReplaceScannerSlot, s.Admin.Scan.HandleReplaceScannerSlot)
 	s.registerV1Operation(r, operationUpdateScanner, s.Admin.Scan.HandleUpdateScanner)
 	s.registerV1Operation(r, operationUpdateProjectScanner, s.Admin.Scan.HandleUpdateProjectScanner)
+	s.registerV1Operation(r, operationDeleteProjectScanners, s.Admin.Scan.HandleDeleteProjectScanners)
 	s.registerV1Operation(r, operationDeleteScanner, s.Admin.Scan.HandleDeleteScanner)
 }
 

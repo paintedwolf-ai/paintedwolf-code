@@ -10442,6 +10442,28 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags:
+        - scan
+      operationId: deleteProjectScanners
+      x-person-action: record
+      summary: Remove project scanner overrides
+      description: Removes scanners.yaml in the project overlay directory so the project inherits device scanner settings.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '204':
+          description: Project scanner overrides removed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/scanners/{scanner_id}:
     patch:
       tags:
