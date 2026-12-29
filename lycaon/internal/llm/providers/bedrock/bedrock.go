@@ -373,7 +373,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 			ch <- modelcall.StreamChunk{Reasoning: completion.Reasoning}
 		}
 		if len(completion.ToolCalls) > 0 {
-			ch <- modelcall.StreamChunk{ToolCalls: completion.ToolCalls, Usage: completion.Usage, Done: true}
+			ch <- modelcall.StreamChunk{Content: completion.Content, ToolCalls: completion.ToolCalls, Usage: completion.Usage, Done: true}
 			return
 		}
 		ch <- modelcall.StreamChunk{Content: completion.Content, Usage: completion.Usage, Done: true}

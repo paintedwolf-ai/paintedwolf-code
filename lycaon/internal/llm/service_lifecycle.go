@@ -113,12 +113,14 @@ func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	var cacheRefreshErr error
 	if s.CacheRefresh != nil {
 		s.CacheRefresh.Stop()
 		if s.cacheRefreshDone != nil {
 			select {
 			case <-s.cacheRefreshDone:
 			case <-ctx.Done():
+				cacheRefreshErr = ctx.Err()
 			}
 		}
 	}
@@ -128,15 +130,14 @@ func (s *Service) Close(ctx context.Context) error {
 	if err := s.Registry.Close(ctx); err != nil {
 		return err
 	}
-	if s.modelFeedRefreshDone == nil {
-		return nil
+	if s.modelFeedRefreshDone != nil {
+		select {
+		case <-s.modelFeedRefreshDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	select {
-	case <-s.modelFeedRefreshDone:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return cacheRefreshErr
 }
 
 // NewRegistry builds providers from catalog and stored credentials.

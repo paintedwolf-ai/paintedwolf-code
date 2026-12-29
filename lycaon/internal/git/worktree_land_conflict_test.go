@@ -50,4 +50,21 @@ func TestLandWorktreeConflictPreservesQuotedPathNames(t *testing.T) {
 	if !reflect.DeepEqual(conflict.Paths, wantPaths) {
 		t.Fatalf("conflict paths = %#v, want %#v", conflict.Paths, wantPaths)
 	}
+	if conflict.PathsUnavailable {
+		t.Fatal("conflict.PathsUnavailable = true, want false when diff succeeded")
+	}
+}
+
+func TestSplitNullTerminatedPathsAndUnavailableConflictMessage(t *testing.T) {
+	t.Parallel()
+	got := splitNullTerminatedPaths([]byte(" leading space.txt\x00dir/\"quoted\" name.go\x00trailing.txt \x00"))
+	want := []string{" leading space.txt", `dir/"quoted" name.go`, "trailing.txt "}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("splitNullTerminatedPaths = %#v, want %#v", got, want)
+	}
+
+	err := &MergeConflictError{PathsUnavailable: true}
+	if err.Error() == (&MergeConflictError{}).Error() {
+		t.Fatalf("PathsUnavailable error %q must be distinct from ordinary empty conflict message", err.Error())
+	}
 }

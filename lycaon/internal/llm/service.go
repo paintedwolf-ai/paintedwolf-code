@@ -223,11 +223,20 @@ func providerEntryOf(e CatalogEntry) ProviderEntry {
 	entry := ProviderEntry{
 		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.EndpointStyle,
 		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
-		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree, MaxConcurrentRequests: e.MaxConcurrentRequests,
-		SecretScreenTrust: e.SecretScreenTrust, SecretScreenTrustOperation: e.SecretScreenTrustOperation,
+		Models: modelinfo.CloneEntries(e.Models), LocalFree: e.LocalFree,
+		MaxConcurrentRequests:       cloneIntPtr(e.MaxConcurrentRequests),
+		SecretScreenTrust:           e.SecretScreenTrust,
+		SecretScreenTrustOperation:  e.SecretScreenTrustOperation,
 		Platforms:                   append([]string(nil), e.Platforms...),
+		HTTPRetryProfile:            e.HTTPRetryProfile,
 		RejectionReasons:            e.LocalRejectionReasons(),
 		AdaptiveOrchestrationEffort: e.LocalAdaptiveOrchestrationEffort,
+		PromptCacheProfile:          e.PromptCacheProfile,
+		ToolCallRejectionProfile:    e.ToolCallRejectionProfile,
+		ModelIDNamespaceOverride:    e.ModelIDNamespaceOverride,
+	}
+	if e.ReasoningWireOverride {
+		entry.ReasoningWire = e.ReasoningWire
 	}
 	if e.HTTPRetryOverride {
 		retry := e.HTTPRetry.Clone()

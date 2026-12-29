@@ -31,11 +31,15 @@ type WorktreeEntry struct {
 
 // MergeConflictError reports an aborted conflicting merge.
 type MergeConflictError struct {
-	Paths []string
+	Paths            []string
+	PathsUnavailable bool
 }
 
 func (e *MergeConflictError) Error() string {
 	if len(e.Paths) == 0 {
+		if e.PathsUnavailable {
+			return "git merge conflict (conflicting file list unavailable)"
+		}
 		return "git merge conflict"
 	}
 	return "git merge conflict: " + strings.Join(e.Paths, ", ")
