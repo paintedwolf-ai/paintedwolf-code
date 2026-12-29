@@ -135,6 +135,29 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MLX_SOURCE_PIN_MISMATCH", result.stderr)
 
+    def test_commented_or_other_target_git_tag_does_not_satisfy_mlx_pin(self):
+        (self.source / "CMakeLists.txt").write_text("# FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
+        commented = self.run_cmake()
+        self.assertNotEqual(commented.returncode, 0, commented.stderr)
+        self.assertIn("MLX_SOURCE_PIN_MISMATCH", commented.stderr)
+
+        (self.source / "CMakeLists.txt").write_text(
+            "FetchContent_Declare(other GIT_TAG v0.32.2)\n"
+            "FetchContent_Declare(mlx GIT_TAG v0.99.0)\n"
+        )
+        other_target = self.run_cmake()
+        self.assertNotEqual(other_target.returncode, 0, other_target.stderr)
+        self.assertIn("MLX_SOURCE_PIN_MISMATCH", other_target.stderr)
+
+        (self.source / "CMakeLists.txt").write_text(
+            "FetchContent_Declare(\n"
+            "  mlx\n"
+            "  GIT_REPOSITORY \"https://github.com/ml-explore/mlx.git\"\n"
+            "  GIT_TAG v0.32.2)\n"
+        )
+        multiline = self.run_cmake()
+        self.assertEqual(multiline.returncode, 0, multiline.stderr)
+
     def test_non_apple_projects_need_no_source_archive(self):
         (self.vendor / "source.tar.gz").unlink()
         result = self.run_cmake(apple=False)
@@ -157,7 +180,8 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         (source / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.16)\nproject(mlx.data LANGUAGES C)\n"
-            "# FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
+            "include(FetchContent)\n"
+            "FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
         configured = subprocess.run(
             ["cmake", "-S", str(source), "-B", str(self.root / "project-build"),
              f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",

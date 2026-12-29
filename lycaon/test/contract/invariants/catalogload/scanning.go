@@ -129,7 +129,11 @@ var scanning = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		var catalog struct {
 			Binaries []struct {
-				Name            string `yaml:"name"`
+				Name string `yaml:"name"`
+				Pin  *struct {
+					File  string `yaml:"file"`
+					Entry string `yaml:"entry"`
+				} `yaml:"pin"`
 				Version         string `yaml:"version"`
 				License         string `yaml:"license"`
 				SourceURL       string `yaml:"source_url"`
@@ -147,16 +151,30 @@ var scanning = []invariants.Invariant{{
 			}
 			seen[b.Name] = true
 			if b.Name == "opengrep" || b.Artifact != "" {
-				if b.Name != "opengrep" || b.Artifact != "opengrep" || b.Version+b.License+b.SourcePath+b.SourceURL+b.LicenseTextFile != "" {
+				if b.Name != "opengrep" || b.Artifact != "opengrep" || b.Pin != nil || b.Version+b.License+b.SourcePath+b.SourceURL+b.LicenseTextFile != "" {
 					r.Report("artifact attribution %s must derive from the selected release", b.Name)
 				}
 				continue
 			}
-			if b.Version == "" || b.License == "" || (b.SourceURL == "") == (b.SourcePath == "") {
-				r.Report("binary %s needs a version, a license and exactly one source", b.Name)
-			}
-			if b.SourcePath != "" && (!filepath.IsLocal(b.SourcePath) || filepath.ToSlash(filepath.Clean(b.SourcePath)) != b.SourcePath) {
-				r.Report("binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
+			if b.Pin != nil {
+				if b.Pin.File == "" || b.Pin.Entry == "" {
+					r.Report("binary %s pin needs file and entry", b.Name)
+				} else {
+					r.Bytes(b.Pin.File)
+				}
+				if b.Version != "" || b.SourceURL != "" || b.SourcePath != "" {
+					r.Report("binary %s must not duplicate version or source alongside pin", b.Name)
+				}
+				if b.License == "" {
+					r.Report("binary %s needs a license", b.Name)
+				}
+			} else {
+				if b.Version == "" || b.License == "" || (b.SourceURL == "") == (b.SourcePath == "") {
+					r.Report("binary %s needs a version, a license and exactly one source", b.Name)
+				}
+				if b.SourcePath != "" && (!filepath.IsLocal(b.SourcePath) || filepath.ToSlash(filepath.Clean(b.SourcePath)) != b.SourcePath) {
+					r.Report("binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
+				}
 			}
 			if b.LicenseTextFile != "" {
 				r.Bytes("licensing/" + b.LicenseTextFile)
