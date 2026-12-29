@@ -628,4 +628,68 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       vi.useRealTimers();
     }
   });
+
+  it("adopts incoming rules after adding and removing a rule before autosave without writing back stale rules", async () => {
+    vi.useFakeTimers();
+    try {
+      const updateReviewSettings = vi.fn();
+      const client = stubClient({ updateReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/a.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-1",
+        merged_from: ["bundled", "project"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+      ] as never);
+
+      render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      // Add a rule, then remove it again before the automatic save fires.
+      fireEvent.click(screen.getByTestId("edit-review-add-rule"));
+      flush();
+      const removeButtons = screen.getAllByRole("button", { name: "Remove" });
+      fireEvent.click(removeButtons[removeButtons.length - 1]!);
+      flush();
+
+      // Another window adds a rule and publishes the updated snapshot.
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [
+          { tool: "write", path: "src/a.ts" },
+          { tool: "write", path: "src/from-other-window.ts" },
+        ],
+        owned_review_paths: [
+          { tool: "write", path: "src/a.ts" },
+          { tool: "write", path: "src/from-other-window.ts" },
+        ],
+        inherited_review_paths: [],
+        revision: "rev-2",
+        merged_from: ["bundled", "project"],
+      });
+      flush();
+
+      await vi.advanceTimersByTimeAsync(900);
+      expect(updateReviewSettings).not.toHaveBeenCalled();
+      expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/a.ts");
+      expect((screen.getByTestId("edit-review-path-1") as HTMLInputElement).value).toBe("src/from-other-window.ts");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
