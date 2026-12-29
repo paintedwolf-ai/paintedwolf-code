@@ -119,10 +119,7 @@ func TestBoundPolicyUnavailableReportsActualFailingMutationPath(t *testing.T) {
 	m, sess, roots := policyFixture(t)
 	first, second := roots.roots[0], roots.roots[1]
 	writePolicy(t, first.Path, "AGENTS.md", "Source policy")
-	// A symlinked AGENTS.md in the second root makes policy observation fail for that root.
-	outside := filepath.Join(t.TempDir(), "outside.md")
-	testutil.FailErr(t, "write outside file", os.WriteFile(outside, []byte("outside"), 0o600))
-	testutil.FailErr(t, "symlink second root policy", os.Symlink(outside, filepath.Join(second.Path, "AGENTS.md")))
+	roots.roots[1].Path = filepath.Join(second.Path, "unavailable")
 
 	check, err := bindPolicyRequest(m, t.Context(), sess, nil)
 	testutil.FailErr(t, "bind policy check", err)

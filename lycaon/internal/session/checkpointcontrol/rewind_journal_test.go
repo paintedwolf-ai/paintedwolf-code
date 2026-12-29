@@ -142,8 +142,9 @@ func TestExecuteRewindCleansUpJournalWhenSecondMessageReadFails(t *testing.T) {
 		t.Fatalf("RewindToPrompt error = %v, want %v", err, injected)
 	}
 
-	cp := sessioncheckpoint.New(mgr.captures.dataDir, root, repository.Checkpoints)
-	journalPath := cp.JournalPath(opID)
+	relPath, err := sessioncheckpoint.JournalRelPath(root, opID)
+	testutil.FailErr(t, "journal rel path", err)
+	journalPath := filepath.Join(mgr.captures.dataDir, relPath)
 	if _, statErr := os.Stat(journalPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("journal file %s was left on disk after second message read failure (stat err=%v)", journalPath, statErr)
 	}
