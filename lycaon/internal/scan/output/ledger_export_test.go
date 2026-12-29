@@ -146,7 +146,7 @@ func TestExportLedgerOpenVEXStatesOnlyWhatItCan(t *testing.T) {
 
 func exportAdvisoryEntryWithPackage(rule, cve, ecosystem, pkgName, version string) api.FindingLedgerEntry {
 	entry := exportEntry(api.FindingLedgerOpen, rule, nil, cve)
-	entry.Finding.Properties.Lycaon.Advisory.Package = &api.AdvisoryPackage{
+	entry.Finding.Properties.Lycaon.Advisory.Package = &api.AdvisoryPackageRef{
 		Ecosystem: ecosystem,
 		Name:      pkgName,
 		Version:   version,
