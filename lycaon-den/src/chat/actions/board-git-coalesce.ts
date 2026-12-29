@@ -37,6 +37,7 @@ export function gitStatusFromBoardPulse(
     changed_count: countsMatch
       ? (previous?.changed_count ?? 0)
       : git.staged_count + git.unstaged_count,
+    provisional: true,
     files: previous?.files ?? [],
   };
 }
@@ -46,7 +47,7 @@ export function shouldSkipGitStatusFetch(
   pulse?: BoardGitSlice,
   previous?: GitWorkspaceStatus,
 ): boolean {
-  if (!pulse || !previous) return false;
+  if (!pulse || !previous || previous.provisional === true) return false;
   if (
     pulse.available !== previous.available ||
     pulse.dirty !== previous.dirty ||
