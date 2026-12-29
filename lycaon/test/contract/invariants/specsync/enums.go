@@ -307,7 +307,7 @@ func waitTriggersAgree(r *invariants.Run) {
 }
 
 // The coverage member a review phase offers decodes as the wire
-// CoverageReview: the same members, required set and dispositions.
+// CoverageReview: the same members, required set, field shapes and dispositions.
 func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	cfg, err := toolschema.LoadSchemaDir(r.Path(toolSchemasDir))
 	must(r, "load tool schemas", err)
@@ -317,16 +317,30 @@ func verdictCoverageMatchesTheWire(r *invariants.Run) {
 		r.ReportInput(snib.InputSite{File: openAPIPath, Line: ref.Line, Key: "CoverageAssessment.disposition"}, "coverage assessment does not reference the disposition vocabulary")
 	}
 	dispositions := snib.Side{Name: "wire dispositions", Items: wire.Child(r, "CoverageDisposition", "enum").Items(r)}
+	var wireMap map[string]any
+	must(r, "decode wire schemas", wire.Node.Decode(&wireMap))
 	for _, tool := range []struct{ name, group string }{{"submit_verdict", "$defs"}, {"complete_leg", "properties"}} {
-		if _, ok := cfg.ToolMeta(tool.name); !ok {
+		meta, ok := cfg.ToolMeta(tool.name)
+		if !ok {
 			r.Fatalf("%s has no schema", tool.name)
 		}
-		review := invariants.YAML(r, toolSchemasDir+"/"+tool.name+".yaml").Child(r, "schema", tool.group, "coverage_review")
+		toolFile := toolSchemasDir + "/" + tool.name + ".yaml"
+		review := invariants.YAML(r, toolFile).Child(r, "schema", tool.group, "coverage_review")
 		assessment := review.Child(r, "properties", "assessments", "items")
 		sameMembers(r, tool.name+".coverage_review", review, wire.Child(r, "CoverageReview"))
 		sameMembers(r, tool.name+".coverage_review.assessments[]", assessment, wireAssessment)
 		r.Agree(dispositions, snib.Side{Name: tool.name + " coverage dispositions", Items: assessment.Child(r, "properties", "disposition", "enum").Items(r)})
+		for _, violation := range compareCoverageToolSchemas(tool.name, meta.ArgsSchema, wireMap) {
+			r.ReportInput(snib.InputSite{File: toolFile, Line: review.Node.Line, Key: tool.name + ".coverage_review"}, "%s", violation)
+		}
 	}
+}
+
+func schemaChild(schema map[string]any, name string) map[string]any {
+	if name == "items" {
+		return asMap(schema["items"])
+	}
+	return asMap(asMap(schema["properties"])[name])
 }
 
 func sameMembers(r *invariants.Run, name string, fragment, wire invariants.Document) {
