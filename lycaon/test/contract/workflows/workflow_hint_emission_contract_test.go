@@ -37,6 +37,10 @@ func TestStaticWorkflowHintCodesRegisteredInYAML(t *testing.T) {
 		},
 	}
 
+	if draftCodes := surface.StaticWorkflowHintCodes(api.CoordinatorRunContext{WorkflowID: "hotfix-session"}, true); len(draftCodes) > 0 {
+		t.Fatalf("draft session must not emit compose hint, got %v", draftCodes)
+	}
+
 	produced := map[string]bool{}
 	for _, tc := range cases {
 		for _, code := range surface.StaticWorkflowHintCodes(tc.ctx, tc.draft) {
