@@ -398,13 +398,14 @@ describe("FilesStageDialogs owned inline cancellation", () => {
     fireEvent.click(cancelBtn);
     flush();
 
+    beforeRead.resolve({ content: "const alpha = 1;\n", sha256: "sha-a", encoding: "utf-8" });
+    await runPromise;
+    flush();
+
     expect(newerActionCtx.abortSignal?.aborted).toBe(false);
     expect(abortSession).not.toHaveBeenCalled();
     expect(h.editorActions.hunkReview()?.headSha256).toBe("sha-existing");
     expect(h.viewA.state.doc.toString()).toBe("const alpha = 1;\n");
-
-    beforeRead.resolve({ content: "const alpha = 1;\n", sha256: "sha-a", encoding: "utf-8" });
-    await runPromise;
     h.teardown();
   });
 });

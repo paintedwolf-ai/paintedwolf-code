@@ -17,6 +17,7 @@ import { type DiffsAddress } from "../review/diffs-address.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 
 let payloadGeneration = 0;
+let openingIdentity = 0;
 
 /** Typed lifecycle fault on an open worker document. */
 export type WorkerFault = "replaced" | "cleared" | "gone" | "volume_unavailable";
@@ -105,6 +106,8 @@ export type FileBuffer = FileBufferSource & {
   absent?: boolean;
   deleted?: ProjectSourceReadResponse["deleted"];
   content: FileBufferContent;
+  /** Monotonic identity stamped when a tab is opened; preserved across content suspension. */
+  openingId?: number;
   payloadGeneration: number;
   /** Wire EOL restored on save. */
   eol: EolKind;
@@ -344,6 +347,7 @@ export function applyFilesBufferDocumentStatus(projectId: string, document: impo
 }
 
 export function nextBufferPayloadGeneration(): number { return ++payloadGeneration; }
+export function nextBufferOpeningId(): number { return ++openingIdentity; }
 
 /** Text an open response carried inside its editor document, with the host's line-ending facts. */
 export type LoadedDocumentText = { text: string; eol: EolKind; mixed: boolean; dirty: boolean; absent?: boolean; checkoutUnavailable?: boolean; branchId?: string; workspaceId?: string };
