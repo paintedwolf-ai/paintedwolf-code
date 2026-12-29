@@ -1235,7 +1235,7 @@ class PortalFileDriverTests(unittest.TestCase):
                     side_effect=lambda cmd, **kw: SimpleNamespace(
                         returncode=0,
                         stdout=(
-                            "800x600 60.00\n"
+                            "Screen 0: current 800 x 600\n   800x600 60.00\n"
                             if "--current" in cmd
                             else ("23071331\n" if "search" in cmd else "")
                         ),

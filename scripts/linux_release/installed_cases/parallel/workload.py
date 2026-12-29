@@ -118,10 +118,11 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         before = work() if work is not None else None
         surface.fill_search(f'kind:file {wanted_path}')
         filled = clock()
-        # Require both the target folder and filename so another module's file_23.py cannot pass.
+        # Require both the target folder and exact filename token so neither another module's
+        # file_23.py nor a longer filename like file_23.pyx can match.
         def names_file(label: str, wanted: str = wanted, wanted_dir: str = wanted_dir, wanted_path: str = wanted_path) -> bool:
             tokens = label.split()
-            return wanted_path in label or (wanted in tokens and wanted_dir in label)
+            return wanted_path in tokens or (wanted in tokens and wanted_dir in label)
         shown = until(lambda: any(names_file(label) for label in surface.labels_within('Search results')),
                       STEP_SECONDS)
         if shown is None:

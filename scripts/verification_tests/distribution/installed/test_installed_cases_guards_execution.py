@@ -87,7 +87,7 @@ class WatchExhaustionGuardTests(unittest.TestCase):
             # Lowering read-back mismatch must fail closed.
             reads = iter([524288, 99999, 524288])
             with (
-                patch.dict(os.environ, {'PW_ALLOW_DISPOSABLE_SYSCTL_MUTATION': '1'}),
+                patch.dict(os.environ, {'PW_ALLOW_INOTIFY_SYSCTL': '1'}),
                 patch.object(watch_exhaustion, '_read_max_watches', side_effect=lambda _p: next(reads)),
                 patch.object(watch_exhaustion, '_write_max_watches'),
             ):
@@ -103,7 +103,7 @@ class WatchExhaustionGuardTests(unittest.TestCase):
             # Restore read-back mismatch must fail and NOT report watches_restored=True.
             reads = iter([524288, 64, 64, 64])
             with (
-                patch.dict(os.environ, {'PW_ALLOW_DISPOSABLE_SYSCTL_MUTATION': '1'}),
+                patch.dict(os.environ, {'PW_ALLOW_INOTIFY_SYSCTL': '1'}),
                 patch.object(watch_exhaustion, '_read_max_watches', side_effect=lambda _p: next(reads)),
                 patch.object(watch_exhaustion, '_write_max_watches'),
             ):
@@ -176,7 +176,7 @@ class ContentAndTimingGuardTests(unittest.TestCase):
 
             def labels_within(self, region):
                 if region == 'Project root details':
-                    return ['Indexed 100 files']
+                    return ['2,000 indexed']
                 if region == 'Search results':
                     return ['File module_00/file_23.py 1m ago']
                 return []
@@ -423,15 +423,16 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             conn = sqlite3.connect(Path(tmp) / 'db.sqlite')
             conn.execute('CREATE TABLE messages (session_id TEXT, role TEXT, tool_calls_json TEXT, tool_result_json TEXT)')
+            sid = '00000000-0000-0000-0000-000000000001'
             conn.execute(
-                "INSERT INTO messages VALUES ('sess1', 'assistant', ?, NULL)",
-                (json.dumps([{'id': 'c1', 'name': 'command', 'args': {'flag': 1}}]),),
+                "INSERT INTO messages VALUES (?, 'assistant', ?, NULL)",
+                (sid, json.dumps([{'id': 'c1', 'name': 'command', 'args': {'flag': 1}}])),
             )
             conn.commit()
             conn.close()
             with patch.object(profile_observer, '_database', return_value=sqlite3.connect(Path(tmp) / 'db.sqlite')):
-                self.assertEqual(profile_observer.fixture_call_ids(object(), 'sess1', 'command', {'flag': True}), set())
-                self.assertEqual(profile_observer.fixture_call_ids(object(), 'sess1', 'command', {'flag': 1}), {'c1'})
+                self.assertEqual(profile_observer.fixture_call_ids(object(), sid, 'command', {'flag': True}), set())
+                self.assertEqual(profile_observer.fixture_call_ids(object(), sid, 'command', {'flag': 1}), {'c1'})
 
         # ui_adapter.GuiToolTurn cleans up provider if __enter__ fails after adding it
         removed = []
