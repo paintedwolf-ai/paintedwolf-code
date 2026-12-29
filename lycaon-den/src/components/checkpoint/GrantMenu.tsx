@@ -42,51 +42,97 @@ export function GrantMenu(p: {
     if (refocus) focusWithoutScroll(buttonEl);
   };
 
+  const isItemEnabled = (index: number) =>
+    !p.disabled && !p.items[index]?.disabled;
+
+  const firstEnabledIndex = (): number =>
+    p.items.findIndex((_, index) => isItemEnabled(index));
+
+  const lastEnabledIndex = (): number => {
+    for (let index = p.items.length - 1; index >= 0; index -= 1) {
+      if (isItemEnabled(index)) return index;
+    }
+    return -1;
+  };
+
+  const nextEnabledIndex = (from: number, step: 1 | -1): number => {
+    const count = p.items.length;
+    if (count === 0) return -1;
+    const start = from >= 0 && from < count ? from : step === 1 ? -1 : 0;
+    for (let offset = 1; offset <= count; offset += 1) {
+      const idx = (start + step * offset + count) % count;
+      if (isItemEnabled(idx)) return idx;
+    }
+    return -1;
+  };
+
+  const focusItem = (idx: number) => {
+    if (idx < 0) return;
+    queueMicrotask(() => {
+      if (!p.open) return;
+      focusWithoutScroll(
+        menuEl?.querySelectorAll<HTMLButtonElement>("[role=menuitem]")[idx],
+      );
+    });
+  };
+
   createEffect(() => p.open, (open) => {
     if (!open) return;
-    setActive(0);
+    setActive(firstEnabledIndex());
     queueMicrotask(() => {
-      if (p.open) focusFirstWithoutScroll<HTMLButtonElement>(menuEl, "[role=menuitem]");
+      if (p.open) {
+        focusFirstWithoutScroll<HTMLButtonElement>(
+          menuEl,
+          "[role=menuitem]:not([disabled])",
+        );
+      }
     });
   });
 
   const onMenuKeyDown = (event: KeyboardEvent) => {
     event.stopPropagation();
-    const count = p.items.length;
     switch (event.key) {
       case "Escape":
         event.preventDefault();
         close();
         break;
-      case "ArrowDown":
+      case "ArrowDown": {
         event.preventDefault();
-        setActive((i) => (i + 1) % count);
-        focusItem();
+        const next = nextEnabledIndex(active(), 1);
+        if (next >= 0) {
+          setActive(next);
+          focusItem(next);
+        }
         break;
-      case "ArrowUp":
+      }
+      case "ArrowUp": {
         event.preventDefault();
-        setActive((i) => (i - 1 + count) % count);
-        focusItem();
+        const prev = nextEnabledIndex(active(), -1);
+        if (prev >= 0) {
+          setActive(prev);
+          focusItem(prev);
+        }
         break;
-      case "Home":
+      }
+      case "Home": {
         event.preventDefault();
-        setActive(0);
-        focusItem();
+        const first = firstEnabledIndex();
+        if (first >= 0) {
+          setActive(first);
+          focusItem(first);
+        }
         break;
-      case "End":
+      }
+      case "End": {
         event.preventDefault();
-        setActive(count - 1);
-        focusItem();
+        const last = lastEnabledIndex();
+        if (last >= 0) {
+          setActive(last);
+          focusItem(last);
+        }
         break;
+      }
     }
-  };
-
-  const focusItem = () => {
-    queueMicrotask(() => {
-      focusWithoutScroll(
-        menuEl?.querySelectorAll<HTMLButtonElement>("[role=menuitem]")[active()],
-      );
-    });
   };
 
   const menuRows = (): GrantMenuRow[] => {
