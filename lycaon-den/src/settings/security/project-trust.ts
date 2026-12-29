@@ -12,6 +12,7 @@ function publishView(next: TrustView): void {
 let generation = 0;
 let scopeGeneration = 0;
 let latestMutation = 0;
+const saveQueues = new Map<string, Promise<void>>();
 
 export function projectTrustView(projectId: string): TrustView {
   const current = view();
@@ -49,12 +50,32 @@ export function openProjectTrust(client: LycaonClient, projectId: string): Promi
 }
 
 export function saveProjectTrust(client: LycaonClient, projectId: string, request: UpdateProjectTrustRequest): Promise<ProjectTrust> {
-  return mutateProjectTrust(projectId, () => client.updateProjectTrust(projectId, request), "Could not save project trust.");
+  begin(projectId);
+  const scope = scopeGeneration;
+  const queueKey = `${scope}:${projectId}`;
+  const previous = saveQueues.get(queueKey);
+  const execute = () => {
+    if (scope !== scopeGeneration) {
+      return Promise.reject(new Error("Project trust scope changed before save could run."));
+    }
+    return runScopedMutation(scope, () => client.updateProjectTrust(projectId, request), "Could not save project trust.");
+  };
+  const run = previous ? previous.then(execute, execute) : execute();
+  const tail = run.then(() => {}, () => {});
+  saveQueues.set(queueKey, tail);
+  void tail.finally(() => {
+    if (saveQueues.get(queueKey) === tail) saveQueues.delete(queueKey);
+  });
+  return run;
 }
 
 async function mutateProjectTrust(projectId: string, request: () => Promise<ProjectTrust>, errorMessage: string): Promise<ProjectTrust> {
-  const mine = begin(projectId);
-  const scope = scopeGeneration;
+  begin(projectId);
+  return runScopedMutation(scopeGeneration, request, errorMessage);
+}
+
+async function runScopedMutation(scope: number, request: () => Promise<ProjectTrust>, errorMessage: string): Promise<ProjectTrust> {
+  const mine = ++generation;
   latestMutation = mine;
   try {
     const trust = await request();
@@ -72,5 +93,7 @@ async function mutateProjectTrust(projectId: string, request: () => Promise<Proj
 export function resetProjectTrustForTests(): void {
   generation++;
   scopeGeneration++;
+  latestMutation = 0;
+  saveQueues.clear();
   publishView({ projectId: "", value: null, error: null });
 }

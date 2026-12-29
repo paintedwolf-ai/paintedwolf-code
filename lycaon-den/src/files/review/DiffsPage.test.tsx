@@ -778,4 +778,33 @@ describe("the diffs page", () => {
       expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "section A failure" }]),
     );
   });
+
+  it("communicates incomplete turn inventory on a page-capped single-file walk without inventing a 500-file count", async () => {
+    let pageNo = 0;
+    const client = stubFilesClient({
+      listProjectSourceWalk: async () => ({
+        baseline: "turn:s1,4",
+        files: [fileFixture("a.go", [1000 - pageNo])],
+        turns: [],
+        commands: [],
+        git_changes: [],
+        commit_available: true,
+        next_cursor: `opaque-${++pageNo}`,
+      }),
+      readComparison: (async () => ({
+        in_range: true, location_changed: false,
+        before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
+        after: { state: "content", size_bytes: 4, availability: "available", content: "new\n" },
+      })) as ComparisonLoader,
+    });
+    const onWalkTurn = vi.fn();
+
+    render(() => <DiffsPage projectId="p1" client={client} address={TURN} onWalkTurn={onWalkTurn} />);
+
+    const note = await screen.findByTestId("diffs-page-truncated");
+    expect(note.textContent).not.toMatch(/\b500\b/);
+    expect(screen.getByTestId("diffs-section-header").textContent).toContain("a.go");
+    fireEvent.click(screen.getByTestId("diffs-page-walk"));
+    expect(onWalkTurn).toHaveBeenCalledExactlyOnceWith(TURN);
+  });
 });

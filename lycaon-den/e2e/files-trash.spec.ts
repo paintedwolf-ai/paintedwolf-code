@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { modelIndependentWebE2e, openProjectFilesFixture } from "./helpers.ts";
@@ -26,12 +26,16 @@ for (const isDir of [false, true]) {
     const history = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss file history notice", exact: true }) });
     await history.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(() => existsSync(target)).toBe(true);
+    expect(isDir ? statSync(target).isDirectory() : statSync(target).isFile()).toBe(true);
     expect(readFileSync(isDir ? path.join(target, "binary.dat") : target)).toEqual(content);
-    if (isDir) expect(existsSync(path.join(target, "empty"))).toBe(true);
+    if (isDir) expect(statSync(path.join(target, "empty")).isDirectory()).toBe(true);
     await history.getByRole("button", { name: "Redo", exact: true }).click();
     await expect.poll(() => existsSync(target)).toBe(false);
     await history.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(() => existsSync(target)).toBe(true);
+    expect(isDir ? statSync(target).isDirectory() : statSync(target).isFile()).toBe(true);
+    expect(readFileSync(isDir ? path.join(target, "binary.dat") : target)).toEqual(content);
+    if (isDir) expect(statSync(path.join(target, "empty")).isDirectory()).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("trash-restored.png"), animations: "disabled" });
   });
 }

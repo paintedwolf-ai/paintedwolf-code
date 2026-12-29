@@ -5,14 +5,18 @@ let closeHandler: ((event: { preventDefault(): void }) => void | Promise<void>) 
 const destroy = vi.fn(async () => undefined);
 const disposeClose = vi.fn();
 const onCloseRequested = vi.fn(async (handler: typeof closeHandler) => { closeHandler = handler; return disposeClose; });
-const { invoke, handlers, nativeExit } = vi.hoisted(() => ({ nativeExit: { id: null as number | null }, invoke: vi.fn(), handlers: new Map<string, (event: { payload: { request_id: number } }) => void>() }));
+const { invoke, handlers, nativeExit, listenHostEvent } = vi.hoisted(() => {
+  const handlers = new Map<string, (event: { payload: { request_id: number } }) => void>();
+  const listenHostEvent = vi.fn(async (name: string, handler: (event: { payload: { request_id: number } }) => void) => {
+    handlers.set(name, handler);
+    return () => { handlers.delete(name); };
+  });
+  return { nativeExit: { id: null as number | null }, invoke: vi.fn(), handlers, listenHostEvent };
+});
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested, destroy }) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("../runtime.ts", () => ({ isTauriRuntime: () => true }));
-vi.mock("./window-channel.ts", () => ({ listenHostEvent: async (name: string, handler: (event: { payload: { request_id: number } }) => void) => {
-  handlers.set(name, handler);
-  return () => { handlers.delete(name); };
-} }));
+vi.mock("./window-channel.ts", () => ({ listenHostEvent }));
 
 import { watchWindowExit } from "./watch-window-exit.ts";
 import { shortcutCommandsSuspended } from "../../shortcuts/dispatcher.ts";
@@ -33,6 +37,10 @@ beforeEach(() => {
   destroy.mockReset().mockResolvedValue(undefined);
   disposeClose.mockReset();
   onCloseRequested.mockClear();
+  listenHostEvent.mockReset().mockImplementation(async (name: string, handler: (event: { payload: { request_id: number } }) => void) => {
+    handlers.set(name, handler);
+    return () => { handlers.delete(name); };
+  });
   nativeExit.id = null;
   invoke.mockReset().mockImplementation(async (name: string) => name === "den_window_close_disposition" ? "destroy" : name === "pending_app_exit" && nativeExit.id !== null ? { request_id: nativeExit.id } : null);
   handlers.clear();
@@ -334,5 +342,103 @@ describe("application exit and update preservation", () => {
     expect(flush).toHaveBeenCalledOnce();
     expect(document.documentElement.inert).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
+  });
+
+  it("retains installed peer close interception when pending_app_exit rejects and retries without duplicate registrations", async () => {
+    let pendingFailures = 1;
+    invoke.mockImplementation(async (name: string) => {
+      if (name === "pending_app_exit" && pendingFailures-- > 0) throw new Error("pending_app_exit unavailable");
+      if (name === "den_window_close_disposition") return "destroy";
+      return name === "pending_app_exit" && nativeExit.id !== null ? { request_id: nativeExit.id } : null;
+    });
+    const flush = vi.fn();
+    watch(flush);
+    await installed();
+    expect(closeHandler).toBeDefined();
+    expect(disposeClose).not.toHaveBeenCalled();
+
+    const preventDefault = vi.fn();
+    await closeHandler?.({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(flush).toHaveBeenCalledOnce();
+    expect(destroy).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("pending_app_exit"));
+    expect(onCloseRequested).toHaveBeenCalledOnce();
+    expect(listenHostEvent).toHaveBeenCalledTimes(2);
+    expect(disposeClose).not.toHaveBeenCalled();
+  });
+
+  it("retains installed close handler when app-exit-requested subscription rejects and recovers on retry without duplicates", async () => {
+    listenHostEvent.mockRejectedValueOnce(new Error("host event subscription failed"));
+    const flush = vi.fn();
+    watch(flush);
+    await vi.waitFor(() => expect(onCloseRequested).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closeHandler).toBeDefined();
+    expect(disposeClose).not.toHaveBeenCalled();
+    expect(handlers.size).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(1500);
+    await installed();
+    expect(onCloseRequested).toHaveBeenCalledOnce();
+    expect(disposeClose).not.toHaveBeenCalled();
+  });
+
+  it("disposes stale in-flight registrations after teardown and reinstall without duplicating active handlers", async () => {
+    let resolveStaleClose!: (unlisten: typeof disposeClose) => void;
+    const staleDispose = vi.fn();
+    onCloseRequested.mockImplementationOnce(
+      () => new Promise<typeof disposeClose>((resolve) => { resolveStaleClose = resolve; }),
+    );
+    const stopFirst = watch(vi.fn());
+    await vi.waitFor(() => expect(onCloseRequested).toHaveBeenCalledOnce());
+    stopFirst();
+
+    watch(vi.fn());
+    await installed();
+    expect(onCloseRequested).toHaveBeenCalledTimes(2);
+
+    resolveStaleClose(staleDispose);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(staleDispose).toHaveBeenCalledOnce();
+    expect(disposeClose).not.toHaveBeenCalled();
+  });
+
+  it("holds native ACK across deferred beforeDestroy release and preserves both same-request retry and pending-cleared cancellation", async () => {
+    let releaseResolve!: () => void;
+    let releaseReject!: (error: Error) => void;
+    let attempts = 0;
+    const resume = vi.fn();
+    watch(vi.fn(), {
+      beforeDestroy: () => new Promise<void>((resolve, reject) => {
+        attempts += 1;
+        releaseResolve = resolve;
+        releaseReject = reject;
+      }),
+      onKeepOpen: resume,
+    });
+    await installed();
+
+    request(21);
+    await vi.waitFor(() => expect(attempts).toBe(1));
+    expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
+
+    releaseReject(new Error("stream close refused"));
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
+
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.waitFor(() => expect(attempts).toBe(2));
+    expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
+
+    releaseResolve();
+    await vi.waitFor(() => acknowledged(21));
+
+    nativeExit.id = null;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(document.documentElement.inert).toBe(false);
   });
 });

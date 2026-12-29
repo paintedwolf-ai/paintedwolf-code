@@ -49,9 +49,12 @@ function mountStage(surfaceKey: string) {
   };
   const homeLaunch = { submit: vi.fn(() => "launch-1"), restoredComposition: () => undefined };
   const project = { id: "project", name: "  Garden  ", roots: [{ id: "root", label: "Garden", path: "/garden" }], is_draft: false };
+  const otherProject = { id: "other-project", name: "Orchard", roots: [{ id: "other-root", label: "Orchard", path: "/orchard", is_primary: true }], is_draft: false };
   const props = {
-    shell, surfaceKey, appStore: createAppStore(), projects: { byId: (id: string) => id === "draft" ? { ...project, is_draft: true } : project,
-      summary: () => ({ displayName: "Garden" }), state: { projects: [project], registry: {} } }, recents: {},
+    shell, surfaceKey, appStore: createAppStore(), projects: {
+      byId: (id: string) => id === "draft" ? { ...project, is_draft: true } : id === "other-project" ? otherProject : project,
+      summary: () => ({ displayName: "Garden" }), state: { projects: [project, otherProject], registry: {} },
+    }, recents: {},
     activeChat: () => ({ projectId: "project", sessionId: "session" }), attention: { state: { rows: [] } },
     homeSection: () => "recents", homeSummaries: () => [], attentionIndex: () => new Map(), providerGap: () => undefined,
     settingsStore: {}, costStore: {}, navigation: { settingsSection: () => "general", generalInitialTab: () => undefined,
@@ -108,7 +111,9 @@ describe("workspace resident stage routing", () => {
     expect(settings.callbacks.selectContextSection).toHaveBeenCalledWith("trust");
     settings.unmount();
     const config = mountStage("project-config:other-project");
+    expect(seams.context.projectId).toBe("other-project");
     expect(seams.context.sessionId).toBeUndefined();
+    expect(seams.context.projectDir).toBe("/orchard");
     seams.context.onOpenDeviceSettings?.("providers");
     expect(config.callbacks.openSettings).toHaveBeenCalledWith("providers");
   });

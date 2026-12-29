@@ -311,22 +311,108 @@ export function installIdleHooks(): void {
         window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
       });
   }) as typeof fetch;
+
+  type XhrActiveRequest = {
+    entry: ReturnType<typeof logRequest> | null;
+    method: string;
+    url: string;
+    settled: boolean;
+    onLoadEnd: () => void;
+  };
+  type XhrState = {
+    method: string;
+    url: string;
+    active?: XhrActiveRequest;
+  };
+  const xhrStates = new WeakMap<XMLHttpRequest, XhrState>();
+  const ensureEntry = (req: XhrActiveRequest): ReturnType<typeof logRequest> => {
+    if (!req.entry) req.entry = logRequest(req.method, req.url);
+    return req.entry;
+  };
+  const settleXhr = (xhr: XMLHttpRequest, req: XhrActiveRequest, forceFailed: boolean): void => {
+    if (req.settled) return;
+    req.settled = true;
+    xhr.removeEventListener("loadend", req.onLoadEnd);
+    const state = xhrStates.get(xhr);
+    if (state?.active === req) state.active = undefined;
+    window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+    const entry = ensureEntry(req);
+    if (!forceFailed && xhr.status) entry.status = xhr.status;
+    else entry.failed = true;
+  };
+
   const OrigOpen = window.XMLHttpRequest.prototype.open;
+  const OrigSend = window.XMLHttpRequest.prototype.send;
   window.XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]): void {
-    const entry = logRequest(method, String(url));
-    this.addEventListener("loadend", () => {
-      window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
-      if (this.status) entry.status = this.status;
-      else entry.failed = true;
-    });
-    window.__lycaonPending = (window.__lycaonPending ?? 0) + 1;
-    return (OrigOpen as (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void).call(
-      this,
-      method,
-      url,
-      ...rest,
-    );
+    const priorState = xhrStates.get(this);
+    const prior = priorState?.active;
+    const priorStatus = prior && !prior.settled && this.readyState === 4 ? this.status : 0;
+    const nextState: XhrState = { method: String(method), url: String(url) };
+    // Publish nextState before OrigOpen so synchronous readystatechange->send sees it.
+    xhrStates.set(this, nextState);
+    try {
+      const result = (OrigOpen as (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void).call(
+        this,
+        method,
+        url,
+        ...rest,
+      );
+      if (prior && !prior.settled) {
+        if (priorStatus) {
+          prior.settled = true;
+          this.removeEventListener("loadend", prior.onLoadEnd);
+          window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+          ensureEntry(prior).status = priorStatus;
+        } else {
+          settleXhr(this, prior, true);
+        }
+      }
+      return result;
+    } catch (err) {
+      if (priorState) xhrStates.set(this, priorState);
+      else xhrStates.delete(this);
+      throw err;
+    }
   } as typeof XMLHttpRequest.prototype.open;
+
+  window.XMLHttpRequest.prototype.send = function (
+    this: XMLHttpRequest,
+    body?: Document | XMLHttpRequestBodyInit | null,
+  ): void {
+    const state = xhrStates.get(this);
+    // Unopened XHR or duplicate send while in-flight: delegate without mutating tracking or fabricating a record.
+    if (!state || (state.active && !state.active.settled)) {
+      return OrigSend.call(this, body);
+    }
+    const req: XhrActiveRequest = {
+      entry: null,
+      method: state.method,
+      url: state.url,
+      settled: false,
+      onLoadEnd: () => {
+        // Ignore a trailing loadend from a prior request when a reused XHR is mid-flight.
+        if (typeof this.readyState === "number" && this.readyState !== 4 && this.readyState !== 0) return;
+        settleXhr(this, req, false);
+      },
+    };
+    state.active = req;
+    window.__lycaonPending = (window.__lycaonPending ?? 0) + 1;
+    this.addEventListener("loadend", req.onLoadEnd);
+    try {
+      const result = OrigSend.call(this, body);
+      ensureEntry(req);
+      return result;
+    } catch (err) {
+      if (!req.settled) {
+        req.settled = true;
+        this.removeEventListener("loadend", req.onLoadEnd);
+        if (state.active === req) state.active = undefined;
+        window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+      }
+      throw err;
+    }
+  } as typeof XMLHttpRequest.prototype.send;
+
   const obs = new MutationObserver(() => {
     window.__lycaonMutations = (window.__lycaonMutations ?? 0) + 1;
   });
@@ -457,24 +543,56 @@ export function installLycaonDriver(): LycaonDriverApi {
         return { ok: false, error: "control not enabled", locators: locatorView(opts), state: readCompactState() };
       }
       noteAimedElement(el);
-      const want = opts.value.trim();
-      const option =
-        [...el.options].find((o) => o.value === opts.value) ??
-        [...el.options].find((o) => o.label.trim().toLowerCase() === want.toLowerCase());
-      if (!option) {
+      const isOptionDisabled = (o: HTMLOptionElement): boolean =>
+        o.disabled || Boolean(o.closest("optgroup[disabled]")) || o.matches(":disabled");
+      const allOptions = [...el.options];
+      const want = opts.value.trim().toLowerCase();
+      const byValue = allOptions.filter((o) => o.value === opts.value);
+      const matches = byValue.length > 0 ? byValue : allOptions.filter((o) => o.label.trim().toLowerCase() === want);
+      if (matches.length === 0) {
         return {
           ok: false,
           error: "no matching option",
-          options: [...el.options].slice(0, 20).map((o) => ({ value: o.value, label: o.label })),
+          options: allOptions.slice(0, 20).map((o) => ({ value: o.value, label: o.label, disabled: isOptionDisabled(o) })),
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          ok: false,
+          error: "ambiguous option",
+          matches: matches.slice(0, 20).map((o) => ({ value: o.value, label: o.label, disabled: isOptionDisabled(o) })),
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
+      const option = matches[0]!;
+      if (isOptionDisabled(option)) {
+        return {
+          ok: false,
+          error: "option not enabled",
+          option: { value: option.value, label: option.label },
           locators: locatorView(opts),
           state: readCompactState(),
         };
       }
       el.focus();
-      el.value = option.value;
+      if (el.multiple) {
+        for (const candidate of allOptions) {
+          candidate.selected = candidate === option;
+        }
+      } else {
+        option.selected = true;
+      }
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      return { ok: true, selected: { value: option.value, label: option.label }, state: readCompactState() };
+      const selected = el.options[el.selectedIndex] ?? option;
+      return {
+        ok: true,
+        selected: { value: selected.value, label: selected.label, index: selected.index },
+        state: readCompactState(),
+      };
     },
 
     beginEffect: () => beginEffect(),

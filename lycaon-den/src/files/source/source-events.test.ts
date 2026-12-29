@@ -480,4 +480,56 @@ describe("source-events", () => {
       setSourceRefresh(project, null);
     }
   });
+
+  it("coalesces rapid resync+ordinary events preserving watchCoverage and drains overlapping refresh cleanly", async () => {
+    vi.useFakeTimers();
+    const project = "proj-coalesce-overlap";
+    let resolveFirst!: () => void;
+    const refresh = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((r) => { resolveFirst = r; }))
+      .mockResolvedValueOnce(undefined);
+    setSourceRefresh(project, refresh);
+
+    try {
+      // Rapid resync=true followed by resync=false within debounce window must preserve watchCoverage: true.
+      applySourceChangesEvent({
+        project_id: project,
+        workspace_id: WORKSPACE,
+        workspace_kind: "project",
+        resync: true,
+        git_changed: false,
+        changes: [],
+      });
+      applySourceChangesEvent({
+        project_id: project,
+        workspace_id: WORKSPACE,
+        workspace_kind: "project",
+        resync: false,
+        git_changed: false,
+        changes: [],
+      });
+
+      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(refresh).toHaveBeenNthCalledWith(1, { watchCoverage: true });
+
+      // A new event arrives while the first async refresh is still in flight.
+      applySourceChangesEvent({
+        project_id: project,
+        workspace_id: WORKSPACE,
+        workspace_kind: "project",
+        resync: false,
+        git_changed: false,
+        changes: [],
+      });
+      resolveFirst();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenNthCalledWith(2, { watchCoverage: false });
+    } finally {
+      setSourceRefresh(project, null);
+    }
+  });
 });

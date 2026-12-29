@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { useNow, type NowResolution } from "./now.ts";
+import { formatRelativeTime } from "./time-copy.ts";
 
 const disposeAll: Array<() => void> = [];
 
@@ -62,4 +64,96 @@ it("changes cadence as callers become inactive and releases its only timer", () 
   setActive(true);
   flush();
   expect(vi.getTimerCount()).toBe(1);
+});
+
+function setVisibility(state: DocumentVisibilityState): void {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: state,
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+  flush();
+}
+
+it("resamples on visible restore after wall-clock jumps and crosses 60s, 60m, and 48h age boundaries", () => {
+  vi.useFakeTimers();
+  const origin = Date.parse("2026-12-01T12:00:00Z");
+  vi.setSystemTime(origin + 59_000);
+  const minute = observeClock("minute");
+  expect(formatRelativeTime(origin, minute())).toBe("just now");
+
+  // Hidden jump does not publish until document becomes visible.
+  vi.setSystemTime(origin + 60_000);
+  setVisibility("hidden");
+  expect(formatRelativeTime(origin, minute())).toBe("just now");
+
+  setVisibility("visible");
+  expect(formatRelativeTime(origin, minute())).toBe("1m ago");
+
+  // 59m -> 60m (1h) boundary on visible restore.
+  vi.setSystemTime(origin + 59 * 60_000);
+  setVisibility("visible");
+  expect(formatRelativeTime(origin, minute())).toBe("59m ago");
+
+  vi.setSystemTime(origin + 60 * 60_000);
+  setVisibility("visible");
+  expect(formatRelativeTime(origin, minute())).toBe("1h ago");
+
+  // 47h -> 48h (2d) boundary on visible restore.
+  vi.setSystemTime(origin + 47 * 3600_000);
+  setVisibility("visible");
+  expect(formatRelativeTime(origin, minute())).toBe("47h ago");
+
+  vi.setSystemTime(origin + 48 * 3600_000);
+  setVisibility("visible");
+  expect(formatRelativeTime(origin, minute())).toBe("2d ago");
+
+  // Backward wall-clock jump to a different floor minute also resamples on visible restore.
+  vi.setSystemTime(origin + 30_000);
+  setVisibility("visible");
+  expect(formatRelativeTime(origin, minute())).toBe("just now");
+});
+
+it("handles visibility jumps with a shared elapsed subscriber and preserves mixed subscription teardown", () => {
+  vi.useFakeTimers();
+  const start = Date.parse("2026-12-01T12:00:05Z");
+  vi.setSystemTime(start);
+  const minute = observeClock("minute");
+  const second = observeClock("second");
+  expect(vi.getTimerCount()).toBe(1);
+
+  // Wall jump across a minute boundary while hidden then visible updates both clocks.
+  const nextMinute = Date.parse("2026-12-01T12:02:10Z");
+  vi.setSystemTime(nextMinute);
+  setVisibility("hidden");
+  expect(minute()).toBe(start);
+  setVisibility("visible");
+  expect(second()).toBe(nextMinute);
+  expect(minute()).toBe(nextMinute);
+
+  // Same-minute wall jump updates second immediately and minute at the next minute boundary.
+  const sameMinute = Date.parse("2026-12-01T12:02:45Z");
+  vi.setSystemTime(sameMinute);
+  setVisibility("visible");
+  expect(second()).toBe(sameMinute);
+  vi.advanceTimersByTime(15_000);
+  flush();
+  expect(minute()).toBe(sameMinute + 15_000);
+
+  // Disposing the second subscriber leaves the minute subscriber active; disposing the last releases timer and listener.
+  disposeAll.pop()!();
+  flush();
+  expect(vi.getTimerCount()).toBe(1);
+  const later = Date.parse("2026-12-01T12:05:00Z");
+  vi.setSystemTime(later);
+  setVisibility("visible");
+  expect(minute()).toBe(later);
+
+  disposeAll.pop()!();
+  flush();
+  expect(vi.getTimerCount()).toBe(0);
+  const afterDispose = Date.parse("2026-12-01T12:10:00Z");
+  vi.setSystemTime(afterDispose);
+  setVisibility("visible");
+  expect(minute()).toBe(later);
 });

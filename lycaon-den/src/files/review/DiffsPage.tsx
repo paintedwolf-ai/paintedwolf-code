@@ -368,10 +368,10 @@ export function DiffsPage(props: Props) {
       </Show>
       <div class="den-diffs-page__reader" ref={setHost} />
       <Show when={inventory().truncated}>
-        <p class="den-diffs-page__note">
+        <p class="den-diffs-page__note" data-testid="diffs-page-truncated">
           {props.address.kind === "git"
             ? `These commits change more than ${DIFFS_FILE_CAP} files; this page lists the first ${DIFFS_FILE_CAP}.`
-            : `This comparison covers more than ${DIFFS_FILE_CAP} files. Walk it to read the rest.`}
+            : "This page shows a partial set of changes. Walk this comparison to read the rest."}
         </p>
       </Show>
       <div class="den-files-editor__status" data-files-ctx="no-menu" data-testid="diffs-page-status">

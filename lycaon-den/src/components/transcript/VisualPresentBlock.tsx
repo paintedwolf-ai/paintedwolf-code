@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { VisualArtifact } from "../../api/types.ts";
 import { useArtifactDedup } from "../../chat/visual/artifact-dedup-context.tsx";
@@ -41,34 +41,36 @@ export function VisualPresentBlock(props: Props) {
           },
         };
       });
-  const artifacts = (): VisualArtifact[] => entries().flatMap((entry) => (entry.artifact ? [entry.artifact] : []));
-  const unrecorded = () => entries().filter((entry) => !entry.artifact).map((entry) => entry.id);
+  const artifactCount = () => entries().filter((entry) => Boolean(entry.artifact)).length;
   return (
-    <>
-    <Show when={artifacts().length > 0}>
+    <Show when={entries().length > 0}>
       <div
         class={["den-visual-present", {
-          "den-visual-present--strip": artifacts().length >= 2,
+          "den-visual-present--strip": artifactCount() >= 2,
         }]}
-        data-testid="visual-present-block"
+        data-testid={artifactCount() > 0 ? "visual-present-block" : undefined}
       >
-        <KeyedIndex each={artifacts()} keyOf={(a) => a.id}>
-          {(artifact) => (
-            <TranscriptVisualSlot
-              artifact={artifact()}
-              sessionId={props.sessionId}
-              projectId={props.projectId}
-              client={props.client}
-              entryKey={visualPresentEntryKey(props.rowKey, artifact().id)}
-              prominent
-            />
+        <KeyedIndex each={entries()} keyOf={(entry) => entry.id}>
+          {(entry) => (
+            <Show
+              when={entry().artifact}
+              keyed
+              fallback={<ArtifactReferenceChip artifactId={entry().id} face="present" />}
+            >
+              {(artifact) => (
+                <TranscriptVisualSlot
+                  artifact={artifact}
+                  sessionId={props.sessionId}
+                  projectId={props.projectId}
+                  client={props.client}
+                  entryKey={visualPresentEntryKey(props.rowKey, artifact.id)}
+                  prominent
+                />
+              )}
+            </Show>
           )}
         </KeyedIndex>
       </div>
     </Show>
-    <For each={unrecorded()}>
-      {(id) => <ArtifactReferenceChip artifactId={id} face="present" />}
-    </For>
-    </>
   );
 }
