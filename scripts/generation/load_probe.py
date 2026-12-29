@@ -33,6 +33,7 @@ PRECISION = {"vulkan": "Q4_K_M", "mlx": "affine-group64-f16"}
 TIERS = Path(__file__).with_name("native_tiers.json")
 PROMPT = "later calls replace earlier ones"
 PREFILL_CHUNK = 256
+SHUTDOWN_TIMEOUT_SECONDS = 5
 
 
 class Failed(Exception):
@@ -60,10 +61,19 @@ def render(renderer, bundle, case, run=subprocess.run):
     with tempfile.TemporaryDirectory() as directory:
         request = Path(directory) / "request.json"
         request.write_text(json.dumps({"messages": case["messages"], "tools": case["tools"]}))
-        result = run([str(renderer), str(bundle), str(request)], capture_output=True, text=True)
+        try:
+            result = run([str(renderer), str(bundle), str(request)], capture_output=True, text=True)
+        except OSError as exc:
+            raise Failed("render_failed", exc) from exc
     if result.returncode:
         raise Failed("render_failed", result.stderr)
-    return json.loads(result.stdout)["prompt_tokens"]
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError as exc:
+        raise Failed("render_failed", exc) from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("prompt_tokens"), list):
+        raise Failed("render_failed", "renderer output missing prompt_tokens")
+    return payload["prompt_tokens"]
 
 
 def generate(client, prompt, new_tokens):
@@ -123,16 +133,30 @@ def probe(args, run=subprocess.run, popen=subprocess.Popen):
         command = [str(args.runner), "--model", str(args.bundle), "--artifact-id", output["sha256"]]
         command += ["--metallib", str(args.metallib)] if args.metallib else []
         command += ["--device-pci", args.device_pci] if args.device_pci else []
-        process = popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        try:
+            process = popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        except OSError as exc:
+            raise Failed("load_failed", exc) from exc
         try:
             hello, tokens, stop = generate(Client(process), prompt, len(wanted["tokens"]))
-        finally:
+        except BaseException:
             if process.poll() is None:
                 process.kill()
             process.wait()
+            raise
+        else:
+            receipt.update(device=hello, generated_tokens=tokens, stop_reason=stop)
+            try:
+                exit_code = process.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired as exc:
+                process.kill()
+                process.wait()
+                raise Failed("shutdown_failed", "runner did not exit after shutdown") from exc
+            if exit_code != 0:
+                raise Failed("shutdown_failed", "runner exited with status %d after shutdown" % exit_code)
+        finally:
             process.stdin.close()
             process.stdout.close()
-        receipt.update(device=hello, generated_tokens=tokens, stop_reason=stop)
         if hello.get("backend") != args.device or not tokens:
             raise Failed("generation_failed", "the runtime reported another backend or generated nothing")
         try:
