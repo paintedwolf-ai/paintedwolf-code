@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,7 +75,7 @@ func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing
 	if !ok {
 		t.Fatalf("trimmed output missing JSON body: %q", trimmed)
 	}
-	var decoded worker.OverlayToolResult
+	var decoded tooloutput.OverlayToolResult
 	testutil.FailErr(t, "unmarshal trimmed OverlayToolResult", json.Unmarshal([]byte(jsonPart), &decoded))
 
 	if decoded.ResultHandle != projected.ResultHandle {
