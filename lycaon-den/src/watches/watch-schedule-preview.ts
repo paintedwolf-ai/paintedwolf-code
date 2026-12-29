@@ -131,6 +131,7 @@ export type StandingWatchEditorSeed = {
   dailyRunCap: number;
   timeZone: string;
   enableDisabledTakeover?: boolean;
+  convertedRelativeDelay?: boolean;
   changedFields: ReadonlySet<StandingWatchChangedField>;
 };
 
@@ -236,12 +237,16 @@ export function buildEditorSeedFromAgentWatch(
   const conditions = watch.conditions.map(c =>
     convertAgentConditionForStanding(c, { repeat: watch.repeat, baseMs, nowMs }),
   );
+  const convertedRelativeDelay = !watch.repeat && watch.conditions.some(
+    (c) => c.kind === WATCH_CONDITION_KIND.TIMER && c.delay_ms != null && c.delay_ms > 0,
+  );
   return {
     ...seed, mode: "keep",
     keepSource: { sessionId: watch.session_id, handle: watch.handle },
     name: draft?.name ?? "",
     prompt: draft?.prompt ?? "",
     conditions, timeZone,
+    ...(convertedRelativeDelay ? { convertedRelativeDelay: true } : {}),
     changedFields: new Set(basis && draft ? computeDraftChangedFields(draft, conditions, basis) : []),
   };
 }

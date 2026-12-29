@@ -368,6 +368,27 @@ describe("bounded work", () => {
     expect(prettyOutcomeOf(state).kind).toBe("active");
   });
 
+  it("handles edits crossing the size cap and recovering without scanning while over cap", () => {
+    const initial = '{"a":1,"b":2}';
+    let state = open(initial, { path: "events.log" });
+    configs.set(state, { enabled: true, path: "events.log" });
+    expect(prettyOutcomeOf(state).kind).toBe("active");
+
+    // Cross the size cap via an edit.
+    const padding = "x".repeat(PRETTY_MAX_INPUT + 128);
+    state = edit(state, state.doc.length, state.doc.length, `\n${padding}`);
+    expect(prettyOutcomeOf(state)).toMatchObject({ kind: "limit", reason: "size" });
+
+    // Growing further while over cap performs no scan.
+    state = edit(state, state.doc.length, state.doc.length, "y");
+    expect(prettyOutcomeOf(state)).toMatchObject({ kind: "limit", reason: "size" });
+    expect(prettyWorkOf(state).visits).toBe(0);
+
+    // Shrinking back below cap restores active layout.
+    state = edit(state, initial.length, state.doc.length, "");
+    expect(prettyOutcomeOf(state).kind).toBe("active");
+  });
+
   it("reports nesting beyond the depth limit", () => {
     const deep = "[".repeat(600) + "]".repeat(600);
     expect(prettyOutcomeOf(open(deep, { path: "deep.json" }))).toMatchObject({ kind: "limit", reason: "depth" });

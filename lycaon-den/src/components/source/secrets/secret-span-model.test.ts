@@ -113,7 +113,25 @@ describe("span lookup", () => {
     expect(siblings[0]!.from).toBe(10);
   });
 
-  it("groups tracked siblings by their capability reference", () => {
+  it("groups tracked siblings by capability reference independently of shape and rule", () => {
+    const trackedDoc = Text.of(["aaaa bbbb cccc dddd"]);
+    const trackedMarks = secretSpanMarks(
+      screen({
+        spans: [
+          { start: 0, end: 4, state: "tracked", rule_id: "rule-a", shape: "SHP1", reference: "{{paintedwolf-secret:ref-1}}" },
+          // Same reference, different shape and rule -> MUST be grouped as sibling
+          { start: 5, end: 9, state: "tracked", rule_id: "rule-b", shape: "SHP2", reference: "{{paintedwolf-secret:ref-1}}" },
+          // Different reference, same shape and rule -> MUST NOT be grouped as sibling
+          { start: 10, end: 14, state: "tracked", rule_id: "rule-a", shape: "SHP1", reference: "{{paintedwolf-secret:ref-2}}" },
+          // Same shape and rule without capability reference (detected) -> MUST NOT be grouped with tracked
+          { start: 15, end: 19, state: "detected", rule_id: "rule-a", shape: "SHP1" },
+        ],
+      }),
+      trackedDoc,
+    );
+    const siblings = siblingSecretSpans(trackedMarks, trackedMarks[0]!);
+    expect(siblings).toHaveLength(1);
+    expect(siblings[0]!.from).toBe(5);
     expect(siblingSecretSpans(marks, marks[0]!)).toHaveLength(0);
   });
 });

@@ -135,3 +135,56 @@ func TestHtpasswdWithoutBatchFlagSilent(t *testing.T) {
 		t.Fatalf("htpasswd without -b is not a line mint: assignments=%v", assignments(hits))
 	}
 }
+
+func TestQuotedAfterUnicodeOffsets(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		input   string
+		pattern string
+		want    string
+		wantOK  bool
+	}{
+		{
+			name:    "plain ASCII",
+			input:   "prefix LABEL 'MixedCaseValue' suffix",
+			pattern: "label",
+			want:    "MixedCaseValue",
+			wantOK:  true,
+		},
+		{
+			name:    "equal-width Unicode prefix",
+			input:   `ééé LABEL "AlphaBeta" end`,
+			pattern: "label",
+			want:    "AlphaBeta",
+			wantOK:  true,
+		},
+		{
+			name:    "width-changing lowercase prefix (U+0130)",
+			input:   "İİ LABEL \"ExactOriginal\" tail",
+			pattern: "label",
+			want:    "ExactOriginal",
+			wantOK:  true,
+		},
+		{
+			name:    "width-changing pattern rune (U+212A Kelvin)",
+			input:   "prefix Key \"FoldedKeyValue\"",
+			pattern: "key",
+			want:    "FoldedKeyValue",
+			wantOK:  true,
+		},
+		{
+			name:    "absent marker returns no match",
+			input:   "İİ OTHER \"Unmatched\"",
+			pattern: "label",
+			want:    "",
+			wantOK:  false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := quotedAfter(tc.input, tc.pattern)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("quotedAfter(%q, %q) = (%q, %v), want (%q, %v)", tc.input, tc.pattern, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

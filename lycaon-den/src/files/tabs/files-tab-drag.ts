@@ -88,7 +88,6 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
   const transfers = createFilesTabTransfers({ projectId, closeBuffer, onFileTabMovedOut });
 
   let fileTabDropReady = false;
-  let fileTabDropTargetFingerprint: string | null = null;
   let fileTabDropSyncScheduled = false;
   const scheduleFileTabDropTargetSync = () => {
     if (fileTabDropSyncScheduled) return;
@@ -105,29 +104,12 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       ? tabsScrollerEl.getBoundingClientRect()
       : null;
     if (!rect || rect.width <= 0 || rect.height <= 0) {
-      if (fileTabDropTargetFingerprint === "clear") return;
-      fileTabDropTargetFingerprint = "clear";
       void clearFileTabDropTarget().catch((err) => {
-        if (fileTabDropTargetFingerprint === "clear") {
-          fileTabDropTargetFingerprint = null;
-        }
         console.debug("[item-window] clear tab drop target failed", err);
       });
       return;
     }
-    const fingerprint = [
-      projectId(),
-      rect.left,
-      rect.top,
-      rect.width,
-      rect.height,
-    ].join("\0");
-    if (fileTabDropTargetFingerprint === fingerprint) return;
-    fileTabDropTargetFingerprint = fingerprint;
     void updateFileTabDropTarget(projectId(), rect).catch((err) => {
-      if (fileTabDropTargetFingerprint === fingerprint) {
-        fileTabDropTargetFingerprint = null;
-      }
       console.debug("[item-window] update tab drop target failed", err);
     });
   };
@@ -446,7 +428,6 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       return () => {
         disposed = true;
         fileTabDropReady = false;
-        fileTabDropTargetFingerprint = null;
         observer?.disconnect();
         stopLayoutSettle();
         window.removeEventListener("resize", scheduleFileTabDropTargetSync);

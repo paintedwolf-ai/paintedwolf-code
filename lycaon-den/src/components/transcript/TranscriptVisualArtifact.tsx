@@ -119,17 +119,32 @@ function TranscriptVisualRaster(props: Props) {
   // Stable keys and cached URLs preserve images across stream updates.
   const { src, error: srcError } = useVisualArtifactSource(() => props.client, sessionId, artifactId);
   useArtifactDeletion(artifactId, srcError);
+  const [decodeFailedUrl, setDecodeFailedUrl] = createSignal<string | null>(null, { ownedWrite: true });
   const srcFailed = () => srcError() !== undefined;
+  const decodeFailed = () => {
+    const url = src();
+    return Boolean(url) && decodeFailedUrl() === url;
+  };
+  const failed = () => srcFailed() || decodeFailed();
   createEffect(src, url => {
+    setDecodeFailedUrl((prev) => (prev && prev !== url ? null : prev));
     if (!url && !skipIntro) {
       setRevealed(false);
       setLightbox(false);
     }
   });
 
-  const markReady = () => {
+  const markReady = (loadedUrl: string) => {
+    if (src() !== loadedUrl) return;
+    setDecodeFailedUrl(null);
     setRevealed(true);
     markVisualArtifactIntroDone(artifactId());
+  };
+  const markDecodeFailed = (failedUrl: string) => {
+    if (src() !== failedUrl) return;
+    setRevealed(false);
+    setLightbox(false);
+    setDecodeFailedUrl(failedUrl);
   };
 
   createEffect(lightbox, open => {
@@ -189,14 +204,14 @@ function TranscriptVisualRaster(props: Props) {
         aria-label={caption() ? `Enlarge ${caption()}` : "Enlarge visual artifact"}
         data-testid="transcript-visual-artifact-enlarge"
         aria-haspopup="dialog"
-        aria-busy={!srcFailed() && !revealed() ? "true" : "false"}
-        disabled={!src() || !revealed()}
+        aria-busy={!failed() && !revealed() ? "true" : "false"}
+        disabled={!src() || !revealed() || failed()}
         onClick={() => setLightbox(true)}
       >
-        <Show when={src()}>
+        <Show when={src()} keyed>
           {(url) => (
             <img
-              src={url()}
+              src={url}
               alt={caption() || "Visual artifact"}
               class="den-transcript-visual__img"
               loading="lazy"
@@ -205,14 +220,15 @@ function TranscriptVisualRaster(props: Props) {
               height={props.artifact.height ?? undefined}
               style={{ "aspect-ratio": reservedAspect() }}
               ref={(el) => {
-                if (el?.complete && el.naturalWidth > 0) untrack(markReady, false);
+                if (el?.complete && el.naturalWidth > 0) untrack(() => markReady(url), false);
               }}
-              onLoad={() => markReady()}
+              onLoad={() => markReady(url)}
+              onError={() => markDecodeFailed(url)}
             />
           )}
         </Show>
       </button>
-      <Show when={srcFailed()}>
+      <Show when={failed()}>
         <p
           class="den-transcript-visual__caption"
           role="status"

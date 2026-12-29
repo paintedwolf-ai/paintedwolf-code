@@ -22,26 +22,29 @@ webE2e.afterAll(async () => {
   await closeSocket?.();
 });
 
-async function grantIDForPattern(
+async function readGrantIdForPattern(
   request: import("@playwright/test").APIRequestContext,
   apiUrl: string,
   auth: Record<string, string>,
   pattern: string,
   sessionId: string,
-): Promise<string> {
+): Promise<{ ok: boolean; status: number; grantId: string }> {
   const res = await request.get(`${apiUrl}/v1/approval-grants`, {
     headers: auth,
   });
-  if (!res.ok()) return "";
+  if (!res.ok()) {
+    return { ok: false, status: res.status(), grantId: "" };
+  }
   const body = (await res.json()) as {
     grants: Array<{ id: string; subject?: { title?: string; targets?: Array<{ label?: string }> }; chat_session_id?: string }>;
   };
-  return body.grants.find(
+  const grantId = body.grants.find(
     (grant) =>
       (grant.subject?.title === pattern ||
         (grant.subject?.targets ?? []).some((t) => t.label === pattern)) &&
       grant.chat_session_id === sessionId,
   )?.id ?? "";
+  return { ok: true, status: res.status(), grantId };
 }
 
 webE2e(
@@ -87,13 +90,15 @@ webE2e(
     let grantId = "";
     await expect
       .poll(async () => {
-        grantId = await grantIDForPattern(
+        const result = await readGrantIdForPattern(
           request,
           apiUrl,
           auth,
           socketPath,
           sessionId,
         );
+        expect(result.ok, `GET /v1/approval-grants returned ${result.status}`).toBe(true);
+        grantId = result.grantId;
         return grantId;
       }, { timeout: 30_000 })
       .toBeTruthy();
@@ -128,9 +133,9 @@ webE2e(
 
     await expect
       .poll(() =>
-        grantIDForPattern(request, apiUrl, auth, socketPath, sessionId),
+        readGrantIdForPattern(request, apiUrl, auth, socketPath, sessionId),
       )
-      .toBe("");
+      .toEqual({ ok: true, status: 200, grantId: "" });
     await expect(row).toHaveCount(0);
   },
 );

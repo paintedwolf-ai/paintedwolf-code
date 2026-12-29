@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   activityCandidate,
   activityHeadline,
+  detectCompositeHeadline,
+  HYSTERESIS_MARGIN,
   omitIndexWarmingFromTranscript,
 } from "./activity-span-model.ts";
+import { TOOL_ACTIVITY_PRESENTATION } from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 import type { RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 
@@ -59,6 +62,25 @@ describe("weighted activity headlines", () => {
     expect(spanOf(items).label).toBe("editing files");
 
     items.push(tool(part("v2", "verify", "integration")));
+    expect(spanOf(items).label).toBe("checking work");
+  });
+
+  it("holds same-tier incumbent below hysteresis margin and promotes at threshold", () => {
+    const incumbent = tool(part("r1", "read", "a.go"));
+    const items: RawTranscriptItem[] = [incumbent];
+    const incumbentLabel = spanOf(items).label;
+    const challengerLabel = spanOf([tool(part("g0", "grep", "needle"))]).label;
+    expect(challengerLabel).not.toBe(incumbentLabel);
+
+    // Below threshold: incumbent (1) vs challenger (HYSTERESIS_MARGIN = 3) -> 3 < 1 + 3.
+    for (let i = 1; i <= HYSTERESIS_MARGIN; i++) {
+      items.push(tool(part(`g${i}`, "grep", `match-${i}`)));
+    }
+    expect(spanOf(items).label).toBe(incumbentLabel);
+
+    // At threshold: incumbent (1) vs challenger (1 + HYSTERESIS_MARGIN = 4) -> promotes.
+    items.push(tool(part("g-threshold", "grep", "match-threshold")));
+    expect(spanOf(items).label).toBe(challengerLabel);
   });
 
   it("keeps the incumbent headline on a tie", () => {
@@ -138,18 +160,52 @@ describe("index warming activity", () => {
 
 describe("application testing and title stability", () => {
   it("differentiates local loopback endpoints from external services", () => {
-    const local = spanOf([
-      tool(part("h1", "http_request", "http://localhost:3000/api/auth/signin", {
-        args: { url: "http://localhost:3000/api/auth/signin" },
-      })),
-    ]);
-    expect(local.label).toBe("testing endpoints");
+    const authored = TOOL_ACTIVITY_PRESENTATION.http_request!;
+    const verifyItem = tool(part("v-pair", "verify", "unit"));
+    const verifyHeadline = spanOf([verifyItem]).label;
 
-    spanOf([
-      tool(part("h2", "http_request", "https://api.github.com/repos", {
-        args: { url: "https://api.github.com/repos" },
-      })),
-    ]);
+    const localHostItem = tool(part("h1", "http_request", "http://localhost:3000/api/auth/signin", {
+      args: { url: "http://localhost:3000/api/auth/signin" },
+    }));
+    const localIpItem = tool(part("h-ip", "http_request", "http://127.0.0.1:8080/health", {
+      args: { url: "http://127.0.0.1:8080/health" },
+    }));
+    const externalItem = tool(part("h2", "http_request", "https://api.github.com/repos", {
+      args: { url: "https://api.github.com/repos" },
+    }));
+    const dnsPrefixItem = tool(part("h-dns", "http_request", "https://127.example.org/health", {
+      args: { url: "https://127.example.org/health" },
+    }));
+
+    // Local loopback targets specialize away from the authored external endpoint headline.
+    const localHostCand = activityCandidate(localHostItem as ActivityItem);
+    const localIpCand = activityCandidate(localIpItem as ActivityItem);
+    expect(localHostCand.role).toBe(authored.role);
+    expect(localHostCand.headline).not.toBe(authored.headline);
+    expect(localIpCand.headline).toBe(localHostCand.headline);
+
+    // Real external and 127.example.org DNS targets retain their authored role and headline.
+    const externalCand = activityCandidate(externalItem as ActivityItem);
+    const dnsPrefixCand = activityCandidate(dnsPrefixItem as ActivityItem);
+    expect(externalCand.role).toBe(authored.role);
+    expect(externalCand.headline).toBe(authored.headline);
+    expect(dnsPrefixCand.role).toBe(authored.role);
+    expect(dnsPrefixCand.headline).toBe(authored.headline);
+    expect(spanOf([externalItem]).label).toBe(authored.headline);
+    expect(spanOf([dnsPrefixItem]).label).toBe(authored.headline);
+
+    // Varying only the target URL determines whether pairing with verify promotes to composite.
+    const verifyCand = activityCandidate(verifyItem as ActivityItem);
+    const localComposite = detectCompositeHeadline([localHostCand, verifyCand]);
+    expect(localComposite).not.toBeNull();
+    expect(detectCompositeHeadline([localIpCand, verifyCand])).toBe(localComposite);
+    expect(spanOf([localHostItem, verifyItem]).label).toBe(localComposite);
+    expect(spanOf([localIpItem, verifyItem]).label).toBe(localComposite);
+
+    expect(detectCompositeHeadline([externalCand, verifyCand])).toBeNull();
+    expect(detectCompositeHeadline([dnsPrefixCand, verifyCand])).toBeNull();
+    expect(spanOf([externalItem, verifyItem]).label).toBe(verifyHeadline);
+    expect(spanOf([dnsPrefixItem, verifyItem]).label).toBe(verifyHeadline);
   });
 
   it("synthesizes 'testing the application' for composite testing clusters", () => {

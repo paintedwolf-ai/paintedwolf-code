@@ -154,8 +154,14 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     (key) => { if (key) untrack(() => revealRow?.(key), false); },
   );
 
-  const revealTool = (toolCallId: string, match: VirtualListMatch) => {
-    const entry = findMatchingActivityToolEntry(entries(), toolCallId);
+  const revealTool = (toolCallId: string, match: VirtualListMatch, entryPartId?: string) => {
+    const entry =
+      (entryPartId
+        ? entries().find(
+            (candidate): candidate is Extract<ActivitySpanEntry, { kind: "tool" }> =>
+              candidate.kind === "tool" && candidate.part.id === entryPartId,
+          )
+        : undefined) ?? findMatchingActivityToolEntry(entries(), toolCallId);
     if (!entry) return;
     restoreFind?.();
     restoreFind = revealTemporarily();
@@ -214,7 +220,7 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
         : Promise.resolve([]),
     reveal: (index, match) => {
       const entry = entries()[index];
-      if (entry?.kind === "tool") revealTool(match.toolCallId ?? entry.part.toolCallId, match);
+      if (entry?.kind === "tool") revealTool(match.toolCallId ?? entry.part.toolCallId, match, entry.part.id);
     },
   });
   const count = () => entries().length;
@@ -329,7 +335,7 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
             }
             onFindReveal={(entry, match) => {
               if (entry.kind !== "tool") return;
-              revealTool(match.toolCallId ?? entry.part.toolCallId, match);
+              revealTool(match.toolCallId ?? entry.part.toolCallId, match, entry.part.id);
             }}
           >
             {(entry) => (
