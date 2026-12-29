@@ -72,10 +72,19 @@ fn offer_is_fresh(confirmed_at: Option<u64>, now: u64) -> bool {
         .and_then(|at| now.checked_sub(at))
         .is_some_and(|age| age <= OFFER_FRESHNESS.as_secs())
 }
-fn automatic_handoff_allowed(explicit: bool, in_memory_enabled: bool, dir: Option<&Path>) -> bool {
+fn automatic_handoff_allowed(
+    explicit: bool,
+    in_memory_enabled: bool,
+    candidate_channel: super::UpdateChannel,
+    dir: Option<&Path>,
+) -> bool {
     explicit
         || dir.is_some_and(|dir| {
-            persistence::automatic_updates_allowed_in(dir, in_memory_enabled)
+            persistence::automatic_update_allowed_for_channel_in(
+                dir,
+                in_memory_enabled,
+                candidate_channel,
+            )
         })
 }
 pub async fn prepare_exit(
@@ -99,6 +108,11 @@ pub async fn prepare_exit(
     let (candidate, running, confirmed_at) = {
         let mut inner = service.inner.lock().await;
         inner.state.refresh_capabilities(installer::supported());
+        let candidate = inner
+            .state
+            .candidate
+            .clone()
+            .ok_or(Failure::CandidateMissing)?;
         if !(if explicit {
             inner.state.capabilities.can_restart_to_update
         } else {
@@ -106,16 +120,12 @@ pub async fn prepare_exit(
                 && automatic_handoff_allowed(
                     false,
                     inner.state.automatic_updates_enabled,
+                    candidate.channel,
                     persistence::preferences_dir().ok().as_deref(),
                 )
         }) {
             return Ok(None);
         }
-        let candidate = inner
-            .state
-            .candidate
-            .clone()
-            .ok_or(Failure::CandidateMissing)?;
         (
             candidate,
             inner.state.running_version.clone(),
@@ -157,6 +167,7 @@ pub async fn prepare_exit(
         || !automatic_handoff_allowed(
             explicit,
             inner.state.automatic_updates_enabled,
+            candidate.channel,
             persistence::preferences_dir().ok().as_deref(),
         )
     {
@@ -203,6 +214,7 @@ pub async fn prepare_exit(
         || !automatic_handoff_allowed(
             explicit,
             inner.state.automatic_updates_enabled,
+            candidate.channel,
             persistence::preferences_dir().ok().as_deref(),
         )
     {

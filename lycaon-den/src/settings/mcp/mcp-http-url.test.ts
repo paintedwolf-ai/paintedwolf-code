@@ -35,11 +35,14 @@ describe("parseMcpHttpUrl", () => {
     ["https://[2001:db8::1]:80/mcp?v=1", "https://[2001:db8::1]:80/mcp?v=1", "remote"],
     ["localhost.evil.com/mcp", "https://localhost.evil.com/mcp", "remote"],
     ["localhost.evil.com:80/mcp", "https://localhost.evil.com:80/mcp", "remote"],
+    ["host:80/mcp?source=https://x", "https://host:80/mcp?source=https://x", "remote"],
+    ["127.0.0.1:8080/mcp?source=https://x", "http://127.0.0.1:8080/mcp?source=https://x", "loopback"],
+    ["https://host:80/mcp?source=http://x", "https://host:80/mcp?source=http://x", "remote"],
   ] as const)("%s → %s (%s)", (input, url, kind) => {
     expect(parseMcpHttpUrl(input)).toEqual({ ok: true, url, kind });
   });
 
-  it.each(["", "ftp://intel.example/mcp", "http://user:pass@127.0.0.1/mcp", "/mcp"])(
+  it.each(["", "ftp://intel.example/mcp", "ftp://host:80/mcp?source=https://x", "http://user:pass@127.0.0.1/mcp", "/mcp"])(
     "rejects %s",
     (input) => {
       const got = parseMcpHttpUrl(input);
