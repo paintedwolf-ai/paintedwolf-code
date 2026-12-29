@@ -31,8 +31,13 @@ func mdToBlocks(ms *measurer, md string) []block {
 }
 
 type mdRenderer struct {
-	ms     *measurer
-	source []byte
+	ms         *measurer
+	source     []byte
+	quoteDepth int
+}
+
+func (r *mdRenderer) quoteOffset() float64 {
+	return float64(r.quoteDepth) * quoteIndent
 }
 
 func (r *mdRenderer) children(parent ast.Node, depth int) []block {
@@ -120,7 +125,7 @@ func (r *mdRenderer) paragraph(n ast.Node, depth int) []block {
 	if len(segs) == 0 {
 		return nil
 	}
-	indent := float64(depth) * listIndent
+	indent := r.quoteOffset() + float64(depth)*listIndent
 	var rows []measuredRow
 	for i, seg := range segs {
 		prop := props.Text{
@@ -129,6 +134,10 @@ func (r *mdRenderer) paragraph(n ast.Node, depth int) []block {
 			Color:           inkColor,
 			VerticalPadding: leading(sizeBody),
 			Left:            indent,
+		}
+		if r.quoteDepth > 0 {
+			prop.Style = fontstyle.Italic
+			prop.Color = mutedColor
 		}
 		if i == len(segs)-1 {
 			prop.Bottom = spaceAfterParagraph
@@ -159,7 +168,7 @@ func (r *mdRenderer) list(n *ast.List, depth int) []block {
 	if depth >= maxListDepth {
 		depth = maxListDepth - 1
 	}
-	markerSpan := 1 + depth
+	markerSpan := 1 + depth + min(r.quoteDepth, maxListDepth)
 	contentSpan := gridSize - markerSpan
 	number := n.Start
 	if number == 0 {
@@ -240,7 +249,7 @@ func (r *mdRenderer) itemMarkerBlock(marker string, markerSpan, contentSpan, dep
 		Size:            sizeBody,
 		Color:           mutedColor,
 		VerticalPadding: leading(sizeBody),
-		Left:            float64(depth) * listIndent,
+		Left:            r.quoteOffset() + float64(depth)*listIndent,
 	}
 	m := newInlineText(r.ms, []inlineRun{{Text: marker}}, markerProp, float64(markerSpan)*gridUnit-markerProp.Left)
 	h := m.height()
@@ -256,6 +265,10 @@ func (r *mdRenderer) itemRows(runs []inlineRun, marker string, markerSpan, conte
 		VerticalPadding: leading(sizeBody),
 		Bottom:          spaceBetweenListItem,
 	}
+	if r.quoteDepth > 0 {
+		contentProp.Style = fontstyle.Italic
+		contentProp.Color = mutedColor
+	}
 	// The marker column supplies the gutter, so content starts flush in its own
 	// column and every wrapped line lands on that same left edge.
 	lines := newInlineText(r.ms, runs, contentProp, float64(contentSpan)*gridUnit).splitLines()
@@ -265,7 +278,7 @@ func (r *mdRenderer) itemRows(runs []inlineRun, marker string, markerSpan, conte
 		Size:            sizeBody,
 		Color:           mutedColor,
 		VerticalPadding: leading(sizeBody),
-		Left:            float64(depth) * listIndent,
+		Left:            r.quoteOffset() + float64(depth)*listIndent,
 	}
 
 	rows := make([]measuredRow, 0, len(lines))
@@ -289,7 +302,7 @@ func (r *mdRenderer) itemRows(runs []inlineRun, marker string, markerSpan, conte
 }
 
 func (r *mdRenderer) code(n ast.Node) []block {
-	return r.codeIndented(n, 0, "", 0)
+	return r.codeIndented(n, min(r.quoteDepth, maxListDepth), "", 0)
 }
 
 func (r *mdRenderer) codeIndented(n ast.Node, markerSpan int, marker string, depth int) []block {
@@ -404,20 +417,9 @@ func preserveIndent(line string) string {
 }
 
 func (r *mdRenderer) quote(n *ast.Blockquote, depth int) []block {
-	segs := r.runs(n)
-	if len(segs) == 0 {
-		return nil
-	}
-	prop := props.Text{
-		Family:          familySans,
-		Style:           fontstyle.Italic,
-		Size:            sizeBody,
-		Color:           mutedColor,
-		VerticalPadding: leading(sizeBody),
-		Left:            quoteIndent + float64(depth)*listIndent,
-		Bottom:          spaceAfterParagraph,
-	}
-	return proseBlocks(textRows(r.ms, flattenSegments(segs), prop))
+	r.quoteDepth++
+	defer func() { r.quoteDepth-- }()
+	return r.children(n, depth)
 }
 
 // table renders a GFM table through the same builder the host sections use.
