@@ -8,41 +8,32 @@ import (
 func searchSourceUnits(packID, prefix string) []Input {
 	return []Input{
 		{
-			Unit: Unit{
-				ProviderPackID: packID,
-				Kind:           KindMCPRequirement,
-				Name:           "req",
-				Body:           []byte(`{"provider": "stub", "tools": ["query"]}`),
-			},
-			Rank: RankDevice,
+			UnitID:         packID + ":req",
+			Kind:           KindMCPRequirement,
+			ProviderPackID: packID,
+			Body:           []byte(`{"provider": "stub", "tools": ["query"]}`),
 		},
 		{
-			Unit: Unit{
-				ProviderPackID: packID,
-				Kind:           KindCommand,
-				Name:           "open",
-				Body: []byte(`{
-					"title": "Open",
-					"execution": {"kind": "ui", "action": "focus_composer"}
-				}`),
-			},
-			Rank: RankDevice,
+			UnitID:         packID + ":open",
+			Kind:           KindCommand,
+			ProviderPackID: packID,
+			Body: []byte(`{
+				"title": "Open",
+				"execution": {"kind": "ui", "action": "focus_composer"}
+			}`),
 		},
 		{
-			Unit: Unit{
-				ProviderPackID: packID,
-				Kind:           KindSearchSource,
-				Name:           "items",
-				Body: []byte(`{
-					"prefix": "` + prefix + `",
-					"title": "Items",
-					"requirement": "` + packID + `:mcp-requirement:req",
-					"tool": "query",
-					"result": {"id": "id", "label": "label"},
-					"activation": {"command": "` + packID + `:command:open"}
-				}`),
-			},
-			Rank: RankDevice,
+			UnitID:         packID + ":items",
+			Kind:           KindSearchSource,
+			ProviderPackID: packID,
+			Body: []byte(`{
+				"prefix": "` + prefix + `",
+				"title": "Items",
+				"requirement": "` + packID + `:req",
+				"tool": "query",
+				"result": {"id": "id", "label": "label"},
+				"activation": {"command": "` + packID + `:open"}
+			}`),
 		},
 	}
 }
@@ -50,16 +41,16 @@ func searchSourceUnits(packID, prefix string) []Input {
 func TestDuplicateSearchPrefixRefusalIsDeterministicAndNamesAllContenders(t *testing.T) {
 	t.Parallel()
 
-	alpha := searchSourceUnits("pack.alpha", "@shared")
-	beta := searchSourceUnits("pack.beta", "@shared")
+	alpha := searchSourceUnits("org/alpha", "@shared")
+	beta := searchSourceUnits("org/beta", "@shared")
 
 	orders := [][]Input{
 		append(append([]Input(nil), alpha...), beta...),
 		append(append([]Input(nil), beta...), alpha...),
 	}
 
-	wantRefused := ID{Provider: "pack.beta", Kind: KindSearchSource, Name: "items"}
-	wantWinner := ID{Provider: "pack.alpha", Kind: KindSearchSource, Name: "items"}
+	wantRefused := ID{Provider: "org/beta", Name: "items"}
+	wantWinner := ID{Provider: "org/alpha", Name: "items"}
 
 	for orderIdx, units := range orders {
 		for iter := range 20 {

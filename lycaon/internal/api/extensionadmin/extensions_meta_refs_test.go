@@ -15,11 +15,11 @@ import (
 
 type stubProjectsRegistry struct {
 	project.Registry
-	projects []wire.Project
+	projects []project.Project
 }
 
-func (s *stubProjectsRegistry) List(context.Context) ([]wire.Project, error) {
-	return append([]wire.Project(nil), s.projects...), nil
+func (s *stubProjectsRegistry) List(context.Context) ([]project.Project, error) {
+	return append([]project.Project(nil), s.projects...), nil
 }
 
 func TestExtensionsCatalogRefreshesReferencedByCountOnCacheHit(t *testing.T) {
@@ -27,8 +27,13 @@ func TestExtensionsCatalogRefreshesReferencedByCountOnCacheHit(t *testing.T) {
 
 	projDir := t.TempDir()
 	registry := &stubProjectsRegistry{
-		projects: []wire.Project{
-			{ID: "p1", WorkspacePath: projDir},
+		projects: []project.Project{
+			{
+				ID: "p1",
+				Roots: []project.Root{
+					{ID: "r1", Path: projDir, Label: "main", IsPrimary: true},
+				},
+			},
 		},
 	}
 	cat := &Catalog{

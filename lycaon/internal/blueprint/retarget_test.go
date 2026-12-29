@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"testing"
 
@@ -160,7 +161,7 @@ func TestRetargetRollsBackFileAndApprovalWhenAfterRetargetFails(t *testing.T) {
 	testutil.FailErr(t, "seed provisional approval", err)
 
 	mgr.AfterRetarget = func(_ context.Context, _, _, _ string) error {
-		return ErrConflict
+		return errors.New("after retarget failed")
 	}
 
 	if _, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, from, "Ship OAuth"); err == nil {

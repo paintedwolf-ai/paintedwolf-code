@@ -81,8 +81,8 @@ func TestEvidenceSinceIncludesBufferDroppedNetworkInOmittedCount(t *testing.T) {
 		ev.requestSent(&proto.NetworkRequestWillBeSent{
 			RequestID: id,
 			Request:   &proto.NetworkRequest{Method: "GET", URL: fmt.Sprintf("http://x/%d", i)},
-			Timestamp: float64(i),
-			WallTime:  float64(i),
+			Timestamp: proto.MonotonicTime(i),
+			WallTime:  proto.TimeSinceEpoch(i),
 		})
 	}
 	got := ev.since(evidenceMark{})
