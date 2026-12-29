@@ -47,6 +47,38 @@ class TierExclusionTests(unittest.TestCase):
         digest = next(stage for stage in planning.expand(["test:digest"]) if stage["kind"] == "go")
         self.assertNotIn("integration", flag_tags(digest["options"], digest["flags"]))
 
+    def test_multi_tag_file_and_package_scope_require_matching_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            name = self.write(root, "consumer_integration_linux_test.go",
+                              "//go:build integration && linux && consumer_scanners")
+            records = [{
+                "ImportPath": "github.com/lycaon/lycaon/cmd/opengrep-artifact",
+                "Dir": root,
+                "IgnoredGoFiles": [name],
+            }]
+            catalog = planning.catalog()
+            tiers = tier_tags(catalog)
+            excluded = excluded_tier_tests(records, tiers, set())
+            self.assertEqual(excluded["github.com/lycaon/lycaon/cmd/opengrep-artifact"]["tags"],
+                             ["consumer_scanners", "integration"])
+            notice = exclusion_notice("test:digest", excluded, tiers, catalog=catalog)
+            self.assertIn("consumer_scanners", notice)
+            self.assertIn("no target runs them", notice)
+            self.assertNotIn("test:integration", notice)
+            self.assertNotIn("test:full", notice)
+
+        # Package-scoped target must not be named for a package it does not run.
+        scoped = {
+            "github.com/lycaon/lycaon/cmd/opengrep-artifact": {
+                "tags": ["integration"],
+                "files": ["cmd_integration_test.go"],
+            }
+        }
+        notice = exclusion_notice("test:digest", scoped, tiers, catalog=catalog)
+        self.assertIn("test:full", notice)
+        self.assertNotIn("test:security", notice)
+        self.assertNotIn("test:integration", notice)
+
 
 if __name__ == "__main__":
     unittest.main()

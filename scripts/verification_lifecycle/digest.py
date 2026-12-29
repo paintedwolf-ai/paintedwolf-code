@@ -185,7 +185,14 @@ def record_event(records, event):
         if output.startswith(PENDING_WAIT):
             record["pending"].append(output[len(PENDING_WAIT):].strip())
         elif isinstance(test, str):
-            record["tests"].setdefault(test, deque(maxlen=TEST_OUTPUT_LINES)).append(output)
+            head_limit = TEST_OUTPUT_LINES // 2
+            bucket = record["tests"].setdefault(
+                test, {"head": [], "tail": deque(maxlen=TEST_OUTPUT_LINES - head_limit)}
+            )
+            if len(bucket["head"]) < head_limit:
+                bucket["head"].append(output)
+            else:
+                bucket["tail"].append(output)
         else:
             record["package"].append(output)
 
@@ -207,7 +214,10 @@ def go_diagnostics(record):
         more = len(leaves) - MAX_TEST_NAMES
         lead.append("Tests: " + ", ".join(leaves[:MAX_TEST_NAMES]) + (f" (+{more} more)" if more > 0 else ""))
     for test in leaves:
-        lines.extend(line for line in shown(record["tests"].get(test, ())) if not line.lstrip().startswith("--- FAIL"))
+        captured = record["tests"].get(test, ())
+        if isinstance(captured, dict):
+            captured = (*captured["head"], *captured["tail"])
+        lines.extend(line for line in shown(captured) if not line.lstrip().startswith("--- FAIL"))
     lines.extend(shown(record["build"]))
     package = shown(record["package"])
     if leaves:
@@ -258,7 +268,7 @@ def target_header(target):
 def target_block(target, available_bytes, available_lines):
     block = [target_header(target)]
     left = available_bytes - size(block)
-    lead = target["lead"]
+    lead = target["lead"][:max(0, available_lines - 1)]
     for line in [*lead, *representative(target["lines"], available_lines - 1 - len(lead))]:
         room = min(LINE_BYTES, left - 1)
         if room < EXCERPT_FLOOR_BYTES:

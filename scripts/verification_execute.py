@@ -16,7 +16,7 @@ from ci_policy.timings import measured_packages, valid_seconds
 
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
-from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
+from verification_plan import catalog, digest_command, expand, flag_tags, module_path, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, allocated_resources, bounded_environment, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
@@ -151,21 +151,51 @@ def tier_tags(data):
 
 BUILD_CONSTRAINT = re.compile(r"^//go:build\s+(.+)$")
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+NEGATED_TAG = re.compile(r"!\s*[A-Za-z_][A-Za-z0-9_.]*")
+STANDARD_BUILD_TAGS = frozenset({
+    "aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
+    "js", "linux", "netbsd", "openbsd", "plan9", "solaris", "unix", "wasip1", "windows",
+    "386", "amd64", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle",
+    "ppc64", "ppc64le", "riscv64", "s390x", "sparc64", "wasm",
+    "cgo", "race", "msan", "asan", "purego", "netgo", "osusergo", "timetzdata",
+})
 
 
 def constraint_tags(path):
-    """Identifiers in a file's //go:build line, read from the header before the package clause."""
+    """Positive non-platform identifiers in a file's //go:build line, read before the package clause."""
     try:
         with open(path, encoding="utf-8", errors="replace") as stream:
             for line in stream:
                 match = BUILD_CONSTRAINT.match(line.strip())
                 if match:
-                    return set(IDENTIFIER.findall(match.group(1)))
+                    expr = NEGATED_TAG.sub(" ", match.group(1))
+                    return {tag for tag in IDENTIFIER.findall(expr)
+                            if tag not in STANDARD_BUILD_TAGS and not tag.startswith("go1.")}
                 if line.startswith("package "):
                     break
     except OSError:
         pass
     return set()
+
+
+def _package_matches_recipe(package, recipe, module_prefix):
+    exclude = recipe.get("exclude", "")
+    if exclude and re.search(exclude, package):
+        return False
+    if module_prefix and (package == module_prefix or package.startswith(module_prefix + "/")):
+        rel = "." if package == module_prefix else "./" + package[len(module_prefix) + 1:]
+    else:
+        rel = package
+    for pattern in recipe.get("packages", []):
+        if pattern == "./...":
+            return True
+        if pattern.endswith("/..."):
+            prefix = pattern[:-4]
+            if rel == prefix or rel.startswith(prefix + "/"):
+                return True
+        elif rel == pattern:
+            return True
+    return False
 
 
 def excluded_tier_tests(records, tiers, enabled):
@@ -176,7 +206,10 @@ def excluded_tier_tests(records, tiers, enabled):
         for name in record.get("IgnoredGoFiles") or []:
             if not name.endswith("_test.go"):
                 continue
-            missing = (constraint_tags(Path(record.get("Dir", "")) / name) & set(tiers)) - enabled
+            file_tags = constraint_tags(Path(record.get("Dir", "")) / name)
+            if not (file_tags & set(tiers)):
+                continue
+            missing = file_tags - enabled
             if missing:
                 files.append(name)
                 tags |= missing
@@ -185,13 +218,26 @@ def excluded_tier_tests(records, tiers, enabled):
     return out
 
 
-def exclusion_notice(name, excluded, tiers):
+def exclusion_notice(name, excluded, tiers, catalog=None):
     """One line naming the tier tests a stage left out and the targets that run them."""
     files = sum(len(entry["files"]) for entry in excluded.values())
     tags = sorted({tag for entry in excluded.values() for tag in entry["tags"]})
-    targets = sorted({target for tag in tags for target in tiers.get(tag, [])})
+    if catalog is not None:
+        try:
+            mod_prefix = module_path()
+        except (OSError, AttributeError):
+            mod_prefix = ""
+        targets = []
+        for target_name, recipe in sorted(catalog.get("go", {}).items()):
+            target_tags = flag_tags(recipe.get("options", []), recipe.get("flags", []))
+            if all(set(entry["tags"]) <= target_tags and _package_matches_recipe(pkg, recipe, mod_prefix)
+                   for pkg, entry in excluded.items()):
+                targets.append(target_name)
+    else:
+        targets = sorted(set.intersection(*(set(tiers.get(tag, [])) for tag in tags))) if tags else []
+    runner = f"{', '.join(targets)} run them" if targets else "no target runs them"
     return (f"test execution: {name}: {files} test files in {len(excluded)} packages need build tags "
-            f"{', '.join(tags)} and did not run; {', '.join(targets)} run them")
+            f"{', '.join(tags)} and did not run; {runner}")
 
 
 def task_command(stage):
@@ -487,7 +533,7 @@ class Executor:
         tiers = tier_tags(self.catalog)
         for evidence in value["evidence"]:
             if evidence.get("excluded_tests"):
-                print(exclusion_notice(evidence["stage"], evidence["excluded_tests"], tiers), flush=True)
+                print(exclusion_notice(evidence["stage"], evidence["excluded_tests"], tiers, catalog=self.catalog), flush=True)
 
     def settle(self, request, index, stage, packages, results, failed):
         ticket = request["ticket"]
