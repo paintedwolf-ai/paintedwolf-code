@@ -1,7 +1,7 @@
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   ContributionConfigurationProperty,
@@ -41,6 +41,16 @@ export function ExtensionsConfigurationPanel(props: Props) {
   const supersededRevisions = new Set<string>();
   let saveSeq = 0;
   const [saving, setSaving] = createSignal(false);
+
+  createEffect(
+    () => ({ rev: props.expectedRevision(), accepted: acceptedRevision() }),
+    ({ rev, accepted }) => {
+      if (accepted && rev === accepted) {
+        supersededRevisions.clear();
+        setAcceptedRevision("");
+      }
+    },
+  );
 
   const query = createSurfaceQuery({
     name: "extension-configuration",

@@ -399,4 +399,96 @@ describe("ExtensionsConfigurationPanel", () => {
     expect(onError).not.toHaveBeenCalled();
     expect(host.stored["acme/a"]).toEqual({ one: true, two: true });
   });
+
+  it("forgets superseded content-hash revisions once the catalog reports the accepted revision", async () => {
+    const stored: Record<string, Record<string, unknown>> = {};
+    const contentRevision = () => {
+      const pack = stored["acme/a"] ?? {};
+      const one = pack.one === true ? "1" : "0";
+      const two = pack.two === true ? "1" : "0";
+      return `hash-${one}-${two}`;
+    };
+    const snapshotFrame = () => {
+      const pack = stored["acme/a"] ?? {};
+      return frameWith([
+        property({
+          id: "acme/a:one",
+          value: "one" in pack ? (pack.one as boolean) : false,
+          is_default: !("one" in pack),
+        }),
+        property({
+          id: "acme/a:two",
+          value: "two" in pack ? (pack.two as boolean) : false,
+          is_default: !("two" in pack),
+        }),
+      ]);
+    };
+    const updateExtensionConfiguration = vi.fn(
+      async (req: {
+        expected_revision: string;
+        packs: Record<string, Record<string, unknown>>;
+      }) => {
+        if (req.expected_revision !== contentRevision()) {
+          throw new Error(
+            `revision mismatch: got ${req.expected_revision}, want ${contentRevision()}`,
+          );
+        }
+        for (const [packId, values] of Object.entries(req.packs)) {
+          stored[packId] = { ...values };
+        }
+        return { view: { revision: contentRevision() } };
+      },
+    );
+    const [catalogRevision, setCatalogRevision] = createSignal(contentRevision());
+    const client = stubClient({
+      getContributions: vi.fn(async () => snapshotFrame()),
+      updateExtensionConfiguration,
+    });
+    const onError = vi.fn();
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => setCatalogRevision(contentRevision()),
+      onError,
+    });
+
+    const first = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    // 1. Switch on (hash-0-0 -> hash-1-0)
+    first.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+    await waitFor(() => expect(catalogRevision()).toBe("hash-1-0"));
+
+    // 2. Switch off (hash-1-0 -> hash-0-0)
+    first.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+    await waitFor(() => expect(catalogRevision()).toBe("hash-0-0"));
+
+    // 3. Another window switches on (host + catalog return to hash-1-0)
+    stored["acme/a"] = { one: true };
+    setCatalogRevision(contentRevision());
+    flush();
+    expect(catalogRevision()).toBe("hash-1-0");
+
+    // 4. Next save in this panel must send hash-1-0 and succeed
+    const second = screen.getByTestId(
+      "extensions-configuration-input-acme/a:two",
+    ) as HTMLInputElement;
+    second.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(3));
+    expect(onError).not.toHaveBeenCalled();
+    expect(updateExtensionConfiguration).toHaveBeenLastCalledWith({
+      expected_revision: "hash-1-0",
+      packs: { "acme/a": { one: false, two: true } },
+    });
+    expect(catalogRevision()).toBe("hash-0-1");
+  });
 });
