@@ -18,7 +18,7 @@ type GenerationRequest struct {
 }
 
 type Generator interface {
-	Generate(context.Context, GenerationRequest, func(string)) (string, error)
+	Generate(context.Context, GenerationRequest, func(llm.StreamEvent)) (string, error)
 }
 
 type modelGenerator struct {
@@ -34,7 +34,7 @@ func NewModelGenerator(service *llm.Service, tracker cost.CostTracker) Generator
 	return &modelGenerator{service: service, cost: tracker}
 }
 
-func (g *modelGenerator) Generate(ctx context.Context, request GenerationRequest, onDelta func(string)) (string, error) {
+func (g *modelGenerator) Generate(ctx context.Context, request GenerationRequest, onEvent func(llm.StreamEvent)) (string, error) {
 	class := llm.UtilityClassRequested
 	if request.Trigger == "automatic" {
 		class = llm.UtilityClassOverlay
@@ -43,5 +43,5 @@ func (g *modelGenerator) Generate(ctx context.Context, request GenerationRequest
 		Scope: llm.SettingsScopeProject, ProjectID: request.ProjectID, ProjectDir: request.ProjectDir,
 		Cost: g.cost, Purpose: "file_briefing", ProducerKind: modelcall.ProducerFileBriefing, Class: class,
 	})
-	return generator.SummarizeStreamOnce(ctx, request.SystemPrompt, request.Prompt, request.MaxTokens, onDelta)
+	return generator.SummarizeStreamOnce(ctx, request.SystemPrompt, request.Prompt, request.MaxTokens, onEvent)
 }

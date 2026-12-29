@@ -300,8 +300,15 @@ func (d *directDiscoverer) seedCall(ctx context.Context, user string, timeoutSec
 	defer cancel()
 	var buf []byte
 	lastParsed := 0
-	return streamer.SummarizeStream(llmCtx, system, user, seedCallMaxTokens, func(delta string) {
-		buf = append(buf, delta...)
+	return streamer.SummarizeStream(llmCtx, system, user, seedCallMaxTokens, func(ev llm.StreamEvent) {
+		if ev.Reset {
+			buf = buf[:0]
+			lastParsed = 0
+		}
+		if ev.Delta == "" {
+			return
+		}
+		buf = append(buf, ev.Delta...)
 		if len(buf)-lastParsed < streamParseStride {
 			return
 		}
