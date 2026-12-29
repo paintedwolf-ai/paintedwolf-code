@@ -633,6 +633,75 @@ class TestCF06AndCF07Controls(unittest.TestCase):
         )
         self.assertEqual(ev["verdict"], "DEFECT", ev)
 
+    def test_g01_pre_call_written_files_gate_stale_snapshot_defect(self) -> None:
+        # A file written AFTER call start (not in pre_call_written_files) must NOT trigger stale-snapshot defect.
+        call_ok = _captured_call(stdout="a.txt\n")
+        ev_ok = cf07_g01.evaluate_g01_observation(
+            "find",
+            call_ok,
+            cold_no_complete_gen=False,
+            tree_mutated_during_call=True,
+            ref_files_before={"a.txt"},
+            ref_files_after={"a.txt", "late_after_start.txt"},
+            pre_call_written_files={"a.txt"},
+        )
+        self.assertEqual(ev_ok["verdict"], "PASS", ev_ok)
+
+        # A file written BEFORE call start (in pre_call_written_files) missing without a gap IS a defect.
+        ev_stale = cf07_g01.evaluate_g01_observation(
+            "find",
+            call_ok,
+            cold_no_complete_gen=False,
+            tree_mutated_during_call=True,
+            ref_files_before={"a.txt", "written_before_call.txt"},
+            ref_files_after={"a.txt", "written_before_call.txt"},
+            pre_call_written_files={"a.txt", "written_before_call.txt"},
+        )
+        self.assertEqual(ev_stale["verdict"], "DEFECT", ev_stale)
+
+    def test_g04_stage_hidden_file_rule_enforces_both_directions(self) -> None:
+        agent_ok = _captured_call(stdout="corp_000/visible.txt:1:tok\n")
+        agent_ref = {("corp_000/visible.txt", 1)}
+        stage_ref_with_hidden = {("corp_000/visible.txt", 1), ("corp_000/.hidden_note.txt", 5)}
+
+        # 1. Search stage returning the hidden file matching the include filter passes while agent excludes it.
+        ev_pass = cf07_g04.evaluate_g04_agreement(
+            agent_ok,
+            {
+                "hits": [
+                    {"path": "corp_000/visible.txt", "line": 1, "hit_kind": "code"},
+                    {"path": "corp_000/.hidden_note.txt", "line": 5, "hit_kind": "code"},
+                ]
+            },
+            agent_ref,
+            stage_ref_pairs=stage_ref_with_hidden,
+        )
+        self.assertEqual(ev_pass["verdict"], "PASS", ev_pass)
+
+        # 2. Direction A: Missing a hidden file admitted by the include filter is a DEFECT.
+        ev_missing_hidden = cf07_g04.evaluate_g04_agreement(
+            agent_ok,
+            {"hits": [{"path": "corp_000/visible.txt", "line": 1, "hit_kind": "code"}]},
+            agent_ref,
+            stage_ref_pairs=stage_ref_with_hidden,
+        )
+        self.assertEqual(ev_missing_hidden["verdict"], "DEFECT", ev_missing_hidden)
+
+        # 3. Direction B: Returning a hidden file OUTSIDE the include filter is a DEFECT.
+        ev_outside_hidden = cf07_g04.evaluate_g04_agreement(
+            agent_ok,
+            {
+                "hits": [
+                    {"path": "corp_000/visible.txt", "line": 1, "hit_kind": "code"},
+                    {"path": "corp_000/.hidden_note.txt", "line": 5, "hit_kind": "code"},
+                    {"path": "other/.outside_hidden.txt", "line": 2, "hit_kind": "code"},
+                ]
+            },
+            agent_ref,
+            stage_ref_pairs=stage_ref_with_hidden,
+        )
+        self.assertEqual(ev_outside_hidden["verdict"], "DEFECT", ev_outside_hidden)
+
     def test_g04_flags_leaked_hidden_or_paintedwolf_hits_and_failed_agent_outcome(self) -> None:
         leaked_agent = _captured_call(stdout="src/visible.txt:1:tok\n.hidden.txt:1:tok\n")
         ev_leak = cf07_g04.evaluate_g04_agreement(

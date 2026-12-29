@@ -91,6 +91,7 @@ def evaluate_g04_agreement(
     search_resp: dict[str, object],
     ref_pairs: set[tuple[str, int]],
     *,
+    stage_ref_pairs: set[tuple[str, int]] | None = None,
     project_id: str | None = None,
     require_nonempty_reference: bool = True,
     generation_before: int | None = None,
@@ -100,7 +101,8 @@ def evaluate_g04_agreement(
     agent_raw = parse_rg_path_lines(agent_call.stdout)
     stage_raw = extract_search_stage_path_lines(search_resp, project_id=project_id)
 
-    ref_proj = _apply_agent_exclusions(ref_pairs)
+    agent_ref = _apply_agent_exclusions(ref_pairs)
+    stage_ref = stage_ref_pairs if stage_ref_pairs is not None else agent_ref
 
     agent_gaps = tuple(agent_call.declared_gaps)
     stage_gaps = _stage_code_gaps(search_resp)
@@ -116,7 +118,7 @@ def evaluate_g04_agreement(
     issues: list[str] = []
     if agent_call.outcome != "completed":
         issues.append(f"agent route failed unexpectedly: outcome={agent_call.outcome}, code={agent_call.rejection_code}")
-    if require_nonempty_reference and not ref_proj:
+    if require_nonempty_reference and not agent_ref:
         issues.append("positive control violated: reference hit set is empty")
 
     generation_stable = (
@@ -128,16 +130,16 @@ def evaluate_g04_agreement(
         issues.append(f"catalog generation drifted during G04 pair: {generation_before} -> {generation_after}")
 
     # 1. Agent route vs reference (only agent_gaps may excuse agent omissions; hidden/.paintedwolf leaks are extra defects).
-    agent_extra = sorted(agent_raw - ref_proj)
-    agent_missing = sorted(ref_proj - agent_raw)
+    agent_extra = sorted(agent_raw - agent_ref)
+    agent_missing = sorted(agent_ref - agent_raw)
     if agent_extra:
         issues.append(f"agent route claimed hits absent from reference: {agent_extra[:5]}")
     if agent_missing and not agent_gaps:
         issues.append(f"agent route omitted {len(agent_missing)} reference hits without agent declared gap: {agent_missing[:5]}")
 
-    # 2. Search stage vs reference (only code-leg stage_gaps may excuse stage omissions).
-    stage_extra = sorted(stage_raw - ref_proj)
-    stage_missing = sorted(ref_proj - stage_raw)
+    # 2. Search stage vs stage reference (includes hidden files matching explicit include globs; outside-filter leaks are defects).
+    stage_extra = sorted(stage_raw - stage_ref)
+    stage_missing = sorted(stage_ref - stage_raw)
     if stage_extra:
         issues.append(f"search stage claimed hits absent from reference: {stage_extra[:5]}")
     if stage_missing and not stage_gaps:
@@ -155,7 +157,8 @@ def evaluate_g04_agreement(
         "issues": issues,
         "agent_count": len(agent_raw),
         "stage_count": len(stage_raw),
-        "reference_count": len(ref_proj),
+        "reference_count": len(agent_ref),
+        "stage_reference_count": len(stage_ref),
         "agent_missing_count": len(agent_missing),
         "stage_missing_count": len(stage_missing),
         "agent_gaps": list(agent_gaps),
@@ -218,7 +221,7 @@ def run_g04_sidecar(
             batch_end = min(instances, batch_start + batch_size)
             batch_dir = tmp_path / f"batch_{batch_start:03d}"
             batch_dir.mkdir(parents=True, exist_ok=True)
-            batch_meta: list[tuple[int, ReplaySelector, str, str, set[tuple[str, int]]]] = []
+            batch_meta: list[tuple[int, ReplaySelector, str, str, set[tuple[str, int]], set[tuple[str, int]]]] = []
             for idx in range(batch_start, batch_end):
                 selector = ReplaySelector(base_seed=base_seed, family_id="G04", instance_index=idx)
                 rng = seed_rng(base_seed, "G04", idx)
@@ -242,13 +245,37 @@ def run_g04_sidecar(
                 materialize_tree(spec, tree_dir)
                 literal, local_pairs = _pick_positive_literal(tree_dir, rng, rg_bin)
                 scoped_pairs = {(f"{sub_name}/{p}", ln) for p, ln in local_pairs}
-                batch_meta.append((idx, selector, sub_name, literal, scoped_pairs))
+                stage_res = reference_search(
+                    tree_dir,
+                    CodeQuerySpec(pattern=literal, form="literal", case_sensitive=True),
+                    include_hidden=True,
+                    rg_bin=rg_bin,
+                )
+                scoped_stage_pairs = {
+                    (f"{sub_name}/{h.path.removeprefix('./')}", h.line_number)
+                    for h in stage_res.hits
+                }
+                batch_meta.append((idx, selector, sub_name, literal, scoped_pairs, scoped_stage_pairs))
 
             pid, rids = sidecar.driver.attach_project([batch_dir])
             wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=25.0)
+            expected_subs = {sub_name for _, _, sub_name, _, _, _ in batch_meta}
+            import time as _time
+            deadline = _time.monotonic() + 15.0
+            while _time.monotonic() < deadline:
+                walk = sidecar.driver.walk_catalog_index(pid, rids[0])
+                seen_subs = {
+                    e.path.split("/", 1)[0]
+                    for e in walk.entries
+                    if "/" in e.path
+                }
+                if expected_subs <= seen_subs:
+                    break
+                _time.sleep(0.05)
+            wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=15.0)
             session = AgentToolSession(sidecar, pid)
             try:
-                for idx, selector, sub_name, literal, ref_pairs in batch_meta:
+                for idx, selector, sub_name, literal, ref_pairs, stage_ref_pairs in batch_meta:
                     idx_before = sidecar.driver.get_source_index(pid)
                     rev_before = int(idx_before["revision"]) if idx_before.get("revision") is not None else None
 
@@ -282,6 +309,7 @@ def run_g04_sidecar(
                         agent_call,
                         search_resp,
                         ref_pairs,
+                        stage_ref_pairs=stage_ref_pairs,
                         project_id=pid,
                         require_nonempty_reference=True,
                         generation_before=rev_before,
