@@ -187,12 +187,19 @@ test("deep paged trees keep sticky geometry through thumb jumps and reversals", 
           return { actual: parseFloat(getComputedStyle(row).paddingLeft), expected: Math.max(Math.min(depth, floor), depth - fold) * 14 + 16 };
         });
         const viewport = host.querySelector<HTMLElement>('[data-testid="files-tree-scroll"]')!;
-        return { gaps, indents, sticky: !!band, fold, viewportHeight: viewport.clientHeight, scrollTop: viewport.scrollTop };
+        return { gaps, indents, sticky: !!band, slotCount: slots.length, fold, viewportHeight: viewport.clientHeight, scrollTop: viewport.scrollTop };
       });
       samples.push({ levels, fraction, ...sample });
       expect(sample.gaps).toEqual([]);
+      expect(sample.indents.length).toBeGreaterThan(0);
       expect(sample.indents.every(indent => Math.abs(indent.actual - indent.expected) < 1)).toBe(true);
-      if (levels === 0) expect(sample.sticky).toBe(false);
+      if (levels === 0) {
+        expect(sample.sticky).toBe(false);
+        expect(sample.slotCount).toBe(0);
+      } else {
+        expect(sample.sticky, `sticky band visible at levels=${levels}, fraction=${fraction}`).toBe(true);
+        expect(sample.slotCount, `non-empty sticky slots at levels=${levels}, fraction=${fraction}`).toBeGreaterThan(0);
+      }
     }
     await page.mouse.up();
     const trace = await page.evaluate(() => {

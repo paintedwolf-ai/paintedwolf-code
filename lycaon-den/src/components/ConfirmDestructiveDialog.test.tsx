@@ -274,4 +274,22 @@ describe("ConfirmDestructiveHost", () => {
     await expect(pending).resolves.toBe(false);
     unmount();
   });
+
+  it("declines deletion and invokes onOpenRunning when Open Running is clicked", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    let opened = 0;
+    const pending = confirmDestructive({
+      title: "Delete project?",
+      message: "Background commands are running.",
+      okLabel: "Delete",
+      onOpenRunning: () => {
+        opened += 1;
+      },
+    });
+    await waitFor(() => screen.getByTestId("confirm-destructive-open-running"));
+    fireEvent.click(screen.getByTestId("confirm-destructive-open-running"));
+    await expect(pending).resolves.toBe(false);
+    expect(opened).toBe(1);
+    unmount();
+  });
 });

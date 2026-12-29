@@ -1,4 +1,5 @@
 import { createSignal, type Accessor } from "solid-js";
+import type { GitDiscardTarget } from "../../api/http-capabilities/git.ts";
 import type { WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 import type { GitScope } from "../../components/git-repo-scope.ts";
 import { createClaimable } from "../../platform/interaction/claimable.ts";
@@ -34,7 +35,7 @@ export type ChatTabGitBinding = {
   onDraftMessage: () => Promise<string>;
   onListBranches: () => Promise<import("../../api/types.ts").GitBranchEntry[]>;
   onCheckout: (branch: string, create: boolean) => Promise<void>;
-  onDiscard: () => void;
+  onDiscard: (target?: GitDiscardTarget) => void;
   onPush: () => void;
   onPull: () => void;
   /** Ask the coordinator to commit all uncommitted work in logical groups. */

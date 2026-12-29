@@ -64,39 +64,55 @@ describe("draftCount", () => {
 });
 
 describe("sortProjectSummaries", () => {
-  it("sorts by name ascending and descending", () => {
+  it("sorts by name ascending and descending with id tiebreaker on duplicate names", () => {
     const list = [
-      summary({ id: "b", displayName: "Beta" }),
+      summary({ id: "b-2", displayName: "Beta" }),
+      summary({ id: "b-1", displayName: "beta" }),
       summary({ id: "a", displayName: "Alpha" }),
       summary({ id: "c", displayName: "Charlie" }),
     ];
-    expect(sortProjectSummaries(list, "name", "asc").map((r) => r.id)).toEqual([
-      "a",
-      "b",
-      "c",
-    ]);
-    expect(sortProjectSummaries(list, "name", "desc").map((r) => r.id)).toEqual([
-      "c",
-      "b",
-      "a",
-    ]);
+    for (const input of [list, [...list].reverse()]) {
+      expect(sortProjectSummaries(input, "name", "asc").map((r) => r.id)).toEqual([
+        "a",
+        "b-1",
+        "b-2",
+        "c",
+      ]);
+      expect(sortProjectSummaries(input, "name", "desc").map((r) => r.id)).toEqual([
+        "c",
+        "b-1",
+        "b-2",
+        "a",
+      ]);
+    }
   });
 
-  it("sorts by updated with name as tiebreaker", () => {
+  it("sorts by updated with displayName and id tiebreakers across equal activity and reversed input", () => {
     const list = [
-      summary({ id: "old", displayName: "Old", lastActivityAtMs: 100 }),
-      summary({ id: "new", displayName: "New", lastActivityAtMs: 300 }),
-      summary({ id: "mid", displayName: "Mid", lastActivityAtMs: 200 }),
+      summary({ id: "zero-b", displayName: "Zero", lastActivityAtMs: 0 }),
+      summary({ id: "null-a", displayName: "Null", lastActivityAtMs: null }),
+      summary({ id: "mid-b2", displayName: "Beta", lastActivityAtMs: 200 }),
+      summary({ id: "mid-b1", displayName: "beta", lastActivityAtMs: 200 }),
+      summary({ id: "mid-a", displayName: "Alpha", lastActivityAtMs: 200 }),
+      summary({ id: "new", displayName: "Newest", lastActivityAtMs: 300 }),
     ];
-    expect(sortProjectSummaries(list, "updated", "desc").map((r) => r.id)).toEqual([
-      "new",
-      "mid",
-      "old",
-    ]);
-    expect(sortProjectSummaries(list, "updated", "asc").map((r) => r.id)).toEqual([
-      "old",
-      "mid",
-      "new",
-    ]);
+    for (const input of [list, [...list].reverse()]) {
+      expect(sortProjectSummaries(input, "updated", "desc").map((r) => r.id)).toEqual([
+        "new",
+        "mid-a",
+        "mid-b1",
+        "mid-b2",
+        "null-a",
+        "zero-b",
+      ]);
+      expect(sortProjectSummaries(input, "updated", "asc").map((r) => r.id)).toEqual([
+        "null-a",
+        "zero-b",
+        "mid-a",
+        "mid-b1",
+        "mid-b2",
+        "new",
+      ]);
+    }
   });
 });

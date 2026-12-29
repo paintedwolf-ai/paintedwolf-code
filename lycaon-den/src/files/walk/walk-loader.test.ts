@@ -82,3 +82,68 @@ it("loads commit-only pages into the invoking chapter and links their tool calls
   expect(walk.chapters[0]).toMatchObject({sessionId: "s", turn: 1, messageId: "prompt", prompt: "Check in logical groups"});
   expect(listProjectSourceWalk.mock.calls[1]![1].cursor).toBe("cursor-20");
 });
+
+it("suppresses partial briefing targets for outside groups split across Walk pages while keeping complete groups", async () => {
+  const outsideEffect = (id: string, ordinal: number, path: string) => ({
+    id,
+    ordinal,
+    root_id: "r1",
+    path,
+    op: "write" as const,
+    observed_at: "2026-10-01T00:00:00Z",
+    contributors: [{ origin: "external" as const }],
+  });
+  const fileWith = (path: string, effects: ReturnType<typeof outsideEffect>[]) => ({
+    file_id: `file:${path}`,
+    root_id: "r1",
+    path,
+    effects,
+  });
+  const agentSep = {
+    id: "agent-sep",
+    ordinal: 3,
+    root_id: "r1",
+    path: "src/agent.ts",
+    op: "write" as const,
+    observed_at: "2026-10-01T00:00:03Z",
+    contributors: [{ origin: "agent" as const, session_id: "s" }],
+  };
+  const listProjectSourceWalk = vi.fn()
+    .mockResolvedValueOnce({
+      ...empty(),
+      files: [
+        fileWith("src/same-a.ts", [outsideEffect("same-1", 1, "src/same-a.ts")]),
+        fileWith("src/same-b.ts", [outsideEffect("same-2", 2, "src/same-b.ts")]),
+        { file_id: "file:src/agent.ts", root_id: "r1", path: "src/agent.ts", effects: [agentSep] },
+        fileWith("src/split-a.ts", [outsideEffect("split-1", 4, "src/split-a.ts")]),
+        fileWith("src/split-b.ts", [outsideEffect("split-2", 5, "src/split-b.ts")]),
+      ],
+      next_cursor: "cursor-page-2",
+      briefing_targets: {
+        "outside:same-1": { kind: "outside", target_key: "outside:same-1", scope_fingerprint: "fp-same", effect_ids: ["same-1", "same-2"], scope: { kind: "outside", root_ids: ["r1"] } },
+        "agent-sep": { kind: "effect", target_key: "agent-sep", scope_fingerprint: "fp-agent", scope: { kind: "effect", root_ids: ["r1"] } },
+        "outside:split-1": { kind: "outside", target_key: "outside:split-1", scope_fingerprint: "fp-split-p1", effect_ids: ["split-1", "split-2"], scope: { kind: "outside", root_ids: ["r1"] } },
+      },
+    })
+    .mockResolvedValueOnce({
+      ...empty(),
+      files: [
+        fileWith("src/split-c.ts", [outsideEffect("split-3", 6, "src/split-c.ts")]),
+        fileWith("src/split-d.ts", [outsideEffect("split-4", 7, "src/split-d.ts")]),
+      ],
+      briefing_targets: {
+        "outside:split-3": { kind: "outside", target_key: "outside:split-3", scope_fingerprint: "fp-split-p2", effect_ids: ["split-3", "split-4"], scope: { kind: "outside", root_ids: ["r1"] } },
+      },
+    });
+
+  const walk = await loadWalk(stubClient({ listProjectSourceWalk }), "p", "s");
+  const splitStep = walk.steps.find((step) => step.key === "outside:split-1");
+  expect(splitStep?.kind).toBe("outside");
+  expect(splitStep?.kind === "outside" ? splitStep.effects.map((e) => e.id) : []).toEqual([
+    "split-1", "split-2", "split-3", "split-4",
+  ]);
+  expect(walk.briefingTargets?.has("outside:split-1")).toBe(false);
+  expect(walk.briefingTargets?.has("outside:split-3")).toBe(false);
+  expect(walk.briefingTargets?.get("outside:same-1")?.effect_ids).toEqual(["same-1", "same-2"]);
+  expect(walk.briefingTargets?.get("agent-sep")?.scope_fingerprint).toBe("fp-agent");
+});

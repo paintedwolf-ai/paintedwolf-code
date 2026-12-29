@@ -82,6 +82,54 @@ describe("chatRefForSearchHit", () => {
     };
     expect(chatRefForSearchHit(hit, roots)).toBeNull();
   });
+
+  it("pins explicit secondary root_id when two roots share a relative path", () => {
+    const twoRoots = [
+      { id: "root-a", path: "/proj/primary", isPrimary: true },
+      { id: "root-b", path: "/proj/secondary", isPrimary: false },
+    ];
+    const hit: SearchHit = {
+      hit_id: "code-sec",
+      hit_kind: "code",
+      source: "code",
+      project_id: "proj-1",
+      root_id: "root-b",
+      path: "src/app.ts",
+      line: 10,
+      title: "app",
+      snippet: "export const b = 1;",
+      score: 1,
+    };
+    expect(chatRefForSearchHit(hit, twoRoots)).toEqual({
+      kind: "path-file",
+      projectId: "proj-1",
+      rootId: "root-b",
+      path: "src/app.ts",
+      name: "app.ts",
+    });
+  });
+
+  it("fails closed when explicit root_id is not attached instead of falling back to primary", () => {
+    const twoRoots = [
+      { id: "root-a", path: "/proj/primary", isPrimary: true },
+      { id: "root-b", path: "/proj/secondary", isPrimary: false },
+    ];
+    const hit: SearchHit = {
+      hit_id: "code-unknown-root",
+      hit_kind: "code",
+      source: "code",
+      project_id: "proj-1",
+      session_id: "sess-1",
+      source_ref: "src/app.ts:10",
+      root_id: "root-missing",
+      path: "src/app.ts",
+      line: 10,
+      title: "app",
+      snippet: "export const x = 1;",
+      score: 1,
+    };
+    expect(chatRefForSearchHit(hit, twoRoots)).toBeNull();
+  });
 });
 
 describe("chatRefForToolRaw", () => {

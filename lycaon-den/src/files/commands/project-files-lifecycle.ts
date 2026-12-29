@@ -8,7 +8,7 @@ import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
 import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
-import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
   LycaonClient,
@@ -55,21 +55,50 @@ export function nextDuplicatePath(
   }
 }
 
+export type ResolvedRenameCheckout = { known: true; worktreeId?: string } | { known: false };
+
+export function resolveRootRenameCheckout(projectId: string, rootId: string): ResolvedRenameCheckout {
+  const rootCheckout = workspaceRootCheckout(projectId, rootId);
+  if (rootCheckout) {
+    return {
+      known: true,
+      worktreeId: rootCheckout.branchId === "" ? undefined : rootCheckout.worktreeId?.trim() || undefined,
+    };
+  }
+  const picked = activeProjectWorktreeIds(projectId);
+  if (!picked || picked.length === 0) {
+    return { known: true, worktreeId: undefined };
+  }
+  return { known: false };
+}
+
 export async function renameSourcePath(
   client: LifecycleClient,
   projectId: string,
-  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean },
+  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean; retryCheckout?: ResolvedRenameCheckout },
   hooks: LifecycleHooks,
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const operationId = args.operationId ?? crypto.randomUUID();
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
+  const initialCheckout = args.retry ? (args.retryCheckout ?? { known: false }) : resolveRootRenameCheckout(projectId, args.rootId);
+  let pickedWorktrees: readonly string[] | undefined;
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
-    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
-      ? client.renameProjectSource(projectId, req, sessionId, wt)
-      : client.renameProjectSource(projectId, req, sessionId));
-  retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path);
+    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => {
+      pickedWorktrees = wt;
+      return wt
+        ? client.renameProjectSource(projectId, req, sessionId, wt)
+        : client.renameProjectSource(projectId, req, sessionId);
+    });
+  const resolvedCheckout: ResolvedRenameCheckout = args.retry
+    ? initialCheckout
+    : pickedWorktrees && pickedWorktrees.length > 0 && !workspaceRootCheckout(projectId, args.rootId)
+      ? { known: false }
+      : initialCheckout;
+  if (resolvedCheckout.known) {
+    retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path, args.rootId, resolvedCheckout.worktreeId);
+  }
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,
@@ -90,7 +119,7 @@ export async function copySourcePath(
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const req = { operation_id: crypto.randomUUID(), root_id: args.rootId, from: args.from, to: args.to };
-  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
+  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => wt
     ? client.copyProjectSource(projectId, req, sessionId, wt)
     : client.copyProjectSource(projectId, req, sessionId));
   hooks.confirmChange({
@@ -135,7 +164,7 @@ export async function deleteSourcePath(
     if (guard === "cancel") return { ok: false, cancelled: true };
     if (args.retry) await client.retrySourceOperation(projectId, args.operationId);
     else {
-      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) =>
+      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) =>
         client.deleteProjectSource(projectId, args.path, {
           operationId: args.operationId,
           rootId: args.rootId,

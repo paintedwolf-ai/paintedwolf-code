@@ -225,27 +225,23 @@ webE2e.describe("path access card layout and render matrix", () => {
         card: ReturnType<typeof page.locator>,
         context: string,
       ) => {
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-            ),
-        );
         const ladder = card.getByTestId("approval-path-ladder-0");
         const chosen = ladder.locator("button[aria-pressed='true']");
         await expect(chosen, `${context}: chosen segment visible`).toBeVisible();
-        const ladderBox = await ladder.boundingBox();
-        const chosenBox = await chosen.boundingBox();
-        expect(ladderBox, `${context}: ladder box`).not.toBeNull();
-        expect(chosenBox, `${context}: chosen box`).not.toBeNull();
-        expect(
-          chosenBox!.y,
-          `${context}: chosen top (${chosenBox!.y}) >= ladder top (${ladderBox!.y})`,
-        ).toBeGreaterThanOrEqual(ladderBox!.y - 1);
-        expect(
-          chosenBox!.y + chosenBox!.height,
-          `${context}: chosen bottom (${chosenBox!.y + chosenBox!.height}) <= ladder bottom (${ladderBox!.y + ladderBox!.height})`,
-        ).toBeLessThanOrEqual(ladderBox!.y + ladderBox!.height + 1);
+        await expect
+          .poll(
+            async () => {
+              const ladderBox = await ladder.boundingBox();
+              const chosenBox = await chosen.boundingBox();
+              if (!ladderBox || !chosenBox) return false;
+              return (
+                chosenBox.y >= ladderBox.y - 1 &&
+                chosenBox.y + chosenBox.height <= ladderBox.y + ladderBox.height + 1
+              );
+            },
+            { timeout: 5_000, message: `${context}: chosen segment within ladder bounds` },
+          )
+          .toBe(true);
       };
 
       const h2_380 = await injectAndMeasure(
@@ -260,15 +256,21 @@ webE2e.describe("path access card layout and render matrix", () => {
         [{ path: DEPTH_40, access: "write", folder: false }],
         `> ${DEPTH_40}`,
       );
+      const chosenRung = async (card: ReturnType<typeof page.locator>) =>
+        card.getByTestId("approval-path-ladder-0").locator("button[aria-pressed='true']").getAttribute("data-rung");
       await expectChosenInView(h40_380.card, "depth40-380px mount/resize");
+      const initialRung = Number(await chosenRung(h40_380.card));
       for (let i = 0; i < 15; i++) {
         await h40_380.card.getByTestId("approval-path-wider-0").click();
       }
       await expectChosenInView(h40_380.card, "depth40-380px after Wider");
+      const widenedRung = Number(await chosenRung(h40_380.card));
+      expect(widenedRung).toBeGreaterThan(initialRung);
       for (let i = 0; i < 15; i++) {
         await h40_380.card.getByTestId("approval-path-narrower-0").click();
       }
       await expectChosenInView(h40_380.card, "depth40-380px after Narrower");
+      expect(Number(await chosenRung(h40_380.card))).toBe(initialRung);
 
       const h2_1280 = await injectAndMeasure(
         "depth2-1280px",
