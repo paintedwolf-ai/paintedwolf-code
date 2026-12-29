@@ -81,7 +81,10 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
   createEffect(
     () => live() ? { project: projectId(), client: client(), subject: scopeSubject(), turn: subjectTurn() } : undefined,
     input => {
-      if (!input) return;
+      if (!input) {
+        lastAsked = undefined;
+        return;
+      }
       const scope = getSidebarScope(input.project);
       const scopeKey = encodeEyeChoice(scope);
       const sameQuestion = lastAsked !== undefined &&
