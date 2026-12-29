@@ -1,0 +1,60 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {},
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/gruntwork-io/terragrunt"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.1.1"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "CVE-2026-64673",
+  "GHSA-qchr-fph4-5x9f"
+ ],
+ "database_specific": {
+  "review_status": "UNREVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-7108"
+ },
+ "details": "Terragrunt: Engine ZIP archive extraction has no size or file-count limits, enabling decompression bomb DoS in github.com/gruntwork-io/terragrunt",
+ "id": "GO-2026-7108",
+ "modified": "2026-12-16T21:40:41Z",
+ "published": "2026-12-16T21:40:41Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/gruntwork-io/terragrunt/security/advisories/GHSA-qchr-fph4-5x9f"
+  },
+  {
+   "type": "ADVISORY",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-64673"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/gruntwork-io/terragrunt/commit/6bc00883791026ed729c5682f88c584ffa0d6ff0"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/gruntwork-io/terragrunt/pull/6437"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/gruntwork-io/terragrunt/releases/tag/v1.1.1"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "Terragrunt: Engine ZIP archive extraction has no size or file-count limits, enabling decompression bomb DoS in github.com/gruntwork-io/terragrunt"
+}

@@ -1,0 +1,60 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {},
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/l3montree-dev/devguard"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.8.0"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "CVE-2026-77562",
+  "GHSA-2r59-v6hw-47v8"
+ ],
+ "database_specific": {
+  "review_status": "UNREVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-7126"
+ },
+ "details": "DevGuard: Cross-tenant write to vulnerability events: missing object-level authorization on dependency-vuln event creation in github.com/l3montree-dev/devguard",
+ "id": "GO-2026-7126",
+ "modified": "2026-12-16T21:35:54Z",
+ "published": "2026-12-16T21:35:54Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/l3montree-dev/devguard/security/advisories/GHSA-2r59-v6hw-47v8"
+  },
+  {
+   "type": "ADVISORY",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-77562"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/l3montree-dev/devguard/commit/b52a8dd142c5a2b75748362a30ca50112a1bad72"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/l3montree-dev/devguard/pull/2204"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/l3montree-dev/devguard/releases/tag/v1.8.0"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "DevGuard: Cross-tenant write to vulnerability events: missing object-level authorization on dependency-vuln event creation in github.com/l3montree-dev/devguard"
+}
