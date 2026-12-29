@@ -848,6 +848,7 @@ type GetSourceVersionRow struct {
 	ParentVersionID      string `json:"parent_version_id"`
 	DerivedFromVersionID string `json:"derived_from_version_id"`
 	OperationID          string `json:"operation_id"`
+	OperationKey         string `json:"operation_key"`
 	RootID               string `json:"root_id"`
 	Path                 string `json:"path"`
 	State                string `json:"state"`
@@ -4423,6 +4424,7 @@ SELECT v.id AS version_id, v.file_id, v.project_id, v.branch_id,
        COALESCE(v.parent_version_id, '') AS parent_version_id,
        COALESCE(v.derived_from_version_id, '') AS derived_from_version_id,
        COALESCE(v.operation_id, '') AS operation_id,
+       COALESCE(o.operation_key, '') AS operation_key,
        v.root_id, v.path, v.state, v.content_sha256, v.byte_size,
        v.capture_state, v.capture_reason, v.capture_quality, v.created_ts,
        v.seq AS ordinal, v.landing,
@@ -4461,6 +4463,7 @@ type ListSourceVersionsForFileRow struct {
 	ParentVersionID      string `json:"parent_version_id"`
 	DerivedFromVersionID string `json:"derived_from_version_id"`
 	OperationID          string `json:"operation_id"`
+	OperationKey         string `json:"operation_key"`
 	RootID               string `json:"root_id"`
 	Path                 string `json:"path"`
 	State                string `json:"state"`
@@ -4512,6 +4515,7 @@ func (q *Queries) ListSourceVersionsForFile(ctx context.Context, arg ListSourceV
 			&i.ParentVersionID,
 			&i.DerivedFromVersionID,
 			&i.OperationID,
+			&i.OperationKey,
 			&i.RootID,
 			&i.Path,
 			&i.State,

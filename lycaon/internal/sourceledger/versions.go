@@ -18,7 +18,7 @@ import (
 type Version struct {
 	Contributors                                             []Contributor
 	ID, FileID, ProjectID, ParentVersionID                   string
-	DerivedFromVersionID, OperationID, EffectID              string
+	DerivedFromVersionID, OperationID, OperationKey, EffectID string
 	BranchID                                                 sourcebranch.ID
 	RootID, Path, ContentSHA256                              string
 	State                                                    api.SourceVersionState
@@ -270,7 +270,7 @@ func (s *History) QueryFileVersions(
 			ID: row.VersionID, FileID: row.FileID, ProjectID: row.ProjectID,
 			BranchID:        sourcebranch.ID(row.BranchID),
 			ParentVersionID: row.ParentVersionID, DerivedFromVersionID: row.DerivedFromVersionID,
-			OperationID: row.OperationID, EffectID: row.EffectID, RootID: row.RootID,
+			OperationID: row.OperationID, OperationKey: row.OperationKey, EffectID: row.EffectID, RootID: row.RootID,
 			Path: row.Path, State: api.SourceVersionState(row.State), ContentSHA256: row.ContentSha256,
 			ByteSize: row.ByteSize, CaptureState: api.SourceCaptureState(row.CaptureState),
 			CaptureReason: row.CaptureReason, CaptureQuality: row.CaptureQuality,

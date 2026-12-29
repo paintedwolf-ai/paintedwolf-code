@@ -185,8 +185,8 @@ func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History
 		for i := range page.Versions {
 			ver := &page.Versions[i]
 			if (ref.heldVerID != "" && ver.ID == ref.heldVerID) ||
-				(ref.mutationID != "" && (ver.OperationID == ref.mutationID || ver.EffectID == ref.mutationID)) ||
-				(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.EffectID == ref.operationID)) {
+				(ref.mutationID != "" && (ver.OperationID == ref.mutationID || ver.OperationKey == ref.mutationID || ver.EffectID == ref.mutationID)) ||
+				(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.OperationKey == ref.operationID || ver.EffectID == ref.operationID)) {
 				matched = ver
 				break
 			}
