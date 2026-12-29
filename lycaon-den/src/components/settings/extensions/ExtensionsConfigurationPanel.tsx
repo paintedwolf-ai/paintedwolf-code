@@ -46,8 +46,12 @@ export function ExtensionsConfigurationPanel(props: Props) {
     () => ({ rev: props.expectedRevision(), accepted: acceptedRevision() }),
     ({ rev, accepted }) => {
       if (accepted && (rev === accepted || !supersededRevisions.has(rev))) {
+        const isForeign = rev !== accepted && !supersededRevisions.has(rev);
         supersededRevisions.clear();
         setAcceptedRevision("");
+        if (isForeign) {
+          setAcceptedPacks({});
+        }
       }
     },
   );
@@ -55,9 +59,13 @@ export function ExtensionsConfigurationPanel(props: Props) {
   const query = createSurfaceQuery({
     name: "extension-configuration",
     source: () => ({ client: props.client, key: "device", revision: props.expectedRevision() }),
-    load: ({ client }) => client.getContributions(),
+    load: async ({ client, revision }) => ({
+      frame: await client.getContributions(),
+      revision,
+    }),
   });
-  const frame = query.value;
+  const frame = () => query.value()?.frame;
+  const loadedRevision = () => query.value()?.revision ?? "";
   const refetch = query.refresh;
 
   const properties = createMemo(() => frame()?.configuration ?? []);
@@ -113,19 +121,32 @@ export function ExtensionsConfigurationPanel(props: Props) {
       packs.set(packId, values);
     }
     try {
-      const accepted = acceptedPacks();
+      const baseRevision = currentRevision();
+      const ownAccepted = acceptedRevision();
+      const isForeignToLoaded =
+        loadedRevision() !== baseRevision &&
+        !(ownAccepted && baseRevision === ownAccepted);
+      const sourceProperties = isForeignToLoaded
+        ? (await props.client.getContributions())?.configuration ?? []
+        : properties();
+      const accepted = isForeignToLoaded ? {} : acceptedPacks();
+      if (isForeignToLoaded) {
+        setAcceptedPacks({});
+      }
       const replacements: Record<string, Record<string, ExtensionConfigurationValue>> = {};
       for (const [packId, values] of packs) {
         const existing: Record<string, ExtensionConfigurationValue> = {};
-        for (const property of properties()) {
+        for (const property of sourceProperties) {
           const id = parseConfigurationID(property.id);
           if (id.packId !== packId) continue;
           if (property.is_default && !(property.id in edits)) continue;
-          existing[id.name] = valueOf(property);
+          const acceptedVal = accepted[packId]?.[id.name];
+          existing[id.name] = acceptedVal !== undefined
+            ? acceptedVal
+            : (property.value as ExtensionConfigurationValue);
         }
         replacements[packId] = { ...existing, ...accepted[packId], ...values };
       }
-      const baseRevision = currentRevision();
       const response = await props.client.updateExtensionConfiguration(
         { expected_revision: baseRevision, packs: replacements },
       );
