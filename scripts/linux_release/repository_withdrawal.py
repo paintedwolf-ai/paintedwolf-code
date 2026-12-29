@@ -26,7 +26,7 @@ from .r2_objects import current, public_bytes, put
 from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, repository_publishers, retain_generation
 from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
 from .support_matrix import package_families
-from .repository_objects import encoded
+from .repository_objects import encoded, marker as activation_marker_record
 from .signing import CATALOG
 
 MAX_GENERATIONS = 4096
@@ -112,12 +112,37 @@ def _pending_withdrawal(selected, family, channel, architecture, active,
             "receipt": receipt, "resign": False}
 
 
+def _active_pending_publish(plan, active, storage_prefix, base_url) -> bool:
+    return (
+        isinstance(plan, dict)
+        and type(plan.get("format_version")) is int
+        and plan.get("format_version") == 1
+        and plan.get("operation") == "publish"
+        and plan.get("phase") == "activate"
+        and plan.get("generation") == active.get("generation")
+        and plan.get("expected") == active.get("previous")
+        and plan.get("storage_prefix") == storage_prefix
+        and plan.get("base_url") == base_url
+        and plan.get("activation_sha256") == hashlib.sha256(encoded(active)).hexdigest()
+    )
+
+
+def _pending_refusal_message(plan, read, directory, storage_prefix) -> str:
+    if isinstance(plan, dict) and isinstance(plan.get("generation"), str) and re.fullmatch("[0-9a-f]{64}", plan["generation"]):
+        foreign = read(f"{storage_prefix}/generations/{plan['generation']}/generation.json", directory)
+        if isinstance(foreign, dict) and isinstance(foreign.get("version"), str):
+            return f"repository pending activation for {foreign['version']} requires exact operation recovery"
+    return "repository pending activation requires exact operation recovery"
+
+
 def _resume_pending_target(family, channel, architecture, active, target_receipt,
                            read, directory, catalog, rehearsal, storage_prefix, base_url):
     pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
     if not isinstance(pending, dict) or pending.get("state") != "pending":
         return None
     plan = pending.get("plan")
+    if _active_pending_publish(plan, active, storage_prefix, base_url):
+        return "complete_pending_publish"
     if (not isinstance(plan, dict) or plan.get("operation") != "withdraw"
             or plan.get("expected") != active["generation"]
             or plan.get("storage_prefix") != storage_prefix
@@ -125,7 +150,7 @@ def _resume_pending_target(family, channel, architecture, active, target_receipt
             or plan.get("phase") != "activate"
             or not isinstance(plan.get("generation"), str)
             or not re.fullmatch("[0-9a-f]{64}", plan["generation"])):
-        raise ValueError("repository pending activation requires exact operation recovery")
+        raise ValueError(_pending_refusal_message(plan, read, directory, storage_prefix))
     pending_gen = plan["generation"]
     pending_receipt = read(f"{storage_prefix}/generations/{pending_gen}/generation.json", directory)
     if not isinstance(pending_receipt, dict) or hashlib.sha256(encoded(pending_receipt)).hexdigest() != pending_gen:
@@ -202,7 +227,8 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                 family, channel, architecture, active, receipt,
                 read, directory, catalog, rehearsal, storage_prefix, base_url,
             )
-            if resumed_target is not None:
+            complete_pending_publish = resumed_target == "complete_pending_publish"
+            if isinstance(resumed_target, tuple):
                 receipt, replacement = resumed_target
                 needs_resign = False
             else:
@@ -211,7 +237,8 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                 needs_resign = family == "deb" and bool(receipt["packages"])
             rows.append({"action": "withdraw", "storage_prefix": storage_prefix, "rehearsal": rehearsal, "family": family, "channel": channel, "architecture": architecture, "bad": bad,
                          "active": active["generation"], "replacement": replacement,
-                         "receipt": receipt, "resign": needs_resign})
+                         "receipt": receipt, "resign": needs_resign,
+                         **({"complete_pending_publish": True} if complete_pending_publish else {})})
     return rows + kept
 
 
@@ -354,6 +381,19 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                     retain_generation(row["receipt"], directory, base_url, catalog, storage_prefix, rehearsal, upload, verify)
                 else:
                     fetch(base_url, row, directory)
+                if row.get("complete_pending_publish"):
+                    with tempfile.TemporaryDirectory() as scratch:
+                        scratch_dir = Path(scratch)
+                        p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
+                        active_state = read(state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix), scratch_dir)
+                        pending_state = read(p_key, scratch_dir)
+                        if (isinstance(active_state, dict) and active_state.get("generation") == row["active"]
+                                and isinstance(pending_state, dict) and pending_state.get("state") == "pending"
+                                and _active_pending_publish(pending_state.get("plan"), active_state, storage_prefix, base_url)):
+                            completed = scratch_dir / "pending-completed.json"
+                            completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
+                            upload(p_key, completed, True)
+                            verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
                 results.append(publishers[row["family"]](row["receipt"], directory, catalog, storage_prefix, base_url,
                                                          row["active"], rehearsal, "withdraw", "activate", authorize=authorize,
                                                          **({"transport": transport} if transport is not None else {})))
