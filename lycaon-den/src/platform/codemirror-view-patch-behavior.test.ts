@@ -215,7 +215,9 @@ describe("CodeMirror scroll measurement", () => {
       const afterDrain = timings.length;
       expect(afterDrain).toBeGreaterThan(first);
       // Reversing back to 10 must remeasure rather than matching the stale pre-deferral offset.
-      expect(scrollTo(10)).toBeGreaterThan(afterDrain);
+      scrollTo(10);
+      frames.splice(0).forEach((frame) => frame(0));
+      expect(timings.length).toBeGreaterThan(afterDrain);
     } finally {
       raf.mockRestore();
     }

@@ -95,10 +95,10 @@ describe("inWindowAppMenuItems", () => {
   });
 
   it("reflects saved shortcut overrides on Linux and restores defaults on reset", async () => {
-    await saveShortcutOverride(stockBindingId("help-shortcuts"), "Mod+Shift+H");
+    expect(await saveShortcutOverride(stockBindingId("help-shortcuts"), "Mod+J")).toEqual({ ok: true });
     const overridden = section(inWindowAppMenuItems(), "Help").submenu
       .find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
-    expect(overridden?.shortcut).toBe("Ctrl+Shift+H");
+    expect(overridden?.shortcut).toBe("Ctrl+J");
 
     await resetAllShortcuts();
     const restored = section(inWindowAppMenuItems(), "Help").submenu
