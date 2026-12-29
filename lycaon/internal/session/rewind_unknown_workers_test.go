@@ -29,10 +29,9 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	}
 	testutil.FailErr(t, "append anchor", repos.Transcript.AppendMessages(ctx, sessionID, anchor))
 
-	// Break worker task reads while keeping session/transcript reads intact so
+	// Enable worker tracking with an unreadable worker ledger so
 	// workerState.ForSession returns WorkersInFlight==0 with WorkerReadUnknown==true.
-	_, err := rawDB.ExecContext(ctx, `DROP TABLE worker_tasks`)
-	testutil.FailErr(t, "drop worker_tasks", err)
+	mgr.Workers.State.SetWorkerEnabled(true)
 
 	if _, err := mgr.Chats.Rewinds.PreviewRewind(ctx, sessionID, anchor.ID); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
 		t.Fatalf("PreviewRewind with unreadable worker list = %v, want ErrSessionNotIdle", err)

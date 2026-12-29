@@ -46,7 +46,7 @@ func CleanupInterruptedTransfers(configDir string, dbPaths ...string) error {
 		}
 		for _, entry := range entries {
 			name := entry.Name()
-			isSnapshotDir := strings.HasPrefix(name, snapshotTempPrefix) && entry.IsDir()
+			isSnapshotDir := strings.HasPrefix(name, snapshotTempPrefix) && (entry.IsDir() || entry.Type()&os.ModeSymlink != 0)
 			isTransferZip := ((strings.HasPrefix(name, ".backup-export-") && strings.HasSuffix(name, ".zip")) ||
 				(strings.HasPrefix(name, ".restore-upload-") && strings.HasSuffix(name, ".zip"))) && entry.Type().IsRegular()
 			if !isSnapshotDir && !isTransferZip {
