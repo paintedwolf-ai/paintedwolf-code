@@ -168,15 +168,15 @@ func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 	if man.Truncated {
 		t.Fatal("attached project root mutation must not mark the checkpoint incomplete")
 	}
-	entry, ok := man.Paths["foo.go"]
+	entry, ok := man.Paths[attachedRootID+"\x00foo.go"]
 	if !ok {
-		t.Fatalf("checkpoint missing foo.go; paths = %v", man.Paths)
+		t.Fatalf("checkpoint missing foo.go under root %q; paths = %v", attachedRootID, man.Paths)
 	}
 	if entry.RootID != attachedRootID {
 		t.Fatalf("foo.go root id = %q, want %q", entry.RootID, attachedRootID)
 	}
-	if entry := man.Paths["notes.md"]; entry.RootID != "" {
-		t.Fatalf("notes.md root id = %q, want empty for a session artifact", entry.RootID)
+	if entry, ok := man.Paths["notes.md"]; !ok || entry.RootID != "" {
+		t.Fatalf("notes.md entry = (%+v, %v), want present with empty root for a session artifact", entry, ok)
 	}
 }
 
@@ -199,8 +199,8 @@ func TestPrimaryMutationWithUnknownRootMarksCheckpointIncomplete(t *testing.T) {
 	if !man.Truncated {
 		t.Fatal("unknown project root must mark the checkpoint incomplete")
 	}
-	if _, ok := man.Paths["foo.go"]; ok {
-		t.Fatalf("unknown project root must not record foo.go; paths = %v", man.Paths)
+	if len(man.Paths) != 0 {
+		t.Fatalf("unknown project root must not record any paths; paths = %v", man.Paths)
 	}
 }
 
