@@ -26,7 +26,7 @@ pub trait EditorProbe {
     fn cli_on_path(&self, cli: &str) -> bool;
 }
 
-struct SystemProbe;
+pub(crate) struct SystemProbe;
 
 impl EditorProbe for SystemProbe {
     fn path_exists(&self, path: &str) -> bool {
@@ -72,6 +72,47 @@ fn macos_bundle_candidates(entry: &EditorCatalogEntry) -> Vec<String> {
     macos_bundle_candidates_with_home(entry, std::env::var("HOME").ok().as_deref())
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WindowsEditorTarget {
+    Cli(&'static str),
+    Executable(String),
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_editor_candidates(
+    entry: &EditorCatalogEntry,
+    local_app_data: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(local) = local_app_data {
+        if !local.is_empty() && !entry.windows_install_rel.is_empty() {
+            out.push(format!("{local}\\Programs\\{}", entry.windows_install_rel));
+        }
+    }
+    out
+}
+
+/// Shared Windows lookup used by both editor detection and launch.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn find_windows_editor_with(
+    entry: &EditorCatalogEntry,
+    local_app_data: Option<&str>,
+    probe: &impl EditorProbe,
+) -> Option<WindowsEditorTarget> {
+    for cli in entry.windows_clis {
+        if !cli.is_empty() && probe.cli_on_path(cli) {
+            return Some(WindowsEditorTarget::Cli(cli));
+        }
+    }
+    for candidate in windows_editor_candidates(entry, local_app_data) {
+        if probe.path_exists(&candidate) {
+            return Some(WindowsEditorTarget::Executable(candidate));
+        }
+    }
+    None
+}
+
 impl EditorCatalogEntry {
     fn find(&self, probe: &impl EditorProbe) -> Option<String> {
         #[cfg(target_os = "macos")]
@@ -80,19 +121,11 @@ impl EditorCatalogEntry {
         }
         #[cfg(target_os = "windows")]
         {
-            let mut candidates = Vec::new();
-            if let Ok(local) = std::env::var("LOCALAPPDATA") {
-                if !self.windows_install_rel.is_empty() {
-                    candidates.push(format!("{local}\\Programs\\{}", self.windows_install_rel));
-                }
-            }
-            // Prefer the command-line entry.
-            for cli in self.windows_clis {
-                if let Some(p) = find_among(probe, cli, &candidates) {
-                    return Some(p);
-                }
-            }
-            None
+            let local = std::env::var("LOCALAPPDATA").ok();
+            find_windows_editor_with(self, local.as_deref(), probe).map(|target| match target {
+                WindowsEditorTarget::Cli(cli) => format!("cli:{cli}"),
+                WindowsEditorTarget::Executable(path) => path,
+            })
         }
         #[cfg(target_os = "linux")]
         {
