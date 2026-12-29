@@ -140,5 +140,5 @@ func formatHunkSummaryLine(h api.WorkerMergeHunk) string {
 
 func truncateConflictLine(s string) string {
 	const maxBytes = 120
-	return runeclamp.ClampBytes(strings.TrimSpace(s), maxBytes)
+	return runeclamp.FitBytes(strings.TrimSpace(s), maxBytes)
 }
