@@ -114,6 +114,8 @@ export function Crossbar(props: CrossbarProps) {
     symbolRows,
     symbolStatus,
     sourceResults,
+    sourceResultsCurrent,
+    sourcePending,
     sourceError,
     searchSources,
     activeSource,
@@ -493,6 +495,10 @@ export function Crossbar(props: CrossbarProps) {
   const activateActive = () => {
     const source = activeSource();
     if (source) {
+      if (!sourceResultsCurrent()) {
+        if (sourcePending()) setAwaitingActivation(true);
+        return;
+      }
       const result = sourceResults()[activeIndex()];
       if (result) activateSourceResult(source, result);
       return;
@@ -507,11 +513,14 @@ export function Crossbar(props: CrossbarProps) {
     if (row) activateRow(row);
   };
 
-  createEffect(() => awaitingActivation() && !searchBusy(), (ready) => {
-    if (!ready) return;
-    setAwaitingActivation(false);
-    untrack(activateActive, false);
-  });
+  createEffect(
+    () => awaitingActivation() && (activeSource() ? sourceResultsCurrent() && !sourcePending() : !searchBusy()),
+    (ready) => {
+      if (!ready) return;
+      setAwaitingActivation(false);
+      untrack(activateActive, false);
+    },
+  );
 
   const onQueryInput = (value: string) => {
     cancelAwaitingActivation();

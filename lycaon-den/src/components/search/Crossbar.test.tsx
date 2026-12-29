@@ -1094,6 +1094,86 @@ describe("source lane keyboard", () => {
     await screen.findByTestId("contribution-command-flow");
     expect(onEscalate).not.toHaveBeenCalled();
   });
+
+  it("waits for the current source query before activating when Enter is pressed over stale results", async () => {
+    const activation: ContributionCommand = {
+      id: "acme/issues:open",
+      provider: "acme/issues",
+      title: "Open issue",
+      surfaces: ["crossbar"],
+      availability: { enabled: true },
+      input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
+    };
+    const frame: ContributionFrameResponse = {
+      frame_revision: "frame-source",
+      commands: [activation],
+      menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
+      configuration: [], requirements: [], operations: [], notes: [],
+      search_sources: [{
+        id: "acme/issues:search", provider: "acme/issues", label: "Issues", prefix: "issues",
+        requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
+        max_results: 20, ready: true, activation_command: activation.id,
+      }],
+    };
+    seedContributionFrameForTest(frame);
+
+    let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
+    const executeContributionCommand = vi.fn(async () => ({ ok: true }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
+      if (body.query === "aa") {
+        return Promise.resolve({
+          frame_revision: "frame-source",
+          source_id: "acme/issues:search",
+          provider: "tracker",
+          results: [{ id: "I-A", title: "Old result A", arguments: { "issue-id": "I-A" } }],
+        });
+      }
+      return new Promise((resolve) => { resolveB = resolve; });
+    });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search: vi.fn(async () => ({ hits: [] })),
+      searchContributionSource,
+      executeContributionCommand,
+      resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
+    }));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={{ phase: "ready", commands: [activation] }}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    // 1. Results for A arrive.
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "issues: aa" } });
+    await screen.findByText("Old result A");
+
+    // 2. Type B and press Enter at once while B is still waiting.
+    fireEvent.input(input, { target: { value: "issues: bb" } });
+    invokeCommand("list.confirm");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    expect(executeContributionCommand).not.toHaveBeenCalled();
+
+    // 3. B arrives: Enter's pending activation runs with B's result, never A's.
+    await waitFor(() => expect(resolveB).toBeDefined());
+    resolveB({
+      frame_revision: "frame-source",
+      source_id: "acme/issues:search",
+      provider: "tracker",
+      results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
+    });
+    await waitFor(() => expect(executeContributionCommand).toHaveBeenCalled());
+    expect(executeContributionCommand).toHaveBeenCalledWith(
+      "acme/issues:open",
+      expect.objectContaining({ arguments: { "issue-id": "I-B" } }),
+    );
+  });
 });
 
 describe("in-flight search invalidation", () => {

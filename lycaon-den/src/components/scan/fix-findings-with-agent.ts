@@ -1,6 +1,7 @@
 import type { FindingLedgerEntry } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
+import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { resolveProjectFile } from "../../api/project-path.ts";
 import { primaryLocation } from "../../lib/scan-display.ts";
 
@@ -43,6 +44,7 @@ export async function fixFindingsWithAgent(args: FixWithAgentArgs): Promise<FixW
   const attached = new Set<string>();
   let staged = 0;
   let lastFailure = "";
+  let destination: ChatDestination | undefined;
   let draftPrefill: string | undefined = draft;
   for (const entry of args.entries) {
     const location = primaryLocation(entry.finding);
@@ -65,12 +67,16 @@ export async function fixFindingsWithAgent(args: FixWithAgentArgs): Promise<FixW
         startLine: location?.start_line,
         endLine: location?.start_line,
       },
-      { draftPrefill },
+      { destination, draftPrefill },
     );
     if (!result.ok) {
+      if (result.canceled) {
+        return { ok: false, reason: result.reason };
+      }
       lastFailure = result.reason;
       continue;
     }
+    destination ??= result.destination;
     // The draft belongs to the message, not to each attachment.
     draftPrefill = undefined;
     staged += 1;

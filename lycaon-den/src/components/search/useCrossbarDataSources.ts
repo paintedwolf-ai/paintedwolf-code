@@ -54,7 +54,14 @@ export type CrossbarRevisions = {
   comparisons: SourceRevisionComparison[];
 };
 
+type SourceResultsPage = {
+  sourceId: string;
+  query: string;
+  results: ContributionSearchResult[];
+};
+
 const EMPTY_INDEX_PAGE: IndexPage = { query: "", files: [] };
+const EMPTY_SOURCE_RESULTS: SourceResultsPage = { sourceId: "", query: "", results: [] };
 const EMPTY_REVISIONS: CrossbarRevisions = {
   projectId: "",
   sessionId: undefined,
@@ -82,8 +89,10 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   const [indexRevision, setIndexRevision] = createSignal(0);
   const [symbolRows, setSymbolRows] = createSignal<CrossbarSymbolRow[]>([]);
   const [symbolStatus, setSymbolStatus] = createSignal<CrossbarSymbolStatus>("idle");
-  const [sourceResults, setSourceResults] = createSignal<ContributionSearchResult[]>([]);
+  const [sourcePage, setSourcePage] = createSignal<SourceResultsPage>(EMPTY_SOURCE_RESULTS);
+  const [sourcePending, setSourcePending] = createSignal(false);
   const [sourceError, setSourceError] = createSignal("");
+  const sourceResults = () => sourcePage().results;
   const [searchErrorNote, setSearchErrorNote] = createSignal("");
   const [searchCoverage, setSearchCoverage] = createSignal<Pick<SearchResponse, "issues" | "exhaustive"> | null>(null);
   const [revisions, setRevisions] = createSignal<CrossbarRevisions>(EMPTY_REVISIONS);
@@ -108,6 +117,13 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     const raw = options.query().trimStart();
     const separator = raw.indexOf(":");
     return separator < 0 ? "" : raw.slice(separator + 1).trim();
+  };
+
+  const sourceResultsCurrent = () => {
+    const source = activeSource();
+    if (!source) return true;
+    const page = sourcePage();
+    return page.sourceId === source.id && page.query === activeSourceQuery();
   };
 
   const { runSearch, scheduleSearch, cancelWhenClosed, dispose: disposeSearchRequests } = createCrossbarRequests({
@@ -151,30 +167,37 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     }
   }, (request) => {
     if (!request) {
-      setSourceResults([]);
+      setSourcePage(EMPTY_SOURCE_RESULTS);
+      setSourcePending(false);
       setSourceError("");
       setSearching(false);
       return;
     }
     const { source, sourceQuery, pid, client } = request;
     if (!source.ready) {
-      setSourceResults([]);
+      setSourcePage(EMPTY_SOURCE_RESULTS);
+      setSourcePending(false);
       setSourceError(sourceDisabledLabel(source));
       setSearching(false);
       return;
     }
     if (!pid || !client || sourceQuery.length < source.min_query_length) {
-      setSourceResults([]);
+      setSourcePage(EMPTY_SOURCE_RESULTS);
+      setSourcePending(false);
       setSourceError("");
       setSearching(false);
       return;
     }
     const controller = new AbortController();
+    setSourcePending(true);
     setSearching(false);
     setSourceError("");
     const timer = setTimeout(() => {
       const frame = contributionFrame();
-      if (!frame) return;
+      if (!frame) {
+        setSourcePending(false);
+        return;
+      }
       setSearching(true);
       void client
         .searchContributionSource(
@@ -184,21 +207,27 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
           controller.signal,
         )
         .then((response) => {
-          if (!controller.signal.aborted) setSourceResults(response.results);
+          if (!controller.signal.aborted) {
+            setSourcePage({ sourceId: source.id, query: sourceQuery, results: response.results });
+          }
         })
         .catch((cause: unknown) => {
           if (!controller.signal.aborted) {
-            setSourceResults([]);
+            setSourcePage({ sourceId: source.id, query: sourceQuery, results: [] });
             setSourceError(cause instanceof Error ? cause.message : String(cause));
           }
         })
         .finally(() => {
-          if (!controller.signal.aborted) setSearching(false);
+          if (!controller.signal.aborted) {
+            setSourcePending(false);
+            setSearching(false);
+          }
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
+      setSourcePending(false);
     };
   });
 
@@ -448,6 +477,8 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     setSearchErrorNote("");
     setSearchCoverage(null);
     setSearching(false);
+    setSourcePage(EMPTY_SOURCE_RESULTS);
+    setSourcePending(false);
     setRevisions(EMPTY_REVISIONS);
     setSymbolRows([]);
     setSymbolStatus("idle");
@@ -461,6 +492,8 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     symbolRows,
     symbolStatus,
     sourceResults,
+    sourceResultsCurrent,
+    sourcePending,
     sourceError,
     searchSources,
     activeSource,
