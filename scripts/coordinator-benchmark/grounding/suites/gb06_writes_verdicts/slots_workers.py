@@ -70,7 +70,7 @@ def _dispatch_worker_and_get_child(
         client,
         root_sid,
         "update_progress",
-        {"content": f"## Progress\n- [ ] {goal}\n"},
+        {"replace": [{"label": goal}]},
         timeout=timeout,
     )
     progress_tr = _wait_tool_result(db_path, root_sid, "update_progress", progress_cid, timeout=30.0)
