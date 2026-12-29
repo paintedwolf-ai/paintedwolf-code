@@ -52,13 +52,13 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
   stageColumnStageId: () => ContextNavItemId | null;
   stageFeatureFlags: () => StageFeatureFlags;
   focusedPeerSubject: () => PeerOpenSubject | null;
-  focusedPeerViews: () => ReturnType<ReturnType<typeof createShellPeerWindows>["focusedPeerViews"]>;
+  projectPeerViews: () => ReturnType<ReturnType<typeof createShellPeerWindows>["projectPeerViews"]>;
   openStageWithPlacement: (stage: ContextNavItemId, arrival: "routed" | "deliberate") => void;
   openCommand: (commandId: string) => void;
   windowFocused: () => boolean;
 }) {
   const { activeChat, readyChat, nav, windowNavCollapsed, contextHidden, splitLive,
-    stageColumnStageId, stageFeatureFlags, focusedPeerSubject, focusedPeerViews,
+    stageColumnStageId, stageFeatureFlags, focusedPeerSubject, projectPeerViews,
     openStageWithPlacement } = options;
   const itemSubject = windowSubject();
   const activeFileBuffer = () => {
@@ -164,7 +164,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
       filesVersionHistorical: filesVersionHistorical(),
       peerOpenAvailable:
         isTauriRuntime() && projectId != null && focusedPeerSubject() != null,
-      peerViewsPresent: focusedPeerViews().length > 0,
+      peerViewsPresent: projectPeerViews().length > 0,
       shellCommandPackaged: shellCommandPackaged(),
       lineLayout: editorLineLayoutPref(),
       projectOpen: projectId != null,
