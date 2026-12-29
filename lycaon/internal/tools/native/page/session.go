@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -277,23 +278,45 @@ func mapBrowserReject(err error) error {
 	return err
 }
 
-// recordedFailure carries a drive's rejection with the recording it still produced: the
-// archive becomes the call's visual and the rejection names the timeline, so the frames
-// before the failed step stay readable.
+// recordedFailure carries a drive's rejection with any recording or completed
+// downloads it still produced: the archive becomes the call's visual and the
+// rejection names the timeline and downloads so saved files stay visible.
 func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err error) error {
-	if len(out.Bytes) == 0 || out.Timeline == nil {
+	hasRecording := len(out.Bytes) > 0 && out.Timeline != nil
+	hasDownloads := len(out.Downloads) > 0
+	if !hasRecording && !hasDownloads {
 		return mapBrowserReject(err)
 	}
-	attachPageVisual(tctx, out)
+	if hasRecording {
+		attachPageVisual(tctx, out)
+	}
 	rej := &browserengine.RejectError{}
 	if !errors.As(err, &rej) {
+		if hasDownloads {
+			paths := make([]string, 0, len(out.Downloads))
+			for _, d := range out.Downloads {
+				if d.Path != "" {
+					paths = append(paths, d.Path)
+				} else if d.SuggestedFilename != "" {
+					paths = append(paths, d.SuggestedFilename)
+				}
+			}
+			if len(paths) > 0 {
+				return fmt.Errorf("%w (downloads: %s)", err, strings.Join(paths, ", "))
+			}
+		}
 		return err
 	}
-	data := make(map[string]any, len(rej.Data)+2)
+	data := make(map[string]any, len(rej.Data)+3)
 	for k, v := range rej.Data {
 		data[k] = v
 	}
-	data["timeline"] = out.Timeline
-	data["recorded"] = true
+	if hasRecording {
+		data["timeline"] = out.Timeline
+		data["recorded"] = true
+	}
+	if hasDownloads {
+		data["downloads"] = append([]browser.DownloadRecord(nil), out.Downloads...)
+	}
 	return &toolrejection.ToolReject{Code: rej.Code, Data: data}
 }
