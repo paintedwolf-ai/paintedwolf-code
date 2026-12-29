@@ -20,10 +20,16 @@ func TestWireEnumInputs(t *testing.T) {
 	const labels = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	const groups = "lycaon-den/src/api/vocab-groups.generated.ts"
 	const groupsHeader = "export function isTaskStateTerminal(state: string) { return TASK_STATE_GROUPS[state].length > 0; }\n"
-	assessment := func(field, dispositions string) string {
-		return "description: Review\ntags: [review]\nschema:\n  type: object\n  " + field + ":\n    coverage_review:\n" +
-			"      additionalProperties: false\n      required: [assessments]\n      properties:\n        assessments:\n          items:\n" +
-			"            additionalProperties: false\n            required: [disposition]\n            properties:\n              disposition: {enum: " + dispositions + "}\n"
+	assessment := func(field, dispType, dispositions string) string {
+		prefix := "description: Review\ntags: [review]\nschema:\n  type: object\n"
+		defsExtra := ""
+		if field == "$defs" {
+			prefix += "  properties:\n    verdict: {type: object}\n"
+			defsExtra = "    decision: {type: string}\n"
+		}
+		return prefix + "  " + field + ":\n" + defsExtra + "    coverage_review:\n" +
+			"      type: object\n      additionalProperties: false\n      required: [assessments]\n      properties:\n        assessments:\n          type: array\n          items:\n" +
+			"            type: object\n            additionalProperties: false\n            required: [disposition]\n            properties:\n              disposition: {type: " + dispType + ", enum: " + dispositions + "}\n"
 	}
 	var categories, screens strings.Builder
 	categories.WriteString("name: ScanCategory\nvalues:\n")
@@ -129,15 +135,15 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 		{
 			name: "verdict-coverage-matches-the-wire",
 			files: map[string]string{
-				spec: preamble + "    CoverageReview: {required: [assessments], properties: {assessments: {}}}\n" +
-					"    CoverageAssessment: {required: [disposition], properties: {disposition: {$ref: '#/components/schemas/CoverageDisposition'}}}\n" +
+				spec: preamble + "    CoverageReview: {type: object, required: [assessments], properties: {assessments: {type: array, items: {$ref: '#/components/schemas/CoverageAssessment'}}}}\n" +
+					"    CoverageAssessment: {type: object, required: [disposition], properties: {disposition: {$ref: '#/components/schemas/CoverageDisposition'}}}\n" +
 					"    CoverageDisposition: {type: string, enum: [done]}\n",
-				schema + "complete_leg.yaml": assessment("properties", "[done]"),
+				schema + "complete_leg.yaml": assessment("properties", "string", "[done]"),
 			},
 			input:   schema + "submit_verdict.yaml",
-			valid:   assessment("$defs", "[done]"),
-			invalid: assessment("$defs", "[done, lost]"),
-			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 15, Key: "lost"}},
+			valid:   assessment("$defs", "string", "[done]"),
+			invalid: assessment("$defs", "integer", "[done]"),
+			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 10, Key: "submit_verdict.coverage_review"}},
 		},
 	})
 }
