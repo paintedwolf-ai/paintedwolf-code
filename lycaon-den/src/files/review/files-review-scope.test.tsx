@@ -139,3 +139,58 @@ it("resolves chat A's turn when returning from chat B after switching from commi
     view.unmount();
   }
 });
+
+it("re-reads when returning to a hidden pane even when chat, turn, and scope did not change", async () => {
+  const project = "review-scope-hide-return";
+  const [presence, setPresence] = createSignal<ResidentPresence>("active");
+  const [chat] = createSignal({ id: "chat-a", title: "Chat A", current_turn: 3 });
+  let commitAvailable = false;
+  const read = vi.fn<LycaonClient["listProjectSourceWalk"]>(async (_project, options) => ({
+    baseline: options?.baseline ?? "",
+    files: [],
+    git_changes: [],
+    commands: [],
+    turns: [],
+    commit_available: commitAvailable,
+  }));
+  const client = stubClient({ listProjectSourceWalk: read });
+  const appStore = { state: { get currentSession() { return chat(); } } } as unknown as AppStore;
+  setSidebarScope(project, { kind: "new" });
+
+  function Probe() {
+    createFilesReviewScope({
+      projectId: () => project,
+      client: () => client,
+      appStore,
+      chatSessionId: () => chat().id,
+      sessionScoped: () => false,
+      refreshWatchCoverage: async () => undefined,
+    });
+    return null;
+  }
+
+  const view = render(() => (
+    <ResidentPresenceProvider presence={presence()}>
+      <span data-presence={presence()} />
+      <Probe />
+    </ResidentPresenceProvider>
+  ));
+
+  try {
+    await waitFor(() => expect(resolvedScope(project).status).toBe("ready"));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(resolvedScope(project).commitAvailable).toBe(false);
+
+    // Hide the pane so source refresh is unregistered, then let the host's answer change.
+    setPresence("idle");
+    await waitFor(() => expect(view.container.querySelector("[data-presence]")?.getAttribute("data-presence")).toBe("idle"));
+    commitAvailable = true;
+
+    // Show the pane again with the same chat, turn, and scope: it must re-read the new answer.
+    setPresence("active");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(resolvedScope(project).commitAvailable).toBe(true));
+  } finally {
+    view.unmount();
+  }
+});
