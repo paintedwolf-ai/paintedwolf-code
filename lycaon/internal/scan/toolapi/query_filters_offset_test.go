@@ -123,17 +123,33 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 	}
 
 	// Findings view respects offset (both single-scan and multi-scan).
+	rawOffSingle0, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids": []any{"scan-a-2"},
+		"view":     "findings",
+		"offset":   0,
+		"limit":    1,
+	}, tctx)
+	testutil.FailErr(t, "single-scan offset=0 query", err)
+	var singleOff0 wire.ScanQueryResponse
+	testutil.FailErr(t, "unmarshal single-scan offset=0", json.Unmarshal([]byte(rawOffSingle0), &singleOff0))
+
 	rawOffSingle, err := reg.Run(t.Context(), "scan_query", map[string]any{
 		"scan_ids": []any{"scan-a-2"},
 		"view":     "findings",
 		"offset":   1,
 		"limit":    1,
 	}, tctx)
-	testutil.FailErr(t, "single-scan offset query", err)
+	testutil.FailErr(t, "single-scan offset=1 query", err)
 	var singleOff wire.ScanQueryResponse
-	testutil.FailErr(t, "unmarshal single-scan offset", json.Unmarshal([]byte(rawOffSingle), &singleOff))
-	if singleOff.TotalMatch != 2 || len(singleOff.Findings) != 1 || singleOff.Findings[0].RuleID != "rule-new" {
-		t.Fatalf("single-scan offset=1 got %+v, want [rule-new]", singleOff.Findings)
+	testutil.FailErr(t, "unmarshal single-scan offset=1", json.Unmarshal([]byte(rawOffSingle), &singleOff))
+	if singleOff0.TotalMatch != 2 || len(singleOff0.Findings) != 1 || singleOff.TotalMatch != 2 || len(singleOff.Findings) != 1 {
+		t.Fatalf("single-scan pagination got page0=%+v page1=%+v", singleOff0, singleOff)
+	}
+	if singleOff0.Findings[0].RuleID == singleOff.Findings[0].RuleID {
+		t.Fatalf("single-scan offset=1 repeated page 0 finding %q", singleOff.Findings[0].RuleID)
+	}
+	if singleOff0.Findings[0].RuleID != "rule-new" || singleOff.Findings[0].RuleID != "rule-old" {
+		t.Fatalf("single-scan pages = [%q, %q], want [rule-new, rule-old]", singleOff0.Findings[0].RuleID, singleOff.Findings[0].RuleID)
 	}
 
 	rawOffMulti, err := reg.Run(t.Context(), "scan_query", map[string]any{
