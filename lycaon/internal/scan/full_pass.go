@@ -1013,6 +1013,41 @@ var ErrSecurityScannersOff = errors.New("security scanners are off")
 // ErrNoScannerAvailable means no selected scanner can run a full pass for the root.
 var ErrNoScannerAvailable = errors.New("no selected scanner is available for this project")
 
+type staleWorkflowAdmissionError struct{}
+
+func (staleWorkflowAdmissionError) Error() string                  { return "workflow full pass admission stale" }
+func (staleWorkflowAdmissionError) StaleObligationAdmission() bool { return true }
+
+// ErrWorkflowAdmissionStale reports that a workflow-scoped full pass request
+// was rejected before durable admission because the run is no longer running
+// on the expected phase, entry, and effective obligation identity.
+var ErrWorkflowAdmissionStale error = staleWorkflowAdmissionError{}
+
+type workflowAdmissionGuardKey struct{}
+
+// WorkflowAdmissionGuard serializes workflow run-state verification with the
+// short durable admission critical section in cadence.Service.RequestFull.
+// Returning (false, nil) rejects admission as stale without invoking admit.
+type WorkflowAdmissionGuard func(ctx context.Context, admit func(context.Context) error) (bool, error)
+
+// WithWorkflowAdmissionGuard attaches a short admission-time guard to ctx so
+// workflow-scoped RequestFull calls verify live phase, physical entry, and
+// effective obligation identity while serialized against run-state mutations.
+func WithWorkflowAdmissionGuard(ctx context.Context, guard WorkflowAdmissionGuard) context.Context {
+	if guard == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, workflowAdmissionGuardKey{}, guard)
+}
+
+func workflowAdmissionGuardFromContext(ctx context.Context) WorkflowAdmissionGuard {
+	if ctx == nil {
+		return nil
+	}
+	guard, _ := ctx.Value(workflowAdmissionGuardKey{}).(WorkflowAdmissionGuard)
+	return guard
+}
+
 // FullScanContext binds a full pass to who asked for it.
 type FullScanContext struct {
 	SessionID           string
@@ -1021,6 +1056,10 @@ type FullScanContext struct {
 	ProjectID           string
 	Categories          []api.ScanCategory
 	AdditionalRootPaths []string
+	// GuardAdmission, when set, wraps the short durable admission critical
+	// section in RequestFull (acquiring the run-state lock outside the cadence
+	// mutex and releasing both before preemption or dispatch).
+	GuardAdmission WorkflowAdmissionGuard
 }
 
 type FullScanRequester interface {
