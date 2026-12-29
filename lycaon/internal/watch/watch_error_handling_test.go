@@ -48,9 +48,9 @@ func TestCancelReturnsErrorAndSuppressesWakeWhenStopCheckFails(t *testing.T) {
 	})
 	testutil.FailErr(t, "Register", err)
 
-	// Drop session_stop_fences so IsSessionStopped fails after tx.Commit in Cancel.
-	_, err = database.ExecContext(ctx, `DROP TABLE session_stop_fences`)
-	testutil.FailErr(t, "drop session_stop_fences", err)
+	// Drop watch_session_state so IsSessionStopped fails after tx.Commit in Cancel.
+	_, err = database.ExecContext(ctx, `DROP TABLE watch_session_state`)
+	testutil.FailErr(t, "drop watch_session_state", err)
 
 	woke := 0
 	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, _ awaitstore.Condition) {
@@ -78,8 +78,8 @@ func TestRetireOwnerReturnsErrorWhenStopCheckFails(t *testing.T) {
 	})
 	testutil.FailErr(t, "Register", err)
 
-	_, err = database.ExecContext(ctx, `DROP TABLE session_stop_fences`)
-	testutil.FailErr(t, "drop session_stop_fences", err)
+	_, err = database.ExecContext(ctx, `DROP TABLE watch_session_state`)
+	testutil.FailErr(t, "drop watch_session_state", err)
 
 	if err := store.RetireOwner(ctx, owner); err == nil {
 		t.Fatal("RetireOwner returned nil error when IsSessionStopped failed; want error")
