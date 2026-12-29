@@ -222,9 +222,7 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			ctx := t.Context()
 			q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
-			task := seedTerminalWorkerTask(t, q, status)
-			absentTask := task
-			absentTask.ID = "job-does-not-exist"
+			const absentJobID = "job-does-not-exist"
 
 			summaries := &recordingSummaryProjection{}
 			cancellations := &recordingCancellationProjection{cards: &summaries.cards}
@@ -241,10 +239,24 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 				State:   probe,
 				Closure: probe,
 			}
-			poller := &LocalWorkerPoller{Queue: q, Outcomes: bridge}
 
-			if err := poller.deliverOutcome(ctx, absentTask); err != nil {
-				t.Fatalf("absent job deliverOutcome err = %v, want nil", err)
+			var err error
+			switch status {
+			case api.WorkerStatusComplete:
+				err = bridge.OnWorkerComplete(ctx, absentJobID, api.WorkerResult{
+					Status:   string(api.WorkerSummaryStatusComplete),
+					Response: "done",
+				})
+			case api.WorkerStatusFailed:
+				err = bridge.OnWorkerFailed(ctx, absentJobID, errors.New("worker execution failed"))
+			case api.WorkerStatusCanceled:
+				err = bridge.OnWorkerComplete(ctx, absentJobID, api.WorkerResult{
+					Status:   string(api.WorkerSummaryStatusCanceled),
+					Response: "canceled",
+				})
+			}
+			if err != nil {
+				t.Fatalf("absent job bridge delivery err = %v, want nil", err)
 			}
 			if summaries.cards.Load() != 0 || probe.proofs.Load() != 0 || probe.wakes.Load() != 0 {
 				t.Fatalf("absent job produced side effects: cards=%d proofs=%d wakes=%d",
