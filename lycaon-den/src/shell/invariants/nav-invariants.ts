@@ -6,8 +6,14 @@ import {
   createSessionSwitchGeneration,
   runCreateSession,
   runResumeSession,
+  shellSessionSwitchGeneration,
   type SessionSwitchDeps,
 } from "../../chat/session/session-switch.ts";
+import { createSessionCreation } from "../../components/shell/session-creation.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { createShellStore } from "../../store/shell-store.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import {
   calleeName,
   collectIdentifiers,
@@ -20,7 +26,6 @@ import {
   isBinaryComparison,
   jsxAttrExpression,
   unwrapArrowBodyExpression,
-  visit,
 } from "../test/ast-helpers.ts";
 import {
   denSrc,
@@ -100,7 +105,33 @@ async function assertNav05(): Promise<void> {
   expect(sameDeps.restoreCachedSessionChat).toHaveBeenCalled();
 }
 
+function activeChatShowAncestors(node: ts.Node): ts.CallExpression[] {
+  const hits: ts.CallExpression[] = [];
+  let parent: ts.Node | undefined = node.parent;
+  while (parent) {
+    if (ts.isJsxElement(parent) && parent.openingElement.tagName.getText() === "Show") {
+      const whenExpr = jsxAttrExpression(getJsxAttribute(parent.openingElement, "when"));
+      if (whenExpr) {
+        hits.push(...findCallExpressions(whenExpr, "activeChat"));
+      }
+    }
+    parent = parent.parent;
+  }
+  return hits;
+}
 function assertNav06(): void {
+  // Verify the ancestor guard detects a synthetic <Show when={activeChat()}><ChatView /></Show>.
+  const synthetic = ts.createSourceFile(
+    "synthetic.tsx",
+    `export const Bad = () => <Show when={activeChat()}><ChatView /></Show>;`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const syntheticChatViews = findJsxElements(synthetic, "ChatView");
+  expect(syntheticChatViews).toHaveLength(1);
+  expect(activeChatShowAncestors(syntheticChatViews[0]!)).toHaveLength(1);
+
   const files = shellCorpus();
   const shellIds = new Set<string>();
   for (const file of files) {
@@ -139,14 +170,7 @@ function assertNav06(): void {
   for (const chatView of chatViews) {
     const projectsExpr = jsxAttrExpression(getJsxAttribute(chatView, "projects"));
     expect(projectsExpr ? calleeName(projectsExpr) : null).toBe("props.projects");
-    let parent: ts.Node | undefined = chatView.parent;
-    while (parent) {
-      if (ts.isJsxOpeningLikeElement(parent) && parent.tagName.getText() === "Show") {
-        const whenExpr = jsxAttrExpression(getJsxAttribute(parent, "when"));
-        expect(whenExpr ? findCallExpressions(whenExpr, "activeChat") : []).toHaveLength(0);
-      }
-      parent = parent.parent;
-    }
+    expect(activeChatShowAncestors(chatView)).toHaveLength(0);
   }
 
   // Each chat layer reads its own key's presence in the chat stack.
@@ -253,44 +277,73 @@ function assertNav08(): void {
   }
 }
 
-function assertNav09(): void {
+async function assertNav09(): Promise<void> {
   const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
   expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
 
-  const creationAst = denTypeScriptFile("components/shell/session-creation.ts").ast;
-  const startFn = findFunction(creationAst, "startEmptySession");
-  expect(startFn).toBeDefined();
-
-  const fenceCalls = findCallExpressions(startFn!, "shellSessionSwitchGeneration.next");
-  const connectCalls = findCallExpressions(startFn!, "connectAppBackend");
-  const createProjectCalls = findCallExpressions(startFn!, "activeClient.createProject");
-  const upsertCalls = findCallExpressions(startFn!, "options.projects.upsert");
-
-  expect(fenceCalls.length).toBeGreaterThan(0);
-  expect(connectCalls.length).toBeGreaterThan(0);
-  expect(createProjectCalls.length).toBeGreaterThan(0);
-  expect(upsertCalls.length).toBeGreaterThan(0);
-
-  expect(fenceCalls[0]!.getStart()).toBeLessThan(connectCalls[0]!.getStart());
-
-  const createPos = createProjectCalls[0]!.getStart();
-  const upsertPos = upsertCalls.find((call) => call.getStart() > createPos)?.getStart();
-  expect(upsertPos).toBeDefined();
-
-  let hasCurrentGuardBetween = false;
-  visit(startFn!, (node) => {
-    if (!ts.isIfStatement(node)) return;
-    const pos = node.getStart();
-    if (pos <= createPos || pos >= upsertPos!) return;
-    if (findCallExpressions(node.expression, "creationIsCurrent").length > 0) {
-      let returnsEarly = false;
-      visit(node.thenStatement, (child) => {
-        if (ts.isReturnStatement(child)) returnsEarly = true;
-      });
-      if (returnsEarly) hasCurrentGuardBetween = true;
-    }
+  // Superseded chat creation must not upsert the project, switch stage, or create a session.
+  let resolveProject!: (project: { id: string; name: string; roots: never[] }) => void;
+  const projectPending = new Promise<{ id: string; name: string; roots: never[] }>((resolve) => {
+    resolveProject = resolve;
   });
-  expect(hasCurrentGuardBetween).toBe(true);
+  const createProject = vi.fn(() => projectPending);
+  const createSession = vi.fn(async () => ({
+    id: "sess-never",
+    project_id: "proj-stale",
+    status: "idle",
+    workspace_path: "",
+  }));
+  const upsert = vi.fn();
+  const shell = createShellStore("connected");
+  const beginStageSwitchSpy = vi.spyOn(shell, "beginStageSwitch");
+  const appStore = createAppStore();
+
+  setLycaonClientForTest(stubClient({ createProject, createSession }) as never);
+  try {
+    const startEmptySession = createSessionCreation({
+      shell,
+      appStore,
+      projects: { upsert, byId: () => undefined } as never,
+      recents: { record: vi.fn() } as never,
+      showProjects: vi.fn(),
+      beginWorkspaceOpening: (label) => shell.beginWorkspaceOpening({ label }),
+      conversationInLayout: () => true,
+      sessionSwitchDeps: () => makeSwitchDeps([]),
+    });
+
+    const staleRun = startEmptySession({ kind: "new-project" });
+    await vi.waitFor(() => expect(createProject).toHaveBeenCalledTimes(1));
+
+    // Another navigation supersedes the in-flight creation before createProject resolves.
+    shellSessionSwitchGeneration.next();
+    resolveProject({ id: "proj-stale", name: "Stale", roots: [] });
+    await staleRun;
+
+    expect(upsert).not.toHaveBeenCalled();
+    expect(beginStageSwitchSpy).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+
+    // Positive control: a non-superseded creation upserts the project and begins the stage switch.
+    const liveProject = { id: "proj-live", name: "Live", roots: [] };
+    const createLiveProject = vi.fn(async () => liveProject);
+    const createLiveSession = vi.fn(async () => ({
+      id: "sess-live",
+      project_id: "proj-live",
+      status: "idle",
+      workspace_path: "",
+    }));
+    setLycaonClientForTest(stubClient({ createProject: createLiveProject, createSession: createLiveSession }) as never);
+
+    await startEmptySession({ kind: "new-project" });
+    expect(upsert).toHaveBeenCalledWith(liveProject);
+    expect(beginStageSwitchSpy).toHaveBeenCalledWith({
+      projectId: "proj-live",
+      kind: "cross-project",
+    });
+    expect(createLiveSession).toHaveBeenCalledTimes(1);
+  } finally {
+    setLycaonClientForTest(null);
+  }
 }
 
 function assertNav10(): void {
