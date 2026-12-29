@@ -321,9 +321,10 @@ func TestStageBundlePreservesExistingPairOnEngineFetchFailure(t *testing.T) {
 	pkgSHA, err := testutil.HashTree(filepath.Join(srcImg, "packages"))
 	testutil.FailErr(t, "hash packages tree", err)
 	pycHash := sha256.New()
-	pycHash.Write([]byte("packages/__pycache__/mod.cpython-312.pyc\x00"))
-	pycHash.Write(validPyc)
+	pycHash.Write([]byte("packages/__pycache__/mod.cpython-312.pyc"))
 	pycHash.Write([]byte{0})
+	pycHash.Write([]byte(sumHex(validPyc)))
+	pycHash.Write([]byte{'\n'})
 	pycTreeSHA := hex.EncodeToString(pycHash.Sum(nil))
 
 	im := pythonruntime.ImageManifest{
@@ -414,6 +415,9 @@ portable_python_image:
 	})
 	if err == nil {
 		t.Fatalf("expected stage-bundle to fail when engine fetch fails")
+	}
+	if strings.Contains(err.Error(), "stage image") || !strings.Contains(err.Error(), "unreachable-engine.tar.gz") {
+		t.Fatalf("expected failure during engine fetch, got %v", err)
 	}
 
 	gotImage, err := os.ReadFile(filepath.Join(priorImageDir, "sentinel.txt"))
