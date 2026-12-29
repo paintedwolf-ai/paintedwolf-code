@@ -316,21 +316,34 @@ describe("background-process-store", () => {
 
   it("cancels an open single-process read when a newer full list omits that process", async () => {
     resetBackgroundProcessStoreForTests();
-    let resolveSingle!: (output: { process_id: string; running: boolean; chunks: Array<{ text: string }> }) => void;
+    let resolveSingle!: (output: {
+      process_id: string;
+      running: boolean;
+      chunks: Array<{ offset: number; stream: string; text: string }>;
+    }) => void;
     const client = {
       listSessionBackgroundProcesses: vi.fn(),
       getSessionBackgroundProcessOutput: vi.fn(
-        () => new Promise<{ process_id: string; running: boolean; chunks: Array<{ text: string }> }>((resolve) => {
-          resolveSingle = resolve;
-        }),
+        () =>
+          new Promise<{
+            process_id: string;
+            running: boolean;
+            chunks: Array<{ offset: number; stream: string; text: string }>;
+          }>((resolve) => {
+            resolveSingle = resolve;
+          }),
       ),
     };
 
     const pending = prepareBackgroundProcessOutput(client, "s1", "gone-proc");
     applyBackgroundProcessOutputs("s1", [
-      { process_id: "still-here", running: true, chunks: [{ text: "ok" }] },
+      { process_id: "still-here", running: true, chunks: [{ offset: 0, stream: "stdout", text: "ok" }] },
     ]);
-    resolveSingle({ process_id: "gone-proc", running: true, chunks: [{ text: "stale" }] });
+    resolveSingle({
+      process_id: "gone-proc",
+      running: true,
+      chunks: [{ offset: 0, stream: "stdout", text: "stale" }],
+    });
     await pending;
 
     expect(getBackgroundProcessSnapshot("s1", "gone-proc")).toBeUndefined();
