@@ -170,21 +170,30 @@ function unindex(entry: Entry): void {
   if (keys?.size === 0) store.byTargetKey.delete(index);
 }
 
-function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean): void {
+function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean, propagate = true): void {
   if (BigInt(snapshot.cache_epoch) < epochFloor(entry.projectId, entry.target.profileId)) return;
-  const current = entry.view();
-  if (!isNewer(snapshot, current.snapshot)) return;
+  const index = targetKeyIndex(entry.projectId, snapshot.profile_id, snapshot.target_key);
+  let keys = store.byTargetKey.get(index);
   if (entry.targetKey !== snapshot.target_key) {
     unindex(entry);
     entry.targetKey = snapshot.target_key;
-    const index = targetKeyIndex(entry.projectId, snapshot.profile_id, snapshot.target_key);
-    const keys = store.byTargetKey.get(index) ?? new Set<string>();
+    keys = keys ?? new Set<string>();
     keys.add(entryKey(entry.projectId, entry.target));
     store.byTargetKey.set(index, keys);
     const early = store.unclaimed.get(index);
     store.unclaimed.delete(index);
     if (early && isNewer(early, snapshot)) snapshot = early;
   }
+  const selfKey = entryKey(entry.projectId, entry.target);
+  if (keys) {
+    for (const siblingKey of keys) {
+      if (siblingKey === selfKey) continue;
+      const siblingSnapshot = store.entries.get(siblingKey)?.view().snapshot;
+      if (siblingSnapshot && isNewer(siblingSnapshot, snapshot)) snapshot = siblingSnapshot;
+    }
+  }
+  const current = entry.view();
+  if (!isNewer(snapshot, current.snapshot)) return;
   if (entry.reconcile !== undefined) {
     store.clock.clearTimeout(entry.reconcile);
     entry.reconcile = undefined;
@@ -199,11 +208,19 @@ function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean)
       void send(entry, "automatic", true);
     }, wait);
   }
+    if (propagate && keys) {
+      for (const siblingKey of [...keys]) {
+        if (siblingKey === selfKey) continue;
+        const sibling = store.entries.get(siblingKey);
+        if (sibling) apply(sibling, snapshot, false, false);
+      }
+    }
 }
 
 async function send(entry: Entry, trigger: "automatic" | "manual", reconciling = false): Promise<void> {
   const client = store.client();
   if (!client) return;
+  const before = entry.view().snapshot;
   entry.inFlight = true;
   try {
     const snapshot = await client.requestBriefing(entry.projectId, {
@@ -211,8 +228,11 @@ async function send(entry: Entry, trigger: "automatic" | "manual", reconciling =
     });
     apply(entry, snapshot, reconciling);
   } catch {
-    // A refused or failed request leaves the surface as it is without briefings.
-    if (reconciling) entry.setView({ ...entry.view(), stalled: true });
+    // Show the summary as missing unless a newer answer arrived while this request was in flight.
+    const current = entry.view();
+    if (current.snapshot === before && (reconciling || !current.snapshot)) {
+      entry.setView({ ...current, stalled: true });
+    }
   } finally {
     entry.inFlight = false;
   }
@@ -229,6 +249,7 @@ export function requestBriefing(projectId: string, target: BriefingTarget, opts:
     if (entry.debounce !== undefined) store.clock.clearTimeout(entry.debounce);
     entry.debounce = undefined;
     entry.reconciled = false;
+    if (entry.view().stalled) entry.setView({ ...entry.view(), stalled: false });
     void send(entry, "manual");
     return;
   }
@@ -294,16 +315,27 @@ export function useBriefing(projectId: Accessor<string | undefined>, target: Acc
 /** Applies one `briefing` topic event. */
 export function applyBriefingEvent(projectId: string, event: BriefingEvent): void {
   if (event.kind === "reset" && event.cache_epoch) {
-    clearSummaryFades();
     const floor = BigInt(event.cache_epoch);
-    for (const profileId of event.profile_ids ?? []) store.resets.set(`${projectId}\0${profileId}`, floor);
+    let raised = false;
+    for (const profileId of event.profile_ids ?? []) {
+      const currentFloor = epochFloor(projectId, profileId);
+      if (floor > currentFloor) {
+        store.resets.set(`${projectId}\0${profileId}`, floor);
+        raised = true;
+      }
+    }
+    if (!raised) return;
+    const clearedRecordIds = new Set<string>();
     for (const entry of store.entries.values()) {
       const snapshot = entry.view().snapshot;
       if (entry.projectId === projectId && snapshot && BigInt(snapshot.cache_epoch) < epochFloor(projectId, entry.target.profileId)) {
+        const recordId = snapshot.result?.evidence_ref?.record_id?.trim();
+        if (recordId) clearedRecordIds.add(recordId);
         clearTimers(entry);
         entry.setView({ snapshot: null, stalled: false });
       }
     }
+    if (clearedRecordIds.size > 0) clearSummaryFades(clearedRecordIds);
     for (const [index, held] of store.unclaimed) {
       if (index.startsWith(`${projectId}\0`) && BigInt(held.cache_epoch) < epochFloor(projectId, held.profile_id)) store.unclaimed.delete(index);
     }

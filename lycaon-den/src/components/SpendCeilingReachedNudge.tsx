@@ -70,6 +70,16 @@ function isNoticeLive(notices: NoticeStore, sessionId: string, noticeId: string)
   return spendCeilingReachedNotice(notices, sessionId)?.id === noticeId;
 }
 
+function isSameNoticeInstance(notices: NoticeStore, sessionId: string, original: AppNotice): boolean {
+  const live = spendCeilingReachedNotice(notices, sessionId);
+  return live === original || (
+    live !== undefined &&
+    live.id === original.id &&
+    live.createdAt === original.createdAt &&
+    (live.repeats ?? 0) === (original.repeats ?? 0)
+  );
+}
+
 function pruneRetiredRecovery(notices: NoticeStore): void {
   const map = recoveryByStore.get(notices);
   if (!map || map.size === 0) return;
@@ -215,12 +225,12 @@ export function SpendCeilingReachedNudge(props: Props) {
       }
       if (resume && !props.hasUnsentContent) {
         const resumed = await onResume();
-        if (!isCurrentAttempt()) return;
         if (resumed === false) throw new Error("Continuation was not submitted.");
       }
-      if (!isCurrentAttempt()) return;
-      deleteRecovery(notices, projectId, sessionId, noticeId);
-      notices.dismiss(noticeId);
+      if (isSameNoticeInstance(notices, sessionId, row)) {
+        deleteRecovery(notices, projectId, sessionId, noticeId);
+        notices.dismiss(noticeId);
+      }
     } catch (error) {
       if (error instanceof SpendCeilingReconcileError && isNoticeLive(notices, sessionId, noticeId)) {
         writeRecovery(notices, projectId, sessionId, noticeId, { committedGlobal: undefined });

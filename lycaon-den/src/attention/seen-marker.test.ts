@@ -92,7 +92,7 @@ describe("createSeenMarker", () => {
     dispose();
   });
 
-  it("reports each time a session becomes readable, before its stamp posts", () => {
+  it("reports each time a session becomes readable, before its stamp posts", async () => {
     const [readable, setReadable] = createSignal<string | null>("s1");
     const [revision] = createSignal("idle:1");
     const calls: string[] = [];
@@ -106,14 +106,50 @@ describe("createSeenMarker", () => {
       onReadable: (id) => calls.push(`readable:${id}`),
     });
     flush();
+    await settle();
     setReadable(null);
     flush();
-    // Back to the same chat without new rows: no fresh stamp, but a fresh look.
+    // Back to the same chat marks again so turns that finished while unfocused clear unread state.
     setReadable("s1");
     flush();
+    await settle();
     setReadable("s2");
     flush();
-    expect(calls).toEqual(["readable:s1", "mark:s1", "readable:s1", "readable:s2", "mark:s2"]);
+    expect(calls).toEqual(["readable:s1", "mark:s1", "readable:s1", "mark:s1", "readable:s2", "mark:s2"]);
+    dispose();
+  });
+
+  it("re-marks on return when the revision returned to idle while unfocused or after a failed mark", async () => {
+    const [readable, setReadable] = createSignal<string | null>("s1");
+    const [revision, setRevision] = createSignal("idle");
+    let failNext = true;
+    const mark = vi.fn(() => (failNext ? Promise.reject(new Error("offline")) : Promise.resolve()));
+    const dispose = createSeenMarker({ readable, revision, mark });
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(1);
+
+    // Leave focus and return after a failed mark with unchanged revision: retries on return.
+    failNext = false;
+    setReadable(null);
+    flush();
+    setReadable("s1");
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(2);
+
+    // Leave focus, run a turn (busy -> idle), then return: marks again even though revision is idle again.
+    setReadable(null);
+    flush();
+    setRevision("busy");
+    flush();
+    setRevision("idle");
+    flush();
+    expect(mark).toHaveBeenCalledTimes(2);
+    setReadable("s1");
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(3);
     dispose();
   });
 

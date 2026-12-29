@@ -7,7 +7,7 @@ import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 import { createNoticeStore } from "../notices/notice-store.ts";
 import { sessionScope } from "../notices/notice-scope.ts";
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
-import { SpendCeilingReachedNudge } from "./SpendCeilingReachedNudge.tsx";
+import { SpendCeilingReachedNudge, spendCeilingReachedNotice } from "./SpendCeilingReachedNudge.tsx";
 
 const limitsDoc = (): SettingsLimitsResponse => ({
   scope: "global",
@@ -1011,5 +1011,105 @@ describe("SpendCeilingReachedNudge", () => {
     expect(global.session_spend_ceiling_nano_usd).toBe(globalUsd * NANO_PER_USD);
     expect(projectOverlay.session_spend_ceiling_nano_usd).toBe(10 * NANO_PER_USD);
     expect(onLimitsUpdated).toHaveBeenCalledWith(expect.objectContaining({ scope: "project" }));
+  });
+
+  it("dismisses the exact notice after a delayed resume while unmounted, keeps a newer stop, and preserves the notice on refusal", async () => {
+    const setupLimitsClient = () => {
+      let limits = limitsDoc();
+      return {
+        getCostSummary: vi.fn().mockResolvedValue({ estimated_nano_usd: 5 * NANO_PER_USD }),
+        getLimitsSettings: vi.fn(async () => limits),
+        updateLimitsSettings: vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">) => {
+          limits = { ...limits, ...body };
+          return limits;
+        }),
+      };
+    };
+
+    // 1. Delayed resume succeeds after unmount -> notice is dismissed.
+    const notices1 = createNoticeStore();
+    notices1.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $5.00.",
+      code: "session_spend_ceiling_reached",
+    }, sessionScope("proj-1", "sess-1"));
+    let resolveResume1!: (v: boolean) => void;
+    const onResume1 = vi.fn(() => new Promise<boolean>((resolve) => { resolveResume1 = resolve; }));
+    const m1 = render(() => (
+      <SpendCeilingReachedNudge
+        client={setupLimitsClient() as never}
+        notices={notices1}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume1}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume1).toHaveBeenCalledOnce());
+    m1.unmount();
+    resolveResume1(true);
+    await waitFor(() => expect(spendCeilingReachedNotice(notices1, "sess-1")).toBeUndefined());
+
+    // 2. Delayed resume succeeds after a newer stop replaced the same notice -> newer stop is kept.
+    const notices2 = createNoticeStore();
+    notices2.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $5.00.",
+      code: "session_spend_ceiling_reached",
+    }, sessionScope("proj-1", "sess-2"));
+    let resolveResume2!: (v: boolean) => void;
+    const onResume2 = vi.fn(() => new Promise<boolean>((resolve) => { resolveResume2 = resolve; }));
+    const m2 = render(() => (
+      <SpendCeilingReachedNudge
+        client={setupLimitsClient() as never}
+        notices={notices2}
+        sessionId="sess-2"
+        projectId="proj-1"
+        onResume={onResume2}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume2).toHaveBeenCalledOnce());
+    m2.unmount();
+    notices2.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $10.00.",
+      code: "session_spend_ceiling_reached",
+    }, sessionScope("proj-1", "sess-2"));
+    resolveResume2(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(spendCeilingReachedNotice(notices2, "sess-2")).toBeDefined();
+
+    // 3. Delayed resume is refused (returns false) while unmounted -> notice stays for retry.
+    const notices3 = createNoticeStore();
+    notices3.publish({
+      severity: "warning",
+      title: "Spend ceiling reached",
+      message: "Session paused at $5.00.",
+      code: "session_spend_ceiling_reached",
+    }, sessionScope("proj-1", "sess-3"));
+    let resolveResume3!: (v: boolean) => void;
+    const onResume3 = vi.fn(() => new Promise<boolean>((resolve) => { resolveResume3 = resolve; }));
+    const m3 = render(() => (
+      <SpendCeilingReachedNudge
+        client={setupLimitsClient() as never}
+        notices={notices3}
+        sessionId="sess-3"
+        projectId="proj-1"
+        onResume={onResume3}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume3).toHaveBeenCalledOnce());
+    m3.unmount();
+    resolveResume3(false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(spendCeilingReachedNotice(notices3, "sess-3")).toBeDefined();
   });
 });

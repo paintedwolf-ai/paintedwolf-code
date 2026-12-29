@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import email.parser
 import gzip
 import hashlib
 import json
@@ -267,6 +268,22 @@ def write_record(packages_root: Path, dist_info_dir: Path, rel_files: list[str])
     lines.append(f"{record_rel},,")
     (packages_root / record_rel).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return record_rel
+
+
+def read_dist_metadata(dist_info_dir: Path) -> tuple[str, str]:
+    meta_path = dist_info_dir / "METADATA"
+    if not meta_path.is_file():
+        raise RuntimeError(f"Installed distribution {dist_info_dir.name} missing METADATA")
+    parsed = email.parser.Parser().parsestr(meta_path.read_text(encoding="utf-8"))
+    name = (parsed.get("Name") or "").strip()
+    version = (parsed.get("Version") or "").strip()
+    if not name or not version:
+        raise RuntimeError(f"Installed distribution {dist_info_dir.name} METADATA missing Name or Version")
+    return name, version
+
+
+def normalize_dist_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def install_wheel(whl_path: Path, packages_root: Path) -> tuple[str, list[str]]:
@@ -772,12 +789,21 @@ def main() -> None:
         else:
             raise RuntimeError(f"Unknown source_kind: {kind}")
 
+        installed_name, installed_version = read_dist_metadata(packages_dir / dist_info_rel)
+        installed_norm = normalize_dist_name(installed_name)
+        expected_norm = normalize_dist_name(dist["normalized_name"])
+        if installed_norm != expected_norm or installed_version != dist["version"]:
+            raise RuntimeError(
+                f"Installed package metadata mismatch for {dist['name']}=={dist['version']}: "
+                f"got {installed_name}=={installed_version} from {dist_info_rel}/METADATA"
+            )
+
         tree_sha = sha256_tree(packages_dir, installed)
         manifest_dists.append(
             {
-                "name": dist["name"],
-                "normalized_name": dist["normalized_name"],
-                "version": dist["version"],
+                "name": installed_name,
+                "normalized_name": installed_norm,
+                "version": installed_version,
                 "public": dist["public"],
                 "imports": dist["imports"],
                 "backend": dist["backend"],
