@@ -7,7 +7,6 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (r *Runner) publishWarming(ctx context.Context) {
@@ -39,16 +38,12 @@ func (r *Runner) publishWarming(ctx context.Context) {
 			continue
 		}
 		r.clearPublishAttempts(id)
+		message := fmt.Sprintf("publish source snapshot: %v", err)
+		won, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
+		if markErr != nil || !won {
+			continue
+		}
 		if rec, getErr := r.reads.Get(ctx, id); getErr == nil && rec != nil {
-			message := fmt.Sprintf("publish source snapshot: %v", err)
-			won, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
-			if markErr != nil || !won {
-				continue
-			}
-			rec.Status = api.CodeScanStatusFailed
-			rec.Error = message
-			now := time.Now().UTC()
-			rec.CompletedAt = &now
 			r.notifyTerminal(ctx, rec)
 		}
 	}
