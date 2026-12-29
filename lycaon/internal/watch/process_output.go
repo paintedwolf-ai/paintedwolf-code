@@ -200,6 +200,7 @@ func coalesceOutputTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registratio
 	err = tx.QueryRowContext(ctx, `SELECT match_id, json_extract(evidence_json,'$.from_cursor'),
 		COALESCE(json_extract(evidence_json,'$.truncated'),0) FROM watch_matches
 		WHERE watch_id=? AND source_kind='process_output' AND reservation_state='pending'
+		  AND COALESCE(receipt_handle, '') = ''
 		  AND json_extract(evidence_json,'$.handle')=? ORDER BY seq DESC LIMIT 1`, reg.WatchID, handle).Scan(&id, &from, &truncated)
 	pending := err == nil
 	if !pending && !errors.Is(err, sql.ErrNoRows) {
