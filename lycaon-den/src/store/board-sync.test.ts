@@ -243,4 +243,28 @@ describe("createBoardCoalescer", () => {
     expect(getGitStatus).toHaveBeenCalledTimes(2);
     coalescer.cancel();
   });
+
+  it("ignores non-active-session board events so they do not overwrite the active session waiting slot", () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: "sess-A", project_id: "proj-1" } as never);
+    const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
+
+    const boardA = {
+      project_id: "proj-1",
+      session_id: "sess-A",
+      pack_content_hash: "board-A",
+    } as unknown as BoardView;
+    const boardB = {
+      project_id: "proj-1",
+      session_id: "sess-B",
+      pack_content_hash: "board-B",
+    } as unknown as BoardView;
+
+    coalescer.schedule({ snapshot: boardA } as never);
+    vi.advanceTimersByTime(100);
+    coalescer.schedule({ snapshot: boardB } as never);
+    vi.advanceTimersByTime(BOARD_COALESCE_MS);
+
+    expect(appStore.state.board?.pack_content_hash).toBe("board-A");
+  });
 });
