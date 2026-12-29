@@ -12,9 +12,9 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:ask_user
 message: compare requires 2 to 4 artifacts
 what: The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}.
-cause: '{% if paintedwolf.ask_artifact_count < 2 %}The cleaned artifact list has fewer than two distinct artifacts to compare.{% else %}The cleaned artifact list exceeds the decision card’s comparison bound.{% endif %}'
+cause: The cleaned artifact list is outside the decision card’s 2-to-{{ paintedwolf.ask_artifact_limit }} comparison range.
 why: Each compared variant needs a visible, selectable preview.
-fix: '{% if paintedwolf.ask_artifact_count < 2 %}Supply between two and {{ paintedwolf.ask_artifact_limit }} distinct variants to compare, or use review for one artifact and clarification when no artifacts are attached.{% else %}Narrow this comparison to between two and {{ paintedwolf.ask_artifact_limit }} relevant variants. One artifact requests review; no artifacts requests clarification. Preserve alternatives material to the user’s decision.{% endif %}'
+fix: Adjust this comparison to between two and {{ paintedwolf.ask_artifact_limit }} distinct relevant variants. One artifact requests review; no artifacts requests clarification. Preserve alternatives material to the user’s decision.
 instead: Branch on Code ASK_USER_COMPARE_ARITY; adjust the artifact count to between 2 and the comparison limit
 x-paintedwolf-scenarios:
   - id: default
