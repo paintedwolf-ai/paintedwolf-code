@@ -22,6 +22,7 @@ import {
   setShortcutOverrides,
   shortcutBindingAvailable,
   shortcutCommandMatchesEvent,
+  shortcutInvocationHoldsModifier,
 } from "./dispatcher.ts";
 import {
   seedStockFrame,
@@ -272,6 +273,52 @@ describe("dispatchKeyboardEvent", () => {
     expect(select).not.toHaveBeenCalled();
     expect(dispatchKeyboardEvent(evt({ key: "a", code: "KeyA", metaKey: true, target: content })).handled).toBe(true);
     expect(select).toHaveBeenCalledOnce();
+  });
+
+  it("keeps both single-key and sequence editing shortcuts out of the Find input while allowing them in the editor", () => {
+    setDispatcherContextForTests(() => ({ filesStageActive: true, overlayActive: false, composerFocused: false }));
+    const toUpper = vi.fn();
+    registerCommandHandler("editor.toUpperCase", toUpper);
+    const findInput = document.createElement("input");
+    const editor = document.createElement("div");
+    editor.className = "cm-content";
+    editor.setAttribute("contenteditable", "true");
+
+    // Single-key binding on macOS: Mod+Alt+U
+    setDispatcherPlatformForTests("macos");
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", metaKey: true, altKey: true, target: findInput })).handled).toBe(false);
+    expect(toUpper).not.toHaveBeenCalled();
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", metaKey: true, altKey: true, target: editor })).handled).toBe(true);
+    expect(toUpper).toHaveBeenCalledTimes(1);
+
+    // Two-key sequence binding on Windows: Leader (Ctrl+;) then U
+    setDispatcherPlatformForTests("windows");
+    expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", ctrlKey: true, target: findInput })).handled).toBe(true);
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", target: findInput })).commandId).toBeNull();
+    expect(toUpper).toHaveBeenCalledTimes(1);
+
+    expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", ctrlKey: true, target: editor })).handled).toBe(true);
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", target: editor })).commandId).toBe(stockId("editor-to-upper-case"));
+    expect(toUpper).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports held modifiers for single-key shortcuts but not for two-key sequences", () => {
+    setDispatcherPlatformForTests("macos");
+    const observed: boolean[] = [];
+    registerCommandHandler("session.recent", () => {
+      observed.push(shortcutInvocationHoldsModifier());
+    });
+
+    // Single-key Ctrl+Tab holds Control.
+    expect(dispatchKeyboardEvent(evt({ key: "Tab", code: "Tab", ctrlKey: true })).handled).toBe(true);
+
+    // Two-key sequence override releases the leader before the bare second key.
+    setShortcutOverrides({ [stockBindingId("session-recent")]: "Mod+; R" });
+    expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", metaKey: true })).handled).toBe(true);
+    expect(dispatchKeyboardEvent(evt({ key: "r", code: "KeyR" })).handled).toBe(true);
+
+    expect(observed).toEqual([true, false]);
+    expect(shortcutInvocationHoldsModifier()).toBe(false);
   });
 
   it("keeps overlay scope until its last claim releases", () => {

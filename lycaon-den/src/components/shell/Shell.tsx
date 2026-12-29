@@ -358,12 +358,12 @@ export function Shell(props: ShellProps) {
     openFileInNewWindow, beginFileWindowDrag, transferFileTab, closeStageWindows, focusedPeerSubject, ...peerWindows } = createShellPeerWindows({
       ...scope, itemSubject, stageColumnStageId, placeableStageId, splitLive, openStage: (stage) => stageOpeners[stage](),
     });
-  const { focusedPeerViews } = peerWindows;
+  const { focusedPeerViews, projectPeerViews } = peerWindows;
 
   const { crossbarActions } = createShellContributions({
     shell: props.shell, appStore: props.appStore, activeChat, readyChat, nav,
     windowNavCollapsed, contextHidden, splitLive, stageColumnStageId,
-    stageFeatureFlags, focusedPeerSubject, focusedPeerViews,
+    stageFeatureFlags, focusedPeerSubject, projectPeerViews,
     openStageWithPlacement: (stage, arrival) => openStageWithPlacement(stage, arrival),
     openCommand: (commandId) => openCrossbar({ originProjectId: props.shell.state.activeProjectId, commandId }),
     windowFocused,

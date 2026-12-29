@@ -134,4 +134,46 @@ describe("RecentChatSwitcher", () => {
     flush(() => handle.step(1));
     expect(screen.getByTestId("recent-switcher").textContent).toContain("p2");
   });
+
+  it("ignores a later Control press and closes on Enter when opened without a held modifier", () => {
+    const { handle, onCommit } = mount([entry("current"), entry("previous"), entry("older")]);
+    flush(() => handle.step(1, { holdToCommit: false }));
+    expect(screen.getByTestId("recent-switcher")).toBeTruthy();
+
+    // A later press and release of Control must not switch chats.
+    flush(() => fireEvent.keyDown(window, { key: "Control" }));
+    releaseModifier();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByTestId("recent-switcher")).toBeTruthy();
+
+    // Arrow keys move the selection and Enter commits the chosen chat.
+    flush(() => fireEvent.keyDown(window, { key: "ArrowDown" }));
+    expect(activeSessionId()).toBe("older");
+    flush(() => fireEvent.keyDown(window, { key: "Enter" }));
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(onCommit.mock.calls[0]?.[0]?.sessionId).toBe("older");
+    expect(screen.queryByTestId("recent-switcher")).toBeNull();
+  });
+
+  it("closes on Escape or backdrop click without committing when opened without a held modifier", () => {
+    const { handle, onCommit } = mount([entry("current"), entry("previous")]);
+    flush(() => handle.step(1, { holdToCommit: false }));
+    flush(() => fireEvent.keyDown(window, { key: "Escape" }));
+    expect(screen.queryByTestId("recent-switcher")).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+
+    flush(() => handle.step(1, { holdToCommit: false }));
+    flush(() => fireEvent.click(screen.getByTestId("recent-switcher-backdrop")));
+    expect(screen.queryByTestId("recent-switcher")).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("ignores a freshly pressed Control even when opened with default hold-to-cycle mode", () => {
+    const { handle, onCommit } = mount([entry("current"), entry("previous")]);
+    flush(() => handle.step(1));
+    flush(() => fireEvent.keyDown(window, { key: "Control" }));
+    releaseModifier();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByTestId("recent-switcher")).toBeTruthy();
+  });
 });

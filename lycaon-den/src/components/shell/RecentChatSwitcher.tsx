@@ -12,9 +12,14 @@ export type RecentChatSwitcherProps = {
   onCommit: (entry: MruEntry) => void;
 };
 
+export type RecentChatSwitcherStepOptions = {
+  /** Commit the selected chat when the opening Control or Meta modifier releases. */
+  holdToCommit?: boolean;
+};
+
 export type RecentChatSwitcherHandle = {
   /** Open on the neighbouring entry, or step if already open. */
-  step: (direction: 1 | -1) => void;
+  step: (direction: 1 | -1, options?: RecentChatSwitcherStepOptions) => void;
   /** True while the gesture is on screen. */
   isOpen: () => boolean;
   /** Dismiss without navigating. */
@@ -27,10 +32,12 @@ export function RecentChatSwitcher(
 ) {
   const [open, setOpen] = createSignal(false);
   const [index, setIndex] = createSignal(0);
+  const [holdToCommit, setHoldToCommit] = createSignal(true);
 
   const close = () => {
     setOpen(false);
     setIndex(0);
+    setHoldToCommit(true);
   };
 
   const commit = (at: number) => {
@@ -42,14 +49,16 @@ export function RecentChatSwitcher(
   };
 
   props.ref?.({
-    step: (direction) => {
+    step: (direction, options) => {
       const count = props.entries.length;
       if (count === 0) return;
       if (!open()) {
+        setHoldToCommit(options?.holdToCommit ?? true);
         setIndex(initialMruIndex(count, direction));
         setOpen(true);
         return;
       }
+      if (options?.holdToCommit === false) setHoldToCommit(false);
       setIndex((i) => nextMruIndex(i, count, direction));
     },
     isOpen: open,
@@ -58,14 +67,42 @@ export function RecentChatSwitcher(
 
   createEffect(open, (visible) => {
     if (!visible) return;
-    const onKeyUp = (e: KeyboardEvent) => {
-      // Releasing the opening modifier commits the selection.
-      if (e.key === "Control" || e.key === "Meta") commit(index());
+    const pressedModifiers = new Set<string>();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === "Control" || e.key === "Meta") && !e.repeat) {
+        pressedModifiers.add(e.key);
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const count = props.entries.length;
+        if (count === 0) return;
+        setIndex((i) => nextMruIndex(i, count, e.key === "ArrowDown" ? 1 : -1));
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commit(index());
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== "Control" && e.key !== "Meta") return;
+      // Ignore modifiers pressed after the switcher opened.
+      if (pressedModifiers.delete(e.key)) return;
+      // Releasing the opening modifier commits the selection.
+      if (holdToCommit()) commit(index());
+    };
+    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     // Blur cancels gestures that cannot receive keyup.
     window.addEventListener("blur", close);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", close);
     };
@@ -90,7 +127,13 @@ export function RecentChatSwitcher(
         {liveSelection()}
       </span>
       <Show when={open() && props.entries.length > 0}>
-        <div class="recent-switcher-backdrop" data-testid="recent-switcher-backdrop">
+        <div
+          class="recent-switcher-backdrop"
+          data-testid="recent-switcher-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) close();
+          }}
+        >
           <div
             class="recent-switcher"
             role="dialog"
@@ -134,7 +177,9 @@ export function RecentChatSwitcher(
               </For>
             </ul>
             <p class="recent-switcher__hint">
-              Hold and press again · release to open
+              {holdToCommit()
+                ? "Hold and press again · release to open"
+                : "Arrow keys or click · Enter to open · Esc to cancel"}
             </p>
           </div>
         </div>

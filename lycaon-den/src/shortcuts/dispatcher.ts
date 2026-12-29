@@ -88,6 +88,13 @@ let platformOverride: TauriPlatform | null = null;
 /** Active shared-listener holders. */
 let attachCount = 0;
 let pendingLeader: PendingLeaderState | null = null;
+/** True while a single-key shortcut with Control or Meta held is invoking its handler. */
+let invocationHoldsModifier = false;
+
+/** Whether the active shortcut invocation was triggered with Control or Meta held. */
+export function shortcutInvocationHoldsModifier(): boolean {
+  return invocationHoldsModifier;
+}
 
 function clearPendingLeader(): void {
   if (!pendingLeader) return;
@@ -421,14 +428,20 @@ function bindingAcceptsTarget(
   );
 }
 
-function runBinding(binding: ScopedBinding): boolean {
-  const handler = handlerFor(binding.commandId);
-  if (handler) return handler() !== COMMAND_DECLINED;
-  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== CONTRIBUTION_EXECUTOR.DEN) {
-    hostInvoker(binding.commandId);
-    return true;
+function runBinding(binding: ScopedBinding, holdsModifier = false): boolean {
+  const prev = invocationHoldsModifier;
+  invocationHoldsModifier = holdsModifier;
+  try {
+    const handler = handlerFor(binding.commandId);
+    if (handler) return handler() !== COMMAND_DECLINED;
+    if (hostInvoker && contributionCommand(binding.commandId)?.executor !== CONTRIBUTION_EXECUTOR.DEN) {
+      hostInvoker(binding.commandId);
+      return true;
+    }
+    return false;
+  } finally {
+    invocationHoldsModifier = prev;
   }
-  return false;
 }
 
 /** Menu and keyboard commands both stop at capture and modal boundaries. */
@@ -556,7 +569,7 @@ export function dispatchKeyboardEvent(
       return { commandId: null, chord: chord ?? null, handled: true };
     }
     const matched = matchSequenceBinding(leader, bare, ctx, keymap);
-    if (!matched) {
+    if (!matched || !bindingAcceptsTarget(matched, leader, event.target)) {
       return { commandId: null, chord: `${leader} ${bare}`, handled: true };
     }
     const commandId = matched.commandId;
@@ -615,7 +628,11 @@ export function dispatchKeyboardEvent(
     askClaim.invoke();
     return { commandId, chord, handled: true };
   }
-  return { commandId, chord, handled: runBinding(matched) };
+  return {
+    commandId,
+    chord,
+    handled: runBinding(matched, Boolean(event.ctrlKey || event.metaKey)),
+  };
 }
 
 function onWindowKeyDown(event: KeyboardEvent): void {
