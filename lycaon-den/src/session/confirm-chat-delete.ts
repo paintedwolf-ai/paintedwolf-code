@@ -472,16 +472,4 @@ export async function confirmChatDeleteWithAdmission(
   }
 }
 
-/** Confirm for the one destructive chat verb. */
-export async function confirmChatDelete(
-  input: number | ChatDeleteConfirmOptions = 1,
-): Promise<boolean> {
-  if (typeof input === "number") {
-    return confirmDestructive(
-      buildChatDeleteConfirmRequest({ count: input, processes: [] }),
-    );
-  }
-  return (await confirmChatDeleteWithAdmission(input)) !== null;
-}
-
 export type { ProjectBackgroundProcess };
