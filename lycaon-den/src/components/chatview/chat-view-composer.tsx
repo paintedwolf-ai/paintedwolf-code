@@ -140,6 +140,12 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     ),
   );
   const retainedPendingAskMeta = () => retainedPendingAsk()?.meta;
+  createEffect(
+    () => Boolean(retainedPendingAskMeta()),
+    (mounted) => {
+      if (!mounted) setAskAnswerReady(false);
+    },
+  );
 
   createEffect(
     () => pendingAsk()?.phase_id,

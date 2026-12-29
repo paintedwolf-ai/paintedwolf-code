@@ -871,6 +871,7 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     expect(screen.queryByTestId("ask-user-dock")).toBeNull();
     expect(screen.queryByLabelText("new-x")).toBeNull();
     expect(screen.queryByLabelText("old-a")).toBeNull();
+    expect((screen.getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(true);
     pressComposerKey(composer(), { key: "Enter", code: "Enter" });
     await Promise.resolve();
     flush();
@@ -898,6 +899,9 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     await waitFor(() => expect(screen.getByLabelText("card-y")).toBeTruthy());
     fireEvent.click(screen.getByLabelText("card-y"));
     flush();
+    await waitFor(() =>
+      expect((screen.getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false),
+    );
     pressComposerKey(composer(), { key: "Enter", code: "Enter" });
     await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(2));
     expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-3", "intake", {
