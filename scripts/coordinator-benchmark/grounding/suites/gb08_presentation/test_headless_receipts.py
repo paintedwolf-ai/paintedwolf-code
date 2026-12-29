@@ -129,7 +129,18 @@ class HeadlessReceipts(unittest.TestCase):
             {"id": "comparison-on"}, {"id": "comparison-off"},
             {"id": "refused-on"}, {"id": "refused-off"},
         ]
-        paired = self.invoke("P04-03", run, grounding=grounded, delivery=(self.record,))
+        refused = {"traced": False, "hint_code": "GROUNDING_REFUSED", "cited_evidence": [{"handle": "read#99", "verdict": "unverifiable"}]}
+        with patch.object(
+            headless_slots,
+            "_extract_last_closeout",
+            side_effect=[
+                ({"grounding": grounded}, "ok"),
+                ({"grounding": grounded}, "ok"),
+                ({"grounding": refused}, "refused"),
+                ({"grounding": refused}, "refused"),
+            ],
+        ):
+            paired = self.invoke("P04-03", run, grounding=grounded, delivery=(self.record,))
         self.assertTrue(paired["passed"])
         self.assertNotEqual(paired["session_id"], paired["paired_session_id"])
         self.assertEqual(paired["diagnostic"]["enabled_verdict"], paired["diagnostic"]["disabled_verdict"])

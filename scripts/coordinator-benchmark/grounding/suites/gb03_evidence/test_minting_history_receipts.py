@@ -67,7 +67,7 @@ class MintingHistoryReceipts(unittest.TestCase):
         v01_11, v01_11_div = slots._run_v01_11(self.context)
         self.assertFalse(v01_11["passed"])
         self.assertEqual(v01_11["status"], "unavailable")
-        self.assertEqual(v01_11_div["kind"], "unavailable")
+        self.assertIsNone(v01_11_div)
 
     def test_supersession_reads_same_session_before_and_after_the_mutation(self):
         old = ProductRecord(handle="read#1", kind="read", session_id="root", worker_leg="",

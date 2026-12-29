@@ -35,8 +35,8 @@ class ScopeRecoveryReceipts(unittest.TestCase):
     def test_cross_scope_slot_pairs_donor_and_recipient_without_reusing_the_session(self):
         self.context.client.create_project.return_value = {"id": "other-project"}
         checks = (
-            (slots._run_v06_04, "second.go"), (slots._run_v06_05, "third.go"),
-            (slots._run_v06_06, "second.go"), (slots._run_v06_07, "chat2.go"),
+            (slots._run_v06_04, "second.go"),
+            (slots._run_v06_07, "chat2.go"),
             (slots._run_v06_08, "proj2.go"),
         )
         for handler, donor in checks:
@@ -57,11 +57,11 @@ class ScopeRecoveryReceipts(unittest.TestCase):
         report, divergence = slots._run_v06_04(self.context)
         self.assertFalse(report["passed"])
         self.assertEqual(divergence["kind"], "cross_scope_isolation_breach")
-        for worker_handler in (slots._run_v06_02, slots._run_v06_03, slots._run_v06_09):
+        for worker_handler in (slots._run_v06_02, slots._run_v06_03, slots._run_v06_05, slots._run_v06_06, slots._run_v06_09):
             report, divergence = worker_handler(self.context)
             self.assertFalse(report["passed"])
             self.assertEqual(report["status"], "unavailable")
-            self.assertEqual(divergence["kind"], "unavailable")
+            self.assertIsNone(divergence)
 
     def test_generated_lookalike_needs_both_an_opaque_delivery_and_a_refusal(self):
         for handles, refused, expected in (

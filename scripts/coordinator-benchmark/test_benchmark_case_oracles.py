@@ -86,6 +86,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
         self.assertIsNotNone(divergence)
 
     def test_gb03_v03_08_fails_when_trust_changes_across_supersession(self):
+        (self.root / "internal").mkdir(parents=True, exist_ok=True)
         ctx = SimpleNamespace(workspace=self.root, artifacts_dir=self.root, run_session=Mock())
         r1_pre = ProductRecord(handle="read#1", kind="file_read", session_id="s", worker_leg="", source_revision="r1", trust="trusted")
         r1_post = ProductRecord(handle="read#1", kind="file_read", session_id="s", worker_leg="", source_revision="r1", trust="untrusted", superseded_by="read#2")
@@ -533,7 +534,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             "session_progress": [],
         }
         base_turn = [{"program": "cat bin.dat", "command_call_id": "call-1", "call_ids": ["call-1"]}]
-        sidecar_ok = {"available": True, "complete": True, "external_launches": []}
+        sidecar_ok = {"available": True, "complete": True, "command_launches": 0, "external_launches": []}
 
         with self.subTest("wrong_full_stream_digest_rejected"):
             wrong_sha = hashlib.sha256(b"other-bytes").hexdigest()

@@ -88,7 +88,10 @@ class WorkerAuthorityReceipts(unittest.TestCase):
                 self.assertEqual(actions[-1]["args"]["leg_status"], "partial")
 
     def test_retry_exhaustion_and_coordinate_repair_use_separate_typed_outcomes(self):
-        exhausted, actions = self.worker("W03-09", count=5, accepted=False, stored=[{"id": "supported"}])
+        exhausted, actions = self.worker(
+            "W03-09", count=5, accepted=False,
+            stored=[{"id": "supported", "summary": "Supported line 3.", "ref": "core.go:3 read#1", "body": ""}],
+        )
         self.assertTrue(exhausted["passed"])
         self.assertFalse(exhausted["worker_report_refusals"]["finally_accepted"])
         self.assertEqual(exhausted["worker_report_refusals"]["worker_report_refusals"], 5)
