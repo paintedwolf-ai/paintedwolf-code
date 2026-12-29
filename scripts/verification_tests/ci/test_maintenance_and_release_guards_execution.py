@@ -55,6 +55,11 @@ if is_den_vite_pid 12345; then exit 0; else exit 1; fi
             0,
             "non-vite node process inside lycaon-den must not match",
         )
+        self.assertNotEqual(
+            self._run_is_den_vite_pid("node", "node * --flag", str(ROOT)),
+            0,
+            "glob metacharacters in foreign args must not expand against cwd",
+        )
         self.assertEqual(
             self._run_is_den_vite_pid("node", f"node {den}/node_modules/.bin/vite --port 1420", den),
             0,
@@ -372,6 +377,42 @@ digest_release_lock
                         proc.kill()
                         proc.wait()
 
+    def test_release_unlocks_immediately_even_when_background_child_survives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lockdir = Path(tmp) / "digest.lockdir"
+            child_pid_file = Path(tmp) / "child.pid"
+            holder_done = Path(tmp) / "holder.done"
+
+            holder = f"""
+set -euo pipefail
+source "{SCRIPTS / 'digest-run-lock.sh'}"
+digest_acquire_lock "{lockdir}" 5
+python3 -c 'import time; time.sleep(60)' >/dev/null 2>&1 &
+echo $! > "{child_pid_file}"
+digest_release_lock
+touch "{holder_done}"
+"""
+            res1 = subprocess.run(["bash", "-c", holder], capture_output=True, text=True)
+            self.assertEqual(res1.returncode, 0, res1.stderr)
+            self.assertTrue(holder_done.exists())
+            child_pid = int(child_pid_file.read_text().strip())
+            try:
+                second = f"""
+set -euo pipefail
+source "{SCRIPTS / 'digest-run-lock.sh'}"
+digest_acquire_lock "{lockdir}" 1
+digest_release_lock
+"""
+                res2 = subprocess.run(["bash", "-c", second], capture_output=True, text=True)
+                self.assertEqual(
+                    res2.returncode,
+                    0,
+                    f"second process must acquire lock immediately after digest_release_lock: {res2.stderr}",
+                )
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(child_pid, 9)
+
 
 class UpgradeRehearseAndPrepareTests(unittest.TestCase):
     def test_boot_engine_stops_child_when_semantics_check_fails(self):
@@ -498,7 +539,13 @@ class LicensesNpmNoticesTests(unittest.TestCase):
         if shutil.which("bun") is None:
             self.skipTest("bun not installed")
         with tempfile.TemporaryDirectory() as tmp:
-            den = Path(tmp) / "lycaon-den"
+            fixture_root = Path(tmp) / "repo"
+            scripts_dir = fixture_root / "scripts"
+            scripts_dir.mkdir(parents=True)
+            copied_script = scripts_dir / "licenses-npm-notices.ts"
+            shutil.copy(SCRIPTS / "licenses-npm-notices.ts", copied_script)
+
+            den = fixture_root / "lycaon-den"
             den.mkdir(parents=True)
             nm = den / "node_modules"
             (den / "package.json").write_text(json.dumps({
@@ -527,7 +574,60 @@ class LicensesNpmNoticesTests(unittest.TestCase):
             }))
 
             result = subprocess.run(
-                ["bun", str(SCRIPTS / "licenses-npm-notices.ts"), "--den-dir", str(den)],
+                ["bun", str(copied_script)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("### shared-lib@1.0.0", result.stdout)
+            self.assertIn("### shared-lib@2.0.0", result.stdout)
+            self.assertEqual(result.stdout.count("### shared-lib@1.0.0"), 1)
+            self.assertEqual(result.stdout.count("### shared-lib@2.0.0"), 1)
+
+    def test_resolves_nested_versions_through_symlinked_node_modules_bun_layout(self):
+        if shutil.which("bun") is None:
+            self.skipTest("bun not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            store_nm = Path(tmp) / "store" / "node_modules"
+            bun_dir = store_nm / ".bun"
+            shared_v1 = bun_dir / "shared-lib@1.0.0" / "node_modules" / "shared-lib"
+            shared_v2 = bun_dir / "shared-lib@2.0.0" / "node_modules" / "shared-lib"
+            pkg_a = bun_dir / "pkg-a@1.0.0" / "node_modules" / "pkg-a"
+            for d in (shared_v1, shared_v2, pkg_a):
+                d.mkdir(parents=True)
+            (shared_v1 / "package.json").write_text(json.dumps({
+                "name": "shared-lib", "version": "1.0.0", "license": "MIT",
+            }))
+            (shared_v2 / "package.json").write_text(json.dumps({
+                "name": "shared-lib", "version": "2.0.0", "license": "Apache-2.0",
+            }))
+            (pkg_a / "package.json").write_text(json.dumps({
+                "name": "pkg-a", "version": "1.0.0", "license": "MIT",
+                "dependencies": {"shared-lib": "2.0.0"},
+            }))
+            # Bun sibling dependency inside .bun/pkg-a@1.0.0/node_modules/shared-lib -> shared-lib@2.0.0
+            (bun_dir / "pkg-a@1.0.0" / "node_modules" / "shared-lib").symlink_to(shared_v2)
+            # Top-level hoisted entries inside store/node_modules
+            (store_nm / "shared-lib").symlink_to(shared_v1)
+            (store_nm / "pkg-a").symlink_to(pkg_a)
+
+            fixture_root = Path(tmp) / "repo"
+            scripts_dir = fixture_root / "scripts"
+            scripts_dir.mkdir(parents=True)
+            copied_script = scripts_dir / "licenses-npm-notices.ts"
+            shutil.copy(SCRIPTS / "licenses-npm-notices.ts", copied_script)
+
+            den = fixture_root / "lycaon-den"
+            den.mkdir(parents=True)
+            (den / "package.json").write_text(json.dumps({
+                "name": "fixture-den",
+                "dependencies": {"pkg-a": "1.0.0", "shared-lib": "1.0.0"},
+            }))
+            # Symlinked node_modules (as created by test-source-snapshot.sh / arch_lint_changes.py)
+            (den / "node_modules").symlink_to(store_nm)
+
+            result = subprocess.run(
+                ["bun", str(copied_script)],
                 capture_output=True,
                 text=True,
             )

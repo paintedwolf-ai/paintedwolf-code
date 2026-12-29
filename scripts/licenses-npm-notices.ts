@@ -112,6 +112,12 @@ function resolvePkgDirFrom(name: string, fromDir: string, denDir: string): strin
   const parts = packageSubpath(name);
   if (!parts) return null;
   const rootNm = join(denDir, "node_modules");
+  let realRootNm = rootNm;
+  try {
+    realRootNm = realpathSync(rootNm);
+  } catch {
+    realRootNm = rootNm;
+  }
 
   const searchAncestors = (start: string, stopAt: string): string | null => {
     let cur = start;
@@ -135,8 +141,8 @@ function resolvePkgDirFrom(name: string, fromDir: string, denDir: string): strin
   }
   try {
     const realFrom = realpathSync(fromDir);
-    if (realFrom !== fromDir && realFrom.startsWith(rootNm + "/")) {
-      const inStore = searchAncestors(realFrom, rootNm);
+    if (realFrom !== fromDir && realFrom.startsWith(realRootNm + "/")) {
+      const inStore = searchAncestors(realFrom, realRootNm);
       if (inStore) return inStore;
     }
   } catch {

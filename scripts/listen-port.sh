@@ -31,7 +31,9 @@ is_engine_pid() {
 
 _arg_targets_dir() {
   local args="$1" dir="$2" token trimmed
-  for token in ${args}; do
+  local -a tokens=()
+  read -r -a tokens <<<"${args}"
+  for token in "${tokens[@]}"; do
     trimmed="${token#*=}"
     trimmed="${trimmed#\"}"
     trimmed="${trimmed%\"}"
@@ -57,7 +59,9 @@ is_den_vite_pid() {
     is_vite=1
   else
     local token
-    for token in ${args}; do
+    local -a tokens=()
+    read -r -a tokens <<<"${args}"
+    for token in "${tokens[@]}"; do
       case "${token}" in
         vite|*/vite|*/vite.js|*/vite.mjs|*/vite.cjs)
           is_vite=1

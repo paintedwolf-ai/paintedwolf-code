@@ -230,6 +230,29 @@ class AdvisoryTests(unittest.TestCase):
         self.assertIsNotNone(second)
         self.assertNotEqual(first, second)
 
+    def test_source_stamp_changes_on_second_edit_inside_new_untracked_directory(self):
+        import subprocess
+        repo = self.root / "repo-untracked"
+        repo.mkdir()
+        git = ["git", "-C", str(repo)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "config", "user.name", "Test"], check=True)
+        subprocess.run([*git, "config", "user.email", "test@example.com"], check=True)
+        (repo / "tracked.txt").write_text("init\n")
+        subprocess.run([*git, "add", "tracked.txt"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+
+        nested_dir = repo / "newdir"
+        nested_dir.mkdir()
+        nested_file = nested_dir / "draft.txt"
+        nested_file.write_text("v1\n")
+        first = advisories.source_stamp(repo)
+        nested_file.write_text("v2\n")
+        second = advisories.source_stamp(repo)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first, second)
+
     def test_a_standing_condition_is_said_once_until_its_interval_passes(self):
         with patch("builtins.print"):
             self.assertTrue(advisories.announce("a", "queue_backlog", "first", now=0))

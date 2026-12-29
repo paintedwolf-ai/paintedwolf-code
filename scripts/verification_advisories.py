@@ -43,9 +43,11 @@ def source_stamp(root):
         diff_work = subprocess.run([*git, "diff", "--no-ext-diff", "--binary"], capture_output=True, timeout=300)
         diff_index = subprocess.run([*git, "diff", "--cached", "--no-ext-diff", "--binary"],
                                     capture_output=True, timeout=300)
+        untracked = subprocess.run([*git, "ls-files", "-z", "--others", "--exclude-standard"],
+                                   capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if head.returncode or changes.returncode or diff_work.returncode or diff_index.returncode:
+    if head.returncode or changes.returncode or diff_work.returncode or diff_index.returncode or untracked.returncode:
         return None
     digest = hashlib.sha256()
     digest.update(head.stdout)
@@ -55,17 +57,19 @@ def source_stamp(root):
     digest.update(diff_work.stdout)
     digest.update(b"\0")
     digest.update(diff_index.stdout)
-    for entry in changes.stdout.split(b"\0"):
-        if not entry.startswith(b"?? "):
+    for entry in untracked.stdout.split(b"\0"):
+        if not entry:
             continue
-        rel = entry[3:].decode("utf-8", errors="surrogateescape")
+        rel = entry.decode("utf-8", errors="surrogateescape")
         candidate = root_path / rel
         digest.update(b"\0U:")
-        digest.update(entry[3:])
+        digest.update(entry)
         digest.update(b"\0")
         try:
             if candidate.is_file() and not candidate.is_symlink():
-                digest.update(candidate.read_bytes())
+                with candidate.open("rb") as handle:
+                    while chunk := handle.read(65536):
+                        digest.update(chunk)
         except OSError:
             pass
     return digest.hexdigest()

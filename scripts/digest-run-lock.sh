@@ -58,6 +58,9 @@ digest_release_lock() {
   if [[ -n "${DIGEST_LOCK_DIR:-}" ]]; then
     rm -f "${DIGEST_LOCK_DIR}/pid" 2>/dev/null || true
     rmdir "${DIGEST_LOCK_DIR}" 2>/dev/null || rm -rf "${DIGEST_LOCK_DIR}" 2>/dev/null || true
+    # Unlock explicitly on the shared open file description so a surviving child
+    # that inherited descriptor 9 cannot keep the lock held after release.
+    python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' 2>/dev/null || true
     exec 9>&- 2>/dev/null || true
     unset DIGEST_LOCK_DIR
   fi
