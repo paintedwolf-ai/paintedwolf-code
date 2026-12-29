@@ -122,6 +122,237 @@ func TestPythonMutationDoorAttributesSingleAgentHistoryEntry(t *testing.T) {
 	}
 }
 
+func TestPythonMutationDoorFolderRenameSequences(t *testing.T) {
+	newEnv := func(t *testing.T, dir string) *pythondocuments.OverlayAdapter {
+		t.Helper()
+		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		tctx.Source.SourceLedger = recLedger
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		door := NewPythonMutationDoor(tctx, roots)
+		store := pythondocuments.NewHostDocumentStore(roots, nil, door)
+		return pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-dir-rename",
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+		})
+	}
+	readOverlayFile := func(t *testing.T, overlay *pythondocuments.OverlayAdapter, p string) string {
+		t.Helper()
+		f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
+			Path:  p,
+			Flags: pythonruntime.OpenRead,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open %s in overlay: %v", p, errno)
+		}
+		defer func() { _ = f.Close() }()
+		buf := make([]byte, 4096)
+		n, rerr := f.Read(buf)
+		if rerr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("read %s in overlay: %v", p, rerr)
+		}
+		return string(buf[:n])
+	}
+	assertMissingInOverlay := func(t *testing.T, overlay *pythondocuments.OverlayAdapter, p string) {
+		t.Helper()
+		ctx := context.Background()
+		if _, stErr := overlay.Stat(ctx, p); stErr != pythonruntime.ErrnoENOENT {
+			t.Fatalf("Stat(%s) in overlay = %v, want ENOENT", p, stErr)
+		}
+		if _, opErr := overlay.Open(ctx, pythonruntime.OpenRequest{Path: p, Flags: pythonruntime.OpenRead}); opErr != pythonruntime.ErrnoENOENT {
+			t.Fatalf("Open(%s) in overlay = %v, want ENOENT", p, opErr)
+		}
+	}
+
+	t.Run("rename_file_then_folder", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o755))
+		testutil.FailErr(t, "seed old/a.txt", os.WriteFile(filepath.Join(dir, "old", "a.txt"), []byte("alpha"), 0o600))
+		testutil.FailErr(t, "seed old/stay.txt", os.WriteFile(filepath.Join(dir, "old", "stay.txt"), []byte("stay"), 0o600))
+
+		overlay := newEnv(t, dir)
+		ctx := context.Background()
+		if errno := overlay.Rename(ctx, "old/a.txt", "old/b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old/a.txt -> old/b.txt: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old -> new: %v", errno)
+		}
+
+		// Overlay view check.
+		if got := readOverlayFile(t, overlay, "new/b.txt"); got != "alpha" {
+			t.Fatalf("overlay new/b.txt = %q, want %q", got, "alpha")
+		}
+		if got := readOverlayFile(t, overlay, "new/stay.txt"); got != "stay" {
+			t.Fatalf("overlay new/stay.txt = %q, want %q", got, "stay")
+		}
+		assertMissingInOverlay(t, overlay, "old/a.txt")
+		assertMissingInOverlay(t, overlay, "old/b.txt")
+		assertMissingInOverlay(t, overlay, "old/stay.txt")
+		assertMissingInOverlay(t, overlay, "new/a.txt")
+
+		// Disk check after Settle.
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle rename_file_then_folder", err)
+		gotB, err := os.ReadFile(filepath.Join(dir, "new", "b.txt"))
+		testutil.FailErr(t, "read disk new/b.txt", err)
+		if string(gotB) != "alpha" {
+			t.Fatalf("disk new/b.txt = %q, want %q", string(gotB), "alpha")
+		}
+		gotStay, err := os.ReadFile(filepath.Join(dir, "new", "stay.txt"))
+		testutil.FailErr(t, "read disk new/stay.txt", err)
+		if string(gotStay) != "stay" {
+			t.Fatalf("disk new/stay.txt = %q, want %q", string(gotStay), "stay")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "new", "a.txt")); !os.IsNotExist(err) {
+			t.Fatalf("disk new/a.txt still exists: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "old")); !os.IsNotExist(err) {
+			t.Fatalf("disk old still exists: %v", err)
+		}
+	})
+
+	t.Run("rename_subfolder_then_parent", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir old/sub1", os.MkdirAll(filepath.Join(dir, "old", "sub1"), 0o755))
+		testutil.FailErr(t, "seed old/sub1/f.txt", os.WriteFile(filepath.Join(dir, "old", "sub1", "f.txt"), []byte("nested"), 0o600))
+
+		overlay := newEnv(t, dir)
+		ctx := context.Background()
+		if errno := overlay.Rename(ctx, "old/sub1", "old/sub2"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old/sub1 -> old/sub2: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old -> new: %v", errno)
+		}
+
+		if got := readOverlayFile(t, overlay, "new/sub2/f.txt"); got != "nested" {
+			t.Fatalf("overlay new/sub2/f.txt = %q, want %q", got, "nested")
+		}
+		assertMissingInOverlay(t, overlay, "old/sub1/f.txt")
+		assertMissingInOverlay(t, overlay, "new/sub1/f.txt")
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle rename_subfolder_then_parent", err)
+		got, err := os.ReadFile(filepath.Join(dir, "new", "sub2", "f.txt"))
+		testutil.FailErr(t, "read disk new/sub2/f.txt", err)
+		if string(got) != "nested" {
+			t.Fatalf("disk new/sub2/f.txt = %q, want %q", string(got), "nested")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "new", "sub1")); !os.IsNotExist(err) {
+			t.Fatalf("disk new/sub1 still exists: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "old")); !os.IsNotExist(err) {
+			t.Fatalf("disk old still exists: %v", err)
+		}
+	})
+
+	t.Run("delete_file_then_rename_folder", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o755))
+		testutil.FailErr(t, "seed old/drop.txt", os.WriteFile(filepath.Join(dir, "old", "drop.txt"), []byte("bye"), 0o600))
+		testutil.FailErr(t, "seed old/keep.txt", os.WriteFile(filepath.Join(dir, "old", "keep.txt"), []byte("keep"), 0o600))
+
+		overlay := newEnv(t, dir)
+		ctx := context.Background()
+		if errno := overlay.Unlink(ctx, "old/drop.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink old/drop.txt: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old -> new: %v", errno)
+		}
+
+		if got := readOverlayFile(t, overlay, "new/keep.txt"); got != "keep" {
+			t.Fatalf("overlay new/keep.txt = %q, want %q", got, "keep")
+		}
+		assertMissingInOverlay(t, overlay, "new/drop.txt")
+		assertMissingInOverlay(t, overlay, "old/keep.txt")
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle delete_file_then_rename_folder", err)
+		if _, err := os.Stat(filepath.Join(dir, "new", "drop.txt")); !os.IsNotExist(err) {
+			t.Fatalf("disk new/drop.txt still exists: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "new", "keep.txt"))
+		testutil.FailErr(t, "read disk new/keep.txt", err)
+		if string(got) != "keep" {
+			t.Fatalf("disk new/keep.txt = %q, want %q", string(got), "keep")
+		}
+	})
+
+	t.Run("edit_file_then_rename_folder", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o755))
+		testutil.FailErr(t, "seed old/edit.txt", os.WriteFile(filepath.Join(dir, "old", "edit.txt"), []byte("before"), 0o600))
+
+		overlay := newEnv(t, dir)
+		ctx := context.Background()
+		f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{
+			Path:  "old/edit.txt",
+			Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open old/edit.txt: %v", errno)
+		}
+		if _, werr := f.Write([]byte("after")); werr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("write old/edit.txt: %v", werr)
+		}
+		_ = f.Close()
+		if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old -> new: %v", errno)
+		}
+
+		if got := readOverlayFile(t, overlay, "new/edit.txt"); got != "after" {
+			t.Fatalf("overlay new/edit.txt = %q, want %q", got, "after")
+		}
+		assertMissingInOverlay(t, overlay, "old/edit.txt")
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle edit_file_then_rename_folder", err)
+		got, err := os.ReadFile(filepath.Join(dir, "new", "edit.txt"))
+		testutil.FailErr(t, "read disk new/edit.txt", err)
+		if string(got) != "after" {
+			t.Fatalf("disk new/edit.txt = %q, want %q", string(got), "after")
+		}
+	})
+
+	t.Run("rename_folder_twice", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o755))
+		testutil.FailErr(t, "seed old/item.txt", os.WriteFile(filepath.Join(dir, "old", "item.txt"), []byte("twice"), 0o600))
+
+		overlay := newEnv(t, dir)
+		ctx := context.Background()
+		if errno := overlay.Rename(ctx, "old", "mid"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old -> mid: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "mid", "final"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename mid -> final: %v", errno)
+		}
+
+		if got := readOverlayFile(t, overlay, "final/item.txt"); got != "twice" {
+			t.Fatalf("overlay final/item.txt = %q, want %q", got, "twice")
+		}
+		assertMissingInOverlay(t, overlay, "old/item.txt")
+		assertMissingInOverlay(t, overlay, "mid/item.txt")
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle rename_folder_twice", err)
+		got, err := os.ReadFile(filepath.Join(dir, "final", "item.txt"))
+		testutil.FailErr(t, "read disk final/item.txt", err)
+		if string(got) != "twice" {
+			t.Fatalf("disk final/item.txt = %q, want %q", string(got), "twice")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "old")); !os.IsNotExist(err) {
+			t.Fatalf("disk old still exists: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "mid")); !os.IsNotExist(err) {
+			t.Fatalf("disk mid still exists: %v", err)
+		}
+	})
+}
+
 func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T) {
 	t.Run("concurrent source edit before rename fails with RevisionConflict without touching destination", func(t *testing.T) {
 		dir := t.TempDir()

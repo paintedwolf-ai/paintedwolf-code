@@ -221,3 +221,99 @@ func TestOverlayReadDirAndRmdirPropagateHostListDirError(t *testing.T) {
 		t.Fatalf("Rmdir /ws/locked = %v, want EACCES", rmErrno)
 	}
 }
+
+type countingReadStore struct {
+	DocumentStore
+	readCalls       int
+	deniedRelPath   string
+	deniedReadErrno pythonruntime.Errno
+}
+
+func (s *countingReadStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	if s.deniedRelPath != "" && cleanRelPath(target.RelPath) == s.deniedRelPath {
+		s.readCalls++
+		return DocumentSnapshot{Target: target}, s.deniedReadErrno
+	}
+	if cleanRelPath(target.RelPath) != "" {
+		s.readCalls++
+	}
+	return s.DocumentStore.ReadDocument(ctx, target)
+}
+
+func TestOverlayRenameDirectoryIsLazyAndSurfacesUnreadableFileOnOpen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rootDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootDir, "old"), 0o755); err != nil {
+		t.Fatalf("mkdir old: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "old", "ok.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write ok.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, "old", "secret.txt"), []byte("nope"), 0o600); err != nil {
+		t.Fatalf("write secret.txt: %v", err)
+	}
+
+	base := NewHostDocumentStore([]HostRootConfig{
+		{ID: "ws", Dir: rootDir},
+	}, nil, &dirAwareMutationDoor{testMutationDoor: &testMutationDoor{rootDir: rootDir}})
+	store := &countingReadStore{
+		DocumentStore:   base,
+		deniedRelPath:   "old/secret.txt",
+		deniedReadErrno: pythonruntime.ErrnoEACCES,
+	}
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-lazy-rename",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: "/ws", Default: true}},
+	})
+
+	if errno := adapter.Rename(ctx, "/ws/old", "/ws/new"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename /ws/old -> /ws/new: %v", errno)
+	}
+	// Rename only reads metadata for the directory itself (and destination absence),
+	// never eagerly reading descendant file bodies.
+	if store.readCalls > 2 {
+		t.Fatalf("ReadDocument called %d times during directory rename, want <= 2 (no eager descendant reads)", store.readCalls)
+	}
+
+	// ReadDir works without reading descendant file bodies.
+	readsBeforeDir := store.readCalls
+	entries, rdErrno := adapter.ReadDir(ctx, "/ws/new")
+	if rdErrno != pythonruntime.ErrnoSuccess || len(entries) != 2 {
+		t.Fatalf("ReadDir /ws/new = %+v (%v), want 2 entries", entries, rdErrno)
+	}
+	if store.readCalls != readsBeforeDir {
+		t.Fatalf("ReadDir triggered %d unexpected ReadDocument calls", store.readCalls-readsBeforeDir)
+	}
+
+	// Old descendant path must be missing after rename.
+	if _, stErrno := adapter.Stat(ctx, "/ws/old/ok.txt"); stErrno != pythonruntime.ErrnoENOENT {
+		t.Fatalf("Stat /ws/old/ok.txt = %v, want ENOENT", stErrno)
+	}
+
+	// Opening an unreadable descendant surfaces EACCES lazily.
+	if _, openErr := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/ws/new/secret.txt", Flags: pythonruntime.OpenRead}); openErr != pythonruntime.ErrnoEACCES {
+		t.Fatalf("Open /ws/new/secret.txt = %v, want EACCES", openErr)
+	}
+
+	// Opening a readable descendant lazily loads its contents.
+	f, openErr := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/ws/new/ok.txt", Flags: pythonruntime.OpenRead})
+	if openErr != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open /ws/new/ok.txt: %v", openErr)
+	}
+	buf := make([]byte, 32)
+	n, _ := f.Read(buf)
+	_ = f.Close()
+	if string(buf[:n]) != "hello" {
+		t.Fatalf("read /ws/new/ok.txt = %q, want %q", string(buf[:n]), "hello")
+	}
+
+	if _, err := adapter.Settle(ctx, true); err != nil {
+		t.Fatalf("Settle: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(rootDir, "new", "ok.txt"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("disk new/ok.txt = %q (%v), want hello", string(got), err)
+	}
+}
