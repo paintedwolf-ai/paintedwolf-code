@@ -103,7 +103,7 @@ func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
 		Name:  "PopRace",
 		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
 	}
-	repos := git.DiscoverRepos(t.Context(), []git.RootSpec{{ID: "root-1", Label: "main", Path: dir}})
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
 	if len(repos) != 1 {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
@@ -169,7 +169,7 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		Name:  "Stash",
 		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
 	}
-	repos := git.DiscoverRepos(t.Context(), []git.RootSpec{{ID: "root-1", Label: "main", Path: dir}})
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
 	if len(repos) != 1 {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
