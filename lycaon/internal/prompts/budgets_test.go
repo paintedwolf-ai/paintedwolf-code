@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -37,12 +38,12 @@ perception:
 	if _, err := decodePromptBudgets([]byte(missing)); err == nil || !strings.Contains(err.Error(), "worker_personas") {
 		t.Fatalf("decode without persona limit: err = %v, want the missing worker_personas limit", err)
 	}
-	tooSmall := strings.Replace(valid, "    max_body_bytes: 64\n", "    max_body_bytes: 10\n", 1)
+	tooSmall := strings.Replace(valid, "    max_body_bytes: 64\n", fmt.Sprintf("    max_body_bytes: %d\n", MinAgentsMDInjectMaxBodyBytes-1), 1)
 	if _, err := decodePromptBudgets([]byte(tooSmall)); err == nil || !strings.Contains(err.Error(), "max_body_bytes") {
 		t.Fatalf("decode with max_body_bytes smaller than truncation marker: err = %v, want refusal", err)
 	}
-	atMin := strings.Replace(valid, "    max_body_bytes: 64\n", "    max_body_bytes: 24\n", 1)
+	atMin := strings.Replace(valid, "    max_body_bytes: 64\n", fmt.Sprintf("    max_body_bytes: %d\n", MinAgentsMDInjectMaxBodyBytes), 1)
 	if _, err := decodePromptBudgets([]byte(atMin)); err != nil {
-		t.Fatalf("decode with max_body_bytes equal to marker length: %v", err)
+		t.Fatalf("decode with max_body_bytes equal to marker length (%d): %v", MinAgentsMDInjectMaxBodyBytes, err)
 	}
 }

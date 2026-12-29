@@ -62,13 +62,31 @@ func (r *Redactor) RedactJSON(ctx context.Context, v any) ([]byte, error) {
 func (r *Redactor) redactJSONValue(ctx context.Context, v any) any {
 	switch val := v.(type) {
 	case map[string]any:
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		out := make(map[string]any, len(val))
-		for k, elem := range val {
+		for _, k := range keys {
+			cleanKey := r.RedactText(ctx, k)
+			var cleanVal any
 			if r.isProviderSecretKey(k) {
-				out[k] = "[REDACTED]"
-				continue
+				cleanVal = "[REDACTED]"
+			} else {
+				cleanVal = r.redactJSONValue(ctx, val[k])
 			}
-			out[k] = r.redactJSONValue(ctx, elem)
+			targetKey := cleanKey
+			if _, exists := out[targetKey]; exists {
+				for n := 2; ; n++ {
+					candidate := fmt.Sprintf("%s#%d", cleanKey, n)
+					if _, taken := out[candidate]; !taken {
+						targetKey = candidate
+						break
+					}
+				}
+			}
+			out[targetKey] = cleanVal
 		}
 		return out
 	case []any:

@@ -508,3 +508,65 @@ func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
 		t.Fatalf("health.json nested = %#v", health["nested"])
 	}
 }
+
+func TestBundleRedactsSecretsInJSONFieldNamesAndPreservesCollisions(t *testing.T) {
+	const (
+		keySecretA = "sk-live-1111111111aaaaaaaaaaaaaaaa"
+		keySecretB = "sk-live-2222222222bbbbbbbbbbbbbbbb"
+	)
+	redactor, err := NewRedactor()
+	testutil.FailErr(t, "build diagnostics redactor", err)
+
+	raw, err := Build(t.Context(), Input{
+		Health: map[string]any{
+			"status": "ok",
+			"map": map[string]any{
+				"entry-" + keySecretA: "first-entry-value",
+				"entry-" + keySecretB: "second-entry-value",
+			},
+		},
+		Preflight:   map[string]any{"overall": "ok"},
+		GeneratedAt: fixedTime(),
+		Redactor:    redactor,
+	})
+	testutil.FailErr(t, "build bundle with secret keys", err)
+
+	for _, leaked := range []string{keySecretA, keySecretB} {
+		if bytes.Contains(raw, []byte(leaked)) {
+			t.Fatalf("bundle leaked secret from field name (%s…)", leaked[:12])
+		}
+	}
+
+	entries := bundleEntries(t, raw)
+	for name, body := range entries {
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+			t.Fatalf("%s is not valid JSON after field-name redaction: %v\n%s", name, err, body)
+		}
+	}
+
+	var health map[string]any
+	testutil.FailErr(t, "decode health.json", json.Unmarshal([]byte(entries["health.json"]), &health))
+	m, ok := health["map"].(map[string]any)
+	if !ok {
+		t.Fatalf("health.json map = %#v", health["map"])
+	}
+	if len(m) != 2 {
+		t.Fatalf("colliding redacted keys dropped an entry: got %d entries (%#v), want 2", len(m), m)
+	}
+	seen := map[string]bool{}
+	for k, v := range m {
+		if strings.Contains(k, keySecretA) || strings.Contains(k, keySecretB) {
+			t.Fatalf("field name still contains secret: %q", k)
+		}
+		if s, ok := v.(string); ok {
+			seen[s] = true
+		}
+	}
+	if !seen["first-entry-value"] || !seen["second-entry-value"] {
+		t.Fatalf("preserved values = %#v, want both first-entry-value and second-entry-value", m)
+	}
+}
