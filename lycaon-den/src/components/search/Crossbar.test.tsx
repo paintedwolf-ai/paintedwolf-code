@@ -1160,7 +1160,8 @@ describe("source lane keyboard", () => {
     // 2. Type B and press Enter at once while B is still waiting.
     fireEvent.input(input, { target: { value: "issues: bb" } });
     invokeCommand("list.confirm");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.resolve();
+    await Promise.resolve();
     expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
     expect(invokeProjectCommand).not.toHaveBeenCalled();
 
