@@ -453,6 +453,8 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       setOpen(true);
       flush();
       await vi.runAllTimersAsync();
+      await Promise.resolve();
+      await vi.runAllTimersAsync();
       expect(list).toHaveBeenCalledTimes(3);
       expect(list.mock.calls[1]![2]?.worktreeId).toEqual(["stale-wt"]);
       expect(list.mock.calls[2]![2]?.worktreeId).toBeUndefined();

@@ -1400,7 +1400,7 @@ describe("selection identity across async rows", () => {
       expect(staleText).not.toBe("No symbols in this file");
 
       setPid("proj-ui-filter");
-      const input = screen.getByRole("combobox");
+      const input = screen.getByTestId("crossbar-input");
       fireEvent.input(input, { target: { value: "@zzzz-unmatched" } });
       await waitFor(() => {
         expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("ready");
