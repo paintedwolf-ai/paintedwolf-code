@@ -58,7 +58,7 @@ func (s *SQLStore) Snapshot(ctx context.Context, sessionID string) (Snapshot, er
 	if s.database == nil {
 		return querySnapshot(ctx, s.queries, key)
 	}
-	tx, err := s.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.database)
 	if err != nil {
 		return Snapshot{}, err
 	}
