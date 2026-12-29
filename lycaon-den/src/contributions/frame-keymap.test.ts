@@ -161,14 +161,14 @@ describe("frameKeymapSource", () => {
     };
     try {
       // Stock leader (Mod+;) followed by I fires go-composer inside an editable input.
-      expect(fire({ key: ";", metaKey: true })).toBe(true);
-      expect(fire({ key: "i" })).toBe(true);
+      expect(fire({ key: ";", metaKey: true }).handled).toBe(true);
+      expect(fire({ key: "i" }).handled).toBe(true);
       expect(composerRan).toHaveBeenCalledTimes(1);
 
       // Remapped leader (Mod+') followed by I also honors allow_in_input on the second chord.
       setShortcutOverrides({ [NAV_LEADER_ID]: "Mod+'" });
-      expect(fire({ key: "'", metaKey: true })).toBe(true);
-      expect(fire({ key: "i" })).toBe(true);
+      expect(fire({ key: "'", metaKey: true }).handled).toBe(true);
+      expect(fire({ key: "i" }).handled).toBe(true);
       expect(composerRan).toHaveBeenCalledTimes(2);
     } finally {
       stopComposer();

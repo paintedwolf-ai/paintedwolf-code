@@ -10,7 +10,7 @@ import { fileVersionFromSnapshot } from "../history/file-version.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
 import { applyFilesBufferDraft, applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buffers.ts";
-import { projectFilesState } from "./files-buffer-state.ts";
+import { projectFilesState, setFilesStore } from "./files-buffer-state.ts";
 import {
   flushFilesHotExitToDisk,
   restoreFilesHotExitForProject,
@@ -95,6 +95,11 @@ describe("Files hot exit", () => {
       size_bytes: 17, sha256: "sha-base",
     });
     applyFilesBufferDraft(projectId, key, "unsaved-local-draft-bytes");
+    setFilesStore(projectId, (state) => {
+      const buf = state.byKey[key]!;
+      buf.documentId = "doc-hot-exit-a";
+      buf.content = { state: "suspended", generation: buf.editRevision };
+    });
     openFilesBuffer(projectId, {
       rootId: "root-1",
       rootLabel: "repo",
