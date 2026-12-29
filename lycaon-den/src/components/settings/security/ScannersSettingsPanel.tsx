@@ -265,11 +265,7 @@ export function ScannersSettingsPanel(props: Props) {
           });
         }
       } else {
-        for (const scanner of engines()) {
-          await client.updateProjectScanner(projectId, scanner.id, {
-            enabled: false,
-          });
-        }
+        await client.deleteProjectScanners(projectId);
       }
       if (!isCurrent()) return;
       await reload();

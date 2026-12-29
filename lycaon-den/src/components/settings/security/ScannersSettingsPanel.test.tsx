@@ -120,6 +120,7 @@ function mockClient(overrides: Record<string, unknown> = {}) {
     deleteScanner: vi.fn().mockResolvedValue(undefined),
     replaceScannerSlot: vi.fn().mockResolvedValue(catalog),
     updateProjectScanner: vi.fn().mockResolvedValue(catalog.scanners[0]),
+    deleteProjectScanners: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
@@ -556,16 +557,21 @@ describe("ScannersSettingsPanel", () => {
     });
   });
 
-  it("clears every project row when the override is turned off", async () => {
+  it("removes project overrides via one host operation when turned off and restores device settings", async () => {
     const overridden = {
       ...catalog,
       scanners: catalog.scanners.map((s) => ({
         ...s,
+        enabled: false,
         catalog_source: "project" as const,
       })),
     };
+    let cleared = false;
     const client = mockClient({
-      listProjectScanners: vi.fn().mockResolvedValue(overridden),
+      listProjectScanners: vi.fn(async () => (cleared ? catalog : overridden)),
+      deleteProjectScanners: vi.fn(async () => {
+        cleared = true;
+      }),
     });
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel
@@ -588,12 +594,18 @@ describe("ScannersSettingsPanel", () => {
     fireEvent.click(getByTestId("project-override-toggle"));
 
     await waitFor(() => {
-      expect(client.updateProjectScanner).toHaveBeenCalledWith(
-        "p1",
-        "lycaon-sast",
-        { enabled: false },
-      );
+      expect(client.deleteProjectScanners).toHaveBeenCalledTimes(1);
+      expect(client.deleteProjectScanners).toHaveBeenCalledWith("p1");
     });
+    expect(client.updateProjectScanner).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("false"),
+    );
+    expect(getByTestId("project-override-summary").textContent).toContain(
+      "OpenGrep — bundled rules",
+    );
   });
 
   it("only selects after creation succeeds and retries slot update without duplicate create even across failed reload", async () => {

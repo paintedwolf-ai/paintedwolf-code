@@ -101,6 +101,7 @@ var (
 	operationDeleteMcpProvider                  = generatedOperation{ID: "deleteMcpProvider", Method: "DELETE", Path: "/v1/mcp/providers/{provider_id}", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationDeleteProjectArtifact              = generatedOperation{ID: "deleteProjectArtifact", Method: "DELETE", Path: "/v1/projects/{id}/artifacts/{artifact_id}", Params: []string{"id", "artifact_id"}, RecordsPersonAction: true}
 	operationDeleteProjectFindingIgnore         = generatedOperation{ID: "deleteProjectFindingIgnore", Method: "DELETE", Path: "/v1/projects/{id}/findings/ignores/{entry_id}", Params: []string{"id", "entry_id"}, RecordsPersonAction: true}
+	operationDeleteProjectScanners              = generatedOperation{ID: "deleteProjectScanners", Method: "DELETE", Path: "/v1/projects/{id}/scanners", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteProjectSecretIgnore          = generatedOperation{ID: "deleteProjectSecretIgnore", Method: "DELETE", Path: "/v1/projects/{id}/secret-ignores/{entry_id}", Params: []string{"id", "entry_id"}, RecordsPersonAction: true}
 	operationDeleteProjectSource                = generatedOperation{ID: "deleteProjectSource", Method: "DELETE", Path: "/v1/projects/{id}/source", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteProjectSourcePin             = generatedOperation{ID: "deleteProjectSourcePin", Method: "DELETE", Path: "/v1/projects/{id}/source/pins/{pin_id}", Params: []string{"id", "pin_id"}, RecordsPersonAction: true}
@@ -477,6 +478,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationDeleteMcpProvider,
 	operationDeleteProjectArtifact,
 	operationDeleteProjectFindingIgnore,
+	operationDeleteProjectScanners,
 	operationDeleteProjectSecretIgnore,
 	operationDeleteProjectSource,
 	operationDeleteProjectSourcePin,
