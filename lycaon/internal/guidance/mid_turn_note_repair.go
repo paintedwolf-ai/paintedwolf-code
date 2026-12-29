@@ -72,8 +72,12 @@ func ParseMidTurnNoteRepairControl(text string) MidTurnNoteRepairControl {
 		if !strings.HasPrefix(trimmed, midTurnRepairPrefix) {
 			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairNotControl}
 		}
-		// Never treat control text inside literal Markdown as a host control.
-		if citationmd.InOuterLiteralZone(text, offset, lineEnd) {
+		// Never treat control text inside literal Markdown as a host control;
+		// check only the [repair-note: marker itself so trailing inline code
+		// on a malformed control line is still refused.
+		markerStart := offset + strings.Index(rawLine, midTurnRepairPrefix)
+		markerEnd := markerStart + len(midTurnRepairPrefix)
+		if citationmd.InOuterLiteralZone(text, markerStart, markerEnd) {
 			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairNotControl}
 		}
 		if !strings.HasSuffix(trimmed, "]") {
