@@ -294,3 +294,138 @@ func TestFindingLedgerExportUsesSingleFixedTimeAcrossMidnightUTC(t *testing.T) {
 		t.Fatalf("unique exported findings = %+v, want all 4", seen)
 	}
 }
+
+func TestFindingLedgerStateRuleParityAcrossViewAndQueries(t *testing.T) {
+	store := NewSQLStore(testdbfixture.Open(t, "ledger-state-parity.db"))
+	root := "/tmp/state-parity"
+	// Use SQLite's current UTC date so scan_finding_ledger_view's date('now') and
+	// explicit AsOfDate in ListFindingLedger / CountFindingLedger evaluate the exact same day.
+	var todayStr string
+	testutil.FailErr(t, "read sqlite utc date", store.DB().QueryRowContext(t.Context(), "SELECT date('now')").Scan(&todayStr))
+	today, err := time.Parse(time.DateOnly, todayStr)
+	testutil.FailErr(t, "parse sqlite utc date", err)
+	yesterdayStr := today.AddDate(0, 0, -1).Format(time.DateOnly)
+	tomorrowStr := today.AddDate(0, 0, 1).Format(time.DateOnly)
+	now := today.Add(12 * time.Hour)
+
+	testutil.FailErr(t, "upsert series", store.Series.UpsertSeries(t.Context(), SeriesRow{
+		CanonicalPath:                   root,
+		ScannerID:                       "sast-a",
+		Categories:                      []api.ScanCategory{api.ScanCategorySAST},
+		LastCompletedAt:                 now,
+		LastCoveredExecutionFingerprint: "exec-current",
+		UpdatedAt:                       now,
+	}))
+
+	type rowSpec struct {
+		fp             string
+		rawState       string
+		ignoreID       string
+		ignoreExpires  string
+		leftCoverage   string
+		leftExecution  string
+		leftTargetKind string
+		wantState      api.FindingLedgerState
+	}
+	specs := []rowSpec{
+		{fp: "fp-01-open", rawState: "open", wantState: api.FindingLedgerOpen},
+		{fp: "fp-02-reopened", rawState: "reopened", wantState: api.FindingLedgerReopened},
+		{fp: "fp-03-ignore-tomorrow", rawState: "open", ignoreID: "i1", ignoreExpires: tomorrowStr, wantState: api.FindingLedgerIgnored},
+		{fp: "fp-04-ignore-today", rawState: "open", ignoreID: "i2", ignoreExpires: todayStr, wantState: api.FindingLedgerOpen},
+		{fp: "fp-05-ignore-yesterday", rawState: "open", ignoreID: "i3", ignoreExpires: yesterdayStr, wantState: api.FindingLedgerOpen},
+		{fp: "fp-06-ignore-no-end", rawState: "open", ignoreID: "i4", ignoreExpires: "", wantState: api.FindingLedgerIgnored},
+		{fp: "fp-07-reopened-ignore-no-end", rawState: "reopened", ignoreID: "i5", ignoreExpires: "", wantState: api.FindingLedgerIgnored},
+		{fp: "fp-08-reopened-ignore-today", rawState: "reopened", ignoreID: "i6", ignoreExpires: todayStr, wantState: api.FindingLedgerReopened},
+		{fp: "fp-09-exec-moved", rawState: "absent", leftCoverage: "complete", leftExecution: "exec-stale", wantState: api.FindingLedgerUnverified},
+		{fp: "fp-10-paths-bounded", rawState: "absent", leftCoverage: "bounded", leftTargetKind: "paths", wantState: api.FindingLedgerFixed},
+		{fp: "fp-11-complete", rawState: "absent", leftCoverage: "complete", wantState: api.FindingLedgerFixed},
+		{fp: "fp-12-full-bounded", rawState: "absent", leftCoverage: "bounded", leftTargetKind: "full", wantState: api.FindingLedgerNotObserved},
+		{fp: "fp-13-partial", rawState: "absent", leftCoverage: "partial", wantState: api.FindingLedgerNotObserved},
+		{fp: "fp-14-unavailable", rawState: "absent", leftCoverage: "unavailable", wantState: api.FindingLedgerUnverified},
+		{fp: "fp-15-empty-cov", rawState: "absent", leftCoverage: "", wantState: api.FindingLedgerUnverified},
+	}
+
+	wantByFP := make(map[string]api.FindingLedgerState, len(specs))
+	wantCountByState := make(map[api.FindingLedgerState]int64)
+	for _, spec := range specs {
+		wantByFP[spec.fp] = spec.wantState
+		wantCountByState[spec.wantState]++
+		finding := api.SecurityFinding{
+			RuleID:       "rule-" + spec.fp,
+			Level:        api.FindingLevelHigh,
+			Message:      "msg-" + spec.fp,
+			Fingerprints: api.SecurityFindingFingerprints{Primary: spec.fp},
+			Locations:    []api.SecurityFindingLocation{{URI: "main.go", StartLine: 1}},
+		}
+		raw, err := json.Marshal(finding)
+		testutil.FailErr(t, "marshal finding "+spec.fp, err)
+		_, err = store.DB().ExecContext(t.Context(), `
+			INSERT INTO scan_finding_ledger (
+				canonical_path, scanner_id, fingerprint, level, level_rank, kind, rule_id, message,
+				uri, start_line, advisory_ids, hint_code, first_seen_at, first_scan_id, first_snapshot_id,
+				last_event_at, last_scan_id, observations, state, left_coverage, left_execution, left_target_kind,
+				finding_json, ignore_entry_id, ignore_reason, ignore_matched_on, ignore_justification, ignore_expires
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			root, "sast-a", spec.fp, "high", 1, "sast", finding.RuleID, finding.Message,
+			"main.go", 1, "", "", now.Format(time.RFC3339Nano), "scan-1", "snap-1",
+			now.Format(time.RFC3339Nano), "scan-1", 1, spec.rawState, spec.leftCoverage, spec.leftExecution, spec.leftTargetKind,
+			string(raw), spec.ignoreID, "reason", "", "", spec.ignoreExpires,
+		)
+		testutil.FailErr(t, "insert "+spec.fp, err)
+	}
+
+	// 1. View: scan_finding_ledger_view
+	viewRows, err := store.DB().QueryContext(t.Context(),
+		"SELECT fingerprint, CAST(ledger_state AS TEXT) FROM scan_finding_ledger_view WHERE canonical_path = ?", root)
+	testutil.FailErr(t, "query view", err)
+	defer func() { _ = viewRows.Close() }()
+	viewStates := make(map[string]api.FindingLedgerState, len(specs))
+	for viewRows.Next() {
+		var fp, state string
+		testutil.FailErr(t, "scan view row", viewRows.Scan(&fp, &state))
+		viewStates[fp] = api.FindingLedgerState(state)
+	}
+	testutil.FailErr(t, "iterate view rows", viewRows.Err())
+
+	// 2. ListFindingLedger query with explicit AsOfDate = todayStr
+	q := db.New(store.DB())
+	filterAll, err := newLedgerFilter(root, api.FindingLedgerQueryRequest{})
+	testutil.FailErr(t, "new filter all", err)
+	listRows, err := q.ListFindingLedger(t.Context(), db.ListFindingLedgerParams{
+		CanonicalPath: root, FilterJson: filterAll.FilterJson, AsOfDate: todayStr,
+		SortKey: "severity", SortDescending: 0, PageLimit: 100, PageOffset: 0,
+	})
+	testutil.FailErr(t, "ListFindingLedger", err)
+	listStates := make(map[string]api.FindingLedgerState, len(listRows))
+	for _, row := range listRows {
+		listStates[row.Fingerprint] = api.FindingLedgerState(row.State)
+	}
+
+	for _, spec := range specs {
+		if viewStates[spec.fp] != spec.wantState {
+			t.Fatalf("view state for %s = %q, want %q", spec.fp, viewStates[spec.fp], spec.wantState)
+		}
+		if listStates[spec.fp] != spec.wantState {
+			t.Fatalf("ListFindingLedger state for %s = %q, want %q", spec.fp, listStates[spec.fp], spec.wantState)
+		}
+	}
+
+	// 3. CountFindingLedger query with explicit AsOfDate = todayStr per state
+	for _, state := range []api.FindingLedgerState{
+		api.FindingLedgerOpen,
+		api.FindingLedgerReopened,
+		api.FindingLedgerIgnored,
+		api.FindingLedgerFixed,
+		api.FindingLedgerNotObserved,
+		api.FindingLedgerUnverified,
+	} {
+		filterState, err := newLedgerFilter(root, api.FindingLedgerQueryRequest{States: []api.FindingLedgerState{state}})
+		testutil.FailErr(t, "filter state "+string(state), err)
+		filterState.AsOfDate = todayStr
+		gotCount, err := q.CountFindingLedger(t.Context(), filterState)
+		testutil.FailErr(t, "CountFindingLedger "+string(state), err)
+		if gotCount != wantCountByState[state] {
+			t.Fatalf("CountFindingLedger(%s) = %d, want %d", state, gotCount, wantCountByState[state])
+		}
+	}
+}
