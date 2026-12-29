@@ -49,12 +49,12 @@ func (s SetAside) Selects(g InventoryGroup) bool {
 }
 
 func anyGlobCovers(globs []string, path string) bool {
-	rel := pathglob.NormalizeRecordedRel(path)
+	rel := pathglob.NormalizeRel(path)
 	if rel == "" {
 		return false
 	}
 	for _, g := range globs {
-		if pathglob.CoversRecorded(g, rel) {
+		if pathglob.Covers(strings.TrimSpace(g), rel) {
 			return true
 		}
 	}
@@ -158,7 +158,7 @@ func InventoryGroups(findings []api.SecurityFinding) []InventoryGroup {
 			g.Level = f.Level
 		}
 		for _, loc := range f.Locations {
-			if uri := loc.URI; uri != "" && !paths[id][uri] {
+			if uri := strings.TrimSpace(loc.URI); uri != "" && !paths[id][uri] {
 				paths[id][uri] = true
 				g.Paths = append(g.Paths, uri)
 			}

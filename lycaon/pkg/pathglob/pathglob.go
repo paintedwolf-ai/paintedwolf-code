@@ -44,14 +44,7 @@ func Compile(patterns []string) RuleSet {
 }
 
 func compilePattern(raw string) (compiledRule, bool) {
-	return compilePatternWithTrim(raw, true)
-}
-
-func compilePatternWithTrim(raw string, trimSpaces bool) (compiledRule, bool) {
-	if trimSpaces {
-		raw = strings.TrimSpace(raw)
-	}
-	pattern := filepath.ToSlash(raw)
+	pattern := filepath.ToSlash(strings.TrimSpace(raw))
 	if pattern == "" {
 		return compiledRule{}, false
 	}
@@ -100,18 +93,8 @@ func Match(pattern, relPath string) bool {
 // Covers reports task-scope coverage. A non-glob path names both itself and
 // its descendants; a glob uses Match exactly.
 func Covers(pattern, relPath string) bool {
-	return coversWithTrim(pattern, relPath, true)
-}
-
-// CoversRecorded reports scope coverage while preserving spaces on both the
-// pattern and the recorded relative path.
-func CoversRecorded(pattern, relPath string) bool {
-	return coversWithTrim(pattern, relPath, false)
-}
-
-func coversWithTrim(pattern, relPath string, trimSpaces bool) bool {
-	pattern = normalizePatternWithTrim(pattern, trimSpaces)
-	relPath = normalizeRelWithTrim(relPath, trimSpaces)
+	pattern = normalizePattern(pattern)
+	relPath = NormalizeRel(relPath)
 	if pattern == "" || relPath == "" {
 		return false
 	}
@@ -119,11 +102,7 @@ func coversWithTrim(pattern, relPath string, trimSpaces bool) bool {
 		return true
 	}
 	if strings.ContainsAny(pattern, "*?[") {
-		rule, ok := compilePatternWithTrim(pattern, trimSpaces)
-		if !ok {
-			return false
-		}
-		return rule.match(Candidate{segments: strings.Split(relPath, "/")})
+		return Match(pattern, relPath)
 	}
 	return relPath == pattern || strings.HasPrefix(relPath, pattern+"/")
 }
@@ -131,20 +110,7 @@ func coversWithTrim(pattern, relPath string, trimSpaces bool) bool {
 // NormalizeRel returns a clean slash-form relative path. Paths that are empty,
 // name the root, or escape it return empty.
 func NormalizeRel(value string) string {
-	return normalizeRelWithTrim(value, true)
-}
-
-// NormalizeRecordedRel returns a clean slash-form relative path without
-// trimming spaces from recorded file names.
-func NormalizeRecordedRel(value string) string {
-	return normalizeRelWithTrim(value, false)
-}
-
-func normalizeRelWithTrim(value string, trimSpaces bool) string {
-	if trimSpaces {
-		value = strings.TrimSpace(value)
-	}
-	value = filepath.ToSlash(value)
+	value = filepath.ToSlash(strings.TrimSpace(value))
 	value = strings.TrimPrefix(value, "./")
 	value = strings.Trim(value, "/")
 	if value == "" || value == "." || value == ".." || strings.HasPrefix(value, "../") {
@@ -153,11 +119,8 @@ func normalizeRelWithTrim(value string, trimSpaces bool) string {
 	return value
 }
 
-func normalizePatternWithTrim(value string, trimSpaces bool) string {
-	if trimSpaces {
-		value = strings.TrimSpace(value)
-	}
-	value = filepath.ToSlash(value)
+func normalizePattern(value string) string {
+	value = filepath.ToSlash(strings.TrimSpace(value))
 	if value == "." || value == "./" {
 		return "."
 	}

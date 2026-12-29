@@ -112,10 +112,7 @@ func (e IgnoreEntry) Validate() error {
 }
 
 func (e IgnoreEntry) hasPredicate() bool {
-	if e.Path != "" {
-		return true
-	}
-	for _, predicate := range []string{e.Kind, e.Scanner, e.Rule, e.Advisory, e.Fingerprint} {
+	for _, predicate := range []string{e.Path, e.Kind, e.Scanner, e.Rule, e.Advisory, e.Fingerprint} {
 		if strings.TrimSpace(predicate) != "" {
 			return true
 		}
@@ -149,7 +146,7 @@ func (e IgnoreEntry) Matches(subject IgnoreSubject) bool {
 	if !e.hasPredicate() {
 		return false
 	}
-	if e.Path != "" && !ignorePathMatches(e.Path, subject.Path) {
+	if path := strings.TrimSpace(e.Path); path != "" && !ignorePathMatches(path, subject.Path) {
 		return false
 	}
 	if kind := strings.TrimSpace(e.Kind); kind != "" && !strings.EqualFold(kind, subject.Kind) {
@@ -170,13 +167,14 @@ func (e IgnoreEntry) Matches(subject IgnoreSubject) bool {
 	return true
 }
 
-// ignorePathMatches uses pathglob scope rules while preserving recorded spaces.
+// ignorePathMatches uses pathglob scope rules: a bare directory covers its
+// subtree and ** spans segments.
 func ignorePathMatches(pattern, path string) bool {
-	rel := pathglob.NormalizeRecordedRel(path)
+	rel := pathglob.NormalizeRel(path)
 	if rel == "" {
 		return false
 	}
-	return pathglob.CoversRecorded(pattern, rel)
+	return pathglob.Covers(pattern, rel)
 }
 
 // ignoreRuleMatches globs rule ids, which are flat strings.
