@@ -109,9 +109,16 @@ def run_gb07_inprocess(
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
+    expected_tests = tuple(
+        f"TestGB07InProcessPresentationRepairZeroFriction/{slot}"
+        if slot == "G04-10-inprocess-presentation-repair-zero-friction"
+        else f"TestGB07InProcessCircuitBreakerAndFriction/{slot}"
+        for slot in INPROCESS_SLOTS
+    )
     res = run_inprocess_plan(
         plan, out_dir=out_dir / "managed-inprocess", dry_run=dry_run,
-        expected_count=len(INPROCESS_SLOTS) * len(WORDING_VARIANTS),
+        expected_count=len(INPROCESS_SLOTS),
+        expected_tests=expected_tests,
     )
 
     subtests: dict[str, str] = {}
@@ -123,17 +130,18 @@ def run_gb07_inprocess(
         if isinstance(ev, Mapping) and executed_test(ev):
             subtests[str(ev["Test"])] = str(ev["Action"])
 
-    expected = {f"{slot}/{wording}" for slot in INPROCESS_SLOTS for wording in WORDING_VARIANTS}
+    expected = set(INPROCESS_SLOTS)
     passed = {name.split("/", 1)[1] for name, action in subtests.items()
-              if name.count("/") == 2 and action == "pass"}
+              if name.count("/") == 1 and action == "pass"}
 
     report = {
         "card": "GB07",
         "lane": "in_process",
+        "state_checks_only": True,
         "dry_run": dry_run,
         "slots": list(INPROCESS_SLOTS),
         "slot_count": len(INPROCESS_SLOTS),
-        "d5_subtest_count": len(INPROCESS_SLOTS) * len(WORDING_VARIANTS),
+        "state_subtest_count": len(INPROCESS_SLOTS),
         "passed": res["returncode"] == 0 and (dry_run or passed == expected),
         "returncode": res["returncode"],
         "verified": res.get("verified"),

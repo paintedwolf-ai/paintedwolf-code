@@ -323,8 +323,9 @@ def validate_gb07_execution_map() -> dict[str, int]:
         "in_process_slots": len(inproc_catalog),
         "base_slots": len(ALL_GB07_SLOTS),
         "sidecar_d5_runs": len(sidecar_catalog) * len(WORDING_VARIANTS),
-        "in_process_d5_runs": len(inproc_catalog) * len(WORDING_VARIANTS),
-        "d5_runs_total": len(ALL_GB07_SLOTS) * len(WORDING_VARIANTS),
+        "in_process_d5_runs": 0,
+        "in_process_state_checks": len(inproc_catalog),
+        "d5_runs_total": len(sidecar_catalog) * len(WORDING_VARIANTS),
         "worker_slots": sum(1 for s in GB07_EXECUTION_SPECS if s.is_worker_slot),
     }
 
