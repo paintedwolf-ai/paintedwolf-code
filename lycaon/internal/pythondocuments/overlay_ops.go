@@ -568,7 +568,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 			a.pins.PinEarliest(target, pin.BaseRevision, pin.Origin)
 		}
 	}
-	backedByHost := a.existedInHostLocked(ctx, target) || (existing != nil && existing.kind != nodeTombstone && !existing.createdInOverlay)
+	backedByHost := a.existedInHostLocked(ctx, target) || (existing != nil && existing.kind != nodeTombstone && !existing.createdInOverlay && existing.originTarget == nil)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if backedByHost {
 		if _, hasPin := a.pins.Get(target); !hasPin {
@@ -630,7 +630,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 			a.pins.PinEarliest(target, pin.BaseRevision, pin.Origin)
 		}
 	}
-	backedByHost := a.existedInHostLocked(ctx, target) || (existing != nil && existing.kind != nodeTombstone && !existing.createdInOverlay)
+	backedByHost := a.existedInHostLocked(ctx, target) || (existing != nil && existing.kind != nodeTombstone && !existing.createdInOverlay && existing.originTarget == nil)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if backedByHost {
 		if _, hasPin := a.pins.Get(target); !hasPin {
