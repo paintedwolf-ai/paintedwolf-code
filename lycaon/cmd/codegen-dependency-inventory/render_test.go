@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -156,5 +157,25 @@ func TestCollectedInventoryRetainsAllPolicySections(t *testing.T) {
 				t.Errorf("inventory lost upgrade constraint for %s", r.name)
 			}
 		}
+	}
+}
+
+func TestLoadPolicyRejectsUnlistedSectionFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir sections", os.MkdirAll(filepath.Join(dir, "sections"), 0o755))
+	for name, content := range map[string]string{
+		"policy.yaml":          "title: Test\nsections:\n  - listed.yaml\n",
+		"intro.md":             "intro\n",
+		"ratings.md":           "ratings\n",
+		"runbooks.md":          "runbooks\n",
+		"sections/listed.yaml": "title: Listed\n",
+		"sections/orphan.yaml": "title: Orphan\n",
+	} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	_, err := loadPolicy(dir)
+	if err == nil || !strings.Contains(err.Error(), "sections/orphan.yaml") {
+		t.Fatalf("loadPolicy err = %v, want error naming sections/orphan.yaml", err)
 	}
 }
