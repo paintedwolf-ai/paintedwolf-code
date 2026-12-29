@@ -387,6 +387,11 @@ class BuildImageTests(unittest.TestCase):
                 "reportlab-5.1.3.dist-info/METADATA": "Name: reportlab\nVersion: 5.1.3\n",
                 "reportlab-5.1.3.dist-info/RECORD": "reportlab/__init__.py,fixture,0\n",
             })
+            builtin_extensions = {
+                "zlib": "1.0", "bzip2": "1.0", "sqlite3": "1.0", "libjpeg": "1.0",
+                "libxml2": "1.0", "libxslt": "1.0", "pillow": "1.0", "lxml": "1.0",
+                "regex": "1.0", "numpy": "1.0", "pandas": "1.0",
+            }
             for case, locked_name, locked_version in (
                 ("version_mismatch", "reportlab", "1.0"),
                 ("name_mismatch", "otherpkg", "5.1.3"),
@@ -396,7 +401,7 @@ class BuildImageTests(unittest.TestCase):
                         "interpreter": {
                             **source_spec(interpreter), "name": "cpython", "version": "3.12.0",
                             "target": "wasm32-wasi", "release_tag": "fixture", "wasi_sdk": "fixture",
-                            "builtin_extensions": {},
+                            "builtin_extensions": builtin_extensions,
                         },
                         "distributions": [
                             {**package_spec(locked_name, "wheel", **source_spec(mismatch_wheel)), "version": locked_version},
