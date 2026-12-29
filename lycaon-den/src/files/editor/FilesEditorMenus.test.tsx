@@ -38,7 +38,16 @@ describe("FilesEditorMenus buffer switch lifecycle", () => {
         buffer: activeBuffer,
         currentView: () => undefined,
         editable: () => true,
-        roots: () => [{ id: "root", label: "Root", path: "/repo", primary: true }],
+        roots: () => [
+          {
+            id: "root",
+            label: "Root",
+            path: "/repo",
+            is_primary: true,
+            added_at: "2026-01-01T00:00:00Z",
+            kind: "attached",
+          },
+        ],
         version: () => null,
         activeReaderHandle: () => undefined,
         activeEditorView: () => undefined,
