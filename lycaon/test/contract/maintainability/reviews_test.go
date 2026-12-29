@@ -124,6 +124,50 @@ func TestReviewFilesRejectUnknownFieldsTrailingContentAndDuplicates(t *testing.T
 	}
 }
 
+func TestReviewFilesRejectCaseVariantKeysAndPreserveBoundaryCase(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		edit  func(string) string
+		valid bool
+	}{
+		{"valid baseline", func(s string) string { return s }, true},
+		{"Ceiling next to ceiling", func(s string) string { return strings.Replace(s, `"ceiling":20`, `"ceiling":20,"Ceiling":25`, 1) }, false},
+		{"Ceiling instead of ceiling", func(s string) string { return strings.Replace(s, `"ceiling":20`, `"Ceiling":20`, 1) }, false},
+		{"State empty", func(s string) string { return strings.Replace(s, `"ceiling":20`, `"ceiling":20,"State":""`, 1) }, false},
+		{"State retained", func(s string) string { return strings.Replace(s, `"ceiling":20`, `"ceiling":20,"State":"retained"`, 1) }, false},
+		{"state empty", func(s string) string { return strings.Replace(s, `"ceiling":20`, `"ceiling":20,"state":""`, 1) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, policy, inv, review := reviewFixture(t)
+			name := reviewDirectory + "/service.json"
+			putReview(t, tree, name, review)
+			mutated := tc.edit(string(tree.bodies[name]))
+			if !tc.valid && mutated == string(tree.bodies[name]) {
+				t.Fatal("test mutation did not change valid review fixture")
+			}
+			tree.bodies[name] = []byte(mutated)
+			err := attachReviews(tree, policy, inv, trackingReport(policy, inv, func(string, string) bool { return false }))
+			if tc.valid {
+				testutil.FailErr(t, "valid review rejected", err)
+			} else if err == nil {
+				t.Fatal("invalid review with case-variant key was accepted")
+			}
+		})
+	}
+
+	// Paths below boundaries remain case-sensitive file paths.
+	tree, policy, inv, review := reviewFixture(t)
+	mixed := []byte("mixed-case boundary")
+	tree.bodies["pkg/Contract.go"] = mixed
+	review.Boundaries = map[string]string{"pkg/Contract.go": fmt.Sprintf("%x", sha256.Sum256(mixed))}
+	putReview(t, tree, reviewDirectory+"/service.json", review)
+	report := trackingReport(policy, inv, func(string, string) bool { return false })
+	testutil.FailErr(t, "mixed-case boundary path rejected", attachReviews(tree, policy, inv, report))
+	if got := report.Artifacts[0].Review; got == nil || got.State != "retained" {
+		t.Fatalf("mixed-case boundary review state: %+v, want retained", got)
+	}
+}
+
 func TestRefactorReviewAndBelowWarningReviewRemainExplicit(t *testing.T) {
 	tree, policy, inv, review := reviewFixture(t)
 	review.Disposition, review.Ceiling, review.Boundaries = "refactor", 0, nil

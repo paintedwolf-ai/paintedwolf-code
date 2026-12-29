@@ -198,6 +198,59 @@ class ReconciliationTests(unittest.TestCase):
                                            'report_source': 'a' * 40, 'main': 'e' * 40}])
         self.assertNotIn('checkpoint', result)
 
+    def test_named_boundary_file_in_another_folder_holds_before_planning_and_before_writing(self):
+        reviewed = {
+            **row('pkg/pkg.Server', 'go_struct_fields'),
+            'measured': 550,
+            'sources': ['pkg/server.go'],
+            'spans': [{'file': 'pkg/server.go', 'first': 1, 'last': 10}],
+            'review': {
+                'kind': 'runtime_service',
+                'workstream': 'host-lifecycle',
+                'disposition': 'retain',
+                'reason': 'Boundary contract lives in another folder.',
+                'reviewed_shape': 'c' * 64,
+                'reviewed_commit': 'a' * 40,
+                'ceiling': 500,
+                'boundaries': {'other/contract_test.go': 'd' * 64},
+                'state': 'ceiling_exceeded',
+            },
+        }
+        snap = report([reviewed])
+        expected_held = [{'category': 'go_struct_fields', 'id': 'pkg/pkg.Server',
+                          'report_source': 'a' * 40, 'main': 'e' * 40}]
+
+        # Named boundary file changes before planning -> held during planning.
+        before, calls, _ = self.invoke(snapshot=snap, main=advanced('e' * 40, {'other/contract_test.go'}))
+        self.assertEqual(self.writes(calls), [])
+        self.assertEqual(before['operations'], [])
+        self.assertEqual(before['held'], expected_held)
+        self.assertNotIn('checkpoint', before)
+
+        # Named boundary file changes between planning and writing -> held before writing.
+        commits = iter([advanced('a' * 40), advanced('e' * 40, {'other/contract_test.go'})])
+        during, calls, _ = self.invoke(snapshot=snap, main=lambda root, source: next(commits)(root, source))
+        self.assertEqual(self.writes(calls), [])
+        self.assertEqual(during['applied_operations'], 0)
+        self.assertEqual(during['held_operations'], 1)
+        self.assertEqual(during['held'], expected_held)
+        self.assertNotIn('checkpoint', during)
+
+        # Unrelated file in that same other folder changes -> not held in either phase.
+        unrelated_before, calls, _ = self.invoke(snapshot=snap, main=advanced('e' * 40, {'other/unrelated_test.go'}))
+        self.assertEqual(len(self.writes(calls)), 1)
+        self.assertEqual(unrelated_before['held'], [])
+        self.assertEqual(unrelated_before['held_operations'], 0)
+        self.assertIn('checkpoint', unrelated_before)
+
+        commits_unrelated = iter([advanced('a' * 40), advanced('e' * 40, {'other/unrelated_test.go'})])
+        unrelated_during, calls, _ = self.invoke(snapshot=snap, main=lambda root, source: next(commits_unrelated)(root, source))
+        self.assertEqual(len(self.writes(calls)), 1)
+        self.assertEqual(unrelated_during['applied_operations'], 1)
+        self.assertEqual(unrelated_during['held'], [])
+        self.assertEqual(unrelated_during['held_operations'], 0)
+        self.assertIn('checkpoint', unrelated_during)
+
     def test_applied_create_is_idempotent_on_repeated_run(self):
         first, _, _ = self.invoke()
         current = issue(body=first['operations'][0]['body']['body'])
