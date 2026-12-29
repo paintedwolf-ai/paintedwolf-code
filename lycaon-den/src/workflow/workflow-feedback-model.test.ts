@@ -71,13 +71,27 @@ describe("askUserComposerPlaceholder", () => {
     );
   });
 
-  it("uses Describe another answer when options are present", () => {
+  it("uses Describe another answer only when allow_other is true and options are present", () => {
+    expect(
+      askUserComposerPlaceholder({
+        response_type: "single_choice",
+        options: ["a", "b"],
+        allow_other: true,
+      }),
+    ).toBe("Describe another answer…");
+    expect(
+      askUserComposerPlaceholder({
+        response_type: "single_choice",
+        options: ["a", "b"],
+        allow_other: false,
+      }),
+    ).not.toBe("Describe another answer…");
     expect(
       askUserComposerPlaceholder({
         response_type: "single_choice",
         options: ["a", "b"],
       }),
-    ).toBe("Describe another answer…");
+    ).not.toBe("Describe another answer…");
   });
 });
 
@@ -91,6 +105,7 @@ describe("workflowFeedbackComposerPlaceholder", () => {
       workflowFeedbackComposerPlaceholder(r, {
         response_type: "single_choice",
         options: ["a"],
+        allow_other: true,
       }),
     ).toBe("Describe another answer…");
     expect(workflowFeedbackComposerPlaceholder(run({ ui: { current_phase_label: "Working" } }))).toBeUndefined();
@@ -135,6 +150,68 @@ describe("pendingAskFeedbackEntry", () => {
       runId: "run-1",
     });
   });
+
+  it("matches the active run and ignores older runs or messages without a run id", () => {
+    const oldRunMsg: Message = {
+      id: "m-run1",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "old run question",
+      workflow_run_id: "run-1",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Old run?",
+        response_type: "single_choice",
+        options: ["old-a", "old-b"],
+      },
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const noRunIdMsg: Message = {
+      id: "m-orphan",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "missing run id",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Orphan?",
+        response_type: "single_choice",
+        options: ["orphan-a"],
+      },
+      created_at: "2026-01-01T00:01:00Z",
+    };
+    const newRunMsg: Message = {
+      id: "m-run2",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "new run question",
+      workflow_run_id: "run-2",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "New run?",
+        response_type: "single_choice",
+        options: ["new-x", "new-y"],
+      },
+      created_at: "2026-01-01T00:02:00Z",
+    };
+
+    // Before run-2's message arrives, neither run-1's message nor a run-less message matches run-2.
+    expect(pendingAskFeedbackEntry([oldRunMsg, noRunIdMsg], "intake", "run-2")).toBeUndefined();
+    // Once run-2's message arrives, it matches run-2.
+    expect(pendingAskFeedbackEntry([oldRunMsg, noRunIdMsg, newRunMsg], "intake", "run-2")).toEqual({
+      meta: newRunMsg.workflow_feedback,
+      entryKey: "m-run2",
+      runId: "run-2",
+    });
+  });
 });
 
 describe("askUserDockMeta", () => {
@@ -159,6 +236,53 @@ describe("askUserDockMeta", () => {
       response_type: "text",
     });
   });
+
+  it("projects host single_choice and multi_choice options and allow_other without a transcript announcement", () => {
+    expect(
+      askUserDockMeta(
+        {
+          phase_id: "pick-multi",
+          prompt: "Select targets",
+          response_type: "multi_choice",
+          options: ["linux", "macos", "windows"],
+          allow_other: true,
+        },
+        undefined,
+      ),
+    ).toEqual({
+      phase_id: "pick-multi",
+      prompt: "Select targets",
+      response_type: "multi_choice",
+      options: ["linux", "macos", "windows"],
+      allow_other: true,
+      artifact_id: undefined,
+      artifact_ids: undefined,
+      purpose: undefined,
+      secret: undefined,
+    });
+    expect(
+      askUserDockMeta(
+        {
+          phase_id: "pick-single",
+          prompt: "Choose one mode",
+          response_type: "single_choice",
+          options: ["fast", "thorough"],
+          allow_other: false,
+        },
+        undefined,
+      ),
+    ).toEqual({
+      phase_id: "pick-single",
+      prompt: "Choose one mode",
+      response_type: "single_choice",
+      options: ["fast", "thorough"],
+      allow_other: false,
+      artifact_id: undefined,
+      artifact_ids: undefined,
+      purpose: undefined,
+      secret: undefined,
+    });
+  });
 });
 
 describe("retainAskDockMeta", () => {
@@ -175,39 +299,42 @@ describe("retainAskDockMeta", () => {
     options: ["red", "blue"],
   };
 
-  it("keeps the held object when the transcript row drops out from under it", () => {
+  it("keeps the held object when the transcript row drops out from under it for the same run", () => {
     const first = askUserDockMeta(pending, entryMeta);
     const rebuilt = askUserDockMeta(pending, undefined);
     expect(rebuilt).not.toBe(first);
 
-    const held = retainAskDockMeta(undefined, first, "intake");
-    expect(held).toBe(first);
-    expect(retainAskDockMeta(held, rebuilt, "intake")).toBe(first);
+    const held = retainAskDockMeta(undefined, first, "intake", "run-1");
+    expect(held?.meta).toBe(first);
+    expect(retainAskDockMeta(held, rebuilt, "intake", "run-1")?.meta).toBe(first);
   });
 
-  it("keeps the held object when the row returns", () => {
+  it("keeps the held object when the row returns for the same run", () => {
     const held = retainAskDockMeta(
       undefined,
       askUserDockMeta(pending, undefined),
       "intake",
+      "run-1",
     );
-    expect(retainAskDockMeta(held, askUserDockMeta(pending, entryMeta), "intake")).toBe(
-      held,
+    expect(retainAskDockMeta(held, askUserDockMeta(pending, entryMeta), "intake", "run-1")?.meta).toBe(
+      held?.meta,
     );
   });
 
-  it("adopts a genuinely changed question for the same phase", () => {
-    const held = retainAskDockMeta(undefined, entryMeta, "intake");
+  it("adopts a genuinely changed question for the same run and phase", () => {
+    const held = retainAskDockMeta(undefined, entryMeta, "intake", "run-1");
     const changed: WorkflowFeedbackMeta = { ...entryMeta, options: ["red", "green"] };
-    expect(retainAskDockMeta(held, changed, "intake")).toBe(changed);
+    expect(retainAskDockMeta(held, changed, "intake", "run-1")?.meta).toBe(changed);
   });
 
-  it("drops everything when the phase changes or the dock cannot mount", () => {
-    const held = retainAskDockMeta(undefined, entryMeta, "intake");
+  it("drops everything when the phase or run changes or the dock cannot mount", () => {
+    const held = retainAskDockMeta(undefined, entryMeta, "intake", "run-1");
     const next: WorkflowFeedbackMeta = { ...entryMeta, phase_id: "review" };
-    expect(retainAskDockMeta(held, next, "review")).toBe(next);
-    expect(retainAskDockMeta(held, next, null)).toBeUndefined();
+    expect(retainAskDockMeta(held, next, "review", "run-1")?.meta).toBe(next);
+    expect(retainAskDockMeta(held, next, null, "run-1")).toBeUndefined();
     // A phase with no row yet keeps nothing from the previous phase.
-    expect(retainAskDockMeta(held, undefined, "review")).toBeUndefined();
+    expect(retainAskDockMeta(held, undefined, "review", "run-1")).toBeUndefined();
+    // A new run with the same phase and no response_type yet keeps nothing from the old run.
+    expect(retainAskDockMeta(held, undefined, "intake", "run-2")).toBeUndefined();
   });
 });

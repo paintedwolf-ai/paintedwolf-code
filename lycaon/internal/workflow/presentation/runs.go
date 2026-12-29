@@ -6,6 +6,7 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowintake "github.com/lycaon/lycaon/internal/workflow/intake"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -63,6 +64,7 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 			ui.BlueprintMissing = approval.Missing
 		}
 		if pf, ok := runstate.PendingFeedbackFromVars(vars); ok {
+			pf = enrichPendingDecisionProjection(pf, run, vars, manifest)
 			ui.PendingFeedback = &pf
 		}
 	}
@@ -81,6 +83,43 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 		ui.PlanRevisionAt = &at
 	}
 	return ui, nil
+}
+
+// enrichPendingDecisionProjection attaches effective cardinality, allow_other,
+// and fallback options from the workflow manifest or intake catalog for declared
+// user_decision latches (including existing stored runs whose vars omit options),
+// without modifying persisted vars or clobbering coordinator asks.
+func enrichPendingDecisionProjection(
+	pf api.PendingFeedback,
+	run *api.WorkflowRun,
+	vars map[string]any,
+	manifest workflowdef.Manifest,
+) api.PendingFeedback {
+	if _, isCoordinatorAsk := runstate.CoordinatorAskPendingFromVars(vars); isCoordinatorAsk {
+		return pf
+	}
+	if !runstate.DecisionPending(vars, pf.PhaseID) {
+		return pf
+	}
+	if def, hasPhase := manifest.PhaseByID(pf.PhaseID); hasPhase && def.OnEnter.RequestUserFeedback != nil {
+		fb := def.OnEnter.RequestUserFeedback
+		pf.ResponseType = fb.ResolvedResponseType()
+		pf.AllowOther = fb.AllowOther
+		if len(pf.Options) == 0 && len(fb.Options) > 0 {
+			pf.Options = append([]string(nil), fb.Options...)
+		}
+		return pf
+	}
+	if len(pf.Options) == 0 {
+		if cur, hasCur := manifest.PhaseByID(run.CurrentPhase); hasCur && runstate.IntakeContainsKey(cur, pf.PhaseID) {
+			if catalog, err := workflowintake.Bundled(); err == nil {
+				if q, ok := catalog.Get(pf.PhaseID); ok && len(q.Options) > 0 {
+					pf.Options = append([]string(nil), q.Options...)
+				}
+			}
+		}
+	}
+	return pf
 }
 
 // Unavailable topology details leave the rest of the run view intact.
