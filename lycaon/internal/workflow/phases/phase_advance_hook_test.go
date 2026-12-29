@@ -269,8 +269,9 @@ func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
 			_ = drainPhaseAdvancedEvents(t, ch)
 
 			var (
-				hookCalls int
-				calls     []recordedPhaseWork
+				parentHookCalls int
+				childHookCalls  int
+				calls           []recordedPhaseWork
 			)
 			mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
 				if r != nil {
@@ -284,10 +285,14 @@ func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
 				}
 				return workflow.WakeOutcomeHeld, nil
 			}
-			mgr.Phases.PhaseEnterHook = func(context.Context, *workflowphases.RunContext, workflowdef.PhaseDef) error {
-				hookCalls++
-				if tc.failHook {
-					return errEntryHookFailed
+			mgr.Phases.PhaseEnterHook = func(_ context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+				if rc != nil && rc.RunID == run.ID && rc.Phase == "delegate" {
+					parentHookCalls++
+					if tc.failHook {
+						return errEntryHookFailed
+					}
+				} else if rc != nil && rc.WorkflowID == "sub-work" && rc.Phase == "work" {
+					childHookCalls++
 				}
 				return nil
 			}
@@ -307,8 +312,15 @@ func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
 				testutil.FailErr(t, "FireTransition ordinary_success", err)
 			}
 
-			if hookCalls != 1 {
-				t.Fatalf("PhaseEnterHook calls = %d, want 1", hookCalls)
+			if parentHookCalls != 1 {
+				t.Fatalf("parent PhaseEnterHook calls = %d, want 1", parentHookCalls)
+			}
+			wantChildHooks := 1
+			if tc.failChild {
+				wantChildHooks = 0
+			}
+			if childHookCalls != wantChildHooks {
+				t.Fatalf("child PhaseEnterHook calls = %d, want %d", childHookCalls, wantChildHooks)
 			}
 			attempts := failStarts.snapshotAttempts()
 			if len(attempts) != 1 || attempts[0].parentID != run.ID || attempts[0].childWorkflowID != "sub-work" {
