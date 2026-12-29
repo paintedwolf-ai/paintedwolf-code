@@ -28,6 +28,15 @@ const maxPublishAttempts = 5
 const terminalCallbackTimeout = 30 * time.Second
 
 // Runner claims pending code scans and executes them through the scanner registry.
+// DeltaAttribution splits ledger transitions into findings confirmed against
+// the scan's base snapshot and findings whose attribution is ledger-only.
+type DeltaAttribution struct {
+	IntroducedByEdits []api.SecurityFinding
+	NewlyRecorded     []api.SecurityFinding
+	FixedByEdits      []api.SecurityFinding
+	Cleared           []api.SecurityFinding
+}
+
 type Runner struct {
 	reads    *scanbase.ReadStore
 	runs     *scanbase.RunStore
@@ -44,6 +53,10 @@ type Runner struct {
 	// OnDelta observes what a completed scan introduced and fixed for its
 	// series, after the history is recorded.
 	OnDelta func(ctx context.Context, scan api.CodeScan, introduced, fixed []api.SecurityFinding)
+	// OnDeltaAttribution observes ledger transitions partitioned by whether the
+	// scan's base comparison confirmed each finding was introduced or fixed by
+	// recent edits. When set, it supersedes OnDelta.
+	OnDeltaAttribution func(ctx context.Context, scan api.CodeScan, delta DeltaAttribution)
 	// ReconcileTerminal retries unacknowledged terminal deliveries.
 	ReconcileTerminal func(ctx context.Context) error
 	MaxRunning        int

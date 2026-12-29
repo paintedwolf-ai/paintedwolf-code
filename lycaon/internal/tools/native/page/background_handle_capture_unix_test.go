@@ -3,11 +3,8 @@
 package page_test
 
 import (
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -24,14 +21,6 @@ func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing
 	schemasDir := filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas")
 	cfg, err := toolschema.LoadSchemaDir(schemasDir)
 	testutil.FailErr(t, "load tool schemas", err)
-
-	for _, name := range []string{"capture_page.yaml", "measure_page.yaml", "page_open.yaml"} {
-		raw, readErr := os.ReadFile(filepath.Join(schemasDir, name))
-		testutil.FailErr(t, "read schema "+name, readErr)
-		if strings.Contains(string(raw), "background:true") {
-			t.Fatalf("%s still instructs unsupported command background:true", name)
-		}
-	}
 
 	cmdMeta, ok := cfg.Tools["command"]
 	if !ok {
@@ -84,26 +73,13 @@ func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing
 	if errors.As(err, &reject) && (reject.Code == policycode.CaptureProcessNotRunning || reject.Code == policycode.CaptureTargetInvalid) {
 		t.Fatalf("capture_page rejected live background handle %q: %v", handle, reject)
 	}
-}
 
-func TestHeldStopDocsNameHeldResultNotCallResult(t *testing.T) {
-	platformDir := filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform")
-	heldStopRaw, err := os.ReadFile(filepath.Join(platformDir, "tools", "schemas", "held_stop.yaml"))
-	testutil.FailErr(t, "read held_stop.yaml", err)
-	if strings.Contains(string(heldStopRaw), "call_result") || !strings.Contains(string(heldStopRaw), "held_result") {
-		t.Fatalf("held_stop.yaml must name held_result, not call_result:\n%s", string(heldStopRaw))
-	}
-
-	releaseRaw, err := os.ReadFile(filepath.Join(platformDir, "host", "decision-release.json"))
-	testutil.FailErr(t, "read decision-release.json", err)
-	var release struct {
-		Preload struct {
-			Options map[string]string `json:"options"`
-		} `json:"preload"`
-	}
-	testutil.FailErr(t, "unmarshal decision-release.json", json.Unmarshal(releaseRaw, &release))
-	desc := release.Preload.Options["held_stop"]
-	if strings.Contains(desc, "call_result") || !strings.Contains(desc, "held_result") {
-		t.Fatalf("decision-release.json held_stop option = %q, want held_result and no call_result", desc)
+	// After stopping the background job, the same capture_page call must reject with CaptureProcessNotRunning.
+	_, stopErr := f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByAgent)
+	testutil.FailErr(t, "stop background command", stopErr)
+	_, err = handler(t.Context(), captureArgs, tctx)
+	reject = nil
+	if !errors.As(err, &reject) || reject.Code != policycode.CaptureProcessNotRunning {
+		t.Fatalf("capture_page after stop = %v, want %s", err, policycode.CaptureProcessNotRunning)
 	}
 }

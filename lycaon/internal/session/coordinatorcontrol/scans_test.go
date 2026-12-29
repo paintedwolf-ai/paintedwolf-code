@@ -65,18 +65,45 @@ func TestScanDeltaPagesRecipientsWithoutDuplicatingWorkflowEvidence(t *testing.T
 	}
 }
 
-func TestScanDeltaNoticeDistinguishesNewlyRecordedFromIntroducedByEdits(t *testing.T) {
+func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 	setupanchor.Install()
-	finding := api.SecurityFinding{
+	findingA := api.SecurityFinding{
 		RuleID:  "rule-a",
 		Level:   api.FindingLevelHigh,
-		Message: "unsafe input",
+		Message: "edited issue",
 		Locations: []api.SecurityFindingLocation{{
 			URI:       "a.go",
 			StartLine: 7,
 		}},
 	}
-	renderNotice := func(t *testing.T, scan api.CodeScan, introduced, fixed []api.SecurityFinding) string {
+	findingB := api.SecurityFinding{
+		RuleID:  "rule-b",
+		Level:   api.FindingLevelMedium,
+		Message: "preexisting issue",
+		Locations: []api.SecurityFindingLocation{{
+			URI:       "b.go",
+			StartLine: 12,
+		}},
+	}
+	findingC := api.SecurityFinding{
+		RuleID:  "rule-c",
+		Level:   api.FindingLevelHigh,
+		Message: "fixed by edit",
+		Locations: []api.SecurityFindingLocation{{
+			URI:       "c.go",
+			StartLine: 4,
+		}},
+	}
+	findingD := api.SecurityFinding{
+		RuleID:  "rule-d",
+		Level:   api.FindingLevelLow,
+		Message: "cleared from ledger",
+		Locations: []api.SecurityFindingLocation{{
+			URI:       "d.go",
+			StartLine: 9,
+		}},
+	}
+	renderNotice := func(t *testing.T, groups ScanDeltaGroups) string {
 		t.Helper()
 		rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 		rt.Anchors().Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
@@ -93,7 +120,11 @@ func TestScanDeltaNoticeDistinguishesNewlyRecordedFromIntroducedByEdits(t *testi
 				sessionID: "sess-1",
 			},
 		}
-		scans.Delta(t.Context(), scan, introduced, fixed)
+		scans.DeltaAttribution(t.Context(), api.CodeScan{
+			ID:            "scan-1",
+			ScannerID:     "sast",
+			CanonicalPath: "/project",
+		}, groups)
 		if kickID := rt.Anchors().Kicks().TakePendingKickIDUnless("sess-1", nil); kickID == "" {
 			t.Fatal("expected scan delta kick to be queued")
 		}
@@ -106,73 +137,32 @@ func TestScanDeltaNoticeDistinguishesNewlyRecordedFromIntroducedByEdits(t *testi
 		return text
 	}
 
-	t.Run("base already had finding", func(t *testing.T) {
-		got := renderNotice(t, api.CodeScan{
-			ID:            "scan-preexisting",
-			ScannerID:     "sast",
-			CanonicalPath: "/project",
-			Delta: &api.ScanDelta{
-				BaseSnapshotID: "base-1",
-				Status:         "complete",
-				Counts:         &api.ScanDeltaCounts{Persisted: 1},
-			},
-		}, []api.SecurityFinding{finding}, nil)
-		if !strings.Contains(strings.ToLower(got), "newly recorded") {
-			t.Fatalf("notice for pre-existing finding must say newly recorded, got:\n%s", got)
-		}
-		if strings.Contains(strings.ToLower(got), "introduced by recent edits") {
-			t.Fatalf("notice for pre-existing finding must not blame recent edits, got:\n%s", got)
-		}
+	got := renderNotice(t, ScanDeltaGroups{
+		IntroducedByEdits: []api.SecurityFinding{findingA},
+		NewlyRecorded:     []api.SecurityFinding{findingB},
+		FixedByEdits:      []api.SecurityFinding{findingC},
+		Cleared:           []api.SecurityFinding{findingD},
 	})
-
-	t.Run("genuinely new finding with completed base comparison", func(t *testing.T) {
-		got := renderNotice(t, api.CodeScan{
-			ID:            "scan-new",
-			ScannerID:     "sast",
-			CanonicalPath: "/project",
-			Delta: &api.ScanDelta{
-				BaseSnapshotID: "base-1",
-				Status:         "complete",
-				Counts:         &api.ScanDeltaCounts{Introduced: 1},
-			},
-		}, []api.SecurityFinding{finding}, nil)
-		if !strings.Contains(got, "Introduced by recent edits:") {
-			t.Fatalf("notice for confirmed introduced finding must say Introduced by recent edits, got:\n%s", got)
+	for _, want := range []string{
+		"Introduced by recent edits (1):",
+		"rule-a",
+		"Newly recorded (1):",
+		"rule-b",
+		"Fixed by recent edits (1):",
+		"rule-c",
+		"No longer reported (1):",
+		"rule-d",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("mixed scan delta notice missing %q:\n%s", want, got)
 		}
-	})
-
-	t.Run("no base comparison", func(t *testing.T) {
-		got := renderNotice(t, api.CodeScan{
-			ID:            "scan-nobase",
-			ScannerID:     "sast",
-			CanonicalPath: "/project",
-		}, []api.SecurityFinding{finding}, []api.SecurityFinding{finding})
-		if !strings.Contains(strings.ToLower(got), "newly recorded") {
-			t.Fatalf("notice without base must say newly recorded, got:\n%s", got)
-		}
-		if strings.Contains(strings.ToLower(got), "introduced by recent edits") {
-			t.Fatalf("notice without base must not blame recent edits, got:\n%s", got)
-		}
-		if strings.Contains(strings.ToLower(got), "fixed by recent edits") {
-			t.Fatalf("notice without base must not claim fixed by recent edits, got:\n%s", got)
-		}
-	})
-
-	t.Run("confirmed fixed finding with completed base comparison", func(t *testing.T) {
-		got := renderNotice(t, api.CodeScan{
-			ID:            "scan-fixed",
-			ScannerID:     "sast",
-			CanonicalPath: "/project",
-			Delta: &api.ScanDelta{
-				BaseSnapshotID: "base-1",
-				Status:         "complete",
-				Counts:         &api.ScanDeltaCounts{Fixed: 1},
-			},
-		}, nil, []api.SecurityFinding{finding})
-		if !strings.Contains(got, "Fixed by recent edits:") {
-			t.Fatalf("notice for confirmed fixed finding must say Fixed by recent edits, got:\n%s", got)
-		}
-	})
+	}
+	if strings.Index(got, "rule-a") > strings.Index(got, "Newly recorded (1):") {
+		t.Fatalf("rule-a must appear under Introduced by recent edits, got:\n%s", got)
+	}
+	if strings.Index(got, "rule-b") < strings.Index(got, "Newly recorded (1):") {
+		t.Fatalf("rule-b must appear under Newly recorded, got:\n%s", got)
+	}
 }
 
 type singleScanRecipient struct {

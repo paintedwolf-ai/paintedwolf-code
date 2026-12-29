@@ -4,12 +4,24 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	scanexecution "github.com/lycaon/lycaon/internal/scan/execution"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (b *serveBuilder) wireScan() error {
 	if _, err := b.security.LoadMatcher(b.startup.ctx, b.startup.cfg.TestSecretMatcher); err != nil {
 		return err
+	}
+	b.scanning.Runner.OnDeltaAttribution = func(ctx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
+		if completed.TargetKind == api.ScanTargetPaths {
+			b.sessions.Manager.Coordinator.Scans.DeltaAttribution(ctx, completed, coordinatorcontrol.ScanDeltaGroups{
+				IntroducedByEdits: delta.IntroducedByEdits,
+				NewlyRecorded:     delta.NewlyRecorded,
+				FixedByEdits:      delta.FixedByEdits,
+				Cleared:           delta.Cleared,
+			})
+		}
 	}
 	b.sessions.Manager.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
 		InFlight: func(ctx context.Context, sessionID string) bool {
