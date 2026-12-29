@@ -135,8 +135,7 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 	n, err := textsearch.ScanReader(inv.ctx, reader, maxBytes, onExceed, r.matcher, scan, func(line textsearch.Line) error {
 		record := line.Text
 		binary := !r.scan.NullData && r.binaryMode != "text" && firstNull >= 0
-		invalidUTF8 := r.binaryMode != "text" && line.Kind == textsearch.SelectedLine && !utf8.Valid(record)
-		if r.binaryMode == "without-match" && (binary || invalidUTF8) {
+		if r.binaryMode == "without-match" && binary {
 			return errBinaryWithoutMatch
 		}
 		if line.Kind == textsearch.SelectedLine {
@@ -149,9 +148,13 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		if listing {
 			return nil
 		}
+		invalidUTF8 := r.binaryMode != "text" && line.Kind == textsearch.SelectedLine && !utf8.Valid(record)
 		if binary || invalidUTF8 {
 			if line.Kind != textsearch.SelectedLine {
 				return nil
+			}
+			if r.binaryMode == "without-match" {
+				return errBinaryStop
 			}
 			offset := firstNull
 			if offset < 0 {
