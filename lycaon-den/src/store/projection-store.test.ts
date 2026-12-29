@@ -43,6 +43,44 @@ describe("projection store", () => {
     expect(record.state()).toEqual({ state: "loaded", value: "first" });
   });
 
+  it("starts a fresh read when a new holder arrives immediately after the previous read was aborted", async () => {
+    const record = createProjectionStore<string>().get("a");
+    await record.read(async () => "prior");
+    record.invalidate();
+
+    let firstSignal: AbortSignal | undefined;
+    const releaseFirst = record.retain();
+    const firstRead = record.read((signal) => {
+      firstSignal = signal;
+      return new Promise<string>(() => undefined);
+    });
+
+    // Last holder leaves, aborting the in-flight read synchronously before it settles.
+    releaseFirst();
+    expect(firstSignal?.aborted).toBe(true);
+
+    // A new holder arrives immediately before the abandoned promise settles.
+    const releaseSecond = record.retain();
+    const secondPending = deferred<string>();
+    const secondAcquire = vi.fn((signal: AbortSignal) => {
+      expect(signal.aborted).toBe(false);
+      return secondPending.promise;
+    });
+    const secondRead = record.read(secondAcquire);
+
+    expect(secondRead).not.toBe(firstRead);
+    expect(secondAcquire).toHaveBeenCalledOnce();
+
+    // Even after the abandoned read settles, the replacement read stays loading and succeeds.
+    await firstRead;
+    expect(record.state()).toEqual({ state: "loading", previous: "prior" });
+
+    secondPending.resolve("fresh");
+    expect(await secondRead).toBe("fresh");
+    expect(record.state()).toEqual({ state: "loaded", value: "fresh" });
+    releaseSecond();
+  });
+
   it("keeps a read another holder still needs", async () => {
     const record = createProjectionStore<string>().get("a");
     const pending = deferred<string>();

@@ -22,6 +22,8 @@ impl Flatpak {
              case $(cat \"$dir/mode\") in\n\
              print) cat \"$dir/stdout\";;\n\
              refuse) echo 'app id is not allowed' >&2; exit 1;;\n\
+             refuse-large) dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'e' >&2; exit 1;;\n\
+             stdout-large) dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'o'; exit 0;;\n\
              hang) exec sleep 30;;\n\
              esac\n",
         )
@@ -106,5 +108,38 @@ fn only_an_export_of_the_same_name_under_a_document_id_is_accepted() {
     assert_eq!(
         exported_path(b"/run/user/1000/doc/abc/a \xc3\xa9.txt".to_vec(), original).unwrap(),
         (PathBuf::from("/run/user/1000/doc/abc/a é.txt"), "abc".to_string())
+    );
+}
+
+#[test]
+fn large_child_output_drains_without_timing_out_and_keeps_the_size_limit() {
+    let noisy_refusal = Flatpak::new("refuse-large", b"");
+    let refused = export_within(
+        &noisy_refusal.program(),
+        Path::new("/outside/a.txt"),
+        APP,
+        Duration::from_secs(2),
+    )
+    .err()
+    .expect("large stderr refusal must fail as refused");
+    match refused {
+        DocumentExportError::Refused { stderr } => {
+            assert_eq!(stderr.len(), OUTPUT_LIMIT);
+        }
+        other => panic!("expected Refused with bounded stderr, got {other:?}"),
+    }
+
+    let noisy_stdout = Flatpak::new("stdout-large", b"");
+    let invalid = export_within(
+        &noisy_stdout.program(),
+        Path::new("/outside/a.txt"),
+        APP,
+        Duration::from_secs(2),
+    )
+    .err()
+    .expect("large stdout must fail as invalid output");
+    assert!(
+        matches!(invalid, DocumentExportError::InvalidOutput(_)),
+        "expected InvalidOutput for oversized stdout, got {invalid:?}"
     );
 }

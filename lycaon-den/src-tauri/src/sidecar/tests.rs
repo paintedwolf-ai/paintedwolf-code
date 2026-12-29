@@ -339,6 +339,53 @@ fn stop_sidecar_clears_cached_token() {
     assert!(state.api_token.lock().unwrap().is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
+    let state = std::sync::Arc::new(SidecarState::new());
+    let child = Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn live fixture child");
+    *state.process.lock().unwrap() = Some(child);
+
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let reader_state = state.clone();
+    let reader_done = done.clone();
+    let reader = std::thread::spawn(move || {
+        while !reader_done.load(Ordering::Acquire) {
+            if let Some(info) = reader_state.cached_info() {
+                let expected_port = 40_000u16.wrapping_add((info.generation % 10_000) as u16);
+                let expected_token = format!("tok-{}", info.generation);
+                assert_eq!(
+                    (info.port, info.api_token.as_str()),
+                    (expected_port, expected_token.as_str()),
+                    "cached_info returned mixed connection fields for generation {}",
+                    info.generation,
+                );
+            }
+        }
+    });
+
+    for _ in 0..20_000 {
+        state.retire();
+        let next_gen = state.generation.load(Ordering::Acquire) + 1;
+        let port = 40_000u16.wrapping_add((next_gen % 10_000) as u16);
+        let token = format!("tok-{next_gen}");
+        *state.port.lock().unwrap() = port;
+        std::thread::yield_now();
+        *state.api_token.lock().unwrap() = token;
+        std::thread::yield_now();
+        let published_gen = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        assert_eq!(published_gen, next_gen);
+    }
+
+    done.store(true, Ordering::Release);
+    let join_result = reader.join();
+    stop_sidecar(&state);
+    join_result.expect("reader observed a consistent connection snapshot");
+}
+
 #[test]
 fn engine_command_keeps_the_api_token_out_of_the_environment() {
     let cmd = engine_command(
