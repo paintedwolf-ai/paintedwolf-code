@@ -418,7 +418,7 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'modify', 'file', ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'write', 'file', ?, ?)`,
 			effID, projectID, opID, fileID, parentArg, verID, outsideRootID, name, i+1, now)
 		testutil.FailErr(t, "insert effect", err)
 		prevVerID = verID
