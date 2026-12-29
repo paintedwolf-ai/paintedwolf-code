@@ -36,8 +36,8 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 
 	// Path reservations.
-	{Key: "internal/call/sql_store.go:InsertReservation", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
-	{Key: "internal/call/sql_store.go:DeleteReservation", Reason: "releases one path reservation"},
+	{Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
+	{Key: "internal/call/manager_impl.go:Release", Reason: "releases one path reservation"},
 	{Key: "internal/call/sql_store.go:DeleteAllReservationsForAgent", Reason: "clears an agent's path reservations"},
 
 	// Project rows carry storage and allocation bookkeeping beside the wire.
