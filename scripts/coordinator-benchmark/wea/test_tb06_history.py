@@ -229,6 +229,42 @@ class TestTB06ObserversAndEvaluators(unittest.TestCase):
         self.assertEqual(parsed["E04"]["head_sha256"], "abc")
         self.assertTrue(parsed["E05"]["disk_conflict_refused"])
 
+    def test_e06_receipt_collector_single_case_and_failing_case_controls(self) -> None:
+        from wea.tb06_history import validate_e06_receipt_for_case
+
+        # Control 1: one case alone reports only its own value and omits unrun cases.
+        single_case_output = (
+            '    tb06_history_test.go:1388: WEA_TB06_RECEIPT:'
+            '{"family":"E06","blockers_reached":["working_file_changed"]}\n'
+        )
+        receipt = parse_go_tb06_receipts(single_case_output)["E06"]
+        self.assertEqual(
+            validate_e06_receipt_for_case(receipt, "blocker_working_file_changed")["verdict"],
+            "pass",
+        )
+        # Unrun cases are absent and fail collector validation if requested.
+        for unrun in (
+            "clean_rewind_and_idempotent_retry",
+            "failed_rewind_midway_compensates_without_partial_suffix",
+            "restarted_rewind_mid_apply_no_duplicate_version",
+            "blocker_later_change",
+        ):
+            self.assertEqual(validate_e06_receipt_for_case(receipt, unrun)["verdict"], "fail")
+
+        # Control 2: a failing case omits its completion boolean and fails collector validation.
+        failing_case_output = (
+            '    tb06_history_test.go:1388: WEA_TB06_RECEIPT:'
+            '{"family":"E06","blockers_reached":[]}\n'
+        )
+        failed_receipt = parse_go_tb06_receipts(failing_case_output)["E06"]
+        self.assertEqual(
+            validate_e06_receipt_for_case(
+                failed_receipt,
+                "failed_rewind_midway_compensates_without_partial_suffix",
+            )["verdict"],
+            "fail",
+        )
+
 
 class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
     def test_inproc_manifest_matches_go_selectors_and_pinned_owner(self) -> None:

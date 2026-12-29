@@ -26,3 +26,21 @@ func TestProjectCorpusRejectsUnreviewedAndEscapingCases(t *testing.T) {
 		})
 	}
 }
+
+func TestAllOpengrepProjectCorporaLoadWithoutScanner(t *testing.T) {
+	dir := filepath.Join("..", "..", "test", "testdata", "opengrep-projects")
+	matches, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	testutil.FailErr(t, "glob opengrep project corpora", err)
+	if len(matches) == 0 {
+		t.Fatalf("no opengrep project corpora found in %s", dir)
+	}
+	for _, path := range matches {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			projects, err := loadProjects(path)
+			testutil.FailErr(t, "load opengrep project corpus", err)
+			if len(projects.Projects) == 0 {
+				t.Fatalf("corpus %s loaded zero projects", path)
+			}
+		})
+	}
+}

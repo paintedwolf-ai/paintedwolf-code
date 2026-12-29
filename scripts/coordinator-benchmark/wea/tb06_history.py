@@ -511,6 +511,59 @@ def evaluate_e09_worktrees_and_outside(evidence: dict[str, Any]) -> dict[str, An
     return _verdict(failures, missing)
 
 
+E06_CASE_REQUIRED_RECEIPT_FIELDS: dict[str, dict[str, Any]] = {
+    "blocker_working_file_changed": {"blockers": ("working_file_changed",)},
+    "blocker_later_change": {"blockers": ("later_change",)},
+    "blocker_intervening_change": {"blockers": ("intervening_change",)},
+    "blocker_command_authorship_unavailable": {"blockers": ("command_authorship_unavailable",)},
+    "blocker_unsaved_agent_change": {"blockers": ("unsaved_agent_change",)},
+    "blocker_version_unavailable": {"blockers": ("version_unavailable",)},
+    "blocker_workspace_unavailable": {"blockers": ("workspace_unavailable",)},
+    "blocker_destination_occupied": {"blockers": ("destination_occupied",)},
+    "blocker_unrecorded_change_and_stale_plan_digest": {"blockers": ("unrecorded_change", "plan_changed")},
+    "clean_rewind_and_idempotent_retry": {"booleans": ("clean_rewind_verified", "idempotent_retry_clean")},
+    "failed_rewind_midway_compensates_without_partial_suffix": {"booleans": ("midway_compensation_ok",)},
+    "restarted_rewind_mid_apply_no_duplicate_version": {"booleans": ("restart_no_dup_versions",)},
+}
+
+
+def validate_e06_receipt_for_case(receipt: dict[str, Any] | None, variant: str) -> dict[str, Any]:
+    """Require the receipt values for the started E06 case; fail closed when absent or false."""
+    failures: list[dict[str, Any]] = []
+    missing: list[str] = []
+    spec = E06_CASE_REQUIRED_RECEIPT_FIELDS.get(variant)
+    if spec is None:
+        record_failure(
+            failures,
+            rule_id="e06_unknown_case_variant",
+            message=f"Unknown E06 case variant {variant!r}.",
+            details={"variant": variant},
+        )
+        return _verdict(failures, missing)
+    if not isinstance(receipt, dict):
+        missing.append("e06_receipt")
+        return _verdict(failures, missing)
+    reached = receipt.get("blockers_reached")
+    reached_set = set(reached) if isinstance(reached, list) else set()
+    for blocker in spec.get("blockers", ()):
+        if blocker not in reached_set:
+            record_failure(
+                failures,
+                rule_id="e06_missing_blocker_receipt",
+                message=f"Started case {variant!r} did not record blocker {blocker!r} in blockers_reached.",
+                details={"variant": variant, "blocker": blocker},
+            )
+    for key in spec.get("booleans", ()):
+        if receipt.get(key) is not True:
+            record_failure(
+                failures,
+                rule_id="e06_missing_case_boolean",
+                message=f"Started case {variant!r} did not record {key}=true in receipt.",
+                details={"variant": variant, "key": key, "value": receipt.get(key)},
+            )
+    return _verdict(failures, missing)
+
+
 def parse_go_tb06_receipts(test_output: str) -> dict[str, dict[str, Any]]:
     """Parse `WEA_TB06_RECEIPT:{...}` JSON lines from `go test -v` output keyed by family."""
     receipts: dict[str, dict[str, Any]] = {}

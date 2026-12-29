@@ -737,11 +737,18 @@ func TestWEATB07_A04_UnrecordableDecisionFailsClosedAndH1CapacityLimit(t *testin
 			t.Fatalf("resolution without caller must not install authority")
 		}
 
-		// Reject attempt MUST also fail closed with ErrSealFailed.
+		// Reject attempt MUST also fail closed with ErrSealFailed and leave the checkpoint pending.
 		_, err = mgr.ResolveCheckpoint(ownerCtx, "sess-a04", resp.CheckpointID, api.CheckpointKindToolApproval,
 			&hitl.DecisionResult{Approved: false}, nil)
 		if !errors.Is(err, authzledger.ErrSealFailed) {
 			t.Fatalf("expected ErrSealFailed on unrecordable reject, got %v", err)
+		}
+		polledAfterReject, err := mgr.PollCheckpoint(ownerCtx, resp.CheckpointID)
+		if err != nil {
+			t.Fatalf("PollCheckpoint after unrecordable reject: %v", err)
+		}
+		if polledAfterReject.Status != hitl.DecisionStatusPending {
+			t.Fatalf("checkpoint must remain pending after unrecordable reject, got %q", polledAfterReject.Status)
 		}
 	})
 
