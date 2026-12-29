@@ -482,7 +482,7 @@ var verifyCases = []verifyCase{
 	{
 		name: "embedded user path that is not a source file is not a leak",
 		bundle: func(o *appOptions) {
-			o.sidecarExtra = []byte("\x00'''^/Users/(?i)[a-z0-9]+/[\\w .-/]+$'''\x00/Users/me/.config/paintedwolf/sandboxes/deadbeef/job-a\x00")
+			o.sidecarExtra = []byte("\x00'''^/Users/(?i)[a-z0-9]+/[\\w .-/]+$'''\x00/Users/me/.config/paintedwolf/sandboxes/deadbeef/job-a\x00/Users/someone/Library/com.google.Chrome/x\x00")
 		},
 		want: []wantCode{{code: CodeBuildPathLeak}},
 	},

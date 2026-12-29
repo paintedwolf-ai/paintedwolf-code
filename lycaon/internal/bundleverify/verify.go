@@ -47,8 +47,11 @@ var systemDylibPrefixes = []string{
 // buildPathPrefix starts an absolute local source path.
 const buildPathPrefix = "/Users/"
 
-// sourceFileSuffixes distinguishes source paths from embedded content.
-var sourceFileSuffixes = []string{".go", ".rs"}
+// Source file suffixes distinguishing leaked build paths from embedded content.
+const (
+	goSourceSuffix   = ".go"
+	rustSourceSuffix = ".rs"
+)
 
 // Options configures one audit.
 type Options struct {
@@ -392,33 +395,30 @@ func findBuildPathLeak(data string) (string, bool) {
 	}
 }
 
-// matchSourceFilePath extracts a source file path ending in .go or .rs from a
-// path-shaped run. Rust string data in .rodata is not NUL-terminated, so a
-// leaked .rs path can be followed directly by adjacent printable bytes.
+// matchSourceFilePath extracts a local source file path from a path-shaped run.
+// Go stores filenames with a terminator, so .go must end the run; Rust string
+// data in .rodata is not NUL-terminated, so .rs may be followed directly by
+// adjacent printable bytes.
 func matchSourceFilePath(candidate string) (string, bool) {
-	bestEnd := -1
-	for _, suffix := range sourceFileSuffixes {
-		for search := 0; search < len(candidate); {
-			rel := strings.Index(candidate[search:], suffix)
-			if rel < 0 {
-				break
-			}
-			idx := search + rel
-			end := idx + len(suffix)
-			if idx > len(buildPathPrefix) && candidate[idx-1] != '/' &&
-				(end == len(candidate) || (candidate[end] != '/' && candidate[end] != '.')) {
-				if bestEnd < 0 || end < bestEnd {
-					bestEnd = end
-				}
-				break
-			}
-			search = end
+	if strings.HasSuffix(candidate, goSourceSuffix) &&
+		len(candidate) > len(buildPathPrefix)+len(goSourceSuffix) &&
+		candidate[len(candidate)-len(goSourceSuffix)-1] != '/' {
+		return candidate, true
+	}
+	for search := 0; search < len(candidate); {
+		rel := strings.Index(candidate[search:], rustSourceSuffix)
+		if rel < 0 {
+			break
 		}
+		idx := search + rel
+		end := idx + len(rustSourceSuffix)
+		if idx > len(buildPathPrefix) && candidate[idx-1] != '/' &&
+			(end == len(candidate) || (candidate[end] != '/' && candidate[end] != '.')) {
+			return candidate[:end], true
+		}
+		search = end
 	}
-	if bestEnd < 0 {
-		return "", false
-	}
-	return candidate[:bestEnd], true
+	return "", false
 }
 
 // pathRunLen is the length of the filesystem-path-shaped run at the head of s.
