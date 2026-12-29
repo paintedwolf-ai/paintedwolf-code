@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { McpCheckRow, McpProvider, UpdateMcpProviderRequest } from "../../../api/types.ts";
 import type { AppNotice } from "../../../notices/notice-model.ts";
 import { catalogProviders, providersForScope } from "../../../settings/mcp/mcp-provider-model.ts";
@@ -24,18 +24,32 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
   const [projectOverrideDraft, setProjectOverrideDraft] = createSignal<
     boolean | undefined
   >();
+  let overrideGeneration = 0;
   const projectOverridePersisted = () =>
     providers().some((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE);
 
   const projectOverrideEnabled = () =>
     projectOverrideDraft() ?? projectOverridePersisted();
 
-  const observeOverride = () => createEffect(
-    () => [projectOverrideDraft(), projectOverridePersisted()] as const,
-    ([draft, persisted]) => {
-      if (draft !== undefined && draft === persisted) setProjectOverrideDraft(undefined);
-    },
-  );
+  const observeOverride = () => {
+    createEffect(
+      () => [projectOverrideDraft(), projectOverridePersisted()] as const,
+      ([draft, persisted]) => {
+        if (draft !== undefined && draft === persisted) setProjectOverrideDraft(undefined);
+      },
+    );
+    createEffect(
+      () => [currentClient(), projectId()] as const,
+      () => {
+        overrideGeneration += 1;
+        setProjectOverrideDraft(undefined);
+        setBusyOverride(false);
+      },
+    );
+    onCleanup(() => {
+      overrideGeneration += 1;
+    });
+  };
 
   const applyProviderUpdate = async (
     provider: McpProvider,
@@ -74,34 +88,55 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
 
   const applyProjectOverride = async (enabled: boolean) => {
     if (enabled === projectOverrideEnabled()) return;
+    const generation = ++overrideGeneration;
+    const startClient = currentClient();
+    const startProjectId = projectId();
+    const stillOwned = () =>
+      overrideGeneration === generation &&
+      currentClient() === startClient &&
+      projectId() === startProjectId;
     setProjectOverrideDraft(enabled);
     setBusyOverride(true);
     setOperationError(undefined);
+    let mutated = false;
     try {
       const list = providersForScope(catalogProviders(providers()), true);
       if (!enabled) {
         for (const provider of list.filter((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE)) {
-          await currentClient().deleteMcpProvider(
+          if (!stillOwned()) return;
+          await startClient.deleteMcpProvider(
             provider.id,
-            projectId(),
+            startProjectId,
           );
+          mutated = true;
         }
       } else {
         for (const provider of list) {
           if (provider.enabled && projectDeviceManaged(provider)) continue;
-          await currentClient().updateMcpProvider(
+          if (!stillOwned()) return;
+          await startClient.updateMcpProvider(
             provider.id,
             { enabled: provider.enabled },
-            projectId(),
+            startProjectId,
           );
+          mutated = true;
         }
       }
+      if (!stillOwned()) return;
       await reloadProviders();
     } catch (err) {
+      if (!stillOwned()) return;
       setOperationError(catchNotice(err));
       setProjectOverrideDraft(undefined);
+      if (mutated) {
+        try {
+          if (stillOwned()) await reloadProviders();
+        } catch {
+          // Keep the primary override mutation error visible if reconciliation reload also fails.
+        }
+      }
     } finally {
-      setBusyOverride(false);
+      if (stillOwned()) setBusyOverride(false);
     }
   };
 

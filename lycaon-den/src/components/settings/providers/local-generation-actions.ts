@@ -22,15 +22,25 @@ export function createLocalGenerationActions(client: () => Client, publish: (pro
     if (operations.get(provider.id)?.busy) return;
     patchOperation(provider.id, { busy: true, error: undefined });
     try {
+      let primaryError: string | undefined;
       if (action === "repair") {
         const result = await client().repairLocalGeneration(provider.id);
         if (!result.ok) {
-          patchOperation(provider.id, { error: result.status.detail || "The model could not be repaired." });
+          primaryError = result.status.detail || "The model could not be repaired.";
+          patchOperation(provider.id, { error: primaryError });
         }
       } else {
         await client().loadLocalGeneration(provider.id);
       }
-      publish(await client().listProviders());
+      try {
+        publish(await client().listProviders());
+      } catch (refreshError) {
+        if (!primaryError) {
+          patchOperation(provider.id, {
+            error: refreshError instanceof Error ? refreshError.message : String(refreshError),
+          });
+        }
+      }
     } catch (error) {
       patchOperation(provider.id, { error: error instanceof Error ? error.message : String(error) });
       try {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -130,3 +131,181 @@ func TestClientReportsAnAbsentService(t *testing.T) {
 		t.Fatalf("stale socket: %v", err)
 	}
 }
+
+// scriptConn scripts one in-memory client connection over net.Pipe without real sockets.
+func scriptConn(t *testing.T, handler func(server net.Conn)) net.Conn {
+	t.Helper()
+	clientConn, serverConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = serverConn.Close() }()
+		handler(serverConn)
+	}()
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		<-done
+	})
+	return clientConn
+}
+
+func TestClientRetryAndAttemptCeilingWithFakeTransport(t *testing.T) {
+	t.Run("persistent success reuses connection without redial", func(t *testing.T) {
+		dials := 0
+		c := &Client{
+			path: "fake-persist",
+			dial: func(string) (net.Conn, error) {
+				dials++
+				return scriptConn(t, func(srv net.Conn) {
+					for range 2 {
+						var req Request
+						if err := ReadFrame(srv, &req); err != nil {
+							return
+						}
+						_ = WriteFrame(srv, Response{Status: StatusOK, Value: []byte("reply-" + string(req.Op))})
+					}
+				}), nil
+			},
+		}
+		defer func() { _ = c.Close() }()
+
+		r1, err := c.Do(Request{Op: "first"})
+		if err != nil || string(r1.Value) != "reply-first" {
+			t.Fatalf("first Do = (%+v, %v)", r1, err)
+		}
+		r2, err := c.Do(Request{Op: "second"})
+		if err != nil || string(r2.Value) != "reply-second" {
+			t.Fatalf("second Do = (%+v, %v)", r2, err)
+		}
+		if dials != 1 {
+			t.Fatalf("expected 1 dial across persistent reuse, got %d", dials)
+		}
+	})
+
+	t.Run("stale connection retries once on replacement and succeeds", func(t *testing.T) {
+		dials := 0
+		c := &Client{
+			path: "fake-stale-ok",
+			dial: func(string) (net.Conn, error) {
+				dials++
+				if dials == 1 {
+					return scriptConn(t, func(srv net.Conn) {
+						var req Request
+						if err := ReadFrame(srv, &req); err != nil {
+							return
+						}
+						_ = WriteFrame(srv, Response{Status: StatusOK, Value: []byte("initial")})
+					}), nil
+				}
+				return scriptConn(t, func(srv net.Conn) {
+					var req Request
+					if err := ReadFrame(srv, &req); err != nil {
+						return
+					}
+					_ = WriteFrame(srv, Response{Status: StatusOK, Value: []byte("recovered-" + string(req.Op))})
+				}), nil
+			},
+		}
+		defer func() { _ = c.Close() }()
+
+		if _, err := c.Do(Request{Op: "prime"}); err != nil {
+			t.Fatalf("prime Do failed: %v", err)
+		}
+		got, err := c.Do(Request{Op: "after-close"})
+		if err != nil || string(got.Value) != "recovered-after-close" {
+			t.Fatalf("stale recovery Do = (%+v, %v)", got, err)
+		}
+		if dials != 2 {
+			t.Fatalf("expected exactly 1 replacement dial (2 total), got %d", dials)
+		}
+	})
+
+	t.Run("stale connection replacement failure stops at attempt ceiling", func(t *testing.T) {
+		dials := 0
+		c := &Client{
+			path: "fake-stale-fail",
+			dial: func(string) (net.Conn, error) {
+				dials++
+				if dials == 1 {
+					return scriptConn(t, func(srv net.Conn) {
+						var req Request
+						if err := ReadFrame(srv, &req); err != nil {
+							return
+						}
+						_ = WriteFrame(srv, Response{Status: StatusOK, Value: []byte("primed")})
+					}), nil
+				}
+				return scriptConn(t, func(srv net.Conn) {
+					var req Request
+					_ = ReadFrame(srv, &req)
+				}), nil
+			},
+		}
+		defer func() { _ = c.Close() }()
+
+		if _, err := c.Do(Request{Op: "prime"}); err != nil {
+			t.Fatalf("prime Do failed: %v", err)
+		}
+		if _, err := c.Do(Request{Op: "fail-fresh"}); err == nil {
+			t.Fatal("expected error when replacement connection fails")
+		}
+		if dials != 2 {
+			t.Fatalf("expected attempt ceiling of 2 dials, got %d", dials)
+		}
+	})
+
+	t.Run("delivered refusal response performs zero replacement dials", func(t *testing.T) {
+		var framed bytes.Buffer
+		if err := WriteFrame(&framed, Response{Status: StatusRefused, Message: "denied"}); err != nil {
+			t.Fatalf("frame refusal: %v", err)
+		}
+		dials := 0
+		c := &Client{
+			path: "fake-refusal",
+			dial: func(string) (net.Conn, error) {
+				dials++
+				return &scriptedWriteFailConn{readBuf: bytes.NewReader(framed.Bytes()), writeErr: io.ErrClosedPipe}, nil
+			},
+		}
+		defer func() { _ = c.Close() }()
+
+		resp, err := c.Do(Request{Op: "check"})
+		if err != nil || resp.Status != StatusRefused || resp.Message != "denied" {
+			t.Fatalf("refusal Do = (%+v, %v), want refused response", resp, err)
+		}
+		if dials != 1 {
+			t.Fatalf("expected zero replacement dials after delivered refusal, got %d", dials)
+		}
+	})
+
+	t.Run("absent service error respects bounded attempt ceiling", func(t *testing.T) {
+		dials := 0
+		c := &Client{
+			path: "fake-absent",
+			dial: func(string) (net.Conn, error) {
+				dials++
+				return nil, ErrServiceAbsent
+			},
+		}
+		if _, err := c.Do(Request{Op: "probe"}); !errors.Is(err, ErrServiceAbsent) {
+			t.Fatalf("expected ErrServiceAbsent, got %v", err)
+		}
+		if dials > 2 {
+			t.Fatalf("dial attempts exceeded ceiling: %d", dials)
+		}
+	})
+}
+
+type scriptedWriteFailConn struct {
+	readBuf  *bytes.Reader
+	writeErr error
+}
+
+func (c *scriptedWriteFailConn) Read(p []byte) (int, error)       { return c.readBuf.Read(p) }
+func (c *scriptedWriteFailConn) Write([]byte) (int, error)        { return 0, c.writeErr }
+func (c *scriptedWriteFailConn) Close() error                     { return nil }
+func (c *scriptedWriteFailConn) LocalAddr() net.Addr              { return nil }
+func (c *scriptedWriteFailConn) RemoteAddr() net.Addr             { return nil }
+func (c *scriptedWriteFailConn) SetDeadline(time.Time) error      { return nil }
+func (c *scriptedWriteFailConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *scriptedWriteFailConn) SetWriteDeadline(time.Time) error { return nil }

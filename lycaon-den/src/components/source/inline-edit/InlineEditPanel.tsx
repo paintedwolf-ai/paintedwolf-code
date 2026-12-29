@@ -1,4 +1,4 @@
-import { Show, createMemo } from "solid-js";
+import { Show, createEffect, createMemo } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { createOverlayShortcutScope } from "../../../platform/interaction/modal-focus-trap.ts";
@@ -8,6 +8,7 @@ import {
 } from "../../../shortcuts/display-binding-for.ts";
 import {
   closeInlineEdit,
+  inlineEditDispatched,
   inlineEditError,
   inlineEditInstruction,
   inlineEditOpen,
@@ -17,6 +18,7 @@ import {
   inlineEditRenameProjectCount,
   inlineEditRenameScope,
   inlineEditRunning,
+  registerInlineEditDismissRunning,
   setInlineEditInstruction,
   setInlineEditRenameScope,
   walkInlineEditHistory,
@@ -62,6 +64,13 @@ function scopeButton(
 /** Anchored inline edit and rename surface. */
 export function InlineEditPanel(props: Props) {
   createOverlayShortcutScope(() => inlineEditOpen() != null);
+  createEffect(
+    () => (inlineEditOpen() != null ? props.onCancelRunning ?? null : null),
+    (onCancel) => {
+      if (!onCancel) return;
+      return registerInlineEditDismissRunning(onCancel);
+    },
+  );
   const rename = () => {
     const state = inlineEditOpen();
     return state?.mode.kind === "rename" ? state.mode : null;
@@ -143,17 +152,28 @@ export function InlineEditPanel(props: Props) {
 
                     <Show when={inlineEditRunning()}>
                       <div
-                        class="flex items-center justify-between gap-2 text-sm text-[var(--den-text-muted)]"
+                        class="flex flex-col gap-1 text-sm text-[var(--den-text-muted)]"
                         data-testid="inline-edit-progress"
                       >
-                        <span>{inlineEditProgressNoun()}</span>
-                        <DenButton
-                          variant="ghost"
-                          data-testid="inline-edit-cancel"
-                          onClick={() => props.onCancelRunning?.()}
-                        >
-                          Cancel
-                        </DenButton>
+                        <div class="flex items-center justify-between gap-2">
+                          <span>{inlineEditProgressNoun()}</span>
+                          <DenButton
+                            variant="ghost"
+                            data-testid="inline-edit-cancel"
+                            data-dispatched={inlineEditDispatched() ? "true" : "false"}
+                            onClick={() => props.onCancelRunning?.()}
+                          >
+                            {inlineEditDispatched() ? "Stop waiting" : "Cancel"}
+                          </DenButton>
+                        </div>
+                        <Show when={inlineEditDispatched()}>
+                          <p
+                            class="text-xs text-[var(--den-text-muted)]"
+                            data-testid="inline-edit-dispatched-note"
+                          >
+                            Sent to chat — stopping only closes this wait; chat work and any file edits remain visible in chat.
+                          </p>
+                        </Show>
                       </div>
                     </Show>
 

@@ -27,6 +27,8 @@ export function createDefinitionNavigation({
     selected: number;
   } | null>(null);
   let definitionRequestSeq = 0;
+  let observerGen = 0;
+  let activeLookupObserverGen = 0;
   let definitionPendingView: EditorView | null = null;
   let definitionPendingTimer: ReturnType<typeof setTimeout> | undefined;
   let definitionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +70,7 @@ export function createDefinitionNavigation({
   const cancelGoToDefinition = () => {
     if (!definitionPendingView) return;
     definitionRequestSeq++;
+    activeLookupObserverGen = 0;
     if (definitionPendingTimer) clearTimeout(definitionPendingTimer);
     definitionPendingTimer = undefined;
     clearSymbolPending(definitionPendingView);
@@ -85,6 +88,7 @@ export function createDefinitionNavigation({
     const grabbed = wordAtPos(view.state, at);
     if (!grabbed) return;
     const seq = ++definitionRequestSeq;
+    activeLookupObserverGen = observerGen;
     setDefinitionPicker(null);
     setDefinitionNotice(null);
     markSymbolPending(view, grabbed.from, grabbed.to);
@@ -150,6 +154,7 @@ export function createDefinitionNavigation({
   };
 
   const observeKeyboardAndBuffer = () => {
+    const myGen = ++observerGen;
     // Capture Escape for the active definition lookup.
     const onDefinitionEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !definitionPendingView) return;
@@ -160,12 +165,14 @@ export function createDefinitionNavigation({
     window.addEventListener("keydown", onDefinitionEscape, true);
     onCleanup(() => {
       window.removeEventListener("keydown", onDefinitionEscape, true);
-      if (definitionPendingTimer) clearTimeout(definitionPendingTimer);
+      if (activeLookupObserverGen === myGen) {
+        cancelGoToDefinition();
+      }
     });
   
-    // Changing buffers cancels the active lookup.
+    // Changing projects or buffers cancels the active lookup.
     let observed = false;
-    createEffect(() => state().activeKey, () => {
+    createEffect(() => `${projectId()}\0${state().activeKey ?? ""}`, () => {
       if (observed) cancelGoToDefinition();
       observed = true;
     });

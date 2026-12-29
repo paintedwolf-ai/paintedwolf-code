@@ -404,6 +404,7 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
       const sent = await deps.sendPrompt(
         typeof options.prompt === "string" ? options.prompt : "hold this turn for mid-stream",
       );
+      if (!sent.ok) return { ok: false, scenario: name, sent, state: deps.readState() };
       const pending = await harnessFetch("/harness/llm/pending?wait=15000");
       return { ok: true, scenario: name, sent, pending, state: deps.readState() };
     }
@@ -413,6 +414,7 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
       const sent = await deps.sendPrompt(
         typeof options.prompt === "string" ? options.prompt : "/plan harness jump",
       );
+      if (!sent.ok) return { ok: false, scenario: name, sent, state: deps.readState() };
       const pending = await harnessFetch("/harness/llm/pending?wait=15000");
       return {
         ok: true,

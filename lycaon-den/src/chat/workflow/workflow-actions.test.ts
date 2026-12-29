@@ -704,4 +704,144 @@ describe("exitActiveWorkflow on a stale view", () => {
     await expect(exitActiveWorkflow(createAppStore(), client, "s1", "/project", [], undefined, planRun)).rejects.toBe(refusal);
     expect(client.getWorkflowRun).not.toHaveBeenCalled();
   });
+
+  it("aborts without rereading or retrying when the backend generation resets during the initial exit", async () => {
+    const conflict = new LycaonApiError("moved", 409, "workflow_revision_conflict");
+    const newGenRun: WorkflowRun = { ...planRun, id: "run-new-gen", revision: 5 };
+    let rejectFirst!: (err: unknown) => void;
+    const exitWorkflowRun = vi.fn().mockImplementationOnce(
+      () => new Promise<WorkflowRun>((_resolve, reject) => { rejectFirst = reject; }),
+    );
+    const getActiveWorkflowRun = vi.fn().mockResolvedValue(newGenRun);
+    const client = stubClient({
+      exitWorkflowRun,
+      getActiveWorkflowRun,
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [newGenRun] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+    const store = createAppStore();
+    store.actions.setCurrentSession({ mode: "agent" as const, started: true, root_session_id: "s1", id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" });
+    store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: planRun, workflowRuns: [planRun], workflowCatalog: [], blueprints: [],
+    });
+
+    const pending = exitActiveWorkflow(store, client, "s1", "/project", []);
+    resetSessionSnapshotReads(store.actions);
+    rejectFirst(conflict);
+
+    await expect(pending).rejects.toBe(conflict);
+    expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(getActiveWorkflowRun).not.toHaveBeenCalled();
+    expect(store.state.workflowRuns.map((run) => run.id)).toEqual(["run-plan"]);
+  });
+
+  it("aborts without a second exit or parent lookup when the backend generation resets during catalog reread", async () => {
+    const conflict = new LycaonApiError("moved", 409, "workflow_revision_conflict");
+    const childRun: WorkflowRun = { ...planRun, id: "run-child", parent_run_id: "run-parent", revision: 5 };
+    let resolveReread!: (run: WorkflowRun) => void;
+    let rereadStarted!: () => void;
+    const onRereadStarted = new Promise<void>((resolve) => { rereadStarted = resolve; });
+    let activeCalls = 0;
+    const exitWorkflowRun = vi.fn().mockRejectedValueOnce(conflict);
+    const getActiveWorkflowRun = vi.fn(() => {
+      if (++activeCalls === 1) return Promise.resolve(planRun);
+      rereadStarted();
+      return new Promise<WorkflowRun>((resolve) => { resolveReread = resolve; });
+    });
+    const getWorkflowRun = vi.fn();
+    const client = stubClient({
+      exitWorkflowRun,
+      getActiveWorkflowRun,
+      getWorkflowRun,
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [planRun] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+    const store = createAppStore();
+    store.actions.setCurrentSession({ mode: "agent" as const, started: true, root_session_id: "s1", id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" });
+    store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: planRun, workflowRuns: [planRun], workflowCatalog: [], blueprints: [],
+    });
+
+    const pending = exitActiveWorkflow(store, client, "s1", "/project", []);
+    await onRereadStarted;
+    resetSessionSnapshotReads(store.actions);
+    resolveReread(childRun);
+
+    await expect(pending).rejects.toBe(conflict);
+    expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(getWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it("stops walking parent runs and aborts retry when the backend generation resets during parent lookup", async () => {
+    const conflict = new LycaonApiError("ended", 409, "workflow_run_not_active");
+    const childRun: WorkflowRun = { ...planRun, id: "run-child", workflow_id: "research", parent_run_id: "run-parent", revision: 1 };
+    const parentRun: WorkflowRun = { ...planRun, id: "run-parent", parent_run_id: "run-grandparent", revision: 4 };
+    let resolveParent!: (run: WorkflowRun) => void;
+    let parentLookupStarted!: () => void;
+    const onParentLookupStarted = new Promise<void>((resolve) => { parentLookupStarted = resolve; });
+    const exitWorkflowRun = vi.fn().mockRejectedValueOnce(conflict);
+    const getWorkflowRun = vi.fn((id: string) => {
+      if (id === "run-parent") {
+        parentLookupStarted();
+        return new Promise<WorkflowRun>((resolve) => { resolveParent = resolve; });
+      }
+      return Promise.resolve(planRun);
+    });
+    const client = stubClient({
+      exitWorkflowRun,
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(childRun),
+      getWorkflowRun,
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [planRun] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+    const store = createAppStore();
+    store.actions.setCurrentSession({ mode: "agent" as const, started: true, root_session_id: "s1", id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" });
+    store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: planRun, workflowRuns: [planRun], workflowCatalog: [], blueprints: [],
+    });
+
+    const pending = exitActiveWorkflow(store, client, "s1", "/project", []);
+    await onParentLookupStarted;
+    resetSessionSnapshotReads(store.actions);
+    resolveParent(parentRun);
+
+    await expect(pending).rejects.toBe(conflict);
+    expect(getWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(getWorkflowRun).toHaveBeenCalledWith("run-parent");
+    expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a named-target reread without retrying or publishing stale success across a generation reset", async () => {
+    const conflict = new LycaonApiError("moved", 409, "workflow_revision_conflict");
+    const ended: WorkflowRun = { ...planRun, status: "complete", revision: 4 };
+    let resolveReread!: (run: WorkflowRun) => void;
+    let rereadStarted!: () => void;
+    const onRereadStarted = new Promise<void>((resolve) => { rereadStarted = resolve; });
+    const exitWorkflowRun = vi.fn().mockRejectedValueOnce(conflict);
+    const getWorkflowRun = vi.fn(() => {
+      rereadStarted();
+      return new Promise<WorkflowRun>((resolve) => { resolveReread = resolve; });
+    });
+    const client = stubClient({
+      exitWorkflowRun,
+      getWorkflowRun,
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+    const store = createAppStore();
+
+    const pending = exitActiveWorkflow(store, client, "s1", "/project", [], undefined, planRun);
+    await onRereadStarted;
+    resetSessionSnapshotReads(store.actions);
+    resolveReread(ended);
+
+    await expect(pending).rejects.toBe(conflict);
+    expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(getWorkflowRun).toHaveBeenCalledWith("run-plan");
+  });
 });

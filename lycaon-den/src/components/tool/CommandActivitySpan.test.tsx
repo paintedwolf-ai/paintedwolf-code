@@ -146,18 +146,35 @@ it.each([true, false])("opens an attached decision and every folded program rece
       },
     })],
   }) });
+  const firstDecision = activityDecision("decision-alpha");
+  firstDecision.row.load = { ...firstDecision.row.load, elapsed_ms: 37, tools: [{ tool: "alpha_tool", source: "requested", carried: false }] };
+  const secondDecision = activityDecision("decision-beta");
+  secondDecision.row.load = { ...secondDecision.row.load, elapsed_ms: 84, tools: [{ tool: "beta_tool", source: "predicted", carried: false }] };
+  const unrelatedDecision = activityDecision("decision-gamma");
+  unrelatedDecision.row.load = { ...unrelatedDecision.row.load, elapsed_ms: 91, tools: [{ tool: "unrelated_gamma", source: "requested", carried: false }] };
   try {
-    const view = render(() => <CommandActivitySpan
-      label="Reading files" entries={[activityDecision("turn-decision"), read("first"), read("next")]} entryKey={`command-record-links-${hostLink}`}
-      renderToolEntry={part => <ToolPartCard part={part()} projectId="project" slots={{}} />}
-    />);
-    const group = view.getByTestId("activity-span-card");
+    const view = render(() => <>
+      <CommandActivitySpan
+        label="Reading files" entries={[firstDecision, secondDecision, read("first"), read("next")]} entryKey={`command-record-links-${hostLink}`}
+        renderToolEntry={part => <ToolPartCard part={part()} projectId="project" slots={{}} />}
+      />
+      <CommandActivitySpan
+        label="Other work" entries={[unrelatedDecision, read("other")]} entryKey={`command-record-other-${hostLink}`}
+        renderToolEntry={part => <ToolPartCard part={part()} projectId="project" slots={{}} />}
+      />
+    </>);
+    const group = view.getAllByTestId("activity-span-card")[0]!;
     clickAndCommit(disclosureToggle(group));
     await waitFor(() => expect(isDisclosureOpen(view.getByTestId("action-card"))).toBe(true));
     clickAndCommit(view.getByTestId("command-activity-decisions"));
-    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ document: expect.objectContaining({
-      content: { kind: "inline", text: expect.any(String) },
-    }) }));
+    const opened = sink.mock.calls.at(-1)?.[0] as { document?: { content?: { kind?: string; text?: string } } } | undefined;
+    expect(opened?.document?.content?.kind).toBe("inline");
+    const decisionText = opened?.document?.content?.text ?? "";
+    const lines = decisionText.split("\n");
+    expect(lines.some(line => line.includes("alpha_tool") && line.includes("37"))).toBe(true);
+    expect(lines.some(line => line.includes("beta_tool") && line.includes("84"))).toBe(true);
+    expect(decisionText).not.toContain("unrelated_gamma");
+    expect(decisionText).not.toContain("91");
     clickAndCommit(view.getByTestId("action-link-receipt"));
     expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ document: expect.objectContaining({
       content: { kind: "command_receipts", scopes: [

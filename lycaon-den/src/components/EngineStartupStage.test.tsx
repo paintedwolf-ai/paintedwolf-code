@@ -181,4 +181,64 @@ describe("EngineStartupStage", () => {
       );
     });
   });
+
+  it("shows export feedback during pending startup update and clears or ignores stale completion across phase change", async () => {
+    vi.useFakeTimers();
+    updateStartupPending = true;
+    const stop = sharedUpdates.mount();
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(sharedUpdates.state()?.startup_pending).toBe(true);
+      render(() => <EngineStartupStage />);
+      await vi.advanceTimersByTimeAsync(30_000);
+      flush();
+
+      const saveBtn = screen.getByTestId("update-startup-save");
+
+      saveStartupDiagnosticsBundle.mockResolvedValueOnce({ kind: "saved", path: "/tmp/update-diag.zip" });
+      fireEvent.click(saveBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(screen.getByTestId("engine-startup-status").textContent).toContain("/tmp/update-diag.zip");
+
+      saveStartupDiagnosticsBundle.mockResolvedValueOnce({ kind: "failed", detail: "disk full" });
+      fireEvent.click(saveBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(screen.getByTestId("engine-startup-status").textContent).toContain("disk full");
+
+      // Start a delayed export, then transition out of startup_pending before it resolves.
+      let resolveDelayed!: (value: { kind: "failed"; detail: string }) => void;
+      saveStartupDiagnosticsBundle.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveDelayed = resolve;
+        }),
+      );
+      fireEvent.click(saveBtn);
+      flush();
+
+      await sharedUpdates.run(async () => updateFixture({ startup_pending: false }));
+      noteEngineStartupProgress({ ...base, status: "stalled", silence_ms: 5_100 });
+      flush();
+      expect(screen.getByTestId("engine-startup")).toBeTruthy();
+      expect(screen.queryByTestId("engine-startup-status")).toBeNull();
+
+      // Resolving the earlier phase's export must not leak status onto the new phase.
+      resolveDelayed({ kind: "failed", detail: "stale phase failure" });
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(screen.queryByTestId("engine-startup-status")).toBeNull();
+      const engineSaveBtn = screen.getByTestId("engine-startup-save");
+      expect(engineSaveBtn instanceof HTMLButtonElement && engineSaveBtn.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      await sharedUpdates.run(async () => updateFixture({ startup_pending: false }));
+      stop();
+    }
+  });
 });

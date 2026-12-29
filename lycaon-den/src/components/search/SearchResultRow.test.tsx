@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@solidjs/testing-library";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@solidjs/testing-library";
+
+const openSourceLocation = vi.hoisted(() => vi.fn());
+vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../platform/navigation/open-source.ts")>()),
+  openSourceLocation,
+}));
 import type { SearchHit } from "../../api/types.ts";
 import { SearchResultGroup } from "./SearchResultGroup.tsx";
 import { SearchResultRow } from "./SearchResultRow.tsx";
@@ -219,5 +225,77 @@ describe("SearchResultGroup selection identity", () => {
     expect(rendered).toHaveLength(100);
     expect(rendered[0]?.textContent).toContain("result 0");
     expect(rendered[99]?.textContent).toContain("result 99");
+  });
+
+  describe("root-aware row location links", () => {
+    const twoRoots = [
+      { id: "root-a", path: "/proj/primary", isPrimary: true },
+      { id: "root-b", path: "/proj/secondary", isPrimary: false },
+    ];
+
+    beforeEach(() => {
+      openSourceLocation.mockReset();
+    });
+
+    it("passes explicit secondary root_id to SourcePathLink instead of collapsing to primary", () => {
+      render(() => (
+        <SearchResultRow
+          hit={{
+            hit_id: "code-sec-row",
+            hit_kind: "code",
+            source: "code",
+            project_id: "proj-a",
+            root_id: "root-b",
+            path: "src/app.ts",
+            line: 7,
+            title: "src/app.ts",
+            snippet: "export const b = 1;",
+            score: 1,
+          }}
+          selected={false}
+          gridTemplate="120px 1fr 160px 80px"
+          rootRefs={twoRoots}
+          onSelect={() => undefined}
+          onPivot={() => undefined}
+          onNavigate={() => undefined}
+        />
+      ));
+      fireEvent.click(screen.getByRole("button", { name: /src\/app\.ts/i }));
+      expect(openSourceLocation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: "proj-a",
+          rootId: "root-b",
+          path: "src/app.ts",
+          line: 7,
+        }),
+      );
+    });
+
+    it("never substitutes primary root when explicit root_id is not attached", () => {
+      render(() => (
+        <SearchResultRow
+          hit={{
+            hit_id: "code-missing-row",
+            hit_kind: "code",
+            source: "code",
+            project_id: "proj-a",
+            root_id: "root-missing",
+            path: "src/app.ts",
+            line: 7,
+            title: "src/app.ts",
+            snippet: "export const x = 1;",
+            score: 1,
+          }}
+          selected={false}
+          gridTemplate="120px 1fr 160px 80px"
+          rootRefs={twoRoots}
+          onSelect={() => undefined}
+          onPivot={() => undefined}
+          onNavigate={() => undefined}
+        />
+      ));
+      fireEvent.click(screen.getByRole("button", { name: /src\/app\.ts/i }));
+      expect(openSourceLocation).not.toHaveBeenCalled();
+    });
   });
 });

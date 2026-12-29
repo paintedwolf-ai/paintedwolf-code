@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { openProjectFilesFixture, webE2e } from "./helpers.ts";
@@ -42,8 +42,11 @@ webE2e("file lifecycle: retained editor follows rename and move, trash is revers
   await expect(crumb.getByRole("button", { name: renamed, exact: true }))
     .toHaveAttribute("data-path", `${folder}/${renamed}`);
   await expect.poll(() => existsSync(path.join(seeded.root, folder, original))).toBe(false);
-  await page.getByTestId("files-editor-host").locator(".cm-content").click();
-  await page.keyboard.press("ControlOrMeta+A");
+  const editor = page.getByTestId("files-editor-host").locator(".cm-content");
+  await expect(editor).toBeEditable();
+  await page.getByTestId("files-editor-host").locator(".cm-line").first().click({ clickCount: 3 });
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Delete");
   await page.keyboard.insertText(content);
   await page.getByTestId("files-editor-save").click();
   await expect.poll(() => readFileSync(path.join(seeded.root, folder, renamed), "utf8")).toBe(content);
@@ -92,8 +95,17 @@ webE2e("file lifecycle: first create in an unloaded folder retains its name fiel
     await expect(input).toBeFocused();
     await input.fill("entry ü");
     await input.press("Enter");
-    await expect.poll(() => existsSync(path.join(seeded.root, parent, "entry ü"))).toBe(true);
-    if (kind === "file") expect(readFileSync(path.join(seeded.root, parent, "entry ü")).byteLength).toBe(0);
+    const createdPath = path.join(seeded.root, parent, "entry ü");
+    await expect.poll(() => existsSync(createdPath)).toBe(true);
+    if (kind === "file") {
+      expect(statSync(createdPath).isFile()).toBe(true);
+      expect(readFileSync(createdPath).byteLength).toBe(0);
+    } else {
+      expect(statSync(createdPath).isDirectory()).toBe(true);
+      const nestedPath = path.join(createdPath, "nested.txt");
+      writeFileSync(nestedPath, "ok\n");
+      expect(readFileSync(nestedPath, "utf8")).toBe("ok\n");
+    }
     await expect(input).toHaveCount(0);
     await fileAction(page, parent, "Move to trash");
     const confirm = page.getByRole("alertdialog", { name: "Move to trash?", exact: true });

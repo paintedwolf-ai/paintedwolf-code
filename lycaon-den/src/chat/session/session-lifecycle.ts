@@ -362,6 +362,42 @@ type SendChatPromptOpts = {
   shouldSend?: (client: LycaonClient) => boolean;
 };
 
+export type PromptSubmissionOutcome =
+  | { kind: "accepted"; sessionId: string; operationId: string; messageId: string }
+  | { kind: "rejected"; sessionId: string; operationId: string; reason: string };
+
+type CapturedPromptSubmission = {
+  sessionId: string;
+  operationId: string;
+  outcome: Promise<PromptSubmissionOutcome>;
+};
+
+type SubmissionListener = (submission: CapturedPromptSubmission) => void;
+
+let currentSubmissionListener: SubmissionListener | null = null;
+
+/**
+ * Captures prompt submissions started synchronously during `run`.
+ * Restores any enclosing scope on exit so nested calls do not interfere.
+ */
+export function capturePromptSubmissions<T>(run: () => T): {
+  result: T;
+  submissions: CapturedPromptSubmission[];
+} {
+  const submissions: CapturedPromptSubmission[] = [];
+  const previous = currentSubmissionListener;
+  currentSubmissionListener = (entry) => {
+    submissions.push(entry);
+    previous?.(entry);
+  };
+  try {
+    const result = run();
+    return { result, submissions };
+  } finally {
+    currentSubmissionListener = previous;
+  }
+}
+
 /** Resolves the client once pre-send work is done; runs after pending display. */
 export type PrepareChatSend = () => Promise<LycaonClient>;
 
@@ -421,6 +457,20 @@ export async function sendChatPrompt(
 
   // The host echoes the operation id as the user message id.
   const operationId = crypto.randomUUID();
+  let settleObserved: ((outcome: PromptSubmissionOutcome) => void) | null = null;
+  if (currentSubmissionListener) {
+    let settled = false;
+    let resolveOutcome!: (outcome: PromptSubmissionOutcome) => void;
+    const outcome = new Promise<PromptSubmissionOutcome>((resolve) => {
+      resolveOutcome = resolve;
+    });
+    settleObserved = (result) => {
+      if (settled) return;
+      settled = true;
+      resolveOutcome(result);
+    };
+    currentSubmissionListener({ sessionId, operationId, outcome });
+  }
   const admission = beginSessionModeAdmission(appStore, sessionId, opts?.mode);
   const kind = pendingPromptKind(appStore, sessionId);
   appStore.actions.addPendingSend(sessionId, {
@@ -471,6 +521,12 @@ export async function sendChatPrompt(
     });
     if (!isSameBackend()) {
       appStore.actions.removePendingSends(sessionId, [operationId]);
+      settleObserved?.({
+        kind: "rejected",
+        sessionId,
+        operationId,
+        reason: "Backend connection changed.",
+      });
       return;
     }
     // A replayed terminal submission remains a failure.
@@ -505,10 +561,22 @@ export async function sendChatPrompt(
     appStore.actions.patchPendingSend(sessionId, operationId, {
       state: "accepted",
     });
+    settleObserved?.({
+      kind: "accepted",
+      sessionId,
+      operationId,
+      messageId: accepted.message_id,
+    });
     void refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(
       () => undefined,
     );
   } catch (err) {
+    settleObserved?.({
+      kind: "rejected",
+      sessionId,
+      operationId,
+      reason: err instanceof Error ? err.message : String(err),
+    });
     appStore.actions.removePendingSends(sessionId, [operationId]);
     if (isSameBackend()) appStore.actions.releasePromptSubmission(sessionId, operationId);
     if ((!backendRead || isSameBackend()) && !(err instanceof DOMException && err.name === "AbortError")) {
@@ -516,6 +584,12 @@ export async function sendChatPrompt(
     }
     throw err;
   } finally {
+    settleObserved?.({
+      kind: "rejected",
+      sessionId,
+      operationId,
+      reason: "Prompt submission did not complete.",
+    });
     if (isSameBackend()) {
       const remember = () => {
         if (isSameBackend()) rememberSessionChatFromStore(appStore, { projectId, sessionId });

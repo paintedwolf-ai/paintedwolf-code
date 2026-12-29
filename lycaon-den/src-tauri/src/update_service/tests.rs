@@ -277,7 +277,7 @@ fn recovery_startup_can_discover_a_fix_without_confirming_the_installed_version(
     assert!(s.capabilities.can_download);
 }
 
-fn service_for_test() -> UpdateService {
+pub(super) fn service_for_test() -> UpdateService {
     UpdateService {
         inner: tokio::sync::Mutex::new(Inner {
             state: state(),
@@ -301,6 +301,43 @@ fn service_for_test() -> UpdateService {
         activation: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         _lease: None,
     }
+}
+#[tokio::test]
+async fn automatic_install_ready_revalidates_durable_preferences_and_fails_closed() {
+    let root = crate::test_support::TempDir::new("update-automatic-ready-durable");
+    let dir = root.join("updates");
+    std::fs::create_dir_all(&dir).unwrap();
+    let service = service_for_test();
+    {
+        let mut inner = service.inner.lock().await;
+        offered(&mut inner.state, "1.1.0", false, 0);
+        inner.state.staged_release_id = inner.state.candidate.as_ref().map(|c| c.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.automatic_updates_enabled = true;
+    }
+    // Legitimate first use with absent preferences file preserves automatic eligibility.
+    assert!(service.automatic_install_ready_with(true, &dir).await);
+
+    // Another instance disabling automatic updates in the shared profile stops automatic handoff.
+    persistence::write_preferences(
+        &dir,
+        &persistence::Preferences {
+            format_version: 2,
+            automatic_updates_enabled: false,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 0,
+        },
+    )
+    .unwrap();
+    assert!(!service.automatic_install_ready_with(true, &dir).await);
+
+    // Malformed present preferences fail closed for automatic handoff.
+    std::fs::write(dir.join("preferences.json"), b"{corrupt").unwrap();
+    assert!(!service.automatic_install_ready_with(true, &dir).await);
+
+    // Explicit manual restart remains available despite disabled or malformed automatic preference.
+    let inner = service.inner.lock().await;
+    assert!(inner.state.capabilities.can_restart_to_update);
 }
 #[tokio::test]
 async fn cancelling_a_check_releases_discovery_before_a_new_check_can_start() {

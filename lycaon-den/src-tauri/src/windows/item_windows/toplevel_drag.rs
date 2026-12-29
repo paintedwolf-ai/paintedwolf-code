@@ -105,6 +105,7 @@ mod tests {
                 assert_eq!(pw_toplevel_drag_test_disabled(), 1);
                 super::arm_source();
                 assert!(!super::active());
+                assert!(wl_proxy_marshal_flags(std::ptr::null_mut(), 0, std::ptr::null(), 1, 0).is_null());
                 assert!(wl_proxy_marshal_flags(std::ptr::null_mut(), 0, std::ptr::null(), 1, 0, 7u32).is_null());
                 super::finish();
             }

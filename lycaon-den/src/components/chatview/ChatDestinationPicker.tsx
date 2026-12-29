@@ -47,10 +47,16 @@ export function ChatDestinationPicker(props: Props) {
   const [sessions, setSessions] = createSignal<SessionSummary[]>([]);
   const [loadingProjects, setLoadingProjects] = createSignal(false);
   const [loadingSessions, setLoadingSessions] = createSignal(false);
-  const [creating, setCreating] = createSignal(false);
+  const [creatingRequestId, setCreatingRequestId] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [dialogEl, setDialogEl] = createSignal<HTMLDivElement | undefined>();
   let generation = 0;
+
+  const isRequestCurrent = (requestId: string) => request()?.id === requestId;
+  const creating = () => {
+    const currentId = request()?.id;
+    return currentId !== undefined && creatingRequestId() === currentId;
+  };
 
   // A window stop tears this global host down. Resolve the caller as cancelled
   // rather than leaving its staged operation waiting behind a dead window.
@@ -61,7 +67,8 @@ export function ChatDestinationPicker(props: Props) {
     dialogEl,
     {
       onEscape: () => {
-        if (!creating()) settleChatDestination(null);
+        const currentId = request()?.id;
+        if (currentId && !creating()) settleChatDestination(null, currentId);
       },
     },
   );
@@ -123,11 +130,11 @@ export function ChatDestinationPicker(props: Props) {
     void loadSessions(nextProjectId, gen);
   };
 
-  const createChat = async () => {
+  const createChat = async (requestId: string) => {
     const client = getLycaonClient();
     const selectedProjectId = projectId();
-    if (!client || !selectedProjectId || creating()) return;
-    setCreating(true);
+    if (!client || !selectedProjectId || !isRequestCurrent(requestId) || creatingRequestId() === requestId) return;
+    setCreatingRequestId(requestId);
     setError(null);
     try {
       const session = await createSessionForProject(client, selectedProjectId);
@@ -137,12 +144,16 @@ export function ChatDestinationPicker(props: Props) {
       };
       await recordCreatedSessionInRecents(props.recents, destination);
       await props.projectSessions.refresh();
+      if (!isRequestCurrent(requestId)) return;
       await openChatDestination(destination);
-      settleChatDestination(destination);
+      if (!isRequestCurrent(requestId)) return;
+      settleChatDestination(destination, requestId);
     } catch {
-      setError("Could not create a chat in this project.");
+      if (isRequestCurrent(requestId)) {
+        setError("Could not create a chat in this project.");
+      }
     } finally {
-      setCreating(false);
+      setCreatingRequestId((active) => (active === requestId ? null : active));
     }
   };
 
@@ -154,7 +165,7 @@ export function ChatDestinationPicker(props: Props) {
           data-testid="chat-destination-backdrop"
           onClick={(event) => {
             if (event.target === event.currentTarget && !creating()) {
-              settleChatDestination(null);
+              settleChatDestination(null, current.id);
             }
           }}
         >
@@ -174,7 +185,7 @@ export function ChatDestinationPicker(props: Props) {
                 class="den-dialog__close"
                 aria-label="Cancel"
                 disabled={creating()}
-                onClick={() => settleChatDestination(null)}
+                onClick={() => settleChatDestination(null, current.id)}
               >
                 ×
               </button>
@@ -239,7 +250,7 @@ export function ChatDestinationPicker(props: Props) {
                             settleChatDestination({
                               projectId: session.project_id,
                               sessionId: session.id,
-                            })
+                            }, current.id)
                           }
                         >
                           <span class="den-dialog__row-title">{chatTitle(session)}</span>
@@ -260,7 +271,7 @@ export function ChatDestinationPicker(props: Props) {
                 class="den-dialog__add"
                 data-testid="chat-destination-new"
                 disabled={!projectId() || creating()}
-                onClick={() => void createChat()}
+                onClick={() => void createChat(current.id)}
               >
                 {creating() ? "Creating…" : "New chat"}
               </DenButton>

@@ -29,11 +29,13 @@ export async function refreshModelPolicy(
   shouldApply: () => boolean,
   projectDir?: string,
   alwaysProjectScope?: boolean,
+  projectIdOverride?: string,
 ): Promise<void> {
   const { projectId } = resolveEditorSettingsScope(
     alwaysProjectScope,
     projectDir,
     projects,
+    projectIdOverride,
   );
   const [policy, effectivePolicy] = await Promise.all([
     client.getModelPolicySettings(projectId),
@@ -75,10 +77,10 @@ export async function loadSettingsPanel(
   projects: readonly Project[],
   panel: SettingsStorePanel,
   projectDir?: string,
-  opts?: { alwaysProjectScope?: boolean },
+  opts?: { alwaysProjectScope?: boolean; projectId?: string },
 ): Promise<void> {
   await store.load(client, panel, async () => {
-    const { projectId } = resolveEditorSettingsScope(opts?.alwaysProjectScope, projectDir, projects);
+    const { projectId } = resolveEditorSettingsScope(opts?.alwaysProjectScope, projectDir, projects, opts?.projectId);
     switch (panel) {
       case "providers": {
         const [providers, modelRuleWarnings, modelPolicy, effectiveModelPolicy] = await Promise.all([

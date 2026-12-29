@@ -32,16 +32,51 @@ r2_rest_object_stat() {
 import json, sys
 key = sys.argv[1]
 doc = json.load(sys.stdin)
-if not doc.get("success"):
-    sys.stderr.write("error: R2 list failed: %s\n" % json.dumps(doc.get("errors")))
+if not isinstance(doc, dict) or doc.get("success") is not True:
+    sys.stderr.write("error: R2 list failed: %s\n" % json.dumps(doc.get("errors") if isinstance(doc, dict) else doc))
     raise SystemExit(1)
-result = doc.get("result") or []
+if "result" not in doc or doc["result"] is None:
+    sys.stderr.write("error: R2 list missing result\n")
+    raise SystemExit(1)
+result = doc["result"]
 if isinstance(result, dict):
-    result = result.get("objects") or result.get("keys") or []
+    if "objects" in result:
+        result = result["objects"]
+    elif "keys" in result:
+        result = result["keys"]
+    else:
+        sys.stderr.write("error: R2 list result object missing objects/keys\n")
+        raise SystemExit(1)
+if not isinstance(result, list):
+    sys.stderr.write("error: R2 list returned an invalid shape\n")
+    raise SystemExit(1)
+if "result_info" in doc:
+    info = doc["result_info"]
+    if not isinstance(info, dict):
+        sys.stderr.write("error: R2 list returned an invalid result_info\n")
+        raise SystemExit(1)
+    if "is_truncated" in info and type(info["is_truncated"]) is not bool:
+        sys.stderr.write("error: R2 list returned a non-boolean is_truncated\n")
+        raise SystemExit(1)
+    if "cursor" in info and info["cursor"] is not None and not isinstance(info["cursor"], str):
+        sys.stderr.write("error: R2 list returned an invalid cursor\n")
+        raise SystemExit(1)
+else:
+    info = None
 for obj in result:
-    if isinstance(obj, dict) and obj.get("key") == key:
+    if not isinstance(obj, dict) or not isinstance(obj.get("key"), str) or not obj["key"]:
+        sys.stderr.write("error: R2 list returned an invalid entry\n")
+        raise SystemExit(1)
+    if obj["key"] == key:
         json.dump(obj, sys.stdout)
-        break
+        raise SystemExit(0)
+if info is not None:
+    if info.get("is_truncated") is True:
+        sys.stderr.write("error: R2 list truncated before establishing absence\n")
+        raise SystemExit(1)
+    if info.get("cursor"):
+        sys.stderr.write("error: R2 list returned ambiguous pagination cursor\n")
+        raise SystemExit(1)
 ' "${key}"
 }
 

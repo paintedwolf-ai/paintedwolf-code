@@ -72,6 +72,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const [checkpointRefocusPulse, setCheckpointRefocusPulse] = createSignal(0);
   let askDockSubmit: AskUserDockSubmitFn | undefined;
   const [askAnswerReady, setAskAnswerReady] = createSignal(false);
+  const [askChoiceEnterTarget, setAskChoiceEnterTarget] = createSignal<
+    ((target: EventTarget | null) => boolean) | null
+  >(null);
   /** Keeps minimized state across keyed dock mounts. */
   const [askMinimized, setAskMinimized] = createSignal(false);
 
@@ -181,9 +184,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   };
 
   const sendBlocked = () => Boolean(armedNeedsAgent()) && !pendingAsk() && !approvalRedirectCheckpoint();
-  const sendWithStreamFollow = async (
+  const handleComposerSend = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
-  ): Promise<boolean | void> => {
+  ): Promise<import("./Composer.tsx").ComposerSendResult> => {
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
     const hasUnsupportedAttachments = Boolean(
       (payload.attachments?.length ?? 0) > 0 || (payload.references?.length ?? 0) > 0,
@@ -191,19 +194,19 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     const pending = pendingAsk();
     if (pending) {
       // The draft survives while the question dock mounts.
-      if (!askDockSubmit) return false;
+      if (!askDockSubmit) return { consumed: "none" };
       const result = await askDockSubmit(
         payload.text ?? "",
         payload.secrets,
         hasUnsupportedAttachments,
       );
-      if (!result) return false;
+      if (!result) return { consumed: "none" };
       viewport.resumeFollowing();
-      if (result === "keep-draft") return false;
-      return;
+      if (result === "keep-draft") return { consumed: "none" };
+      return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
     }
 
-    // Composer direction rejects the active approval.
+    // Composer direction rejects the active approval without consuming staged non-secret attachments.
     const approval = approvalRedirectCheckpoint();
     if (approval) {
       if (hasUnsupportedAttachments) {
@@ -213,10 +216,10 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
         return false;
       }
       const direction = payload.text?.trim() ?? "";
-      if (!direction && !payload.secrets?.length) return false;
+      if (!direction && !payload.secrets?.length) return { consumed: "none" };
       const client = getLycaonClient();
-      if (!client) return false;
-      if (!checkpointKindKnown(approval.kind)) return false;
+      if (!client) return { consumed: "none" };
+      if (!checkpointKindKnown(approval.kind)) return { consumed: "none" };
       const denyWithDirection = (): Promise<void> => {
         switch (approval.kind) {
           case CHECKPOINT_KIND.CONTENT_APPLY:
@@ -234,14 +237,14 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
       try {
         await denyWithDirection();
         viewport.resumeFollowing();
-        return;
+        return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
       } catch (err) {
         chatNotices().reportError(err);
-        return false;
+        return { consumed: "none" };
       }
     }
 
-    if (armedNeedsAgent()) return false;
+    if (armedNeedsAgent()) return { consumed: "none" };
 
     const text = payload.text?.trim() ?? "";
     const armed = workflow.armed();
@@ -254,15 +257,24 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     });
     if (resolution.kind === "needs_agent") {
       chatNotices().reportError(new Error(WORKFLOW_NEEDS_AGENT_NOTICE));
-      return false;
+      return { consumed: "none" };
     }
     if (resolution.kind === "arm") {
       workflow.setArmed(resolution.armed);
-      return;
+      return { consumed: "text-only" };
     }
     workflow.clearArmed();
     clearPendingArmWorkflow();
     return sendPromptWithStreamFollow({ ...payload, text: resolution.text });
+  };
+
+  const sendWithStreamFollow = async (
+    payload: import("./Composer.tsx").ComposerSendPayload,
+  ): Promise<boolean | void> => {
+    const result = await handleComposerSend(payload);
+    if (result === false) return false;
+    if (typeof result === "object" && result !== null && result.consumed === "none") return false;
+    return true;
   };
 
   return { sendWithStreamFollow, resetAsk: () => setAskMinimized(false), render: () => (
@@ -395,6 +407,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                               viewport.resumeFollowing();
                             }}
                             onAnswerReadyChange={setAskAnswerReady}
+                            onChoiceEnterTargetChange={(fn) =>
+                              setAskChoiceEnterTarget(() => fn)
+                            }
                             minimized={askMinimized()}
                             onMinimizedChange={setAskMinimized}
                           />
@@ -457,12 +472,13 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 stopping={stopping()}
                 askPending={Boolean(pendingAsk())}
                 askAnswerReady={askAnswerReady()}
+                askChoiceEnterTarget={askChoiceEnterTarget()}
                 approvalRedirect={Boolean(approvalRedirectCheckpoint())}
                 activityLabel={stopping() ? "Stopping…" : composingLabel() ?? thinkingLabel()}
                 turnClock={effectiveTurnClock()}
                 externalContent={sessionHoldsExternalContent()}
                 sendBlocked={sendBlocked()}
-                onSend={sendWithStreamFollow}
+                onSend={handleComposerSend}
                 onStop={props.onStop}
               />
             }
