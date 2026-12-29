@@ -28,7 +28,8 @@ Always supply `handle: "<name>"` so the rendered canvas is preserved in session 
 
 ```json
 {
-  "markup": "<div class=\"kit-surface\" style=\"padding:16px; display:inline-flex\">...</div>",
+  "mime": "html",
+  "markup": "<div class=\"kit-surface\" style=\"padding:16px; display:inline-flex; align-items:center; gap:8px\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/></svg><span>Search commands…</span></div>",
   "viewport": { "width": 320, "height": 200 },
   "theme": "dark",
   "handle": "cmd-palette-chrome"

@@ -44,6 +44,18 @@ func TestLanguageCatalogRejectsIncompleteContracts(t *testing.T) {
 		{"missing effect mode", func(c *toolcontract.LanguageCatalog) { c.Commands[0].Effects[0].Mode = "" }},
 		{"unknown operation command", func(c *toolcontract.LanguageCatalog) { c.Tools[0].CommandForms = []string{"missing-command"} }},
 		{"unknown limit", func(c *toolcontract.LanguageCatalog) { c.Commands[0].Limits = append(c.Commands[0].Limits, "absent") }},
+		{"alias as required command", func(c *toolcontract.LanguageCatalog) {
+			for _, cmd := range c.Commands {
+				if len(cmd.Aliases) > 0 {
+					for i, req := range c.Language.RequiredCommands {
+						if req == cmd.Name {
+							c.Language.RequiredCommands[i] = cmd.Aliases[0]
+							return
+						}
+					}
+				}
+			}
+		}},
 		{"duplicate option", func(c *toolcontract.LanguageCatalog) {
 			for i := range c.Commands {
 				if len(c.Commands[i].Forms) > 0 {
