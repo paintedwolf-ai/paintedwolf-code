@@ -145,5 +145,15 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 			invalid: assessment("$defs", "integer", "[done]"),
 			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 10, Key: "submit_verdict.coverage_review"}},
 		},
+		{
+			name:  "worker-state-reasons-match-the-wire",
+			input: "lycaon/internal/workerstate/state.go",
+			files: map[string]string{
+				"lycaon/pkg/api/worker_state.go": "package api\ntype WorkerStateReason string\nconst Paused WorkerStateReason = \"paused\"\n",
+			},
+			valid:   "package workerstate\ntype Reason string\nconst Paused Reason = \"paused\"\n",
+			invalid: "package workerstate\ntype Reason string\nconst Paused Reason = \"paused\"\nconst Lost Reason = \"lost\"\n",
+			sites:   []invariants.Finding{{File: "internal/workerstate/state.go", Line: 4, Key: "lost"}},
+		},
 	})
 }

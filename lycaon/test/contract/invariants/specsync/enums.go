@@ -36,6 +36,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "redaction-sources-match-the-wire", Claim: "Internal redaction sources have wire values.", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "secret-screen-surfaces-match-the-wire", Claim: "Each approval secret surface on the wire is parsed by the screen and has complete presentation facts.", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
 	{Name: "retry-reasons-match-the-wire", Claim: "Provider retry reasons reach the wire through a cast, so both sides declare the same set.", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
+	{Name: "worker-state-reasons-match-the-wire", Claim: "Internal worker state reasons match wire WorkerStateReason values.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Reason"), invariants.Decl("pkg/api", "WorkerStateReason")}, Check: workerStateReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Claim: "Scanner slots keep the declared membership and display order in Go.", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Claim: "Wait kinds agree across the tool schema, host triggers and presentation catalog.", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Claim: "Verdict coverage properties and required sets agree with the wire.", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -148,6 +149,23 @@ func retryReasonsMatchTheWire(r *invariants.Run) {
 		return side
 	}
 	r.Agree(side(retryReasonsIn, "RetryReason"), side("pkg/api", "LLMRetryReason"))
+}
+
+// Worker roster and history projections cast internal workerstate.Reason onto
+// api.WorkerStateReason; every non-empty domain reason must match the wire enum
+// (which string-enums-match-openapi-and-types pins to OpenAPI and types.ts).
+func workerStateReasonsMatchTheWire(r *invariants.Run) {
+	domain := snib.Side{Name: "internal/workerstate Reason"}
+	for name, value := range stringConsts(r, "internal/workerstate", "Reason") {
+		if value != "" {
+			domain.Items = append(domain.Items, snib.GoItem(value, r.Declaration("internal/workerstate", name).Pos))
+		}
+	}
+	wire := snib.Side{Name: "pkg/api WorkerStateReason"}
+	for name, value := range stringConsts(r, "pkg/api", "WorkerStateReason") {
+		wire.Items = append(wire.Items, snib.GoItem(value, r.Declaration("pkg/api", name).Pos))
+	}
+	r.Agree(domain, wire)
 }
 
 type secretSurfaceViolationKind int
