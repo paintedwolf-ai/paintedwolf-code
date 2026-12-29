@@ -39,13 +39,19 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 			children = append(children, siteIndexLink{URL: loc, Title: sitemapTitle(loc), Date: parseWebDate(sm.LastMod)})
 		}
 		var out []siteIndexLink
+		loaded := 0
 		for _, child := range rankSiteLinks(children, rankPhrases) {
-			out = append(out, crawler.fetchSitemapLinks(ctx, child.URL, depth-1, rankPhrases)...)
-			if len(out) >= maxSitemapCached {
-				return out[:maxSitemapCached]
+			if loaded >= maxSitemapChildPages {
+				break
 			}
+			loaded++
+			out = append(out, crawler.fetchSitemapLinks(ctx, child.URL, depth-1, rankPhrases)...)
 		}
-		return out
+		ranked := rankSiteLinks(out, rankPhrases)
+		if len(ranked) > maxSitemapCached {
+			ranked = ranked[:maxSitemapCached]
+		}
+		return ranked
 	}
 	var set struct {
 		URLs []struct {
@@ -76,11 +82,12 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 			date = parseWebDate(u.News.PubDate)
 		}
 		out = append(out, siteIndexLink{URL: loc, Title: title, Date: date})
-		if len(out) >= maxSitemapCached {
-			break
-		}
 	}
-	return out
+	ranked := rankSiteLinks(out, rankPhrases)
+	if len(ranked) > maxSitemapCached {
+		ranked = ranked[:maxSitemapCached]
+	}
+	return ranked
 }
 
 // rankIndexCandidates orders cached site candidates for a query without mutating
@@ -181,6 +188,7 @@ const maxSnippetLen = 320
 const (
 	maxSitemapFetch       = 100
 	maxSitemapCached      = 2000
+	maxSitemapChildPages  = 10
 	maxSitemapIndexDepth  = 2
 	maxRobotsSitemaps     = 5
 	maxRSSItems           = 30
