@@ -49,6 +49,38 @@ type PathEntry struct {
 	// RootID is the attached project root the path was recorded against.
 	// Empty on legacy manifests and session-artifact paths.
 	RootID string `json:"root_id,omitempty"`
+	// Path is the root-relative path when the manifest key is root-scoped.
+	Path string `json:"path,omitempty"`
+}
+
+func entryKey(rootID, rel string) string {
+	rootID = strings.TrimSpace(rootID)
+	rel = NormalizePath(rel)
+	if rel == "" {
+		return ""
+	}
+	if rootID == "" {
+		return rel
+	}
+	return rootID + "\x00" + rel
+}
+
+func parseEntryKey(key, entryRoot, entryPath string) (rootID, rel string) {
+	rootID = strings.TrimSpace(entryRoot)
+	rel = strings.TrimSpace(entryPath)
+	if idx := strings.IndexByte(key, 0); idx >= 0 {
+		if rootID == "" {
+			rootID = strings.TrimSpace(key[:idx])
+		}
+		if rel == "" {
+			rel = key[idx+1:]
+		}
+		return rootID, rel
+	}
+	if rel == "" {
+		rel = key
+	}
+	return rootID, rel
 }
 
 // Manifest is the sealed pre-turn state for one prompt anchor.
@@ -155,7 +187,8 @@ func skipCheckpointPath(rel string) bool {
 	return strings.HasPrefix(rel, "../") || rel == ".." || filepath.IsAbs(rel)
 }
 
-// Open starts a copy-on-write checkpoint for one prompt.
+// Open starts a copy-on-write checkpoint for one prompt, or resumes an existing
+// checkpoint for the same session and anchor without overwriting it.
 func (s *Store) Open(ctx context.Context, sessionID, anchorMessageID string) (*Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -169,6 +202,17 @@ func (s *Store) Open(ctx context.Context, sessionID, anchorMessageID string) (*M
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	anchorMessageID = strings.TrimSpace(anchorMessageID)
+	if existing, err := s.Load(ctx, sessionID, anchorMessageID); err == nil && existing != nil {
+		if existing.Paths == nil {
+			existing.Paths = make(map[string]PathEntry)
+		}
+		if err := os.MkdirAll(dir, checkpointDirPerm); err != nil {
+			return nil, err
+		}
+		return existing, nil
+	} else if err != nil && !errors.Is(err, checkpointrefs.ErrMissing) {
+		return nil, err
+	}
 	man := &Manifest{
 		Version:         ManifestVersion,
 		SessionID:       sessionID,
@@ -186,8 +230,14 @@ func (s *Store) Open(ctx context.Context, sessionID, anchorMessageID string) (*M
 	return man, nil
 }
 
-// CapturePreImage records the first pre-turn state for a path.
+// CapturePreImage records the first pre-turn state for a path in the store's primary directory.
 func (s *Store) CapturePreImage(ctx context.Context, sessionID, anchorMessageID, rel, rootID string) error {
+	return s.CapturePreImageInDir(ctx, sessionID, anchorMessageID, rel, rootID, "")
+}
+
+// CapturePreImageInDir records the first pre-turn state for a path in sourceDir
+// (defaulting to the store's primary project directory when empty).
+func (s *Store) CapturePreImageInDir(ctx context.Context, sessionID, anchorMessageID, rel, rootID, sourceDir string) error {
 	if s == nil {
 		return nil
 	}
@@ -197,35 +247,44 @@ func (s *Store) CapturePreImage(ctx context.Context, sessionID, anchorMessageID,
 	if rel == "" || skipCheckpointPath(rel) {
 		return nil
 	}
+	rootID = strings.TrimSpace(rootID)
+	key := entryKey(rootID, rel)
 	man, err := s.Load(ctx, sessionID, anchorMessageID)
 	if err != nil {
 		return err
 	}
-	if _, done := man.Paths[rel]; done {
+	if man.Truncated {
+		return nil
+	}
+	if _, done := man.Paths[key]; done {
 		return nil
 	}
 	for _, skipped := range man.Skipped {
-		if skipped == rel {
+		if skipped == key {
 			return nil
 		}
 	}
 	if len(man.Paths) >= MaxPaths {
-		if man.Truncated {
-			return nil
-		}
 		man.Truncated = true
 		return s.write(ctx, man)
 	}
-	entry, skip, err := s.capturePath(ctx, rel)
+	captureDir := strings.TrimSpace(sourceDir)
+	if captureDir == "" {
+		captureDir = s.projectDir
+	}
+	entry, skip, err := s.capturePath(ctx, captureDir, rel)
 	if err != nil {
 		return err
 	}
-	entry.RootID = strings.TrimSpace(rootID)
+	entry.RootID = rootID
+	if rootID != "" {
+		entry.Path = rel
+	}
 	if skip {
-		man.Skipped = append(man.Skipped, rel)
+		man.Skipped = append(man.Skipped, key)
 		sort.Strings(man.Skipped)
 	} else {
-		man.Paths[rel] = entry
+		man.Paths[key] = entry
 	}
 	return s.write(ctx, man)
 }
@@ -296,12 +355,12 @@ func (s *Store) captureLimit() int64 {
 }
 
 // capturePath snapshots readable regular files within the byte cap.
-func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
+func (s *Store) capturePath(ctx context.Context, rootDir, rel string) (entry PathEntry, skip bool, err error) {
 	cleanRel := filepath.Clean(filepath.FromSlash(rel))
 	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
 		return PathEntry{}, true, nil
 	}
-	root, openRootErr := os.OpenRoot(s.projectDir)
+	root, openRootErr := os.OpenRoot(rootDir)
 	if errors.Is(openRootErr, os.ErrNotExist) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}

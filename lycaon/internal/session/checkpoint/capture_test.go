@@ -1,9 +1,17 @@
 package checkpoint
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -48,5 +56,102 @@ func TestCheckpointCaptureSerializesFirstTouchesAndReset(t *testing.T) {
 	}
 	if _, ok := manifest.Paths["main.go"]; !ok {
 		t.Fatal("concurrent touches lost the file")
+	}
+}
+
+func TestCheckpointMultiRootSamePathDifferentContentsAndCoverage(t *testing.T) {
+	t.Parallel()
+	store, dirA := newTestCheckpointStore(t)
+	dirB := t.TempDir()
+	writeProjectFile(t, dirA, "shared.txt", "from-root-a")
+	writeProjectFile(t, dirB, "shared.txt", "from-root-b")
+
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+	capture.RecordPathInDir(t.Context(), store, "session", "root-a", dirA, "shared.txt")
+	capture.RecordPathInDir(t.Context(), store, "session", "root-b", dirB, "shared.txt")
+
+	manifest, err := store.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load anchor", err)
+	if len(manifest.Paths) != 2 {
+		t.Fatalf("manifest paths = %d, want 2: %+v", len(manifest.Paths), manifest.Paths)
+	}
+	entryA := manifest.Paths[entryKey("root-a", "shared.txt")]
+	entryB := manifest.Paths[entryKey("root-b", "shared.txt")]
+	blobA, err := store.objects.GetSHA(entryA.SHA256)
+	testutil.FailErr(t, "read root-a blob", err)
+	blobB, err := store.objects.GetSHA(entryB.SHA256)
+	testutil.FailErr(t, "read root-b blob", err)
+	if string(blobA) != "from-root-a" || string(blobB) != "from-root-b" {
+		t.Fatalf("blobs = (%q, %q), want (from-root-a, from-root-b)", blobA, blobB)
+	}
+
+	proj := &project.Project{
+		Roots: []project.Root{
+			{ID: "root-a", Path: dirA},
+			{ID: "root-b", Path: dirB},
+		},
+	}
+	op := &sourcerewind.Operation{}
+	// Both folders still match their captured pre-images: coverage passes.
+	if err := CheckCoverage(t.Context(), store.references, proj, "session", []string{"anchor"}, op); err != nil {
+		t.Fatalf("unchanged multi-root coverage failed: %v", err)
+	}
+
+	// Mutating only root-b must block rewind with root-b/shared.txt, not root-a.
+	writeProjectFile(t, dirB, "shared.txt", "mutated-root-b")
+	err = CheckCoverage(t.Context(), store.references, proj, "session", []string{"anchor"}, op)
+	var blocked *sourceledger.RewindBlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("expected RewindBlockedError, got %v", err)
+	}
+	if len(blocked.Issues) != 1 || blocked.Issues[0].RootID != "root-b" || blocked.Issues[0].Path != "shared.txt" || blocked.Issues[0].Code != "unrecorded_change" {
+		t.Fatalf("issues = %+v, want single root-b/shared.txt unrecorded_change", blocked.Issues)
+	}
+}
+
+type failOncePutRefs struct {
+	References
+	failNextPut bool
+}
+
+func (f *failOncePutRefs) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
+	if f.failNextPut {
+		f.failNextPut = false
+		return errors.New("simulated checkpoint write failure")
+	}
+	return f.References.PutCheckpoint(ctx, root, session, anchor, sealed, manifest, objects)
+}
+
+func TestCheckpointFailedCaptureMarksIncompleteAndNeverRecapturesAfterReload(t *testing.T) {
+	t.Parallel()
+	baseStore, dir := newTestCheckpointStore(t)
+	refs := &failOncePutRefs{References: baseStore.references}
+	store := New(baseStore.stateRoot, dir, refs)
+
+	writeProjectFile(t, dir, "main.go", "original")
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+
+	// Fail the pre-image save; the checkpoint must be marked incomplete.
+	refs.failNextPut = true
+	capture.RecordPath(t.Context(), store, "session", "", "main.go")
+
+	// Mutate the file, simulate reload with a fresh Capture, and re-open/touch.
+	writeProjectFile(t, dir, "main.go", "mutated-after-failure")
+	var reloaded Capture
+	testutil.FailErr(t, "reopen after reload", reloaded.Open(t.Context(), store, "session", "anchor"))
+	reloaded.RecordPath(t.Context(), store, "session", "", "main.go")
+
+	manifest, err := store.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load anchor", err)
+	if !manifest.Truncated {
+		t.Fatal("failed capture did not mark checkpoint truncated/incomplete")
+	}
+	if _, captured := manifest.Paths["main.go"]; captured {
+		t.Fatalf("mutated file was captured after failed save and reload: %+v", manifest.Paths["main.go"])
+	}
+	if _, err := os.Stat(filepath.Join(dir, "main.go")); err != nil {
+		t.Fatalf("stat main.go: %v", err)
 	}
 }

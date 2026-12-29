@@ -188,8 +188,8 @@ func (r *Registry) start(ctx context.Context, spec Spec, fn Func) (*call, error)
 	}
 	var running []string
 	for _, existing := range state.calls {
-		if existing.held && existing.settled == nil {
-			if existing.tool == spec.Tool && existing.digest == spec.ArgsDigest {
+		if existing.settled == nil {
+			if existing.held && existing.tool == spec.Tool && existing.digest == spec.ArgsDigest {
 				return nil, &DuplicateError{Handle: existing.handle}
 			}
 			running = append(running, existing.handle)

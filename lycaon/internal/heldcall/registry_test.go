@@ -315,3 +315,62 @@ func TestDisposeSessionCancelsAndForgetsHeldCalls(t *testing.T) {
 		testutil.FailErr(t, "close", err)
 	}
 }
+
+func TestCapacityReservesSlotAtStartAndReleasesWhenFinishedInTime(t *testing.T) {
+	registry := New(nil, nil)
+	releaseHeld := make(chan struct{})
+	defer close(releaseHeld)
+
+	// Fill 3 of the 4 held-call slots.
+	for i := range MaxRunningPerSession - 1 {
+		outcome, err := registry.Run(t.Context(), spec("find", string(rune('a'+i)), 5*time.Millisecond), blocked(releaseHeld))
+		testutil.FailErr(t, "seed held call", err)
+		if outcome.Handle == "" {
+			t.Fatalf("seed %d did not hold", i)
+		}
+	}
+
+	// Start two calls concurrently for the single remaining slot: one must enter
+	// and the second must fail with CapacityError rather than both passing.
+	entered := make(chan struct{}, 2)
+	releaseFourth := make(chan struct{})
+	type runRes struct {
+		outcome Outcome
+		err     error
+	}
+	results := make(chan runRes, 2)
+	for i := range 2 {
+		digest := string(rune('x' + i))
+		go func() {
+			out, err := registry.Run(t.Context(), spec("grep", digest, time.Second), func(ctx context.Context) Settled {
+				entered <- struct{}{}
+				<-releaseFourth
+				return Settled{Content: "done", Outcome: api.ToolResultOutcomeCompleted}
+			})
+			results <- runRes{outcome: out, err: err}
+		}()
+	}
+
+	// Wait until the admitted fourth call is running and the fifth has been rejected.
+	<-entered
+	firstDone := <-results
+	var capErr *CapacityError
+	if !errors.As(firstDone.err, &capErr) {
+		t.Fatalf("second concurrent call err = %v, want CapacityError", firstDone.err)
+	}
+
+	// Let the fourth call finish within its budget; its reserved slot must be released.
+	close(releaseFourth)
+	secondDone := <-results
+	testutil.FailErr(t, "fourth call", secondDone.err)
+	if secondDone.outcome.Settled == nil || secondDone.outcome.Handle != "" {
+		t.Fatalf("fourth call outcome = %+v, want inline settled", secondDone.outcome)
+	}
+
+	// A new call now succeeds because the fourth call released its slot.
+	after, err := registry.Run(t.Context(), spec("grep", "after", time.Second), done("ok"))
+	testutil.FailErr(t, "call after release", err)
+	if after.Settled == nil || after.Settled.Content != "ok" {
+		t.Fatalf("after outcome = %+v, want ok", after)
+	}
+}

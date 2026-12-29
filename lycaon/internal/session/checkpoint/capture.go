@@ -20,10 +20,11 @@ type Capture struct {
 func (c *Capture) Open(ctx context.Context, store *Store, rootID, anchorID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, err := store.Open(ctx, rootID, anchorID); err != nil {
+	man, err := store.Open(ctx, rootID, anchorID)
+	if err != nil {
 		return err
 	}
-	c.mutations.Clear(rootID)
+	c.mutations.SeedFromManifest(rootID, man)
 	c.anchors.Store(rootID, anchorID)
 	return nil
 }
@@ -36,19 +37,25 @@ func (c *Capture) Reset(rootID string) {
 }
 
 func (c *Capture) RecordPath(ctx context.Context, store *Store, rootID, projectRootID, path string) {
+	c.RecordPathInDir(ctx, store, rootID, projectRootID, "", path)
+}
+
+func (c *Capture) RecordPathInDir(ctx context.Context, store *Store, rootID, projectRootID, rootDir, path string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	anchor, _ := c.anchors.Load(rootID)
 	if anchor == "" {
 		return
 	}
-	first, overflowed := c.mutations.RecordPrimaryTouch(rootID, path)
+	first, overflowed := c.mutations.RecordPrimaryTouchForRoot(rootID, projectRootID, path)
 	if overflowed {
 		_ = store.MarkTruncated(ctx, rootID, anchor)
 		return
 	}
 	if first {
-		_ = store.CapturePreImage(ctx, rootID, anchor, path, projectRootID)
+		if err := store.CapturePreImageInDir(ctx, rootID, anchor, path, projectRootID, rootDir); err != nil {
+			_ = store.MarkTruncated(ctx, rootID, anchor)
+		}
 	}
 }
 
@@ -88,12 +95,17 @@ type mutationLedger struct {
 // RecordPrimaryTouch reports whether relPath needs a pre-image.
 // overflowed fires once when the checkpoint reaches its path limit.
 func (l *mutationLedger) RecordPrimaryTouch(sessionID, relPath string) (first, overflowed bool) {
+	return l.RecordPrimaryTouchForRoot(sessionID, "", relPath)
+}
+
+// RecordPrimaryTouchForRoot reports whether (projectRootID, relPath) needs a pre-image.
+func (l *mutationLedger) RecordPrimaryTouchForRoot(sessionID, projectRootID, relPath string) (first, overflowed bool) {
 	if l == nil {
 		return false, false
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	relPath = NormalizePath(relPath)
-	if sessionID == "" || relPath == "" {
+	key := entryKey(projectRootID, relPath)
+	if sessionID == "" || key == "" {
 		return false, false
 	}
 	if l.bySession == nil {
@@ -107,7 +119,7 @@ func (l *mutationLedger) RecordPrimaryTouch(sessionID, relPath string) (first, o
 		paths = make(map[string]struct{})
 		l.bySession[sessionID] = paths
 	}
-	if _, dup := paths[relPath]; dup {
+	if _, dup := paths[key]; dup {
 		return false, false
 	}
 	if len(paths) >= MaxPaths {
@@ -117,8 +129,40 @@ func (l *mutationLedger) RecordPrimaryTouch(sessionID, relPath string) (first, o
 		l.reportedOverflow[sessionID] = true
 		return false, true
 	}
-	paths[relPath] = struct{}{}
+	paths[key] = struct{}{}
 	return true, false
+}
+
+// SeedFromManifest resets sessionID's interval and populates it from an existing manifest.
+func (l *mutationLedger) SeedFromManifest(sessionID string, man *Manifest) {
+	if l == nil {
+		return
+	}
+	l.Clear(sessionID)
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || man == nil {
+		return
+	}
+	if len(man.Paths) == 0 && len(man.Skipped) == 0 && !man.Truncated {
+		return
+	}
+	if l.bySession == nil {
+		l.bySession = make(map[string]map[string]struct{})
+	}
+	if l.reportedOverflow == nil {
+		l.reportedOverflow = make(map[string]bool)
+	}
+	paths := make(map[string]struct{}, len(man.Paths)+len(man.Skipped))
+	for key := range man.Paths {
+		paths[key] = struct{}{}
+	}
+	for _, key := range man.Skipped {
+		paths[key] = struct{}{}
+	}
+	l.bySession[sessionID] = paths
+	if man.Truncated {
+		l.reportedOverflow[sessionID] = true
+	}
 }
 
 // Clear starts a new capture interval for sessionID.

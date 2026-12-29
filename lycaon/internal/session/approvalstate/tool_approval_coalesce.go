@@ -78,29 +78,30 @@ func (r *ToolApprovalCoalesce) Begin(chatSessionID, grantKey string) (ToolApprov
 	grantKey = strings.TrimSpace(grantKey)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	g := r.guards(chat)
 	if grantKey != "" {
-		if entry, pending := g.pending[grantKey]; pending && entry != nil {
+		deadline := time.Now().Add(mintWaitTimeout)
+		for {
+			g := r.guards(chat)
+			entry, pending := g.pending[grantKey]
+			if !pending || entry == nil {
+				g.pending[grantKey] = newMintReservation()
+				return ToolApprovalCoalesceMint, "", nil
+			}
 			if id := strings.TrimSpace(entry.checkpointID); id != "" {
 				return ToolApprovalCoalesceJoin, id, nil
+			}
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				// Abandoned reservation timed out — replace it and mint.
+				g.pending[grantKey] = newMintReservation()
+				return ToolApprovalCoalesceMint, "", nil
 			}
 			// Wait for the matching card’s ID before reserving another.
 			ready := entry.ready
 			r.mu.Unlock()
-			waitForMintReservation(ready)
+			waitForMintReservation(ready, remaining)
 			r.mu.Lock()
-			if cur, ok := r.guards(chat).pending[grantKey]; ok && cur != nil {
-				if id := strings.TrimSpace(cur.checkpointID); id != "" {
-					return ToolApprovalCoalesceJoin, id, nil
-				}
-			}
-			// Mint aborted — this caller takes over and reserves the next mint.
-			r.guards(chat).pending[grantKey] = newMintReservation()
-			return ToolApprovalCoalesceMint, "", nil
 		}
-	}
-	if grantKey != "" {
-		g.pending[grantKey] = newMintReservation()
 	}
 	return ToolApprovalCoalesceMint, "", nil
 }
@@ -113,11 +114,11 @@ func newMintReservation() *toolApprovalPending {
 }
 
 // Card creation waits outside r.mu so registration can acquire the lock.
-func waitForMintReservation(ready chan struct{}) {
-	if ready == nil {
+func waitForMintReservation(ready chan struct{}, wait time.Duration) {
+	if ready == nil || wait <= 0 {
 		return
 	}
-	timer := time.NewTimer(mintWaitTimeout)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-ready:
