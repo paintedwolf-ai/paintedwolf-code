@@ -47,16 +47,20 @@ class VacuousPassMainTests(unittest.TestCase):
 
     def test_cf05_change_feed_main_exits_nonzero_when_family_executes_zero_cases(self):
         fake_sidecar = mock.MagicMock()
-        fake_sidecar.client = mock.MagicMock()
+        fake_sidecar.url = "http://127.0.0.1:1"
+        fake_sidecar.token = "tok"
         fake_sidecar.launch_receipt.return_value = {"status": "ok"}
         fake_prov = mock.MagicMock()
+        fake_prov.harness_commit = "c" * 40
+        fake_prov.harness_tree = "d" * 40
         fake_prov.to_dict.return_value = {"source": "test"}
 
         with tempfile.TemporaryDirectory() as tmp:
             with ExitStack() as stack:
                 stack.enter_context(mock.patch.object(cf05_change_feed, "collect_run_provenance", return_value=fake_prov))
                 stack.enter_context(mock.patch.object(cf05_change_feed, "load_repo_boundary_config", return_value=mock.MagicMock()))
-                stack.enter_context(mock.patch.object(cf05_change_feed, "CF05Sidecar", return_value=fake_sidecar))
+                stack.enter_context(mock.patch.object(cf05_change_feed, "start_isolated_sidecar", return_value=fake_sidecar))
+                stack.enter_context(mock.patch.object(cf05_change_feed, "CF05SidecarClient", return_value=mock.MagicMock()))
                 stack.enter_context(mock.patch.object(cf05_change_feed, "run_family_suite", return_value=[]))
                 stack.enter_context(mock.patch.object(cf05_change_feed, "write_evidence_manifest"))
                 stack.enter_context(mock.patch.object(sys, "stdout", io.StringIO()))
