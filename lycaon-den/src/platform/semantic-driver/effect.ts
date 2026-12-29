@@ -190,6 +190,7 @@ export async function endEffect(opts: { id?: number } = {}): Promise<Json> {
 
   const { changes, total } = changedAttributes(rec);
   const requests = requestsSince(rec.requestSeq);
+  const requestsTotal = Math.max(requests.length, requestSeq() - rec.requestSeq);
   const out: Json = {
     ok: true,
     dom_changes: rec.records,
@@ -199,7 +200,7 @@ export async function endEffect(opts: { id?: number } = {}): Promise<Json> {
     nodes_removed: rec.removed || undefined,
     text_changes: rec.text || undefined,
     requests: requests.length ? requests.slice(0, MAX_REQUEST_REPORT) : undefined,
-    requests_total: requests.length > MAX_REQUEST_REPORT ? requests.length : undefined,
+    requests_total: requestsTotal > MAX_REQUEST_REPORT ? requestsTotal : undefined,
     target_after: aimedAfter(rec),
   };
   if (location.href !== rec.url) out.url = { before: rec.url.slice(0, MAX_REQUEST_URL), after: location.href.slice(0, MAX_REQUEST_URL) };

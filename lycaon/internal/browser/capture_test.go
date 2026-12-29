@@ -621,6 +621,158 @@ func TestConsoleLineWithoutScreeningIsWithheld(t *testing.T) {
 	}
 }
 
+func TestCaptureInstallsDriverHooksBeforeDOMContentLoaded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser capture")
+	}
+	browsertest.SkipIfNoBrowser(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/early", "/after-dcl":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><script>
+window.__driverEarly = typeof window.__lycaonDriver === "object" && typeof window.__lycaonPending === "number";
+window.__earlyXhr = new XMLHttpRequest();
+window.__earlyXhr.open("GET", "/early");
+document.addEventListener("DOMContentLoaded", () => {
+  window.__driverAtDCL = typeof window.__lycaonDriver === "object" && typeof window.__lycaonPending === "number";
+  window.__earlyXhr.send();
+  const after = new XMLHttpRequest();
+  after.open("GET", "/after-dcl");
+  after.send();
+});
+</script></head><body><h1>Early Hooks</h1></body></html>`))
+		}
+	}))
+	defer srv.Close()
+
+	pool := newCaptureTestPool("")
+	defer pool.Close()
+	var probe struct {
+		DriverEarly bool     `json:"driverEarly"`
+		DriverAtDCL bool     `json:"driverAtDCL"`
+		Pending     int      `json:"pending"`
+		URLs        []string `json:"urls"`
+	}
+	var heldPage *HeldPage
+	var evalErr error
+	_, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
+		URL:    srv.URL,
+		Width:  400,
+		Height: 300,
+		Wait:   DefaultWaitIdle,
+		Preview: &CapturePreview{
+			Attach: func(held *HeldPage) {
+				heldPage = held
+			},
+			Detach: func() {
+				if heldPage == nil {
+					return
+				}
+				res, e := heldPage.Page.Eval(`() => ({
+					driverEarly: Boolean(window.__driverEarly),
+					driverAtDCL: Boolean(window.__driverAtDCL),
+					pending: window.__lycaonPending ?? -1,
+					urls: (window.__lycaonRequests?.log ?? []).map((r) => r.url),
+				})`)
+				if e != nil {
+					evalErr = e
+					return
+				}
+				evalErr = res.Value.Unmarshal(&probe)
+			},
+		},
+	})
+	testutil.FailErr(t, "capture early hooks page", err)
+	testutil.FailErr(t, "read early hooks probe", evalErr)
+	if !probe.DriverEarly || !probe.DriverAtDCL {
+		t.Fatalf("driver not present before/at DOMContentLoaded: %+v", probe)
+	}
+	if probe.Pending != 0 {
+		t.Fatalf("pending after waitIdle = %d, want 0", probe.Pending)
+	}
+	var sawEarly, sawAfter bool
+	for _, u := range probe.URLs {
+		if u == "/early" {
+			sawEarly = true
+		}
+		if u == "/after-dcl" {
+			sawAfter = true
+		}
+	}
+	if !sawEarly || !sawAfter {
+		t.Fatalf("tracked request URLs = %v, want both /early and /after-dcl", probe.URLs)
+	}
+}
+
+func TestCaptureTreatsVisibilityHiddenHTMLAsNotVisible(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser capture")
+	}
+	browsertest.SkipIfNoBrowser(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><body>
+<div data-testid="only-hidden" style="visibility:hidden;width:120px;height:30px">Hidden Only</div>
+<button data-testid="dup-target" id="hidden-first" style="visibility:hidden;width:120px;height:30px">Hidden First</button>
+<button data-testid="dup-target" id="visible-second" style="width:120px;height:30px">Visible Second</button>
+</body></html>`))
+	}))
+	defer srv.Close()
+
+	pool := newCaptureTestPool("")
+	defer pool.Close()
+	var heldPage *HeldPage
+	var probe struct {
+		HiddenGoneOK   bool   `json:"hiddenGoneOk"`
+		VisibleFoundOK bool   `json:"visibleFoundOk"`
+		AimedID        string `json:"aimedId"`
+	}
+	var evalErr error
+	_, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
+		URL:    srv.URL,
+		Width:  400,
+		Height: 300,
+		Wait:   DefaultWaitIdle,
+		Preview: &CapturePreview{
+			Attach: func(held *HeldPage) {
+				heldPage = held
+			},
+			Detach: func() {
+				if heldPage == nil {
+					return
+				}
+				res, e := heldPage.Page.Eval(`async () => {
+					const gone = await window.__lycaonDriver.waitFor({ selector: '[data-testid="only-hidden"]', gone: true, timeout_ms: 500 });
+					const found = await window.__lycaonDriver.waitFor({ selector: '[data-testid="dup-target"]', timeout_ms: 500 });
+					const aimed = await window.__lycaonDriver.aim({ testid: 'dup-target', timeout_ms: 500 });
+					return {
+						hiddenGoneOk: Boolean(gone && gone.ok),
+						visibleFoundOk: Boolean(found && found.ok),
+						aimedId: aimed && aimed.target ? String(aimed.target.id || '') : '',
+					};
+				}`)
+				if e != nil {
+					evalErr = e
+					return
+				}
+				evalErr = res.Value.Unmarshal(&probe)
+			},
+		},
+	})
+	testutil.FailErr(t, "capture visibility hidden page", err)
+	testutil.FailErr(t, "evaluate visibility hidden probe", evalErr)
+	if !probe.HiddenGoneOK {
+		t.Fatalf("visibility:hidden element did not satisfy waitFor(gone=true): %+v", probe)
+	}
+	if !probe.VisibleFoundOK || probe.AimedID != "visible-second" {
+		t.Fatalf("hidden first match followed by visible match = %+v, want visibleFoundOk=true aimedId=visible-second", probe)
+	}
+}
+
 // assertNoFailedRequests requires every request a capture made to have been answered.
 func assertNoFailedRequests(t *testing.T, label string, network []NetworkRecord) {
 	t.Helper()
