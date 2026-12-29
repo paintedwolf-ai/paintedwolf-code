@@ -395,4 +395,97 @@ describe("ProvidersPanel add-form credential mode", () => {
     // Cancelling leaves the entered key unsaved.
     expect(replaceProviderCredential).not.toHaveBeenCalled();
   });
+
+  it("ignores an in-flight add save after Change kind resets the form in either completion order", async () => {
+    for (const order of ["old-first", "new-first"] as const) {
+      let resolveFirstCreate!: (value: unknown) => void;
+      const firstCreate = new Promise((resolve) => {
+        resolveFirstCreate = resolve;
+      });
+      let resolveSecondCreate!: (value: unknown) => void;
+      const secondCreate = new Promise((resolve) => {
+        resolveSecondCreate = resolve;
+      });
+      const createProvider = vi.fn()
+        .mockReturnValueOnce(firstCreate)
+        .mockReturnValueOnce(secondCreate);
+      const replaceProviderCredential = vi.fn().mockResolvedValue({});
+      const listProviders = vi.fn().mockResolvedValue({ providers: [] });
+      const settingsStore = createSettingsStore({ providers: [] });
+
+      const { unmount } = render(() => (
+        <ProvidersPanel
+          client={
+            {
+              listProviders,
+              listProviderKinds: vi.fn().mockResolvedValue(kinds),
+              createProvider,
+              replaceProviderCredential,
+              deleteProviderCredential: vi.fn(),
+              deleteProvider: vi.fn(),
+            } as never
+          }
+          settingsStore={settingsStore}
+          providers={[]}
+          onRemoveProvider={() => undefined}
+        />
+      ));
+
+      try {
+        fireEvent.click(await screen.findByTestId("providers-add"));
+        fireEvent.click(await screen.findByTestId("add-provider-kind-fireworks"));
+        fireEvent.input(await screen.findByTestId("add-provider-label"), {
+          target: { value: "First Provider" },
+        });
+        fireEvent.input(screen.getByTestId("add-provider-api-key"), {
+          target: { value: "first-key" },
+        });
+        fireEvent.click(screen.getByTestId("add-provider-btn"));
+        await waitFor(() => expect(createProvider).toHaveBeenCalledTimes(1));
+
+        // Change kind while the first save is still in flight.
+        fireEvent.click(screen.getByTestId("add-provider-change-kind"));
+        fireEvent.click(await screen.findByTestId("add-provider-kind-ollama"));
+        fireEvent.input(await screen.findByTestId("add-provider-label"), {
+          target: { value: "Second Provider" },
+        });
+
+        if (order === "old-first") {
+          resolveFirstCreate({ id: "first-provider" });
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+
+          // The old save must not clear or close the new form.
+          expect(screen.queryByTestId("providers-add-dialog")).not.toBeNull();
+          expect((screen.getByTestId("add-provider-label") as HTMLInputElement).value).toBe(
+            "Second Provider",
+          );
+          expect(replaceProviderCredential).not.toHaveBeenCalled();
+
+          // Submitting the new form still succeeds cleanly.
+          fireEvent.click(screen.getByTestId("add-provider-btn"));
+          await waitFor(() => expect(createProvider).toHaveBeenCalledTimes(2));
+          resolveSecondCreate({ id: "second-provider" });
+          await waitFor(() => expect(screen.queryByTestId("providers-add-dialog")).toBeNull());
+        } else {
+          // Submit the new form, let the new save finish first, then resolve the old save.
+          fireEvent.click(screen.getByTestId("add-provider-btn"));
+          await waitFor(() => expect(createProvider).toHaveBeenCalledTimes(2));
+          resolveSecondCreate({ id: "second-provider" });
+          await waitFor(() => expect(screen.queryByTestId("providers-add-dialog")).toBeNull());
+
+          resolveFirstCreate({ id: "first-provider" });
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+
+          expect(replaceProviderCredential).not.toHaveBeenCalled();
+          expect(screen.queryByTestId("providers-add-dialog")).toBeNull();
+        }
+      } finally {
+        unmount();
+      }
+    }
+  });
 });

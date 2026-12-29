@@ -95,6 +95,7 @@ export function WebResearchProvidersPanel(props: Props) {
   const drafts = new Map<string, ProviderCardDraft>();
   const testVersions = new Map<string, number>();
   let directTestVersion = 0;
+  let statusSequence = 0;
   const [draftsRevision, publishDrafts] = createSignal(0);
   const [addBusy, setAddBusy] = createSignal(false);
   let adding = false;
@@ -134,6 +135,19 @@ export function WebResearchProvidersPanel(props: Props) {
     testVersions.set(id, version);
     patchCard(id, { testing: false, testMessage: undefined });
     return version;
+  };
+
+  const invalidateDirectTest = () => {
+    directTestVersion += 1;
+    setDirectTesting(false);
+    setDirectTestMessage(undefined);
+  };
+
+  const invalidateCredentialTests = (id: string) => {
+    invalidateTest(id);
+    if (providerIdIsDirectBundled(id)) {
+      invalidateDirectTest();
+    }
   };
 
   const groups = () =>
@@ -229,9 +243,15 @@ export function WebResearchProvidersPanel(props: Props) {
     if (open) queueMicrotask(() => { if (addPickerOpen) addFilterRef?.focus(); });
   });
 
-  const reload = async () => {
-    props.onStatus(await props.client.getWebResearchProviders());
+  const refreshStatus = async (): Promise<WebResearchProvidersResponse | undefined> => {
+    const seq = ++statusSequence;
+    const next = await props.client.getWebResearchProviders();
+    if (seq !== statusSequence) return undefined;
+    props.onStatus(next);
+    return next;
   };
+
+  const reload = () => refreshStatus();
 
   const saveCredential = async (meta: WebResearchProviderMeta) => {
     const key = card(meta.id).apiKey.trim();
@@ -239,8 +259,8 @@ export function WebResearchProvidersPanel(props: Props) {
     patchCard(meta.id, { savingKey: true, error: undefined });
     try {
       await props.client.replaceWebResearchCredential(meta.id, key);
-      invalidateTest(meta.id);
-      props.onStatus(await props.client.getWebResearchProviders());
+      invalidateCredentialTests(meta.id);
+      await refreshStatus();
       patchCard(meta.id, { apiKey: "", savingKey: false });
     } catch (err) {
       patchCard(meta.id, {
@@ -257,8 +277,8 @@ export function WebResearchProvidersPanel(props: Props) {
     patchCard(meta.id, { savingKey: true, error: undefined });
     try {
       await props.client.deleteWebResearchCredential(meta.id);
-      invalidateTest(meta.id);
-      props.onStatus(await props.client.getWebResearchProviders());
+      invalidateCredentialTests(meta.id);
+      await refreshStatus();
       patchCard(meta.id, { savingKey: false });
     } catch (err) {
       patchCard(meta.id, {
@@ -285,9 +305,8 @@ export function WebResearchProvidersPanel(props: Props) {
         config,
       });
       invalidateTest(meta.id);
-      const next = await props.client.getWebResearchProviders();
-      props.onStatus(next);
-      const saved = next.providers.find((provider) => provider.id === meta.id);
+      const next = await refreshStatus();
+      const saved = next?.providers.find((provider) => provider.id === meta.id);
       const savedDraft = saved ? cardFromMeta(saved) : undefined;
       patchCard(meta.id, {
         savingConfig: false,
