@@ -114,20 +114,20 @@ describe("checkpoint decisions", () => {
     dispose();
   });
 
-  it.each(["day", "always"] as const)("applies the selected %s review preference before answering", async (mode) => {
-    const updateReviewSettings = vi.fn().mockResolvedValue(undefined);
+  it.each(["day", "always"] as const)("applies the selected %s narrow host review skip after resolution", async (mode) => {
+    const skipReviewPath = vi.fn().mockResolvedValue({});
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const client = stubClient({
-      getReviewSettings: vi.fn(async () => ({ review_paths: [{ path: "**" }, { tool: "other", path: "**" }, { path: "/elsewhere/**" }] })),
-      updateReviewSettings,
+      skipReviewPath,
       resolveCheckpoint,
     });
     const { owner, dispose } = decisions(client);
     await owner.skipReviewPath(contentCheckpoint(), mode);
     expect(resolveCheckpoint).toHaveBeenCalledOnce();
-    const rules = updateReviewSettings.mock.calls[0]?.[0].review_paths;
-    if (mode === "day") expect(rules?.[0]?.disabled_until).toEqual(expect.any(String));
-    else expect(rules).toHaveLength(2);
+    expect(skipReviewPath).toHaveBeenCalledExactlyOnceWith(
+      { path: "notes.txt", tool: "edit", mode },
+      "project",
+    );
     dispose();
   });
 

@@ -4575,6 +4575,23 @@ export interface paths {
         patch: operations["updateReviewSettings"];
         trace?: never;
     };
+    "/v1/settings/review/skip-path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Narrowly pause or remove exact-path edit review rules for one path */
+        post: operations["skipReviewPath"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/file-summaries": {
         parameters: {
             query?: never;
@@ -10743,12 +10760,26 @@ export interface components {
         ReviewSettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
             review_paths: components["schemas"]["ContentReviewRule"][];
+            /** @description Rules owned directly by the requested scope (editable layer). */
+            owned_review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Read-only rules inherited from lower layers (bundled or global). */
+            inherited_review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Canonical digest of owned_review_paths for optimistic concurrency on PATCH. */
+            revision?: string;
             merged_from: string[];
             /** @description Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
         };
         UpdateReviewSettingsRequest: {
             review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently. */
+            expected_revision?: string;
+        };
+        SkipReviewPathRequest: {
+            path: string;
+            tool?: string;
+            /** @enum {string} */
+            mode: "day" | "always";
         };
         VerifySettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
@@ -31328,6 +31359,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    skipReviewPath: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkipReviewPathRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated edit review settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSettingsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     getFileSummariesSettings: {
         parameters: {
             query?: never;
@@ -35355,6 +35420,7 @@ export type SettingsLimitsResponse = components["schemas"]["SettingsLimitsRespon
 export type ContentReviewRule = components["schemas"]["ContentReviewRule"];
 export type ReviewSettingsResponse = components["schemas"]["ReviewSettingsResponse"];
 export type UpdateReviewSettingsRequest = components["schemas"]["UpdateReviewSettingsRequest"];
+export type SkipReviewPathRequest = components["schemas"]["SkipReviewPathRequest"];
 export type VerifySettingsResponse = components["schemas"]["VerifySettingsResponse"];
 export type UpdateVerifySettingsRequest = components["schemas"]["UpdateVerifySettingsRequest"];
 export type SecurityScannersSettingsResponse = components["schemas"]["SecurityScannersSettingsResponse"];
