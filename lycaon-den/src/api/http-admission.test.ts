@@ -26,7 +26,13 @@ describe("admission refusal", () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(refusal()).mockResolvedValueOnce(refusal()).mockResolvedValueOnce(new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
     const result = lycaonFetch(connection, "/v1/projects");
-    await vi.advanceTimersByTimeAsync(500 + 1_000);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
     expect((await result).status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
