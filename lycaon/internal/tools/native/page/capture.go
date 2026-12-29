@@ -76,9 +76,16 @@ type capturePageResult struct {
 	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
 }
 
+type pageCapturer interface {
+	Capture(context.Context, browser.CaptureRequest) (browser.CaptureResult, error)
+}
+
 // CaptureHandler builds the capture_page handler for driving a user's web app.
 func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview) tools.ToolHandler {
-	cap := &browser.CapturePool{Pool: pool}
+	return captureHandlerWith(&browser.CapturePool{Pool: pool}, bg, live)
+}
+
+func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePreview) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseCapturePageArgs(args)
 		if err != nil {

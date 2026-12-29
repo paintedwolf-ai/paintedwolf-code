@@ -72,3 +72,23 @@ func TestEvidenceRecordsARedirectAsItsOwnHop(t *testing.T) {
 		t.Fatalf("redirect records = %+v", got)
 	}
 }
+
+func TestEvidenceSinceIncludesBufferDroppedNetworkInOmittedCount(t *testing.T) {
+	ev := &pageEvidence{byRequest: map[proto.NetworkRequestID]int{}, served: map[proto.NetworkRequestID]servedBy{}}
+	total := maxRetainedNetwork + 25
+	for i := range total {
+		id := proto.NetworkRequestID(fmt.Sprintf("r-%d", i))
+		ev.requestSent(&proto.NetworkRequestWillBeSent{
+			RequestID: id,
+			Request:   &proto.NetworkRequest{Method: "GET", URL: fmt.Sprintf("http://x/%d", i)},
+			Timestamp: proto.MonotonicTime(i),
+			WallTime:  proto.TimeSinceEpoch(i),
+		})
+	}
+	got := ev.since(evidenceMark{})
+	wantOmitted := total - len(got.Network)
+	if got.NetworkOmitted != wantOmitted {
+		t.Fatalf("NetworkOmitted = %d, want %d (total=%d reported=%d retained=%d)",
+			got.NetworkOmitted, wantOmitted, total, len(got.Network), maxRetainedNetwork)
+	}
+}
