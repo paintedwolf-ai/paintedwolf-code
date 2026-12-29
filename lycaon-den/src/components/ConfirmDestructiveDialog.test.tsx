@@ -411,7 +411,9 @@ describe("ConfirmDestructiveHost", () => {
     failSecondSession = false;
     fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
     await waitFor(() => expect(retryCalls).toBe(2));
-    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop anyway");
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop anyway"),
+    );
     expect(screen.getByTestId("confirm-destructive-dialog").textContent).toContain("Could not verify");
 
     // Once the project background list recovers on Retry, status promotes to known ("Delete and stop").
