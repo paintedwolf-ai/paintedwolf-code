@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,20 +40,25 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 		Locations:    []wire.SecurityFindingLocation{{URI: "d.go", StartLine: 4}},
 	}
 
-	insertScan := func(id, scannerID string, at time.Time, findings, introduced, fixed []wire.SecurityFinding) {
+	insertScan := func(id, scannerID, snapshotID string, at time.Time, findings, introduced, fixed []wire.SecurityFinding) {
 		t.Helper()
-		completed := at
 		scan := wire.CodeScan{
-			ID:            id,
-			CanonicalPath: projectDir,
-			ScannerID:     scannerID,
-			Categories:    []wire.ScanCategory{wire.ScanCategorySAST},
-			Status:        wire.CodeScanStatusComplete,
-			CreatedAt:     at,
-			CompletedAt:   &completed,
+			ID:               id,
+			CanonicalPath:    projectDir,
+			ScannerID:        scannerID,
+			SourceSnapshotID: snapshotID,
+			Categories:       []wire.ScanCategory{wire.ScanCategorySAST},
+			Status:           wire.CodeScanStatusQueued,
+			CreatedAt:        at,
 		}
 		err := store.Runs.Insert(t.Context(), scan, nil, "")
 		testutil.FailErr(t, "insert scan "+id, err)
+		claimed := claimScan(t, store, id)
+		completed, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+			FindingsCount: len(findings),
+			Findings:      findings,
+		})
+		testutil.FailErr(t, "mark complete "+id, err)
 		err = store.Findings.SaveIngest(t.Context(), id, evidence.Record{
 			GateVerdict: string(evidence.GateVerdictPassed),
 			Artifacts: map[string]any{
@@ -63,16 +69,16 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			},
 		})
 		testutil.FailErr(t, "save ingest "+id, err)
-		err = store.Findings.RecordFindingEvents(t.Context(), &scan, introduced, fixed, at)
+		err = store.Findings.RecordFindingEvents(t.Context(), completed, introduced, fixed, at)
 		testutil.FailErr(t, "record finding events "+id, err)
 	}
 
 	// Scan 1a (scanner-a) at t0 introduces fOld and fFixed.
-	insertScan("scan-a-1", "scanner-a", t0, []wire.SecurityFinding{fOld, fFixed}, []wire.SecurityFinding{fOld, fFixed}, nil)
+	insertScan("scan-a-1", "scanner-a", "snap-1", t0, []wire.SecurityFinding{fOld, fFixed}, []wire.SecurityFinding{fOld, fFixed}, nil)
 	// Scan 2a (scanner-a) at t2 keeps fOld, introduces fNew, and fixes fFixed.
-	insertScan("scan-a-2", "scanner-a", t2, []wire.SecurityFinding{fOld, fNew}, []wire.SecurityFinding{fNew}, []wire.SecurityFinding{fFixed})
-	// Scan 2b (scanner-b) at t2 introduces fOther.
-	insertScan("scan-b-2", "scanner-b", t2, []wire.SecurityFinding{fOther}, []wire.SecurityFinding{fOther}, nil)
+	insertScan("scan-a-2", "scanner-a", "snap-2", t2, []wire.SecurityFinding{fOld, fNew}, []wire.SecurityFinding{fNew}, []wire.SecurityFinding{fFixed})
+	// Scan 2b (scanner-b) at t2 on the same snapshot introduces fOther.
+	insertScan("scan-b-2", "scanner-b", "snap-2", t2, []wire.SecurityFinding{fOther}, []wire.SecurityFinding{fOther}, nil)
 
 	sinceStr := t1.Format(time.RFC3339)
 
