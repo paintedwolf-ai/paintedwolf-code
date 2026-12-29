@@ -389,11 +389,53 @@ fn full_debug_logging_reads_app_state_flag() {
 #[test]
 fn stop_sidecar_clears_cached_token() {
     let state = SidecarState::new();
-    *state.port.lock().unwrap() = 8787;
-    *state.api_token.lock().unwrap() = "secret".into();
+    state.publish_connection(8787, "secret".into());
     stop_sidecar(&state);
-    assert_eq!(*state.port.lock().unwrap(), 0);
-    assert!(state.api_token.lock().unwrap().is_empty());
+    assert!(state.connection.lock().unwrap().is_none());
+    assert!(state.cached_info().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
+    let state = std::sync::Arc::new(SidecarState::new());
+    let child = Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn live fixture child");
+    *state.process.lock().unwrap() = Some(child);
+
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let reader_state = state.clone();
+    let reader_done = done.clone();
+    let reader = std::thread::spawn(move || {
+        while !reader_done.load(Ordering::Acquire) {
+            if let Some(info) = reader_state.cached_info() {
+                let expected_port = 40_000u16.wrapping_add((info.generation % 10_000) as u16);
+                let expected_token = format!("tok-{}", info.generation);
+                assert_eq!(
+                    (info.port, info.api_token.as_str()),
+                    (expected_port, expected_token.as_str()),
+                    "cached_info returned mixed connection fields for generation {}",
+                    info.generation,
+                );
+            }
+        }
+    });
+
+    for _ in 0..20_000 {
+        state.retire();
+        let next_gen = state.generation.load(Ordering::Acquire) + 1;
+        let port = 40_000u16.wrapping_add((next_gen % 10_000) as u16);
+        let token = format!("tok-{next_gen}");
+        let published = state.publish_connection(port, token);
+        assert_eq!(published.generation, next_gen);
+    }
+
+    done.store(true, Ordering::Release);
+    let join_result = reader.join();
+    stop_sidecar(&state);
+    join_result.expect("reader observed a consistent connection snapshot");
 }
 
 #[test]
@@ -526,19 +568,15 @@ fn launch_fixture(state: &SidecarState, script: &str) -> Result<SidecarInfo, Sid
         let _closed = closed;
         let _ = std::io::copy(&mut BufReader::new(stdout), &mut std::io::sink());
     });
-    *state.port.lock().unwrap() = 43123;
-    *state.api_token.lock().unwrap() = "fixture".into();
-    let generation = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    let info = state.publish_connection(43123, "fixture".into());
     let _ = state.watches.send(supervisor::ExitWatch {
-        generation,
+        generation: info.generation,
         closed: exit_watch,
     });
-    state.publish(supervisor::EngineState::Running { generation });
-    Ok(SidecarInfo {
-        port: 43123,
-        api_token: "fixture".into(),
-        generation,
-    })
+    state.publish(supervisor::EngineState::Running {
+        generation: info.generation,
+    });
+    Ok(info)
 }
 
 #[cfg(unix)]

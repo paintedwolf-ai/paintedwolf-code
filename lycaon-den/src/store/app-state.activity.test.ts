@@ -463,4 +463,108 @@ describe("createAppStore", () => {
     store.actions.mergeSession({ id: "sess-1", status: "idle" });
     expect(store.state.sessionActivity["sess-1"]).toEqual({ stopping: true });
   });
+
+  it("restores an active llm call at an equal sequence after switching chats while keeping terminated calls gone", () => {
+    const store = createAppStore();
+    const makeBootstrap = (
+      activeCall: import("../api/types.ts").LLMCallEvent | undefined,
+      seq: number,
+    ): import("../api/types.ts").SessionBootstrap => ({
+      event_cursor: "",
+      session: {
+        id: "sess-1",
+        project_id: "proj-1",
+        mode: "agent",
+        started: true,
+        root_session_id: "sess-1",
+        owner_person_id: "person-1",
+        status: "busy",
+        posture: "build",
+        workspace_path: "/p",
+        created_at: "t",
+        activity_at: "t",
+        updated_at: "t",
+      },
+      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: "sess-1", active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+      activities: [],
+      active_llm_call: activeCall,
+      active_llm_call_seq: seq,
+      active_llm_call_epoch: "epoch-1",
+    });
+
+    const activeCall: import("../api/types.ts").LLMCallEvent = {
+      call_id: "call-1",
+      session_id: "sess-1",
+      provider: "mock",
+      model: "mock",
+      status: "active",
+      seq: 5,
+      epoch: "epoch-1",
+      tokens: {},
+    };
+
+    // Live active call sets the high-water sequence floor to 5.
+    store.actions.setLLMCallStatus(activeCall);
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-1");
+
+    // Switching away clears sessionActivity while retaining the call order tracker.
+    store.actions.clearSessionActivity("sess-1");
+    expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
+
+    // Returning to the chat receives an authoritative bootstrap at the same sequence 5.
+    store.actions.installSessionBootstrap(makeBootstrap(activeCall, 5));
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-1",
+      status: "active",
+      seq: 5,
+    });
+
+    // Once terminated, switching away and receiving a bootstrap with the terminated call must keep it gone.
+    store.actions.setLLMCallStatus({
+      ...activeCall,
+      status: "ok",
+      seq: 6,
+    });
+    store.actions.clearSessionActivity("sess-1");
+    store.actions.installSessionBootstrap(
+      makeBootstrap({ ...activeCall, seq: 6 }, 6),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+
+    // A call whose own seq (5) is lower than the shared publisher snapshot seq (9)
+    // must still restore after switching away and returning while the snapshot seq stays 9.
+    const sharedSeqCall: import("../api/types.ts").LLMCallEvent = {
+      call_id: "call-shared",
+      session_id: "sess-1",
+      provider: "mock",
+      model: "mock",
+      status: "active",
+      seq: 5,
+      epoch: "epoch-1",
+      tokens: {},
+    };
+    store.actions.installSessionBootstrap(makeBootstrap(sharedSeqCall, 9));
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-shared",
+      status: "active",
+      seq: 5,
+    });
+    store.actions.clearSessionActivity("sess-1");
+    expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
+    store.actions.installSessionBootstrap(makeBootstrap(sharedSeqCall, 9));
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-shared",
+      status: "active",
+      seq: 5,
+    });
+  });
 });
