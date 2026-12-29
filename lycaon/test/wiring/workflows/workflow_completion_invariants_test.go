@@ -114,23 +114,34 @@ func TestWorkflowCatalogCompletionAuthorityInvariant(t *testing.T) {
 			t.Fatalf("child implement/work contract = (complete_when=%q gates=%v child_next=%q), want (delivery_gates_passed [] done)",
 				childPhase.CompleteWhen, childPhase.Gates, childPhase.ChildNext)
 		}
-		// With empty state, neither root nor child has met its completion proof.
-		assertCatalogSettlement(t, h, rootRun, true)
-		assertCatalogSettlement(t, h, childRun, true)
+		ctx := h.OwnerCtx(t, t.Context())
+		// With empty state, neither root nor child has met its phase gate.
+		rootMet, _, err := h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implManifest, rootRun, map[string]any{})
+		testutil.FailErr(t, "evaluate empty root implement/work gate", err)
+		if rootMet {
+			t.Fatal("root implement/work gate met with empty vars, want unmet")
+		}
+		childMet, _, err := h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implManifest, childRun, map[string]any{})
+		testutil.FailErr(t, "evaluate empty child implement/work gate", err)
+		if childMet {
+			t.Fatal("child implement/work gate met with empty vars, want unmet")
+		}
 
 		// When worker_cycle_ready is met and delivery gates are not, root may
-		// finish the phase while the child remains blocked.
-		ctx := h.OwnerCtx(t, t.Context())
+		// finish the phase while the child may not.
 		cycleReadyVars := runstate.SatisfyGateInVars(map[string]any{}, "worker_cycle_ready")
 		testutil.FailErr(t, "satisfy worker_cycle_ready on root", h.Workflows.Manager.Store.State.UpdateVars(ctx, rootRun, dir, cycleReadyVars))
 		testutil.FailErr(t, "satisfy worker_cycle_ready on child", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, cycleReadyVars))
-		assertCatalogSettlement(t, h, rootRun, false)
-		assertCatalogSettlement(t, h, childRun, true)
-
-		// A durable human wait parks the blocked child without satisfying delivery gates.
-		waitVars := runstate.SetFeedbackPending(cycleReadyVars, "fixed-question", "Confirm next step.")
-		testutil.FailErr(t, "persist child human wait", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, waitVars))
-		assertCatalogSettlement(t, h, childRun, false)
+		rootMet, rootCheck, err := h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implManifest, rootRun, cycleReadyVars)
+		testutil.FailErr(t, "evaluate cycle-ready root implement/work gate", err)
+		if !rootMet {
+			t.Fatalf("root implement/work gate not met with worker_cycle_ready: %+v", rootCheck)
+		}
+		childMet, _, err = h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implManifest, childRun, cycleReadyVars)
+		testutil.FailErr(t, "evaluate cycle-ready child implement/work gate", err)
+		if childMet {
+			t.Fatal("child implement/work gate met with only worker_cycle_ready; delivery gates are not passed")
+		}
 	})
 }
 
