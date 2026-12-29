@@ -17,9 +17,11 @@ import gzip
 import hashlib
 import http.client
 import json
+import os
 import shutil
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -181,8 +183,6 @@ def refresh() -> int:
     _close_thread_connection()
 
     VENDOR.parent.mkdir(parents=True, exist_ok=True)
-    import tempfile
-
     staging = Path(tempfile.mkdtemp(prefix=".vulndb-staging-", dir=VENDOR.parent))
     backup = VENDOR.parent / f".vulndb-backup-{os.getpid()}"
     try:
