@@ -55,6 +55,7 @@ def rendered_facts(ui, record, channel):
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         matches = {}
         scroll_target = None
+        snapshot_found = set()
         try:
             for _, window in ui.windows(deadline):
                 for node in ui.descendants(window, deadline):
@@ -79,9 +80,9 @@ def rendered_facts(ui, record, channel):
                         related.update(value[:210] for value in labels
                                        if len(related) < 12 and value.startswith(prefixes))
                     for field, label in expected.items():
-                        if field not in found and label in labels:
+                        if field not in snapshot_found and label in labels:
                             if showing:
-                                found.add(field)
+                                snapshot_found.add(field)
                             elif scroll_target is None:
                                 scroll_target = node
         except CaseUnavailable:
@@ -92,6 +93,7 @@ def rendered_facts(ui, record, channel):
             if not retry_inventory(ui.app, error):
                 raise
             continue
+        found = snapshot_found
         if found == set(expected) and 'Check now' in actions:
             return {'visible': expected, 'navigation': actions}
         if scroll_target is not None:

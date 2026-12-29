@@ -85,8 +85,8 @@ class FakeDesktop:
         if name == 'Search results' and self.view == 'Search' and self.query and 'search' not in self.never:
             if self.clock() - self.filled_at >= self.search_delay:
                 # The result row as AT-SPI names it, beside a longer name that must not match.
-                name = self.query.rsplit('/', 1)[1]
-                return ['fixture', '1', f'File {name}x 1d ago', f'File {name} 2d ago']
+                rel = self.query.split()[-1]
+                return ['fixture', '1', f'File {rel}x 1d ago', f'File {rel} 2d ago']
         return []
 
 

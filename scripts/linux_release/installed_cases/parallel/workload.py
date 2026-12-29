@@ -113,12 +113,15 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         result['search_opening_snapshots'] = [opening, work()]
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'
+        wanted_dir = f'module_{directory}'
+        wanted_path = f'{wanted_dir}/{wanted}'
         before = work() if work is not None else None
-        surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
+        surface.fill_search(f'kind:file {wanted_path}')
         filled = clock()
-        # macOS exposes the file name as its own label; AT-SPI names the whole row ("File file_23.py 2d ago").
-        def names_file(label: str, wanted: str = wanted) -> bool:
-            return wanted in label.split()
+        # Require both the target folder and filename so another module's file_23.py cannot pass.
+        def names_file(label: str, wanted: str = wanted, wanted_dir: str = wanted_dir, wanted_path: str = wanted_path) -> bool:
+            tokens = label.split()
+            return wanted_path in label or (wanted in tokens and wanted_dir in label)
         shown = until(lambda: any(names_file(label) for label in surface.labels_within('Search results')),
                       STEP_SECONDS)
         if shown is None:

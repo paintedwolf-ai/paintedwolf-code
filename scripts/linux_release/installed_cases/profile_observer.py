@@ -265,8 +265,17 @@ def fixture_call_ids(app, session_id, tool, arguments):
             WHERE m.session_id=? AND m.role='tool' AND length(CAST(m.tool_result_json AS BLOB)) <= 1048576
             AND json_extract(m.tool_result_json,'$.tool')=?
             LIMIT 257""", (session_id, tool, session_id, tool)))
+    def _json_equal(left, right) -> bool:
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, dict):
+            return left.keys() == right.keys() and all(_json_equal(left[k], right[k]) for k in left)
+        if isinstance(left, list):
+            return len(left) == len(right) and all(_json_equal(a, b) for a, b in zip(left, right))
+        return left == right
+
     return {call_id for call_id, raw in found if isinstance(call_id, str) and
-            re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", call_id) and raw and json.loads(raw) == arguments}
+            re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", call_id) and raw and _json_equal(json.loads(raw), arguments)}
 
 
 def invocations(app, session_id, tool_names, *, include_result: bool = False):

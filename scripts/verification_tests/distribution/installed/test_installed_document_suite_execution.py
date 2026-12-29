@@ -179,7 +179,7 @@ class SessionTests(unittest.TestCase):
                 raise ValueError("format unavailable")
             cases.extend([{"passed":True}]*16)
         def raster_ok(_, __, *, binding, combined, decode, cases):
-            cases.extend([{"passed":True}]*24)
+            cases.extend([{"fixture": name, "passed": True} for name in raster.EXPECTED_FIXTURES])
         with patch.object(session,"InstalledApp",return_value=app), \
                 patch.object(session.DocumentProvider,"gui",return_value=provider), \
                 patch.object(session,"GuiToolTurn"), patch.object(recovery,"verify",side_effect=formats_ok), \

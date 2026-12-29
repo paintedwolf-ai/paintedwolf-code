@@ -22,7 +22,29 @@ def outcome(value: object) -> str:
     return value
 
 
-def case_results(raw: object, required: list[str], root: Path) -> list[str]:
+def _execution_matches_case(path: Path, *, source_commit: str, artifact_id: str,
+                            capability: str, case_id: str, status: str) -> str | None:
+    try:
+        journal = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "execution.json is unreadable"
+    if not isinstance(journal, dict):
+        return "execution.json must be a JSON object"
+    if journal.get("source_commit") != source_commit:
+        return "execution.json source_commit differs from campaign"
+    art = journal.get("artifact")
+    art_id = art.get("id") if isinstance(art, dict) else journal.get("artifact_id")
+    if art_id != artifact_id:
+        return "execution.json artifact differs from row artifact"
+    if journal.get("capability") != capability or journal.get("case") != case_id:
+        return "execution.json case identity differs from case"
+    if journal.get("status") != status:
+        return "execution.json status differs from case status"
+    return None
+
+
+def case_results(raw: object, required: list[str], root: Path, *,
+                 source_commit: str, artifact_id: str, capability: str) -> list[str]:
     if not isinstance(raw, list):
         raise ValueError("cases must be a list")
     seen, errors = set(), []
@@ -39,11 +61,30 @@ def case_results(raw: object, required: list[str], root: Path) -> list[str]:
         if not isinstance(records, list) or status == "passed" and not records:
             raise ValueError(f"case {key} has no retained evidence")
         paths = set()
+        bound_execution = False
+        shared_manual = False
         for record in records:
-            evidence.retained_file(record, root)
+            resolved = evidence.retained_file(record, root)
             if record["path"] in paths:
                 raise ValueError(f"case {key} repeats an evidence file")
             paths.add(record["path"])
+            if record.get("shared_manual") is True:
+                shared_manual = True
+            if Path(record["path"]).name == "execution.json":
+                mismatch = _execution_matches_case(
+                    resolved,
+                    source_commit=source_commit,
+                    artifact_id=artifact_id,
+                    capability=capability,
+                    case_id=key,
+                    status=status,
+                )
+                if mismatch is not None:
+                    errors.append(f"case {key}: {mismatch}")
+                else:
+                    bound_execution = True
+        if status == "passed" and not bound_execution and not shared_manual:
+            errors.append(f"case {key}: missing bound execution.json evidence")
     errors.extend(f"case {key}: missing" for key in sorted(set(required) - seen))
     return errors
 
@@ -70,7 +111,12 @@ def row_errors(item: dict, row: dict, artifact: dict, source_commit: str,
         raise ValueError("environment facts must contain exactly the catalog's recorded fields")
     if any(not isinstance(value, str) or not value.strip() for value in actual.values()):
         raise ValueError("environment facts must contain nonempty recorded values")
-    errors.extend(case_results(item["cases"], row["cases"], root))
+    errors.extend(case_results(
+        item["cases"], row["cases"], root,
+        source_commit=source_commit,
+        artifact_id=item["artifact_id"],
+        capability=row["capability"],
+    ))
     variant_errors, variant_failed = coverage(item["variants"], environment, row["capability"], capabilities)
     return errors + variant_errors, variant_failed
 
