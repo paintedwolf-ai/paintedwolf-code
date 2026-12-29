@@ -77,11 +77,6 @@ func FitBytes(s string, maxBytes int) string {
 	return fitBytes(s, maxBytes, Marker, fitHead)
 }
 
-// FitBytesTail returns a UTF-8 suffix of s with Marker counted within maxBytes.
-func FitBytesTail(s string, maxBytes int) string {
-	return fitBytes(s, maxBytes, Marker, fitTail)
-}
-
 // FitBytesMiddle keeps both ends of s with Marker counted within maxBytes.
 func FitBytesMiddle(s string, maxBytes int) string {
 	return fitBytes(s, maxBytes, Marker, fitMiddle)
@@ -95,11 +90,6 @@ func FitBytesWithMarker(s string, maxBytes int, marker string) string {
 // FitBytesTailWithMarker returns a UTF-8 suffix of s with marker counted within maxBytes.
 func FitBytesTailWithMarker(s string, maxBytes int, marker string) string {
 	return fitBytes(s, maxBytes, marker, fitTail)
-}
-
-// FitBytesMiddleWithMarker keeps both ends of s with marker counted within maxBytes.
-func FitBytesMiddleWithMarker(s string, maxBytes int, marker string) string {
-	return fitBytes(s, maxBytes, marker, fitMiddle)
 }
 
 // ClampBytes keeps at most maxBytes plus Marker when truncated.
@@ -126,9 +116,4 @@ func ClampBytesTail(s string, maxBytes int) string {
 		return ""
 	}
 	return Marker + cut
-}
-
-// ClampBytesMiddle keeps both ends and counts Marker within the byte budget.
-func ClampBytesMiddle(s string, maxBytes int) string {
-	return FitBytesMiddle(s, maxBytes)
 }
