@@ -915,9 +915,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				if !tc.checkFact(gc) {
 					t.Fatalf("ObserveConfine did not populate expected refusal fact for %s: %+v", tc.name, gc.Refusals)
 				}
-				res, err := pipeline.Evaluate(t.Context(), oar.AnchorToolPost, gc)
+				res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPost, gc)
 				if err != nil {
-					t.Fatalf("pipeline.Evaluate(%s): %v", tc.name, err)
+					t.Fatalf("pipeline.EvaluateBlock(%s): %v", tc.name, err)
 				}
 				if res.Decision == nil || res.Decision.Code.String() != tc.expectedCode {
 					got := ""
@@ -970,9 +970,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Refusals: []confine.SandboxRefusal{ref},
 				},
 			})
-			res, err := pipeline.Evaluate(t.Context(), oar.AnchorToolPost, gc)
+			res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPost, gc)
 			if err != nil {
-				t.Fatalf("pipeline.Evaluate(stderr=%q): %v", stderrText, err)
+				t.Fatalf("pipeline.EvaluateBlock(stderr=%q): %v", stderrText, err)
 			}
 			if res.Decision == nil {
 				t.Fatalf("OAR decision nil for stderr=%q", stderrText)

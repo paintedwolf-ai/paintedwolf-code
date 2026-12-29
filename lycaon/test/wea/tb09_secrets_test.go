@@ -22,8 +22,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -384,8 +386,16 @@ func TestWEATB09_A10_OutboundSecretScreeningOptions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("httpactiontest.Register: %v", err)
 	}
+	parsedSrvURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("parse srv.URL: %v", err)
+	}
+	srvPort, err := strconv.Atoi(parsedSrvURL.Port())
+	if err != nil {
+		t.Fatalf("parse srv port: %v", err)
+	}
 	loopbackCap := map[string]any{
-		"loopback_connect": []string{strings.TrimPrefix(srv.URL, "http://")},
+		"loopback_connect": map[string]any{"ports": []any{srvPort}},
 	}
 	runScreenedHTTP := func(payload string, decision secretmatch.Decision) error {
 		nextHTTPDecision = decision
