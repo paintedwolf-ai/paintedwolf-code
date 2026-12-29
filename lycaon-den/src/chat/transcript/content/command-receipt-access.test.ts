@@ -161,4 +161,66 @@ describe("command receipt access", () => {
     const find = limit("/v1/sessions/{id}/program-receipt-document/search");
     expect(within(COMMAND_RECEIPT_VIEWPORT_ROWS, read) && within(COMMAND_RECEIPT_STREAM_ROWS, read) && within(COMMAND_RECEIPT_SEARCH_LIMIT, find)).toBe(true);
   });
+
+  it("preserves the latest snapshot when overlapping refreshes settle out of order", async () => {
+    const rev1 = "r1".padEnd(64, "0");
+    const rev2 = "r2".padEnd(64, "0");
+    let finishFirstRefresh!: (page: CommandReceiptDocumentPage) => void;
+    let calls = 0;
+    const get = vi.fn(
+      async (
+        _session: string,
+        _scopes: readonly string[],
+        _window: Window,
+      ): Promise<CommandReceiptDocumentPage> => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            revision: rev1,
+            total_rows: 10,
+            settled: false,
+            offset: 0,
+            end_offset: 1,
+            complete: false,
+            rows: [{ index: 0, text: '{"rev":"r1"}' }],
+          };
+        }
+        if (calls === 2) {
+          return new Promise<CommandReceiptDocumentPage>((resolve) => {
+            finishFirstRefresh = resolve;
+          });
+        }
+        return {
+          revision: rev2,
+          total_rows: 20,
+          settled: true,
+          offset: 0,
+          end_offset: 1,
+          complete: false,
+          rows: [{ index: 0, text: '{"rev":"r2"}' }],
+        };
+      },
+    );
+
+    const access = await open(get);
+    const olderRefresh = access.refresh(signal());
+    const newerRefresh = access.refresh(signal());
+    await newerRefresh;
+    expect(access.revision()).toBe(rev2);
+    expect(access.rows()).toBe(20);
+
+    finishFirstRefresh({
+      revision: rev1,
+      total_rows: 10,
+      settled: false,
+      offset: 0,
+      end_offset: 1,
+      complete: false,
+      rows: [{ index: 0, text: '{"rev":"r1"}' }],
+    });
+    await olderRefresh;
+
+    expect(access.revision()).toBe(rev2);
+    expect(access.rows()).toBe(20);
+  });
 });

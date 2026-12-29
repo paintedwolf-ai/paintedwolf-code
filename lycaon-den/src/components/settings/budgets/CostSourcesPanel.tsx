@@ -1,5 +1,6 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
-import { For, Show, createSignal, snapshot } from "solid-js";
+import { For, Show, createSignal, onCleanup, snapshot } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   PricingSourceMeta,
@@ -55,7 +56,8 @@ export function CostSourcesPanel(props: Props) {
   const pricing = () => props.settingsStore.state.pricing;
 
   let saves: Promise<void> = Promise.resolve();
-  let latestSave = 0;
+  const saveOp = new LatestOperation();
+  onCleanup(() => saveOp.invalidate());
   let pendingSaves = 0;
   let confirmed: SettingsPricingResponse | undefined;
 
@@ -65,7 +67,7 @@ export function CostSourcesPanel(props: Props) {
     // The store reconciles in place, so a snapshot must not alias its objects.
     if (pendingSaves === 0) confirmed = snapshot(cur);
     pendingSaves++;
-    const mine = ++latestSave;
+    const token = saveOp.begin();
     setNeedsSource(false);
     props.settingsStore.actions.setError(undefined);
     props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
@@ -73,15 +75,19 @@ export function CostSourcesPanel(props: Props) {
       try {
         const updated = await props.client.updatePricingSettings(next);
         confirmed = structuredClone(updated);
-        if (mine === latestSave) props.settingsStore.actions.setPricing(updated);
-      } catch (err) {
-        if (mine === latestSave && confirmed) {
-          props.settingsStore.actions.setPricing(confirmed);
+        if (token.isCurrent()) {
+          props.settingsStore.actions.setPricing(updated);
+          props.settingsStore.actions.setError(undefined);
         }
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : C.saveError,
-        );
+      } catch (err) {
+        if (token.isCurrent()) {
+          if (confirmed) props.settingsStore.actions.setPricing(confirmed);
+          props.settingsStore.actions.setError(
+            err instanceof Error ? err.message : C.saveError,
+          );
+        }
       } finally {
+        token.finish();
         pendingSaves--;
       }
     });

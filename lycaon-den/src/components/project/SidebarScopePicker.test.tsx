@@ -587,4 +587,40 @@ describe("the scope picker", () => {
     await waitFor(() => expect(screen.getByTestId("sidebar-scope-pins-empty")).toBeTruthy());
     expect(screen.queryByTestId("sidebar-scope-pins-load-error")).toBeNull();
   });
+
+  it("does not let a late initial pin list displace a newly created pin", async () => {
+    let finishInitial!: (
+      value: Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>,
+    ) => void;
+    const api = mockClient({
+      listProjectSourcePins: vi.fn(
+        () =>
+          new Promise<Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>>(
+            (resolve) => {
+              finishInitial = resolve;
+            },
+          ),
+      ),
+    });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={api} appStore={mockAppStore()} />
+    ));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-pin-current"));
+    await waitFor(() =>
+      expect(getSidebarScope("p1")).toEqual({
+        kind: "pin",
+        pinId: "pin-new",
+        label: "Before the big refactor",
+      }),
+    );
+
+    finishInitial({ pins: [] });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    expect(screen.getByTestId("sidebar-scope-pin-pin-new")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-scope-pins-empty")).toBeNull();
+  });
 });

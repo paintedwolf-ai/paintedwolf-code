@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { CommandReceiptDocumentPage } from "../../../api/types.ts";
 import { isApiErrorCode } from "../../../api/http.ts";
@@ -95,7 +96,16 @@ export async function openCommandReceiptAccess(options: {
   };
   const rows = () => segments().reduce((sum, segment) => sum + segment.total, 0);
   const revision = () => segments().map(segment => segment.revision).join(":");
-  const refresh = async (signal: AbortSignal) => { setSegments(await bootstrap(signal)); };
+  const refreshOp = new LatestOperation();
+  const refresh = async (signal: AbortSignal) => {
+    const token = refreshOp.begin();
+    try {
+      const next = await bootstrap(signal);
+      if (token.isCurrent()) setSegments(next);
+    } finally {
+      token.finish();
+    }
+  };
   /** Runs a whole-document read on one revision, restarting once if the receipt changes. */
   const consistent = async <T,>(run: () => Promise<T>, signal: AbortSignal): Promise<T> => {
     try {

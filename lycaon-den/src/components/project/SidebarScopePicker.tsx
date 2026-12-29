@@ -10,6 +10,7 @@ import {
   onCleanup,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SourcePin } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -212,8 +213,15 @@ export function SidebarScopePicker(props: Props) {
   const availability = createMemo(() => ({ chatSelected: selectedChat() != null, commitAvailable: commitAvailable() }));
   const offered = (scope: ReviewLensScope) => reviewScopeAvailable(scope, availability());
 
+  const pinsLoadOp = new LatestOperation({
+    current: () => ({ client: props.client, projectId: props.projectId.trim() }),
+    equals: (a, b) => a.client === b.client && a.projectId === b.projectId,
+  });
+  onCleanup(() => pinsLoadOp.invalidate());
+
   createEffect(() => ({ c: props.client, pid: props.projectId }), ({ c, pid }) => {
     if (!c || !pid.trim()) {
+      pinsLoadOp.invalidate();
       setPinsState(() => unloaded<SourcePin[]>());
       setNextPinCursor("");
       return;
@@ -221,19 +229,21 @@ export function SidebarScopePicker(props: Props) {
     // Reset pin state when the project changes.
     setPinsState(() => loading<SourcePin[]>());
     setNextPinCursor("");
-    let cancelled = false;
-    void c.listProjectSourcePins(pid).then(
-      (res) => {
-        if (!cancelled) {
+    void pinsLoadOp.runRead(
+      () => c.listProjectSourcePins(pid),
+      {
+        onSuccess: (res) => {
           setPinsState(() => loaded(res.pins));
           setNextPinCursor(res.next_cursor ?? "");
-        }
-      },
-      (err) => {
-        if (!cancelled) setPinsState(() => loadFailed<SourcePin[]>(err));
+        },
+        onError: (err) => {
+          setPinsState(() => loadFailed<SourcePin[]>(err));
+        },
       },
     );
-    return () => { cancelled = true; };
+    return () => {
+      pinsLoadOp.invalidate();
+    };
   });
 
   const loadOlderPins = async () => {
@@ -243,19 +253,24 @@ export function SidebarScopePicker(props: Props) {
     if (!c || !projectId || !cursor || pinsLoading()) return;
     setPinsLoading(true);
     setPinError(null);
-    try {
-      const page = await c.listProjectSourcePins(projectId, { cursor });
-      if (props.projectId.trim() !== projectId) return;
-      mutatePins((current) => {
-        const ids = new Set(current.map((pin) => pin.id));
-        return [...current, ...page.pins.filter((pin) => !ids.has(pin.id))];
-      });
-      setNextPinCursor(page.next_cursor ?? "");
-    } catch {
-      setPinError("Couldn’t load older pins. Try again.");
-    } finally {
-      setPinsLoading(false);
-    }
+    await pinsLoadOp.runRead(
+      () => c.listProjectSourcePins(projectId, { cursor }),
+      {
+        onSuccess: (page) => {
+          mutatePins((current) => {
+            const ids = new Set(current.map((pin) => pin.id));
+            return [...current, ...page.pins.filter((pin) => !ids.has(pin.id))];
+          });
+          setNextPinCursor(page.next_cursor ?? "");
+        },
+        onError: () => {
+          setPinError("Couldn’t load older pins. Try again.");
+        },
+        onFinally: () => {
+          setPinsLoading(false);
+        },
+      },
+    );
   };
 
   const applyScope = (next: ReviewLensScope) => {
@@ -281,6 +296,7 @@ export function SidebarScopePicker(props: Props) {
       const created = await c.createProjectSourcePin(props.projectId, {
         label: snapshotLabel(),
       });
+      pinsLoadOp.invalidate();
       mutatePins((current) => [created, ...current]);
       applyScope({
         kind: "pin",
