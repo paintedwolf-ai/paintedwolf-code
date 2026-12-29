@@ -14,7 +14,7 @@ func TestNamespaceLedgerCarriesDamagedRecordMarksAcrossUnionAndNesting(t *testin
 		SourceTool: "read",
 		Path:       "damaged.go",
 		LineRanges: []LineRange{{Start: 4, End: 4}},
-		Body:       []string{"damaged line"},
+		Body:       []string{"4: damaged line"},
 	}
 	healthy := Record{
 		Handle:     "read#2",
@@ -23,7 +23,7 @@ func TestNamespaceLedgerCarriesDamagedRecordMarksAcrossUnionAndNesting(t *testin
 		SourceTool: "read",
 		Path:       "healthy.go",
 		LineRanges: []LineRange{{Start: 9, End: 9}},
-		Body:       []string{"healthy line"},
+		Body:       []string{"9: healthy line"},
 	}
 	leg := AssembleLedgerWithUnavailable(
 		[]Record{damaged, healthy},
@@ -40,13 +40,13 @@ func TestNamespaceLedgerCarriesDamagedRecordMarksAcrossUnionAndNesting(t *testin
 	if joined.BodyUnavailable("worker_a:read#2") {
 		t.Fatalf("expected worker_a:read#2 to remain healthy")
 	}
-	if ok, _ := VerifyHandle(joined, "worker_a:read#1", Claim{
+	if ok, reason := VerifyHandle(joined, "worker_a:read#1", Claim{
 		Handle:  "worker_a:read#1",
 		Path:    "damaged.go",
 		Line:    4,
 		Excerpt: "damaged line",
-	}); ok {
-		t.Fatalf("expected damaged handle worker_a:read#1 to be refused after union")
+	}); ok || reason != VerifyReasonBodyUnavailable {
+		t.Fatalf("VerifyHandle(worker_a:read#1) = (%v, %q), want (false, %q)", ok, reason, VerifyReasonBodyUnavailable)
 	}
 	if ok, reason := VerifyHandle(joined, "worker_a:read#2", Claim{
 		Handle:  "worker_a:read#2",
@@ -66,13 +66,21 @@ func TestNamespaceLedgerCarriesDamagedRecordMarksAcrossUnionAndNesting(t *testin
 	if nested.BodyUnavailable("outer:inner:read#2") {
 		t.Fatalf("expected outer:inner:read#2 to remain healthy after nested NamespaceLedger")
 	}
-	if ok, _ := VerifyHandle(nested, "outer:inner:read#1", Claim{
+	if ok, reason := VerifyHandle(nested, "outer:inner:read#1", Claim{
 		Handle:  "outer:inner:read#1",
 		Path:    "damaged.go",
 		Line:    4,
 		Excerpt: "damaged line",
-	}); ok {
-		t.Fatalf("expected damaged nested handle outer:inner:read#1 to be refused")
+	}); ok || reason != VerifyReasonBodyUnavailable {
+		t.Fatalf("VerifyHandle(outer:inner:read#1) = (%v, %q), want (false, %q)", ok, reason, VerifyReasonBodyUnavailable)
+	}
+	if ok, reason := VerifyHandle(nested, "outer:inner:read#2", Claim{
+		Handle:  "outer:inner:read#2",
+		Path:    "healthy.go",
+		Line:    9,
+		Excerpt: "healthy line",
+	}); !ok {
+		t.Fatalf("expected healthy nested handle outer:inner:read#2 to verify, got reason=%q", reason)
 	}
 }
 

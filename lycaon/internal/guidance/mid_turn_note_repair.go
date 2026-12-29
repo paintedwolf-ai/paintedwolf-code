@@ -84,7 +84,7 @@ func ParseMidTurnNoteRepairControl(text string) MidTurnNoteRepairControl {
 			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairMalformedControl}
 		}
 		inner := strings.TrimSpace(trimmed[len(midTurnRepairPrefix) : len(trimmed)-1])
-		if inner == "" || strings.ContainsAny(inner, " \t\r\n[]") {
+		if inner == "" || strings.ContainsAny(inner, " \t\r\n[]`") {
 			return MidTurnNoteRepairControl{Status: MidTurnNoteRepairMalformedControl}
 		}
 		body := ""
