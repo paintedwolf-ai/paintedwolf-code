@@ -156,6 +156,26 @@ function clearWorkspaceFileChanges(state: ProjectWorkerState, workspaceKey: stri
   return removed;
 }
 
+function sameWorkerWorkspaceRoots(
+  a: readonly WorkerWorkspaceRoot[],
+  b: readonly WorkerWorkspaceRoot[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const prev = a[i]!;
+    const next = b[i]!;
+    if (
+      prev.captured_root_id !== next.captured_root_id ||
+      prev.label !== next.label ||
+      prev.is_primary !== next.is_primary ||
+      prev.display_prefix !== next.display_prefix
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Records the current chat family's worker workspaces reported by the paged tree view. */
 export function recordWorkerWorkspaces(
   projectId: string,
@@ -181,7 +201,7 @@ export function recordWorkerWorkspaces(
       prev.changes_unavailable !== ws.changes_unavailable ||
       prev.change_summary?.changed !== ws.change_summary?.changed ||
       prev.change_summary?.deleted !== ws.change_summary?.deleted ||
-      prev.roots.length !== ws.roots.length
+      !sameWorkerWorkspaceRoots(prev.roots, ws.roots)
     ) {
       changed = true;
     }

@@ -104,7 +104,6 @@ export function Shell(props: ShellProps) {
   const [launcherOpen, setLauncherOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
   let recentSwitcher: ReturnType<ShellScope["recentSwitcher"]>;
-  let peerViewSwitcher: ReturnType<ShellScope["peerViewSwitcher"]>;
 
   const scope: ShellScope = {
     shell: props.shell, appStore: props.appStore, projects: props.projects, recents: props.recents,
@@ -112,7 +111,7 @@ export function Shell(props: ShellProps) {
     activeProject, activeChat, readyChat, stageScope, nav, setNav, showProjects: () => setNav("projects"),
     stageAvailable, splitLive, reportError: reportAppError,
     isPeerWindow: itemSubject != null, helpOpen, setHelpOpen, launcherOpen, setLauncherOpen,
-    recentSwitcher: () => recentSwitcher, peerViewSwitcher: () => peerViewSwitcher,
+    recentSwitcher: () => recentSwitcher,
   };
 
   const panes = createShellPaneVisibility({
@@ -655,7 +654,6 @@ export function Shell(props: ShellProps) {
         navigateFromCrossbarGoto={navigateFromCrossbarGoto} navigateFromSearch={navigateFromSearch}
         proposeFolderAsProject={proposeFolderAsProject} recentChatEntries={recentChatEntries}
         recentSwitcherRef={(handle) => (recentSwitcher = handle)}
-        peerViewSwitcherRef={(handle) => (peerViewSwitcher = handle)} focusedPeerViews={focusedPeerViews}
         openKeyboardSettings={openKeyboardSettings} navSlotWidthCss={navSlotWidthCss}
       />
       <ProjectDialogs
