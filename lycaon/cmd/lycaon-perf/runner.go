@@ -293,6 +293,7 @@ func (s runExecutor) startSidecar(ctx context.Context) error {
 		_ = stdout.Close()
 		_ = stderr.Close()
 		wait <- err
+		close(wait)
 	}()
 	s.resources = startProcessResourceSampler(ctx, s.process.Process.Pid)
 	s.starts++
@@ -337,7 +338,7 @@ func (s runExecutor) stopSidecar() (resultErr error) {
 	if err := process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return err
 	}
-	if err := <-s.wait; err != nil {
+	if err, ok := <-s.wait; ok && err != nil {
 		return processExitedError(s.stderrPath, err)
 	}
 	return nil

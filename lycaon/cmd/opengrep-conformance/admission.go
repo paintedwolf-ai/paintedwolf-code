@@ -102,7 +102,11 @@ func wilsonLower(success, total int) float64 {
 }
 
 func (p admissionPolicy) validate() error {
-	if p.MinimumTruePositives < 1 || p.MinimumProjectPrecisionLowerBound <= 0 || p.MinimumProjectPrecisionLowerBound >= 1 ||
+	if p.MinimumTruePositives < 1 ||
+		math.IsNaN(p.MinimumProjectPrecisionLowerBound) ||
+		math.IsInf(p.MinimumProjectPrecisionLowerBound, 0) ||
+		p.MinimumProjectPrecisionLowerBound <= 0 ||
+		p.MinimumProjectPrecisionLowerBound >= 1 ||
 		p.MaximumFalsePositives < 0 || p.MaximumFalseNegatives < 0 || p.MaximumP95Milliseconds < 1 || p.MaximumPeakRSSBytes < 1 || p.MaximumOutputBytes < 1 {
 		return fmt.Errorf("admission policy requires explicit positive evidence and resource bounds")
 	}
@@ -132,7 +136,7 @@ func (p admissionPolicy) reject(s evaluationSummary) []string {
 	if s.PendingProjects > 0 {
 		reasons = append(reasons, "project source review remains incomplete")
 	}
-	if s.PrecisionLowerBound == nil || *s.PrecisionLowerBound < p.MinimumProjectPrecisionLowerBound {
+	if s.PrecisionLowerBound == nil || math.IsNaN(*s.PrecisionLowerBound) || math.IsNaN(p.MinimumProjectPrecisionLowerBound) || *s.PrecisionLowerBound < p.MinimumProjectPrecisionLowerBound {
 		reasons = append(reasons, "project precision uncertainty exceeds admission bound")
 	}
 	if s.P95Milliseconds > p.MaximumP95Milliseconds {

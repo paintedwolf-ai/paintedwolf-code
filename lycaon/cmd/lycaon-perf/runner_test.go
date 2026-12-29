@@ -261,3 +261,47 @@ func TestInstalledWorkloadRunsQueriesWithoutPrompts(t *testing.T) {
 		t.Fatal("expected query failure in installed workload")
 	}
 }
+
+func TestStartAndStopSidecarImmediateExitDoesNotHang(t *testing.T) {
+	scratch := t.TempDir()
+	bin := filepath.Join(scratch, "exit-immediately.sh")
+	script := "#!/bin/sh\necho 'boom: immediate sidecar exit' >&2\nexit 1\n"
+	testutil.FailErr(t, "write failing sidecar script", os.WriteFile(bin, []byte(script), 0o700))
+
+	state := &runState{
+		cfg:      runConfig{binary: bin},
+		perfPath: filepath.Join(scratch, "perf.json"),
+		metrics:  newMeasurements(),
+		runProcessState: runProcessState{
+			started:    time.Now(),
+			scratch:    scratch,
+			configDir:  filepath.Join(scratch, "config"),
+			projectDir: filepath.Join(scratch, "project"),
+			stderrPath: filepath.Join(scratch, "sidecar.stderr.log"),
+			dbPath:     filepath.Join(scratch, "config", "store.db"),
+		},
+	}
+	testutil.FailErr(t, "mkdir config", os.MkdirAll(state.configDir, 0o700))
+	testutil.FailErr(t, "mkdir project", os.MkdirAll(state.projectDir, 0o750))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	startErr := state.exec().startSidecar(ctx)
+	if startErr == nil {
+		t.Fatal("startSidecar succeeded for immediately exiting program")
+	}
+	if !strings.Contains(startErr.Error(), "boom: immediate sidecar exit") {
+		t.Fatalf("startSidecar error = %q, want stderr output included", startErr.Error())
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- state.exec().stopSidecar()
+	}()
+	select {
+	case <-stopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stopSidecar hung waiting for a second value from wait channel after immediate exit")
+	}
+}
