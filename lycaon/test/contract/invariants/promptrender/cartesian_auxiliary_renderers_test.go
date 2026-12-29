@@ -105,12 +105,17 @@ func TestGuidanceCatalogAndHostMarkersCartesianWitness(t *testing.T) {
 	t.Parallel()
 	auth := stockAgentCoordinatorAuth(t)
 
+	omittedByComplete := map[bool]string{}
 	for _, complete := range []bool{false, true} {
 		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, "120", "48 KB", ".paintedwolf/out/cmd-1.log", 81, 200, 200, 64000, complete)
 		contractcheck.FailErr(t, "RenderCommandOutputOmitted", err)
 		if strings.TrimSpace(out) == "" || !strings.Contains(out, ".paintedwolf/out/cmd-1.log") {
 			t.Errorf("RenderCommandOutputOmitted(complete=%t) missing path or empty:\n%s", complete, out)
 		}
+		omittedByComplete[complete] = out
+	}
+	if omittedByComplete[false] == omittedByComplete[true] {
+		t.Errorf("RenderCommandOutputOmitted produced identical output for complete=false and complete=true:\n%s", omittedByComplete[false])
 	}
 
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)

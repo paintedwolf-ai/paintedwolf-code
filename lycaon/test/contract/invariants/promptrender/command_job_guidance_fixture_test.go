@@ -73,6 +73,18 @@ func verifyJobGuidanceActions(
 		if (len(directCalls) > 0) != (route == routeCallable) {
 			return fmt.Errorf("running job command_output call=%t, route=%s", len(directCalls) > 0, route)
 		}
+		validHandles := map[string]bool{"<handle>": true}
+		for _, j := range jobs {
+			if !j.Exited {
+				validHandles[j.Handle] = true
+			}
+		}
+		for _, call := range directCalls {
+			handle := fmt.Sprint(call.Args["handle"])
+			if !validHandles[handle] {
+				return fmt.Errorf("running job command_output call has unexpected handle %q in %q", handle, call.Raw)
+			}
+		}
 		if hasOutputLoader != (route == routeLoadable) {
 			return fmt.Errorf("running job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
 		}
