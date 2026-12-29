@@ -519,6 +519,91 @@ describe("Crossbar", () => {
     expect(closedWhenHandlerRan).toBe(true);
   });
 
+  it("refuses to submit an open command form after the contribution frame changes until reopened", async () => {
+    const baseCommand = {
+      id: "acme/issues:create",
+      provider: "acme/issues",
+      title: "Create issue",
+      category: "Issues",
+      icon: "tool",
+      executor: "host" as const,
+      invocation: "project" as const,
+      action_kind: "mcp_tool" as const,
+      result_treatment: "discard" as const,
+      input: [{ id: "title", title: "Title", type: "string" as const, required: true }],
+    };
+    const updatedCommand = {
+      ...baseCommand,
+      title: "Create issue v2",
+    };
+    const makeFrame = (revision: string, command: typeof baseCommand) => ({
+      frame_revision: revision,
+      commands: [command],
+      menus: [],
+      keybindings: [],
+      binding_defaults: [],
+      editor_actions: [],
+      themes: [],
+      configuration: [],
+      requirements: [],
+      search_sources: [],
+      operations: [],
+      notes: [],
+    });
+    const invokeProjectCommand = vi.fn(async () => ({
+      status: "completed" as const,
+      frame_revision: "frame-2",
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ invokeProjectCommand }));
+    seedContributionFrameForTest(makeFrame("frame-1", baseCommand));
+
+    render(() => (
+      <Crossbar
+        open
+        initialMode="actions"
+        originProjectId="p1"
+        contributionActions={crossbarCommands()}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(await screen.findByText("Create issue"));
+    flush();
+    fireEvent.input(screen.getByLabelText("Title *"), { target: { value: "Bug report" } });
+    flush();
+
+    // Extension reloads with a new frame revision for the same command id.
+    seedContributionFrameForTest(makeFrame("frame-2", updatedCommand));
+    flush();
+
+    fireEvent.click(screen.getByTestId("contribution-command-run"));
+    flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // Returning to the list and reopening picks up the updated command and revision.
+    fireEvent.click(screen.getByTestId("contribution-command-back"));
+    flush();
+    fireEvent.click(await screen.findByText("Create issue v2"));
+    flush();
+    fireEvent.input(screen.getByLabelText("Title *"), { target: { value: "Bug report v2" } });
+    flush();
+    fireEvent.click(screen.getByTestId("contribution-command-run"));
+    flush();
+
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      baseCommand.id,
+      expect.objectContaining({
+        frame_revision: "frame-2",
+        args: { title: "Bug report v2" },
+      }),
+    );
+  });
+
   it("cycles modes via mode pills", () => {
     render(() => (
       <Crossbar
