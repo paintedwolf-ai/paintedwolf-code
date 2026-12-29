@@ -448,4 +448,86 @@ describe("GlobalSearchView", () => {
       ),
     );
   });
+
+  it("disambiguates folders with the same basename in both preview and skipped files", async () => {
+    replacePreviewMock.mockResolvedValue({
+      state: "ready",
+      issues: [],
+      truncated: false,
+      files: [
+        {
+          root_id: "root-a",
+          path: "src/index.ts",
+          sha256: "sha-a",
+          hunks: [
+            { line: 1, end_line: 1, before: "foo", after: "bar", context: "code" },
+          ],
+        },
+        {
+          root_id: "root-b",
+          path: "src/index.ts",
+          sha256: "sha-b",
+          hunks: [
+            { line: 1, end_line: 1, before: "foo", after: "bar", context: "code" },
+          ],
+        },
+      ],
+    });
+    replaceApplyMock.mockResolvedValue({
+      batch_id: "batch-3",
+      files: [
+        {
+          root_id: "root-a",
+          path: "src/index.ts",
+          applied: false,
+          skipped: true,
+          reason: "source_write_conflict",
+        },
+        {
+          root_id: "root-b",
+          path: "src/index.ts",
+          applied: false,
+          skipped: true,
+          reason: "source_write_conflict",
+        },
+      ],
+    });
+
+    render(() => (
+      <GlobalSearchView
+        projects={[
+          {
+            id: "proj-a",
+            name: "Alpha",
+            roots: [
+              { id: "root-a", path: "/a/app", is_primary: true },
+              { id: "root-b", path: "/b/app", is_primary: false },
+            ],
+          } as never,
+        ]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="foo"
+        replaceModeRequested
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("search-replace-file")).toHaveLength(2),
+    );
+    expect(
+      screen.getAllByTestId("search-replace-file-root").map((el) => el.textContent),
+    ).toEqual(["a/app", "b/app"]);
+
+    fireEvent.click(screen.getByTestId("search-replace-apply"));
+    await waitFor(() => expect(replaceApplyMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("search-replace-skipped-root")).toHaveLength(2),
+    );
+    expect(
+      screen.getAllByTestId("search-replace-skipped-root").map((el) => el.textContent),
+    ).toEqual(["a/app", "b/app"]);
+  });
 });

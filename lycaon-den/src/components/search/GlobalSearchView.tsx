@@ -131,13 +131,42 @@ export function GlobalSearchView(props: Props) {
 
 
   const rootLabels = createMemo<Record<string, string>>(() => {
-    const labels: Record<string, string> = {};
+    const entries: Array<{ id: string; segments: string[]; depth: number; label: string }> = [];
+    const seenIds = new Set<string>();
     for (const project of props.projects) {
       for (const root of project.roots ?? []) {
+        if (seenIds.has(root.id)) continue;
+        seenIds.add(root.id);
         const trimmed = root.path.replace(/[\\/]+$/, "");
-        const base = trimmed.split(/[\\/]/).pop();
-        labels[root.id] = base || root.id;
+        const segments = trimmed.split(/[\\/]+/).filter((part) => part.length > 0);
+        const depth = segments.length > 0 ? 1 : 0;
+        const label = depth > 0 ? segments[segments.length - 1]! : root.id;
+        entries.push({ id: root.id, segments, depth, label });
       }
+    }
+    for (;;) {
+      const groups = new Map<string, typeof entries>();
+      for (const entry of entries) {
+        const group = groups.get(entry.label);
+        if (group) group.push(entry);
+        else groups.set(entry.label, [entry]);
+      }
+      let expanded = false;
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        for (const entry of group) {
+          if (entry.depth < entry.segments.length) {
+            entry.depth += 1;
+            entry.label = entry.segments.slice(-entry.depth).join("/");
+            expanded = true;
+          }
+        }
+      }
+      if (!expanded) break;
+    }
+    const labels: Record<string, string> = {};
+    for (const entry of entries) {
+      labels[entry.id] = entry.label;
     }
     return labels;
   });
