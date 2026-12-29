@@ -398,7 +398,7 @@ func hydrateStoredScan(ctx context.Context, q *db.Queries, scan *api.CodeScan, i
 		rollup = rollupFindings(entries)
 	}
 	scan.Findings = nil
-	scan.FindingsStored = rollup.Count
+	scan.FindingsStored = new(rollup.Count)
 	scan.FindingsByLevel = rollup.ByLevel
 	return scan, nil
 }

@@ -59,6 +59,11 @@ func (j replayJobMap) Get(id string) (*api.WorkerTask, bool) {
 	return task, ok
 }
 
+func (j replayJobMap) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j[id]
+	return task, ok, nil
+}
+
 type replayDecisionLookup map[string]api.WorkerDecisionRequest
 
 func (d replayDecisionLookup) Get(_ context.Context, child string) (api.WorkerDecisionRequest, bool, error) {
