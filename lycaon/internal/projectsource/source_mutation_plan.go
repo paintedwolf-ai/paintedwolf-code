@@ -84,7 +84,6 @@ type sourceMutationPlan struct {
 	sourceMutationRecovery
 	sourceMutationAttribution
 	AgentEffect           *sourceeffect.Plan   `json:"agent_effect,omitempty"`
-	BatchPrepared         bool                 `json:"batch_prepared,omitempty"`
 	Kind                  sourcePlanKind       `json:"kind"`
 	RootID                string               `json:"root_id"`
 	RootPath              string               `json:"root_path"`

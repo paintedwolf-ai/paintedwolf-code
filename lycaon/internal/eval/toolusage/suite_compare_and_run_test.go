@@ -2,7 +2,10 @@ package toolusage
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,5 +87,64 @@ func TestSuiteRunClaimExclusiveCloneAndReportSaveClassification(t *testing.T) {
 	got := failedSuiteCase(CaseReport{ID: "c1"}, joined, true)
 	if got.Status != "error" {
 		t.Fatalf("status = %q, want %q for joined report_save harness failure", got.Status, "error")
+	}
+}
+
+func TestInstallPreludeTwoRunsDistinctSandboxPaths(t *testing.T) {
+	var sentPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Prelude harnessfixture.Prelude `json:"prelude"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode preparation payload: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if len(payload.Prelude.Steps) != 1 {
+			t.Errorf("steps len = %d, want 1", len(payload.Prelude.Steps))
+		} else if p, ok := payload.Prelude.Steps[0].Args["path"].(string); ok {
+			sentPaths = append(sentPaths, p)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	client := newLiveClient(srv.URL, "test-token")
+	baseSpec := SuiteCase{
+		CorpusTask: CorpusTask{ID: "c1"},
+		Prelude: []harnessfixture.PreludeStep{{
+			ID:   "prep",
+			Tool: "write_file",
+			Args: map[string]any{"path": "${sandbox_path}/target.txt"},
+			JSON: map[string]any{"expected": "${sandbox_path}"},
+		}},
+		SandboxStep: "prep",
+	}
+
+	run1Spec := cloneSuiteCase(baseSpec)
+	run1Report := CaseReport{
+		SessionID: "sess-1",
+		Sandbox:   &SandboxEvidence{Path: "/tmp/sandbox-run-1", Port: 41001},
+	}
+	if err := client.installPrelude(t.Context(), &run1Spec, &run1Report); err != nil {
+		t.Fatalf("run 1 installPrelude: %v", err)
+	}
+
+	run2Spec := cloneSuiteCase(baseSpec)
+	run2Report := CaseReport{
+		SessionID: "sess-2",
+		Sandbox:   &SandboxEvidence{Path: "/tmp/sandbox-run-2", Port: 41002},
+	}
+	if err := client.installPrelude(t.Context(), &run2Spec, &run2Report); err != nil {
+		t.Fatalf("run 2 installPrelude: %v", err)
+	}
+
+	if len(sentPaths) != 2 || sentPaths[0] != "/tmp/sandbox-run-1/target.txt" || sentPaths[1] != "/tmp/sandbox-run-2/target.txt" {
+		t.Fatalf("sent sandbox paths = %v, want [/tmp/sandbox-run-1/target.txt /tmp/sandbox-run-2/target.txt]", sentPaths)
+	}
+	if baseSpec.Prelude[0].Args["path"] != "${sandbox_path}/target.txt" {
+		t.Fatalf("baseSpec Prelude Args mutated in place: %v", baseSpec.Prelude[0].Args)
 	}
 }

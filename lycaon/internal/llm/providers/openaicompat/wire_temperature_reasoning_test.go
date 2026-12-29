@@ -80,9 +80,10 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
 	p := New(Config{BaseURL: "http://127.0.0.1:1", Model: "test-model"})
 	orders := []struct {
-		name      string
-		chunks    []string
-		wantFinal string
+		name         string
+		chunks       []string
+		wantStreamed string
+		wantFinal    string
 	}{
 		{
 			name: "in_order",
@@ -92,7 +93,8 @@ func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
 				`data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
 				`data: [DONE]`,
 			},
-			wantFinal: "alpha beta",
+			wantStreamed: "alpha beta",
+			wantFinal:    "alpha beta",
 		},
 		{
 			name: "reverse_order",
@@ -102,7 +104,8 @@ func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
 				`data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
 				`data: [DONE]`,
 			},
-			wantFinal: "alpha beta",
+			wantStreamed: "betaalpha ",
+			wantFinal:    "alpha beta",
 		},
 		{
 			name: "interleaved_growth",
@@ -114,7 +117,8 @@ func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
 				`data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`,
 				`data: [DONE]`,
 			},
-			wantFinal: "a1a2b1b2",
+			wantStreamed: "b1a1b2a2",
+			wantFinal:    "a1a2b1b2",
 		},
 	}
 
@@ -153,12 +157,8 @@ func TestStreamReasoningDetailsOutOfOrderNoDuplication(t *testing.T) {
 			if finalText.String() != tc.wantFinal {
 				t.Fatalf("final reasoning = %q, want %q", finalText.String(), tc.wantFinal)
 			}
-			if len(streamed.String()) != len(finalText.String()) {
-				t.Fatalf("streamed reasoning %q (len %d) duplicated or dropped text vs final %q (len %d)",
-					streamed.String(), len(streamed.String()), finalText.String(), len(finalText.String()))
-			}
-			if tc.name == "in_order" && streamed.String() != finalText.String() {
-				t.Fatalf("in-order streamed %q != final %q", streamed.String(), finalText.String())
+			if streamed.String() != tc.wantStreamed {
+				t.Fatalf("streamed reasoning = %q, want %q (arrival order)", streamed.String(), tc.wantStreamed)
 			}
 		})
 	}
