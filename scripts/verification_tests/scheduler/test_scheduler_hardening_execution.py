@@ -104,7 +104,10 @@ class SchedulerHardeningTests(unittest.TestCase):
             root.mkdir()
             artifact_dir = Path(tmp) / "artifacts"
             job_id = "d" * 32
-            with mock.patch.dict(os.environ, {"PW_ARTIFACT_ROOT": str(artifact_dir)}):
+            with mock.patch.dict(
+                os.environ,
+                {"PW_TEST_ARTIFACT_ROOT": str(artifact_dir), "PW_ARTIFACT_ROOT": str(artifact_dir)},
+            ):
                 jobs_dir = verification_jobs.artifact_root(root) / "jobs"
                 job_dir = jobs_dir / job_id
                 job_dir.mkdir(parents=True)
