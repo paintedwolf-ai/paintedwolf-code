@@ -8,7 +8,7 @@ import { createAppStore } from "../../store/app-state.ts";
 import { createProjectsStore } from "../../store/projects-store.ts";
 import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
 import type { BlueprintSummary, Message, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
-import { mergeWorkflowRunsFromMessages, refreshWorkflowCatalog, refreshWorkflowState, startWorkflowForSession, exitActiveWorkflow } from "./workflow-actions.ts";
+import { mergeWorkflowRunsFromMessages, pauseActiveWorkflow, refreshWorkflowCatalog, refreshWorkflowState, startWorkflowForSession, exitActiveWorkflow } from "./workflow-actions.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { setDraftSessionMode } from "../session/session-mode-state.ts";
@@ -843,5 +843,106 @@ describe("exitActiveWorkflow on a stale view", () => {
     await expect(pending).rejects.toBe(conflict);
     expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
     expect(getWorkflowRun).toHaveBeenCalledWith("run-plan");
+  });
+});
+
+describe("post-mutation refresh isolation", () => {
+  it("reports startWorkflowForSession success and retries only refresh when refresh fails", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const, started: true, root_session_id: "s1", id: "s1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1",
+      posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const startedRun: WorkflowRun = { ...terminalRun, id: "run-started", status: "running" };
+    const startWorkflowRun = vi.fn().mockResolvedValue(startedRun);
+    const refreshErr = new Error("refresh network drop");
+    const getActiveWorkflowRun = vi.fn().mockRejectedValue(refreshErr);
+    const onRefreshError = vi.fn();
+    const client = stubClient({
+      startWorkflowRun,
+      getActiveWorkflowRun,
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [startedRun] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+
+    const run = await startWorkflowForSession(
+      store,
+      client,
+      "s1",
+      "/project",
+      [],
+      { operation_id: "op-1", workflow_id: "implement", workflow_version: "1.0.0" },
+      { onRefreshError },
+    );
+
+    expect(run).toEqual(startedRun);
+    expect(startWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(getActiveWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(onRefreshError).toHaveBeenCalledTimes(1);
+    expect(onRefreshError).toHaveBeenCalledWith(refreshErr);
+  });
+
+  it("still rejects startWorkflowForSession when the start command itself is refused", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const, started: true, root_session_id: "s1", id: "s1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1",
+      posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const refused = new LycaonApiError("forbidden", 403, "forbidden");
+    const onRefreshError = vi.fn();
+    const client = stubClient({
+      startWorkflowRun: vi.fn().mockRejectedValue(refused),
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(undefined),
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+
+    await expect(
+      startWorkflowForSession(
+        store,
+        client,
+        "s1",
+        "/project",
+        [],
+        { operation_id: "op-2", workflow_id: "implement", workflow_version: "1.0.0" },
+        { onRefreshError },
+      ),
+    ).rejects.toBe(refused);
+    expect(onRefreshError).not.toHaveBeenCalled();
+  });
+
+  it("reports pauseActiveWorkflow success and retries only refresh when refresh fails", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const, started: true, root_session_id: "s1", id: "s1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1",
+      posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const running: WorkflowRun = { ...terminalRun, id: "run-active", status: "running" };
+    store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: running, workflowRuns: [running], workflowCatalog: [], blueprints: [],
+    });
+    const pauseWorkflowRun = vi.fn().mockResolvedValue({ ...running, status: "paused" });
+    const refreshErr = new Error("refresh timeout");
+    const getActiveWorkflowRun = vi.fn().mockRejectedValue(refreshErr);
+    const onRefreshError = vi.fn();
+    const client = stubClient({
+      pauseWorkflowRun,
+      getActiveWorkflowRun,
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [running] }),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+
+    await pauseActiveWorkflow(store, client, "s1", "/project", [], { onRefreshError });
+
+    expect(pauseWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(getActiveWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(onRefreshError).toHaveBeenCalledTimes(1);
+    expect(onRefreshError).toHaveBeenCalledWith(refreshErr);
   });
 });

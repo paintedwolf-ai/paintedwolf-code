@@ -60,6 +60,8 @@ export type TranscriptHistoryGeometry = {
   unloaded: TranscriptUnloadedOrds;
   /** Freezes the runway side a scrollbar seek targets until the sought page lands. */
   prepareLanding: (targetPx: number) => void;
+  /** Clears a prepared seek landing when loading fails or the jump is given up. */
+  clearLanding?: () => void;
 };
 
 /** Session-coordinate history inputs and geometry for a chat transcript's virtualizer and paging. */
@@ -119,6 +121,7 @@ export function createTranscriptHistoryView(opts: {
       residentSpan: residentOrdSpan(),
       unloaded: unloadedOrds(),
       prepareLanding: (targetPx) => virtualizer.prepareLanding(targetPx),
+      clearLanding: () => virtualizer.clearLanding(),
     };
   };
   return { unloadedOrds, geometry };
@@ -383,8 +386,11 @@ export function createTranscriptPaging(
       retryTimer ??= setTimeout(() => { retryTimer = undefined; maybeLoad(); }, delay);
       return;
     }
-    if (request.edge === "seek") {
+    const preparedLanding = request.edge === "seek";
+    if (preparedLanding) {
       opts.geometry?.()?.prepareLanding(streamTarget.scrollTop);
+    } else {
+      opts.geometry?.()?.clearLanding?.();
     }
     traceTranscriptPageRequest({
       tw: opts.appStore.state.transcript,
@@ -400,6 +406,7 @@ export function createTranscriptPaging(
     void fetchTranscriptRequest(client, opts.appStore, sessionId, request)
       .then((added) => {
         if (!added) {
+          if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
           intent.failed(key, performance.now());
           return;
         }
@@ -412,7 +419,10 @@ export function createTranscriptPaging(
           markAdmittedTranscriptReachSettled(sessionId);
         });
       })
-      .catch(() => intent.failed(key, performance.now()))
+      .catch(() => {
+        if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
+        intent.failed(key, performance.now());
+      })
       .finally(() => {
         inFlight = false;
         if (!advanced) maybeLoad();
@@ -448,6 +458,7 @@ export function createTranscriptPaging(
     },
     dispose: () => {
       stopped = true;
+      opts.geometry?.()?.clearLanding?.();
       const sessionId = opts.sessionId()?.trim();
       if (sessionId) publishTranscriptReaderReach(sessionId, undefined);
       unsubscribe();

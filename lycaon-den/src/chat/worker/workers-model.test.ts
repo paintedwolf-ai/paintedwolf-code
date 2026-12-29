@@ -471,4 +471,39 @@ describe("workers-model", () => {
       "job-cancel",
     ]);
   });
+
+  it("workerStoreFingerprint detects changes to failure title, suggested_action, and result grounding", () => {
+    const base: WorkerTask = {
+      ...worker("job-fp", "failed", "2026-01-01T00:00:00Z"),
+      failure: {
+        code: "provider_error",
+        title: "Initial title",
+        message: "Same message",
+        suggested_action: "Try again",
+      },
+      result: {
+        status: "complete",
+        grounding: { traced: true, observed_path_count: 1 },
+      },
+    };
+    const changedTitle: WorkerTask = {
+      ...base,
+      failure: { ...base.failure, title: "Updated title" },
+    };
+    const changedAction: WorkerTask = {
+      ...base,
+      failure: { ...base.failure, suggested_action: "Check API key" },
+    };
+    const changedGrounding: WorkerTask = {
+      ...base,
+      result: { ...base.result, grounding: { traced: false, observed_path_count: 2 } },
+    };
+
+    expect(workerStoreFingerprint(changedTitle)).not.toBe(workerStoreFingerprint(base));
+    expect(workerStoreFingerprint(changedAction)).not.toBe(workerStoreFingerprint(base));
+    expect(workerStoreFingerprint(changedGrounding)).not.toBe(workerStoreFingerprint(base));
+    expect(workerTasksSliceEqual([base], [changedTitle])).toBe(false);
+    expect(workerTasksSliceEqual([base], [changedAction])).toBe(false);
+    expect(workerTasksSliceEqual([base], [changedGrounding])).toBe(false);
+  });
 });

@@ -406,6 +406,10 @@ export function watchStreamReaderIntent(
     const visualTimer = scrollVisualTimerByTarget.get(streamTarget);
     if (visualTimer) clearTimeout(visualTimer);
     scrollVisualTimerByTarget.delete(streamTarget);
+    const wrap = streamTarget.closest(".den-chat-stream-wrap");
+    if (wrap instanceof HTMLElement) {
+      wrap.classList.remove("den-chat-stream-wrap--scrolling");
+    }
     unsubscribeScroll();
     streamTarget.removeEventListener("wheel", onWheel);
     streamTarget.removeEventListener("pointerdown", onPointerDown, true);
