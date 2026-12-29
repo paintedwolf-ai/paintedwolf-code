@@ -695,10 +695,13 @@ fn retire_unchanged_preserves_prior_authoritative_inventory_address() {
 }
 
 #[test]
-fn rust_writer_through_go_backup_capture_preserves_empty_pending_list() {
-    let source = TempDir::new("outbox-rust-go-src");
-    let captured = TempDir::new("outbox-rust-go-dst");
+fn rust_writer_matches_shared_empty_pending_fixture_and_restores_empty_pending_list() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../lycaon/internal/editoroutbox/testdata/empty_pending_roundtrip.json"
+    ))
+    .expect("parse shared empty-pending fixture");
 
+    let source = TempDir::new("outbox-shared-fixture-src");
     let mut checkpoint = record("checkpoint");
     checkpoint["pendingOperations"] = serde_json::json!(["op-1"]);
     checkpoint["synchronized"] = false.into();
@@ -710,38 +713,45 @@ fn rust_writer_through_go_backup_capture_preserves_empty_pending_list() {
 
     pending["acknowledged"] = true.into();
     commit_at(&source, &[pending.clone()], &[]).expect("acknowledge pending update");
-    commit_at(&source, &[], &[pending]).expect("compact acknowledged update");
+    commit_with(&source, &[], &[pending], 1).expect("compact acknowledged update");
 
-    let before = read_at(&source, "document").expect("read before Go capture");
-    assert_eq!(before.len(), 1);
-    assert_eq!(before[0]["pendingOperations"], serde_json::json!([]));
-
-    let lycaon_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lycaon");
-    let output = std::process::Command::new("go")
-        .current_dir(&lycaon_dir)
-        .args([
-            "test",
-            "-count=1",
-            "-run",
-            "^TestCaptureOutboxDirHelper$",
-            "./internal/editoroutbox",
-        ])
-        .env("PW_OUTBOX_CAPTURE_SRC", source.path())
-        .env("PW_OUTBOX_CAPTURE_DST", captured.path())
-        .output()
-        .expect("invoke Go editoroutbox.Capture helper");
-    assert!(
-        output.status.success(),
-        "Go editoroutbox.Capture helper failed: {} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let doc_dir = directory(&source);
+    let mut written_header: Value =
+        serde_json::from_slice(&fs::read(doc_dir.join(&format().header)).expect("read header"))
+            .expect("decode written header");
+    written_header["updatedAt"] = serde_json::json!(0);
+    assert_eq!(
+        written_header, fixture["header"],
+        "Rust writer header must match shared fixture"
+    );
+    let written_log =
+        fs::read_to_string(doc_dir.join("records-2.log")).expect("read compacted log");
+    assert_eq!(
+        written_log,
+        fixture["logLine"].as_str().expect("fixture logLine"),
+        "Rust writer log must match shared fixture"
     );
 
-    let after = read_at(&captured, "document").expect("read after Go capture");
+    // Seeding a fresh directory directly from the shared fixture restores empty pendingOperations.
+    let restored = TempDir::new("outbox-shared-fixture-restore");
+    let restored_dir = directory(&restored);
+    fs::create_dir_all(&restored_dir).expect("create restored document dir");
+    fs::write(
+        restored_dir.join("records-2.log"),
+        fixture["logLine"].as_str().expect("fixture logLine"),
+    )
+    .expect("write fixture log");
+    fs::write(
+        restored_dir.join(&format().header),
+        serde_json::to_vec(&fixture["header"]).expect("encode fixture header"),
+    )
+    .expect("write fixture header");
+
+    let after = read_at(&restored, "document").expect("read restored shared fixture");
     assert_eq!(after.len(), 1);
     assert_eq!(
         after[0]["pendingOperations"],
         serde_json::json!([]),
-        "empty pending list must survive Go backup capture so accepted edits do not reappear pending"
+        "shared fixture with empty pending array must restore empty pendingOperations"
     );
 }

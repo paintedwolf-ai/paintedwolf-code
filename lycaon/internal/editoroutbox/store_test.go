@@ -215,12 +215,45 @@ func TestCapturePreservesEmptyPendingDistinctFromAbsent(t *testing.T) {
 	}
 }
 
-func TestCaptureOutboxDirHelper(t *testing.T) {
-	src := os.Getenv("PW_OUTBOX_CAPTURE_SRC")
-	dst := os.Getenv("PW_OUTBOX_CAPTURE_DST")
-	if src == "" || dst == "" {
-		return
+func TestCapturePreservesSharedEmptyPendingFixture(t *testing.T) {
+	rawFixture, err := os.ReadFile(filepath.Join("testdata", "empty_pending_roundtrip.json"))
+	testutil.FailErr(t, "read shared fixture", err)
+	var fixture struct {
+		Header  json.RawMessage `json:"header"`
+		LogLine string          `json:"logLine"`
 	}
-	testutil.FailErr(t, "capture outbox dir", Capture(t.Context(), src, dst, func(string) error { return nil }))
-	testutil.FailErr(t, "validate captured outbox dir", Validate(t.Context(), dst))
+	testutil.FailErr(t, "decode shared fixture", json.Unmarshal(rawFixture, &fixture))
+
+	srcRoot := t.TempDir()
+	dstRoot := t.TempDir()
+	docHash := sha256.Sum256([]byte("document"))
+	dirKey := hex.EncodeToString(docHash[:])
+	srcDir := filepath.Join(srcRoot, format.Directory, dirKey)
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(srcDir, 0o700))
+	testutil.FailErr(t, "write fixture log", os.WriteFile(filepath.Join(srcDir, "records-2.log"), []byte(fixture.LogLine), 0o600))
+	testutil.FailErr(t, "write fixture header", os.WriteFile(filepath.Join(srcDir, format.Header), fixture.Header, 0o600))
+
+	testutil.FailErr(t, "capture shared fixture", Capture(t.Context(), srcRoot, dstRoot, func(string) error { return nil }))
+	testutil.FailErr(t, "validate captured fixture", Validate(t.Context(), dstRoot))
+
+	dstDir := filepath.Join(dstRoot, format.Directory, dirKey)
+	capturedLog, err := os.ReadFile(filepath.Join(dstDir, "records-2.log"))
+	testutil.FailErr(t, "read captured log", err)
+	if string(capturedLog) != fixture.LogLine {
+		t.Fatalf("captured log diverged from shared fixture")
+	}
+
+	capturedHeaderBytes, err := os.ReadFile(filepath.Join(dstDir, format.Header))
+	testutil.FailErr(t, "read captured header", err)
+	var gotHeader, wantHeader map[string]any
+	testutil.FailErr(t, "decode captured header", json.Unmarshal(capturedHeaderBytes, &gotHeader))
+	testutil.FailErr(t, "decode fixture header", json.Unmarshal(fixture.Header, &wantHeader))
+
+	gotCanon, err := json.Marshal(gotHeader)
+	testutil.FailErr(t, "marshal captured header", err)
+	wantCanon, err := json.Marshal(wantHeader)
+	testutil.FailErr(t, "marshal fixture header", err)
+	if string(gotCanon) != string(wantCanon) {
+		t.Fatalf("captured header = %s, want %s", gotCanon, wantCanon)
+	}
 }
