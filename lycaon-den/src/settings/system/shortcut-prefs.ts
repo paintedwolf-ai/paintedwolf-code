@@ -213,22 +213,32 @@ export function syncShortcutPrefsFromSnapshot(): void {
   applyOverrides(resolveShortcutOverrides(getAppStateSnapshot().shortcuts));
 }
 
+function checkLeaderShadowing(
+  chord: string,
+  next: Record<string, string>,
+  source: ReturnType<typeof liveKeymapSource>,
+  platform: ReturnType<typeof shortcutPlatform>,
+): ShortcutSaveResult | null {
+  const shadowed = leaderShadowedBindings(resolveKeymap(next, source));
+  if (shadowed.length === 0) return null;
+  return refuse(
+    `${displayBinding(chord, platform)} is already used by ${labelForBinding(shadowed[0]!)}.`,
+  );
+}
+
 export async function saveShortcutOverride(
   entryId: string,
   binding: string,
 ): Promise<ShortcutSaveResult> {
-  const source = liveKeymapSource(shortcutPlatform());
+  const platform = shortcutPlatform();
+  const source = liveKeymapSource(platform);
   if (entryId === NAV_LEADER_ID) {
     const verdict = validateLeader(binding, source);
     if (!verdict.ok) return verdict;
     const previous = resolveKeymap(currentOverrides, source).leaderChord;
     const next = rebindLeaderOverrides(currentOverrides, verdict.chord, previous);
-    const shadowed = leaderShadowedBindings(resolveKeymap(next, source));
-    if (shadowed.length > 0) {
-      return refuse(
-        `${displayBinding(verdict.chord, shortcutPlatform())} is already used by ${labelForBinding(shadowed[0]!)}.`,
-      );
-    }
+    const conflict = checkLeaderShadowing(verdict.chord, next, source, platform);
+    if (conflict) return conflict;
     applyOverrides(next);
     await persistAppStateInBackground({ shortcuts: { overrides: next } });
     return { ok: true };
@@ -246,22 +256,29 @@ export async function saveShortcutOverride(
   return { ok: true };
 }
 
-export async function clearShortcutOverride(entryId: string): Promise<void> {
-  if (!(entryId in currentOverrides)) return;
+export async function clearShortcutOverride(
+  entryId: string,
+): Promise<ShortcutSaveResult> {
+  if (!(entryId in currentOverrides)) return { ok: true };
   let next = { ...currentOverrides };
   if (entryId === NAV_LEADER_ID) {
-    const previous = resolveKeymap(
-      next,
-      liveKeymapSource(shortcutPlatform()),
-    ).leaderChord;
-    next = rebindLeaderOverrides(next, DEFAULT_NAV_LEADER_CHORDS[shortcutPlatform()], previous);
+    const platform = shortcutPlatform();
+    const source = liveKeymapSource(platform);
+    const defaultLeader = DEFAULT_NAV_LEADER_CHORDS[platform];
+    const previous = resolveKeymap(next, source).leaderChord;
+    next = rebindLeaderOverrides(next, defaultLeader, previous);
+    delete next[entryId];
+    const conflict = checkLeaderShadowing(defaultLeader, next, source, platform);
+    if (conflict) return conflict;
+  } else {
+    delete next[entryId];
   }
-  delete next[entryId];
   applyOverrides(next);
   await persistAppStateInBackground({
     shortcuts:
       Object.keys(next).length > 0 ? { overrides: next } : undefined,
   });
+  return { ok: true };
 }
 
 export async function resetAllShortcuts(): Promise<void> {

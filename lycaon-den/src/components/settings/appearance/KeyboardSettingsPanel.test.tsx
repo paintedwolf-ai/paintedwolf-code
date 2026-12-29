@@ -648,6 +648,32 @@ describe("KeyboardSettingsPanel", () => {
       detach();
     }
   });
+
+  it("refuses resetting the leader when a custom shortcut uses the default leader chord", async () => {
+    const searchId = stockBindingId("search-open");
+    expect(await saveShortcutOverride(NAV_LEADER_ID, "Mod+'")).toEqual({ ok: true });
+    expect(await saveShortcutOverride(searchId, "Mod+;")).toEqual({ ok: true });
+
+    render(() => <KeyboardSettingsPanel />);
+    await waitFor(() =>
+      expect(screen.getByTestId(`keyboard-reset-${NAV_LEADER_ID}`)).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId(`keyboard-reset-${NAV_LEADER_ID}`));
+    flush();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("keyboard-reserved-refuse").textContent).toContain(
+        "already used",
+      ),
+    );
+    expect(shortcutOverrides()).toEqual({
+      [NAV_LEADER_ID]: "Mod+'",
+      [searchId]: "Mod+;",
+    });
+    expect(
+      screen.getByTestId(`keyboard-chord-${searchId}`).getAttribute("data-binding"),
+    ).toBe("⌘;");
+  });
 });
 
 describe("matchesShortcutQuery", () => {

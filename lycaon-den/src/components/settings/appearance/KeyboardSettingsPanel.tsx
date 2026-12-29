@@ -259,6 +259,14 @@ export function KeyboardSettingsPanel() {
     }
   };
 
+  const resetEntry = (entryId: string) => {
+    setRefuseReason(null);
+    void (async () => {
+      const result = await clearShortcutOverride(entryId);
+      if (!result.ok) setRefuseReason(result.reason);
+    })();
+  };
+
   createEffect(() => (interactive() ? recordingId() : null), (id) => {
     if (!id) return;
 
@@ -489,7 +497,7 @@ export function KeyboardSettingsPanel() {
                     data-testid={`keyboard-reset-${NAV_LEADER_ID}`}
                     disabled={!initialized() || !hasOverride(NAV_LEADER_ID)}
                     aria-label="Reset leader key"
-                    onClick={() => void clearShortcutOverride(NAV_LEADER_ID)}
+                    onClick={() => resetEntry(NAV_LEADER_ID)}
                   >
                     Reset
                   </DenButton>
@@ -605,7 +613,7 @@ export function KeyboardSettingsPanel() {
                             data-testid={`keyboard-reset-${entry.id}`}
                             disabled={!initialized() || !custom()}
                             aria-label={`Reset ${entry.title} to default`}
-                            onClick={() => void clearShortcutOverride(entry.id)}
+                            onClick={() => resetEntry(entry.id)}
                           >
                             Reset
                           </DenButton>
