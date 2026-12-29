@@ -9,8 +9,7 @@ import { createShellChatActions } from "../shell/shell-chat-actions.ts";
 import { bindAppConnection, setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts";
-import { addToChat } from "../../chat/composer/add-to-chat.ts";
-import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
+import { addPendingAttachments, resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
 import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
 import type { WorkflowRun } from "../../api/types.ts";
 
@@ -107,17 +106,18 @@ describe("Composer /exit with staged attachments", () => {
       />
     ));
 
-    await addToChat(
+    addPendingAttachments(sessionId, [
       {
+        id: "att-spec",
         kind: "path-file",
         projectId,
         rootId: "root-1",
         path: "src/spec.ts",
         name: "spec.ts",
       },
-      { destination: { projectId, sessionId } },
-    );
-    expect(await view.findByTestId("composer-attachment-chip")).toBeTruthy();
+    ]);
+    flush();
+    expect(view.getAllByTestId("composer-attachment-chip")).toHaveLength(1);
 
     // Send /exit while the file is attached: workflow exits, text clears, file remains staged.
     const input = view.getByTestId("chat-composer") as HTMLTextAreaElement;
