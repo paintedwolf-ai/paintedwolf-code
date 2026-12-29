@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -149,9 +150,49 @@ func importName(file *ast.File, importPath string) string {
 }
 
 type launchDraftSaveStub struct {
-	tools.EditorDocuments
 	save  func() error
 	calls int
+}
+
+var _ tools.EditorDocuments = (*launchDraftSaveStub)(nil)
+
+func (*launchDraftSaveStub) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+	return nil
+}
+func (*launchDraftSaveStub) RememberAgentRead(string, string, tools.EditorDocumentText) {}
+func (*launchDraftSaveStub) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
+}
+func (*launchDraftSaveStub) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
+}
+func (*launchDraftSaveStub) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
+}
+func (*launchDraftSaveStub) AgentReadBase(context.Context, string, string, string, *tools.AgentReadBases) (tools.EditorDocumentText, error) {
+	return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
+}
+func (*launchDraftSaveStub) PreviewAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	return nil, nil
+}
+func (*launchDraftSaveStub) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
+	return tools.EditorDocumentText{}, false, nil
+}
+func (*launchDraftSaveStub) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+	return nil
+}
+func (*launchDraftSaveStub) RetainRevision(context.Context, string, string, int64) error { return nil }
+func (*launchDraftSaveStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+func (*launchDraftSaveStub) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
+	return nil, nil
+}
+func (*launchDraftSaveStub) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+func (*launchDraftSaveStub) ApplyAgentEdit(context.Context, string, tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+}
+func (*launchDraftSaveStub) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
+	return nil, nil
 }
 
 func (s *launchDraftSaveStub) SaveForAgentLaunch(_ context.Context, _ string, _ sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
