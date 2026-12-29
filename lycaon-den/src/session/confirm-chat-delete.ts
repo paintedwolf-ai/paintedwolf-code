@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../api/client.ts";
+import type { DeleteSessionOptions } from "../api/http-capabilities/sessions.ts";
 import type { ProjectBackgroundProcess } from "../api/types.ts";
 import { sessionTitle } from "../chat/session/session-title.ts";
 import {
@@ -293,16 +294,59 @@ function buildChatDeleteConfirmRequest(options: {
   };
 }
 
-/** Confirm for the one destructive chat verb. */
-export async function confirmChatDelete(
-  input: number | ChatDeleteConfirmOptions = 1,
-): Promise<boolean> {
-  if (typeof input === "number") {
-    return confirmDestructive(
-      buildChatDeleteConfirmRequest({ count: input, processes: [] }),
-    );
-  }
+export type ChatDeleteAdmission =
+  | {
+      mode: "reviewed";
+      expectedBySession: ReadonlyMap<string, readonly string[]>;
+    }
+  | {
+      mode: "uncertain";
+    };
 
+export function deleteSessionAdmissionFor(
+  admission: ChatDeleteAdmission,
+  sessionId: string,
+): DeleteSessionOptions {
+  if (admission.mode === "uncertain") {
+    return { backgroundAdmission: "uncertain" };
+  }
+  return {
+    backgroundAdmission: "reviewed",
+    expectedBackgroundProcesses: admission.expectedBySession.get(sessionId) ?? [],
+  };
+}
+
+function buildReviewedAdmission(
+  chats: readonly ChatDeleteTarget[],
+  processes: readonly RunningCommandSummary[],
+): ChatDeleteAdmission {
+  const bySession = new Map<string, Set<string>>();
+  for (const chat of chats) {
+    const sid = chat.sessionId.trim();
+    if (sid) bySession.set(sid, new Set<string>());
+  }
+  for (const proc of processes) {
+    const sid = (proc.session_id ?? "").trim();
+    const handle = (proc.process_id ?? proc.handle ?? "").trim();
+    if (!sid || !handle) continue;
+    let handles = bySession.get(sid);
+    if (!handles) {
+      handles = new Set<string>();
+      bySession.set(sid, handles);
+    }
+    handles.add(handle);
+  }
+  const expectedBySession = new Map<string, readonly string[]>();
+  for (const [sid, handles] of bySession) {
+    expectedBySession.set(sid, [...handles].sort());
+  }
+  return { mode: "reviewed", expectedBySession };
+}
+
+/** Confirm for the one destructive chat verb and return the host admission snapshot. */
+export async function confirmChatDeleteWithAdmission(
+  input: ChatDeleteConfirmOptions,
+): Promise<ChatDeleteAdmission | null> {
   const readChats = (): readonly ChatDeleteTarget[] =>
     input.resolveChats ? input.resolveChats() : (input.chats ?? []);
 
@@ -323,10 +367,10 @@ export async function confirmChatDelete(
       ? await queryChatRunningCommands(input.client, input.projectId, chats)
       : { status: "known", processes: [] };
 
-  if (input.isStale?.()) return false;
+  if (input.isStale?.()) return null;
 
   for (;;) {
-    if (input.isStale?.()) return false;
+    if (input.isStale?.()) return null;
     const shownTargets = chatTargetsSignature(chats);
     let retryRequested = false;
     const ok = await confirm(
@@ -345,55 +389,59 @@ export async function confirmChatDelete(
       }),
     );
 
-    if (input.isStale?.()) return false;
+    if (input.isStale?.()) return null;
 
     if (retryRequested) {
       const nextChats = readChats();
       const targetsChanged = chatTargetsSignature(nextChats) !== shownTargets;
       chats = nextChats;
       if (input.resolveChats) count = Math.max(1, chats.length);
-      if (chats.length === 0) return false;
+      if (chats.length === 0) return null;
       const retried = await queryChatRunningCommands(
         input.client,
         input.projectId,
         chats,
       );
-      if (input.isStale?.()) return false;
+      if (input.isStale?.()) return null;
       snapshot = targetsChanged
         ? retried
         : mergeRunningQuery(snapshot, retried);
       continue;
     }
 
-    if (!ok) return false;
+    if (!ok) return null;
 
     const latestChats = readChats();
     if (chatTargetsSignature(latestChats) !== shownTargets) {
       chats = latestChats;
       if (input.resolveChats) count = Math.max(1, chats.length);
-      if (chats.length === 0) return false;
+      if (chats.length === 0) return null;
       snapshot = hasLiveQuery
         ? await queryChatRunningCommands(input.client, input.projectId, chats)
         : { status: "known", processes: [] };
-      if (input.isStale?.()) return false;
+      if (input.isStale?.()) return null;
       continue;
     }
 
-    if (!hasLiveQuery) return true;
+    if (!hasLiveQuery) {
+      return snapshot.status === "unknown"
+        ? { mode: "uncertain" }
+        : buildReviewedAdmission(chats, snapshot.processes);
+    }
 
     const latest = await queryChatRunningCommands(
       input.client,
       input.projectId,
       chats,
     );
-    if (input.isStale?.()) return false;
+    if (input.isStale?.()) return null;
 
     if (snapshot.status === "known") {
       if (
         latest.status === "known" &&
         sameRunningCommandList(snapshot.processes, latest.processes)
       ) {
-        return true;
+        return buildReviewedAdmission(chats, latest.processes);
       }
       snapshot = mergeRunningQuery(snapshot, latest);
       continue;
@@ -415,8 +463,22 @@ export async function confirmChatDelete(
       snapshot = merged;
       continue;
     }
-    return true;
+    return latest.status === "known"
+      ? buildReviewedAdmission(chats, latest.processes)
+      : { mode: "uncertain" };
   }
+}
+
+/** Confirm for the one destructive chat verb. */
+export async function confirmChatDelete(
+  input: number | ChatDeleteConfirmOptions = 1,
+): Promise<boolean> {
+  if (typeof input === "number") {
+    return confirmDestructive(
+      buildChatDeleteConfirmRequest({ count: input, processes: [] }),
+    );
+  }
+  return (await confirmChatDeleteWithAdmission(input)) !== null;
 }
 
 export type { ProjectBackgroundProcess };

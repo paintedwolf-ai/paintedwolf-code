@@ -344,12 +344,16 @@ export function WorkspaceStage(props: Props) {
             pinned,
           )
         }
-        onDeleteSession={(row) =>
-          deleteSession(sessionRetirementDeps(), {
-            projectId,
-            sessionId: row.id,
-            title: row.title,
-          })
+        onDeleteSession={(row, opts) =>
+          deleteSession(
+            sessionRetirementDeps(),
+            {
+              projectId,
+              sessionId: row.id,
+              title: row.title,
+            },
+            opts,
+          )
         }
         onOpenRunning={() => openStageWithPlacement("running", "routed")}
       />

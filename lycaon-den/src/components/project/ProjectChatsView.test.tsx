@@ -2,6 +2,7 @@ import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../../api/types.ts";
+import type { DeleteSessionCallOptions } from "../../chat/session/session-retirement.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { ConfirmDestructiveHost } from "../ConfirmDestructiveDialog.tsx";
 import { ProjectChatsView } from "./ProjectChatsView.tsx";
@@ -171,6 +172,237 @@ describe("project chats rows", () => {
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
     await waitFor(() => expect(onDeleteSession).toHaveBeenCalledTimes(1));
     expect(onDeleteSession.mock.calls[0]?.[0]?.id).toBe("s-context");
+    unmount();
+  });
+
+  it("halts batch delete on background change, preserves already-deleted deselection, and re-prompts remaining chats", async () => {
+    const rows = [
+      chat({ id: "chat-a", title: "Chat A" }),
+      chat({ id: "chat-b", title: "Chat B" }),
+    ];
+    let liveProcesses: Array<{
+      process_id: string;
+      session_id: string;
+      session_title: string;
+      command: string;
+      running: boolean;
+    }> = [];
+    listProjectSessions.mockResolvedValue({ sessions: rows, total: 2 });
+    listProjectBackgroundProcesses.mockImplementation(async () => ({
+      processes: liveProcesses,
+    }));
+
+    const deleteCalls: Array<{
+      id: string;
+      admission: DeleteSessionCallOptions["admission"];
+    }> = [];
+    let failBOnce = true;
+    const onDeleteSession = vi.fn(
+      async (row: SessionSummary, opts?: DeleteSessionCallOptions) => {
+        deleteCalls.push({ id: row.id, admission: opts?.admission });
+        if (row.id === "chat-b" && failBOnce) {
+          failBOnce = false;
+          liveProcesses = [
+            {
+              process_id: "p2",
+              session_id: "chat-b",
+              session_title: "Chat B",
+              command: "npm run dev",
+              running: true,
+            },
+          ];
+          opts?.onBackgroundChanged?.();
+          return false;
+        }
+        return true;
+      },
+    );
+
+    const { unmount } = render(() => (
+      <>
+        <ConfirmDestructiveHost />
+        <ProjectChatsView
+          projectId="proj-1"
+          appStore={createAppStore()}
+          onOpenSession={vi.fn()}
+          onSetArchived={vi.fn(async () => true)}
+          onSetPinned={vi.fn(async () => true)}
+          onDeleteSession={onDeleteSession}
+        />
+      </>
+    ));
+
+    await screen.findByTestId("chat-list-row-chat-a");
+    fireEvent.click(screen.getByTestId("chat-list-select-chat-a"));
+    fireEvent.click(screen.getByTestId("chat-list-select-chat-b"));
+    flush();
+
+    fireEvent.click(screen.getByTestId("project-chats-bulk-delete"));
+    await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+
+    // chat-a deletes with reviewed/empty, chat-b hits background change -> re-prompts for chat-b only with p2.
+    await waitFor(() => {
+      const dialog = screen.getByTestId("confirm-destructive-dialog");
+      expect(dialog.textContent).toContain("npm run dev");
+    });
+    expect(deleteCalls).toEqual([
+      {
+        id: "chat-a",
+        admission: {
+          backgroundAdmission: "reviewed",
+          expectedBackgroundProcesses: [],
+        },
+      },
+      {
+        id: "chat-b",
+        admission: {
+          backgroundAdmission: "reviewed",
+          expectedBackgroundProcesses: [],
+        },
+      },
+    ]);
+    // chat-a was deselected after deletion while chat-b stays selected for retry.
+    expect((screen.getByTestId("chat-list-select-chat-a") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByTestId("chat-list-select-chat-b") as HTMLInputElement).checked).toBe(true);
+
+    // Confirming the re-prompt deletes chat-b with expectedBackgroundProcesses=["p2"] without re-deleting chat-a.
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() => expect(deleteCalls).toHaveLength(3));
+    expect(deleteCalls[2]).toEqual({
+      id: "chat-b",
+      admission: {
+        backgroundAdmission: "reviewed",
+        expectedBackgroundProcesses: ["p2"],
+      },
+    });
+    unmount();
+  });
+
+  it("routes active and archived context-menu actions exclusively to their own callbacks", async () => {
+    listProjectSessions.mockImplementation(
+      async (_projectId: string, opts?: { archived?: boolean }) => ({
+        sessions: [
+          chat({
+            id: opts?.archived ? "chat-arch" : "chat-act",
+            title: opts?.archived ? "Archived Chat" : "Active Chat",
+            pin_rank: opts?.archived ? undefined : undefined,
+            archived_at: opts?.archived ? "2026-10-03T12:00:00Z" : undefined,
+          }),
+        ],
+        total: 1,
+      }),
+    );
+    listProjectBackgroundProcesses.mockResolvedValue({ processes: [] });
+
+    const onOpenSession = vi.fn();
+    const onSetArchived = vi.fn(async () => true);
+    const onSetPinned = vi.fn(async () => true);
+    const onDeleteSession = vi.fn(async () => true);
+    const resetCallbacks = () => {
+      onOpenSession.mockClear();
+      onSetArchived.mockClear();
+      onSetPinned.mockClear();
+      onDeleteSession.mockClear();
+    };
+
+    const { unmount } = render(() => (
+      <>
+        <ConfirmDestructiveHost />
+        <ProjectChatsView
+          projectId="proj-1"
+          appStore={createAppStore()}
+          onOpenSession={onOpenSession}
+          onSetArchived={onSetArchived}
+          onSetPinned={onSetPinned}
+          onDeleteSession={onDeleteSession}
+        />
+      </>
+    ));
+
+    // Active tab: open, pin, archive, delete each reach only their own callback.
+    await screen.findByTestId("chat-list-row-chat-act");
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-act"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-open"));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+    expect(onOpenSession).toHaveBeenCalledWith("chat-act");
+    expect(onSetPinned).not.toHaveBeenCalled();
+    expect(onSetArchived).not.toHaveBeenCalled();
+    expect(onDeleteSession).not.toHaveBeenCalled();
+    resetCallbacks();
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-act"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-pin"));
+    await waitFor(() => expect(onSetPinned).toHaveBeenCalledTimes(1));
+    expect(onSetPinned.mock.calls[0]?.[0]?.id).toBe("chat-act");
+    expect(onSetPinned.mock.calls[0]?.[1]).toBe(true);
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onSetArchived).not.toHaveBeenCalled();
+    expect(onDeleteSession).not.toHaveBeenCalled();
+    resetCallbacks();
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-act"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-archive"));
+    await waitFor(() => expect(onSetArchived).toHaveBeenCalledTimes(1));
+    expect(onSetArchived.mock.calls[0]?.[0]?.id).toBe("chat-act");
+    expect(onSetArchived.mock.calls[0]?.[1]).toBe(true);
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onSetPinned).not.toHaveBeenCalled();
+    expect(onDeleteSession).not.toHaveBeenCalled();
+    resetCallbacks();
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-act"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-delete"));
+    await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() => expect(onDeleteSession).toHaveBeenCalledTimes(1));
+    expect(onDeleteSession.mock.calls[0]?.[0]?.id).toBe("chat-act");
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onSetPinned).not.toHaveBeenCalled();
+    expect(onSetArchived).not.toHaveBeenCalled();
+    resetCallbacks();
+
+    // Archived tab: pin is absent; open, unarchive, delete each reach only their own callback.
+    fireEvent.click(screen.getByTestId("project-chats-set-archived"));
+    await screen.findByTestId("chat-list-row-chat-arch");
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
+    flush();
+    expect(screen.queryByTestId("chat-list-menu-pin")).toBeNull();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-open"));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+    expect(onOpenSession).toHaveBeenCalledWith("chat-arch");
+    expect(onSetPinned).not.toHaveBeenCalled();
+    expect(onSetArchived).not.toHaveBeenCalled();
+    expect(onDeleteSession).not.toHaveBeenCalled();
+    resetCallbacks();
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-archive"));
+    await waitFor(() => expect(onSetArchived).toHaveBeenCalledTimes(1));
+    expect(onSetArchived.mock.calls[0]?.[0]?.id).toBe("chat-arch");
+    expect(onSetArchived.mock.calls[0]?.[1]).toBe(false);
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onSetPinned).not.toHaveBeenCalled();
+    expect(onDeleteSession).not.toHaveBeenCalled();
+    resetCallbacks();
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-delete"));
+    await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() => expect(onDeleteSession).toHaveBeenCalledTimes(1));
+    expect(onDeleteSession.mock.calls[0]?.[0]?.id).toBe("chat-arch");
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onSetPinned).not.toHaveBeenCalled();
+    expect(onSetArchived).not.toHaveBeenCalled();
     unmount();
   });
 });

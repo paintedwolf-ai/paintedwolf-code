@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -16,6 +17,69 @@ import (
 
 // ErrTeardownInProgress reports that the target project, session, or workspace root is being torn down.
 var ErrTeardownInProgress = errors.New("workspace teardown in progress")
+
+// ErrSessionBackgroundChanged reports that live background work in the session tree
+// is not covered by the person's confirmed set.
+var ErrSessionBackgroundChanged = errors.New("session background processes changed")
+
+// BeginSessionDeletion atomically verifies under processTable.mu that every live
+// running pipeline process attributed to sessionIDs is in expectedHandles (when
+// checkExpected is true) and fences new starts for those sessions until release runs.
+func (r *Registry) BeginSessionDeletion(
+	sessionIDs []string,
+	checkExpected bool,
+	expectedHandles map[string]struct{},
+) (func(), error) {
+	if r == nil || r.jobs == nil {
+		return func() {}, nil
+	}
+	scope := make(map[string]struct{}, len(sessionIDs))
+	for _, sid := range sessionIDs {
+		sid = strings.TrimSpace(sid)
+		if sid != "" {
+			scope[sid] = struct{}{}
+		}
+	}
+	if len(scope) == 0 {
+		return func() {}, nil
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if checkExpected {
+		for _, procs := range r.jobs.projectProcs {
+			for handle, proc := range procs {
+				if proc == nil || !proc.running || proc.silent || proc.discarded || proc.kind != processKindPipeline {
+					continue
+				}
+				_, inSession := scope[proc.SessionID]
+				_, inRoot := scope[proc.RootSessionID]
+				if !inSession && !inRoot {
+					continue
+				}
+				if _, expected := expectedHandles[handle]; !expected {
+					return nil, ErrSessionBackgroundChanged
+				}
+			}
+		}
+	}
+	marked := make([]string, 0, len(scope))
+	for sid := range scope {
+		if !r.jobs.deletingSessions[sid] {
+			r.jobs.deletingSessions[sid] = true
+			marked = append(marked, sid)
+		}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.jobs.mu.Lock()
+			defer r.jobs.mu.Unlock()
+			for _, sid := range marked {
+				delete(r.jobs.deletingSessions, sid)
+			}
+		})
+	}, nil
+}
 
 // ProjectBackgroundPublisher emits project-scoped background process lifecycle events.
 type ProjectBackgroundPublisher func(ctx context.Context, ev api.ProjectBackgroundEvent)

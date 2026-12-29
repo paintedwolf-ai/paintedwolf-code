@@ -138,7 +138,10 @@ export const API_OPERATIONS = {
   deleteProvider: { method: "DELETE", path: "/v1/providers/{provider_id}" },
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
-  deleteSession: { method: "DELETE", path: "/v1/sessions/{id}" },
+  deleteSession: { method: "DELETE", path: "/v1/sessions/{id}", query: [
+    {"name":"background_admission","type":"string","enum":["reviewed","uncertain"]},
+    {"name":"expected_background_processes","type":"string","repeatable":true},
+  ] },
   deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}", query: [
     {"name":"revision","type":"integer","required":true,"minimum":1},
   ] },

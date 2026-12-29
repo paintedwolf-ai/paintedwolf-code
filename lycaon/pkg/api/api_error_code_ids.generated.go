@@ -88,6 +88,9 @@ const (
 	// ApiErrorCodeSessionNotIdle rewind refused while a turn or worker is still
 	// running
 	ApiErrorCodeSessionNotIdle ApiErrorCode = "session_not_idle"
+	// ApiErrorCodeSessionBackgroundChanged session deletion refused because live
+	// background processes differ from the confirmed set
+	ApiErrorCodeSessionBackgroundChanged ApiErrorCode = "session_background_changed"
 	// ApiErrorCodePromptRecoveryStale a Keep going or Retry recovery no longer
 	// matches the chat (turn running, newer messages, or nothing interrupted).
 	// details.reason is one of turn_running, prompt_pending, turn_completed,
@@ -1093,6 +1096,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeCheckpointNotFound,
 	ApiErrorCodeApprovalGrantNotFound,
 	ApiErrorCodeSessionNotIdle,
+	ApiErrorCodeSessionBackgroundChanged,
 	ApiErrorCodePromptRecoveryStale,
 	ApiErrorCodeRewindAnchorNotFound,
 	ApiErrorCodeRewindAnchorIneligible,
@@ -2063,6 +2067,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeBackupIncomplete,
 		ApiErrorCodeBackupIncompatible,
 		ApiErrorCodeSessionNotIdle,
+		ApiErrorCodeSessionBackgroundChanged,
 		ApiErrorCodePromptRecoveryStale,
 		ApiErrorCodeRewindBlocked,
 		ApiErrorCodeRewindPlanChanged,

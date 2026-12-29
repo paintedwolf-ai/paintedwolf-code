@@ -1,5 +1,8 @@
 import type { LycaonClient } from "../../api/client.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import type { DeleteSessionOptions } from "../../api/http-capabilities/sessions.ts";
 import type { SessionSummary } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import {
   DEFAULT_SESSION_TITLE,
   type RecentSession,
@@ -52,15 +55,29 @@ export async function setSessionArchived(
   return true;
 }
 
+export type DeleteSessionCallOptions = {
+  admission?: DeleteSessionOptions;
+  onBackgroundChanged?: () => void;
+};
+
 export async function deleteSession(
   deps: SessionRetirementDeps,
   target: SessionLifecycleTarget,
+  opts?: DeleteSessionCallOptions,
 ): Promise<boolean> {
   const client = deps.client();
   if (!client) return false;
   try {
-    await client.deleteSession(target.sessionId);
+    await client.deleteSession(target.sessionId, opts?.admission);
   } catch (error) {
+    if (
+      opts?.onBackgroundChanged &&
+      error instanceof LycaonApiError &&
+      error.code === API_ERROR_CODE.SESSION_BACKGROUND_CHANGED
+    ) {
+      opts.onBackgroundChanged();
+      return false;
+    }
     deps.reportError(error, target);
     return false;
   }
