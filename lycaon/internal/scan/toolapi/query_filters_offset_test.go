@@ -39,10 +39,10 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 		Locations:    []wire.SecurityFindingLocation{{URI: "d.go", StartLine: 4}},
 	}
 
-	insertScan := func(id, scannerID, snap string, at time.Time, findings []wire.SecurityFinding) {
+	insertScan := func(id, scannerID string, at time.Time, findings, introduced, fixed []wire.SecurityFinding) {
 		t.Helper()
 		completed := at
-		err := store.Runs.Insert(t.Context(), wire.CodeScan{
+		scan := wire.CodeScan{
 			ID:            id,
 			CanonicalPath: projectDir,
 			ScannerID:     scannerID,
@@ -50,7 +50,8 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			Status:        wire.CodeScanStatusComplete,
 			CreatedAt:     at,
 			CompletedAt:   &completed,
-		}, nil, "")
+		}
+		err := store.Runs.Insert(t.Context(), scan, nil, "")
 		testutil.FailErr(t, "insert scan "+id, err)
 		err = store.Findings.SaveIngest(t.Context(), id, evidence.Record{
 			GateVerdict: string(evidence.GateVerdictPassed),
@@ -62,14 +63,16 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			},
 		})
 		testutil.FailErr(t, "save ingest "+id, err)
+		err = store.Findings.RecordFindingEvents(t.Context(), &scan, introduced, fixed, at)
+		testutil.FailErr(t, "record finding events "+id, err)
 	}
 
-	// Scan 1a (scanner-a) at t0 has fOld and fFixed.
-	insertScan("scan-a-1", "scanner-a", "snap-1", t0, []wire.SecurityFinding{fOld, fFixed})
+	// Scan 1a (scanner-a) at t0 introduces fOld and fFixed.
+	insertScan("scan-a-1", "scanner-a", t0, []wire.SecurityFinding{fOld, fFixed}, []wire.SecurityFinding{fOld, fFixed}, nil)
 	// Scan 2a (scanner-a) at t2 keeps fOld, introduces fNew, and fixes fFixed.
-	insertScan("scan-a-2", "scanner-a", "snap-2", t2, []wire.SecurityFinding{fOld, fNew})
-	// Scan 2b (scanner-b) at t2 on the same snapshot introduces fOther.
-	insertScan("scan-b-2", "scanner-b", "snap-2", t2, []wire.SecurityFinding{fOther})
+	insertScan("scan-a-2", "scanner-a", t2, []wire.SecurityFinding{fOld, fNew}, []wire.SecurityFinding{fNew}, []wire.SecurityFinding{fFixed})
+	// Scan 2b (scanner-b) at t2 introduces fOther.
+	insertScan("scan-b-2", "scanner-b", t2, []wire.SecurityFinding{fOther}, []wire.SecurityFinding{fOther}, nil)
 
 	sinceStr := t1.Format(time.RFC3339)
 
