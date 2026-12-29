@@ -1248,7 +1248,7 @@ def run_tb08_sidecar_slots(
     verdict_counts = Counter(r["verdict"] for r in receipts)
     family_counts = Counter(r["family"] for r in receipts)
     verdict_summary = bv.summarize_verdicts(
-        [s.slot_id for s in selected],
+        [s["slot_id"] if isinstance(s, dict) else s.slot_id for s in selected],
         [(r["slot_id"], bv.map_verdict(r["verdict"], _TB08_VERDICT_MAP)) for r in receipts],
     )
     manifest = {

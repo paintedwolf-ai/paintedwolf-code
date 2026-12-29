@@ -1770,7 +1770,7 @@ def run_tb07_sidecar_batch(
 
     _tb07_map = {"pass": bv.PASS, "fail": bv.FAIL, "unknown": bv.UNKNOWN, "unavailable": bv.UNAVAILABLE}
     verdict_summary = bv.summarize_verdicts(
-        [s.slot_id for s in selected],
+        [s["slot_id"] if isinstance(s, dict) else s.slot_id for s in selected],
         [(r["slot_id"], bv.map_verdict(r["verdict"], _tb07_map)) for r in receipts],
         batch_errors=list(batch_errors),
     )

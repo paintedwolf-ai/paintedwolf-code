@@ -162,7 +162,6 @@ def main(argv: list[str] | None = None) -> int:
     results = [(f"v02-{i}", verdict) for i in range(executed)]
     batch_errors = [] if summary.get("go_test_returncode") == 0 else [f"go_test_returncode={summary.get('go_test_returncode')}"]
     verdict_summary = bv.summarize_verdicts(planned, results, batch_errors=batch_errors)
-    summary["verdict_summary"] = verdict_summary
     print(json.dumps(summary, indent=2, sort_keys=True))
     return bv.exit_code_for_summary(verdict_summary)
 

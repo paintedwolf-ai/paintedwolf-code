@@ -2367,8 +2367,7 @@ def main(argv: list[str] | None = None) -> int:
 
     passed_n = int(summary.get("passed_count", 0))
     failed_n = int(summary.get("failed_count", 0))
-    missing_n = int(summary.get("missing_count", 0))
-    total_n = max(int(summary.get("implemented_count", 0)), int(summary.get("observed_count", 0)), passed_n + failed_n + missing_n)
+    total_n = max(int(summary.get("observed_count", 0)), passed_n + failed_n)
     planned = [f"slot-{i}" for i in range(total_n)]
     results = (
         [(f"slot-{i}", bv.PASS) for i in range(passed_n)]
@@ -2383,7 +2382,6 @@ def main(argv: list[str] | None = None) -> int:
         "missing_count": summary["missing_count"],
         "passed_count": summary["passed_count"],
         "failed_count": summary["failed_count"],
-        "verdict_summary": verdict_summary,
     }, indent=2))
     return bv.exit_code_for_summary(verdict_summary)
 

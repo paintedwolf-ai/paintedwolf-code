@@ -203,7 +203,15 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
 
 
 def _git(cwd: pathlib.Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
+    from git_fixture import fixture_git_env
+    env = {
+        **fixture_git_env(),
+        "GIT_AUTHOR_NAME": "TB06 Fixture",
+        "GIT_AUTHOR_EMAIL": "tb06@example.invalid",
+        "GIT_COMMITTER_NAME": "TB06 Fixture",
+        "GIT_COMMITTER_EMAIL": "tb06@example.invalid",
+    }
+    proc = subprocess.run(["git", *args], cwd=str(cwd), env=env, capture_output=True, text=True, check=True)
     return proc.stdout.strip()
 
 
