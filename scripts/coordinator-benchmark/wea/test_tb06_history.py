@@ -28,7 +28,6 @@ from wea.tb06_history import (
     evaluate_e09_worktrees_and_outside,
     observe_attribution_state,
     observe_files_marks_counts,
-    parse_go_tb06_receipts,
     run_tb06_qualification_controls,
     snapshot_rewind_boundary,
 )
@@ -216,76 +215,6 @@ class TestTB06ObserversAndEvaluators(unittest.TestCase):
             set(res["failed_rule_ids"]),
             {"e09_checkout_branch_mismatch", "e09_outside_not_refused", "e09_outside_mutated"},
         )
-
-    def test_parse_go_tb06_receipts(self) -> None:
-        sample = "\n".join([
-            "=== RUN   TestWEATB06E04AttributionAndBranchIdentity",
-            '    tb06_history_test.go:100: WEA_TB06_RECEIPT:{"family":"E04","head_sha256":"abc"}',
-            "--- PASS: TestWEATB06E04AttributionAndBranchIdentity (0.12s)",
-            '    tb06_history_test.go:200: WEA_TB06_RECEIPT:{"family":"E05","disk_conflict_refused":true}',
-        ])
-        parsed = parse_go_tb06_receipts(sample)
-        self.assertEqual(sorted(parsed.keys()), ["E04", "E05"])
-        self.assertEqual(parsed["E04"]["head_sha256"], "abc")
-        self.assertTrue(parsed["E05"]["disk_conflict_refused"])
-
-    def test_e06_receipt_collector_single_case_and_failing_case_controls(self) -> None:
-        import os
-        import stat
-        import sys
-        import tempfile
-        from wea.tb06_history import run_go_tb06_suite
-
-        def write_fake_go(root: pathlib.Path, exit_code: int, receipt_json: str) -> pathlib.Path:
-            script = root / "fake-go"
-            script.write_text(
-                f"#!{sys.executable}\n"
-                "import sys\n"
-                f"print('    tb06_history_test.go:1407: WEA_TB06_RECEIPT:' + {receipt_json!r})\n"
-                f"sys.exit({exit_code})\n",
-                encoding="utf-8",
-            )
-            script.chmod(script.stat().st_mode | stat.S_IXUSR)
-            return script
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            slot_blocker = {
-                "variant": "blocker_working_file_changed",
-                "go_test_selector": "^TestWEATB06E06RewindBlockersAndBoundaries$/^blocker_working_file_changed$",
-            }
-            slot_midway = {
-                "variant": "failed_rewind_midway_compensates_without_partial_suffix",
-                "go_test_selector": "^TestWEATB06E06RewindBlockersAndBoundaries$/^failed_rewind_midway_compensates_without_partial_suffix$",
-            }
-
-            # Control 1: single slot passing with only its own receipt field passes for that slot
-            # and fails if checked against an unrun slot whose boolean was omitted.
-            single_receipt = json.dumps({"family": "E06", "blockers_reached": ["working_file_changed"]})
-            fake_ok = write_fake_go(root, 0, single_receipt)
-            res_ok = run_go_tb06_suite(root, slot=slot_blocker, go_bin=str(fake_ok))
-            self.assertTrue(res_ok["passed"])
-            self.assertEqual(res_ok["selector"], slot_blocker["go_test_selector"])
-            self.assertEqual(res_ok["validation"]["verdict"], "pass")
-
-            res_unrun = run_go_tb06_suite(root, slot=slot_midway, go_bin=str(fake_ok))
-            self.assertFalse(res_unrun["passed"])
-            self.assertEqual(res_unrun["validation"]["verdict"], "fail")
-
-            # Control 2: failing case (non-zero exit and/or omitted boolean) fails collector validation.
-            failed_receipt = json.dumps({"family": "E06", "blockers_reached": []})
-            fake_fail = write_fake_go(root, 1, failed_receipt)
-            res_fail = run_go_tb06_suite(root, slot=slot_midway, go_bin=str(fake_fail))
-            self.assertFalse(res_fail["passed"])
-            self.assertEqual(res_fail["returncode"], 1)
-            self.assertEqual(res_fail["validation"]["verdict"], "fail")
-
-            # Control 3: non-zero exit fails even if receipt fields were present.
-            fake_nonzero = write_fake_go(root, 1, single_receipt)
-            res_nonzero = run_go_tb06_suite(root, slot=slot_blocker, go_bin=str(fake_nonzero))
-            self.assertFalse(res_nonzero["passed"])
-            self.assertEqual(res_nonzero["returncode"], 1)
-            self.assertEqual(os.path.basename(str(fake_nonzero)), "fake-go")
 
 
 class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):

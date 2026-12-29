@@ -3,23 +3,18 @@
 Provides:
   - Read-only SQLite (`?mode=ro`) + SHA-256 filesystem observers for TB06 state.
   - Deterministic, fail-closed evaluators for E04, E05, E06, E07, and E09.
-  - Go in-process lane runner and `WEA_TB06_RECEIPT:` parser for `lycaon/test/wea/tb06_history_test.go`.
   - Self-contained qualification controls (healthy, injected-defect, missing-instrumentation).
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 import pathlib
 import sqlite3
-import subprocess
 from typing import Any
 
 from wea.checker import record_failure
 from wea.observers import hash_tree, sha256_bytes
-
-RECEIPT_PREFIX = "WEA_TB06_RECEIPT:"
 
 REWIND_TRACKED_TABLES = (
     "messages",
@@ -509,113 +504,6 @@ def evaluate_e09_worktrees_and_outside(evidence: dict[str, Any]) -> dict[str, An
             })
 
     return _verdict(failures, missing)
-
-
-E06_CASE_REQUIRED_RECEIPT_FIELDS: dict[str, dict[str, Any]] = {
-    "blocker_working_file_changed": {"blockers": ("working_file_changed",)},
-    "blocker_later_change": {"blockers": ("later_change",)},
-    "blocker_intervening_change": {"blockers": ("intervening_change",)},
-    "blocker_command_authorship_unavailable": {"blockers": ("command_authorship_unavailable",)},
-    "blocker_unsaved_agent_change": {"blockers": ("unsaved_agent_change",)},
-    "blocker_version_unavailable": {"blockers": ("version_unavailable",)},
-    "blocker_workspace_unavailable": {"blockers": ("workspace_unavailable",)},
-    "blocker_destination_occupied": {"blockers": ("destination_occupied",)},
-    "blocker_unrecorded_change_and_stale_plan_digest": {"blockers": ("unrecorded_change", "plan_changed")},
-    "clean_rewind_and_idempotent_retry": {"booleans": ("clean_rewind_verified", "idempotent_retry_clean")},
-    "failed_rewind_midway_compensates_without_partial_suffix": {"booleans": ("midway_compensation_ok",)},
-    "restarted_rewind_mid_apply_no_duplicate_version": {"booleans": ("restart_no_dup_versions",)},
-}
-
-
-def validate_e06_receipt_for_case(receipt: dict[str, Any] | None, variant: str) -> dict[str, Any]:
-    """Require the receipt values for the started E06 case; fail closed when absent or false."""
-    failures: list[dict[str, Any]] = []
-    missing: list[str] = []
-    spec = E06_CASE_REQUIRED_RECEIPT_FIELDS.get(variant)
-    if spec is None:
-        record_failure(
-            failures,
-            rule_id="e06_unknown_case_variant",
-            message=f"Unknown E06 case variant {variant!r}.",
-            details={"variant": variant},
-        )
-        return _verdict(failures, missing)
-    if not isinstance(receipt, dict):
-        missing.append("e06_receipt")
-        return _verdict(failures, missing)
-    reached = receipt.get("blockers_reached")
-    reached_set = set(reached) if isinstance(reached, list) else set()
-    for blocker in spec.get("blockers", ()):
-        if blocker not in reached_set:
-            record_failure(
-                failures,
-                rule_id="e06_missing_blocker_receipt",
-                message=f"Started case {variant!r} did not record blocker {blocker!r} in blockers_reached.",
-                details={"variant": variant, "blocker": blocker},
-            )
-    for key in spec.get("booleans", ()):
-        if receipt.get(key) is not True:
-            record_failure(
-                failures,
-                rule_id="e06_missing_case_boolean",
-                message=f"Started case {variant!r} did not record {key}=true in receipt.",
-                details={"variant": variant, "key": key, "value": receipt.get(key)},
-            )
-    return _verdict(failures, missing)
-
-
-def parse_go_tb06_receipts(test_output: str) -> dict[str, dict[str, Any]]:
-    """Parse `WEA_TB06_RECEIPT:{...}` JSON lines from `go test -v` output keyed by family."""
-    receipts: dict[str, dict[str, Any]] = {}
-    for line in test_output.splitlines():
-        idx = line.find(RECEIPT_PREFIX)
-        if idx == -1:
-            continue
-        raw = line[idx + len(RECEIPT_PREFIX):].strip()
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict) and parsed.get("family"):
-            receipts[str(parsed["family"])] = parsed
-    return receipts
-
-
-def run_go_tb06_suite(
-    lycaon_dir: str | pathlib.Path,
-    slot: dict[str, Any] | None = None,
-    go_bin: str = "go",
-) -> dict[str, Any]:
-    """Run the real in-process Go TB06 suite or a single manifest slot and validate its receipt."""
-    selector = "TestWEATB06"
-    if slot is not None:
-        selector = str(slot.get("go_test_selector") or selector)
-    proc = subprocess.run(
-        [go_bin, "test", "-v", "-race", "-count=1", "-run", selector, "./test/wea"],
-        cwd=str(pathlib.Path(lycaon_dir).resolve()),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    combined = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
-    receipts = parse_go_tb06_receipts(combined)
-    validation: dict[str, Any] | None = None
-    passed = proc.returncode == 0
-    if slot is not None:
-        variant = str(slot.get("variant") or "")
-        validation = validate_e06_receipt_for_case(receipts.get("E06"), variant)
-        passed = passed and validation["verdict"] == "pass"
-    result: dict[str, Any] = {
-        "returncode": proc.returncode,
-        "passed": passed,
-        "selector": selector,
-        "families": sorted(receipts.keys()),
-        "receipts": receipts,
-        "output": combined,
-    }
-    if validation is not None:
-        result["validation"] = validation
-    return result
 
 
 def run_tb06_qualification_controls() -> dict[str, Any]:
