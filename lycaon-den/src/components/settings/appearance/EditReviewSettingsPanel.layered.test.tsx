@@ -706,7 +706,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     const client = stubClient({ updateReviewSettings });
     const appStore = createAppStore();
     const settingsStore = createSettingsStore();
-    const [loadedProjects, setLoadedProjects] = createSignal<readonly Project[]>([]);
+    const [loadedProjects, setLoadedProjects] = createSignal<Project[]>([]);
     const baseProjects = mockProjectsStore([]);
     const projects = {
       ...baseProjects,
