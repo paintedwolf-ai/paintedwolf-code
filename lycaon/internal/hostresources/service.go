@@ -309,6 +309,12 @@ func (s *Service) discoverySnapshot(ctx context.Context, refresh bool) Snapshot 
 		go func() {
 			defer wait.Done()
 			realization := realizationForPlatform(def.Realizations, s.env.platform)
+			if discoveryCtx.Err() != nil {
+				states[i] = stateFromVerdict(def, realization, verdict{
+					status: StatusUnknown, reason: "discovery_deadline",
+				}, routes, now)
+				return
+			}
 			select {
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
