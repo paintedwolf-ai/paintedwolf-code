@@ -22,23 +22,36 @@ LIMITATIONS = [
 ]
 
 
-def _git_revision():
-    result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+def _git_revision(repo=ROOT):
+    try:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True)
+    except OSError:
+        return ""
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _git_dirty():
-    result = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
-    return bool(result.stdout.strip()) if result.returncode == 0 else False
-
-
-def _git_changed_files(base):
-    if not base:
-        return []
-    result = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=ROOT, capture_output=True, text=True)
+def _git_working_tree_status(repo=ROOT):
+    """Return 'clean', 'dirty', or 'unknown' when git status fails."""
+    try:
+        result = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True)
+    except OSError:
+        return "unknown"
     if result.returncode != 0:
-        return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        return "unknown"
+    return "dirty" if result.stdout.strip() else "clean"
+
+
+def _git_changed_files(base, repo=ROOT):
+    """Return (status, files) where status is 'none', 'available', or 'unavailable'."""
+    if not base:
+        return "none", []
+    try:
+        result = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=repo, capture_output=True, text=True)
+    except OSError:
+        return "unavailable", []
+    if result.returncode != 0:
+        return "unavailable", []
+    return "available", [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def _suite_signature(suite_record):
@@ -211,7 +224,7 @@ def _map_changed_files(changed_files, explicit_scopes=None):
 
 
 def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision=None, selection="",
-              changed_files=None, explicit_scopes=None, uncommitted_changes=False):
+              changed_files=None, changed_files_status=None, explicit_scopes=None, working_tree_status="clean"):
     """Reconcile all suite/shard JSON files in evidence_dir into one structured report."""
     by_suite = {}
     directory = Path(evidence_dir)
@@ -254,11 +267,15 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
     else:
         overall_fixture = "unknown"
 
+    if changed_files_status is None:
+        changed_files_status = "available" if changed_files is not None else "none"
+    mapped_changes = [] if changed_files_status == "unavailable" else _map_changed_files(changed_files or [], explicit_scopes)
+
     return {
         "schema_version": 1,
         "informational_only": True,
         "revision": expected_rev or "unknown",
-        "uncommitted_changes": bool(uncommitted_changes),
+        "working_tree_status": working_tree_status,
         "selection": selection,
         "expected_suites": list(expected_suites),
         "overall_status": overall_status,
@@ -273,14 +290,20 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
             "exemptions": sum(s["total_exemptions"] for s in suites),
         },
         "suites": suites,
-        "changed_files": _map_changed_files(changed_files or [], explicit_scopes),
+        "changed_files_status": changed_files_status,
+        "changed_files": mapped_changes,
         "limitations": LIMITATIONS,
     }
 
 
 def render_markdown(report):
     totals = report["totals"]
-    tree_note = "uncommitted changes present" if report.get("uncommitted_changes") else "clean"
+    wt_status = report.get("working_tree_status", "unknown")
+    tree_note = {
+        "clean": "clean",
+        "dirty": "uncommitted changes present",
+        "unknown": "unknown",
+    }.get(wt_status, "unknown")
     lines = [
         "## Invariant Evidence Report (Informational)",
         "",
@@ -305,7 +328,13 @@ def render_markdown(report):
             f"`{s['fixture_evidence_granularity']}` | {s['evaluated_rules']}/{s['declared_rules']} | "
             f"{s['violated_rules']} | {s['error_rules']} | {s['total_exemptions']} | {shard_note} |"
         )
-    if report.get("changed_files"):
+    cf_status = report.get("changed_files_status", "none")
+    if cf_status == "unavailable":
+        lines.extend([
+            "",
+            "### Changed Code Mapping: unavailable (git diff failed)",
+        ])
+    elif report.get("changed_files"):
         mapped = sum(1 for item in report["changed_files"] if item["status"] == "mapped")
         unknown = sum(1 for item in report["changed_files"] if item["status"] == "unknown")
         lines.extend([
@@ -342,7 +371,8 @@ def main(arguments):
         out_dir = Path(args.output_dir) if args.output_dir else ROOT / ".cache" / "invariant-evidence"
         out_dir.mkdir(parents=True, exist_ok=True)
         rev = _git_revision()
-        dirty = _git_dirty()
+        wt_status = _git_working_tree_status()
+        cf_status, changed = _git_changed_files(args.change_base)
         selection = "./test/contract/invariants ./test/contract/invariants/promptrender"
         with tempfile.TemporaryDirectory(prefix="pw-invariant-evidence-") as tmp:
             env = {
@@ -360,8 +390,9 @@ def main(arguments):
                 tmp,
                 revision=rev,
                 selection=selection,
-                changed_files=_git_changed_files(args.change_base),
-                uncommitted_changes=dirty,
+                changed_files=changed,
+                changed_files_status=cf_status,
+                working_tree_status=wt_status,
             )
             md = render_markdown(report)
             (out_dir / "invariant-evidence.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -370,12 +401,15 @@ def main(arguments):
             return code
 
     expected = tuple(s.strip() for s in args.expected_suites.split(",") if s.strip())
+    cf_status, changed = _git_changed_files(args.change_base)
     report = reconcile(
         args.evidence_dir,
         expected_suites=expected,
         revision=args.revision or None,
         selection=args.selection,
-        changed_files=_git_changed_files(args.change_base),
+        changed_files=changed,
+        changed_files_status=cf_status,
+        working_tree_status=_git_working_tree_status(),
     )
     out_json = Path(args.output_json)
     out_json.parent.mkdir(parents=True, exist_ok=True)

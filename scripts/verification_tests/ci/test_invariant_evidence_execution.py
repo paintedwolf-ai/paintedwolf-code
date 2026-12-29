@@ -186,24 +186,80 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
         self.assertEqual(report["overall_status"], "missing")
         self.assertEqual(report["overall_fixture_evidence"], "missing")
 
-    def test_explicit_only_changed_file_mapping_and_uncommitted_changes_disclosure(self):
+    def test_explicit_only_changed_file_mapping_and_working_tree_status_in_real_git_repo(self):
+        import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "invariants.json").write_text(json.dumps(_suite_payload("invariants", revision="head2")))
-            Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender", revision="head2")))
-            report = invariant_evidence.reconcile(
-                tmp,
-                revision="head2",
-                changed_files=["lycaon/internal/prompts/a.go", "lycaon/internal/unmapped/b.go"],
-                explicit_scopes={"promptrender-fam/rule-a": ["lycaon/internal/prompts"]},
-                uncommitted_changes=True,
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            env = {
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "add", "base.txt"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=repo, env=env, check=True)
+            base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+            (repo / "changed.go").write_text("package p\n", encoding="utf-8")
+            subprocess.run(["git", "add", "changed.go"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "change"], cwd=repo, env=env, check=True)
+            head_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+            # Valid base + clean tree
+            cf_status, files = invariant_evidence._git_changed_files(base_sha, repo=repo)
+            self.assertEqual(cf_status, "available")
+            self.assertEqual(files, ["changed.go"])
+            self.assertEqual(invariant_evidence._git_working_tree_status(repo=repo), "clean")
+
+            # Dirty tree
+            (repo / "untracked.txt").write_text("dirty\n", encoding="utf-8")
+            self.assertEqual(invariant_evidence._git_working_tree_status(repo=repo), "dirty")
+
+            # Missing base -> unavailable (distinct from empty)
+            bad_status, bad_files = invariant_evidence._git_changed_files("0" * 40, repo=repo)
+            self.assertEqual(bad_status, "unavailable")
+            self.assertEqual(bad_files, [])
+
+            # Non-git directory -> working_tree_status == "unknown" (distinct from clean)
+            non_git = Path(tmp) / "not-a-repo"
+            non_git.mkdir()
+            self.assertEqual(invariant_evidence._git_working_tree_status(repo=non_git), "unknown")
+
+            ev_dir = Path(tmp) / "evidence"
+            ev_dir.mkdir()
+            (ev_dir / "invariants.json").write_text(json.dumps(_suite_payload("invariants", revision=head_sha)))
+            (ev_dir / "promptrender.json").write_text(json.dumps(_suite_payload("promptrender", revision=head_sha)))
+
+            ok_report = invariant_evidence.reconcile(
+                ev_dir,
+                revision=head_sha,
+                changed_files=files,
+                changed_files_status=cf_status,
+                working_tree_status="dirty",
             )
-        self.assertTrue(report["uncommitted_changes"])
-        mapped = {item["path"]: item for item in report["changed_files"]}
-        self.assertEqual(mapped["lycaon/internal/prompts/a.go"]["status"], "mapped")
-        self.assertEqual(mapped["lycaon/internal/unmapped/b.go"]["status"], "unknown")
-        md = invariant_evidence.render_markdown(report)
-        self.assertIn("uncommitted changes present", md)
-        self.assertIn("1 explicitly mapped, 1 unknown", md)
+            self.assertEqual(ok_report["changed_files_status"], "available")
+            self.assertEqual(ok_report["working_tree_status"], "dirty")
+            self.assertEqual(ok_report["changed_files"], [{"path": "changed.go", "status": "unknown", "rules": []}])
+            ok_md = invariant_evidence.render_markdown(ok_report)
+            self.assertIn("uncommitted changes present", ok_md)
+            self.assertIn("0 explicitly mapped, 1 unknown", ok_md)
+
+            unavail_report = invariant_evidence.reconcile(
+                ev_dir,
+                revision=head_sha,
+                changed_files=bad_files,
+                changed_files_status=bad_status,
+                working_tree_status="unknown",
+            )
+            self.assertEqual(unavail_report["changed_files_status"], "unavailable")
+            self.assertEqual(unavail_report["working_tree_status"], "unknown")
+            unavail_md = invariant_evidence.render_markdown(unavail_report)
+            self.assertIn("` (unknown)", unavail_md)
+            self.assertIn("Changed Code Mapping: unavailable (git diff failed)", unavail_md)
 
 
 if __name__ == "__main__":
