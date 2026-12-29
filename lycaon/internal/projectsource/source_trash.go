@@ -21,6 +21,7 @@ type SourceEffects struct {
 	Journal        *SourceMutationJournal
 	recovery       *sourceRecovery
 	trash          func(context.Context, string) (desktoptrash.Receipt, error)
+	trashRestore   func(context.Context, desktoptrash.Receipt, fseffect.Location, func(fseffect.Location, fseffect.Location, string) error) error
 	sameFilesystem func(string, string) (bool, error)
 	relocate       func(fseffect.Location, fseffect.Location, string) error
 }
@@ -168,6 +169,9 @@ func (s *SourceEffects) applySourceDelete(ctx context.Context, row *sourceMutati
 	disposeErr := s.disposeSourceEntry(ctx, plan, identity)
 	current, statErr := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(identity, current)) {
+		if desktoptrash.HasSourceLeftover(disposeErr) {
+			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: disposeErr}
+		}
 		// A concurrent replacement belongs to its writer.
 		return nil
 	}
@@ -350,6 +354,9 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	}
 	current, statErr := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(identity, current)) {
+		if desktoptrash.HasSourceLeftover(moveErr) {
+			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: moveErr}
+		}
 		return nil
 	}
 	if moveErr == nil {
@@ -378,9 +385,20 @@ func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutat
 	if plan.Disposal == sourceDisposalDiscard {
 		relocate = s.relocate
 	}
-	err := desktoptrash.RestoreWith(ctx, plan.NativeTrash.Receipt, destination, relocate)
+	restore := s.trashRestore
+	if restore == nil {
+		restore = desktoptrash.RestoreWith
+	}
+	err := restore(ctx, plan.NativeTrash.Receipt, destination, relocate)
 	if errors.Is(err, desktoptrash.ErrUnavailable) {
 		return fmt.Errorf("%w: %w", ErrSourceTrashUnavailable, err)
+	}
+	if err != nil && desktoptrash.HasSourceLeftover(err) {
+		if identity, idErr := fspath.EntryIdentity(plan.AbsPath); idErr == nil {
+			plan.DestinationIdentity = identity
+			_ = s.Journal.update(ctx, row)
+		}
+		return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
 	}
 	if err != nil && plan.Disposal == sourceDisposalDiscard {
 		current, currentErr := fspath.EntryIdentity(plan.NativeTrash.Receipt.Path)
