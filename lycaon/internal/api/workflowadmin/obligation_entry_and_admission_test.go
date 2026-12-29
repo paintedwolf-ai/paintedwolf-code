@@ -3,6 +3,7 @@ package workflowadmin_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -32,6 +33,7 @@ type gatedFullRequester struct {
 	armedInside     bool
 	insideObserved  chan struct{}
 	insideRelease   chan struct{}
+	beforeAdmitHook func(context.Context)
 	sawGuardOnEnter bool
 }
 
@@ -50,6 +52,7 @@ func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string,
 	}
 	beforeObserved, beforeRelease := g.beforeObserved, g.beforeRelease
 	insideObserved, insideRelease := g.insideObserved, g.insideRelease
+	beforeAdmitHook := g.beforeAdmitHook
 	g.mu.Unlock()
 
 	if armedBefore {
@@ -62,6 +65,9 @@ func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string,
 			return orig(admitCtx, func(innerCtx context.Context) error {
 				close(insideObserved)
 				<-insideRelease
+				if beforeAdmitHook != nil {
+					beforeAdmitHook(innerCtx)
+				}
 				return admit(innerCtx)
 			})
 		}
@@ -623,5 +629,316 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		}
 		_, err = wfMgr.Controls.Cancel(ctx, run.ID, "")
 		testutil.FailErr(t, "Cancel after admission", err)
+	})
+}
+
+type failOnceScaffoldVarsRepo struct {
+	runstate.RunsRepository
+	mu     sync.Mutex
+	failed bool
+	err    error
+}
+
+func (r *failOnceScaffoldVarsRepo) GetScaffoldVars(ctx context.Context, runID string) (map[string]any, error) {
+	r.mu.Lock()
+	shouldFail := !r.failed
+	if shouldFail {
+		r.failed = true
+	}
+	err := r.err
+	r.mu.Unlock()
+	if shouldFail {
+		return nil, err
+	}
+	return r.RunsRepository.GetScaffoldVars(ctx, runID)
+}
+
+func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
+	setupParentChild := func(t *testing.T, prefix string) (*routesFixture, *scan.SQLStore, *gatedFullRequester, *wire.WorkflowRun, *wire.WorkflowRun, workflowdef.PhaseDef) {
+		t.Helper()
+		f := newRoutesFixture(t, nil)
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+		sqlDB := f.sessions.DB()
+		projectDir := f.workDir
+		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("package main\n"), 0o600))
+
+		scanStore := scan.NewSQLStore(sqlDB)
+		coord := scantest.Coordinator(t, scanStore, nil)
+		reg := &scannerfixture.MockRegistry{Scanners: []scan.CodeScanner{
+			&scannerfixture.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
+		}}
+		gates := scancfg.DefaultGatesConfig()
+		triggers := &scan.TriggerService{Coordinator: coord, Registry: reg, Gates: gates}
+		cadenceSvc := scancadence.New(scanStore, coord, reg, nil, gates, triggers)
+
+		gatedFull := &gatedFullRequester{
+			next:           cadenceSvc,
+			beforeObserved: make(chan struct{}),
+			beforeRelease:  make(chan struct{}),
+			insideObserved: make(chan struct{}),
+			insideRelease:  make(chan struct{}),
+		}
+		realOb := &scan.WorkflowObligation{
+			Triggers: triggers,
+			Reads:    scanStore.Reads,
+			Passes:   scanStore.FullPasses,
+			Full:     gatedFull,
+			Runs:     wfMgr.Store.Runs.Get,
+			Params:   wfMgr.Obligations.ObligationParams,
+			EntryID:  wfMgr.Obligations.EntryID,
+			ProjectRoots: func(context.Context, string) ([]string, error) {
+				return []string{projectDir}, nil
+			},
+		}
+		wfMgr.Obligations.Register(realOb)
+
+		condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+		testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+		wfMgr.SetConditionRegistry(condReg)
+
+		parentFlowID := prefix + "-parent"
+		childFlowID := prefix + "-child"
+		registerObligationTestManifest(wfMgr, workflowdef.Manifest{
+			ID: parentFlowID, Version: "1.0.0", Name: parentFlowID,
+			Phases:   []string{"coordinate", "done"},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "coordinate", ActivityLabel: "Coordinate", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, CompleteWhen: "gates_satisfied", Gates: []string{"separate_ready_gate"}, Next: "done"},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+		registerObligationTestManifest(wfMgr, workflowdef.Manifest{
+			ID: childFlowID, Version: "1.0.0", Name: childFlowID,
+			Phases:   []string{"verify", "done"},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{
+					ID: "verify", ActivityLabel: "Verify",
+					OnEnter: workflowdef.PhaseOnEnter{
+						PromptCoordinator: true,
+						Obligations: []workflowdef.ObligationDef{
+							{Kind: scan.WorkflowObligationKind, Params: map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}},
+						},
+					},
+					CompleteWhen: "gates_satisfied",
+					Gates:        []string{"obligation_settled:scan", "separate_ready_gate"},
+					Next:         "done",
+				},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+
+		sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		testutil.FailErr(t, "CreateForProject", err)
+		parent, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: parentFlowID, WorkflowVersion: "1.0.0", Request: "parent",
+		})
+		testutil.FailErr(t, "StartHuman parent", err)
+		child, err := wfMgr.Children.InvokeChild(ctx, parent.ID, workflowdef.InvokeWorkflowSpec{
+			WorkflowID: childFlowID, Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+		})
+		testutil.FailErr(t, "InvokeChild", err)
+		manifest, err := wfMgr.Resolver.ForRun(ctx, child)
+		testutil.FailErr(t, "Resolver.ForRun child", err)
+		def, _ := manifest.PhaseByID("verify")
+		return f, scanStore, gatedFull, parent, child, def
+	}
+
+	t.Run("child_run_serializes_with_parent_tree_cancel_and_unrelated_session_control", func(t *testing.T) {
+		f, scanStore, gated, parent, child, def := setupParentChild(t, "child-tree-sync")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		// Unrelated session control: must not block while sessionA holds its session admission lock.
+		otherSess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		testutil.FailErr(t, "CreateForProject unrelated", err)
+		otherParent, err := wfMgr.Starts.StartHuman(ctx, otherSess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: "child-tree-sync-parent", WorkflowVersion: "1.0.0", Request: "other",
+		})
+		testutil.FailErr(t, "StartHuman unrelated", err)
+
+		child, err = wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload child", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, child.ID)
+		testutil.FailErr(t, "GetScaffoldVars child", err)
+		entry2 := child.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit child entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
+
+		var observedStatusBeforeAdmit wire.WorkflowRunStatus
+		gated.mu.Lock()
+		gated.armedInside = true
+		gated.beforeAdmitHook = func(innerCtx context.Context) {
+			cur, getErr := wfMgr.Store.Runs.Get(innerCtx, child.ID)
+			if getErr == nil && cur != nil {
+				observedStatusBeforeAdmit = cur.Status
+			}
+		}
+		gated.mu.Unlock()
+
+		admitDone := make(chan error, 1)
+		go func() {
+			admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, child, entry2, f.workDir, def)
+		}()
+		select {
+		case <-gated.insideObserved:
+		case err := <-admitDone:
+			t.Fatalf("child EnsureOnEnter returned early: %v", err)
+		}
+
+		// Unrelated session cancel completes immediately while child holds its session lock.
+		otherCanceled, err := wfMgr.Controls.Cancel(ctx, otherParent.ID, "unrelated cancel")
+		testutil.FailErr(t, "Cancel unrelated session", err)
+		if otherCanceled.Status != wire.WorkflowRunStatusCanceled {
+			t.Fatalf("unrelated parent status = %s, want canceled", otherCanceled.Status)
+		}
+
+		// Parent tree cancel in the same session must serialize behind child's GuardAdmission.
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, cErr := wfMgr.Controls.Cancel(ctx, parent.ID, "parent canceled")
+			cancelDone <- cErr
+		}()
+		select {
+		case err := <-cancelDone:
+			t.Fatalf("parent tree Cancel completed while child GuardAdmission still held session lock (err=%v)", err)
+		default:
+		}
+
+		close(gated.insideRelease)
+		testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
+		testutil.FailErr(t, "parent Cancel", <-cancelDone)
+
+		if observedStatusBeforeAdmit != wire.WorkflowRunStatusRunning {
+			t.Fatalf("child status inside admit = %s, want running", observedStatusBeforeAdmit)
+		}
+		finalChild, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload final child", err)
+		if finalChild.Status != wire.WorkflowRunStatusCanceled {
+			t.Fatalf("final child status = %s, want canceled", finalChild.Status)
+		}
+		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, child.ID, entry2)
+		testutil.FailErr(t, "child passes", err)
+		if len(passes) != 1 {
+			t.Fatalf("admission-first child passes = %d, want 1", len(passes))
+		}
+	})
+
+	t.Run("child_run_serializes_with_replacement_start_cancel", func(t *testing.T) {
+		f, scanStore, gated, parent, child, def := setupParentChild(t, "child-replace-sync")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		child, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload child", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, child.ID)
+		testutil.FailErr(t, "GetScaffoldVars child", err)
+		entry2 := child.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit child entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
+
+		var observedStatusBeforeAdmit wire.WorkflowRunStatus
+		gated.mu.Lock()
+		gated.armedInside = true
+		gated.beforeAdmitHook = func(innerCtx context.Context) {
+			cur, getErr := wfMgr.Store.Runs.Get(innerCtx, child.ID)
+			if getErr == nil && cur != nil {
+				observedStatusBeforeAdmit = cur.Status
+			}
+		}
+		gated.mu.Unlock()
+
+		admitDone := make(chan error, 1)
+		go func() {
+			admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, child, entry2, f.workDir, def)
+		}()
+		select {
+		case <-gated.insideObserved:
+		case err := <-admitDone:
+			t.Fatalf("child EnsureOnEnter returned early: %v", err)
+		}
+
+		// Replacement workflow start on the same session must serialize behind child's GuardAdmission.
+		parentCur, err := wfMgr.Store.Runs.Get(ctx, parent.ID)
+		testutil.FailErr(t, "reload parent for replacement", err)
+		replaceDone := make(chan error, 1)
+		go func() {
+			_, rErr := wfMgr.Starts.StartHuman(ctx, parentCur.SessionID, wire.StartWorkflowRunRequest{
+				WorkflowID: "child-replace-sync-parent", WorkflowVersion: "1.0.0", Request: "replacement",
+				ReplaceRunID: parentCur.ID, ExpectedRevision: parentCur.Revision,
+			})
+			replaceDone <- rErr
+		}()
+		select {
+		case err := <-replaceDone:
+			t.Fatalf("replacement StartHuman completed while child GuardAdmission still held session lock (err=%v)", err)
+		default:
+		}
+
+		close(gated.insideRelease)
+		testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
+		testutil.FailErr(t, "replacement StartHuman", <-replaceDone)
+
+		if observedStatusBeforeAdmit != wire.WorkflowRunStatusRunning {
+			t.Fatalf("child status inside admit = %s, want running", observedStatusBeforeAdmit)
+		}
+		finalChild, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload final child", err)
+		if finalChild.Status != wire.WorkflowRunStatusCanceled {
+			t.Fatalf("final replaced child status = %s, want canceled", finalChild.Status)
+		}
+		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, child.ID, entry2)
+		testutil.FailErr(t, "child passes", err)
+		if len(passes) != 1 {
+			t.Fatalf("admission-first replaced child passes = %d, want 1", len(passes))
+		}
+	})
+
+	t.Run("transient_get_scaffold_vars_error_on_resumed_reused_effective_entry", func(t *testing.T) {
+		f, scanStore, _, _, child, def := setupParentChild(t, "transient-vars")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		child, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload child", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, child.ID)
+		testutil.FailErr(t, "GetScaffoldVars child", err)
+		entry2 := child.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, child, f.workDir, vars2))
+
+		childCur, err := wfMgr.Store.Runs.Get(ctx, child.ID)
+		testutil.FailErr(t, "reload childCur", err)
+		entry3 := childCur.Revision + 1
+		vars3 := runstate.StampPhaseWake(vars2, runstate.PhaseWakeRecord{
+			EntryID: entry3, ObligationEntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry3 reusing effective entry2", wfMgr.Store.State.UpdateVars(ctx, childCur, f.workDir, vars3))
+
+		origRuns := wfMgr.Obligations.Runs
+		wfMgr.Obligations.Runs = &failOnceScaffoldVarsRepo{
+			RunsRepository: origRuns,
+			err:            errors.New("transient scaffold vars read failure"),
+		}
+		defer func() { wfMgr.Obligations.Runs = origRuns }()
+
+		err = wfMgr.Obligations.TriggerOnEnter(ctx, childCur, entry3, f.workDir, def)
+		if err == nil {
+			t.Fatalf("TriggerOnEnter returned nil on transient GetScaffoldVars error with reused effective entry")
+		}
+		// Subsequent retry succeeds and admits the pass bound to reused effective entry2.
+		testutil.FailErr(t, "TriggerOnEnter retry", wfMgr.Obligations.TriggerOnEnter(ctx, childCur, entry3, f.workDir, def))
+		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, childCur.ID, entry2)
+		testutil.FailErr(t, "passes after retry", err)
+		if len(passes) != 1 {
+			t.Fatalf("passes after retry = %d, want 1", len(passes))
+		}
 	})
 }

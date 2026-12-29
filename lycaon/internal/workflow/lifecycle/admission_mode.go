@@ -100,7 +100,14 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 			return nil, err
 		}
 	}
+	var unlockSession func()
+	if replacementTarget != nil && m.Controls != nil && m.Controls.Vars != nil {
+		unlockSession = m.Controls.Vars.LockSessionOnce(replacementTarget.SessionID)
+	}
 	replaced, err := m.Starts.ActivateStart(ctx, req.OperationID, startDigest, replacementTarget, run, initialized.Mutation)
+	if unlockSession != nil {
+		unlockSession()
+	}
 	if err != nil {
 		return nil, err
 	}

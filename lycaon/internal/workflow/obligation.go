@@ -303,20 +303,28 @@ func (m *Obligations) entryCurrent(ctx context.Context, runID, phaseID string, e
 }
 
 // GuardAdmission serializes the run-liveness and entry-identity check with the
-// caller's short durable admission callback using the per-run vars mutex.
-// Lock order: per-run vars mutex outside any downstream admission mutex, and
-// both released before preemption, dispatch, or waits.
-func (m *Obligations) GuardAdmission(ctx context.Context, runID, phaseID string, physicalEntryID, obligationEntryID int64, admit func(context.Context) error) (bool, error) {
+// caller's short durable admission callback using the session-level lineage
+// mutex ordered strictly outside the per-run vars mutex.
+// Lock order: LockSession(sessionID) -> Lock(runID) -> downstream admission
+// mutex; all locks are released before preemption, dispatch, or waits.
+func (m *Obligations) GuardAdmission(ctx context.Context, sessionID, runID, phaseID string, physicalEntryID, obligationEntryID int64, admit func(context.Context) error) (bool, error) {
 	if m == nil || m.Runs == nil {
 		if admit == nil {
 			return true, nil
 		}
 		return true, admit(ctx)
 	}
+	sessionID = strings.TrimSpace(sessionID)
 	runID = strings.TrimSpace(runID)
-	if m.Vars != nil && runID != "" {
-		unlock := m.Vars.LockOnce(runID)
-		defer unlock()
+	if m.Vars != nil {
+		if sessionID != "" {
+			unlockSession := m.Vars.LockSessionOnce(sessionID)
+			defer unlockSession()
+		}
+		if runID != "" {
+			unlock := m.Vars.LockOnce(runID)
+			defer unlock()
+		}
 	}
 	current, err := m.entryCurrent(ctx, runID, phaseID, physicalEntryID, obligationEntryID)
 	if err != nil || !current {
@@ -336,12 +344,9 @@ func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entr
 	if m.Runs != nil {
 		v, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
-			if skipStarted {
-				return fmt.Errorf("read workflow vars before ensuring obligations: %w", err)
-			}
-		} else {
-			currentVars = v
+			return fmt.Errorf("read workflow vars before phase obligations: %w", err)
 		}
+		currentVars = v
 	}
 	obligationEntryID := entryID
 	if wake, ok := runstate.CommittedPhaseWakeFromVars(currentVars, run); ok {
@@ -373,7 +378,7 @@ func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entr
 			return nil
 		}
 		enterCtx := scan.WithWorkflowAdmissionGuard(ctx, func(admitCtx context.Context, admit func(context.Context) error) (bool, error) {
-			return m.GuardAdmission(admitCtx, run.ID, def.ID, entryID, obligationEntryID, admit)
+			return m.GuardAdmission(admitCtx, run.SessionID, run.ID, def.ID, entryID, obligationEntryID, admit)
 		})
 		if err := kind.OnPhaseEnter(enterCtx, run, obligationEntryID, projectDir, ob.Params); err != nil {
 			if isStaleObligationAdmission(err) {
