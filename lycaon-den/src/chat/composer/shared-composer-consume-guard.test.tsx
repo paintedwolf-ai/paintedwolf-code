@@ -719,4 +719,142 @@ describe("revision-guarded shared composer consume", () => {
     expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("identical text");
     stopMirror();
   });
+
+  it("eager pending-send clear preserves peer text and attachment added while disk save is held", async () => {
+    const bridge = installNativeBridge();
+    const stopMirror = startComposerDocumentMirror();
+    await Promise.resolve();
+
+    await ensureComposerDocument(TARGET);
+    await acquireComposerDocumentLease(TARGET);
+
+    const onSend = vi.fn((payload: { onPendingSend?: (destination: "transcript" | "queue") => void }) => {
+      payload.onPendingSend?.("transcript");
+      return Promise.resolve(undefined);
+    });
+
+    const { getByTestId } = render(() => (
+      <Composer
+        sidecarStatus="connected"
+        projectId={TARGET.projectId}
+        sessionId={TARGET.sessionId}
+        onSend={onSend}
+      />
+    ));
+
+    const input = getByTestId("chat-composer") as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: "first eager message" } });
+    await flushComposerDocumentsToDisk();
+    await waitFor(() => expect((getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false));
+
+    let releaseFlush!: () => void;
+    harness.holdDraftFlush = new Promise<void>((resolve) => {
+      releaseFlush = resolve;
+    });
+
+    fireEvent.click(getByTestId("composer-send"));
+    // Screen clears immediately on pending send.
+    expect(input.value).toBe("");
+    expect(composerDraftForSession(TARGET.sessionId)).toBe("");
+
+    // Another window adds text and a file while disk save is held.
+    const peerDoc = bridge.peerPublish(
+      TARGET.projectId,
+      TARGET.sessionId,
+      "peer-window-b",
+      "peer text while saving",
+      [PEER_ATT],
+    );
+    await Promise.resolve();
+
+    releaseFlush();
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    expect(bridge.clearCalls()).toBe(0);
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.revision).toBe(peerDoc.revision);
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("peer text while saving");
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.attachments.map((a) => a.id)).toEqual(["att-peer-1"]);
+    expect(composerDraftForSession(TARGET.sessionId)).toBe("peer text while saving");
+    expect(pendingAttachmentsForSession(TARGET.sessionId).map((a) => a.id)).toEqual(["att-peer-1"]);
+    stopMirror();
+  });
+
+  it("eager pending-send clear preserves new same-window text published while disk save is held and clears unchanged drafts once", async () => {
+    const bridge = installNativeBridge();
+    const stopMirror = startComposerDocumentMirror();
+    await Promise.resolve();
+
+    await ensureComposerDocument(TARGET);
+    await acquireComposerDocumentLease(TARGET);
+
+    const onSend = vi.fn((payload: { onPendingSend?: (destination: "transcript" | "queue") => void }) => {
+      payload.onPendingSend?.("transcript");
+      return Promise.resolve(undefined);
+    });
+
+    const { getByTestId } = render(() => (
+      <Composer
+        sidecarStatus="connected"
+        projectId={TARGET.projectId}
+        sessionId={TARGET.sessionId}
+        onSend={onSend}
+      />
+    ));
+
+    const input = getByTestId("chat-composer") as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: "first same-window send" } });
+    await flushComposerDocumentsToDisk();
+    await waitFor(() => expect((getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false));
+
+    let releaseFlush!: () => void;
+    harness.holdDraftFlush = new Promise<void>((resolve) => {
+      releaseFlush = resolve;
+    });
+
+    fireEvent.click(getByTestId("composer-send"));
+    expect(input.value).toBe("");
+
+    // User types new text in the same window right after sending and it publishes before clear runs.
+    fireEvent.input(input, { target: { value: "follow-up in same window" } });
+    await waitFor(() =>
+      expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("follow-up in same window"),
+    );
+
+    releaseFlush();
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    expect(bridge.clearCalls()).toBe(0);
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("follow-up in same window");
+    expect(composerDraftForSession(TARGET.sessionId)).toBe("follow-up in same window");
+
+    // Normal control: unchanged draft sent via eager pending-send callback is still cleared once.
+    const controlTarget = { projectId: "project-1", sessionId: "session-eager-unchanged" };
+    await ensureComposerDocument(controlTarget);
+    await acquireComposerDocumentLease(controlTarget);
+    const onControlSend = vi.fn((payload: { onPendingSend?: (destination: "transcript" | "queue") => void }) => {
+      payload.onPendingSend?.("transcript");
+      return Promise.resolve(undefined);
+    });
+    const control = render(() => (
+      <Composer
+        sidecarStatus="connected"
+        projectId={controlTarget.projectId}
+        sessionId={controlTarget.sessionId}
+        onSend={onControlSend}
+      />
+    ));
+    const controlInput = control.getAllByTestId("chat-composer").at(-1) as HTMLTextAreaElement;
+    const controlSend = control.getAllByTestId("composer-send").at(-1) as HTMLButtonElement;
+    fireEvent.input(controlInput, { target: { value: "unchanged eager draft" } });
+    await flushComposerDocumentsToDisk();
+    await waitFor(() => expect(controlSend.disabled).toBe(false));
+    fireEvent.click(controlSend);
+
+    expect(controlInput.value).toBe("");
+    await waitFor(() => expect(bridge.clearCalls()).toBe(1));
+    expect(bridge.getDoc(controlTarget.projectId, controlTarget.sessionId)?.draft).toBe("");
+    expect(composerDraftForSession(controlTarget.sessionId)).toBe("");
+    stopMirror();
+  });
 });
