@@ -64,7 +64,9 @@ import {
   handleSessionGone,
   noticeReporterFor,
   subscribeProjectEvents,
+  waitForKnownBackendHandshake,
 } from "./app-connection.ts";
+import { incompatibleHost } from "./host-identity.ts";
 import { dismissBootFallback } from "./boot-fallback.ts";
 import { readSidecarInfo } from "./backend.ts";
 import { appBootPreparation } from "./app-boot-readiness.ts";
@@ -404,12 +406,12 @@ async function bootstrapAppBackend(
       const connection = await readSidecarInfo();
       if (signal?.aborted) return;
       if (connection) {
-        attachKnownBackend(stores.appStore, connection);
-        connected = true;
+        const attached = attachKnownBackend(stores.appStore, connection);
+        connected = attached ? await waitForKnownBackendHandshake(attached) : true;
       }
     } else {
       await connectAppBackend(stores.appStore);
-      connected = true;
+      connected = !incompatibleHost();
     }
   } catch {
     /* offline — shell still mounts from persisted state */
@@ -425,8 +427,8 @@ async function bootstrapAppBackend(
   }
 
   try {
-    // Item windows hydrate the shared project registry.
-    if (stores.attachOnly || !connected) {
+    // Item windows hydrate the shared project registry; incompatible hosts never hydrate.
+    if (!incompatibleHost() && (stores.attachOnly || !connected)) {
       await stores.projects.hydrate();
     }
   } catch {

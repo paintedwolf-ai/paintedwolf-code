@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -32,12 +31,7 @@ var errFixtureProbeFailed = errors.New("preflight fixture: forced probe failure"
 // OS_BELOW_FLOOR reports want/got for an old OS and only a reason when unreadable.
 func preflightDetailFixtures(t testingT) map[string]map[string]any {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("resolve home dir: %v", err)
-	}
-	configDir := filepath.Join(home, ".config", "lycaon-usernotice-context")
-	t.Cleanup(func() { _ = os.RemoveAll(configDir) })
+	configDir := filepath.Join(t.TempDir(), "lycaon-usernotice-context")
 
 	base := func() preflight.Env {
 		return preflight.Env{
@@ -98,8 +92,7 @@ func preflightDetailFixtures(t testingT) map[string]map[string]any {
 // shared by tests without importing testing into non-test files.
 type testingT interface {
 	Helper()
-	Fatalf(format string, args ...any)
-	Cleanup(func())
+	TempDir() string
 }
 
 // contextFromPromptErrorFixtures pins ContextFromPromptError keys for entries

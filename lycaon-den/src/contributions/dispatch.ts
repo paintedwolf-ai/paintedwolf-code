@@ -16,7 +16,7 @@ import { CONTRIBUTION_EXECUTOR, CONTRIBUTION_INVOCATION_SCOPE } from "../api/voc
 
 export type UIEffectSink = {
   navigate: (destination: string) => void;
-  composerPrefill: (text: string) => void;
+  composerPrefill: (text: string, initiatingProjectId?: string | null) => void;
 };
 
 let effectSink: UIEffectSink | null = null;
@@ -166,7 +166,7 @@ export async function dispatchContributionCommand(
         message: response.error?.message ?? "Command invocation failed",
       };
     }
-    if (response.ui_effect) await applyUIEffect(response.ui_effect);
+    if (response.ui_effect) await applyUIEffect(response.ui_effect, deps.projectId);
     return {
       ok: true,
       command,
@@ -182,13 +182,16 @@ export async function dispatchContributionCommand(
   }
 }
 
-async function applyUIEffect(effect: CommandUIEffect): Promise<void> {
+async function applyUIEffect(
+  effect: CommandUIEffect,
+  initiatingProjectId: string | null,
+): Promise<void> {
   switch (effect.kind) {
     case "navigate":
       if (effect.destination) effectSink?.navigate(effect.destination);
       return;
     case "composer_prefill":
-      if (effect.text) effectSink?.composerPrefill(effect.text);
+      if (effect.text) effectSink?.composerPrefill(effect.text, initiatingProjectId);
       return;
     case "external_link":
       if (effect.url) await confirmAndOpenExternalLink(effect.url);

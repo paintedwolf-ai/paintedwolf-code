@@ -80,10 +80,21 @@ function canWakeWatch(watch: AgentWatch): boolean {
 /** Expanded-only watch controls inside a `watch` or originating `command` ActionCard. */
 export function ActionWatchControls(props: Props) {
   const resolveClient = () => props.client ?? getLycaonClient();
-  const [busyHandle, setBusyHandle] = createSignal<string | null>(null);
+  const [busyHandles, setBusyHandles] = createSignal<ReadonlySet<string>>(
+    new Set(),
+  );
   const [errorByHandle, setErrorByHandle] = createSignal<
     ReadonlyMap<string, string>
   >(new Map());
+
+  const setBusy = (handle: string, active: boolean) => {
+    setBusyHandles((prev) => {
+      const next = new Set(prev);
+      if (active) next.add(handle);
+      else next.delete(handle);
+      return next;
+    });
+  };
 
   const explicitHandles = createMemo(() => parseWatchHandlesFromPart(props.part));
   const isRelevantTool = createMemo(() =>
@@ -146,19 +157,20 @@ export function ActionWatchControls(props: Props) {
   };
 
   const runAction = async (handle: string, fn: (c: LycaonClient) => Promise<unknown>) => {
+    if (busyHandles().has(handle)) return;
     const client = resolveClient();
     if (!client) {
       setErr(handle, "Not connected");
       return;
     }
-    setBusyHandle(handle);
+    setBusy(handle, true);
     setErr(handle, null);
     try {
       await fn(client);
     } catch (err) {
       setErr(handle, formatHostWatchError(err));
     } finally {
-      setBusyHandle(null);
+      setBusy(handle, false);
     }
   };
 
@@ -171,7 +183,7 @@ export function ActionWatchControls(props: Props) {
         <For each={matchedWatches()}>
           {(watch) => {
             const sid = () => (props.sessionId ?? "").trim();
-            const isBusy = () => busyHandle() === watch.handle;
+            const isBusy = () => busyHandles().has(watch.handle);
             const receipt = () => receiptFor(watch.handle);
             const errText = () => errorByHandle().get(watch.handle) ?? null;
 

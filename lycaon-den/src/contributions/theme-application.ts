@@ -100,7 +100,7 @@ export function adjustedThemeProperties(
   const props = themeCustomProperties(theme);
   const tokenVars: Readonly<Record<string, string>> = THEME_TOKEN_VARS;
   for (const [id, value] of Object.entries(adjustedTokens(theme.tokens, adjustments))) {
-    const cssVar = tokenVars[id];
+    const cssVar = id === "brand-glyph-mark" ? "--den-brand-glyph-mark" : tokenVars[id];
     if (cssVar) props[cssVar] = value;
   }
   return props;
@@ -113,7 +113,11 @@ export function applyTheme(
 ): void {
   const el = root ?? document.documentElement;
   removeBootThemeReplay(el.ownerDocument);
-  for (const [cssVar, value] of Object.entries(adjustedThemeProperties(theme, adjustments))) {
+  const properties = adjustedThemeProperties(theme, adjustments);
+  if (!("--den-brand-glyph-mark" in properties)) {
+    el.style.removeProperty("--den-brand-glyph-mark");
+  }
+  for (const [cssVar, value] of Object.entries(properties)) {
     el.style.setProperty(cssVar, value);
   }
   // Visibility preserves the logo's layout box.
@@ -130,6 +134,7 @@ export function clearTheme(root?: HTMLElement): void {
   for (const cssVar of Object.values(THEME_TOKEN_VARS)) {
     el.style.removeProperty(cssVar);
   }
+  el.style.removeProperty("--den-brand-glyph-mark");
   for (const cssVar of Object.values(SYNTAX_SCOPE_VARS)) {
     el.style.removeProperty(cssVar);
     el.style.removeProperty(`${cssVar}-style`);

@@ -136,7 +136,7 @@ export async function lycaonFetch(
       return response;
     } catch (err) {
       if (init.signal?.aborted) throw init.signal.reason ?? err;
-      const reachability = await confirmBackendReachability(probe);
+      const reachability = await confirmBackendReachability(probe, connection);
       throw new BackendTransportError(err, reachability);
     }
   };
@@ -152,12 +152,12 @@ export async function lycaonFetch(
   }
   // A gateway response needs a health probe; replaying could duplicate effects.
   if (response.status === 502 || response.status === 503 || response.status === 504) {
-    const reachability = await confirmBackendReachability(probe);
+    const reachability = await confirmBackendReachability(probe, connection);
     if (reachability === "unreachable") {
       throw new BackendTransportError(await apiErrorFromResponse(response), reachability, response.status);
     }
   } else {
-    noteBackendReachable();
+    noteBackendReachable(connection);
   }
   if (session?.deleting && response.status === 204) confirmDeletedSession(connection, session.id);
   return response;
@@ -312,7 +312,7 @@ async function readJson<T>(
     // Body reads can fail after headers arrive; preserve cancellation reasons.
     if (init.signal?.aborted) throw init.signal.reason ?? error;
     if (error instanceof TypeError) {
-      const reachability = await confirmBackendReachability((signal) => probeHealth(connection.baseUrl, signal));
+      const reachability = await confirmBackendReachability((signal) => probeHealth(connection.baseUrl, signal), connection);
       throw new BackendTransportError(error, reachability, res.status);
     }
     throw error;

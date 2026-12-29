@@ -256,7 +256,7 @@ export function createChatGitBinding(options: ChatGitOptions) {
       setGitBusy(false);
     }
   },
-  onDiscard: () => {
+  onDiscard: (target) => {
     const repoId = gitScopedRepoId();
     if (!repoId) return;
     void runGitAction((pid) =>
@@ -266,6 +266,8 @@ export function createChatGitBinding(options: ChatGitOptions) {
         pid,
         repoId,
         gitSessionId(),
+        target?.worktreeId,
+        target?.guard,
       ),
     );
   },
