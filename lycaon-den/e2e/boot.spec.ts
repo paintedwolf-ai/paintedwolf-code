@@ -74,19 +74,28 @@ webE2e.describe("boot", () => {
         const root = document.getElementById("root");
         return {
           appearance: document.documentElement.getAttribute("data-den-appearance"),
+          logomark: document.documentElement.getAttribute("data-den-logomark"),
           appReady: document.body.classList.contains("den-app-ready"),
           rootChildCount: root ? root.childElementCount : -1,
           html: getComputedStyle(document.documentElement).backgroundColor,
           body: getComputedStyle(document.body).backgroundColor,
           fallback: fallback ? getComputedStyle(fallback).backgroundColor : null,
+          fallbackColor: fallback ? getComputedStyle(fallback).color : null,
         };
       });
+
+    const lightTextRgb = hexToCssRgb("#1c1b1a");
+    const darkTextRgb = hexToCssRgb("#e4e2df");
 
     const expectPreBundlePaint = async (
       colorScheme: "light" | "dark",
       bootTheme: string | null,
-      expectedAppearance: "light" | "dark" | null,
-      expectedRgb: string,
+      expected: {
+        appearance: "light" | "dark" | null;
+        logomark?: "shown" | "hidden" | null;
+        backgroundRgb: string;
+        textRgb: string;
+      },
     ) => {
       await page.emulateMedia({ colorScheme });
       await page.evaluate((value) => {
@@ -100,25 +109,131 @@ webE2e.describe("boot", () => {
       await page.goto("/", { waitUntil: "domcontentloaded" });
       await expect.poll(() => heldBundleRequests).toBeGreaterThan(0);
       await expect.poll(readBootState).toEqual({
-        appearance: expectedAppearance,
+        appearance: expected.appearance,
+        logomark: expected.logomark ?? null,
         appReady: false,
         rootChildCount: 0,
-        html: expectedRgb,
-        body: expectedRgb,
-        fallback: expectedRgb,
+        html: expected.backgroundRgb,
+        body: expected.backgroundRgb,
+        fallback: expected.backgroundRgb,
+        fallbackColor: expected.textRgb,
       });
     };
 
     // 3. No remembered theme under system light (unstamped root).
-    await expectPreBundlePaint("light", null, null, lightRgb);
+    await expectPreBundlePaint("light", null, {
+      appearance: null,
+      backgroundRgb: lightRgb,
+      textRgb: lightTextRgb,
+    });
 
     // 4. No remembered theme under system dark (unstamped root).
-    await expectPreBundlePaint("dark", null, null, darkRgb);
+    await expectPreBundlePaint("dark", null, {
+      appearance: null,
+      backgroundRgb: darkRgb,
+      textRgb: darkTextRgb,
+    });
 
     // 5. Explicit light boot-memo override while OS prefers dark.
-    await expectPreBundlePaint("dark", JSON.stringify({ mode: "light" }), "light", lightRgb);
+    await expectPreBundlePaint("dark", JSON.stringify({ mode: "light" }), {
+      appearance: "light",
+      backgroundRgb: lightRgb,
+      textRgb: lightTextRgb,
+    });
 
     // 6. Explicit dark boot-memo override while OS prefers light.
-    await expectPreBundlePaint("light", JSON.stringify({ mode: "dark" }), "dark", darkRgb);
+    await expectPreBundlePaint("light", JSON.stringify({ mode: "dark" }), {
+      appearance: "dark",
+      backgroundRgb: darkRgb,
+      textRgb: darkTextRgb,
+    });
+
+    // 7. Custom theme memo replays custom first-paint colors and logomark before the bundle loads.
+    const customDarkBg = "#122334";
+    const customDarkText = "#dce8f5";
+    await expectPreBundlePaint(
+      "light",
+      JSON.stringify({
+        mode: "dark",
+        dark: {
+          style: `--den-background:${customDarkBg};--den-text:${customDarkText};`,
+          logomark: "hidden",
+        },
+      }),
+      {
+        appearance: "dark",
+        logomark: "hidden",
+        backgroundRgb: hexToCssRgb(customDarkBg),
+        textRgb: hexToCssRgb(customDarkText),
+      },
+    );
+
+    // 8. System mode with a custom light/dark theme pair selects the matching scheme paint.
+    const customLightBg = "#f4efe6";
+    const customLightText = "#231f1a";
+    const customPairMemo = JSON.stringify({
+      mode: "system",
+      light: {
+        style: `--den-background:${customLightBg};--den-text:${customLightText};`,
+        logomark: "shown",
+      },
+      dark: {
+        style: `--den-background:${customDarkBg};--den-text:${customDarkText};`,
+        logomark: "hidden",
+      },
+    });
+    await expectPreBundlePaint("light", customPairMemo, {
+      appearance: "light",
+      logomark: "shown",
+      backgroundRgb: hexToCssRgb(customLightBg),
+      textRgb: hexToCssRgb(customLightText),
+    });
+    await expectPreBundlePaint("dark", customPairMemo, {
+      appearance: "dark",
+      logomark: "hidden",
+      backgroundRgb: hexToCssRgb(customDarkBg),
+      textRgb: hexToCssRgb(customDarkText),
+    });
+
+    // 9. Mixed theme pairs (custom light + stock dark, and stock light + custom dark).
+    const customLightStockDarkMemo = JSON.stringify({
+      mode: "system",
+      light: {
+        style: `--den-background:${customLightBg};--den-text:${customLightText};`,
+        logomark: "shown",
+      },
+    });
+    await expectPreBundlePaint("light", customLightStockDarkMemo, {
+      appearance: "light",
+      logomark: "shown",
+      backgroundRgb: hexToCssRgb(customLightBg),
+      textRgb: hexToCssRgb(customLightText),
+    });
+    await expectPreBundlePaint("dark", customLightStockDarkMemo, {
+      appearance: "dark",
+      logomark: null,
+      backgroundRgb: darkRgb,
+      textRgb: darkTextRgb,
+    });
+
+    const stockLightCustomDarkMemo = JSON.stringify({
+      mode: "system",
+      dark: {
+        style: `--den-background:${customDarkBg};--den-text:${customDarkText};`,
+        logomark: "hidden",
+      },
+    });
+    await expectPreBundlePaint("light", stockLightCustomDarkMemo, {
+      appearance: "light",
+      logomark: null,
+      backgroundRgb: lightRgb,
+      textRgb: lightTextRgb,
+    });
+    await expectPreBundlePaint("dark", stockLightCustomDarkMemo, {
+      appearance: "dark",
+      logomark: "hidden",
+      backgroundRgb: hexToCssRgb(customDarkBg),
+      textRgb: hexToCssRgb(customDarkText),
+    });
   });
 });
