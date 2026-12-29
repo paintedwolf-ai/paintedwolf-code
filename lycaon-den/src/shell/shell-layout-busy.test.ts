@@ -58,21 +58,74 @@ describe("shell-layout-busy", () => {
     expect(isShellLayoutBusy()).toBe(false);
   });
 
-  it("notifies settle listeners after two frames", async () => {
+  it("notifies settle listeners only after two real animation frames and cancels if re-entered", () => {
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    const raf = vi
+      .spyOn(globalThis, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        const id = nextId++;
+        frames.set(id, cb);
+        return id;
+      });
+    const caf = vi
+      .spyOn(globalThis, "cancelAnimationFrame")
+      .mockImplementation((id) => {
+        frames.delete(id);
+      });
+    const runNextFrame = () => {
+      const [first] = frames.entries();
+      expect(first).toBeDefined();
+      const [id, cb] = first!;
+      frames.delete(id);
+      cb(performance.now());
+    };
+
     const listener = vi.fn();
     const stop = onShellLayoutSettled(listener);
 
     beginShellLayoutBusy();
     endShellLayoutBusy();
+    expect(isShellLayoutBusy()).toBe(false);
+    expect(isShellLayoutUnstable()).toBe(true);
     expect(listener).not.toHaveBeenCalled();
-    await flushShellLayoutSettleForTests();
+    expect(frames.size).toBe(1);
+
+    // Frame 1 schedules frame 2 without settling yet.
+    runNextFrame();
+    expect(isShellLayoutUnstable()).toBe(true);
+    expect(listener).not.toHaveBeenCalled();
+    expect(frames.size).toBe(1);
+
+    // Frame 2 completes the two-frame settle.
+    runNextFrame();
+    expect(isShellLayoutUnstable()).toBe(false);
     expect(listener).toHaveBeenCalledTimes(1);
+    expect(frames.size).toBe(0);
+
+    // Re-entering busy after frame 1 cancels frame 2 so settle waits for a fresh two-frame span.
+    beginShellLayoutBusy();
+    endShellLayoutBusy();
+    runNextFrame();
+    expect(frames.size).toBe(1);
+    beginShellLayoutBusy();
+    expect(caf).toHaveBeenCalled();
+    expect(frames.size).toBe(0);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    endShellLayoutBusy();
+    runNextFrame();
+    expect(listener).toHaveBeenCalledTimes(1);
+    runNextFrame();
+    expect(listener).toHaveBeenCalledTimes(2);
 
     stop();
     beginShellLayoutBusy();
     endShellLayoutBusy();
-    await flushShellLayoutSettleForTests();
-    expect(listener).toHaveBeenCalledTimes(1);
+    runNextFrame();
+    runNextFrame();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(raf).toHaveBeenCalled();
   });
 
   it("stays unstable through settle", async () => {
