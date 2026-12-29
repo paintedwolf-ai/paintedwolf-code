@@ -96,7 +96,10 @@ it("replaces a failed shared comparison session only on explicit retry", async (
   const open = vi.fn()
     .mockResolvedValueOnce(failed)
     .mockImplementation(host.createSourceView);
-  const client = stubClient({ ...host.methods, createSourceView: open });
+  const getView = vi.fn(async (project: string, viewId: string) =>
+    viewId === failed.id ? failed : host.methods.getSourceView(project, viewId),
+  );
+  const client = stubClient({ ...host.methods, createSourceView: open, getSourceView: getView });
   const access = sourceReaderAccess(client, "project", ready.source);
 
   await expect(access.presentation()).rejects.toThrow(/temporary backend error/u);

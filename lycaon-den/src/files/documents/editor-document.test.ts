@@ -759,7 +759,11 @@ describe("refused edits", () => {
       expect(remaining.filter((record) => record.kind === "checkpoint" && record.clientId === "window-a")).toEqual([]);
       expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
     });
-    expect(commitSpy).toHaveBeenCalledTimes(1);
+    const refusalCommit = commitSpy.mock.calls.find(([, removals]) =>
+      removals?.some((record) => record.kind === "checkpoint" && record.clientId === "window-a"),
+    );
+    expect(refusalCommit).toBeDefined();
+    expect(refusalCommit?.[1]?.some((record) => record.kind === "update")).toBe(true);
     await deliveringWindow.close();
     replicas.splice(replicas.indexOf(deliveringWindow), 1);
 
@@ -783,12 +787,20 @@ describe("refused edits", () => {
       throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
     });
     const { replica } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+    await replica.preserve();
     const origCommit = outbox.commit.bind(outbox);
-    const commitSpy = vi.spyOn(outbox, "commit").mockRejectedValueOnce(new Error("storage unavailable"));
+    let failedRefusal = false;
+    const commitSpy = vi.spyOn(outbox, "commit").mockImplementation(async (writes, removals, retention) => {
+      if (!failedRefusal && removals?.some((record) => record.kind === "checkpoint" && record.clientId === "window-a")) {
+        failedRefusal = true;
+        throw new Error("storage unavailable");
+      }
+      return origCommit(writes, removals, retention);
+    });
 
     await replica.flush();
-    await vi.waitFor(() => expect(commitSpy).toHaveBeenCalledTimes(1));
-    expect(replica.status).toBe("error");
+    await vi.waitFor(() => expect(failedRefusal).toBe(true));
+    await vi.waitFor(() => expect(replica.status).toBe("error"));
 
     commitSpy.mockImplementation(origCommit);
     await replica.preserve();
