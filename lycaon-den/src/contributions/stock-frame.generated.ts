@@ -1109,7 +1109,14 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "action_kind": "editor_action",
       "action_ref": "painted-wolf/platform:action-fix-finding",
       "when": {
-        "fact": "files_stage_active"
+        "all": [
+          {
+            "fact": "files_stage_active"
+          },
+          {
+            "fact": "editor_has_finding"
+          }
+        ]
       },
       "result_treatment": "receipt"
     },

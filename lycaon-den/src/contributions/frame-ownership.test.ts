@@ -82,7 +82,7 @@ describe("contribution frame ownership, cache shape, and fact guards", () => {
         stageColumnStageId: () => null,
         stageFeatureFlags: () => ({ securityScannersEnabled: false }),
         focusedPeerSubject: () => null,
-        focusedPeerViews: () => [],
+        projectPeerViews: () => [],
         openStageWithPlacement: vi.fn(),
         openCommand: vi.fn(),
         windowFocused: () => true,

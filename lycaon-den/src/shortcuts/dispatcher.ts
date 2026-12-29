@@ -556,7 +556,7 @@ export function dispatchKeyboardEvent(
       return { commandId: null, chord: chord ?? null, handled: true };
     }
     const matched = matchSequenceBinding(leader, bare, ctx, keymap);
-    if (!matched) {
+    if (!matched || !bindingAcceptsTarget(matched, leader, event.target)) {
       return { commandId: null, chord: `${leader} ${bare}`, handled: true };
     }
     const commandId = matched.commandId;
