@@ -359,9 +359,11 @@ describe("ConfirmDestructiveHost", () => {
     unmount();
   });
 
-  it("treats per-session fallback as known only when every target session succeeds", async () => {
+  it("keeps per-session fallback uncertain after project list failure until project listing recovers", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
+    let failProjectList = true;
     let failSecondSession = true;
+    let retryCalls = 0;
     const pending = confirmChatDelete({
       count: 2,
       projectId: "proj-1",
@@ -371,7 +373,21 @@ describe("ConfirmDestructiveHost", () => {
       ],
       client: {
         listProjectBackgroundProcesses: async () => {
-          throw new Error("project endpoint unavailable");
+          retryCalls += 1;
+          if (failProjectList) throw new Error("project endpoint unavailable");
+          return {
+            revision: 2,
+            processes: [
+              {
+                process_id: "bg_1",
+                project_id: "proj-1",
+                session_id: "s-1",
+                session_title: "API",
+                command: "go run ./cmd/api",
+                running: true,
+              },
+            ],
+          } as never;
         },
         listSessionBackgroundProcesses: async (sid: string) => {
           if (sid === "s-1") {
@@ -391,8 +407,15 @@ describe("ConfirmDestructiveHost", () => {
     expect(dialog.textContent).toContain("go run ./cmd/api");
     expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop anyway");
 
-    // When s-2 recovers on Retry, complete fallback promotes to known ("Delete and stop").
+    // Even when every per-session query succeeds, project-list fallback stays uncertain (misses worker children).
     failSecondSession = false;
+    fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
+    await waitFor(() => expect(retryCalls).toBe(2));
+    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop anyway");
+    expect(screen.getByTestId("confirm-destructive-dialog").textContent).toContain("Could not verify");
+
+    // Once the project background list recovers on Retry, status promotes to known ("Delete and stop").
+    failProjectList = false;
     fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
     await waitFor(() =>
       expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop"),
