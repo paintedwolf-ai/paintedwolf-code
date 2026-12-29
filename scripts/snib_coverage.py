@@ -194,23 +194,6 @@ def merge_coverprofiles(baseline_path, supplement_paths, output_path, *, restric
     }
 
 
-def _go_packages():
-    fields = ("{{.ImportPath}}\t{{.Dir}}\t{{join .Imports \" \"}}\t{{join .TestImports \" \"}} {{join .XTestImports \" \"}}"
-              "\t{{len .TestGoFiles}} {{len .XTestGoFiles}}")
-    listing = subprocess.run(["go", "list", "-e", "-f", fields, "./..."], cwd=GO_DIR, capture_output=True, text=True,
-                             check=True)
-    packages = {}
-    for row in listing.stdout.splitlines():
-        path, directory, imports, test_imports, tests = row.split("\t")
-        packages[path] = {
-            "dir": Path(directory).resolve().relative_to(ROOT).as_posix(),
-            "imports": set(imports.split()),
-            "test_imports": set(test_imports.split()),
-            "tested": sum(map(int, tests.split())) > 0,
-        }
-    return packages
-
-
 def _children_profile(directory, out):
     if not any(directory.glob("covcounters.*")):
         return None
@@ -224,8 +207,10 @@ def _children_profile(directory, out):
 
 def measure_internal(baseline_path, output_path, *, name="check:coverage", summary_json=None):
     """Run linked Snib invariant binaries against internal/* targets and merge into baseline."""
+    import coverage_changes
+
     module = verification_plan.module_path()
-    packages = _go_packages()
+    packages = coverage_changes.go_packages()
     internal_prefix = f"{module}/internal/"
     internal_targets = {pkg for pkg in packages if pkg == f"{module}/internal" or pkg.startswith(internal_prefix)}
     binaries, coverpkg = select_snib_binaries_for_targets(packages, internal_targets, module=module)
