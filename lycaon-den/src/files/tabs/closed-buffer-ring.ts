@@ -1,5 +1,6 @@
 import type { FileBufferSource } from "../documents/file-buffer-source.ts";
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 /** Keep the 20 most recently closed buffers per project. */
 import type {
   DenClosedBufferEntry,
@@ -136,8 +137,7 @@ export function closedEntryFromBuffer(args: {
   if (
     args.source ||
     isWorkerFileBuffer(args) ||
-    args.worktreeId?.trim() ||
-    args.branchId?.trim().startsWith("worktree:")
+    linkedCheckoutWorktreeId(args)
   ) {
     return null;
   }

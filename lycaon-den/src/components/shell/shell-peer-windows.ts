@@ -6,6 +6,7 @@ import { currentSplitFocusRegion } from "../../shell/workspace-layout.ts";
 import { resolvePeerOpenSubject, type PeerOpenSubject, peerWindowsForSubject } from "../../shortcuts/peer-view-subject.ts";
 import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 import { isWorkerFileBuffer } from "../../files/documents/project-files-buffer-kind.ts";
+import { linkedCheckoutWorktreeId } from "../../files/source/files-checkout-scope.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { beginFileItemWindowDrag, beginFileTabTransfer, closeItemWindow, focusItemWindow, itemWindowViews, openItemWindow, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
@@ -309,7 +310,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     if (isWorkerFileBuffer(buffer)) {
       throw new Error("Worker overlay files cannot be moved to another window.");
     }
-    if (buffer.worktreeId) {
+    if (linkedCheckoutWorktreeId(buffer)) {
       throw new Error("Linked-worktree files cannot be moved to another window.");
     }
     return { projectId, buffer };

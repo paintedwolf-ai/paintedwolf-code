@@ -9,6 +9,7 @@ import { isComposedBufferKind, isWorkerFileBuffer } from "../documents/project-f
 import { moveFilesBuffer, setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
@@ -35,8 +36,8 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     x: number;
     y: number;
   } | null>(null);
-  const canTransferFileBuffer = (buf: { kind: Parameters<typeof isComposedBufferKind>[0]; jobId?: string; workspaceKey?: string; worktreeId?: string } | undefined) =>
-    Boolean(buf && !isComposedBufferKind(buf.kind) && !isWorkerFileBuffer(buf) && !buf.worktreeId);
+  const canTransferFileBuffer = (buf: { kind: Parameters<typeof isComposedBufferKind>[0]; jobId?: string; workspaceKey?: string; branchId?: string } | undefined) =>
+    Boolean(buf && !isComposedBufferKind(buf.kind) && !isWorkerFileBuffer(buf) && !linkedCheckoutWorktreeId(buf));
   let activeDragCleanup: (() => void) | null = null;
   let dragDisposed = false;
   if (getOwner()) {
