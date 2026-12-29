@@ -385,20 +385,40 @@ func findBuildPathLeak(data string) (string, bool) {
 		}
 		start := offset + idx
 		candidate := data[start : start+pathRunLen(data[start:])]
-		if hasSourceFileSuffix(candidate) {
-			return candidate, true
+		if leak, ok := matchSourceFilePath(candidate); ok {
+			return leak, true
 		}
 		offset = start + len(buildPathPrefix)
 	}
 }
 
-func hasSourceFileSuffix(candidate string) bool {
+// matchSourceFilePath extracts a source file path ending in .go or .rs from a
+// path-shaped run. Rust string data in .rodata is not NUL-terminated, so a
+// leaked .rs path can be followed directly by adjacent printable bytes.
+func matchSourceFilePath(candidate string) (string, bool) {
+	bestEnd := -1
 	for _, suffix := range sourceFileSuffixes {
-		if strings.HasSuffix(candidate, suffix) {
-			return true
+		for search := 0; search < len(candidate); {
+			rel := strings.Index(candidate[search:], suffix)
+			if rel < 0 {
+				break
+			}
+			idx := search + rel
+			end := idx + len(suffix)
+			if idx > len(buildPathPrefix) && candidate[idx-1] != '/' &&
+				(end == len(candidate) || (candidate[end] != '/' && candidate[end] != '.')) {
+				if bestEnd < 0 || end < bestEnd {
+					bestEnd = end
+				}
+				break
+			}
+			search = end
 		}
 	}
-	return false
+	if bestEnd < 0 {
+		return "", false
+	}
+	return candidate[:bestEnd], true
 }
 
 // pathRunLen is the length of the filesystem-path-shaped run at the head of s.

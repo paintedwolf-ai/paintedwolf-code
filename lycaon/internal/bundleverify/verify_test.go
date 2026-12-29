@@ -469,6 +469,17 @@ var verifyCases = []verifyCase{
 		},
 	},
 	{
+		name: "directly followed Rust build path leak without NUL terminator",
+		bundle: func(o *appOptions) {
+			o.coreExtra = []byte("\x00/Users/someone/src/document-core/src/lib.rsattempt to add with overflow\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, documentCoreRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/document-core/src/lib.rs")(t, run)
+		},
+	},
+	{
 		name: "embedded user path that is not a source file is not a leak",
 		bundle: func(o *appOptions) {
 			o.sidecarExtra = []byte("\x00'''^/Users/(?i)[a-z0-9]+/[\\w .-/]+$'''\x00/Users/me/.config/paintedwolf/sandboxes/deadbeef/job-a\x00")
