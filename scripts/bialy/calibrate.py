@@ -123,6 +123,22 @@ def main():
         score, thr = best_load_at(pairs)
         print("    # %s alone: load_at %.2f, F%g=%.3f, support=%d" % (host, thr, args.tool_beta, score, sum(1 for _, y, _ in pairs if y)))
 
+    chosen = None
+    for step in range(100, 401):
+        thr = step / 100
+        preloads = [ok for top, ok in skill_tops if top >= thr]
+        if not preloads:
+            continue
+        precision = sum(preloads) / len(preloads)
+        if precision >= args.preload_precision and (chosen is None or len(preloads) > chosen[0]):
+            chosen = (len(preloads), thr, precision)
+    if not skill_tops:
+        print("  skills:\n    # no judged skill_scores in the examples; preload_at unchanged")
+    elif chosen is None:
+        print("  skills:\n    # no top score reaches preload precision %.2f over %d judged turns; keep preload_at above every top score until the head improves" % (args.preload_precision, len(skill_tops)))
+    else:
+        print("  skills:\n    preload_at: %.2f  # preloads %d of %d judged turns at precision %.3f" % (chosen[1], chosen[0], len(skill_tops), chosen[2]))
+
     ranked = [sorted(pairs, key=lambda x: -x[0]) for pairs in request_pairs]
     best = None
     for max_loads in range(1, 7):
@@ -144,22 +160,6 @@ def main():
         score, thr, max_loads, nearest, tp, fp, fn, served = best
         print("request:\n  load_at: %.2f\n  max_loads: %d\n  nearest_loads: %d  # F%g=%.3f over %d needs: %.1f loads per need at precision %.3f, recall %.3f; %.3f of needs get a tool they used" % (
             thr, max_loads, nearest, args.request_beta, score, len(ranked), (tp + fp) / len(ranked), tp / (tp + fp), tp / (tp + fn), served / len(ranked)))
-
-    chosen = None
-    for step in range(100, 401):
-        thr = step / 100
-        preloads = [ok for top, ok in skill_tops if top >= thr]
-        if not preloads:
-            continue
-        precision = sum(preloads) / len(preloads)
-        if precision >= args.preload_precision and (chosen is None or len(preloads) > chosen[0]):
-            chosen = (len(preloads), thr, precision)
-    if not skill_tops:
-        print("  skills:\n    # no judged skill_scores in the examples; preload_at unchanged")
-    elif chosen is None:
-        print("  skills:\n    # no top score reaches preload precision %.2f over %d judged turns; keep preload_at above every top score until the head improves" % (args.preload_precision, len(skill_tops)))
-    else:
-        print("  skills:\n    preload_at: %.2f  # preloads %d of %d judged turns at precision %.3f" % (chosen[1], chosen[0], len(skill_tops), chosen[2]))
 
 
 if __name__ == "__main__":

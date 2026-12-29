@@ -578,8 +578,10 @@ def run_k02_sidecar(
                         res = CheckResult(Verdict.DEFECT, "catalog", reason=f"failed_refresh count {len(ans.items)} exceeds truth {len(ref_items)}")
                     elif refresh_fault_observed:
                         res = check_catalog(ref_items, ans)
+                    elif judged_rev_id != gen1_rev_id:
+                        res = CheckResult(Verdict.DEFECT, "catalog", reason="failed_refresh advanced revision without reporting a refresh or catalog fault")
                     else:
-                        res = CheckResult(Verdict.PASS, "catalog", reason="prior generation remained readable during refresh window")
+                        res = CheckResult(Verdict.INCONCLUSIVE, "catalog", reason="failed_refresh fault was not observed during refresh window")
                     report.record_generated(res, extra={"state": state, "instance": idx})
                     report.record_ledger(
                         {
