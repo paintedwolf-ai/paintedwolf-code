@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "../../test/document-outbox-fixture.ts";
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceWorkspace } from "../../api/types.ts";
