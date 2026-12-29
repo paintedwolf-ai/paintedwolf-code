@@ -88,6 +88,49 @@ describe("GrantMenu keyboard", () => {
       await waitFor(() => expect(focusedOffer()).toBe(expected));
     }
   });
+
+  it("keeps focus on the current option when an earlier option becomes enabled while open", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [items, setItems] = createSignal<MenuProps["items"]>([
+      { id: "first", title: "First", disabled: true, note: "temporarily unavailable" },
+      { id: "second", title: "Second" },
+      { id: "third", title: "Third" },
+    ]);
+    render(() => (
+      <GrantMenu face={{ title: "Face" }} items={items()} open={open()} onOpenChange={setOpen} onPick={vi.fn()} />
+    ));
+
+    fireEvent.click(screen.getByTestId("approval-grant-face"));
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("second"));
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("third"));
+
+    // Enabling the first option while open must not steal focus from the third option.
+    setItems([
+      { id: "first", title: "First" },
+      { id: "second", title: "Second" },
+      { id: "third", title: "Third" },
+    ]);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(focusedOffer()).toBe("third");
+
+    // Disabling the currently focused option must not jump focus onto a broader option.
+    setItems([
+      { id: "first", title: "First" },
+      { id: "second", title: "Second" },
+      { id: "third", title: "Third", disabled: true, note: "no longer available" },
+      { id: "broader", title: "Broader approval" },
+    ]);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(focusedOffer()).not.toBe("broader");
+  });
 });
 
 describe("GrantMenu face", () => {
