@@ -179,26 +179,28 @@ describe("entity retire", () => {
     const mountOpenChat = (projectId: string, sessionId: string) => {
       const stream = document.createElement("div");
       document.body.appendChild(stream);
-      let unbind = () => {};
+      let controller!: ReturnType<typeof createTranscriptViewportController>;
+      let appStore!: ReturnType<typeof createAppStore>;
       const dispose = createRoot((d) => {
-        const controller = createTranscriptViewportController({
+        appStore = createAppStore();
+        controller = createTranscriptViewportController({
           projectId: () => projectId,
           sessionId: () => sessionId,
         });
-        controller.attachStream(stream);
-        controller.activateSession(sessionId);
-        unbind = controller.bindRuntime({
-          client: () => undefined,
-          appStore: createAppStore(),
-          sessionId: () => sessionId,
-          tabOpen: () => false,
-          panelRetracted: () => false,
-          panelHeightPx: () => 0,
-          onPanelRetractedChange: () => {},
-        });
-        controller.saveSession();
         return d;
       });
+      controller.attachStream(stream);
+      controller.activateSession(sessionId);
+      const unbind = controller.bindRuntime({
+        client: () => undefined,
+        appStore,
+        sessionId: () => sessionId,
+        tabOpen: () => false,
+        panelRetracted: () => false,
+        panelHeightPx: () => 0,
+        onPanelRetractedChange: () => {},
+      });
+      controller.saveSession();
       return () => {
         unbind();
         dispose();
