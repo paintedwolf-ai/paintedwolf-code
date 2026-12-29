@@ -430,9 +430,24 @@ func ClonePromptCacheRules(rules []PromptCacheRule) []PromptCacheRule {
 		r.Models = append([]string(nil), r.Models...)
 		r.Prefixes = append([]string(nil), r.Prefixes...)
 		r.LegacyMatch = slices.Clone(r.LegacyMatch)
+		r.Mode = clonePtr(r.Mode)
+		r.Marker = clonePtr(r.Marker)
+		r.Retention = clonePtr(r.Retention)
+		r.Lifetime = clonePtr(r.Lifetime)
+		r.ColdAfter = clonePtr(r.ColdAfter)
+		r.Bridge = clonePtr(r.Bridge)
+		r.MinPrefixTokens = clonePtr(r.MinPrefixTokens)
 		own[i] = r
 	}
 	return own
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // ForModel returns the policy one model gets: an exact model ID wins, else

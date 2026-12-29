@@ -188,7 +188,8 @@ func projectMessagesWithOrigins(msgs []api.Message, projection MessageProjection
 
 func toolsToOllama(toolMetas []tools.ToolMeta) []ollamaTool {
 	out := make([]ollamaTool, 0, len(toolMetas))
-	for _, t := range toolMetas {
+	for _, raw := range toolMetas {
+		t := providerwire.ProjectToolMetaForModel(raw)
 		params := any(t.ArgsSchema)
 		if t.ArgsSchema == nil {
 			params = map[string]any{"type": "object"}
