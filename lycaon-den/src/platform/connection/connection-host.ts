@@ -4,6 +4,7 @@ import { createLycaonClient } from "../../api/client-impl.ts";
 import { noteContinuationHostBoot } from "../../notices/continuation-notices.ts";
 import type { BackendConnection } from "./backend.ts";
 import { contractCompatible, noteHostInfo, type HostInfoNote } from "./host-identity.ts";
+import { setActiveReachabilityConnection } from "./request-connectivity.ts";
 
 export class ConnectionHost {
   // Reactive so views that read the client before connecting re-run once it binds.
@@ -11,6 +12,7 @@ export class ConnectionHost {
   private clientValue: LycaonClient | null = null;
   private currentConnection: BackendConnection | null = null;
   private currentGeneration = 0;
+  private handshakePending = false;
   private get currentClient(): LycaonClient | null {
     // Handshakes read the bound client immediately; views follow its publication.
     void this.clientSignal[0]();
@@ -23,13 +25,25 @@ export class ConnectionHost {
   get client(): LycaonClient | null { return this.currentClient; }
   get connection(): BackendConnection | null { return this.currentConnection; }
   get generation(): number { return this.currentGeneration; }
-  advance(): void { this.currentGeneration++; }
+  get handshakeInFlight(): boolean { return this.handshakePending; }
+  advance(): void {
+    this.currentGeneration++;
+    this.handshakePending = false;
+    setActiveReachabilityConnection(null);
+  }
   bind(connection: BackendConnection): LycaonClient {
-    this.currentConnection = connection;
-    this.currentClient = createLycaonClient(connection);
+    const boundConnection: BackendConnection = { ...connection };
+    this.currentConnection = boundConnection;
+    setActiveReachabilityConnection(boundConnection);
+    this.currentClient = createLycaonClient(boundConnection);
     return this.currentClient;
   }
-  clear(): void { this.currentClient = null; this.currentConnection = null; }
+  clear(): void {
+    this.currentClient = null;
+    this.currentConnection = null;
+    this.handshakePending = false;
+    setActiveReachabilityConnection(null);
+  }
   readonly setClientForTest = (client: LycaonClient | null): void => { this.currentClient = client; };
   readonly getClient = (): LycaonClient | null => this.currentClient;
   assertCurrent(generation: number, client?: LycaonClient): void {
@@ -38,9 +52,14 @@ export class ConnectionHost {
     }
   }
   async handshake(client: LycaonClient, generation: number): Promise<HostInfoNote> {
-    const info = await client.getHost();
-    this.assertCurrent(generation, client);
-    if (contractCompatible(info.contract_version)) noteContinuationHostBoot(info.host_id, info.boot_id);
-    return noteHostInfo(info);
+    this.handshakePending = true;
+    try {
+      const info = await client.getHost();
+      this.assertCurrent(generation, client);
+      if (contractCompatible(info.contract_version)) noteContinuationHostBoot(info.host_id, info.boot_id);
+      return noteHostInfo(info);
+    } finally {
+      if (generation === this.currentGeneration) this.handshakePending = false;
+    }
   }
 }

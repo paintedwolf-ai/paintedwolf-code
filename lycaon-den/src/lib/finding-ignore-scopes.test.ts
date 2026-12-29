@@ -1,10 +1,34 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { FindingLedgerEntry } from "../api/types.ts";
+import { parse as parseYaml } from "yaml";
+import type { FindingIgnoreEntry, FindingLedgerEntry } from "../api/types.ts";
 import {
   expiryDate,
   ignoreScopesFor,
   ignoreYamlPreview,
 } from "./finding-ignore-scopes.ts";
+
+type SharedFixture = {
+  scopeCases: Array<{
+    name: string;
+    paths: string[];
+    expectPathScope: string | null;
+    expectDirectoryScope: string | null;
+  }>;
+  previewCases: Array<{
+    name: string;
+    entry: FindingIgnoreEntry;
+    expectedYamlFields: Record<string, string>;
+  }>;
+};
+
+const sharedFixture: SharedFixture = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../../../schemas/fixtures/ignore-scope-cases.json"),
+    "utf8",
+  ),
+);
 
 function entry(overrides: {
   rule?: string;
@@ -129,5 +153,31 @@ describe("ignore scopes", () => {
     expect(yaml).toContain("    expires: 2026-12-09");
     expect(yaml).toContain("  - advisory: CVE-2026-21102");
     expect(yaml).toContain("    justification: vulnerable_code_not_in_execute_path");
+  });
+
+  it("withholds unrepresentable literal path and directory scopes independently", () => {
+    expect(sharedFixture.scopeCases.length).toBeGreaterThan(0);
+    for (const tc of sharedFixture.scopeCases) {
+      const scopes = ignoreScopesFor(tc.paths.map((path) => entry({ path })));
+      const byId = new Map(scopes.map((scope) => [scope.id, scope]));
+      expect(byId.get("findings"), tc.name).toBeDefined();
+      expect(byId.get("path")?.entries[0]?.path ?? null, tc.name).toBe(tc.expectPathScope);
+      expect(byId.get("directory")?.entries[0]?.path ?? null, tc.name).toBe(tc.expectDirectoryScope);
+    }
+  });
+
+  it("serializes preview YAML safely for punctuated reasons, expiry mapping, and multiline headers", () => {
+    expect(sharedFixture.previewCases.length).toBeGreaterThan(0);
+    for (const tc of sharedFixture.previewCases) {
+      const rendered = ignoreYamlPreview([tc.entry], "/repo/dir\ninjected: true\n/ignores.yaml");
+      const parsed = parseYaml(rendered) as {
+        version: number;
+        findings: Record<string, string>[];
+        injected?: unknown;
+      };
+      expect(parsed.version, tc.name).toBe(1);
+      expect(parsed.injected, tc.name).toBeUndefined();
+      expect(parsed.findings, tc.name).toEqual([tc.expectedYamlFields]);
+    }
   });
 });

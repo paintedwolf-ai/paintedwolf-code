@@ -199,14 +199,22 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
 /** Blocks a host the call reached for every later call, through a global deny rule. */
 function BlockHosts(props: { hosts: readonly string[] }) {
   const actions = useNetworkActions();
-  const [blocking, setBlocking] = createSignal<string | null>(null);
+  const [blockingHosts, setBlockingHosts] = createSignal<ReadonlySet<string>>(new Set());
+  const setBlocking = (host: string, active: boolean) => {
+    setBlockingHosts((prev) => {
+      const next = new Set(prev);
+      if (active) next.add(host);
+      else next.delete(host);
+      return next;
+    });
+  };
   const block = async (host: string) => {
-    if (!actions) return;
-    setBlocking(host);
+    if (!actions || blockingHosts().has(host)) return;
+    setBlocking(host, true);
     try {
       await actions.blockHost(host);
     } finally {
-      setBlocking(null);
+      setBlocking(host, false);
     }
   };
   return (
@@ -215,7 +223,7 @@ function BlockHosts(props: { hosts: readonly string[] }) {
         {(host) => (
           <Show when={!actions?.isBlocked(host)} fallback={<span class="den-action-card__blocked" data-testid="action-host-blocked">{host} blocked</span>}>
             <button type="button" class="den-chat-content-link den-action-card__block" data-testid="action-block-host"
-              disabled={blocking() === host} onClick={() => void block(host)}>
+              disabled={blockingHosts().has(host)} onClick={() => void block(host)}>
               Block {host}
             </button>
           </Show>

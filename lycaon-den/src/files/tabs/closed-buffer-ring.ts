@@ -124,6 +124,8 @@ export function closedEntryFromBuffer(args: {
   rootId: string;
   path: string;
   rootLabel?: string;
+  worktreeId?: string;
+  branchId?: string;
   pinned?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";
   source?: FileBufferSource["source"];
@@ -131,7 +133,14 @@ export function closedEntryFromBuffer(args: {
   workspaceKey?: string;
   viewState?: DenEditorViewStateEntry | null;
 }): DenClosedBufferEntry | null {
-  if (args.source || isWorkerFileBuffer(args)) return null;
+  if (
+    args.source ||
+    isWorkerFileBuffer(args) ||
+    args.worktreeId?.trim() ||
+    args.branchId?.trim().startsWith("worktree:")
+  ) {
+    return null;
+  }
   return {
     key: args.key,
     rootId: args.rootId,

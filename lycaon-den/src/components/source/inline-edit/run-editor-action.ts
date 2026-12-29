@@ -20,9 +20,12 @@ import {
   closeInlineEdit,
   finishInlineEdit,
   inlineEditOpen,
+  inlineEditOpenId,
   inlineEditRenameScope,
   openInlineEdit,
   pushInlineEditHistory,
+  registerInlineEditAbort,
+  setInlineEditDispatched,
   setInlineEditError,
   setInlineEditRenameCounts,
   setInlineEditRunning,
@@ -139,28 +142,50 @@ export async function beginInlineEditPanel(
     if (gate !== "proceed") return;
   }
   const scope = await resolveScopeForView(ctx);
+  if (ctx.abortSignal?.aborted) return;
   highlightScope(ctx.view, scope);
+  const documentRevision = editorDocumentRevisionFor(
+    ctx.projectId,
+    ctx.rootId,
+    ctx.path,
+  );
   const opened = openInlineEdit({
     projectId: ctx.projectId,
     rootId: ctx.rootId,
     path: ctx.path,
     bufferKey: ctx.bufferKey,
+    documentRevision,
     scope,
     mode,
     anchor: anchorForScope(ctx.view, ctx.hostEl, scope),
   });
   if (opened && mode.kind === "rename" && mode.symbolName) {
-    startRenameCounts(ctx, mode.symbolName);
+    const openId = inlineEditOpenId();
+    if (openId > 0) startRenameCounts(ctx, mode.symbolName, openId);
   }
 }
 
 /** Count in-file and project-wide rename matches. */
-function startRenameCounts(ctx: EditorActionContext, symbol: string) {
+function startRenameCounts(
+  ctx: EditorActionContext,
+  symbol: string,
+  openId: number,
+) {
   setInlineEditRenameCounts({
     inFile: countWholeWordOccurrences(ctx.view.state.doc.toString(), symbol),
     project: null,
     pending: true,
   });
+  const ownsOpen = () => {
+    const open = inlineEditOpen();
+    return (
+      inlineEditOpenId() === openId &&
+      open != null &&
+      open.openId === openId &&
+      open.mode.kind === "rename" &&
+      open.mode.symbolName === symbol
+    );
+  };
   void ctx.client
     .previewSearchReplacement({
       query: symbol,
@@ -170,10 +195,7 @@ function startRenameCounts(ctx: EditorActionContext, symbol: string) {
       whole_word: true,
     })
     .then((preview) => {
-      const open = inlineEditOpen();
-      if (!open || open.mode.kind !== "rename" || open.mode.symbolName !== symbol) {
-        return;
-      }
+      if (!ownsOpen()) return;
       const files = preview.files ?? [];
       const matches = files.reduce((n, f) => n + (f.hunks?.length ?? 0), 0);
       setInlineEditRenameCounts({
@@ -186,6 +208,7 @@ function startRenameCounts(ctx: EditorActionContext, symbol: string) {
       });
     })
     .catch(() => {
+      if (!ownsOpen()) return;
       setInlineEditRenameCounts({ project: null, pending: false });
     });
 }
@@ -212,6 +235,43 @@ export async function submitInlineEditPanel(
 ): Promise<void> {
   const open = inlineEditOpen();
   if (!open) return;
+  if (
+    ctx.projectId !== open.projectId ||
+    ctx.rootId !== open.rootId ||
+    ctx.path !== open.path ||
+    ctx.bufferKey !== open.bufferKey
+  ) {
+    return;
+  }
+  if (open.documentRevision !== undefined && open.documentRevision !== null) {
+    const liveRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+    );
+    if (liveRevision !== open.documentRevision) {
+      return;
+    }
+  }
+  const openId = open.openId ?? inlineEditOpenId();
+  const ownsOpen = () => inlineEditOpenId() === openId && inlineEditOpen()?.openId === open.openId;
+  const runOwned = async (fn: (ownedCtx: EditorActionContext) => Promise<void>) => {
+    const requestAbort = new AbortController();
+    const outerSignal = ctx.abortSignal;
+    const onOuterAbort = () => requestAbort.abort();
+    if (outerSignal?.aborted) {
+      requestAbort.abort();
+    } else if (outerSignal) {
+      outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+    const unregisterAbort = registerInlineEditAbort(openId, () => requestAbort.abort());
+    try {
+      await fn({ ...ctx, abortSignal: requestAbort.signal });
+    } finally {
+      unregisterAbort();
+      outerSignal?.removeEventListener("abort", onOuterAbort);
+    }
+  };
   if (open.mode.kind === "rename") {
     const symbol = open.mode.symbolName;
     if (!symbol) return;
@@ -231,14 +291,19 @@ export async function submitInlineEditPanel(
     }
     setInlineEditRunning(true, "Renaming symbol…");
     try {
-      await executeEditorAction(ctx, {
-        commandId: EDITOR_ACTION_COMMANDS.renameSymbol,
-        scope: open.scope,
-        instruction,
-        symbol,
-      });
-      finishInlineEdit();
+      await runOwned((ownedCtx) =>
+        executeEditorAction(ownedCtx, {
+          commandId: EDITOR_ACTION_COMMANDS.renameSymbol,
+          scope: open.scope,
+          instruction,
+          symbol,
+          expectedRevision: open.documentRevision,
+          onDispatched: () => setInlineEditDispatched(openId),
+        }),
+      );
+      if (ownsOpen()) finishInlineEdit();
     } catch (err) {
+      if (!ownsOpen()) return;
       if (err instanceof DOMException && err.name === "AbortError") {
         cancelInlineEdit();
         return;
@@ -250,13 +315,18 @@ export async function submitInlineEditPanel(
   pushInlineEditHistory(instruction);
   setInlineEditRunning(true, "Rewriting selection…");
   try {
-    await executeEditorAction(ctx, {
-      commandId: EDITOR_ACTION_COMMANDS.inlineEdit,
-      scope: open.scope,
-      instruction,
-    });
-    finishInlineEdit();
+    await runOwned((ownedCtx) =>
+      executeEditorAction(ownedCtx, {
+        commandId: EDITOR_ACTION_COMMANDS.inlineEdit,
+        scope: open.scope,
+        instruction,
+        expectedRevision: open.documentRevision,
+        onDispatched: () => setInlineEditDispatched(openId),
+      }),
+    );
+    if (ownsOpen()) finishInlineEdit();
   } catch (err) {
+    if (!ownsOpen()) return;
     if (err instanceof DOMException && err.name === "AbortError") {
       cancelInlineEdit();
       return;
@@ -305,6 +375,10 @@ const EDITOR_ACTION_COMMANDS = {
   renameSymbol: "painted-wolf/platform:editor-run-rename-symbol",
 } as const;
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+}
+
 async function executeEditorAction(
   ctx: EditorActionContext,
   args: {
@@ -313,8 +387,11 @@ async function executeEditorAction(
     instruction?: string;
     symbol?: string;
     finding?: EditorActionFinding | null;
+    expectedRevision?: number | null;
+    onDispatched?: () => void;
   },
 ): Promise<void> {
+  throwIfAborted(ctx.abortSignal);
   ctx.onError(null);
   const output: EditorActionOutput | undefined = editorActionOutput(args.commandId);
   if (output === undefined) {
@@ -325,16 +402,25 @@ async function executeEditorAction(
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
   });
+  throwIfAborted(ctx.abortSignal);
   const before = beforeRead.content ?? "";
 
   // The host rejects writes against a different document revision.
   const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path);
+  if (
+    args.expectedRevision !== undefined &&
+    args.expectedRevision !== null &&
+    revision !== args.expectedRevision
+  ) {
+    throw new DOMException("Aborted", "AbortError");
+  }
   const action = await runEditorAction({
     client: ctx.client,
     projectId: ctx.projectId,
     sessionId: ctx.sessionId,
     commandId: args.commandId,
     signal: ctx.abortSignal,
+    onDispatched: args.onDispatched,
     context: {
       root_id: ctx.rootId,
       path: ctx.path,
@@ -346,9 +432,16 @@ async function executeEditorAction(
       ...(revision === null ? {} : { document_revision: revision }),
     },
   });
+  throwIfAborted(ctx.abortSignal);
 
   if (output === "prose") {
-    const prose = await readAssistantProseAfter(ctx.client, ctx.sessionId, action);
+    const prose = await readAssistantProseAfter(
+      ctx.client,
+      ctx.sessionId,
+      action,
+      ctx.abortSignal,
+    );
+    throwIfAborted(ctx.abortSignal);
     if (!prose) {
       throw new Error("The editor action completed without an assistant response.");
     }
@@ -383,6 +476,7 @@ async function executeEditorAction(
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
   });
+  throwIfAborted(ctx.abortSignal);
   const after = afterRead.content ?? "";
   if (after === before) {
     throw new Error("No changes were made to this file. Review the conversation for the action’s result.");
@@ -406,11 +500,14 @@ async function readAssistantProseAfter(
   client: LycaonClient,
   sessionId: string,
   action: EditorActionRunResult,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   let position: TranscriptReadPosition = { afterMessageId: action.actionMessageId };
   let prose: string | null = null;
   for (;;) {
+    throwIfAborted(signal);
     const page = await client.listSessionMessages(sessionId, { ...position, limit: 500 });
+    throwIfAborted(signal);
     prose = assistantProseAfterOrd(page.messages, action.actionOrd) ?? prose;
     if (nextUserActionOrd(page.messages, action.actionOrd) !== undefined || !page.after_cursor) return prose;
     if (page.messages.length === 0) {

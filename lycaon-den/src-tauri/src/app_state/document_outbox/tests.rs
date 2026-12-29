@@ -580,3 +580,116 @@ fn record_kind_exhaustive_round_trip_and_refusal() {
     assert!(serde_json::from_str::<RecordKind>("\"unknown_kind\"").is_err());
     assert_eq!(RecordKind::from_value(&record("unknown_kind")), None);
 }
+
+#[test]
+fn retire_unchanged_removes_only_matching_frames_and_preserves_rewrites_and_successors() {
+    let root = TempDir::new("outbox-retire-unchanged");
+    let checkpoint = record("checkpoint");
+    let mut update = record("update");
+    update["operationId"] = "op-1".into();
+    update["text"] = "v1".into();
+    commit_at(&root, &[checkpoint.clone(), update.clone()], &[]).expect("seed initial records");
+
+    // Rewrite same-ID update and add an unrelated successor record before retirement runs.
+    let mut rewritten = update.clone();
+    rewritten["text"] = "v2-rewritten".into();
+    let mut successor = record("update");
+    successor["clientId"] = "successor-window".into();
+    successor["operationId"] = "op-2".into();
+    commit_at(&root, &[rewritten.clone(), successor.clone()], &[]).expect("write successor");
+
+    // Retire against the stale pre-rewrite snapshot: only the unchanged checkpoint is removed.
+    let remaining = retire_unchanged(&root, "document", &[checkpoint.clone(), update.clone()])
+        .expect("retire unchanged");
+    assert_eq!(remaining, 2);
+    let stored = read_at(&root, "document").expect("read surviving records");
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().any(|r| r["operationId"] == "op-1" && r["text"] == "v2-rewritten"));
+    assert!(stored.iter().any(|r| r["operationId"] == "op-2" && r["clientId"] == "successor-window"));
+
+    // Mixed-document expected records are rejected without mutating storage.
+    let mut foreign = record("update");
+    foreign["documentId"] = "other-doc".into();
+    assert!(retire_unchanged(&root, "document", &[rewritten.clone(), foreign]).is_err());
+    assert_eq!(read_at(&root, "document").expect("unchanged after mixed-doc rejection").len(), 2);
+
+    // Retiring the exact surviving records removes the document directory completely.
+    let after_all = retire_unchanged(&root, "document", &[rewritten, successor])
+        .expect("retire all exact matches");
+    assert_eq!(after_all, 0);
+    assert!(!directory(&root).exists());
+}
+
+#[test]
+fn retire_unchanged_compares_logical_checkpoint_state_across_ack_and_format_removal() {
+    let root = TempDir::new("outbox-retire-logical-checkpoint");
+    let mut checkpoint = record("checkpoint");
+    checkpoint["pendingOperations"] = serde_json::json!(["op-1"]);
+    checkpoint["synchronized"] = false.into();
+    let mut pending = record("update");
+    pending["operationId"] = "op-1".into();
+    pending["acknowledged"] = false.into();
+    let mut fmt = record("format");
+    fmt["operationId"] = "fmt-1".into();
+    commit_at(&root, &[checkpoint.clone(), pending.clone(), fmt.clone()], &[])
+        .expect("seed checkpoint, update, and format");
+
+    // Acknowledge the update in a later transaction; this updates header metadata without
+    // rewriting the checkpoint frame bytes.
+    let mut acked = pending.clone();
+    acked["acknowledged"] = true.into();
+    commit_at(&root, &[acked.clone()], &[]).expect("acknowledge update");
+
+    // Direction 1: stale pre-ACK checkpoint expectation must NOT delete the updated checkpoint.
+    let after_stale = retire_unchanged(&root, "document", &[checkpoint.clone()])
+        .expect("stale pre-ack retirement");
+    assert_eq!(after_stale, 3);
+
+    // Retiring the matching format record runs canonical acknowledge_checkpoints on the
+    // surviving checkpoint (now synchronized: true with empty pendingOperations).
+    let after_fmt = retire_unchanged(&root, "document", &[fmt.clone(), acked.clone()])
+        .expect("retire format and acked update");
+    assert_eq!(after_fmt, 1);
+
+    // Still must not match the stale pre-ACK checkpoint.
+    assert_eq!(
+        retire_unchanged(&root, "document", &[checkpoint]).expect("still stale"),
+        1
+    );
+
+    // Direction 2: a fresh read returns the overlaid logical checkpoint, which MUST retire cleanly.
+    let fresh = read_at(&root, "document").expect("read logical post-ack checkpoint");
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0]["synchronized"], true);
+    assert_eq!(fresh[0]["pendingOperations"], serde_json::json!([]));
+    assert_eq!(
+        retire_unchanged(&root, "document", &fresh).expect("retire fresh logical checkpoint"),
+        0
+    );
+    assert!(!directory(&root).exists());
+}
+
+#[test]
+fn retire_unchanged_preserves_prior_authoritative_inventory_address() {
+    let root = TempDir::new("outbox-retire-address");
+    let mut old_record = record("update");
+    old_record["operationId"] = "op-old".into();
+    old_record["path"] = "old.txt".into();
+    commit_at(&root, &[old_record.clone()], &[]).expect("seed old path");
+
+    let mut renamed = record("update");
+    renamed["clientId"] = "window-2".into();
+    renamed["operationId"] = "op-new".into();
+    renamed["path"] = "renamed.txt".into();
+    commit_at(&root, &[renamed.clone()], &[]).expect("commit renamed path");
+
+    // Retiring the newer record leaves the older record, but the document's authoritative
+    // inventory address remains renamed.txt.
+    assert_eq!(
+        retire_unchanged(&root, "document", &[renamed]).expect("retire newer record"),
+        1
+    );
+    let entries = list_at(&root, "project").expect("list inventory");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["path"], "renamed.txt");
+}

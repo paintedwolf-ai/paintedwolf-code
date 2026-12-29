@@ -122,6 +122,61 @@ describe("workflows-drawer-model", () => {
     expect(catalogEntryForWorkflow(catalog, "plan", "3.0.0")).toBeUndefined();
   });
 
+  it("keeps adjacent workflow versions with the same preset id distinct", () => {
+    const catalog: WorkflowSummary[] = [
+      {
+        id: "options",
+        version: "1.0.0",
+        name: "Options v1",
+        trigger: "/options",
+        presets: [{ id: "quick", name: "Quick v1", trigger: "/opt-q1" }],
+      },
+      {
+        id: "options",
+        version: "2.0.0",
+        name: "Options v2",
+        trigger: "/options",
+        presets: [{ id: "quick", name: "Quick v2", trigger: "/opt-q2" }],
+      },
+    ];
+    const expanded = expandCatalogPresets(catalog);
+    expect(
+      expanded.map((row) => ({
+        id: row.id,
+        version: row.version,
+        name: row.name,
+        preset: row.start_preset_id,
+      })),
+    ).toEqual([
+      { id: "options", version: "1.0.0", name: "Options v1", preset: undefined },
+      { id: "options", version: "1.0.0", name: "Quick v1", preset: "quick" },
+      { id: "options", version: "2.0.0", name: "Options v2", preset: undefined },
+      { id: "options", version: "2.0.0", name: "Quick v2", preset: "quick" },
+    ]);
+
+    expect(catalogEntryForWorkflow(catalog, "options", "1.0.0", "quick")).toMatchObject({
+      id: "options",
+      version: "1.0.0",
+      name: "Quick v1",
+      start_preset_id: "quick",
+    });
+    expect(catalogEntryForWorkflow(catalog, "options", "2.0.0", "quick")).toMatchObject({
+      id: "options",
+      version: "2.0.0",
+      name: "Quick v2",
+      start_preset_id: "quick",
+    });
+    expect(catalogEntryForWorkflow(catalog, "options", "3.0.0", "quick")).toBeUndefined();
+    expect(catalogEntryForWorkflow(catalog, "options", "2.0.0", "other")).toBeUndefined();
+    const baseEntry = catalogEntryForWorkflow(catalog, "options", "2.0.0");
+    expect(baseEntry).toMatchObject({
+      id: "options",
+      version: "2.0.0",
+      name: "Options v2",
+    });
+    expect(baseEntry?.start_preset_id).toBeUndefined();
+  });
+
   it("builds human run header with step progress", () => {
     const header = workflowRunHeader(planRun(), demoCatalog);
     expect(header.name).toBe("Plan");

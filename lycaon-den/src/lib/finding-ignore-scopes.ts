@@ -1,9 +1,17 @@
+import { stringify as stringifyYaml } from "yaml";
 import type {
   FindingIgnoreEntry,
   FindingKind,
   FindingLedgerEntry,
 } from "../api/types.ts";
 import { primaryLocation } from "./scan-display.ts";
+
+/** Glob metacharacters that host `pathglob.Covers` evaluates as pattern syntax. */
+const PATH_GLOB_META = /[*?[]/;
+
+function isRepresentableLiteralPath(value: string): boolean {
+  return value.length > 0 && value.trim() === value && !PATH_GLOB_META.test(value);
+}
 
 /** Ignore scopes for a selection. A scope is offered only if every selected finding shares it. */
 
@@ -65,6 +73,19 @@ function sharedBy<T>(
   return agreed;
 }
 
+/** Exact literal path agreement without trimming distinct whitespace variants together. */
+function sharedLiteralPath(
+  values: readonly (string | undefined)[],
+): string | undefined {
+  let agreed: string | undefined;
+  for (const value of values) {
+    if (!value || !isRepresentableLiteralPath(value)) return undefined;
+    if (agreed === undefined) agreed = value;
+    else if (agreed !== value) return undefined;
+  }
+  return agreed;
+}
+
 export function ignoreScopesFor(entries: readonly FindingLedgerEntry[]): IgnoreScope[] {
   if (entries.length === 0) return [];
   const paths = entries.map((entry) => primaryLocation(entry.finding)?.uri ?? "");
@@ -93,7 +114,7 @@ export function ignoreScopesFor(entries: readonly FindingLedgerEntry[]): IgnoreS
     });
   }
 
-  const file = sharedBy(paths, (path) => path);
+  const file = sharedLiteralPath(paths);
   if (file) {
     scopes.push({
       id: "path",
@@ -104,7 +125,7 @@ export function ignoreScopesFor(entries: readonly FindingLedgerEntry[]): IgnoreS
     });
   }
 
-  const directory = sharedBy(paths, directoryOf);
+  const directory = sharedLiteralPath(paths.map(directoryOf));
   if (directory) {
     scopes.push({
       id: "directory",
@@ -162,7 +183,7 @@ export function ignoreYamlPreview(
   path?: string,
 ): string {
   if (entries.length === 0) return "";
-  const lines = [`# ${path?.trim() || "ignores.yaml"}`, "version: 1", "findings:"];
+  const findings: Record<string, string>[] = [];
   for (const entry of entries) {
     const fields: [string, string | undefined][] = [
       ["path", entry.path],
@@ -175,12 +196,17 @@ export function ignoreYamlPreview(
       ["justification", entry.justification],
       ["expires", entry.expires_on],
     ];
-    let first = true;
+    const serialized: Record<string, string> = {};
     for (const [key, value] of fields) {
-      if (!value?.trim()) continue;
-      lines.push(`${first ? "  - " : "    "}${key}: ${value.trim()}`);
-      first = false;
+      const trimmed = value?.trim();
+      if (!trimmed) continue;
+      serialized[key] = trimmed;
+    }
+    if (Object.keys(serialized).length > 0) {
+      findings.push(serialized);
     }
   }
-  return lines.join("\n");
+  const headerPath = (path?.trim() || "ignores.yaml").replace(/[\r\n]+/g, " ");
+  const body = stringifyYaml({ version: 1, findings }, { indent: 2 }).trimEnd();
+  return `# ${headerPath}\n${body}`;
 }

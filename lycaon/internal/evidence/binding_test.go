@@ -183,3 +183,51 @@ func TestFormToolDoorMintsItsProgramsKinds(t *testing.T) {
 		t.Fatal("a tool without a command form keeps its own kind")
 	}
 }
+
+func TestBindingDuplicateNormalizedToolRejected(t *testing.T) {
+	t.Run("case alias rejected at load time", func(t *testing.T) {
+		stageEvidenceKinds(t,
+			"evidence_kinds:",
+			"  read: { shape: file_region }",
+			"  scan: { shape: artifact }",
+			"tools:",
+			"  read: { produces_evidence: { kind: read } }",
+			"  Read: { produces_evidence: { kind: scan } }",
+		)
+		if _, err := evidence.LoadBinding(); err == nil {
+			t.Fatal("expected duplicate normalized tool error for case alias")
+		}
+	})
+
+	t.Run("whitespace alias rejected at load time", func(t *testing.T) {
+		stageEvidenceKinds(t,
+			"evidence_kinds:",
+			"  read: { shape: file_region }",
+			"  scan: { shape: artifact }",
+			"tools:",
+			"  read: { produces_evidence: { kind: read } }",
+			`  " read ": { produces_evidence: { kind: scan } }`,
+		)
+		if _, err := evidence.LoadBinding(); err == nil {
+			t.Fatal("expected duplicate normalized tool error for whitespace alias")
+		}
+	})
+
+	t.Run("distinct legal tools may share one evidence kind", func(t *testing.T) {
+		stageEvidenceKinds(t,
+			"evidence_kinds:",
+			"  scan: { shape: artifact }",
+			"tools:",
+			"  scan_alpha: { produces_evidence: { kind: scan } }",
+			"  scan_beta: { produces_evidence: { kind: scan } }",
+		)
+		b, err := evidence.LoadBinding()
+		testutil.FailErr(t, "LoadBinding distinct tools sharing kind", err)
+		if got := b.ToolKind("scan_alpha"); got != "scan" {
+			t.Fatalf("scan_alpha kind = %q want scan", got)
+		}
+		if got := b.ToolKind("scan_beta"); got != "scan" {
+			t.Fatalf("scan_beta kind = %q want scan", got)
+		}
+	})
+}

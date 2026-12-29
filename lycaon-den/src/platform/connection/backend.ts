@@ -176,14 +176,12 @@ async function invokeManagedSidecar(
   }
 }
 
-/** Resolve the loopback endpoint and bearer. */
+/** Resolve the loopback endpoint and bearer without overwriting the active cache. */
 export async function discoverBackend(): Promise<BackendConnection> {
   const inTauri = await waitForTauriRuntime();
-  const connection = inTauri
+  return inTauri
     ? await discoverTauriBackend()
     : await discoverDevBackend();
-  cachedConnection = connection;
-  return connection;
 }
 
 export function getBackendConnection(): BackendConnection | null {
