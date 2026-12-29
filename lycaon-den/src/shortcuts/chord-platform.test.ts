@@ -74,10 +74,12 @@ describe("platform tables exhaustive", () => {
 
   it("refuses sequences ending in Escape across all platforms", () => {
     for (const platform of TAURI_PLATFORMS) {
-      expect(bindingPolicyFailure("Mod+; Escape", platform)).not.toBeNull();
-      expect(bindingAllowedOnPlatform("Mod+; Escape", platform)).toBe(false);
-      expect(defaultBindingAllowedOnPlatform("Mod+; Escape", platform)).toBe(false);
-      expect(bindingAllowedOnPlatform("Mod+; C", platform)).toBe(true);
+      expect(bindingPolicyFailure("Mod+Shift+F7 Escape", platform)).toEqual({
+        kind: "syntax",
+      });
+      expect(bindingAllowedOnPlatform("Mod+Shift+F7 Escape", platform)).toBe(false);
+      expect(defaultBindingAllowedOnPlatform("Mod+Shift+F7 Escape", platform)).toBe(false);
+      expect(bindingAllowedOnPlatform("Mod+Shift+F7 C", platform)).toBe(true);
     }
   });
 });
