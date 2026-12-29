@@ -336,13 +336,13 @@ func TestFindingLedgerStateRuleParityAcrossViewAndQueries(t *testing.T) {
 		{fp: "fp-06-ignore-no-end", rawState: "open", ignoreID: "i4", ignoreExpires: "", wantState: api.FindingLedgerIgnored},
 		{fp: "fp-07-reopened-ignore-no-end", rawState: "reopened", ignoreID: "i5", ignoreExpires: "", wantState: api.FindingLedgerIgnored},
 		{fp: "fp-08-reopened-ignore-today", rawState: "reopened", ignoreID: "i6", ignoreExpires: todayStr, wantState: api.FindingLedgerReopened},
-		{fp: "fp-09-exec-moved", rawState: "absent", leftCoverage: "complete", leftExecution: "exec-stale", wantState: api.FindingLedgerUnverified},
-		{fp: "fp-10-paths-bounded", rawState: "absent", leftCoverage: "bounded", leftTargetKind: "paths", wantState: api.FindingLedgerFixed},
-		{fp: "fp-11-complete", rawState: "absent", leftCoverage: "complete", wantState: api.FindingLedgerFixed},
-		{fp: "fp-12-full-bounded", rawState: "absent", leftCoverage: "bounded", leftTargetKind: "full", wantState: api.FindingLedgerNotObserved},
-		{fp: "fp-13-partial", rawState: "absent", leftCoverage: "partial", wantState: api.FindingLedgerNotObserved},
-		{fp: "fp-14-unavailable", rawState: "absent", leftCoverage: "unavailable", wantState: api.FindingLedgerUnverified},
-		{fp: "fp-15-empty-cov", rawState: "absent", leftCoverage: "", wantState: api.FindingLedgerUnverified},
+		{fp: "fp-09-exec-moved", rawState: "fixed", leftCoverage: "complete", leftExecution: "exec-stale", wantState: api.FindingLedgerUnverified},
+		{fp: "fp-10-paths-bounded", rawState: "fixed", leftCoverage: "bounded", leftTargetKind: "paths", wantState: api.FindingLedgerFixed},
+		{fp: "fp-11-complete", rawState: "fixed", leftCoverage: "complete", wantState: api.FindingLedgerFixed},
+		{fp: "fp-12-full-bounded", rawState: "fixed", leftCoverage: "bounded", leftTargetKind: "full", wantState: api.FindingLedgerNotObserved},
+		{fp: "fp-13-partial", rawState: "fixed", leftCoverage: "partial", wantState: api.FindingLedgerNotObserved},
+		{fp: "fp-14-unavailable", rawState: "fixed", leftCoverage: "unavailable", wantState: api.FindingLedgerUnverified},
+		{fp: "fp-15-empty-cov", rawState: "fixed", leftCoverage: "", wantState: api.FindingLedgerUnverified},
 	}
 
 	wantByFP := make(map[string]api.FindingLedgerState, len(specs))
