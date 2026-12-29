@@ -88,14 +88,13 @@ func (r *SymbolResolver) packageIndex(pkgRel string) (map[string]string, error) 
 	if err != nil {
 		return nil, fmt.Errorf("read package dir %s: %w", pkgRel, err)
 	}
-	buildCtx := build.Default
 	var goFiles []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		matched, err := buildCtx.MatchFile(dir, name)
+		matched, err := matchesAnyShippedOS(dir, name)
 		if err != nil {
 			return nil, fmt.Errorf("match %s/%s: %w", pkgRel, name, err)
 		}
@@ -174,4 +173,35 @@ func setFirst(idx map[string]string, key, val string) {
 	if _, exists := idx[key]; !exists {
 		idx[key] = val
 	}
+}
+
+var shippedBuildTargets = []struct {
+	goos   string
+	goarch string
+}{
+	{goos: "linux", goarch: "amd64"},
+	{goos: "linux", goarch: "arm64"},
+	{goos: "darwin", goarch: "amd64"},
+	{goos: "darwin", goarch: "arm64"},
+	{goos: "windows", goarch: "amd64"},
+	{goos: "windows", goarch: "arm64"},
+}
+
+func matchesAnyShippedOS(dir, name string) (bool, error) {
+	for _, target := range shippedBuildTargets {
+		ctx := build.Default
+		ctx.GOOS = target.goos
+		ctx.GOARCH = target.goarch
+		ctx.CgoEnabled = true
+		ctx.BuildTags = nil
+		ctx.ToolTags = nil
+		matched, err := ctx.MatchFile(dir, name)
+		if err != nil {
+			return false, err
+		}
+		if matched {
+			return true, nil
+		}
+	}
+	return false, nil
 }

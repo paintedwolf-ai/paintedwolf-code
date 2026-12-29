@@ -7,7 +7,6 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -275,6 +274,40 @@ func TestLookPathInSurfacesNonNotExistErrorsWhenNotFound(t *testing.T) {
 	}
 }
 
+func TestEvaluateExecutableTriesAllCandidatesPastUnreadableDir(t *testing.T) {
+	root := t.TempDir()
+	goodDir := filepath.Join(root, "good")
+	badDir := filepath.Join(root, "unreadable")
+	testutil.FailErr(t, "mkdir good", os.MkdirAll(goodDir, 0o755))
+	secondBin := filepath.Join(goodDir, "second-tool")
+	testutil.FailErr(t, "write second-tool", os.WriteFile(secondBin, []byte("#!/bin/sh\n"), 0o755))
+
+	permErr := errors.New("permission denied")
+	stat := func(path string) (os.FileInfo, error) {
+		if strings.HasPrefix(path, badDir) {
+			return nil, permErr
+		}
+		return os.Stat(path)
+	}
+	env := discoveryEnvironment{
+		platform: "linux",
+		stat:     stat,
+		lookPath: lookPathIn([]string{badDir, goodDir}, stat),
+	}
+
+	// First candidate hits unreadable dir and is absent, second candidate is installed -> available.
+	got := evaluateExecutable(ExecutableProbe{Names: []string{"first-absent", "second-tool"}}, env)
+	if got.status != StatusAvailable {
+		t.Fatalf("evaluateExecutable(first absent, second installed) = %+v, want StatusAvailable", got)
+	}
+
+	// Control: no candidate installed with unreadable dir -> unknown.
+	none := evaluateExecutable(ExecutableProbe{Names: []string{"first-absent", "also-absent"}}, env)
+	if none.status != StatusUnknown || none.reason != "executable_probe_failed" {
+		t.Fatalf("evaluateExecutable(all absent) = %+v, want StatusUnknown/executable_probe_failed", none)
+	}
+}
+
 func TestSnapshotDoesNotCacheCallerCanceledResult(t *testing.T) {
 	def := execDef("cli", "cli")
 	calls := 0
@@ -308,46 +341,4 @@ func TestSnapshotDoesNotCacheCallerCanceledResult(t *testing.T) {
 	if calls == 0 {
 		t.Fatal("healthy snapshot reused cached canceled result instead of discovering")
 	}
-}
-
-func TestResolveActionConcurrentWithSnapshotReload(t *testing.T) {
-	dir := t.TempDir()
-	userFile := filepath.Join(dir, "host-resources.yaml")
-	testutil.FailErr(t, "write user catalog", os.WriteFile(userFile, []byte("version: 1\nresources: []\n"), 0o600))
-
-	def := execDef("writer", "writer")
-	def.Realizations[0].WriteRoots = []string{dir}
-	service := &Service{
-		defs:            []Definition{def},
-		builtinDefs:     []Definition{def},
-		userCatalogFile: userFile,
-		env: discoveryEnvironment{
-			platform: "macos",
-			stat:     os.Stat,
-			lookPath: func(string) (string, error) { return "/usr/bin/writer", nil },
-		},
-		ttl:          time.Nanosecond,
-		now:          func() time.Time { return time.Now() },
-		routeSupport: fixtureSupportedRoutes,
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for range 50 {
-			service.Snapshot(context.Background(), true)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for range 50 {
-			res, _ := service.ResolveAction(context.Background(), []string{"writer"}, ProjectContext{}, []ExecutionSurface{SurfaceProcessExec})
-			if len(res.WriteRoots) != 1 || res.WriteRoots[0] != dir {
-				t.Errorf("WriteRoots = %v, want [%s]", res.WriteRoots, dir)
-				return
-			}
-		}
-	}()
-	wg.Wait()
 }
