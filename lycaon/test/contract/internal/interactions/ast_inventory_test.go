@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 )
@@ -14,7 +15,11 @@ func TestSameLineActionsUnderDifferentGuardsAreNotMerged(t *testing.T) {
 			"read": {Description: "read a file"},
 		},
 	}
-	names, err := toolvocab.NewCatalog(schemas, nil, toolvocab.Provenance{})
+	profiles := []sandbox.ToolProfile{{
+		ID:    "default",
+		Tools: map[string]bool{"read": true},
+	}}
+	names, err := toolvocab.NewCatalog(schemas, profiles, toolvocab.Provenance{})
 	if err != nil {
 		t.Fatalf("toolvocab.NewCatalog: %v", err)
 	}

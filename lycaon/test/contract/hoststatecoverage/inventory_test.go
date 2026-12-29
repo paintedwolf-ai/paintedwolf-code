@@ -112,11 +112,9 @@ func joinProducers(sites []interactions.InstructionSite) (interactions.ProducerJ
 var stockInstructionFamilies = []string{
 	"agent_prompt",
 	"guidance",
-	"mode_prompt",
 	"oar_next_step",
 	"prompt_unit",
 	"skill",
-	"surface_prompt",
 }
 
 func requireStockInstructionFamilies(sites []interactions.InstructionSite) error {
