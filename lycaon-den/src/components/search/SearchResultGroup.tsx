@@ -54,19 +54,15 @@ export function SearchResultGroup(props: Props) {
           <p class="den-search-issue" data-testid="search-issue-note" role="status">
             <span>{note()}</span>
             <Show when={props.onContinueSymbolSearch}>
-              {(onContinue) => (
-                <>
-                  {" "}
-                  <DenButton
-                    variant="secondary"
-                    compact
-                    data-testid="search-symbol-continue"
-                    onClick={() => onContinue()()}
-                  >
-                    Continue searching
-                  </DenButton>
-                </>
-              )}
+              {" "}
+              <DenButton
+                variant="secondary"
+                compact
+                data-testid="search-symbol-continue"
+                onClick={() => props.onContinueSymbolSearch?.()}
+              >
+                Continue searching
+              </DenButton>
             </Show>
           </p>
         )}
