@@ -6,13 +6,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/windows"
 )
 
-func RemoveTreeGuarded(loc Location, expected string) error {
+// Remove deletes the entry at loc after proving it is still expected.
+func (r TreeRemoval) Remove(loc Location, expected string) error {
 	parent, err := openWindowsParent(loc, false, true)
 	if err != nil {
 		return err
@@ -30,18 +32,21 @@ func RemoveTreeGuarded(loc Location, expected string) error {
 	if !fspath.SameEntryAcrossRestart(expected, identity) {
 		return ErrPostcondition
 	}
-	if err := removeWindowsTree(handle); err != nil {
-		return err
+	if err := r.removeHandle(handle, "."); err != nil {
+		return treeWalkError(err)
 	}
 	return windows.FlushFileBuffers(parent.handle)
 }
 
-func removeWindowsTree(handle windows.Handle) error {
+func (r *TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 && info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		if !r.permitsDirectory(rel) {
+			return ErrPostcondition
+		}
 		var duplicate windows.Handle
 		process := windows.CurrentProcess()
 		if err := windows.DuplicateHandle(process, handle, process, &duplicate, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
@@ -49,26 +54,50 @@ func removeWindowsTree(handle windows.Handle) error {
 		}
 		dir := os.NewFile(uintptr(duplicate), "quarantined directory")
 		defer func() { _ = dir.Close() }()
+		var kept error
 		for {
 			names, err := dir.Readdirnames(256)
 			for _, name := range names {
-				child, err := ntOpenLeaf(handle, name, windows.DELETE|windows.FILE_GENERIC_READ)
-				if err != nil {
-					return err
+				child, removeErr := ntOpenLeaf(handle, name, windows.DELETE|windows.FILE_GENERIC_READ)
+				if removeErr == nil {
+					removeErr = r.removeHandle(child, path.Join(rel, name))
+					_ = windows.CloseHandle(child)
 				}
-				removeErr := removeWindowsTree(child)
-				_ = windows.CloseHandle(child)
-				if removeErr != nil {
-					return removeErr
+				if err := r.keep(&kept, removeErr); err != nil {
+					return err
 				}
 			}
 			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {
-				return err
+				return errors.Join(kept, err)
 			}
 		}
+		if kept != nil {
+			return kept
+		}
+	} else if r.Entries != nil {
+		entry := r.Entries[rel]
+		switch {
+		case entry.Kind == "symlink" && info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
+			target, err := readWindowsSymlinkTarget(handle)
+			if err != nil {
+				return err
+			}
+			if entry.Target != target {
+				return ErrPostcondition
+			}
+		case entry.Kind == "file" && info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0:
+			if err := entry.verifyFile(windowsHandleTarget{handle: handle, path: rel}); err != nil {
+				return err
+			}
+		default:
+			return ErrPostcondition
+		}
+	}
+	if err := r.beforeUnlink(); err != nil {
+		return err
 	}
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
 	var iosb windows.IO_STATUS_BLOCK

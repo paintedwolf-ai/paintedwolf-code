@@ -76,7 +76,7 @@ func TestImplementModeWorkerSummaryUsesCompletionEnvelope(t *testing.T) {
 	testutil.FailErr(t, "store.CreateChild failed", err)
 	jobID, err := worker.NewSQLServices(sqlDB, 1).Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, wire.WorkerTask{
 		Prompt: "build", Brief: "build", ParentSessionID: sess.ID, ChildSessionID: child.ID,
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: dir,
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: dir},
 		AgentType: "implementer",
 	})
 	testutil.FailErr(t, "enqueue worker job", err)

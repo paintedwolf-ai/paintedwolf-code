@@ -124,12 +124,18 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 					admitted()
 				}
 			}()
+			volume := ""
 			for verified := 0; ; verified++ {
-				if verified%indexBatchSize == 0 {
+				directory, open := <-work
+				if !open {
+					return
+				}
+				if next := s.volumes.of(s.stores, s.root.Path, directory.observation.Path); verified%indexBatchSize == 0 || next != volume {
+					volume = next
 					if admitted != nil {
 						admitted()
 					}
-					release, err := s.stores.broker.Acquire(ctx, backgroundwork.Request{Key: s.workKey() + ":restore", Lane: s.root.Path,
+					release, err := s.stores.broker.Acquire(ctx, backgroundwork.Request{Key: s.workKey() + ":restore", Lane: s.root.Path, Volume: volume,
 						Priority: backgroundwork.PriorityProactive, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}})
 					if err != nil {
 						admitted = nil
@@ -137,10 +143,6 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 						return
 					}
 					admitted = release
-				}
-				directory, open := <-work
-				if !open {
-					return
 				}
 				if !structuralStampHolds(root, directory.observation) {
 					mu.Lock()

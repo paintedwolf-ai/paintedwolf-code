@@ -116,7 +116,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	reg.Authority.Roots[0] = root
 	reg.Owner.SessionID = "child-prod-1"
 	checkSource(reg, watch.AuthorityReasonJobMismatch)
-	b.workerRuntime.Queue = worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	b.workerRuntime.Queue, b.workerRuntime.Tasks = services.Queue, services.Tasks
 	reg.Owner.Kind = watch.OwnerJob
 	reg.Owner.WorkerJobID = "job-p1"
 	checkSource(reg, watch.AuthorityReasonJobUnavailable)
@@ -195,7 +196,7 @@ func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store,
 			return r
 		}
 		live := register("live")
-		_, err = b.storage.Database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ? WHERE id = ?", status, job)
+		_, err = b.storage.Database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'decision', '') WHERE id = ?2", status, job)
 		testutil.FailErr(t, "set job status", err)
 		replay := register("replay")
 		if !status.IsTerminal() {
@@ -445,8 +446,8 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 	for _, status := range api.AllWorkerStatusValues() {
 		job := "replay-" + string(status)
 		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-			(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
+			(id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at)
+			VALUES (?1, ?2, ?3, 'implementer', ?4, iif(?4 = 'held', 'decision', ''), 'work', 'work', '2026-05-01T12:00:00Z')`,
 			job, testdbseed.DefaultProjectID, parent.ID, string(status))
 		testutil.FailErr(t, "insert worker job", err)
 		replayed := outcome(register(job))

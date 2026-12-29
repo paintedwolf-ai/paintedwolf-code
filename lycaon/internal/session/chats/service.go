@@ -66,6 +66,7 @@ type Service struct {
 	events        *events.Publisher
 	processes     *bgprocess.Registry
 	onUnavailable func(ctx context.Context, sessionID string)
+	onDeleted     func(ctx context.Context, projectID string)
 }
 
 func New(sessionStore Sessions, policy Policy, prompt *promptstate.MutexRegistry, queue *queue.Store, resources *resourcelifecycle.Registry, l Lifecycle) *Service {
@@ -79,6 +80,10 @@ func (m *Service) SetProcesses(processes *bgprocess.Registry) { m.processes = pr
 func (m *Service) SetOnSessionUnavailable(fn func(ctx context.Context, sessionID string)) {
 	m.onUnavailable = fn
 }
+
+// SetOnDeleted sets what hears the project of a deleted chat.
+func (m *Service) SetOnDeleted(fn func(ctx context.Context, projectID string)) { m.onDeleted = fn }
+
 func (m *Service) scratchNames(ctx context.Context, ids []string) ([]string, error) {
 	if m.scratch == nil {
 		return nil, nil
@@ -98,7 +103,7 @@ func (m *Service) removeScratch(ctx context.Context, names []string) {
 	if m.scratch == nil || len(names) == 0 {
 		return
 	}
-	if err := m.scratch.Remove(names...); err != nil {
+	if err := m.scratch.Remove(context.WithoutCancel(ctx), names...); err != nil {
 		slog.WarnContext(ctx, "remove deleted session scratch", "scratch_names", names, "error", err)
 	}
 }

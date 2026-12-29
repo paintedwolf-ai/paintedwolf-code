@@ -86,7 +86,7 @@ func (r externalReconciler) observeExternalDocument(ctx context.Context, p *proj
 // and its bytes reconcile into the shared text. The caller holds the lock.
 func (r externalReconciler) reconcileDocumentDisk(ctx context.Context, p *project.Project, d *Document, observerClientID string) error {
 	s := r.s
-	release, err := s.reserveDocumentSource(ctx, p, d)
+	release, err := s.reserveDocumentSourceRead(ctx, p, d)
 	if errors.Is(err, projectsource.ErrSourceBusy) {
 		return nil
 	}

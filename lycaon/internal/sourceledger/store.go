@@ -86,7 +86,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
 	s.Walk = &Walk{queries: queries, sqlDB: sqlDB}
-	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
+	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, rowReader: sqlDB}
 	s.Checkpoints = &Checkpoints{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.Retention = &Retention{baselines: baselines, objects: blobs, queries: queries, snapshots: snapshots, sqlDB: sqlDB}
 	s.Inventory.commands = s.Commands
@@ -98,8 +98,11 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.Git.inventory = s.Inventory
 	s.History.commands = s.Commands
 	s.History.comparisons = s.Comparisons
+	s.History.viewComparisons = s.Comparisons
 	s.History.git = s.Git
+	s.History.viewGit = s.Git
 	s.History.retention = s.Retention
+	s.History.viewRetention = s.Retention
 	s.History.walk = s.Walk
 	s.Walk.commands = s.Commands
 	s.Walk.git = s.Git
@@ -116,11 +119,14 @@ type RecordInput struct {
 	TextBefore, TextAfter *TextState `json:",omitempty"`
 	ProjectID             string     `json:",omitempty"`
 	// BranchID is the line of history this lands on; the zero value is the trunk.
-	BranchID             sourcebranch.ID        `json:",omitempty"`
-	FileID               string                 `json:",omitempty"`
-	DerivedFromVersionID string                 `json:",omitempty"`
-	Op                   api.SourceChangeOp     `json:",omitempty"`
-	Origin               api.SourceChangeOrigin `json:",omitempty"`
+	BranchID             sourcebranch.ID    `json:",omitempty"`
+	FileID               string             `json:",omitempty"`
+	DerivedFromVersionID string             `json:",omitempty"`
+	Op                   api.SourceChangeOp `json:",omitempty"`
+	// ChangeClass carries an explicit file_change parity class (such as
+	// symlink_replace or permission_change) on the effect row itself.
+	ChangeClass string                 `json:",omitempty"`
+	Origin      api.SourceChangeOrigin `json:",omitempty"`
 	// An empty PersonID uses the acting person for user-origin operations.
 	PersonID       string `json:",omitempty"`
 	SessionID      string `json:",omitempty"`
@@ -179,13 +185,14 @@ type PromoteRecorder interface {
 	BatchRecorder
 }
 
-type JobHistory interface {
-	JobPathFirstWriteOrder(context.Context, string, string) ([]string, error)
-	JobVersionForPath(context.Context, string, string, string, string) (string, string, error)
+// JobVersion identifies the worker revision from which a landing derives.
+type JobVersion struct {
+	FileID, VersionID string
 }
 
-type JobVersionResolver interface {
-	JobVersionForPath(context.Context, string, string, string, string) (string, string, error)
+type JobHistory interface {
+	JobPathFirstWriteOrder(context.Context, string, string) ([]string, error)
+	JobVersionForPath(context.Context, string, string, string, string) (JobVersion, bool, error)
 }
 
 type AuthorshipReader interface {

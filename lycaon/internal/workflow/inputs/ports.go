@@ -20,7 +20,7 @@ type Ambient interface {
 	EnsureSessionWorkflow(context.Context, string) (*api.WorkflowRun, error)
 }
 type PhaseActivation interface {
-	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool) (*api.WorkflowRun, error)
+	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool, func()) (*api.WorkflowRun, error)
 }
 type FeedbackNotifications interface {
 	NotifyPending(context.Context, string, map[string]any)
@@ -36,8 +36,13 @@ type AskApprovals interface {
 
 type RequestPhases interface {
 	InitializeVars(context.Context, *api.Session, *api.WorkflowRun, workflowdef.Manifest, map[string]any) (map[string]any, error)
-	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool) (*api.WorkflowRun, error)
+	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool, func()) (*api.WorkflowRun, error)
 }
 type RequestApprovals interface {
 	AutoApproveOnPhase(context.Context, *api.WorkflowRun, workflowdef.Manifest, workflowdef.PhaseDef, map[string]any) (map[string]any, error)
+}
+
+type RequestSettlement interface {
+	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
+	WakePhase(context.Context, *api.WorkflowRun, int64) error
 }

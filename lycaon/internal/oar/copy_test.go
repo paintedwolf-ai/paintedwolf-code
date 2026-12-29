@@ -45,10 +45,10 @@ func TestCopyDoesNotChangeDecisionCode(t *testing.T) {
 	r := &Rule{ID: "X", Effect: oarcore.EffectBlock, Copy: Copy{What: "blocked {{ tool }}"}}
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "read"
-	a, err := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})
+	a, err := decisionFromRule(t.Context(), newEvalHolder(gc, nil, nil), r, gc, map[string]any{"tool": "read"})
 	testutil.FailErr(t, "decisionFromRule a", err)
 	r.Copy.What = "different {{ tool }}"
-	b, err := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})
+	b, err := decisionFromRule(t.Context(), newEvalHolder(gc, nil, nil), r, gc, map[string]any{"tool": "read"})
 	testutil.FailErr(t, "decisionFromRule b", err)
 	if a.Code != b.Code || a.Effect != b.Effect {
 		t.Fatalf("copy changed the decision: %#v vs %#v", a, b)

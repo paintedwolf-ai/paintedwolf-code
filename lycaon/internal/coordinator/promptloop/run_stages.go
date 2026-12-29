@@ -66,7 +66,7 @@ type promptLoopTurnState struct {
 
 type turnStreamState struct {
 	output               modelOutputState
-	observePrompt        func(inject.CoordinatorTurnFrame)
+	observePrompt        func(inject.CoordinatorTurnFrame) error
 	lastAssistantID      string
 	lastAssistantContent string
 	// deferredUserNudges flush when the draft slot closes.

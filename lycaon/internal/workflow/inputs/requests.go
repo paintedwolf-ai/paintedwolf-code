@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -131,16 +132,74 @@ func (m *Requests) stampResolvedRequest(ctx context.Context, runID string, reque
 	})
 }
 
-func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	return m.Vars.Stamp(ctx, runID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	var committedEntryID int64
+	updated, err := m.Vars.Stamp(ctx, runID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		state, ok := runstate.RequestStateFromVars(vars)
 		if !ok || runstate.RequestPhaseActive(vars) {
+			committedEntryID = runstate.PhaseWakeFromVars(vars, run).EntryID
 			return vars, false, nil
 		}
 		request := &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadence(state.Cadence)}
 		storedText := m.ScreenRequest(ctx, run.SessionID, state.Text)
-		return runstate.SetRequestState(vars, request, state.Status, storedText, state.Source, state.Sequence, true), true, nil
+		vars = runstate.SetRequestState(vars, request, state.Status, storedText, state.Source, state.Sequence, true)
+		if existing, hasExisting := runstate.CommittedPhaseWakeFromVars(vars, run); hasExisting {
+			// Preserve the committed initial entry or any intervening advance's entry.
+			committedEntryID = existing.EntryID
+		} else {
+			committedEntryID = run.Revision + 1
+			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+				EntryID:  committedEntryID,
+				Kind:     runstate.PhaseWakeEntry,
+				Phase:    run.CurrentPhase,
+				WakeOwed: true,
+			})
+		}
+		return vars, true, nil
 	})
+	return updated, committedEntryID, err
+}
+
+func (m *Requests) activateResolvedRequestPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, sess *api.Session) (*api.WorkflowRun, error) {
+	if m.Settlement == nil {
+		activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, true, nil)
+		if err != nil {
+			return nil, err
+		}
+		updated, _, err := m.MarkRequestPhaseActive(ctx, activated.ID)
+		return updated, err
+	}
+	activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	var entryID int64
+	activated, entryID, err = m.MarkRequestPhaseActive(ctx, activated.ID)
+	if err != nil {
+		return nil, err
+	}
+	switch activated.Status {
+	case api.WorkflowRunStatusRunning:
+		if err := m.Settlement.WakePhase(ctx, activated, entryID); err != nil {
+			return activated, err
+		}
+	case api.WorkflowRunStatusPausedOnChild:
+		reconciled, err := m.Settlement.ReconcileRun(ctx, activated.ID)
+		if err != nil {
+			return activated, err
+		}
+		if reconciled != nil {
+			activated = reconciled
+		}
+	case api.WorkflowRunStatusPaused,
+		api.WorkflowRunStatusComplete,
+		api.WorkflowRunStatusFailed,
+		api.WorkflowRunStatusCanceled,
+		api.WorkflowRunStatusInterrupted:
+	default:
+		return activated, fmt.Errorf("unexpected workflow run status %q", activated.Status)
+	}
+	return activated, nil
 }
 
 func (m *Requests) ResumeResolvedRequestPhase(ctx context.Context, run *api.WorkflowRun) (bool, error) {
@@ -151,8 +210,7 @@ func (m *Requests) ResumeResolvedRequestPhase(ctx context.Context, run *api.Work
 	if err != nil {
 		return false, err
 	}
-	state, ok := runstate.RequestStateFromVars(vars)
-	if !ok || state.Status != runstate.RequestStatusResolved || runstate.RequestPhaseActive(vars) {
+	if runstate.PhaseEntryStatus(vars) != runstate.PhaseEntryNeedsInitialActivation {
 		return false, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
@@ -163,11 +221,7 @@ func (m *Requests) ResumeResolvedRequestPhase(ctx context.Context, run *api.Work
 	if err != nil {
 		return false, err
 	}
-	activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, true)
-	if err != nil {
-		return false, err
-	}
-	activated, err = m.MarkRequestPhaseActive(ctx, activated.ID)
+	activated, err := m.activateResolvedRequestPhase(ctx, run, manifest, sess)
 	if err != nil {
 		return false, err
 	}
@@ -199,6 +253,7 @@ type Requests struct {
 	Vars              *runstate.Variables
 	Ambient           Ambient
 	Phases            RequestPhases
+	Settlement        RequestSettlement
 	Publication       *publication.Runs
 	Feedback          *Feedback
 	Cards             *Cards
@@ -242,6 +297,17 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 				}
 			}
 			vars, card = runstate.StampPendingAnnouncement(current, vars)
+			wakeOwed := true
+			if def, ok := manifest.PhaseByID(current.CurrentPhase); ok && def.InvokeWorkflow != nil &&
+				(def.InvokeTrigger == "" || def.InvokeTrigger == workflowdef.InvokeTriggerPhaseEnter) {
+				wakeOwed = false
+			}
+			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+				EntryID:  current.Revision + 1,
+				Kind:     runstate.PhaseWakeEntry,
+				Phase:    current.CurrentPhase,
+				WakeOwed: wakeOwed,
+			})
 		}
 		resolvedVars = vars
 		return vars, true, nil
@@ -263,15 +329,10 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 	if err != nil {
 		return nil, err
 	}
-	activated, err := m.Phases.ActivateInitial(ctx, stamped, manifest, sess.WorkspacePath, true)
+	activated, err := m.activateResolvedRequestPhase(ctx, stamped, manifest, sess)
 	if err != nil {
 		return nil, err
 	}
-	activated, err = m.MarkRequestPhaseActive(ctx, activated.ID)
-	if err != nil {
-		return nil, err
-	}
-	m.Feedback.wakeResolved(ctx, activated)
 	m.Publication.Publish(ctx, sess, activated)
 	return activated, nil
 }

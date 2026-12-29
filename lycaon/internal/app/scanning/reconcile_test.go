@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -52,5 +53,69 @@ func TestScanTerminalAcknowledgementSurvivesFailedWorkflowDelivery(t *testing.T)
 	testutil.FailErr(t, "read acknowledged delivery", err)
 	if calls != 1 || len(pending) != 0 {
 		t.Fatalf("retry calls=%d pending=%+v", calls, pending)
+	}
+}
+
+func TestBindMovedFilesMatchesAffectedScanFolder(t *testing.T) {
+	database := testdbfixture.Open(t, "bind-moved-multiroot.db")
+	store := scan.NewSQLStore(database)
+	testdbseed.InsertWorkflowRun(t, database, "wf-multi", "sess-multi", testdbseed.DefaultProjectID)
+
+	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+	t2 := t1.Add(time.Minute)
+
+	// Folder A scan is clean and newest (bound[0]); folder B scan has a moved file.
+	scanA := api.CodeScan{
+		ID: "scan-a", CanonicalPath: "/repo/a", ScannerID: "lycaon-sast",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, CreatedAt: t0.Add(time.Second),
+	}
+	scanB := api.CodeScan{
+		ID: "scan-b", CanonicalPath: "/repo/b", ScannerID: "lycaon-sast",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, CreatedAt: t0,
+		Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "app.go"}},
+	}
+	retryA := api.CodeScan{
+		ID: "retry-a", CanonicalPath: "/repo/a", ScannerID: "lycaon-sast",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, CreatedAt: t1,
+	}
+	retryB := api.CodeScan{
+		ID: "retry-b", CanonicalPath: "/repo/b", ScannerID: "lycaon-sast",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, CreatedAt: t2,
+	}
+	for _, sc := range []api.CodeScan{scanA, scanB, retryA, retryB} {
+		testutil.FailErr(t, "insert "+sc.ID, store.Runs.Insert(t.Context(), sc, nil, ""))
+	}
+	// Persist the moved-file warning on scanB via result_json / warnings.
+	_, err := database.ExecContext(t.Context(),
+		`UPDATE code_scans SET result_json = '{"warnings":[{"kind":"source_moved","file":"app.go"}]}' WHERE id = 'scan-b'`)
+	testutil.FailErr(t, "set moved warning on scan-b", err)
+	for _, id := range []string{"scan-a", "scan-b"} {
+		testutil.FailErr(t, "bind "+id, store.Runs.BindWorkflowRun(t.Context(), id, "wf-multi"))
+	}
+
+	runs := []api.WorkflowRun{{ID: "wf-multi"}}
+	// A later scan of folder A must not bind to close folder B's moved file.
+	testutil.FailErr(t, "BindMovedFiles retryA", BindMovedFiles(t.Context(), store, runs, retryA))
+	bound, err := store.Reads.ListByWorkflowRunID(t.Context(), "wf-multi")
+	testutil.FailErr(t, "ListByWorkflowRunID after retryA", err)
+	for _, sc := range bound {
+		if sc.ID == retryA.ID {
+			t.Fatal("BindMovedFiles bound folder A scan for folder B moved file")
+		}
+	}
+
+	// A later scan of folder B must bind even though bound[0] is folder A.
+	testutil.FailErr(t, "BindMovedFiles retryB", BindMovedFiles(t.Context(), store, runs, retryB))
+	bound, err = store.Reads.ListByWorkflowRunID(t.Context(), "wf-multi")
+	testutil.FailErr(t, "ListByWorkflowRunID after retryB", err)
+	foundRetryB := false
+	for _, sc := range bound {
+		if sc.ID == retryB.ID {
+			foundRetryB = true
+		}
+	}
+	if !foundRetryB {
+		t.Fatalf("BindMovedFiles did not bind folder B retry scan; bound = %+v", bound)
 	}
 }

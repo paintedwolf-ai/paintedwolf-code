@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -37,6 +36,8 @@ type PromotedDocumentResult struct {
 // PromotedDocumentHold keeps open editor documents consistent with one overlay
 // promotion: their imports become durable in the promotion transaction or not at all.
 type PromotedDocumentHold interface {
+	// ObserveLanded reads a held file while the transaction still permits access.
+	ObserveLanded(ctx context.Context, ref PathRef, sha256 string)
 	// Stage imports landed bytes into the held documents' live replicas without
 	// persisting them. Documents that cannot be staged are left to external observation.
 	Stage(ctx context.Context, syncs []PromotedDocumentSync) map[PathRef]PromotedDocumentResult
@@ -48,9 +49,11 @@ type PromotedDocumentHold interface {
 }
 
 type heldPromotedDocument struct {
-	ref     PathRef
-	id      string
-	release func()
+	id       string
+	release  func()
+	encoding string
+	parent   string
+	read     *projectsource.SourceReadResult
 }
 
 type stagedPromotedDocument struct {
@@ -62,7 +65,7 @@ type stagedPromotedDocument struct {
 type promotedDocumentHold struct {
 	service    *Service
 	project    *project.Project
-	held       []heldPromotedDocument
+	held       map[PathRef]*heldPromotedDocument
 	staged     []stagedPromotedDocument
 	unlockOps  func()
 	unlockDocs func()
@@ -82,7 +85,7 @@ func (s *Service) HoldPromotedDocuments(ctx context.Context, p *project.Project,
 
 func (f filesystemSynchronizer) holdPromotedDocuments(ctx context.Context, p *project.Project, refs []PathRef) (PromotedDocumentHold, error) {
 	s := f.s
-	hold := &promotedDocumentHold{service: s, project: p}
+	hold := &promotedDocumentHold{service: s, project: p, held: make(map[PathRef]*heldPromotedDocument)}
 	seen := make(map[PathRef]struct{}, len(refs))
 	for _, ref := range refs {
 		ref.RootID = strings.TrimSpace(ref.RootID)
@@ -114,9 +117,34 @@ func (f filesystemSynchronizer) holdPromotedDocuments(ctx context.Context, p *pr
 			hold.releaseSources()
 			return nil, err
 		}
-		hold.held = append(hold.held, heldPromotedDocument{ref: ref, id: d.ID, release: release})
+		hold.held[ref] = &heldPromotedDocument{id: d.ID, release: release}
 	}
 	return hold, nil
+}
+
+func (h *promotedDocumentHold) ObserveLanded(ctx context.Context, ref PathRef, sha256 string) {
+	held := h.held[ref]
+	if held == nil || h.released || h.unlockDocs != nil {
+		return
+	}
+	d, err := h.service.store.GetByIdentity(ctx, h.project.ID, h.project.BranchForRoot(ref.RootID), ref.RootID, ref.Path)
+	if err != nil {
+		slog.WarnContext(ctx, "read held document failed", "path", ref.Path, "err", err)
+		return
+	}
+	if d.ID != held.id {
+		return
+	}
+	_, read, err := observeDocumentSource(h.project, d)
+	if err != nil {
+		slog.WarnContext(ctx, "observe promoted document failed", "path", ref.Path, "err", err)
+		return
+	}
+	if validateEditableSource(read) != nil || read.SHA256 != sha256 {
+		return
+	}
+	// Only the text is authoritative. Writable reflects temporary permissions.
+	held.read, held.encoding, held.parent = read, d.Encoding, d.OutsideParentBinding
 }
 
 func (h *promotedDocumentHold) Stage(ctx context.Context, syncs []PromotedDocumentSync) map[PathRef]PromotedDocumentResult {
@@ -124,23 +152,19 @@ func (h *promotedDocumentHold) Stage(ctx context.Context, syncs []PromotedDocume
 		return nil
 	}
 	s := h.service
-	byRef := make(map[PathRef]string, len(h.held))
-	for _, held := range h.held {
-		byRef[held.ref] = held.id
-	}
 	type target struct {
-		id  string
-		req PromotedDocumentSync
+		held *heldPromotedDocument
+		req  PromotedDocumentSync
 	}
 	targets := make([]target, 0, len(syncs))
 	ids := make([]string, 0, len(syncs))
 	for _, req := range syncs {
-		id, ok := byRef[PathRef{RootID: strings.TrimSpace(req.RootID), Path: req.Path}]
-		if !ok || req.Deleted {
+		held := h.held[PathRef{RootID: strings.TrimSpace(req.RootID), Path: req.Path}]
+		if held == nil || held.read == nil || req.Deleted {
 			continue
 		}
-		targets = append(targets, target{id: id, req: req})
-		ids = append(ids, id)
+		targets = append(targets, target{held: held, req: req})
+		ids = append(ids, held.id)
 	}
 	if len(targets) == 0 {
 		return nil
@@ -150,7 +174,7 @@ func (h *promotedDocumentHold) Stage(ctx context.Context, syncs []PromotedDocume
 	h.unlockDocs = s.lockDocuments(ids)
 	results := make(map[PathRef]PromotedDocumentResult, len(targets))
 	for _, t := range targets {
-		staged, result, err := s.stagePromotedDocument(ctx, h.project, t.id, t.req)
+		staged, result, err := s.stagePromotedDocument(ctx, h.project, t.held, t.req)
 		if err != nil {
 			slog.WarnContext(ctx, "stage promoted document failed", "path", t.req.Path, "err", err)
 			continue
@@ -202,9 +226,9 @@ func (h *promotedDocumentHold) Release(ctx context.Context, committed bool) {
 	}
 	h.releaseSources()
 	var pending []PathRef
-	for _, held := range h.held {
-		if _, ok := imported[held.ref]; !ok {
-			pending = append(pending, held.ref)
+	for ref := range h.held {
+		if _, ok := imported[ref]; !ok {
+			pending = append(pending, ref)
 		}
 	}
 	if len(pending) == 0 {
@@ -217,18 +241,20 @@ func (h *promotedDocumentHold) Release(ctx context.Context, committed bool) {
 }
 
 func (h *promotedDocumentHold) releaseSources() {
-	for i := len(h.held) - 1; i >= 0; i-- {
-		if release := h.held[i].release; release != nil {
-			release()
-			h.held[i].release = nil
-		}
+	for _, held := range h.held {
+		held.release()
+		held.read = nil
 	}
 }
 
+func documentInWorkspace(p *project.Project, d *Document) bool {
+	return checkWorkspace(p, d) == nil
+}
+
 // stagePromotedDocument prepares one held document's import under its document lock.
-func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *project.Project, id string, req PromotedDocumentSync) (*stagedPromotedDocument, PromotedDocumentResult, error) {
+func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *project.Project, held *heldPromotedDocument, req PromotedDocumentSync) (*stagedPromotedDocument, PromotedDocumentResult, error) {
 	s := f.s
-	d, err := s.store.Get(ctx, id)
+	d, err := s.store.Get(ctx, held.id)
 	if errors.Is(err, ErrNotFound) {
 		return nil, PromotedDocumentResult{}, nil
 	}
@@ -236,18 +262,9 @@ func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *pr
 		return nil, PromotedDocumentResult{}, err
 	}
 	ref := PathRef{RootID: d.RootID, Path: d.Path}
-	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != req.Path {
-		return nil, PromotedDocumentResult{}, nil
-	}
-	read, err := readDocumentSource(p, d)
-	if err != nil {
-		var unsupported *projectsource.SourceUnsupportedEncodingError
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, projectsource.ErrSourceNotFound) || errors.As(err, &unsupported) {
-			return nil, PromotedDocumentResult{}, nil
-		}
-		return nil, PromotedDocumentResult{}, err
-	}
-	if read.Binary || read.OverLimit || read.Encoding == "" || d.BaseSHA256 == read.SHA256 {
+	read := held.read
+	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != req.Path || !documentInWorkspace(p, d) ||
+		d.Encoding != held.encoding || d.OutsideParentBinding != held.parent || d.BaseSHA256 == read.SHA256 {
 		return nil, PromotedDocumentResult{}, nil
 	}
 

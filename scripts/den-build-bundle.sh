@@ -99,6 +99,24 @@ if [[ "${PHASE}" == package ]]; then
 else
   bash "${ROOT}/scripts/stage-engine.sh" --release
   BUNDLED_OPENGREP="$(bash "${ROOT}/scripts/stage-bundled-opengrep.sh" --verify "${ENGINE_ROOT}" "${TARGET}" "${SIDECAR_BIN}")"
+  # The unsigned preparation jobs already own the scheduler lease and the
+  # native payload. Never run a qualification server during signing.
+  case "${GITHUB_ACTIONS:-}:${GITHUB_JOB:-}:${HOST_KIND}:${PHASE}" in
+    true:linux-packages:linux:all|true:macos-app:darwin:compile)
+      SMOKE_TMPDIR="${TMPDIR:-/tmp}"
+      if [[ "${HOST_KIND}" == "linux" ]]; then
+        if [[ -z "${PW_INSTALLED_SMOKE_TMPDIR:-}" || ! -d "${PW_INSTALLED_SMOKE_TMPDIR}" ]]; then
+          echo "error: PW_INSTALLED_SMOKE_TMPDIR must name an existing private directory on Linux CI" >&2
+          exit 1
+        fi
+        SMOKE_TMPDIR="$(cd "${PW_INSTALLED_SMOKE_TMPDIR}" && pwd -P)"
+      fi
+      (cd "${ROOT}" && env -i HOME="${HOME}" PATH="${PATH}" TMPDIR="${SMOKE_TMPDIR}" \
+        GOMAXPROCS="${GOMAXPROCS:-1}" GOFLAGS="-p=${GO_TEST_P:-1}" \
+        python3 -B lycaon/test/smoke/testdata/database/installed.py \
+          --payload "${ENGINE_ROOT}" --core "${DOCUMENT_CORE_BIN}" --shipping "${SIDECAR_BIN}")
+      ;;
+  esac
   if [[ ! -f "${ROOT}/THIRD-PARTY-NOTICES.md" ]]; then
     echo "den:bundle — generating THIRD-PARTY-NOTICES.md" >&2
     bash "${ROOT}/scripts/licenses-notices.sh"

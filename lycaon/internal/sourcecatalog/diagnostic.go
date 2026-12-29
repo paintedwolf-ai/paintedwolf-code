@@ -491,9 +491,7 @@ func sampleStoreDiagnosticWithHook(
 
 	s.mu.Lock()
 	retired := s.retired || s.pins.drained
-	beforeStatus := s.status
-	beforeStatus.Instance = s.instance
-	beforeStatus.Refreshing = s.refreshingLocked()
+	beforeStatus := s.coverageLocked().Status
 	beforeSettledEpoch := s.epoch
 	policy := s.walkPolicy()
 	projectID := s.projectID
@@ -673,9 +671,7 @@ func verifyGenerationConsistency(
 	}
 	s.mu.Lock()
 	retired := s.retired || s.pins.drained
-	afterStatus := s.status
-	afterStatus.Instance = s.instance
-	afterRefreshing := s.refreshingLocked()
+	afterStatus := s.coverageLocked().Status
 	afterSettledEpoch := s.epoch
 	s.mu.Unlock()
 
@@ -689,7 +685,7 @@ func verifyGenerationConsistency(
 	if afterStatus.Instance != pinnedStatus.Instance || afterStatus.Revision != pinnedStatus.Revision {
 		return false
 	}
-	if afterRefreshing || afterEpoch != beforeEpoch || (afterSettledEpoch != (repochange.Epoch{}) && afterSettledEpoch != beforeEpoch) {
+	if afterStatus.Refreshing || afterEpoch != beforeEpoch || (afterSettledEpoch != (repochange.Epoch{}) && afterSettledEpoch != beforeEpoch) {
 		return false
 	}
 	osRoot, err := os.OpenRoot(s.root.Path)

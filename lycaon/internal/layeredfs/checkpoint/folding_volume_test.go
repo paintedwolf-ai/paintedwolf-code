@@ -74,7 +74,7 @@ func TestEachFolderAnswersForItsNames(t *testing.T) {
 				txn.targets.folding = test.volume
 				err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{
 					writeChange(filepath.Join(test.folder, pair[0]), "one"), writeChange(filepath.Join(test.folder, pair[1]), "two"),
-				})
+				}, nil)
 				if !errors.Is(err, test.want) {
 					t.Fatalf("landing = %v, want %v", err, test.want)
 				}
@@ -208,7 +208,7 @@ func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, fo
 		txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "direct"})
 		testutil.FailErr(t, "begin", err)
 		txn.targets.folding = folding
-		err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange("Name", "one"), writeChange("name", "two")})
+		err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange("Name", "one"), writeChange("name", "two")}, nil)
 		after := projectState(t, primary, true)
 		t.Logf("landing: %v\nbefore %v\nafter  %v", err, before, after)
 		if err == nil {
@@ -276,7 +276,7 @@ func landSpellingCase(t *testing.T, folder func(*testing.T, string) string, fold
 			if test.attributed {
 				file, err := os.Open(filepath.Join(primary, rel))
 				testutil.FailErr(t, "open landed "+rel, err)
-				attributes, err := readFileXattrs(file)
+				attributes, err := layeredfs.FileXattrs(file)
 				_ = file.Close()
 				if err != nil || string(attributes[spellingAttribute]) != "kept" {
 					t.Errorf("%s landed with attributes %q, %v", rel, attributes, err)

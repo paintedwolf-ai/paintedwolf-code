@@ -9,10 +9,12 @@ import (
 )
 
 // RetiredScratchOperand describes a word matched by the retired v1.0.2
-// @scratch operand rule together with its exact $scratch successor spelling.
+// @scratch operand rule together with its exact successor spellings: Successor
+// for a program, Relative for a command that runs in the scratch folder.
 type RetiredScratchOperand struct {
 	Word      string
 	Successor string
+	Relative  string
 }
 
 // FindRetiredScratchOperand inspects command or pipeline source in args for
@@ -103,6 +105,7 @@ func matchRetiredScratchWord(source string, word *syntax.Word) (RetiredScratchOp
 	return RetiredScratchOperand{
 		Word:      wordSource(source, word),
 		Successor: `"$scratch"` + suffix,
+		Relative:  "." + suffix,
 	}, true
 }
 

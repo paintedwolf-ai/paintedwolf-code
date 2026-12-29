@@ -33,7 +33,7 @@ func TestUnknownScanCoverageAndStatusFailClosed(t *testing.T) {
 		}},
 	}
 	ob := &WorkflowObligation{Reads: ledger, Passes: ledger}
-	res, err := ob.fullStatus(t.Context(), "run-1", obligationGateComplete)
+	res, err := ob.fullStatus(t.Context(), "run-1", "", obligationGateComplete)
 	if err != nil {
 		t.Fatalf("fullStatus error = %v", err)
 	}

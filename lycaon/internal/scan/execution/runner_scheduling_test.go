@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +46,7 @@ func TestRunnerSleepsIdleAndWakesForCommittedScan(t *testing.T) {
 	store := scanbase.NewSQLStore(database)
 	scanner := &scanfixtures.MockScanner{}
 	runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: scanner}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
-	runner.Snapshots = testSnapshots(t, store)
+	runner.Snapshots = snapshottest.Open(t, store.DB(), t.TempDir())
 	enableIdleProbe(runner)
 	root := t.TempDir()
 	snapshot := publishTestSnapshot(t, runner.Snapshots, root)
@@ -103,7 +104,7 @@ func TestRunnerIdleRendezvousWaitsForPendingPassAfterWakeConsumed(t *testing.T) 
 	store := scanbase.NewSQLStore(database)
 	scanner := &scanfixtures.MockScanner{}
 	runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: scanner}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
-	runner.Snapshots = testSnapshots(t, store)
+	runner.Snapshots = snapshottest.Open(t, store.DB(), t.TempDir())
 	enableIdleProbe(runner)
 
 	var pauseNextWake atomic.Bool

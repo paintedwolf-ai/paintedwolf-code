@@ -60,14 +60,14 @@ func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	id := enqueueCancellationWorker(t, base)
 	queue := &transientRecoveryQueue{WorkerQueue: base}
-	poller := NewLocalWorkerPoller(queue, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, base.reads, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	poller.MaintenanceInterval = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
 	testutil.WaitFor(t, "the task completes after a second queue pass", func() bool {
-		task, ok := base.Get(id)
+		task, ok := base.reads.Get(id)
 		return ok && task.Status == api.WorkerStatusComplete && queue.calls.Load() >= 2
 	})
 	cancel()

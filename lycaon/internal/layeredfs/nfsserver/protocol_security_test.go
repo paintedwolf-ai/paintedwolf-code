@@ -424,8 +424,7 @@ func TestOwnerCreatedReadOnlyWriteSyncAndFaultPropagation(t *testing.T) {
 	if err := env.Server.FlushForCheckpoint(t.Context(), "view-ro-sync"); err != nil {
 		t.Fatalf("FlushForCheckpoint: %v", err)
 	}
-	snap, err := viewCore.LoadPersistedJournal()
-	if err != nil || len(snap.Changes) == 0 {
-		t.Fatalf("LoadPersistedJournal: changes=%d err=%v", len(snap.Changes), err)
+	if changes, err := viewCore.EnumerateChanges(true); err != nil || len(changes) == 0 {
+		t.Fatalf("the view holds no change after the flush: %d err=%v", len(changes), err)
 	}
 }

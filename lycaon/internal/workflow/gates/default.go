@@ -9,10 +9,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// GateCheckResult captures gate evaluation outcome for Advance and auto-advance.
-
-// GateEvaluator checks whether the current phase gate is satisfied before advance.
-
 // FailClosedGateEvaluator blocks unresolved domain gates.
 type FailClosedGateEvaluator struct{}
 
@@ -28,8 +24,11 @@ func (FailClosedGateEvaluator) PhaseGateMet(_ context.Context, manifest workflow
 	switch cw {
 	case vocabulary.CompleteWhenGatesSatisfied:
 		var failed []string
+		leaves := make([]GateLeaf, 0, len(def.Gates))
 		for _, gate := range def.Gates {
-			if !SatisfiedInVars(vars, gate) {
+			met := SatisfiedInVars(vars, gate)
+			leaves = append(leaves, GateLeaf{Name: gate, Met: met})
+			if !met {
 				failed = append(failed, gate)
 			}
 		}
@@ -38,21 +37,23 @@ func (FailClosedGateEvaluator) PhaseGateMet(_ context.Context, manifest workflow
 				Reason:       vocabulary.CompleteWhenGatesSatisfied,
 				FailedGate:   failed[0],
 				FailedLeaves: failed,
+				Leaves:       leaves,
 			}, nil
 		}
-		return true, GateCheckResult{}, nil
+		return true, GateCheckResult{Leaves: leaves}, nil
 	case "":
 		return true, GateCheckResult{}, nil
 	default:
 		if strings.HasPrefix(cw, vocabulary.CompleteWhenGateSatisfied) {
 			gate := strings.TrimPrefix(cw, vocabulary.CompleteWhenGateSatisfied)
 			if SatisfiedInVars(vars, gate) {
-				return true, GateCheckResult{Reason: cw}, nil
+				return true, GateCheckResult{Reason: cw, Leaves: []GateLeaf{{Name: gate, Met: true}}}, nil
 			}
 			return false, GateCheckResult{
 				Reason:       cw,
 				FailedGate:   gate,
 				FailedLeaves: []string{gate},
+				Leaves:       []GateLeaf{{Name: gate}},
 			}, nil
 		}
 		if workflowdef.IsKnownCompleteWhen(cw) {
@@ -60,14 +61,23 @@ func (FailClosedGateEvaluator) PhaseGateMet(_ context.Context, manifest workflow
 				Reason:       cw,
 				FailedGate:   cw,
 				FailedLeaves: []string{cw},
+				Leaves:       []GateLeaf{{Name: cw}},
 			}, nil
 		}
 		return false, GateCheckResult{
 			Reason:       "unknown complete_when: " + cw,
 			FailedGate:   cw,
 			FailedLeaves: []string{cw},
+			Leaves:       []GateLeaf{{Name: cw}},
 		}, nil
 	}
 }
 
-// runstate.SetGateSatisfied records one host-managed gate result.
+// GateLeaves reads each gate from the run's recorded gates.
+func (FailClosedGateEvaluator) GateLeaves(_ context.Context, _ workflowdef.PhaseDef, _ *api.WorkflowRun, vars map[string]any, names []string) []GateLeaf {
+	leaves := make([]GateLeaf, 0, len(names))
+	for _, name := range names {
+		leaves = append(leaves, GateLeaf{Name: name, Met: SatisfiedInVars(vars, name)})
+	}
+	return leaves
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"io"
 	"math"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 const (
@@ -214,8 +215,9 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 			return observation, err
 		}
 		batch, complete, readErr := reader.read(indexBatchSize)
+		// The nodes follow links, which may lead to another volume.
+		releaseQuantum()
 		if readErr != nil {
-			releaseQuantum()
 			return observation, readErr
 		}
 		nodes := readObservationNodes(root, directory, dir, batch)
@@ -225,7 +227,6 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 			nodes = slices.DeleteFunc(nodes, func(node indexNode) bool { return options.store.root.hidden(node.path) })
 			hidden = read - len(nodes)
 		}
-		releaseQuantum()
 		observation.Entries += len(batch) - hidden
 		observation.Complete = complete
 		children := make([]string, 0, len(nodes))
@@ -282,7 +283,7 @@ func openStructuralScanDirectoryUnadmitted(root *os.Root, dir string, cache *str
 	// Cached child handles are ordinary files and already avoid Root's eager stat.
 	entries := &directoryKindReader{file: file}
 	if file == nil {
-		file, err = openStructuralScanDirectoryFile(root, name)
+		file, err = declindex.OpenNoFollowDirectory(root, name)
 		if err != nil {
 			return nil, normalizeStructuralScanDirectoryOpenError(err)
 		}
@@ -325,9 +326,6 @@ func acquireStructuralScanDirectory(ctx context.Context, dir string, options str
 	if broker == nil && options.store != nil {
 		broker = options.store.stores.broker
 	}
-	if broker == nil {
-		broker = backgroundwork.Process()
-	}
 	request := structuralScanRequest(dir, options)
 	return broker.Acquire(ctx, request)
 }
@@ -339,7 +337,7 @@ func structuralScanRequest(dir string, options structuralScanOptions) background
 		return request
 	}
 	if options.store != nil {
-		request := options.store.observationRequest(dir)
+		request := observationRequest(options.store, dir)
 		request.Resources = []backgroundwork.Resource{backgroundwork.ResourceDirectory}
 		return request
 	}

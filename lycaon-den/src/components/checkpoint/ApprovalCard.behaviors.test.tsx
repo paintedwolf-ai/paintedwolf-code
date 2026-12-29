@@ -223,7 +223,6 @@ describe("ApprovalCard repeat block", () => {
           sessionId: "session-1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-08-06T00:00:00Z",
           tool_approval: toolApprovalFixture({
             repeat: {
               reason_key: "authority_misuse:aws-cli/s3-remove-bucket",
@@ -247,7 +246,6 @@ describe("ApprovalCard repeat block", () => {
           sessionId: "session-1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-08-06T00:00:00Z",
           tool_approval: toolApprovalFixture({
             command: "aws s3 rb s3://d",
             repeat: {
@@ -282,7 +280,6 @@ describe("ApprovalCard repeat block", () => {
           sessionId: "session-1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-08-06T00:00:00Z",
           tool_approval: toolApprovalFixture({
             joinedCount: 3,
             repeat: {

@@ -3,6 +3,7 @@ package assembly
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -28,7 +29,14 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 		turn.PendingSiblingNotes = page.Notes
 	}
 	if deps.PeerReservations != nil {
-		legCtx.ReservedPaths = deps.PeerReservations.PeerReservations(ctx, sess.ID)
+		holds, err := deps.PeerReservations.PeerReservations(ctx, sess.ID)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "worker briefing: path reservations unread", "session_id", sess.ID, "error", err)
+		}
+		legCtx.ReservedPaths, legCtx.ReservedPathsUnread = holds, err != nil
 	}
 	if deps.Injects == nil {
 		return nil, fmt.Errorf("worker-leg inject: inject renderer not configured")
@@ -103,9 +111,6 @@ func renderPeerNotesData(notes []inject.SiblingNote) string {
 		line := summary
 		if note.ID > 0 {
 			line = fmt.Sprintf("finding %d: %s", note.ID, line)
-		}
-		if note.HasBody {
-			line += " [detail: read_findings finding_id]"
 		}
 		if agent := strings.TrimSpace(note.Agent); agent != "" {
 			line = agent + ": " + line

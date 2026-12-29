@@ -66,16 +66,16 @@ function row(program: CommandProgramReceipt, call: string): Extract<ActivitySpan
 }
 
 // Every saved program, with or without recorded steps and a live event,
-// resolves to the newest view: a live event as is, a settled program with
+// resolves to the newest view: a newer live event as is, a settled program with
 // steps as saved, and anything else from the host's receipt, keeping an
 // unsettled program's recorded rows while that request is pending.
 it("resolves every saved program to its newest view", async () => {
- for (const state of STATES) for (const steps of [false, true]) for (const live of [false, true]) {
+ for (const state of STATES) for (const steps of [false, true]) for (const revision of [undefined, 14, 15, 17]) {
   vi.clearAllMocks(); clearCommandActivities("session");
-  const persisted = saved(state, steps), call = `call-${state}-${steps}-${live}`;
+  const persisted = saved(state, steps), call = `call-${state}-${steps}-${revision}`;
   const receipt = { ...saved("completed", true), id: persisted.id, activity_revision: 16 };
-  const observed = { ...saved("failed", true), id: persisted.id, activity_revision: 17 };
-  if (live) observeCommandActivity({ session_id: "session", tool_call_id: call, tool_name: "command", activity_id: "lease", kind: "running_tool", status: "done", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: observed } });
+  const observed = { ...saved("failed", true), id: persisted.id, activity_revision: revision };
+  if (revision !== undefined) observeCommandActivity({ session_id: "session", tool_call_id: call, tool_name: "command", activity_id: "lease", kind: "running_tool", status: "done", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: observed } });
   let answer: (value: unknown) => void = () => {};
   const get = vi.fn().mockReturnValue(new Promise(resolve => { answer = resolve; }));
   vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
@@ -83,6 +83,7 @@ it("resolves every saved program to its newest view", async () => {
   let resolve!: ReturnType<typeof useCommandActivitySnapshots>;
   const view = render(() => { resolve = useCommandActivitySnapshots(() => [entry], () => "session"); return null; });
   const active = state === "running" || state === "waiting";
+  const live = revision === 17 || (revision === 15 && active);
   const requested = !live && (active || !steps);
   if (live) expect(resolve(entry.part)).toEqual(observed);
   else if (!requested) expect(resolve(entry.part)).toBeUndefined();
@@ -368,4 +369,27 @@ it("prevents out-of-order downgrade when older settled or active responses resol
  expect(remounted.container.textContent).toBe("rev-12");
  expect(get).toHaveBeenCalledTimes(3);
  remounted.unmount();
+});
+
+it("keeps a fetched completion across delayed progress and remount", async () => {
+ const active = saved("running", false);
+ const completed = { ...saved("completed", true), id: active.id, activity_revision: 18 };
+ const entry = row(active, "parked");
+ const get = vi.fn().mockResolvedValue({ program: completed, activities: completed.activities, executions: [], nodes: [] });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+ const mount = () => render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{snapshot(entry.part)?.state}</span>;
+ });
+ const first = mount();
+ await waitFor(() => expect(first.container.textContent).toBe("completed"));
+ for (const revision of [16, 18]) {
+  observeCommandActivity({ session_id: "session", tool_call_id: "parked", tool_name: "command", activity_id: "lease", kind: "running_tool", status: "active", role: "coordinator", seq: revision, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: { ...active, activity_revision: revision } } });
+  expect(first.container.textContent).toBe("completed");
+ }
+ first.unmount();
+ const again = mount();
+ expect(again.container.textContent).toBe("completed");
+ expect(get).toHaveBeenCalledTimes(1);
+ again.unmount();
 });

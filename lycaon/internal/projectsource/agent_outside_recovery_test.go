@@ -46,7 +46,7 @@ func TestOutsideEffectAndReferenceRecoverTogether(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'chat reference unavailable'); END`)
 	testutil.FailErr(t, "inject reference failure", err)
 	testutil.FailErr(t, "publish outside bytes", os.WriteFile(path, after, 0o600))
-	err = pending.Finish(ctx, nil)
+	err = pending.Finish(ctx, nil, nil)
 	var applied *sourceeffect.AppliedError
 	if !errors.As(err, &applied) || applied.OperationID != pending.ID() {
 		t.Fatalf("published write reported as %v", err)

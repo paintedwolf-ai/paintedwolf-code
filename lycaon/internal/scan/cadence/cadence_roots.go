@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -71,6 +72,7 @@ func (c *Service) RootAttached(root string) {
 
 // RetireRoot cancels dispatch and forgets demand after the last project detaches.
 // Completed scan records remain available independently of automatic scheduling.
+// While attached cannot answer, the folder keeps its scans.
 func (c *Service) RetireRoot(ctx context.Context, root string, attached func(context.Context, string) (bool, error)) error {
 	if c == nil || c.series == nil || strings.TrimSpace(root) == "" {
 		return nil
@@ -89,8 +91,12 @@ func (c *Service) RetireRoot(ctx context.Context, root string, attached func(con
 	// Check under the same lock as RootAttached so a concurrent attachment wins.
 	if attached != nil {
 		keep, err := attached(ctx, canonical)
-		if err != nil || keep {
-			return err
+		if err != nil {
+			slog.WarnContext(ctx, "scans kept: it is unknown whether a project has the folder", "path", canonical, "err", err)
+			return nil
+		}
+		if keep {
+			return nil
 		}
 	}
 	c.roots.retire(canonical)

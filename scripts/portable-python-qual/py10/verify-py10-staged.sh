@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# PY10 Staged-App Qualification, Stale-Pair Refusal, Independent Host PDF Render & Regression Suite.
+# PY10 Staged-App Qualification, Host-Extension Refusal, Independent Host PDF Render & Regression Suite.
 # Runs on macOS arm64 and Linux amd64 with PW_PORTABLE_PYTHON_IMAGE_DIR and PW_PORTABLE_PYTHON_ENGINE_DIR UNSET.
 set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-usage: verify-py10-staged.sh --engine-root <dir> --out-dir <dir> --repo-root <dir> [--old-py08-image <dir>] [--old-py08-engine <dir>] [--image-archive <tar.gz>] [--engine-archive <tar.gz>] [--run-regressions]
+usage: verify-py10-staged.sh --engine-root <dir> --out-dir <dir> --repo-root <dir> [--image-archive <tar.gz>] [--engine-archive <tar.gz>] [--run-regressions]
 EOF
   exit 2
 }
@@ -13,8 +13,6 @@ EOF
 ENGINE_ROOT=""
 OUT_DIR=""
 REPO_ROOT=""
-OLD_IMAGE=""
-OLD_ENGINE=""
 IMAGE_ARCHIVE=""
 ENGINE_ARCHIVE=""
 RUN_REGRESSIONS=0
@@ -24,8 +22,6 @@ while [[ $# -gt 0 ]]; do
     --engine-root) ENGINE_ROOT="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --repo-root) REPO_ROOT="$2"; shift 2 ;;
-    --old-py08-image) OLD_IMAGE="$2"; shift 2 ;;
-    --old-py08-engine) OLD_ENGINE="$2"; shift 2 ;;
     --image-archive) IMAGE_ARCHIVE="$2"; shift 2 ;;
     --engine-archive) ENGINE_ARCHIVE="$2"; shift 2 ;;
     --run-regressions) RUN_REGRESSIONS=1; shift 1 ;;
@@ -56,16 +52,14 @@ env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR \
     --require-engine \
     --require-image 2>&1 | tee "${OUT_DIR}/stage-py10-bundle.log"
 
-# 2. Verify bidirectional stale-pair refusal + host extension binary refusal (fail-closed before guest execution).
+# 2. Verify that a host extension binary in the image is refused before any guest runs.
 (
   cd "${REPO_ROOT}/lycaon"
   env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR \
     PW_QUAL_ENGINE_ROOT="${ENGINE_ROOT}" \
-    PW_PY10_STALE_REFUSAL=1 \
-    PW_PY10_OLD_IMAGE_DIR="${OLD_IMAGE}" \
-    PW_PY10_OLD_ENGINE_DIR="${OLD_ENGINE}" \
-    go test -v -count=1 -timeout 120s -run '^TestPY10_StalePairAndHostExtensionRefusal$' ./internal/portablepython \
-    2>&1 | tee "${OUT_DIR}/stale-pair-refusal.log"
+    PW_PY10_HOST_EXTENSION_REFUSAL=1 \
+    go test -v -count=1 -timeout 120s -run '^TestPY10_HostExtensionRefusal$' ./internal/portablepython \
+    2>&1 | tee "${OUT_DIR}/host-extension-refusal.log"
 )
 
 # 3. Run 5-run fresh-guest timing & size matrix (also emits py10-office-report.pdf).

@@ -40,6 +40,8 @@ type EnqueueRequest struct {
 	Trigger              api.ScanTrigger
 	// SupersedesScanID excludes the source scan from replacement dedup.
 	SupersedesScanID string
+	// MultiRootPass indicates a secondary root binding to an existing multi-root pass assessment.
+	MultiRootPass bool
 }
 
 // ScanCoordinator enqueues and queries async code scans.
@@ -58,7 +60,7 @@ type ScanCoordinator interface {
 	ListBySessionID(ctx context.Context, sessionID string) ([]api.CodeScan, error)
 	Query(ctx context.Context, req QueryRequest) (*api.ScanQueryResponse, error)
 	Compare(ctx context.Context, oldScanID, newScanID string) (*Comparison, error)
-	PreviousComplete(ctx context.Context, latest api.CodeScan) (*api.CodeScan, error)
+	PreviousComplete(ctx context.Context, latest api.CodeScan, visible ScanVisible) (*api.CodeScan, error)
 }
 
 // CoordinatorImpl implements ScanCoordinator with dedup and ledger persistence.

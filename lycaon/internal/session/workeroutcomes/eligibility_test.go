@@ -1,7 +1,9 @@
 package workeroutcomes_test
 
 import (
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -389,4 +391,56 @@ func TestBatchFacts_AssignmentIdentityAggregation(t *testing.T) {
 			t.Fatal("later complete summary with same child ID must supersede earlier malformed partial")
 		}
 	})
+}
+
+func TestSourceVerifyBlockerKeyStaysInternalAcrossSerializationAndStaleCheck(t *testing.T) {
+	const syntheticCmd = "go test ./pkg/canary --token=secret-canary"
+	const syntheticCwd = "sub/canary-dir"
+	baseReq := workeroutcomes.ReportEligibilityRequest{
+		Inputs: workeroutcomes.EligibilityInputs{
+			CoordinatorSessionID: "coord-1",
+			RunID:                "run-1",
+			IntentID:             "intent-1",
+			WorkerGeneration:     2,
+			ProgressVersion:      1,
+			Known:                true,
+		},
+		SurfaceMayFinish:       true,
+		SourceVerifyBlocked:    true,
+		SourceVerifyBlockerKey: syntheticCmd + "|" + syntheticCwd + "@rev-1/root-1:chk-a1=failed",
+	}
+	dispA := workeroutcomes.EvaluateReportEligibility(baseReq).Disposition()
+	if dispA.Status != promptresult.EligibilityStatusBlockedReport {
+		t.Fatalf("status = %s, want %s", dispA.Status, promptresult.EligibilityStatusBlockedReport)
+	}
+	raw, err := json.Marshal(promptresult.Result{MessageID: "m1", Eligibility: dispA})
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	serialized := string(raw)
+	for _, forbidden := range []string{syntheticCmd, "secret-canary", syntheticCwd, "chk-a1"} {
+		if strings.Contains(serialized, forbidden) || strings.Contains(dispA.SubstantiveKey, forbidden) {
+			t.Fatalf("command/check identity %q leaked into serialized eligibility: %s", forbidden, serialized)
+		}
+	}
+
+	dispUnchanged := workeroutcomes.EvaluateReportEligibility(baseReq).Disposition()
+	if dispA.StaleAgainst(dispUnchanged) {
+		t.Fatal("unchanged source blocker must not be stale")
+	}
+
+	replacedReq := baseReq
+	replacedReq.SourceVerifyBlockerKey = "go test ./pkg/other|.|@rev-1/root-1:chk-b1=failed"
+	dispReplaced := workeroutcomes.EvaluateReportEligibility(replacedReq).Disposition()
+	if !dispA.StaleAgainst(dispReplaced) {
+		t.Fatal("replaced source blocker must be stale")
+	}
+
+	removedReq := baseReq
+	removedReq.SourceVerifyBlocked = false
+	removedReq.SourceVerifyBlockerKey = ""
+	dispRemoved := workeroutcomes.EvaluateReportEligibility(removedReq).Disposition()
+	if !dispA.StaleAgainst(dispRemoved) {
+		t.Fatal("removed source blocker must be stale")
+	}
 }

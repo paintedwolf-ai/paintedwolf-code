@@ -78,23 +78,13 @@ func runYq(inv *invocation) error {
 	return nil
 }
 
-// newYqRun applies yq's argument rules: an optional eval/eval-all word, then
-// the expression unless the first word is "-" or is classified as a file.
+// newYqRun checks the operands against the options and resolves the formats.
 func newYqRun(inv *invocation) (*yqRun, error) {
-	operands := inv.argv.Operands()
-	run := &yqRun{inv: inv, sources: map[commandprogram.Field]*source{}}
-	if len(operands) > 0 {
-		switch operands[0].Value {
-		case "eval", "e":
-			operands = operands[1:]
-		case "eval-all", "ea":
-			run.all, operands = true, operands[1:]
-		}
-	}
+	run := &yqRun{inv: inv, sources: map[commandprogram.Field]*source{}, all: inv.operands.evaluateAll, files: inv.operands.files}
 	if expression, ok := inv.value("--expression"); ok {
 		run.expression = expression
-	} else if len(operands) > 0 && operands[0].Value != "-" && operands[0].ProcessSubstitution() == nil && !yqImplicitFile(inv.ctx, inv.paths, inv.argv, operands[0].Value) {
-		run.expression, operands = operands[0].Value, operands[1:]
+	} else if inv.operands.query != nil {
+		run.expression = inv.operands.query.Value
 	}
 	if inv.flag("-P") {
 		if run.expression == "" {
@@ -103,7 +93,6 @@ func newYqRun(inv *invocation) (*yqRun, error) {
 			run.expression += " | " + yqlib.PrettyPrintExp
 		}
 	}
-	run.files = operands
 	switch {
 	case inv.flag("-i") && (len(run.files) == 0 || run.files[0].Value == "-"):
 		return nil, run.fail(errors.New("write in place flag only applicable when giving an expression and at least one file"))
@@ -164,33 +153,27 @@ func yqOption(inv *invocation, key, fallback string) string {
 // Explicit path syntax is a file identity before path authority is checked;
 // otherwise yq's existing regular-file rule distinguishes a bare filename
 // from an expression. Null input takes the first operand as an expression.
-func yqImplicitFile(ctx context.Context, paths *projectpaths.ProgramPaths, argv commandprogram.BoundArgv, operand string) bool {
+func yqImplicitFile(ctx context.Context, paths *projectpaths.ProgramPaths, argv commandprogram.BoundArgv, field commandprogram.Field) (bool, error) {
 	if _, nullInput := argv.Last("-n"); nullInput {
-		return false
+		return false, nil
+	}
+	operand := field.Value
+	if projectpaths.MissingDatabaseNamespace(field) || projectpaths.DatabaseAddress(paths, operand) {
+		return true, nil
 	}
 	if filepath.IsAbs(operand) || strings.HasPrefix(operand, "./") || strings.HasPrefix(operand, "../") || operand == "@scratch" || strings.HasPrefix(operand, "@scratch/") {
-		return true
+		return true, nil
 	}
-	return regularYqFile(ctx, paths, operand)
-}
-
-// regularYqFile is yq's maybeFile for an unmarked first operand. It runs
-// before admission, so only a name inside the attached roots is inspected; one
-// that resolves beyond them is a file for admission to review, never statted.
-func regularYqFile(ctx context.Context, paths *projectpaths.ProgramPaths, operand string) bool {
-	bound, err := paths.Bind(ctx, operand, false)
+	stat, found, err := paths.LookupOperand(ctx, operand)
 	if err != nil {
+		if _, edit := argv.Last("-i"); edit {
+			return false, err
+		}
+		// Read-only queries send outside paths to admission for review.
 		reject := toolrejection.AsToolReject(err)
-		return reject != nil && reject.Code == policycode.SurveyPathEscape
+		return reject != nil && reject.Code == policycode.SurveyPathEscape, nil
 	}
-	if bound.Null {
-		return false
-	}
-	if bound.Resolved.External {
-		return true
-	}
-	stat, err := bound.Stat(true)
-	return err == nil && stat.Mode.IsRegular()
+	return found && stat.Mode.IsRegular(), nil
 }
 
 // fail reports an ordinary yq error; typed refusals and interruption stop

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -11,42 +12,47 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// presenceDrafts compares a completed worker's branch files with the primary
-// text the person sees, so a ready draft shows the lines it will change. The
-// files are the ones promotion would land: the branch tree's changes from its
-// baseline, including files its commands changed.
+// presenceDrafts compares the result promotion would land with the text the person sees.
 type presenceDrafts struct {
-	tasks     func(jobID string) (*api.WorkerTask, bool)
+	readTask  func(context.Context, string) (*api.WorkerTask, bool, error)
 	projects  *project.SQLRegistry
 	documents *editordoc.Service
 }
 
 func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpresence.DraftFile, error) {
-	task, ok := d.tasks(jobID)
-	if !ok || task == nil || d.projects == nil {
-		return nil, nil
+	if d.readTask == nil {
+		return nil, errors.New("worker task reader unavailable")
+	}
+	task, ok, err := d.readTask(ctx, jobID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	if task == nil || d.projects == nil {
+		return nil, errors.New("worker draft project unavailable")
 	}
 	p, err := d.projects.Get(ctx, task.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	roots := project.RootRefsFrom(p)
-	paths, err := session.InspectOverlayChanges(ctx, task, roots, "")
+	promote, err := worker.OpenPromoteResult(ctx, task, roots)
 	if err != nil {
 		return nil, err
 	}
-	promote := worker.PromoteRootsForTask(task, roots)
-	files := make([]agentpresence.DraftFile, 0, len(paths))
-	for _, changed := range paths {
+	changes, err := promote.Changes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]agentpresence.DraftFile, 0, len(changes.Entries))
+	for _, changed := range changes.Entries {
 		// Changed paths are baseline spellings; parse them once into their
 		// structured identity against the session folder instead of
 		// re-resolving display strings against the task-active root.
-		root, rel, ok := projectroot.ParseBaselinePath(roots, changed)
+		root, rel, ok := projectroot.ParseBaselinePath(roots, changed.Path)
 		if !ok || rel == "" || rel == "." {
 			continue
 		}
@@ -62,8 +68,8 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 // deleted, binary, or unreadable file leaves the draft whole-file. It reports
 // false for a branch file whose bytes still match the primary file, which
 // promotion would not change.
-func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, promote worker.PromoteRoots, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
-	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(task, rootID, scopeRel)
+func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, promote *worker.PromoteResult, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
+	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(ctx, rootID, scopeRel)
 	if err == nil && branchPresent && primaryBytes != nil && bytes.Equal(primaryBytes, branchBytes) {
 		return false
 	}
@@ -71,7 +77,11 @@ func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, 
 		return true
 	}
 	before := string(primaryBytes)
-	if text, open, err := d.documents.PathText(ctx, task.ProjectID, file.RootID, file.Path); err == nil && open {
+	text, open, err := d.documents.PathText(ctx, task.ProjectID, file.RootID, file.Path)
+	if err != nil {
+		return true
+	}
+	if open {
 		before = text
 	}
 	changes, err := documentcore.ChangedLines(before, strings.ReplaceAll(string(branchBytes), "\r\n", "\n"))

@@ -16,12 +16,8 @@ const (
 )
 
 var reviewFacts = []invariants.Invariant{{
-	// ReviewDetails carries authoritative review refusal observations into OAR.
-	// Compile-time internal/ visibility confines reviewmint.Permit to internal/workflow/review;
-	// this invariant restricts all direct and indirect references to IssuePermit, Mint, and
-	// projectReviewDetails to the generated projection function and its sole verdict-rejection
-	// caller, and requires positive production use of every link in the chain.
-	Name: "review-details-minted-only-in-review-domain",
+	Name:  "review-details-minted-only-in-review-domain",
+	Claim: "Review refusal details are issued only by the review code that observed them.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workflow/review/internal/reviewmint", "IssuePermit"),
 		invariants.Func("internal/workflow/review/reviewdetails", "Mint"),
@@ -49,32 +45,32 @@ var reviewFacts = []invariants.Invariant{{
 							permitRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), "reviewmint.IssuePermit referenced at %s; allowed only in %s", site, reviewMintDoor)
+						r.ReportAt(ident.Pos(), site, "reviewmint.IssuePermit referenced at %s; allowed only in %s", site, reviewMintDoor)
 					case fn.Pkg().Path() == reviewDetailsPkg && fn.Name() == "Mint":
 						if site == reviewMintDoor {
 							mintRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), "reviewdetails.Mint referenced at %s; allowed only in %s", site, reviewMintDoor)
+						r.ReportAt(ident.Pos(), site, "reviewdetails.Mint referenced at %s; allowed only in %s", site, reviewMintDoor)
 					case fn.Pkg().Path() == reviewPkg && fn.Name() == "projectReviewDetails":
 						if site == reviewProjectorDoor {
 							projectorRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), "projectReviewDetails referenced at %s; allowed only in %s", site, reviewProjectorDoor)
+						r.ReportAt(ident.Pos(), site, "projectReviewDetails referenced at %s; allowed only in %s", site, reviewProjectorDoor)
 					}
 					return true
 				})
 			}
 		}
 		if permitRefs == 0 {
-			r.Report("expected positive production reference to reviewmint.IssuePermit in %s", reviewMintDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), "IssuePermit", "expected positive production reference to reviewmint.IssuePermit in %s", reviewMintDoor)
 		}
 		if mintRefs == 0 {
-			r.Report("expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), "Mint", "expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
 		}
 		if projectorRefs == 0 {
-			r.Report("expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "rejectSubmitVerdict").Pos(), "projectReviewDetails", "expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
 		}
 	},
 }}

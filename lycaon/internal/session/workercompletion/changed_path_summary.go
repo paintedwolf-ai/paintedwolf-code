@@ -11,6 +11,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
+// SuggestedPaths gives the worker scope precedence over the original file list.
+func SuggestedPaths(task *api.WorkerTask) []string {
+	if task == nil {
+		return nil
+	}
+	if paths := task.EffectiveScope().Paths; len(paths) != 0 {
+		return paths
+	}
+	return task.Files
+}
+
 // ChangedEntryKind classifies a changed path from its manifest entry, never
 // from the shape of the path string.
 type ChangedEntryKind string
@@ -88,18 +99,7 @@ func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, fo
 	return summarizeEntries(cleaned, suggested, folderPrefix), nil
 }
 
-// summarizeChangedPaths summarizes path-only observations, which are files.
-func summarizeChangedPaths(paths []string) api.ChangedPathSummary {
-	entries := make([]ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-	}
-	cleaned, _ := cleanChangedEntries(entries)
-	return summarizeEntries(cleaned, nil, "")
-}
-
 func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
-	folderPrefix = cleanChangedPath(folderPrefix)
 	if len(cleaned) == 0 {
 		return api.ChangedPathSummary{}
 	}
@@ -265,45 +265,33 @@ func cleanChangedEntries(entries []ChangedEntry) ([]ChangedEntry, error) {
 	seen := make(map[string]struct{}, len(entries))
 	out := make([]ChangedEntry, 0, len(entries))
 	for _, e := range entries {
-		p := cleanChangedPath(e.Path)
-		if p == "" {
+		if !e.hasPath() {
 			continue
 		}
-		if _, dup := seen[p]; dup {
+		if _, dup := seen[e.Path]; dup {
 			continue
 		}
-		seen[p] = struct{}{}
-		kind, err := ParseChangedEntryKind(string(e.Kind))
-		if err != nil {
-			return nil, fmt.Errorf("changed path %q: %w", p, err)
+		seen[e.Path] = struct{}{}
+		if _, err := ParseChangedEntryKind(string(e.Kind)); err != nil {
+			return nil, fmt.Errorf("changed path %q: %w", e.Path, err)
 		}
-		out = append(out, ChangedEntry{
-			Path:    p,
-			Kind:    kind,
-			Deleted: e.Deleted,
-		})
+		out = append(out, e)
 	}
 	return out, nil
 }
 
-func cleanChangedPath(raw string) string {
-	p := strings.TrimSpace(raw)
-	for strings.HasPrefix(p, "./") {
-		p = strings.TrimPrefix(p, "./")
-	}
-	p = strings.TrimRight(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	return p
+func (e ChangedEntry) hasPath() bool {
+	return e.Path != "" && e.Path != "."
 }
 
 func firstPathSegment(p string) string {
-	if i := strings.IndexByte(p, '/'); i >= 0 {
-		if i == 0 {
-			return "."
-		}
-		return p[:i]
+	// The display prefix in ./@docs/a distinguishes a literal folder from an attached root.
+	start := 0
+	if strings.HasPrefix(p, "./") {
+		start = len("./")
+	}
+	if i := strings.IndexByte(p[start:], '/'); i > 0 {
+		return p[:start+i]
 	}
 	return "."
 }
@@ -329,6 +317,20 @@ func matchesSuggested(p string, suggested []string) bool {
 	return false
 }
 
+// EntryPaths projects the path list without inspecting the worker folder again.
+func EntryPaths(entries []ChangedEntry) []string {
+	var paths []string
+	if len(entries) > 0 {
+		paths = make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.hasPath() {
+				paths = append(paths, e.Path)
+			}
+		}
+	}
+	return paths
+}
+
 // BuildWorkerCompletionProofWithEntries compiles host proof from child history
 // and manifest entries, computing and storing the changed-path summary once.
 // An entry of unknown kind leaves the proof dirty without a summary and returns
@@ -339,17 +341,8 @@ func BuildWorkerCompletionProofWithEntries(
 	suggested []string,
 	currentRevision SourceRevision,
 ) (WorkerCompletionProof, error) {
-	var paths []string
-	if len(entries) > 0 {
-		paths = make([]string, 0, len(entries))
-		for _, e := range entries {
-			if p := cleanChangedPath(e.Path); p != "" {
-				paths = append(paths, p)
-			}
-		}
-	}
-	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
-	proof.ChangedPaths = paths
+	proof := BuildWorkerCompletionProof(childMessages, currentRevision)
+	proof.ChangedPaths = EntryPaths(entries)
 	if len(entries) > 0 {
 		summary, err := SummarizeChangedEntries(entries, suggested)
 		if err != nil {

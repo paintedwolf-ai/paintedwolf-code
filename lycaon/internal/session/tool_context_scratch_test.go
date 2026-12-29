@@ -2,9 +2,12 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
+	_ "modernc.org/sqlite"
 )
 
 type scratchFixture struct {
@@ -122,46 +126,148 @@ func TestToolContextRefusesLinkedScratchRoot(t *testing.T) {
 	}
 }
 
-func TestDeletingAChatRemovesScratchForItsWholeTree(t *testing.T) {
-	f := newScratchFixture(t)
-	f.toolContext(t, f.root)
-	f.toolContext(t, f.worker)
+type chatScratch struct {
+	id, scratch, database string
+}
+
+func (f scratchFixture) unrelatedChat(t *testing.T) *api.Session {
+	t.Helper()
 	other, err := f.store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create unrelated session", err)
-	f.toolContext(t, other)
+	return other
+}
 
-	deletedFolders := []string{f.dir(f.root.ID), f.dir(f.worker.ID)}
-	testutil.FailErr(t, "delete chat", f.mgr.Chats.Delete(t.Context(), f.root.ID))
-	for _, dir := range deletedFolders {
-		if _, err := os.Stat(dir); !os.IsNotExist(err) {
-			t.Fatalf("scratch %q survived its chat's deletion: %v", dir, err)
+func (f scratchFixture) saveChatScratch(t *testing.T, sess *api.Session) chatScratch {
+	t.Helper()
+	dir := f.toolContext(t, sess).Host.SessionScratchDir
+	name, err := f.folders.SessionName(t.Context(), sess.ID)
+	testutil.FailErr(t, "resolve session name", err)
+	testutil.FailErr(t, "create database directory", f.folders.CreateDatabase(name))
+	database, err := f.folders.DatabasePath(name)
+	testutil.FailErr(t, "locate database directory", err)
+	db, err := sql.Open("sqlite", filepath.Join(database, "saved.sqlite"))
+	testutil.FailErr(t, "open database", err)
+	_, err = db.ExecContext(t.Context(), "CREATE TABLE saved AS SELECT ? AS id", sess.ID)
+	testutil.FailErr(t, "close database", db.Close())
+	testutil.FailErr(t, "write session row", err)
+	return chatScratch{id: sess.ID, scratch: dir, database: database}
+}
+
+func (c chatScratch) checkRemoved(t *testing.T) {
+	t.Helper()
+	for _, dir := range []string{c.scratch, c.database} {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Fatalf("expected %q to be removed: %v", dir, err)
 		}
 	}
-	if _, err := os.Stat(f.dir(other.ID)); err != nil {
-		t.Fatalf("unrelated chat's scratch was removed: %v", err)
+}
+
+func (c chatScratch) checkKept(t *testing.T) {
+	t.Helper()
+	if info, err := os.Stat(c.scratch); err != nil || !info.IsDir() {
+		t.Fatalf("lost scratch for %s: %v", c.id, err)
+	}
+	saved := url.URL{Scheme: "file", Path: filepath.Join(c.database, "saved.sqlite"), RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", saved.String())
+	testutil.FailErr(t, "reopen database", err)
+	var id string
+	err = db.QueryRowContext(t.Context(), "SELECT id FROM saved").Scan(&id)
+	testutil.FailErr(t, "close database", db.Close())
+	testutil.FailErr(t, "read session row", err)
+	if id != c.id {
+		t.Fatalf("database holds session %q, want %q", id, c.id)
+	}
+}
+
+func TestDeletingAChatRemovesScratchForItsWholeTree(t *testing.T) {
+	f := newScratchFixture(t)
+	root := f.saveChatScratch(t, f.root)
+	worker := f.saveChatScratch(t, f.worker)
+	other := f.saveChatScratch(t, f.unrelatedChat(t))
+
+	testutil.FailErr(t, "delete chat", f.mgr.Chats.Delete(t.Context(), f.root.ID))
+	root.checkRemoved(t)
+	worker.checkRemoved(t)
+	other.checkKept(t)
+}
+
+func TestReclaimScratchProtectsActiveChatAcrossFolderSpellings(t *testing.T) {
+	for _, area := range []string{"output", "database", "all"} {
+		t.Run(area, func(t *testing.T) {
+			f := newScratchFixture(t)
+			active := f.saveChatScratch(t, f.root)
+			dirs, err := f.folders.DirectoriesFor(t.Context(), f.root.ID)
+			testutil.FailErr(t, "locate work areas", err)
+			output, err := os.Stat(dirs.Output)
+			testutil.FailErr(t, "check original output", err)
+			upper := strings.ToUpper(filepath.Base(dirs.Output))
+			if upper == filepath.Base(dirs.Output) {
+				upper += "-neighbor" // An all-digit name has no case variant.
+			}
+			other, err := os.Stat(filepath.Join(filepath.Dir(dirs.Output), upper))
+			if !os.IsNotExist(err) {
+				testutil.FailErr(t, "probe output spelling", err)
+				if !os.SameFile(output, other) {
+					t.Fatal("unexpected second output folder before setup")
+				}
+			}
+			alias := err == nil
+			var neighbors []string
+			for kind, path := range map[string]string{"scratch": active.scratch, "output": dirs.Output, "database": active.database} {
+				if area != "all" && area != kind {
+					continue
+				}
+				second := filepath.Join(filepath.Dir(path), upper)
+				if alias {
+					testutil.FailErr(t, "change folder case", os.Rename(path, second))
+				} else {
+					testutil.FailErr(t, "create separate folder", os.Mkdir(second, 0700))
+					neighbors = append(neighbors, second)
+				}
+			}
+			turn := f.mgr.Runner.Execution.Prompt.Acquire(f.root.ID)
+			turn.Lock()
+			err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
+			turn.Unlock()
+			testutil.FailErr(t, "reclaim while active", err)
+			active.checkKept(t)
+			if _, err := os.Stat(dirs.Output); err != nil {
+				t.Fatalf("active output missing: %v", err)
+			}
+			for _, neighbor := range neighbors {
+				if _, err := os.Stat(neighbor); !os.IsNotExist(err) {
+					t.Errorf("unclaimed folder %q survived: %v", neighbor, err)
+				}
+			}
+		})
 	}
 }
 
 func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
 	f := newScratchFixture(t)
-	f.toolContext(t, f.root)
+	root := f.saveChatScratch(t, f.root)
+	other := f.saveChatScratch(t, f.unrelatedChat(t))
 	legacy, err := f.folders.Ensure(f.worker.ID)
 	testutil.FailErr(t, "prepare legacy worker scratch", err)
 	testutil.FailErr(t, "write legacy worker scratch", os.WriteFile(filepath.Join(legacy.Scratch, "draft.md"), []byte("x"), 0600))
 	testutil.FailErr(t, "migrate worker scratch", f.folders.MigrateLegacy(t.Context()))
-	busyFile := filepath.Join(f.dir(f.worker.ID), "draft.md")
+	worker := f.toolContext(t, f.worker).Host.SessionScratchDir
 
 	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
 	turn.Lock()
 	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
 	turn.Unlock()
 	testutil.FailErr(t, "reclaim scratch", err)
-
-	if _, err := os.Stat(f.dir(f.root.ID)); !os.IsNotExist(err) {
-		t.Fatalf("idle chat's scratch survived reclaim: %v", err)
-	}
-	if _, err := os.Stat(busyFile); err != nil {
+	root.checkKept(t)
+	other.checkRemoved(t)
+	if _, err := os.Stat(filepath.Join(worker, "draft.md")); err != nil {
 		t.Fatalf("scratch of a session mid-turn was removed: %v", err)
+	}
+
+	testutil.FailErr(t, "reclaim after turn", f.mgr.Runner.Execution.ReclaimScratch(t.Context()))
+	root.checkRemoved(t)
+	if _, err := os.Stat(worker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worker scratch after the turn: %v", err)
 	}
 }
 
@@ -387,7 +493,7 @@ func TestEvaluateVerdictGroundingHostAssemblesMissingCitations(t *testing.T) {
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{{
 		AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, ID: "job-1", ParentSessionID: parent.ID, ChildSessionID: child.ID, LegID: "leg-skeptic", CreatedAt: time.Now().UTC(),
-	}}}, nil)
+	}}}, nil, nil)
 	eval, err := mgr.Coordinator.Closeout.EvaluateVerdictGrounding(ctx, parent.ID, nil, nil, []string{"skeptic"})
 	testutil.FailErr(t, "evaluate verdict grounding", err)
 	if !eval.Code.IsZero() || eval.Grounding == nil {

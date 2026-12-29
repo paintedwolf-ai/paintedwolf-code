@@ -20,6 +20,7 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 		{"recovering", Facts{Recovery: true, Latest: running}, Recovering, ReasonRecovery, []Operation{OpRecover, OpHistory}},
 		{"planned", Facts{Planned: true, Role: RolePlanned}, Planned, ReasonNone, []Operation{OpStart, OpWithdraw, OpHistory}},
 		{"waiting", Facts{Latest: &Round{Held: true}}, Waiting, ReasonPrerequisite, []Operation{OpWithdraw, OpHistory}},
+		{"held by a pause", Facts{Latest: &Round{RunPaused: true}}, Waiting, ReasonRunPaused, []Operation{OpWithdraw, OpHistory}},
 		{"asking", Facts{Latest: &Round{DecisionPending: true}}, Asking, ReasonNone, []Operation{OpAnswer, OpCancel, OpHistory}},
 		{"working", Facts{Latest: running}, Working, ReasonNone, []Operation{OpInstruct, OpCancel, OpHistory}},
 		{"queued", Facts{Latest: &Round{Queued: true}}, Working, ReasonQueued, []Operation{OpInstruct, OpCancel, OpHistory}},

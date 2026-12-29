@@ -4,28 +4,21 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// citationSurfaceFiles are the production files implementing the seven
-// citation-accepting surfaces registered in GB10 I1.
-var citationSurfaceFiles = map[string]bool{
-	"internal/guidance/evaluate_worker_citations.go": true,
-	"internal/guidance/finding_grounding.go":         true,
-	"internal/guidance/closeout_draft.go":            true,
-	"internal/guidance/closeout_read.go":             true,
-	"internal/guidance/mid_turn_note.go":             true,
-}
-
 var citationSurfaces = []invariants.Invariant{{
-	// Every caller of citation resolution entry points (evidence.Resolve,
-	// evidence.ResolveObservation, citationmd.Parse) is either a registered
-	// citation surface in the I1 surface table or an explicitly reasoned
-	// non-surface exemption.
-	Name: "citation-resolution-callers-are-registered-surfaces",
+	Name:  "citation-resolution-callers-are-registered-surfaces",
+	Claim: "Citation resolution runs only at registered surfaces and documented exceptions.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/evidence", "Resolve"),
 		invariants.Func("internal/evidence", "ResolveObservation"),
 		invariants.Func("internal/citationmd", "Parse"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/citationmd/present.go", Reason: "PlainLabel parses the label to remove protocol nodes and neutralize links"},
+		{Key: "internal/guidance/evaluate_worker_citations.go", Reason: "resolves evidence for worker citations"},
+		{Key: "internal/guidance/finding_grounding.go", Reason: "checks the evidence cited by a finding"},
+		{Key: "internal/guidance/closeout_draft.go", Reason: "parses the draft closeout before publication"},
+		{Key: "internal/guidance/closeout_read.go", Reason: "reads the published closeout citation structure"},
+		{Key: "internal/guidance/mid_turn_note.go", Reason: "validates citation syntax in mid-turn notes"},
 		{
 			Key:    "internal/llm/curator_impl.go",
 			Reason: "context-curation selector, not an agent-facing citation surface; filters to matched or excerpt-less traced lines and materializes observed bytes",
@@ -59,15 +52,9 @@ var citationSurfaces = []invariants.Invariant{{
 		}
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/evidence", "internal/citationmd") {
-				continue
-			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				calls++
-				if citationSurfaceFiles[f.Rel] || r.Exempt(f.Rel) {
-					return
-				}
-				r.ReportAt(ref.Pos, "%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", ref.Object)
+				r.ReportAt(ref.Pos, f.Rel, "%s called outside registered citation surfaces; exempt the file with the reason it reads citations", ref.Object)
 			}, targets...)
 		}
 		r.Expect(calls, "calls to citation resolution entry points")

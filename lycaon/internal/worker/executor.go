@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,6 +51,7 @@ type LocalWorkerExecutor struct {
 	Workspace           WorkerProjectRoots
 	Injects             *prompts.InjectRenderer
 	TouchPaths          session.WorkerPhaseTouchPathsSource
+	Touches             interface{ BeginJob(string) }
 	Reports             ChangeReportDeps
 	Waits               *awaitstore.Store
 }
@@ -133,7 +135,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
-	builtPrompt, err := BuildWorkerPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
+	builtPrompt, err := taskbrief.BuildPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble: %w", err)
 	}
@@ -164,6 +166,9 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 			return e.Waits.MarkResumeDelivered(ctx, waitLeaseID)
 		})
 	} else {
+		if task.Attempt <= 1 && e.Touches != nil {
+			e.Touches.BeginJob(task.ID)
+		}
 		assignment, delivered := "", false
 		if reused {
 			assignment, delivered, err = e.resumeReusedChild(ctx, child.ID, task.ID, prompt)

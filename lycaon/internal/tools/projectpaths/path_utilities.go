@@ -152,16 +152,14 @@ func (p *ProgramPaths) readlinkOutput(ctx context.Context, bound commandprogram.
 
 // basenameOutput is basename NAME [SUFFIX], or with -a or -s every operand
 // as a name; -z ends each with NUL.
-func basenameOutput(bound commandprogram.BoundArgv, args []string, output io.Writer, usage func(string) error) error {
+func basenameOutput(bound commandprogram.BoundArgv, args []string, output io.Writer, usage error) error {
 	suffix, multiple := "", hasOption(bound, "-a")
 	if option, ok := bound.Last("-s"); ok {
 		suffix, multiple = option.Values[0].Value, true
 	}
 	switch {
-	case len(args) == 0:
-		return usage("missing operand")
-	case !multiple && len(args) > 2:
-		return usage("extra operand '" + args[2] + "'")
+	case len(args) == 0, !multiple && len(args) > 2:
+		return usage
 	case !multiple:
 		if len(args) == 2 {
 			suffix = args[1]

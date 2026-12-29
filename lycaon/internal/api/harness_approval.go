@@ -283,10 +283,7 @@ func applyHarnessDirectIPCapability(
 			Invocation: hitl.ActionInvocation{
 				Tool: "command",
 			},
-			Scope: hitl.ActionScope{
-				SessionID: cpReq.SessionID,
-				ProjectID: cpReq.ProjectID,
-			},
+			Scope: cpReq.ProposedAction.Scope,
 			Presentation: hitl.ActionPresentation{
 				Command: command,
 			},

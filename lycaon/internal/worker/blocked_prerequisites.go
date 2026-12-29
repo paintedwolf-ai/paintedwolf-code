@@ -22,7 +22,7 @@ type BlockedPrerequisite struct {
 type BlockedPrerequisites struct {
 	List func(ctx context.Context) ([]BlockedPrerequisite, error)
 	Jobs interface {
-		Get(string) (*api.WorkerTask, bool)
+		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
 
@@ -41,11 +41,12 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		return
 	}
 	for _, p := range blocked {
-		if !b.first(p.ConsumerJobID) {
+		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
+		if err != nil {
+			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
 			continue
 		}
-		task, ok := b.Jobs.Get(p.ConsumerJobID)
-		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
+		if !ok || strings.TrimSpace(task.ParentSessionID) == "" || !b.first(p.ConsumerJobID) {
 			continue
 		}
 		b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason)

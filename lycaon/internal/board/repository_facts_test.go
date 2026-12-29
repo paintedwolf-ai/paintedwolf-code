@@ -34,9 +34,9 @@ func TestPromptRepositoryFactsKeepWorkflowAndReservationsLive(t *testing.T) {
 	repo := &countedRepository{progressiveRepoProvider: progressiveRepoProvider{brief: &repoinfo.Brief{Materialized: true, FileCount: 1}}}
 	workflow := &advancingWorkflow{phase: "orient"}
 	reservations := 0
-	b := &SnapshotBuilder{Repo: repo, Workflow: &WorkflowRunSource{Runs: workflow, Presentation: workflow}, ActiveReservations: func(string) []api.BoardReservationEntry {
+	b := &SnapshotBuilder{Repo: repo, Workflow: &WorkflowRunSource{Runs: workflow, Presentation: workflow}, ActiveReservations: func(context.Context, string) ([]api.BoardReservationEntry, error) {
 		reservations++
-		return nil
+		return nil, nil
 	}}
 	root := t.TempDir()
 	builder := &InjectBuilder{SnapshotBuilder: b}

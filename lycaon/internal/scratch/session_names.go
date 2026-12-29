@@ -21,7 +21,7 @@ var ErrMigrationPending = errors.New("session work area migration is pending")
 // ErrNameUnavailable marks a session without a usable durable work-area name.
 var ErrNameUnavailable = errors.New("session work area name is unavailable")
 
-var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName}
+var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName, enginepaths.SessionDatabaseDirName}
 
 // SessionName returns the current work-area name if both legacy paths have moved.
 func (f *Folders) SessionName(ctx context.Context, id string) (string, error) {
@@ -85,15 +85,6 @@ func (f *Folders) OutputOwnerForPath(ctx context.Context, path string) (string, 
 		return "", "", false
 	}
 	return enginepaths.SessionOutputUnder(stateRoot, name), owner, true
-}
-
-// IsLegacySessionName keeps legacy folders until the session is migrated.
-func (f *Folders) IsLegacySessionName(ctx context.Context, name string) (bool, error) {
-	if f.names == nil {
-		return false, ErrNameUnavailable
-	}
-	_, found, err := f.names.NameFor(ctx, name)
-	return found, err
 }
 
 func (f *Folders) requireMoved(id, name string) error {

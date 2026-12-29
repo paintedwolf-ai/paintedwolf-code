@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,6 +76,17 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, inform: inform}, true)
 }
 
+// WakeWorkflowPhase wakes the coordinator for a workflow phase at the claimed
+// committed phase entry with its typed envelope and workflow-release semantics.
+func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, entryID int64, env anchor.Envelope) {
+	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
+		wake:    anchor.PhaseAdvanced,
+		runID:   strings.TrimSpace(runID),
+		entryID: entryID,
+		env:     env,
+	}, true)
+}
+
 // RunWatchWake records a watch's existing admission path without queuing a second turn.
 func (l *Nudges) RunWatchWake(ctx context.Context, sessionID, source string, dispatch func(context.Context) error) error {
 	if l == nil {
@@ -121,13 +133,19 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	defer finish()
 	q := l.sessionPendingQueue(sessionID)
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(wake))
+	if p := pending.env.PhaseEntryPrompt; p != nil {
+		ticket.SetPhaseEntryPrompt(p.RunID, p.PhaseID, p.EntryID)
+	}
 	pending.queue, pending.ticket = q, ticket
+	pending.workflowRelease = workflowRelease
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
-		if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
-			pending.runID, pending.revision = run.ID, run.Revision
+		if pending.runID == "" || pending.entryID <= 0 {
+			if run, vars, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
+				pending.runID, pending.entryID = run.ID, runstate.PhaseWakeFromVars(vars, run).EntryID
+			}
 		}
-	} else {
+	} else if pending.runID == "" {
 		pending.runID = l.Facts.activeRunID(ctx, sessionID)
 	}
 	pending.dedupKey = buildWakeDedupKey(sessionID, pending.runID, wake, pending.legID, pending.completingJobID, pending.leaseID, pending.env)
@@ -230,7 +248,11 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	state, reason, _ := l.Admission.decision(ctx, sessionID, dispatchWake)
+	purpose := dispatchWake
+	if pending.workflowRelease {
+		purpose = dispatchWorkflowRelease
+	}
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, purpose)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -251,7 +273,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	// Prompt execution defers actionability until the wake drains.
 	if !busy && !blocked {
 		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
-			if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(completingJobID) != "") {
+			if reason == api.WakeReasonLookupFailed {
 				l.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
 				return
 			}
@@ -294,6 +316,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		if state == api.WakeStateHeld && isOwedParentWorkerWake(wake, completingJobID) {
 			l.holdWakeUntilRelease(ctx, sessionID, pending, reason)
 			l.Waits.parkForActiveHold(ctx, sessionID)
+			return
+		}
+		if reason == api.WakeReasonLookupFailed && admErr != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, admErr)
 			return
 		}
 		pending.ticket.Record(state, reason, "", "")
@@ -455,6 +481,7 @@ func (l *Nudges) deferPromptWake(ctx context.Context, sessionID string, pending 
 	// The busy owner may have released before this enqueue.
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
 }
+
 func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, postTurn bool) {
 	if _, draining := l.pendingDrain.Load(sessionID); draining {
 		return
@@ -494,6 +521,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.drainPending(ctx, sessionID, postTurn)
 	})
 }
+
 func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return false
@@ -516,9 +544,12 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
 		return
 	}
+	reschedule := true
 	defer func() {
 		l.pendingDrain.Delete(sessionID)
-		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
+		if reschedule || !l.HasPendingLoopWakes(sessionID) {
+			l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
+		}
 	}()
 	for {
 		if l.Turns.hostTurnBlocked(ctx, sessionID) {
@@ -538,6 +569,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
+			reschedule = false
 			return
 		}
 	}

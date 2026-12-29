@@ -49,7 +49,7 @@ func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (
 		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
 			return run, nil
 		}
-		if err := m.Controls.EndUnusable(ctx, run); err != nil {
+		if err := m.Controls.EndUnusable(ctx, run.ID); err != nil {
 			return nil, err
 		}
 		return m.EnsureSessionWorkflow(ctx, sessionID)

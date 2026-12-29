@@ -24,7 +24,6 @@ const toolCheckpoint: PendingCheckpoint = {
   sessionId: "session-1",
   kind: "tool_approval",
   status: "pending",
-  issuedAt: "2026-08-03T00:00:00Z",
   tool_approval: toolApprovalFixture(),
 };
 

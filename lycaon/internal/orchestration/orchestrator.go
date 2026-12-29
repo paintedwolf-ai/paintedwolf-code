@@ -70,5 +70,4 @@ type Orchestrator interface {
 	LoadTopology(ctx context.Context, path extpacks.Source) (*TopologySpec, error)
 	Run(ctx context.Context, req RunRequest) (*RunResult, error)
 	Status(ctx context.Context, runID string) (*RunStatus, error)
-	Cancel(ctx context.Context, runID string, reason TerminationReason) error
 }

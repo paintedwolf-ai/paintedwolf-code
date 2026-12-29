@@ -18,7 +18,6 @@ type Outcome = snibtest.Outcome
 const (
 	Passes         = snibtest.Passes
 	Violates       = snibtest.Violates
-	Unresolved     = snibtest.Unresolved
 	MissesAnchor   = snibtest.MissesAnchor
 	StaleExemption = snibtest.StaleExemption
 	Fails          = snibtest.Fails

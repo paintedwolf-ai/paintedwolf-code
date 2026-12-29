@@ -94,7 +94,7 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 	if sum1 == nil || len(sum1.Attempts) != 1 || sum1.Attempts[0].SourceMatch != api.VerificationSourceMatchCurrent {
 		t.Fatalf("expected unrelated change outside complete observed set to keep VerificationSourceMatchCurrent, got %+v", sum1)
 	}
-	passed, _, _ := m.GateState(ctx, sess, history)
+	passed, _, _, _ := m.GateState(ctx, sess, history)
 	if !passed {
 		t.Fatal("expected GateState to pass before observed dependency change")
 	}
@@ -122,7 +122,7 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 		display.Attempts[0].StaleReason != sum2.Attempts[0].StaleReason || display.Attempts[0].ObservedVerdict != sum2.Attempts[0].ObservedVerdict {
 		t.Fatal("assembly lost the observed invalidation or its provenance")
 	}
-	passedAfter, repairAfter, _ := m.GateState(ctx, sess, history)
+	passedAfter, repairAfter, _, _ := m.GateState(ctx, sess, history)
 	if passedAfter || !repairAfter {
 		t.Fatalf("expected stale observed check to fail GateState (passed=%v repair=%v)", passedAfter, repairAfter)
 	}

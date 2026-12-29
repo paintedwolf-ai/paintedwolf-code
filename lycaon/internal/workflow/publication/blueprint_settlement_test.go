@@ -30,8 +30,15 @@ func TestBlueprintRebindPublishesOnePatchForCommittedRow(t *testing.T) {
 	t.Cleanup(stop)
 	row := api.Message{ID: "card", Role: api.MessageRoleSystem, Kind: api.MessageKindBlueprint, Content: "Design", Blueprint: &api.BlueprintMeta{BlueprintPath: from}}
 	testutil.FailErr(t, "append card", mgr.Transcript.Append(ctx, sessionID, row))
-	if err := mgr.Transcript.Append(ctx, sessionID, row); err == nil {
+	pending := row
+	pending.ID = "pending"
+	if err := mgr.Transcript.Append(ctx, sessionID, pending, row); err == nil {
 		t.Fatal("duplicate card committed")
+	}
+	var count int
+	testutil.FailErr(t, "check rolled back batch", database.QueryRowContext(ctx, "SELECT count(*) FROM messages WHERE id=?", pending.ID).Scan(&count))
+	if count != 0 {
+		t.Fatal("failed append left part of the batch in the transcript")
 	}
 	for range 2 {
 		testutil.FailErr(t, "rebind blueprint", mgr.Blueprints.RebindBlueprintPath(ctx, projectID, from, to))

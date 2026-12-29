@@ -107,11 +107,11 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 		}
 		return "changed", "root"
 	})
-	passed, repair, unverified := v.GateState(ctx, sess, nil)
+	passed, repair, unverified, _ := v.GateState(ctx, sess, nil)
 	if !passed || repair || unverified || reads.Load() != 1 {
 		t.Fatal("authoritative gate did not independently verify the receipt")
 	}
-	passed, repair, unverified = v.GateState(ctx, sess, nil)
+	passed, repair, unverified, _ = v.GateState(ctx, sess, nil)
 	if passed || !repair || unverified || reads.Load() != 2 {
 		t.Fatal("authoritative gate accepted a stale receipt")
 	}

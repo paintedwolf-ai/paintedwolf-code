@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -30,10 +29,6 @@ func TestCredentialFIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testin
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
-	files.index.register = noNativeCredentialRegistration
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 41}
-	}
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -94,10 +89,6 @@ func TestCredentialNestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
-	files.index.register = func(context.Context, string) func() { return func() {} }
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 42}
-	}
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

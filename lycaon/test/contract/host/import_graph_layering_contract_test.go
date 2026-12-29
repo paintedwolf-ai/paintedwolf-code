@@ -28,7 +28,7 @@ func layeringRules() []layeringRule {
 			name:         "citationmd is pure grammar",
 			fromGlob:     modulePath + "/internal/citationmd",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/hostmarker", modulePath + "/internal/verification"},
+			allowImports: []string{modulePath + "/internal/hostmarker"},
 			why:          "the citation grammar knows syntax only; evidence types and resolution stay with its callers",
 		},
 		{
@@ -39,11 +39,19 @@ func layeringRules() []layeringRule {
 			why:          "operation facts cannot import parser, executable bindings, live capabilities or domain hubs",
 		},
 		{
-			name:         "commandprogram consumes pure contracts and parsed plans only",
-			fromGlob:     modulePath + "/internal/commandprogram",
-			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface", modulePath + "/internal/policycode"},
-			why:          "evaluator ports are implemented by adapters; database, native tools, sessions and composition must not enter evaluation",
+			name:      "commandprogram consumes pure contracts and parsed plans only",
+			fromGlob:  modulePath + "/internal/commandprogram",
+			forbidden: modulePath + "/internal/",
+			// descriptors is an enforced resource leaf (depending only on workcount);
+			// shared OS-pipe polling stays there instead of duplicating poll(2) or
+			// coupling command evaluation to the executor.
+			allowImports: []string{
+				modulePath + "/internal/toolcontract",
+				modulePath + "/internal/commandsurface",
+				modulePath + "/internal/policycode",
+				modulePath + "/internal/descriptors",
+			},
+			why: "evaluator ports are implemented by adapters; database, native tools, sessions and composition must not enter evaluation",
 		},
 
 		{

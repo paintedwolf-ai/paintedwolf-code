@@ -30,10 +30,14 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 			}
 			testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
 			job := "job-" + parent
+			holdReason := ""
+			if status == api.WorkerStatusHeld {
+				holdReason = "pause"
+			}
 			_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-				(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-				VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
-				job, testdbseed.DefaultProjectID, parent, string(status))
+				(id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at)
+				VALUES (?, ?, ?, 'implementer', ?, ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
+				job, testdbseed.DefaultProjectID, parent, string(status), holdReason)
 			testutil.FailErr(t, "insert worker job", err)
 			if delivered {
 				_, err = database.ExecContext(t.Context(), `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES (?, '2026-05-01T12:01:00Z')`, job)

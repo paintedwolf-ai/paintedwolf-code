@@ -28,7 +28,7 @@ The decision engine chooses which loadable tools join each turn's first model ca
 
 ## Run control
 
-Each `WorkflowRun` has a revision used for compare-and-swap. A human action names the revision it displayed, so a transition cannot land on a phase that changed while the person was deciding. Workflow controls such as plans, coverage, gates, approvals, and reviewer rosters are host-owned; no agent tool writes them.
+Each `WorkflowRun` has a revision used for compare-and-swap. A human action names the revision it displayed, so a transition cannot land on a phase that changed while the person was deciding. One evaluation (`phases.Service.EvaluateTransition`) decides every transition and lists each check it must pass, with its reason when it is not met. Every path that moves a run enforces that answer under the run's lock. The holds that park the coordinator, the guards on its tools, and the gates its prompt lists use the same checks. A check whose source could not be read is unknown: it never lets a run through, and the prompt says so instead of calling the gate failed. Whether a Blueprint can be approved is evaluated from its current content each time it is asked, and the run view names what the Blueprint still lacks. Workflow controls such as plans, coverage, gates, approvals, and reviewer rosters are host-owned; no agent tool writes them.
 
 Root replacement, child start, and lineage cancellation are atomic, and state commits before any projection updates. The active leaf run determines the phase graph, gates, and tool policy, and a terminal outcome restores the posture captured before the run started. Each run stores its resolved definition at admission, so later edits apply only to future runs.
 

@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -272,8 +271,12 @@ func holdReplayCredentialRotation(t *testing.T, files *credentialFiles, root, ro
 	testutil.FailErr(t, "settle previous credential", awaitCredentials(t.Context(), files))
 	testutil.FailErr(t, "rotate synthetic credential", os.WriteFile(path, []byte("API_TOKEN="+rotated+"\n"), 0o600))
 	armed.Store(true)
-	publishToCredentialIndex(t, files, repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"},
+	// Another caller finds the change and holds its read.
+	reading := make(chan error, 1)
+	go func() { reading <- awaitCredentials(t.Context(), files) }()
+	t.Cleanup(func() {
+		resume()
+		<-reading
 	})
 	return started, resume
 }

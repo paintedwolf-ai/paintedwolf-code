@@ -66,6 +66,10 @@ func (v ResultViews) runScanPack(
 	if err != nil {
 		return "", err
 	}
+	scope, err := v.resolveCallerScope(ctx, tctx)
+	if err != nil {
+		return "", err
+	}
 	completion, _ := args["completion"].(string)
 	waits := strings.TrimSpace(completion) == "summary"
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
@@ -78,11 +82,12 @@ func (v ResultViews) runScanPack(
 			tctx.Effects.Out.OwnerRef = ids[0]
 		}
 		if !waits {
-			return v.scanPackReceipt(ctx, ids, ReceiptOptions{})
+			return v.scanPackReceipt(ctx, ids, ReceiptOptions{scope: scope})
 		}
-		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]))
+		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]), scope)
 	}
-	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories, sessionID)
+	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories,
+		scanbase.FullScanContext{SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID)})
 	if err != nil {
 		return "", err
 	}
@@ -90,9 +95,29 @@ func (v ResultViews) runScanPack(
 		tctx.Effects.Out.OwnerRef = pass.ID
 	}
 	if !waits {
-		return v.FullPassReceipt(ctx, pass, ReceiptOptions{})
+		return v.fullPassReceiptFromSnapshot(ctx, pass, ReceiptOptions{scope: scope}, rejectFmt)
 	}
-	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]))
+	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]), scope, rejectFmt)
+}
+
+func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback scanbase.FullPass, options ReceiptOptions, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
+	if v.FullPasses != nil && fallback.ID != "" {
+		snap, err := v.FullPasses.FullPassForReceipt(ctx, fallback.ID)
+		if err != nil {
+			return "", err
+		}
+		if snap == nil {
+			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
+				Code: policycode.ScanPassNotFound,
+				Data: map[string]any{"pass_id": fallback.ID},
+			}, rejectFmt)
+		}
+		options.scanPaths = snap.ScanPaths
+		out, err := v.FullPassReceipt(ctx, snap.Pass, options)
+		return out, scanbase.MapDrilldownReject(err, rejectFmt)
+	}
+	out, err := v.FullPassReceipt(ctx, fallback, options)
+	return out, scanbase.MapDrilldownReject(err, rejectFmt)
 }
 
 // scanRootDisplay renders the scan root the way the model addresses the
@@ -106,12 +131,12 @@ func scanRootDisplay(tctx tools.ToolContext) string {
 	return "@" + active.Label
 }
 
-func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration) (string, error) {
+func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration, scope CallerScope, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	latest, waitErr := v.waitForFullPass(waitCtx, pass.ID)
 	cancel()
 	if waitErr == nil {
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{})
+		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{scope: scope}, rejectFmt)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -120,12 +145,12 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 		if latest.ID == "" {
 			latest = pass
 		}
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{waitTimedOut: true})
+		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope}, rejectFmt)
 	}
 	return "", waitErr
 }
 
-func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, timeout time.Duration) (string, error) {
+func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, timeout time.Duration, scope CallerScope) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	completedIDs, waitErr := v.waitForScanPack(waitCtx, ids)
 	cancel()
@@ -133,13 +158,13 @@ func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, t
 		ids = completedIDs
 	}
 	if waitErr == nil {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{})
+		return v.scanPackReceipt(ctx, ids, ReceiptOptions{scope: scope})
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{waitTimedOut: true})
+		return v.scanPackReceipt(ctx, ids, ReceiptOptions{waitTimedOut: true, scope: scope})
 	}
 	return "", waitErr
 }
@@ -181,7 +206,7 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 }
 
 // requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
-func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, sessionID string) (scanbase.FullPass, error) {
+func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, bind scanbase.FullScanContext) (scanbase.FullPass, error) {
 	scanners := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
 	if len(scanners) == 0 {
 		return scanbase.FullPass{}, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
@@ -190,5 +215,5 @@ func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerReg
 	for _, meta := range scanners {
 		scannerIDs = append(scannerIDs, meta.ID)
 	}
-	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, scanbase.FullScanContext{SessionID: sessionID})
+	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, bind)
 }

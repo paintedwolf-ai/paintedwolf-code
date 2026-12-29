@@ -71,7 +71,6 @@ func FindingsHandler(gates RecordFindingGates, store findings.Store, scopeKey Fi
 		}
 		if appended {
 			status = "appended"
-			findings.NotifyAppendObservers(ctx, findings.AppendEvent{SessionID: rootSession})
 		}
 
 		raw, _ := literaljson.Marshal(map[string]any{"status": status, "kind": "note"})

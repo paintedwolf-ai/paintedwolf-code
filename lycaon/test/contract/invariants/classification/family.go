@@ -14,7 +14,7 @@ import (
 
 // Family is the classification rule table.
 var Family = invariants.Family{Name: "classification", Invariants: []invariants.Invariant{
-	{Name: "coverage-issue-reasons-follow-typed-checks", Anchors: []invariants.Anchor{
+	{Name: "coverage-issue-reasons-follow-typed-checks", Claim: "A coverage issue names a storage, watcher or permission cause only where a typed error check established it.", Anchors: []invariants.Anchor{
 		invariants.Decl("internal/projectroot", "CoverageIssue"),
 		invariants.Decl("internal/projectroot", "CoverageReasonScreeningIncomplete"),
 	}, Check: coverageIssueReasonsFollowTypedChecks},
@@ -36,7 +36,8 @@ func coverageIssueReasonsFollowTypedChecks(r *invariants.Run) {
 	}
 	literals := 0
 	for _, pkg := range r.TypedPackages("internal", "cmd", "pkg") {
-		for _, file := range pkg.Syntax() {
+		for i, file := range pkg.Syntax() {
+			f := pkg.Files[i]
 			var stack []ast.Node
 			ast.Inspect(file, func(n ast.Node) bool {
 				if n == nil {
@@ -52,10 +53,10 @@ func coverageIssueReasonsFollowTypedChecks(r *invariants.Run) {
 				reason := literalReason(pkg, lit)
 				switch {
 				case reason == nil:
-					r.ReportAt(lit.Pos(), "a coverage issue must name a constant reason")
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "a coverage issue must name a constant reason")
 				case constant.Compare(reason, token.EQL, fallback.Val()):
 				case !underTypedErrorCheck(pkg, stack):
-					r.ReportAt(lit.Pos(), "coverage reason %s is named without an errors.Is or errors.As test of its cause", reason.ExactString())
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "coverage reason %s is named without an errors.Is or errors.As test of its cause", reason.ExactString())
 				}
 				return true
 			})

@@ -31,23 +31,17 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 		ParentSessionID:       "sess-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         branchRoot,
+		WorkerFolders:         testbaseline.Folders(t, branchRoot),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		WorkspaceBaselinePath: raw,
 		Status:                api.WorkerStatusComplete,
 	}
 
+	testbaseline.RecordBranch(t, "root", primary, branchRoot)
 	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"main.go"})
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
-	if len(got.Conflicts) != 0 {
-		t.Fatalf("conflicts=%v want none (noop)", got.Conflicts)
-	}
-	if len(got.CleanPaths) != 1 || got.CleanPaths[0] != "main.go" {
-		t.Fatalf("clean=%v", got.CleanPaths)
-	}
-	if len(got.MergeResults) != 0 {
-		t.Fatalf("must not write merge content for missing branch, got %+v", got.MergeResults)
+	if err == nil || len(got.CleanPaths)+len(got.MergeResults)+len(got.DeletedPaths) != 0 {
+		t.Fatalf("missing folder yielded assessment %+v, err=%v", got, err)
 	}
 
 	after, err := os.ReadFile(filepath.Join(primary, "main.go"))
@@ -57,7 +51,7 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 	}
 }
 
-func TestAssessPromotePaths3WayMissingBranchConflictsWhenPrimaryMoved(t *testing.T) {
+func TestAssessPromotePaths3WayMissingBranchFailsWhenPrimaryMoved(t *testing.T) {
 	primary := t.TempDir()
 	branchRoot := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-missing")
 	baseBody := "base\n"
@@ -72,17 +66,13 @@ func TestAssessPromotePaths3WayMissingBranchConflictsWhenPrimaryMoved(t *testing
 	task := &api.WorkerTask{
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         branchRoot,
+		WorkerFolders:         testbaseline.Folders(t, branchRoot),
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
 		WorkspaceBaselinePath: raw,
 	}
 
 	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, []string{"a.go"})
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
-	if len(got.Conflicts) != 1 {
-		t.Fatalf("conflicts=%v want one", got.Conflicts)
-	}
-	if got.Conflicts[0].Reason != api.WorkerPromoteReasonBranchMissing {
-		t.Fatalf("reason=%q want %q", got.Conflicts[0].Reason, api.WorkerPromoteReasonBranchMissing)
+	if err == nil || len(got.CleanPaths)+len(got.MergeResults)+len(got.DeletedPaths) != 0 {
+		t.Fatalf("missing folder yielded assessment %+v, err=%v", got, err)
 	}
 }

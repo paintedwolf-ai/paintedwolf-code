@@ -31,18 +31,6 @@ func (d layeredSurveyDirEntry) Mode() fs.FileMode          { return d.mode }
 func (d layeredSurveyDirEntry) ModTime() time.Time         { return d.mod }
 func (d layeredSurveyDirEntry) Sys() any                   { return nil }
 
-// OverlayWorkspaceDivergencePaths returns workspace divergence paths without a baseline: O(changed)
-// from a mounted view's consumer.Engine, and from a materialized view's stat manifest, which
-// reads only files whose stat differs.
-func OverlayWorkspaceDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
-	eng, ok := consumer.LookupBranchEngine(branchRoot)
-	if !ok || eng == nil {
-		return materializedDivergencePaths(ctx, branchRoot)
-	}
-	paths, err := eng.DivergenceRelativePaths(ctx, "")
-	return paths, true, err
-}
-
 func inventoryItemToSurveyEntry(branchRoot, childRel string, item consumer.InventoryEntry) sandbox.SurveyEntry {
 	name := filepath.Base(filepath.FromSlash(childRel))
 	mode := item.Mode

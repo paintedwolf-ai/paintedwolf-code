@@ -2,11 +2,13 @@ package recovery
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +58,23 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 	if cfg.CurrentBootID == "" {
 		cfg.CurrentBootID = "boot-default"
 	}
-	c := &Coordinator{
+	c := coordinatorPaths(cfg)
+	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir, c.landingsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
+		}
+	}
+	c.ensureSpaceReserve()
+	if c.cfg.GitStore != nil {
+		if err := reconcileOrphanedCheckpointLeases(c); err != nil {
+			slog.Warn("recovery: skipped startup checkpoint lease reconciliation", "root", c.cfg.RootDir, "err", err)
+		}
+	}
+	return c, nil
+}
+
+func coordinatorPaths(cfg CoordinatorConfig) *Coordinator {
+	return &Coordinator{
 		cfg:            cfg,
 		journalsDir:    filepath.Join(cfg.RootDir, "journals"),
 		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
@@ -65,17 +83,14 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		landingsDir:    filepath.Join(cfg.RootDir, "landings"),
 		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
 	}
-	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir, c.landingsDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
-		}
-	}
-	c.ensureSpaceReserve()
-	return c, nil
 }
 
-// RootDir returns the coordinator's persistent storage root.
-func (c *Coordinator) RootDir() string { return c.cfg.RootDir }
+// ReadWorkerParents checks an existing preparation for a read-only survey
+// without starting recovery or reconciling the store's leases.
+func ReadWorkerParents(ctx context.Context, store *checkpoint.Store, worker string, ids []string) (StackedParents, error) {
+	c := coordinatorPaths(CoordinatorConfig{RootDir: filepath.Dir(store.RootDir()), CheckpointStore: store})
+	return c.WorkerParents(ctx, worker, ids)
+}
 
 // CheckpointStore returns the store this coordinator validates, retains and collects.
 func (c *Coordinator) CheckpointStore() *checkpoint.Store { return c.cfg.CheckpointStore }

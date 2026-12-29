@@ -12,17 +12,25 @@ import (
 // ErrSourceConfigUnreadable reports a source config that Git itself would refuse.
 var ErrSourceConfigUnreadable = errors.New("privategit: source repository config is not valid Git config")
 
+// WorktreeKind determines which file metadata Git can compare to its index.
+type WorktreeKind uint8
+
+const (
+	CopiedWorktree WorktreeKind = iota
+	MountedWorktree
+)
+
 // privateGitBaseConfig is the host's own setting for every private repository.
-// A view's files carry the source's size and modification time but their own inode and change
-// time, so the index trusts only the first two; otherwise a worker's first status reads every file.
-// Git still re-reads an entry whose time is not older than the index, so an edit in the second the
-// index was written is caught. A change that keeps both the size and the whole-second time, such as
-// a same-size replacement that restores the old timestamp, is not.
-const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n\tcheckStat = minimal\n\ttrustctime = false\n[gc]\n\tauto = 0\n"
+const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n[gc]\n\tauto = 0\n"
+
+// A mount presents its own inode and change time. Comparing them to the source index
+// opens every file on first status. Git still reads entries as new as the index, but
+// the reduced check can miss a same-size edit with the same whole-second mtime.
+const mountedStatConfig = "[core]\n\tcheckStat = minimal\n\ttrustctime = false\n"
 
 // SanitizeGitConfig rewrites a source repository's config for a private repository: it keeps
 // only the keys config.PrivateGitConfig allows, written out afresh, then the host's base settings.
-func SanitizeGitConfig(raw []byte) ([]byte, error) {
+func SanitizeGitConfig(raw []byte, kind WorktreeKind) ([]byte, error) {
 	allowed, err := privateGitConfigAllowlist()
 	if err != nil {
 		return nil, err
@@ -49,6 +57,9 @@ func SanitizeGitConfig(raw []byte) ([]byte, error) {
 		out.WriteByte('\n')
 	}
 	out.WriteString(privateGitBaseConfig)
+	if kind == MountedWorktree {
+		out.WriteString(mountedStatConfig)
+	}
 	return []byte(out.String()), nil
 }
 

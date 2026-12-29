@@ -43,40 +43,6 @@ func TestPlanReviewAdvisoryOnly(t *testing.T) {
 	}
 }
 
-func TestSimpleInspectorCheckGates(t *testing.T) {
-	dir := t.TempDir()
-	store := NewJSONLStore(DefaultEvidenceDir)
-	ins := NewSimpleInspector(store)
-	ins.ProjectDir = func(context.Context, string) (string, error) { return dir, nil }
-	ctx := context.Background()
-	delegationID := "dep-1"
-	taskID := "task-1"
-
-	result, err := ins.CheckGates(ctx, delegationID, []string{taskID}, nil)
-	testutil.FailErr(t, "ins.CheckGates failed", err)
-	if result.OK {
-		t.Fatal("expected missing verify evidence")
-	}
-
-	if err := store.Append(ctx, dir, evidence.Record{
-		GateType:    string(evidence.GateTypeVerify),
-		RunID:       delegationID,
-		Slot:        taskID,
-		GateVerdict: string(evidence.GateVerdictPassed),
-		Artifacts: map[string]any{
-			"command":   "go test ./...",
-			"exit_code": 0,
-		},
-	}); err != nil {
-		testutil.FailErr(t, "store.Append verify evidence", err)
-	}
-	result, err = ins.CheckGates(ctx, delegationID, []string{taskID}, nil)
-	testutil.FailErr(t, "ins.CheckGates failed", err)
-	if !result.OK {
-		t.Fatalf("expected gates ok: missing=%v errors=%v", result.Missing, result.Errors)
-	}
-}
-
 func TestJSONLStoreAppendRead(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "proj")
 	store := NewJSONLStore(DefaultEvidenceDir)

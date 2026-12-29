@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -91,20 +92,24 @@ func TestHostObligationHeldWhileTopologyPhaseIsRunning(t *testing.T) {
 	if !held {
 		t.Fatal("an incomplete topology-bound phase must hold the coordinator")
 	}
-	if kinds := mgr.Obligations.HostObligationHoldKinds(ctx, "sess-1"); len(kinds) != 1 || kinds[0] != topologyHostHoldKind {
-		t.Fatalf("hold kinds = %#v want [%s]", kinds, topologyHostHoldKind)
+	if kinds := mgr.Obligations.HostObligationHoldKinds(ctx, "sess-1"); len(kinds) != 1 || kinds[0] != workflowphases.TopologyObligation {
+		t.Fatalf("hold kinds = %#v want [%s]", kinds, workflowphases.TopologyObligation)
 	}
 
-	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races"} {
-		testutil.FailErr(t, "complete hunt stage", mgr.Phases.MarkTopologyStageComplete(ctx, run.ID, stage, stage, ""))
-	}
+	testutil.FailErr(t, "complete hunt stages", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{
+		"hunt_correctness": "hunt_correctness", "hunt_edges": "hunt_edges", "hunt_races": "hunt_races",
+	}, seedStageWorkers(t, mgr, run.ID, "hunt_correctness", "hunt_edges", "hunt_races"), ""))
+	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
+	testutil.FailErr(t, "advance after hunt", err)
 	held, err = mgr.Obligations.HostObligationHeld(ctx, "sess-1")
 	testutil.FailErr(t, "read triage hold", err)
 	if !held {
 		t.Fatal("the next incomplete topology-bound phase must keep the coordinator held")
 	}
 
-	testutil.FailErr(t, "complete triage stage", mgr.Phases.MarkTopologyStageComplete(ctx, run.ID, "triage", "triaged", ""))
+	testutil.FailErr(t, "complete triage stage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"triage": "triaged"}, seedStageWorkers(t, mgr, run.ID, "triage"), ""))
+	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
+	testutil.FailErr(t, "advance after triage", err)
 	held, err = mgr.Obligations.HostObligationHeld(ctx, "sess-1")
 	testutil.FailErr(t, "read approval hold", err)
 	if held {

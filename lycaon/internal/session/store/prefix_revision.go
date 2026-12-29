@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 // maxBoundedSuffixRows caps how many rows with seq > SinceSeq PrefixRevision
@@ -38,44 +38,20 @@ type PrefixRevisionProof struct {
 	OriginMutated  bool
 }
 
-const (
-	prefixMinOrdSQL   = `SELECT ord FROM messages WHERE session_id = ? ORDER BY ord ASC LIMIT 1`
-	prefixMaxOrdSQL   = `SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1`
-	prefixBoundRowSQL = `SELECT id, seq, content, COALESCE(tool_calls_json, '')
-FROM messages WHERE session_id = ? AND ord = ? LIMIT 1`
-	prefixMaxSeqSQL = `SELECT seq FROM messages WHERE session_id = ? AND seq > 0 ORDER BY seq DESC LIMIT 1`
-	// Explicit "seq > 0" matches partial index idx_messages_session_seq
-	// (messages(session_id, seq) WHERE seq > 0) so SQLite uses an indexed range
-	// seek in ORDER BY seq ASC order without TEMP B-TREE sorting.
-	// Omitting "ord <= ?" from SQL and binding maxBoundedSuffixRows as the
-	// LIMIT bounds work to that many index entries even when thousands of
-	// later appends exist.
-	prefixSinceSeqRowsSQL = `SELECT ord FROM messages WHERE session_id = ? AND seq > 0 AND seq > ? ORDER BY seq ASC LIMIT ?`
-)
-
-func hasOriginMutationInBoundedIndexScan(ctx context.Context, tx *sql.Tx, query string, sessionID string, since, boundOrd int64) (bool, error) {
-	rows, err := tx.QueryContext(ctx, query, sessionID, since, maxBoundedSuffixRows)
+func originMutatedSince(ctx context.Context, queries *db.Queries, sessionID string, since, boundOrd int64) (bool, error) {
+	ords, err := queries.ListMessageOrdsChangedSince(ctx, db.ListMessageOrdsChangedSinceParams{
+		SessionID: sessionID, SinceSeq: since, MaxRows: maxBoundedSuffixRows,
+	})
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = rows.Close() }()
-	count := 0
-	for rows.Next() {
-		var ord int64
-		if err := rows.Scan(&ord); err != nil {
-			return false, err
-		}
-		count++
+	for _, ord := range ords {
 		if ord <= boundOrd {
 			return true, nil
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	// Fail closed if the bounded cap was reached (many later writes since capture)
-	// so we never scan O(N) suffix rows.
-	return count >= maxBoundedSuffixRows, nil
+	// Later rows beyond the cap were never read, so they count as a change.
+	return len(ords) >= maxBoundedSuffixRows, nil
 }
 
 // PrefixRevision verifies persisted origin-prefix content integrity in one
@@ -94,17 +70,18 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	queries := s.core.queries.WithTx(tx)
 	var out PrefixRevisionProof
 
 	// 1. Indexed O(log N) minOrd seek via idx_messages_session_ord.
-	if err := tx.QueryRowContext(ctx, prefixMinOrdSQL, id).Scan(&out.MinOrd); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if out.MinOrd, err = queries.GetFirstMessageOrd(ctx, id); err != nil && !db.IsNoRows(err) {
 		return PrefixRevisionProof{}, err
 	}
 
 	// 2. Resolve boundOrd via indexed O(log N) maxOrd seek when not explicitly supplied.
 	boundOrd := q.BoundOrd
 	if boundOrd <= 0 {
-		if err := tx.QueryRowContext(ctx, prefixMaxOrdSQL, id).Scan(&boundOrd); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if boundOrd, err = queries.GetSessionTailMessageOrd(ctx, id); err != nil && !db.IsNoRows(err) {
 			return PrefixRevisionProof{}, err
 		}
 	}
@@ -115,25 +92,23 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 	if boundOrd == 0 {
 		out.PrefixPresent = true
 	} else {
-		var rowID, content, toolCallsJSON string
-		var rowSeq int64
-		err := tx.QueryRowContext(ctx, prefixBoundRowSQL, id, boundOrd).Scan(&rowID, &rowSeq, &content, &toolCallsJSON)
+		row, err := queries.GetMessageRevisionAtOrd(ctx, db.GetMessageRevisionAtOrdParams{SessionID: id, Ord: boundOrd})
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		case db.IsNoRows(err):
 			out.PrefixPresent = false
 		case err != nil:
 			return PrefixRevisionProof{}, err
 		default:
 			out.PrefixPresent = true
 			h := sha256.New()
-			fmt.Fprintf(h, "%s\x00%d\x00%s\x00%s", rowID, rowSeq, content, toolCallsJSON)
+			fmt.Fprintf(h, "%s\x00%d\x00%s\x00%s", row.ID, row.Seq, row.Content, row.ToolCallsJson)
 			out.BoundRowDigest = fmt.Sprintf("%x", h.Sum(nil)[:12])
 		}
 	}
 
 	// 4. Capture or verify transcript content mutation clock (seq) via bounded indexed seek.
 	if !q.VerifySince {
-		if err := tx.QueryRowContext(ctx, prefixMaxSeqSQL, id).Scan(&out.CaptureSeq); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if out.CaptureSeq, err = queries.GetLatestMessageSeq(ctx, id); err != nil && !db.IsNoRows(err) {
 			return PrefixRevisionProof{}, err
 		}
 		return out, nil
@@ -141,7 +116,7 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 
 	out.CaptureSeq = q.SinceSeq
 	if boundOrd > 0 {
-		mutated, err := hasOriginMutationInBoundedIndexScan(ctx, tx, prefixSinceSeqRowsSQL, id, q.SinceSeq, boundOrd)
+		mutated, err := originMutatedSince(ctx, queries, id, q.SinceSeq, boundOrd)
 		if err != nil {
 			return PrefixRevisionProof{}, err
 		}

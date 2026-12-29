@@ -19,6 +19,7 @@ func runReach(args []string, out io.Writer) error {
 	report := fs.String("report", "", "report only package paths matching this pattern")
 	skip := fs.String("skip", "", "comma-separated patterns for test-support package paths")
 	schema := fs.String("schema", "", "schema file whose tables need a reader")
+	queried := fs.String("queried", "", "comma-separated embedded schema variables whose tables users query themselves")
 	scope := fs.String("scope", "", "comma-separated package patterns judged even when no root imports them")
 	configFields := fs.Bool("config-fields", false, "report YAML keys the product decodes but never reads")
 	product := fs.String("product", "", "comma-separated main packages that ship to users")
@@ -28,7 +29,7 @@ func runReach(args []string, out io.Writer) error {
 		return err
 	}
 	cfg := reach.Config{
-		Dir: *dir, Patterns: fs.Args(), Scope: splitList(*scope), GOOS: splitList(*goos), Tags: splitList(*tags), Schema: *schema,
+		Dir: *dir, Patterns: fs.Args(), Scope: splitList(*scope), GOOS: splitList(*goos), Tags: splitList(*tags), Schema: *schema, Queried: splitList(*queried),
 		Product: splitList(*product), ConfigFields: *configFields,
 	}
 	if *report != "" {

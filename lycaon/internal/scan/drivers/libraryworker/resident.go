@@ -38,6 +38,7 @@ func startResident(ctx context.Context, priority exec.ProcessPriority) (*residen
 		ProcessPriority: priority,
 	}, stdoutWriter, stderr)
 	if err != nil {
+		_ = stdinReader.Close()
 		_ = stdinWriter.Close()
 		_ = stdoutWriter.Close()
 		return nil, fmt.Errorf("start library scan worker: %w", err)
@@ -48,6 +49,7 @@ func startResident(ctx context.Context, priority exec.ProcessPriority) (*residen
 		defer close(pipesClosed)
 		<-pipeline.Done()
 		// Unblock pending exchanges when the worker exits.
+		_ = stdinReader.Close()
 		_ = stdinWriter.Close()
 		_ = stdoutWriter.Close()
 	}()

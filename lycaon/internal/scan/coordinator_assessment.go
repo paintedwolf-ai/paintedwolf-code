@@ -9,6 +9,9 @@ import (
 // A cadence assessment covers the union of its scanners' deltas. Each member
 // retains its own target and trigger without redefining that immutable group.
 func (c *CoordinatorImpl) ensureEnqueueAssessment(ctx context.Context, req EnqueueRequest, member AssessmentDraft) error {
+	if req.MultiRootPass && req.Assessment == nil && req.AssessmentID != "" {
+		return nil
+	}
 	draft := member
 	if req.Assessment != nil {
 		draft = *req.Assessment

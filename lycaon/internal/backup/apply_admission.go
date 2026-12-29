@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
-	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func loadPendingRestore(configDir string) (*pendingRestore, error) {
@@ -56,7 +55,7 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 	for _, fe := range marker.Files {
 		validKind := fe.Kind == fileKindRegular || fe.Kind == fileKindSymlink
 		validMode := fe.Mode&^uint32(0o777) == 0
-		if !validKind || !validMode || sandbox.HasParentTraversal(fe.RelPath) || !restorableArchivePath(fe.RelPath, marker.RetainedBranchTrees) {
+		if !validKind || !validMode || !restorableArchivePath(fe.RelPath, marker.RetainedBranchTrees) {
 			return nil, fmt.Errorf("refusing marker path %q — not a restorable durable file", fe.RelPath)
 		}
 		if _, duplicate := pendingSet[fe.RelPath]; duplicate {
@@ -85,10 +84,13 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		}
 		stagedFiles[fe.RelPath] = src
 	}
+	if err := validateNoPathPrefixConflicts(pendingSet); err != nil {
+		return nil, err
+	}
 
 	dirSet := make(map[string]struct{}, len(marker.ReplaceRelDirs))
 	for _, dir := range marker.ReplaceRelDirs {
-		if sandbox.HasParentTraversal(dir) || !RestorableRelDir(dir) {
+		if !RestorableRelDir(dir) {
 			return nil, fmt.Errorf("refusing directory %q — not a restorable durable directory", dir)
 		}
 		if _, duplicate := dirSet[dir]; duplicate {
@@ -104,7 +106,7 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 
 	deleteSet := make(map[string]struct{}, len(marker.DeleteRelPaths))
 	for _, rel := range marker.DeleteRelPaths {
-		if sandbox.HasParentTraversal(rel) || !RestorableRelPath(rel) || rel == storeRelPath {
+		if !RestorableRelPath(rel) || rel == storeRelPath {
 			return nil, fmt.Errorf("refusing delete path %q — not an absent restorable durable file", rel)
 		}
 		if _, installs := pendingSet[rel]; installs {
@@ -133,13 +135,22 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		appliedSet[rel] = struct{}{}
 	}
 
+	requiredDirs, err := requiredRetainedDirs(marker.RetainedBranchTrees, func(rel string) (string, bool) {
+		p, ok := stagedFiles[rel]
+		return p, ok
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	restore := &pendingRestore{
-		markerPath:  markerPath,
-		marker:      marker,
-		pendingSet:  pendingSet,
-		stagedFiles: stagedFiles,
-		applied:     applied,
-		appliedSet:  appliedSet,
+		markerPath:   markerPath,
+		marker:       marker,
+		pendingSet:   pendingSet,
+		stagedFiles:  stagedFiles,
+		requiredDirs: requiredDirs,
+		applied:      applied,
+		appliedSet:   appliedSet,
 	}
 	if err := restore.loadProgress(); err != nil {
 		return nil, err
@@ -220,9 +231,9 @@ func validateStagedRestoreFile(root, rel string) (string, error) {
 		return "", err
 	}
 	current := root
-	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	parts := strings.Split(rel, "/")
 	for i, part := range parts {
-		current = filepath.Join(current, filepath.FromSlash(part))
+		current = filepath.Join(current, part)
 		info, statErr := os.Lstat(current)
 		if statErr != nil {
 			return "", statErr

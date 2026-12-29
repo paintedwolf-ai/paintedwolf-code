@@ -31,6 +31,12 @@ func TestScanReadRequiresPersistedAuthorityFacts(t *testing.T) {
 	if got != nil || !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("read missing authority = %+v, %v; want missing-row error", got, err)
 	}
+	// The folder is in the scan's own row, whatever became of its results.
+	for id, want := range map[string]string{record.ID: record.CanonicalPath, "gone": ""} {
+		if folder, err := store.Reads.Folder(t.Context(), id); err != nil || folder != want {
+			t.Errorf("folder of scan %q = %q, %v, want %q", id, folder, err, want)
+		}
+	}
 }
 
 func TestIncrementalBaseBreaksTimestampTiesByAdmission(t *testing.T) {
@@ -62,7 +68,7 @@ func TestIncrementalBaseBreaksTimestampTiesByAdmission(t *testing.T) {
 		testutil.FailErr(t, "store base rollup", store.tx.queries.PutFindingRollup(t.Context(), db.PutFindingRollupParams{
 			FindingSetID: id, RollupJson: string(rollup),
 		}))
-		testutil.FailErr(t, "refresh base assessment", refreshAssessmentRollup(t.Context(), store.tx.queries, record.AssessmentID))
+		testutil.FailErr(t, "refresh base assessment", refreshAssessmentRollup(t.Context(), store.tx.queries, store.Series, record.AssessmentID))
 	}
 	increment := authorityScan("increment", "assessment-increment", root, "snapshot-next", "sast", api.ScanTargetPaths, nil)
 	testutil.FailErr(t, "insert incremental scan", store.Runs.Insert(t.Context(), increment, []string{"changed.go"}, "snapshot-base"))

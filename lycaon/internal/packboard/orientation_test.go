@@ -1,6 +1,8 @@
 package packboard_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -189,6 +191,9 @@ func TestFormatScansLineCompleteShowsRuleWarning(t *testing.T) {
 	if !strings.Contains(line, "warn:") || !strings.Contains(line, "1 analysis limitation") {
 		t.Fatalf("line = %q", line)
 	}
+	if strings.Contains(line, "scan_summary") {
+		t.Fatalf("line still mentions retired scan_summary: %q", line)
+	}
 }
 
 func TestFormatScansLineIncludesHeadAndStaleHint(t *testing.T) {
@@ -332,7 +337,7 @@ func TestBoardOrientationNamesNoJob(t *testing.T) {
 	job := func(n int) string { return fmt.Sprintf("%08x-1111-4111-8111-111111111111", 0xabc00000+n) }
 	var tasks []api.WorkerTask
 	for i, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRebasing} {
-		tasks = append(tasks, api.WorkerTask{ID: job(i), AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: status, WorkspaceRoot: "/tmp/w", ChildSessionID: "child",
+		tasks = append(tasks, api.WorkerTask{ID: job(i), AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: status, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/w"}, ChildSessionID: "child",
 			CreatedAt: now, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"}}})
 	}
 	tasks = append(tasks, api.WorkerTask{ID: job(9), AgentType: "repo-researcher", Status: api.WorkerStatusRunning, Brief: "read it", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
@@ -415,5 +420,19 @@ func TestNamedWorkerOrientationAndPulseFingerprint(t *testing.T) {
 	}, now)
 	if fp1 == fp2 || !strings.Contains(packboard.NamedWorkerPulseSig(workers), "omitted:2") {
 		t.Fatalf("pulse fingerprint did not track workspace_state or omitted count: %s vs %s", fp1, fp2)
+	}
+}
+
+func TestEnrichSnapshotOverlayPropagatesMergePlanError(t *testing.T) {
+	wantErr := errors.New("merge plan failed")
+	snap := &api.BoardSnapshot{}
+	err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", snap, nil, func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return nil, wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("EnrichSnapshotOverlay err = %v, want %v", err, wantErr)
+	}
+	if err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", nil, nil, nil); err != nil {
+		t.Fatalf("EnrichSnapshotOverlay(nil) err = %v, want nil", err)
 	}
 }

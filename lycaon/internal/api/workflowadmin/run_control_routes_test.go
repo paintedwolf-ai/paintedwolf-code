@@ -160,12 +160,12 @@ func TestOrchestratedTopologySkipsRunsWithoutTopology(t *testing.T) {
 	f := newRoutesFixture(t, orchestrator)
 	run := f.seedRun(t, "")
 
-	testutil.FailErr(t, "recover topologies", f.handler.Topology.RecoverOrchestratedTopologies(t.Context()))
-	f.handler.Topology.StartOrchestratedTopologyForRun(t.Context(), run.SessionID, nil)
+	testutil.FailErr(t, "start topology for non-topology run", f.handler.Topology.StartOrchestratedTopologyForRun(t.Context(), run.SessionID, run))
+	testutil.FailErr(t, "start topology for nil run", f.handler.Topology.StartOrchestratedTopologyForRun(t.Context(), run.SessionID, nil))
 	if n := orchestrator.started(); n != 0 {
 		t.Fatalf("settlement started %d times for a workflow without a topology", n)
 	}
 
 	idle := newRoutesFixture(t, nil)
-	testutil.FailErr(t, "recover without orchestrator", idle.handler.Topology.RecoverOrchestratedTopologies(t.Context()))
+	testutil.FailErr(t, "start topology without orchestrator", idle.handler.Topology.StartOrchestratedTopologyForRun(t.Context(), run.SessionID, run))
 }

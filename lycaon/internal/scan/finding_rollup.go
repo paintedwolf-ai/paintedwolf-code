@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 
@@ -47,21 +48,36 @@ func rollupFindings(findings []api.SecurityFinding) findingRollup {
 	return r
 }
 
-func refreshAssessmentRollups(ctx context.Context, q *db.Queries, scanID string) error {
+func refreshAssessmentRollups(ctx context.Context, q *db.Queries, series *SeriesStore, scanID string) error {
 	ids, err := q.ScanAssessmentIDs(ctx, scanID)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := refreshAssessmentRollup(ctx, q, id); err != nil {
+		if err := refreshAssessmentRollup(ctx, q, series, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func refreshAssessmentRollup(ctx context.Context, q *db.Queries, id string) error {
-	if err := q.RefreshAssessmentComplete(ctx, id); err != nil {
+func refreshAssessmentRollup(ctx context.Context, q *db.Queries, series *SeriesStore, id string) error {
+	pass, err := readFullPassByIDWith(ctx, q, series, id)
+	if errors.Is(err, ErrCorruptPassRoots) {
+		if err := q.SetAssessmentComplete(ctx, db.SetAssessmentCompleteParams{AssessmentID: id, IsComplete: 0}); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if pass != nil {
+		var complete int64
+		if pass.EstablishesAuthority() {
+			complete = 1
+		}
+		if err := q.SetAssessmentComplete(ctx, db.SetAssessmentCompleteParams{AssessmentID: id, IsComplete: complete}); err != nil {
+			return err
+		}
+	} else if err := q.RefreshAssessmentComplete(ctx, id); err != nil {
 		return err
 	}
 	members, err := q.AssessmentRollupMembers(ctx, id)
@@ -150,12 +166,12 @@ func mergeFindingRollups(parts []findingRollup) findingRollup {
 	return out
 }
 
-func (s *FindingStore) assessmentSummary(ctx context.Context, id string, scans []api.CodeScan) (*api.BoardScanSummary, error) {
+func assessmentSummaryWith(ctx context.Context, q *db.Queries, id string, scans []api.CodeScan, pass *FullPass) (*api.BoardScanSummary, error) {
 	summary := BuildAssessmentSummary(id, scans)
 	if summary == nil {
 		return nil, nil
 	}
-	row, err := s.tx.queries.GetAssessmentRollup(ctx, id)
+	row, err := q.GetAssessmentRollup(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +185,40 @@ func (s *FindingStore) assessmentSummary(ctx context.Context, id string, scans [
 	summary.UnmappedCount = r.Unmapped
 	summary.TopLocations = r.TopLocations
 	summary.WarningSummary = r.WarningSummary
+	if pass != nil {
+		applyFullPassSummary(summary, *pass, scans)
+	}
 	return summary, nil
+}
+
+func applyFullPassSummary(summary *api.BoardScanSummary, pass FullPass, scans []api.CodeScan) {
+	if summary == nil {
+		return
+	}
+	if len(pass.Members) > summary.ScannerCount {
+		summary.ScannerCount = len(pass.Members)
+	}
+	statuses := make(map[api.CodeScanStatus]bool, len(scans)+2)
+	for _, scan := range scans {
+		statuses[scan.Status] = true
+	}
+	for _, member := range pass.Members {
+		switch member.Phase {
+		case api.FullPassMemberWaitingForScanner, api.FullPassMemberWaitingForPass:
+			statuses[api.CodeScanStatusPending] = true
+		case api.FullPassMemberNotStarted:
+			statuses[api.CodeScanStatusCanceled] = true
+		case api.FullPassMemberStarted:
+		}
+	}
+	summary.Status = aggregateAssessmentStatus(statuses)
+	if !pass.Finished() {
+		summary.CompletedAt = nil
+		summary.CoverageStatus = ""
+		return
+	}
+	summary.CompletedAt = pass.completedAt()
+	summary.CoverageStatus = pass.Coverage()
 }
 
 func assessmentWarningSummary(ctx context.Context, q *db.Queries, id string) ([]api.ScanWarningSummary, error) {

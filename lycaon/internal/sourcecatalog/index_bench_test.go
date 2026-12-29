@@ -61,7 +61,8 @@ func BenchmarkIndexRepository(b *testing.B) {
 	var stats runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&stats)
-	bytes := treeStoreBytes(reader.store.file)
+	_, bytes, err := statTreeStore(reader.store.file)
+	testutil.FailErr(b, "stat tree store", err)
 	b.Logf("index discovery: entries=%d first_answer=%s cold=%s heap=%d peak_heap=%d peak_runtime_sys=%d db_bytes=%d",
 		count, firstAnswer, cold, stats.HeapAlloc, peakHeap, peakSys, bytes)
 	b.ResetTimer()

@@ -51,9 +51,6 @@ func EnsureProjectWatch(ctx context.Context, lifetime *WatchLifetime, projectID,
 		watchRegMu.Unlock()
 		return false
 	}
-	if previous != nil {
-		previous.unbind()
-	}
 	callbacks := &workscope.Group{}
 	if previous != nil {
 		// Root replacement keeps active callbacks inside the project's drain.
@@ -65,7 +62,15 @@ func EnsureProjectWatch(ctx context.Context, lifetime *WatchLifetime, projectID,
 		w.changes.setAdmitCounter(&lifetime.batchEpoch)
 	}
 	w.changes.holdWhile(w.gitBusy, externalChangeHoldCeiling)
+	// Register the replacement observer before unbinding the previous one so
+	// no change falls between them, then transfer any waiting batch without
+	// invoking an observer under the caller's locks.
 	w.unbind = repochange.RegisterObserver(w.observe)
+	if previous != nil {
+		previous.unbind()
+		pending, first := previous.changes.closeWithoutFlush()
+		w.changes.absorb(ctx, remapPendingBatch(pending, cleaned), first)
+	}
 	watchers[key] = w
 	unusedRoots := unusedWatchRootsLocked(previous)
 	for _, root := range unusedRoots {
@@ -75,13 +80,23 @@ func EnsureProjectWatch(ctx context.Context, lifetime *WatchLifetime, projectID,
 		repochange.EnsureRoot(ctx, root.Path)
 	}
 	watchRegMu.Unlock()
-	if previous != nil {
-		previous.changes.close(ctx)
-	}
 	paths := make([]string, 0, len(cleaned))
 	for _, root := range cleaned {
 		paths = append(paths, root.Path)
 	}
 	slog.InfoContext(ctx, "project source watch bound", "project_id", projectID, "roots", paths)
 	return true
+}
+
+func remapPendingBatch(batch pendingExternalBatch, roots []RootSpec) pendingExternalBatch {
+	out := pendingExternalBatch{resync: batch.resync, headMoved: batch.headMoved}
+	if out.resync || len(batch.changes) == 0 {
+		return out
+	}
+	for _, change := range batch.changes {
+		if kept, ok := rootForPath(roots, change.root.Path); ok {
+			out.changes = append(out.changes, pendingExternalChange{root: kept, rel: change.rel})
+		}
+	}
+	return out
 }

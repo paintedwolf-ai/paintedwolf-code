@@ -216,7 +216,7 @@ func TestNewProviderForEntryAttachesItsPromptCachePolicy(t *testing.T) {
 			if err != nil {
 				testutil.FailErr(t, "new registry", err)
 			}
-			p, err := newProviderForEntry(context.Background(), entry, "key", reg.providerRetryPolicy(entry), reg.cloudflareUsage, reg.discoveryClient, nil)
+			p, err := newProviderForEntry(context.Background(), entry, "key", reg.providerRetryPolicy(entry), nil)
 			if err != nil {
 				testutil.FailErr(t, "new provider for entry", err)
 			}

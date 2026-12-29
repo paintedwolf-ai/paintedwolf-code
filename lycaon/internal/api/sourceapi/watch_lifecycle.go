@@ -9,6 +9,7 @@ func (s *Watch) Stop(ctx context.Context) {
 	}
 	s.clearAllWatchCoverage()
 	s.watchWork.Stop()
+	s.stopAllProjectWatchWork()
 	s.watches.Stop(ctx)
 }
 

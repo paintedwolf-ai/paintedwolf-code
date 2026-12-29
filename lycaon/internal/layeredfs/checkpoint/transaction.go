@@ -30,11 +30,13 @@ const (
 type TransactionStep string
 
 const (
-	StepPrepared         TransactionStep = "prepared"
-	StepOriginalRetained TransactionStep = "original-retained"
-	StepApplying         TransactionStep = "applying"
-	StepTargetMutated    TransactionStep = "target-mutated"
-	StepFilesApplied     TransactionStep = "files-applied"
+	StepPermissionsChanged TransactionStep = "permissions-changed"
+	StepPrepared           TransactionStep = "prepared"
+	StepRecordingTargets   TransactionStep = "recording-targets"
+	StepOriginalRetained   TransactionStep = "original-retained"
+	StepApplying           TransactionStep = "applying"
+	StepTargetMutated      TransactionStep = "target-mutated"
+	StepFilesApplied       TransactionStep = "files-applied"
 )
 
 // errAppliedTwice refuses a second set of changes: a transaction has one before-image and one
@@ -57,14 +59,17 @@ type TransactionConfig struct {
 	ID                    string
 	AuthorizedGitDirs     []string
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
-	Reached               func(step TransactionStep, path string) error
-	RetainLink            func(fseffect.HardLinkRequest) error
+	// ReadLanded observes the written contents before the final permissions can block reads.
+	ReadLanded func(map[string]LandedChange) error
+	Reached    func(step TransactionStep, path string) error
+	RetainLink func(fseffect.HardLinkRequest) error
 }
 
 // Transaction is the one promotion transaction. Every target effect has a durable undo before it
 // happens, a failed promotion restores the original target before it returns, and a crash leaves a
 // record that recovery rolls back. Nothing waits on a retry to complete a partial promotion.
 type Transaction struct {
+	requested     map[layeredfs.QualifiedPath]string
 	cfg           TransactionConfig
 	dir           string
 	targets       *promotionTargets
@@ -73,8 +78,6 @@ type Transaction struct {
 	keepOriginals bool
 	closed        bool
 
-	// links are the targets that were links. A name beneath one exists only once the link is replaced.
-	links map[layeredfs.QualifiedPath]bool
 	// respelled are the targets that have another target's place in another spelling. Such a target
 	// exists only while the project lists it in its own spelling.
 	respelled map[layeredfs.QualifiedPath]bool
@@ -90,6 +93,7 @@ type transactionJournal struct {
 	GitDirs      map[string]gitDirIdentity `json:"git_dirs,omitempty"`
 	Checkpoint   *journalCheckpoint        `json:"checkpoint,omitempty"`
 	Records      []string                  `json:"records,omitempty"`
+	PriorRecords map[string]string         `json:"prior_records,omitempty"`
 	PendingSlots []string                  `json:"pending_slots,omitempty"`
 	Targets      []targetUndo              `json:"targets,omitempty"`
 	Refs         []refUndo                 `json:"refs,omitempty"`
@@ -103,9 +107,12 @@ type journalCheckpoint struct {
 }
 
 type targetUndo struct {
-	Path   layeredfs.QualifiedPath `json:"path"`
-	Before targetImage             `json:"before"`
-	After  targetImage             `json:"after"`
+	ParentOnly bool                    `json:"parent_only,omitempty"`
+	BeforeID   string                  `json:"before_id,omitempty"`
+	AfterID    string                  `json:"after_id,omitempty"`
+	Path       layeredfs.QualifiedPath `json:"path"`
+	Before     targetImage             `json:"before"`
+	After      targetImage             `json:"after"`
 	// Prior are states between Before and After: a target that one change takes away and a later one
 	// makes again is absent in between.
 	Prior []targetImage `json:"prior,omitempty"`
@@ -121,6 +128,7 @@ type targetImage struct {
 	HardLinkSource *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`
 	HardLinkGroup  string                   `json:"hard_link_group,omitempty"`
 	RetainedSlot   string                   `json:"retained_slot,omitempty"`
+	body           []byte
 	identity       string
 	links          uint64
 }
@@ -171,7 +179,7 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 	for id, root := range journal.Roots {
 		roots[id] = root.Path
 	}
-	links, respelled := map[layeredfs.QualifiedPath]bool{}, map[layeredfs.QualifiedPath]bool{}
+	respelled := map[layeredfs.QualifiedPath]bool{}
 	spellings := map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
 	for i, target := range journal.Targets {
 		index[target.Path] = i
@@ -181,20 +189,14 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 			respelled[other], respelled[target.Path] = true, true
 		}
 		spellings[place] = target.Path
-		if target.Before.Kind == layeredfs.EntrySymlink {
-			links[target.Path] = true
-		}
 	}
-	targets := &promotionTargets{roots: roots, ops: &SourceOps{}}
+	targets := &promotionTargets{roots: roots}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,
-		links: links, respelled: respelled,
+		respelled: respelled,
 	}
 }
-
-// SourceOps counts what this promotion did to its target roots.
-func (txn *Transaction) SourceOps() *SourceOps { return txn.targets.ops }
 
 // RecoverTransaction rolls back a promotion a crash left in dir. It is idempotent, and a record it
 // cannot trust refuses without changing the record or any target.
@@ -241,16 +243,16 @@ func syncDirIfPresent(dir string) error {
 	return nil
 }
 
-// ApplyChanges applies exact changes the caller already decided, under this transaction's undo.
-func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
-	err := txn.applyChanges(ctx, roots, changes)
-	if err != nil {
+// ApplyChanges records all target originals, runs verify (when non-nil) before the first write,
+// and applies the caller's exact changes under this transaction's undo.
+func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
+	if err := applyTransactionChanges(ctx, txn, roots, changes, verify); err != nil {
 		return errors.Join(err, txn.rollback(context.WithoutCancel(ctx)))
 	}
 	return nil
 }
 
-func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
+func applyTransactionChanges(ctx context.Context, txn *Transaction, roots map[string]string, changes []PlannedChange, verify func() error) error {
 	if txn.closed {
 		return errors.New("checkpoint: promotion transaction is closed")
 	}
@@ -267,16 +269,25 @@ func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]strin
 	if err := txn.addTargets(changes, names); err != nil {
 		return err
 	}
-	return txn.mutateTargets(ctx, changes, nil)
+	return txn.mutateTargets(ctx, changes, verify, nil)
 }
 
-// mutateTargets makes the journal durable as applying, then mutates each target once.
-func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChange, fault func(ApplyFaultStage) error) error {
+// mutateTargets verifies recorded originals against the review before marking the journal applying,
+// then mutates each target once.
+func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChange, verify func() error, fault func(ApplyFaultStage) error) error {
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	txn.journal.Phase = transactionPhaseApplying
 	if err := txn.saveJournal(txn.journal); err != nil {
 		return err
 	}
 	if err := txn.reach(StepApplying, ""); err != nil {
+		return err
+	}
+	if err := txn.openOriginalFolders(); err != nil {
 		return err
 	}
 	txn.targets.recordPostimage = txn.recordPostimage
@@ -287,6 +298,13 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 		}
 		if err := txn.verifyRecorded(change); err != nil {
 			return err
+		}
+		if idx, ok := txn.index[change.Path]; ok {
+			after := txn.journal.Targets[idx].After
+			change.Mode = after.workingMode()
+			if change.Action == ActionWriteRegular || change.Action == ActionReplaceDirWithRegular {
+				change.MergedBytes = after.body
+			}
 		}
 		if err := txn.targets.applyPlannedChange(change); err != nil {
 			return err
@@ -300,7 +318,13 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 			}
 		}
 	}
-	return context.Cause(ctx)
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if err := txn.observeLanding(); err != nil {
+		return err
+	}
+	return txn.finishPermissions()
 }
 
 // verifyRecorded refuses a target another program changed after it was recorded. A directory an
@@ -331,13 +355,16 @@ func (target targetUndo) holds(current targetImage) bool {
 }
 
 // JoinRecords names durable files this promotion writes, before they are written, so rollback
-// removes them with the effects they describe.
+// removes new records or restores pre-existing records with the effects they describe.
 func (txn *Transaction) JoinRecords(paths ...string) error {
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("%w: record path %q", ErrInvalidManifest, path)
 		}
 		if !slices.Contains(txn.journal.Records, path) {
+			if err := backupExistingRecord(txn.dir, &txn.journal, path); err != nil {
+				return err
+			}
 			txn.journal.Records = append(txn.journal.Records, path)
 		}
 	}
@@ -367,7 +394,7 @@ func (txn *Transaction) rollback(ctx context.Context) error {
 	if journal.Phase == transactionPhasePrepared {
 		return txn.closeRecord()
 	}
-	if err := txn.validateTargets(journal); err != nil {
+	if err := txn.openForRollback(); err != nil {
 		return err
 	}
 	journal.RollingBack = true
@@ -382,14 +409,45 @@ func (txn *Transaction) rollback(ctx context.Context) error {
 		return err
 	}
 	for _, record := range journal.Records {
-		if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err := syncDirIfPresent(filepath.Dir(record)); err != nil {
+		if err := restoreOrRemoveRecord(txn.dir, journal.PriorRecords, record); err != nil {
 			return err
 		}
 	}
 	return txn.closeRecord()
+}
+
+func backupExistingRecord(txnDir string, journal *transactionJournal, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if journal.PriorRecords == nil {
+		journal.PriorRecords = make(map[string]string)
+	}
+	slot := fmt.Sprintf("record-backup-%06d", len(journal.PriorRecords))
+	if err := writeAtomicJSONOrText(txnDir, slot, raw, 0o600); err != nil {
+		return err
+	}
+	journal.PriorRecords[path] = slot
+	return nil
+}
+
+func restoreOrRemoveRecord(txnDir string, prior map[string]string, record string) error {
+	dir := filepath.Dir(record)
+	if slot, existed := prior[record]; existed {
+		raw, err := os.ReadFile(filepath.Join(txnDir, slot))
+		if err != nil {
+			return err
+		}
+		return writeAtomicJSONOrText(dir, filepath.Base(record), raw, 0o600)
+	}
+	if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDirIfPresent(dir)
 }
 
 // closeRecord drops the journal first: slots without a journal are inert, while a journal without
@@ -410,9 +468,8 @@ func (txn *Transaction) reach(step TransactionStep, path string) error {
 	return txn.cfg.Reached(step, path)
 }
 
-func (txn *Transaction) retainedDir() string   { return filepath.Join(txn.dir, "retained") }
-func (txn *Transaction) postimagesDir() string { return filepath.Join(txn.dir, "postimages") }
-func (txn *Transaction) originalsDir() string  { return filepath.Join(txn.dir, "originals") }
+func (txn *Transaction) retainedDir() string  { return filepath.Join(txn.dir, "retained") }
+func (txn *Transaction) originalsDir() string { return filepath.Join(txn.dir, "originals") }
 
 func (txn *Transaction) loadJournal() (transactionJournal, bool, error) {
 	var journal transactionJournal
@@ -424,9 +481,6 @@ func (txn *Transaction) loadJournal() (transactionJournal, bool, error) {
 		return journal, false, err
 	}
 	if err := decodeStrict(raw, &journal); err != nil {
-		return journal, true, err
-	}
-	if err := txn.foldPostimages(&journal); err != nil {
 		return journal, true, err
 	}
 	if err := txn.validateJournal(journal); err != nil {
@@ -455,7 +509,7 @@ func (txn *Transaction) saveJournal(journal transactionJournal) error {
 	if err := writeAtomicJSONOrText(txn.dir, transactionJournalName, raw, 0o600); err != nil {
 		return err
 	}
-	return os.RemoveAll(txn.postimagesDir())
+	return nil
 }
 
 func (txn *Transaction) addRoots(roots map[string]string) error {
@@ -486,6 +540,11 @@ func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChan
 	}
 	for _, path := range respelled {
 		txn.respelled[path] = true
+	}
+	txn.requested = make(map[layeredfs.QualifiedPath]string, len(plan.placed))
+	for _, placement := range plan.placed {
+		asked := placement.asked
+		txn.requested[placement.change.Path] = filepath.Join(txn.targets.roots[asked.RootID], asked.Rel)
 	}
 	return placed, plan.names, nil
 }

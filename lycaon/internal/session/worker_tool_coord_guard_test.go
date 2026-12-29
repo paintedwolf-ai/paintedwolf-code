@@ -28,8 +28,8 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	q := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	dir := t.TempDir()
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"internal/**"}}
 	_, err := q.Enqueue(context.Background(), api.WorkerTask{
@@ -61,8 +61,8 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	q := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/allowed/**"}}
 	_, err := q.Enqueue(context.Background(), api.WorkerTask{
 		ID: "job-write", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -101,8 +101,8 @@ func TestWorkerReadToolsIgnoreSuggestedPaths(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	queue := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(queue, queue.Branches)
+	queue, queueReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(queueReads, queue, queue.Branches)
 	scope := api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"docs/README.md"}}
 	parent, err := sessions.Sessions.Get(ctx, "parent")
 	testutil.FailErr(t, "read parent", err)
@@ -147,8 +147,8 @@ func readScopedWorkerManager(t *testing.T, jobID string, mode api.TaskScopeMode)
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	q := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	scope := api.TaskScope{Mode: mode, Paths: []string{"."}}
 	ctx := context.Background()
 	_, err := q.Enqueue(ctx, api.WorkerTask{
@@ -166,37 +166,6 @@ func readScopedWorkerManager(t *testing.T, jobID string, mode api.TaskScopeMode)
 	return mgr, ctx
 }
 
-func TestWorkspaceSnapshotDetectsFileChange(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "src", "a.go")
-	testutil.FailErr(t, "create directory", os.MkdirAll(filepath.Dir(path), 0o755))
-	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("v1"), 0o644))
-	baseline, err := session.SnapshotWorkspace(dir)
-	testutil.FailErr(t, "snapshot workspace", err)
-	if len(baseline) != 1 {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	testutil.FailErr(t, "change file", os.WriteFile(path, []byte("v2-longer"), 0o644))
-	changed := session.DiffWorkspaceSnapshot(dir, baseline)
-	if len(changed) != 1 || changed[0] != "src/a.go" {
-		t.Fatalf("changed = %v", changed)
-	}
-}
-
-func TestWorkspaceSnapshotWalksTree(t *testing.T) {
-	dir := t.TempDir()
-	testutil.FailErr(t, "create directory", os.MkdirAll(filepath.Join(dir, "src"), 0o755))
-	testutil.FailErr(t, "write root file", os.WriteFile(filepath.Join(dir, "index.html"), []byte("root"), 0o644))
-	testutil.FailErr(t, "write nested file", os.WriteFile(filepath.Join(dir, "src", "game.js"), []byte("game"), 0o644))
-	baseline, err := session.SnapshotWorkspace(dir)
-	testutil.FailErr(t, "snapshot workspace", err)
-	for _, rel := range []string{"index.html", "src/game.js"} {
-		if _, ok := baseline[rel]; !ok {
-			t.Fatalf("baseline missing %s: %+v", rel, baseline)
-		}
-	}
-}
-
 func TestEmptyWorkspaceBaselineIsValidAndDetectsLaterCreation(t *testing.T) {
 	dir := t.TempDir()
 	ref := testbaseline.Capture(t, "root", dir)
@@ -204,38 +173,9 @@ func TestEmptyWorkspaceBaselineIsValidAndDetectsLaterCreation(t *testing.T) {
 	testutil.FailErr(t, "open empty baseline", err)
 	defer func() { _ = baseline.Close() }()
 	testutil.FailErr(t, "write greenfield file", os.WriteFile(filepath.Join(dir, "new.go"), []byte("package new\n"), 0o644))
-	changed, err := baseline.Changes(t.Context(), []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, dir)
+	changed, err := baseline.ChangeSet(t.Context(), []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, dir)
 	testutil.FailErr(t, "compare empty baseline", err)
-	if len(changed) != 1 || changed[0] != "new.go" {
+	if len(changed) != 1 || changed[0].Path != "new.go" || changed[0].Kind != workspacebaseline.ChangeCreated {
 		t.Fatalf("changed = %v", changed)
-	}
-}
-
-func TestWorkspaceSnapshotDetectsDeletion(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "gone.go")
-	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("package gone\n"), 0o644))
-	baseline, err := session.SnapshotWorkspace(dir)
-	testutil.FailErr(t, "snapshot workspace", err)
-	testutil.FailErr(t, "remove file", os.Remove(path))
-	changed := session.DiffWorkspaceSnapshot(dir, baseline)
-	if len(changed) != 1 || changed[0] != "gone.go" {
-		t.Fatalf("changed = %v", changed)
-	}
-}
-
-func TestWorkspaceSnapshotSkipsGitlinkFiles(t *testing.T) {
-	dir := t.TempDir()
-	testutil.FailErr(t, "mkdir worktree", os.MkdirAll(filepath.Join(dir, "worktree"), 0o755))
-	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "worktree", "main.go"), []byte("package main\n"), 0o644))
-	testutil.FailErr(t, "write gitlink", os.WriteFile(filepath.Join(dir, "worktree", ".git"), []byte("gitdir: /real/repo/.git/worktrees/wt\n"), 0o644))
-
-	baseline, err := session.SnapshotWorkspace(dir)
-	testutil.FailErr(t, "snapshot workspace", err)
-	if _, ok := baseline["worktree/main.go"]; !ok {
-		t.Fatalf("missing worktree/main.go in %+v", baseline)
-	}
-	if _, ok := baseline["worktree/.git"]; ok {
-		t.Fatalf("snapshot must omit gitlink file: %+v", baseline)
 	}
 }

@@ -11,7 +11,7 @@ WITH outcomes AS (
    WHEN state='failed' OR COALESCE(status_code,0)<>0 THEN 1
    ELSE 0
  END AS failed,
- COALESCE(status_code,0)<>0 AND conflict_path='' AND stop_code='' AND host_stop_code='' AS utility_exit
+ complete AND COALESCE(status_code,0)<>0 AND conflict_path='' AND stop_code='' AND host_stop_code='' AS utility_exit
  FROM invocation_program_executions WHERE program_id=?
  )
  SELECT min(ordinal),count(*),

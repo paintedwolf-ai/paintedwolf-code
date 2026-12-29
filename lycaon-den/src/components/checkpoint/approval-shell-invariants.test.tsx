@@ -10,7 +10,6 @@ const checkpoint: PendingCheckpoint = {
   sessionId: "session-shell",
   kind: "tool_approval",
   status: "pending",
-  issuedAt: "2026-08-06T00:00:00Z",
   tool_approval: toolApprovalFixture(),
 };
 

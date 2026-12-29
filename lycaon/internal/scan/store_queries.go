@@ -9,16 +9,55 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func (s *ReadStore) readOne(ctx context.Context, fetch func(*db.Queries) (db.CodeScans, error)) (*api.CodeScan, error) {
+	var out *api.CodeScan
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		row, err := fetch(qtx)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out, err = hydrateStoredScan(ctx, qtx, codeScanFromRow(row), true)
+		return err
+	})
+	return out, err
+}
+
+func (s *ReadStore) readMany(ctx context.Context, fetch func(*db.Queries) ([]db.CodeScans, error)) ([]api.CodeScan, error) {
+	var out []api.CodeScan
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		rows, err := fetch(qtx)
+		if err != nil {
+			return err
+		}
+		scans := codeScansFromRows(rows)
+		for index := range scans {
+			if _, err := hydrateStoredScan(ctx, qtx, &scans[index], true); err != nil {
+				return err
+			}
+		}
+		out = scans
+		return nil
+	})
+	return out, err
+}
+
 // Get returns a scan by id, or (nil, nil) when no row exists.
 func (s *ReadStore) Get(ctx context.Context, id string) (*api.CodeScan, error) {
-	row, err := s.tx.queries.GetCodeScan(ctx, id)
+	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+		return q.GetCodeScan(ctx, id)
+	})
+}
+
+// Folder returns the canonical folder a scan read, or "" when no row exists.
+func (s *ReadStore) Folder(ctx context.Context, id string) (string, error) {
+	folder, err := s.tx.queries.GetScanCanonicalPath(ctx, id)
 	if db.IsNoRows(err) {
-		return nil, nil
+		return "", nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
+	return folder, err
 }
 
 // FindReusableByPathScanner returns matching active or complete evidence.
@@ -29,46 +68,35 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 	if canonicalPath == "" || scannerID == "" {
 		return nil, nil
 	}
-	row, err := s.tx.queries.FindReusableScanByPathScanner(ctx, db.FindReusableScanByPathScannerParams{
-		CanonicalPath:    canonicalPath,
-		ScannerID:        db.NullString(scannerID),
-		SourceSnapshotID: snapshotID,
-		ReuseKey:         strings.TrimSpace(reuseKey),
+	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+		return q.FindReusableScanByPathScanner(ctx, db.FindReusableScanByPathScannerParams{
+			CanonicalPath:    canonicalPath,
+			ScannerID:        db.NullString(scannerID),
+			SourceSnapshotID: snapshotID,
+			ReuseKey:         strings.TrimSpace(reuseKey),
+		})
 	})
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
 }
 
 // OpenScansForPath returns pending or running scans for a path across all triggers.
 func (s *ReadStore) OpenScansForPath(ctx context.Context, canonicalPath string) ([]api.CodeScan, error) {
-	rows, err := s.tx.queries.OpenScansForPath(ctx, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScans(ctx, codeScansFromRows(rows))
+	return s.readMany(ctx, func(q *db.Queries) ([]db.CodeScans, error) {
+		return q.OpenScansForPath(ctx, canonicalPath)
+	})
 }
 
 // ListOpen returns every pending or running scan.
 func (s *ReadStore) ListOpen(ctx context.Context) ([]api.CodeScan, error) {
-	rows, err := s.tx.queries.ListOpenScans(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScans(ctx, codeScansFromRows(rows))
+	return s.readMany(ctx, func(q *db.Queries) ([]db.CodeScans, error) {
+		return q.ListOpenScans(ctx)
+	})
 }
 
 // ListByCanonicalPath returns scans for one canonical path.
 func (s *ReadStore) ListByCanonicalPath(ctx context.Context, canonicalPath string) ([]api.CodeScan, error) {
-	rows, err := s.tx.queries.ListScansByCanonicalPath(ctx, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScans(ctx, codeScansFromRows(rows))
+	return s.readMany(ctx, func(q *db.Queries) ([]db.CodeScans, error) {
+		return q.ListScansByCanonicalPath(ctx, canonicalPath)
+	})
 }
 
 // ListByWorkflowRunID returns scans bound to a workflow run, newest first.
@@ -77,11 +105,9 @@ func (s *ReadStore) ListByWorkflowRunID(ctx context.Context, workflowRunID strin
 	if workflowRunID == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.queries.ListScansByWorkflowRunID(ctx, workflowRunID)
-	if err != nil {
-		return nil, err
-	}
-	scans, err := s.hydrateScans(ctx, codeScansFromRows(rows))
+	scans, err := s.readMany(ctx, func(q *db.Queries) ([]db.CodeScans, error) {
+		return q.ListScansByWorkflowRunID(ctx, workflowRunID)
+	})
 	for i := range scans {
 		scans[i].WorkflowRunID = workflowRunID
 	}
@@ -94,11 +120,9 @@ func (s *ReadStore) ListBySessionID(ctx context.Context, sessionID string) ([]ap
 	if sessionID == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.queries.ListScansBySessionID(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	scans, err := s.hydrateScans(ctx, codeScansFromRows(rows))
+	scans, err := s.readMany(ctx, func(q *db.Queries) ([]db.CodeScans, error) {
+		return q.ListScansBySessionID(ctx, sessionID)
+	})
 	for i := range scans {
 		scans[i].SessionID = sessionID
 	}
@@ -115,18 +139,13 @@ func (s *ReadStore) LatestCompleteForSessionSnapshot(ctx context.Context, sessio
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.tx.queries.LatestCompleteScanForSessionSnapshot(ctx, db.LatestCompleteScanForSessionSnapshotParams{
-		SessionID:        sessionID,
-		CategoriesJson:   categoriesJSON,
-		SourceSnapshotID: strings.TrimSpace(snapshotID),
+	scan, err := s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+		return q.LatestCompleteScanForSessionSnapshot(ctx, db.LatestCompleteScanForSessionSnapshotParams{
+			SessionID:        sessionID,
+			CategoriesJson:   categoriesJSON,
+			SourceSnapshotID: strings.TrimSpace(snapshotID),
+		})
 	})
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	scan, err := s.hydrateScan(ctx, codeScanFromRow(row))
 	if scan != nil {
 		scan.SessionID = sessionID
 	}
@@ -147,19 +166,14 @@ func (s *ReadStore) FindInFlightForSessionSnapshot(ctx context.Context, sessionI
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.tx.queries.FindInFlightScanForSessionSnapshot(ctx, db.FindInFlightScanForSessionSnapshotParams{
-		SessionID:        sessionID,
-		CategoriesJson:   categoriesJSON,
-		SourceSnapshotID: strings.TrimSpace(snapshotID),
-		PathsJson:        pathsJSON.String,
+	scan, err := s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+		return q.FindInFlightScanForSessionSnapshot(ctx, db.FindInFlightScanForSessionSnapshotParams{
+			SessionID:        sessionID,
+			CategoriesJson:   categoriesJSON,
+			SourceSnapshotID: strings.TrimSpace(snapshotID),
+			PathsJson:        pathsJSON.String,
+		})
 	})
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	scan, err := s.hydrateScan(ctx, codeScanFromRow(row))
 	if scan != nil {
 		scan.SessionID = sessionID
 	}
@@ -175,18 +189,13 @@ func (s *ReadStore) LatestCompleteForDelegationSnapshot(ctx context.Context, del
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.tx.queries.LatestCompleteScanForDelegationSnapshot(ctx, db.LatestCompleteScanForDelegationSnapshotParams{
-		DelegationID:     delegationID,
-		CategoriesJson:   categoriesJSON,
-		SourceSnapshotID: strings.TrimSpace(snapshotID),
+	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+		return q.LatestCompleteScanForDelegationSnapshot(ctx, db.LatestCompleteScanForDelegationSnapshotParams{
+			DelegationID:     delegationID,
+			CategoriesJson:   categoriesJSON,
+			SourceSnapshotID: strings.TrimSpace(snapshotID),
+		})
 	})
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
 }
 
 // FindInFlightForDelegationSnapshot returns a matching pending or running scan.
@@ -203,17 +212,12 @@ func (s *ReadStore) FindInFlightForDelegationSnapshot(ctx context.Context, deleg
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.tx.queries.FindInFlightScanForDelegationSnapshot(ctx, db.FindInFlightScanForDelegationSnapshotParams{
-		DelegationID:     delegationID,
-		CategoriesJson:   categoriesJSON,
-		SourceSnapshotID: strings.TrimSpace(snapshotID),
-		PathsJson:        pathsJSON.String,
+	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+		return q.FindInFlightScanForDelegationSnapshot(ctx, db.FindInFlightScanForDelegationSnapshotParams{
+			DelegationID:     delegationID,
+			CategoriesJson:   categoriesJSON,
+			SourceSnapshotID: strings.TrimSpace(snapshotID),
+			PathsJson:        pathsJSON.String,
+		})
 	})
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
 }

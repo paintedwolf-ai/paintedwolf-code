@@ -112,7 +112,7 @@ func ResolveDraftCitations(
 					break
 				}
 			}
-		case citationmd.KindVerify, citationmd.KindRepair:
+		case citationmd.KindRepair:
 		}
 		out.Occurrences = append(out.Occurrences, result)
 	}

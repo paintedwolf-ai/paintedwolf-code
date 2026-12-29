@@ -99,7 +99,7 @@ components:
           description: Structured worker completion block.
     CitationGrounding:
       x-go-generate: true
-      x-go-field-order: ["traced", "evidence_optional", "host_assembled", "hint_code", "retry_count", "observed_path_count", "observed_paths_sample", "observed_url_count", "observed_urls_sample", "checks", "findings", "cited_urls", "prose_leak_count", "prose_leaks_sample", "prose_advisory_count", "prose_advisories_sample", "cited_evidence", "evidence_records", "evidence_record_count", "verification"]
+      x-go-field-order: ["traced", "evidence_optional", "host_assembled", "hint_code", "retry_count", "observed_path_count", "observed_paths_sample", "observed_url_count", "observed_urls_sample", "checks", "findings", "cited_urls", "prose_leak_count", "prose_leaks_sample", "prose_advisory_count", "prose_advisories_sample", "cited_evidence", "evidence_records", "evidence_record_count"]
       type: object
       additionalProperties: false
       required:
@@ -172,9 +172,6 @@ components:
             How many ledger records the audit drew evidence_records from. Larger
             than the array when the wire cap held some back, so a reader can say
             "24 of 61" rather than mistake the sample for the whole ledger.
-        verification:
-          x-go-pointer: true
-          $ref: "#/components/schemas/CitationVerification"
     CitationVerification:
       x-go-generate: true
       type: object
@@ -183,8 +180,7 @@ components:
       - method
       - reason
       description: >-
-        The validation scope the closeout declared. Retained on the grounding
-        audit because the projected prose omits the trailer.
+        The validation scope declared in a structured worker completion report.
       properties:
         method:
           type: string

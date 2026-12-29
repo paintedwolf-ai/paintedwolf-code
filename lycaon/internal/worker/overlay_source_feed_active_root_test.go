@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Promotion pre-images resolve baseline spellings to their structured root
+// Promotion targets resolve baseline spellings to their structured root
 // identity; the task's active root never re-keys them.
-func TestSnapshotPromoteTargetsResolveBaselineSpellings(t *testing.T) {
+func TestPromoteTargetsResolveBaselineSpellings(t *testing.T) {
 	base := t.TempDir()
 	primary, secondary := filepath.Join(base, "app"), filepath.Join(base, "den")
 	testutil.FailErr(t, "mkdir roots", os.MkdirAll(primary, 0o750))
@@ -26,7 +26,7 @@ func TestSnapshotPromoteTargetsResolveBaselineSpellings(t *testing.T) {
 	}
 	task := &api.WorkerTask{ProjectID: "proj", WorkspaceRootID: "secondary-id"}
 
-	targets, err := (&MergeService{}).snapshotPromoteTargets(task, roots, []string{"notes.md", "@den/readme.md", "@den/gone.md"})
+	targets, err := promotionTargets(task, roots, []string{"notes.md", "@den/readme.md", "@den/gone.md"})
 	testutil.FailErr(t, "snapshot promote targets", err)
 	if len(targets) != 3 {
 		t.Fatalf("targets = %+v", targets)
@@ -36,20 +36,12 @@ func TestSnapshotPromoteTargetsResolveBaselineSpellings(t *testing.T) {
 	if primaryTarget.rootID != "primary-id" || primaryTarget.relPath != "notes.md" || primaryTarget.abs != filepath.Join(primary, "notes.md") {
 		t.Fatalf("bare spelling = %+v", primaryTarget)
 	}
-	if !primaryTarget.existed || string(primaryTarget.before) != "primary\n" || primaryTarget.beforeSHA == "" {
-		t.Fatalf("bare pre-image = %+v", primaryTarget)
-	}
-
 	secondaryTarget := targets["@den/readme.md"]
 	if secondaryTarget.rootID != "secondary-id" || secondaryTarget.relPath != "readme.md" || secondaryTarget.abs != filepath.Join(secondary, "readme.md") {
 		t.Fatalf("labeled spelling = %+v", secondaryTarget)
 	}
-	if !secondaryTarget.existed || string(secondaryTarget.before) != "docs\n" {
-		t.Fatalf("labeled pre-image = %+v", secondaryTarget)
-	}
-
 	missing := targets["@den/gone.md"]
-	if missing.rootID != "secondary-id" || missing.existed || missing.before != nil {
+	if missing.rootID != "secondary-id" || missing.relPath != "gone.md" {
 		t.Fatalf("missing target = %+v", missing)
 	}
 }

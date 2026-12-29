@@ -173,19 +173,19 @@ func TestEvaluateRefusesExcludedConstructsBeforeAnyEffect(t *testing.T) {
 	cases := []struct {
 		name    string
 		program string
-		remove  func(*EvaluationPorts)
+		remove  func(*evalFixture)
 	}{
-		{"input redirect without owner", "echo a; cat < input.txt", func(p *EvaluationPorts) { p.Input = nil }},
-		{"output redirect without owner", "echo a; echo b > out", func(p *EvaluationPorts) { p.Publication = nil }},
-		{"background without supervision", "echo a; sleep 1 &", func(p *EvaluationPorts) { p.Supervision = nil }},
-		{"source without capture", "echo a; source -- ./s.sh", func(p *EvaluationPorts) { p.Sources = nil }},
-		{"nested in substitution", "echo a; echo $(echo b > out)", func(p *EvaluationPorts) { p.Publication = nil }},
-		{"output on stdin descriptor", "echo a; echo b 0> out", func(*EvaluationPorts) {}},
+		{"input redirect without owner", "echo a; cat < input.txt", func(f *evalFixture) { f.log.bindings.Input = nil }},
+		{"output redirect without owner", "echo a; echo b > out", func(f *evalFixture) { f.log.bindings.Publication = nil }},
+		{"background without supervision", "echo a; sleep 1 &", func(f *evalFixture) { f.ports.Supervision = nil }},
+		{"source without capture", "echo a; source -- ./s.sh", func(f *evalFixture) { f.log.bindings.Sources = nil }},
+		{"nested in substitution", "echo a; echo $(echo b > out)", func(f *evalFixture) { f.log.bindings.Publication = nil }},
+		{"output on stdin descriptor", "echo a; echo b 0> out", func(*evalFixture) {}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newEvalFixture(t)
-			c.remove(&f.ports)
+			c.remove(f)
 			out, err := f.run(t, t.Context(), c.program)
 			var refusal *EvaluationRefusal
 			if !errors.As(err, &refusal) || refusal.Code != policycode.CommandSyntaxUnsupported || refusal.MachineErrorCode() != refusal.Code.String() {

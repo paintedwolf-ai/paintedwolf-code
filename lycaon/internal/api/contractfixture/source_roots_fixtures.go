@@ -41,7 +41,7 @@ func EnqueueBranchJob(t *testing.T, q *worker.SQLQueue, database db.Handle, proj
 		Brief:         "fixture",
 		ProjectID:     projectID,
 		WorkspacePath: t.TempDir(),
-		WorkspaceRoot: branchRoot,
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branchRoot},
 		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)

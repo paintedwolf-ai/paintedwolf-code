@@ -34,10 +34,14 @@ func (s *SourceMutationJournal) load(ctx context.Context, id string) (*sourceMut
 		copy := *row
 		return &copy, true, nil
 	}
+	return loadSourceMutation(ctx, s.db, id)
+}
+
+func loadSourceMutation(ctx context.Context, database db.DBTX, id string) (*sourceMutationRow, bool, error) {
 	row := &sourceMutationRow{}
 	var planJSON, response sql.NullString
 	var status, createdAt, updatedAt string
-	err := s.db.QueryRowContext(ctx, `SELECT id, project_id, kind, input_digest, plan_json, status, response_json, error, created_at, updated_at FROM source_mutations WHERE id=?`, id).
+	err := database.QueryRowContext(ctx, `SELECT id, project_id, kind, input_digest, plan_json, status, response_json, error, created_at, updated_at FROM source_mutations WHERE id=?`, id).
 		Scan(&row.ID, &row.ProjectID, &row.Kind, &row.InputDigest, &planJSON, &status, &response, &row.Error, &createdAt, &updatedAt)
 	if db.IsNoRows(err) {
 		return nil, false, nil
@@ -100,9 +104,17 @@ func updateSourceMutation(ctx context.Context, executor db.DBTX, row *sourceMuta
 	if err != nil {
 		return err
 	}
-	_, err = executor.ExecContext(ctx, `UPDATE source_mutations SET status=?, response_json=?, error=?, updated_at=?, plan_json=? WHERE id=?`,
+	result, err := executor.ExecContext(ctx, `UPDATE source_mutations SET status=?, response_json=?, error=?, updated_at=?, plan_json=? WHERE id=?`,
 		row.Status, nullableSourceResponse(row.Response), row.Error, row.UpdatedAt.Format(time.RFC3339Nano), string(planJSON), row.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return err
+	} else if count != 1 {
+		return ErrSourceHistoryChanged
+	}
+	return nil
 }
 
 func nullableSourceResponse(response json.RawMessage) any {
@@ -217,13 +229,14 @@ func (p sourceMutationPlan) observationPaths() []pendingMutationPath {
 	return paths
 }
 
-// CommittedSourceResult reads the authoritative filesystem journal after recovery.
-func (s *SourceMutationJournal) CommittedSourceResult(ctx context.Context, id string) (json.RawMessage, bool, error) {
+// SourceResult returns the journal status and response. An empty status
+// with no error means the operation has no journal entry.
+func (s *SourceMutationJournal) SourceResult(ctx context.Context, id string) (SourceMutationStatus, json.RawMessage, error) {
 	row, found, err := s.load(ctx, id)
 	if err != nil || !found {
-		return nil, false, err
+		return "", nil, err
 	}
-	return row.Response, row.Status == SourceMutationCommitted, nil
+	return row.Status, row.Response, nil
 }
 
 //go:embed in_flight_mutation_i_ds.sql

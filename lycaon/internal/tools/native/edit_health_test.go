@@ -21,9 +21,7 @@ func TestMutationHealthFlagsRegression(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(cleanGoFixture), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "a.go", "content": strings.Replace(cleanGoFixture, "return 1", "return (1", 1),
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: strings.Replace(cleanGoFixture, "return 1", "return (1", 1)}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
@@ -44,9 +42,7 @@ func TestMutationHealthRejectsNonImprovingBrokenEdit(t *testing.T) {
 	broken := "package p\n\nfunc A( {\n\treturn 1\n}\n"
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(broken), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "a.go", "content": strings.Replace(broken, "return 1", "return 2", 1),
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: strings.Replace(broken, "return 1", "return 2", 1)}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationRepairNotImproved {
 		t.Fatalf("err = %v want MUTATION_REPAIR_NOT_IMPROVED", err)
@@ -58,18 +54,14 @@ func TestMutationHealthAllowsImprovingBrokenEdit(t *testing.T) {
 	broken := "package p\n\nfunc A( {\n\treturn 1\n}\n"
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(broken), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "a.go", "content": strings.Replace(broken, "func A( {", "func A() {", 1),
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: strings.Replace(broken, "func A( {", "func A() {", 1)}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "replace_lines", err)
 }
 
 func TestMutationHealthRejectsBrokenNewFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "new.py", "content": "def broken(:\n    pass\n",
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "new.py", Content: "def broken(:\n    pass\n"}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
@@ -87,9 +79,7 @@ func TestMutationHealthPythonRejectIncludesSourceDiagnostic(t *testing.T) {
 	seed := "\"\"\"module\"\"\"\n\ndef run():\n    try:\n        work()\n    except Exception:\n        recover()\n"
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "pipeline.py"), []byte(seed), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": "pipeline.py", "content": strings.Replace(seed, "    except Exception:\n        recover()", "    cleanup()", 1),
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "pipeline.py", Content: strings.Replace(seed, "    except Exception:\n        recover()", "    cleanup()", 1)}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
@@ -113,12 +103,10 @@ func TestMutationHealthSilentOnCleanEdit(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(cleanGoFixture), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"path": "a.go", "content": strings.Replace(cleanGoFixture, "return 1", "return 42", 1),
-	}, nativefixture.Context(tmpDir))
+	out, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: strings.Replace(cleanGoFixture, "return 1", "return 42", 1)}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "replace_lines", err)
-	if strings.Contains(out, "⚠") {
-		t.Fatalf("clean edit should not warn, got:\n%s", out)
+	if strings.Contains(out.Note, "⚠") {
+		t.Fatalf("clean edit should not warn, got:\n%s", out.Note)
 	}
 }
 
@@ -127,12 +115,10 @@ func TestMutationHealthSilentForNonCode(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "notes.txt"), []byte("one\ntwo\nthree\n"), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"path": "notes.txt", "content": "one\nTWO ((\nthree\n",
-	}, nativefixture.Context(tmpDir))
+	out, err := tool.Apply(context.Background(), WriteInput{Path: "notes.txt", Content: "one\nTWO ((\nthree\n"}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "replace_lines", err)
-	if strings.Contains(out, "⚠") {
-		t.Fatalf("text file should not warn, got:\n%s", out)
+	if strings.Contains(out.Note, "⚠") {
+		t.Fatalf("text file should not warn, got:\n%s", out.Note)
 	}
 }
 
@@ -146,14 +132,14 @@ func TestWriteGoWithoutFinalNewlinePreservesSourceAndParseGuard(t *testing.T) {
 			}
 			root := t.TempDir()
 			tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-			_, err = tool.Run(t.Context(), map[string]any{"path": fixture, "content": string(source)}, nativefixture.Context(root))
+			_, err = tool.Apply(t.Context(), WriteInput{Path: fixture, Content: string(source)}, nativefixture.Context(root))
 			testutil.FailErr(t, "write valid Go source", err)
 			got, err := os.ReadFile(filepath.Join(root, fixture))
 			testutil.FailErr(t, "read landed source", err)
 			if string(got) != string(source) {
 				t.Fatal("write changed the source bytes")
 			}
-			_, err = tool.Run(t.Context(), map[string]any{"path": fixture, "content": "package p\ntype Broken struct {"}, nativefixture.Context(root))
+			_, err = tool.Apply(t.Context(), WriteInput{Path: fixture, Content: "package p\ntype Broken struct {"}, nativefixture.Context(root))
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 				t.Fatalf("invalid source rejection = %v", err)
@@ -181,9 +167,7 @@ func TestWritePythonShortStringRejectsBeforeMutation(t *testing.T) {
 				testutil.FailErr(t, "seed valid Python", os.WriteFile(path, []byte(original), 0600))
 			}
 			tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-			_, err := tool.Run(t.Context(), map[string]any{
-				"path": "app.py", "content": "print(f\"Words: {words}\nCharacters: {chars}\")\n",
-			}, nativefixture.Context(root))
+			_, err := tool.Apply(t.Context(), WriteInput{Path: "app.py", Content: "print(f\"Words: {words}\nCharacters: {chars}\")\n"}, nativefixture.Context(root))
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 				t.Fatalf("invalid Python rejection = %v", err)
@@ -214,7 +198,7 @@ func TestHTMLTextAmpersandWriteGate(t *testing.T) {
 		{body("Fish & chips"), true}, {body("One &amp; two"), true}, {body("One & two & three"), true},
 		{body("One & two") + "<p class=\"broken>", false},
 	} {
-		_, err := tool.Run(t.Context(), map[string]any{"path": name, "content": tc.content}, nativefixture.Context(root))
+		_, err := tool.Apply(t.Context(), WriteInput{Path: name, Content: tc.content}, nativefixture.Context(root))
 		if tc.valid {
 			if err != nil {
 				t.Fatalf("valid write: %v", err)

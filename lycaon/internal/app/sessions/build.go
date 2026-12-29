@@ -49,7 +49,7 @@ type Dependencies struct {
 }
 
 // Build creates the session manager, prompt engine, and crash recovery handlers.
-func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) {
 	if configdir.IsHarnessChannel() && deps.Providers.Service != nil {
 		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions.Transcript)
 		if err != nil {
@@ -92,6 +92,12 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			return nil, err
 		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "process-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			Run: mgr.Processes.Runs.RecoverLost,
+		}); err != nil {
+			return nil, err
+		}
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "transcript-invocations", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: []string{"tool-invocations", "session-turns"},
 			Run:   mgr.Stops.Recovery.RecoverSettledToolResults,
@@ -110,7 +116,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 	}
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{
-		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{},
+		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{StateRoot: deps.Storage.Directory},
 	}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
 	mgr.Profiles.SetAgentRegistry(deps.Agents.Registry)
 	mgr.Profiles.SetHostResources(deps.Settings.HostResources)
@@ -135,6 +141,17 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			return nil, fmt.Errorf("migrate session work areas: %w", err)
 		}
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			if err := mgr.Workspace.CloseDatabases(); err != nil {
+				buildErr = errors.Join(buildErr, err)
+			}
+		}
+	}()
+	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
+		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
@@ -171,6 +188,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		mgr.Runner.History.SetCompactor(compactor)
 	}
 
+	complete = true
 	return &Runtime{
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,

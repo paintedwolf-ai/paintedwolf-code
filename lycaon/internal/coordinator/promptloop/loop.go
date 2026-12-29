@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -433,6 +434,7 @@ func (l *promptContext) refreshCoordinatorSurface(
 
 func (l *promptContext) pinTurnSurface(st *promptLoopTurnState, sessionID, surfaceID string) {
 	st.turnSurfaceID = surfaceID
+	st.coordinatorFrame.AnsweringUnderHost = strings.TrimSpace(surfaceID) == toolcontract.SurfaceAwaitHost
 	if l.Deps.SetPromptTurnSurface != nil {
 		l.Deps.SetPromptTurnSurface(sessionID, surfaceID)
 	}

@@ -7,7 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
+	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,7 +36,11 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 				if !ok {
 					return false, nil
 				}
-				current := checks.CheckReportEligibility(ctx, sess, history, report.SurfaceID, admitted.TurnTools)
+				checkCtx := ctx
+				if admitted.Reach.Known() && !toolreach.FromContext(checkCtx).Known() {
+					checkCtx = toolreach.WithRequest(checkCtx, admitted.Reach)
+				}
+				current := checks.CheckReportEligibility(checkCtx, sess, history, report.SurfaceID, admitted.TurnTools)
 				if current == nil || current.Status == promptresult.EligibilityStatusUnknown {
 					return false, errors.New("report eligibility unavailable")
 				}
@@ -42,9 +48,12 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 					if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
 						var incomplete *workflowfacts.IncompleteCloseoutError
 						if errors.As(err, &incomplete) {
-							return false, nil
+							if !sessionverification.AllowsBlockedSourceVerifyLeaves(current, incomplete.State.OpenLeaves) {
+								return false, nil
+							}
+						} else {
+							return false, err
 						}
-						return false, err
 					}
 				}
 				return current.AllowsBlockedReport() && !admitted.StaleAgainst(current), nil

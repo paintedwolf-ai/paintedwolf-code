@@ -14,11 +14,26 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func TestRemoveRequiresASelectedKind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "entry")
+	testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("kept"), 0o600))
+	for _, kind := range []fseffect.RemovalKind{0, 255} {
+		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path), Kind: kind}); err == nil {
+			t.Fatalf("accepted removal kind %d", kind)
+		}
+		got, err := os.ReadFile(path)
+		testutil.FailErr(t, "read preserved file", err)
+		if string(got) != "kept" {
+			t.Fatalf("file after removal kind %d = %q", kind, got)
+		}
+	}
+}
+
 func TestRemovePreservesMissingPathIdentity(t *testing.T) {
 	for _, rel := range []string{"missing.txt", "missing/missing.txt", "missing/nested/missing.txt"} {
 		t.Run(rel, func(t *testing.T) {
 			root := t.TempDir()
-			err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(filepath.Join(root, rel))})
+			err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(filepath.Join(root, rel))})
 			if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("remove error = %v, want missing-path identity", err)
 			}
@@ -51,7 +66,7 @@ func TestConditionalRemoveDeletesVerifiedFile(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "document.txt")
 	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("expected"), 0o600))
-	err := fseffect.Remove(fseffect.RemoveRequest{
+	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: root, Rel: "document.txt"},
 		BeforeCommit: func(target fseffect.Target) error {
 			f, err := target.Open()
@@ -78,7 +93,7 @@ func TestConditionalRemoveNeverDeletesConcurrentReplacement(t *testing.T) {
 	target := filepath.Join(root, "document.txt")
 	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("original"), 0o600))
 	sentinel := errors.New("changed")
-	err := fseffect.Remove(fseffect.RemoveRequest{
+	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: root, Rel: "document.txt"},
 		BeforeCommit: func(fseffect.Target) error {
 			testutil.FailErr(t, "write replacement", os.WriteFile(target, []byte("replacement"), 0o600))
@@ -100,7 +115,7 @@ func TestRemoveRefusesSymlinkedParent(t *testing.T) {
 	outside := t.TempDir()
 	testutil.FailErr(t, "seed outside", os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep"), 0o600))
 	testutil.FailErr(t, "symlink parent", os.Symlink(outside, filepath.Join(root, "link")))
-	err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.Location{Root: root, Rel: "link/keep.txt"}})
+	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.Location{Root: root, Rel: "link/keep.txt"}})
 	if !errors.Is(err, fseffect.ErrSymlink) {
 		t.Fatalf("Remove error = %v, want ErrSymlink", err)
 	}
@@ -507,5 +522,51 @@ func TestMkdirAllCountsOnlyObservedCreations(t *testing.T) {
 	testutil.FailErr(t, "reuse directories", err)
 	if count != 0 {
 		t.Fatalf("existing directories counted as effects: %d", count)
+	}
+}
+
+func TestCreateExclusivePublishesWholeOrReturnsExist(t *testing.T) {
+	root := t.TempDir()
+	loc := fseffect.Location{Root: root, Rel: "leases/lease-checkpoint-000001.json"}
+	res, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
+		Location: loc,
+		Source:   bytes.NewReader([]byte(`{"id":"1"}`)),
+		Mode:     0o600,
+		DirMode:  0o755,
+	})
+	testutil.FailErr(t, "CreateExclusive first write", err)
+	if res.Publication != fseffect.PublicationVerified {
+		t.Fatalf("Publication = %v, want PublicationVerified", res.Publication)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "leases", "lease-checkpoint-000001.json"))
+	testutil.FailErr(t, "read created file", err)
+	if string(got) != `{"id":"1"}` {
+		t.Fatalf("content = %q, want %q", got, `{"id":"1"}`)
+	}
+
+	_, err = fseffect.CreateExclusive(fseffect.ReplaceRequest{
+		Location: loc,
+		Source:   bytes.NewReader([]byte(`{"id":"overwrite"}`)),
+		Mode:     0o600,
+		DirMode:  0o755,
+	})
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("CreateExclusive on existing file err = %v, want os.ErrExist", err)
+	}
+	gotAfter, err := os.ReadFile(filepath.Join(root, "leases", "lease-checkpoint-000001.json"))
+	testutil.FailErr(t, "read existing file after collision", err)
+	if string(gotAfter) != `{"id":"1"}` {
+		t.Fatalf("existing file overwritten: %q", gotAfter)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "leases"))
+	testutil.FailErr(t, "readdir leases", err)
+	if len(entries) != 1 {
+		t.Fatalf("unexpected leftover entries after collision: %d", len(entries))
+	}
+	if fseffect.StagingTarget(".lease-checkpoint-000001.json.0123456789abcdef01234567.tmp") != "lease-checkpoint-000001.json" {
+		t.Fatal("expected valid staging temp name to match")
+	}
+	if fseffect.StagingTarget("lease-checkpoint-000001.json") != "" {
+		t.Fatal("expected final lease filename not to match staging temp name")
 	}
 }

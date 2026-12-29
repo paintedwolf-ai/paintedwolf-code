@@ -83,6 +83,7 @@ var (
 	callSpanShapeRe  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$`)
 	handleSpanRe     = regexp.MustCompile(`^(?:handle:)?(?:\[)?(?:[a-z0-9_-]+:)?([a-z][a-z0-9_]*)#[0-9Nn]*(?:\s+"[^"]*"|\s+[^\]]+)?(?:\])?$`)
 	virtualRootRe    = regexp.MustCompile(`^@(<[a-z_]+>|[A-Za-z0-9_-]+)(?:/.*)?$`)
+	uuidRe           = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	fileExtLikeRe    = regexp.MustCompile(`^(?:\.[a-z0-9]{1,8}|[A-Za-z0-9_./-]+\.(?:md|go|ts|tsx|js|json|yaml|yml|toml|sql|py|sh|css|html|svg|png|jpg|webp|gif|txt|lock))$`)
 	cssOrMathExprRe  = regexp.MustCompile(`^(?:(?:var|rgba?|hsla?|url|calc|clamp|min|max)\(.*\)|[0-9.]+(?:px|rem|em|vh|vw|%|ms|s)|count\(\*\)|.+==.+)$`)
 	standardEnvNames = map[string]bool{
@@ -401,6 +402,9 @@ func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bo
 	if s == "#" {
 		return BacktickSyntaxLiteral, "markdown hash", true
 	}
+	if uuidRe.MatchString(s) {
+		return BacktickHandleOrRoot, "UUID identifier", true
+	}
 	if m := handleSpanRe.FindStringSubmatch(s); len(m) == 2 {
 		kind := m[1]
 		if v.evidenceKinds[kind] || kind == "kind" {
@@ -423,7 +427,7 @@ func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bo
 		return BacktickHandleOrRoot, "host directory root", true
 	}
 	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
-		if strings.HasPrefix(s, "[cite:") || strings.HasPrefix(s, "[verify:") || strings.HasPrefix(s, "[artifact:") ||
+		if strings.HasPrefix(s, "[cite:") || strings.HasPrefix(s, "[artifact:") ||
 			strings.HasPrefix(s, strings.TrimSpace(hostmarker.CompactionBannerOpen)) || strings.Contains(s, ":") || strings.Contains(s, "/") || s == "[]" || len(s) <= 4 {
 			return BacktickHandleOrRoot, "citation or bracket marker", true
 		}

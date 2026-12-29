@@ -2,6 +2,7 @@ package oar
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -234,7 +235,7 @@ func (l *Loader) compileEntries(entries []hintregistry.Entry, tier Tier, source 
 			}
 			rule.NextSteps = steps
 		}
-		if err := l.validateNextSteps(rule); err != nil {
+		if err := cmp.Or(l.validateNextSteps(rule), validateWords(rule)); err != nil {
 			errs = append(errs, fmt.Sprintf("%s %s: %v", ent.Path, ent.Code, err))
 			continue
 		}
@@ -363,6 +364,7 @@ func materialize(doc *oarcore.Rule, entry guidance.HintEntry, fields oarFields) 
 		References:    fields.References,
 		Detector:      fields.Detector,
 		Title:         fields.Title,
+		Reasons:       entry.Reasons,
 	}
 	if doc.When != nil {
 		r.When = strings.TrimSpace(entry.When)

@@ -43,12 +43,7 @@ func (st *eagerViewState) settleRelease(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for _, root := range st.view.Roots {
-		if root.WorkspacePath != "" {
-			makeDirsWritable(root.WorkspacePath)
-		}
-	}
-	if err := removeAllForceWritable(st.view.RuntimeViewDir); err != nil {
+	if err := RemoveAllForceWritable(st.view.RuntimeViewDir); err != nil {
 		return err
 	}
 	for len(st.gitLeases) > 0 {
