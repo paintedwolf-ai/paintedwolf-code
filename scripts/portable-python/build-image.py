@@ -801,7 +801,7 @@ def main() -> None:
         tree_sha = sha256_tree(packages_dir, installed)
         manifest_dists.append(
             {
-                "name": installed_name,
+                "name": dist["name"],
                 "normalized_name": installed_norm,
                 "version": installed_version,
                 "public": dist["public"],
