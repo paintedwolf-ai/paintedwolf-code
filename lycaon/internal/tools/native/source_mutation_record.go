@@ -63,7 +63,19 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 	return finishAgentMutation(ctx, tc, mutation, journal, err)
 }
 
+type publicationFinisher interface {
+	FinishPublication(context.Context, fseffect.PublicationState, error) error
+}
+
 func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, effectErr error) error {
+	return finishAgentMutationState(ctx, tctx, mutation, journal, nil, effectErr)
+}
+
+func finishAgentMutationWithPublication(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, pub fseffect.PublicationState, effectErr error) error {
+	return finishAgentMutationState(ctx, tctx, mutation, journal, &pub, effectErr)
+}
+
+func finishAgentMutationState(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, pub *fseffect.PublicationState, effectErr error) error {
 	if effectErr == nil && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
 	}
@@ -83,7 +95,16 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 		}
 	}
 	if journal != nil {
-		err := journal.Finish(ctx, effectErr)
+		var err error
+		if pub != nil {
+			if pf, ok := journal.(publicationFinisher); ok {
+				err = pf.FinishPublication(ctx, *pub, effectErr)
+			} else {
+				err = journal.Finish(ctx, effectErr)
+			}
+		} else {
+			err = journal.Finish(ctx, effectErr)
+		}
 		committed := recordCommittedOutsideMutation(context.WithoutCancel(ctx), tctx, mutation, journal.ID())
 		if !committed && effectErr == nil {
 			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)

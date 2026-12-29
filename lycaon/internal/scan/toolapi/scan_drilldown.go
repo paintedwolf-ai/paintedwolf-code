@@ -180,7 +180,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		*target = &at
 	}
 	if view := drilldownStringArg(args, "view"); view == "groups" {
-		out, err := queryFindingGroups(ctx, coord, scanIDs, req, drilldownStringArg(args, "inventory_revision"))
+		out, err := v.queryFindingGroups(ctx, coord, scanIDs, req, drilldownStringArg(args, "inventory_revision"))
 		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	} else if view != "" && view != "findings" {
 		return "", fmt.Errorf("view must be findings, groups, or coverage")
@@ -198,9 +198,10 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	return marshalDrilldownJSON(resp)
 }
 
-func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
+func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
 	var findings []api.SecurityFinding
 	var scans []api.CodeScan
+	var fixedAll []api.SecurityFinding
 	for _, id := range ids {
 		rec, err := coord.Get(ctx, id)
 		if err != nil {
@@ -213,7 +214,15 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
 		scans = append(scans, *rec)
-		findings = append(findings, scanbase.FilterFindings(scanfindings.InventoryFindings([]api.CodeScan{*rec}), req)...)
+		inv := scanbase.FilterIntroducedSince(scanfindings.InventoryFindings([]api.CodeScan{*rec}), req.IntroducedSince)
+		findings = append(findings, scanbase.FilterFindings(inv, req)...)
+		if req.FixedSince != nil && v.Reads != nil {
+			fixed, err := v.Reads.FixedFindingsSince(ctx, rec.CanonicalPath, rec.ScannerID, *req.FixedSince)
+			if err != nil {
+				return "", err
+			}
+			fixedAll = append(fixedAll, scanbase.FilterFindings(fixed, req)...)
+		}
 	}
 	revision, err := scanfindings.InventoryRevision(scans)
 	if err != nil {
@@ -234,16 +243,20 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 	if end < len(groups) {
 		next = &end
 	}
+	if len(fixedAll) > 0 {
+		fixedAll = scanfindings.MergeByAdvisory(fixedAll)
+	}
 	return marshalDrilldownJSON(struct {
 		PageContract      tooloutput.PageContract     `json:"page_contract"`
 		InventoryRevision string                      `json:"inventory_revision"`
 		ScanIDs           []string                    `json:"scan_ids"`
 		Groups            []scanfindings.FindingGroup `json:"groups"`
+		FixedFindings     []api.SecurityFinding       `json:"fixed_findings,omitempty"`
 		TotalMatch        int                         `json:"total_match"`
 		Offset            int                         `json:"offset"`
 		NextOffset        *int                        `json:"next_offset,omitempty"`
 		Truncated         bool                        `json:"truncated"`
-	}{tooloutput.PageContract{Collection: "groups", Revision: revision}, revision, ids, groups[offset:end], len(groups), offset, next, next != nil})
+	}{tooloutput.PageContract{Collection: "groups", Revision: revision}, revision, ids, groups[offset:end], fixedAll, len(groups), offset, next, next != nil})
 }
 
 func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
@@ -255,8 +268,26 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 	if err != nil {
 		return nil, err
 	}
+	findings = scanbase.FilterIntroducedSince(findings, req.IntroducedSince)
 	req.ScanID = scanPackIdentity(scanIDs)
-	return scanbase.QuerySecurityFindings(req.ScanID, findings, guidance, req)
+	resp, err := scanbase.QuerySecurityFindings(req.ScanID, findings, guidance, req)
+	if err != nil {
+		return nil, err
+	}
+	if req.FixedSince != nil && v.Reads != nil {
+		var fixedAll []api.SecurityFinding
+		for _, rec := range records {
+			fixed, err := v.Reads.FixedFindingsSince(ctx, rec.CanonicalPath, rec.ScannerID, *req.FixedSince)
+			if err != nil {
+				return nil, err
+			}
+			fixedAll = append(fixedAll, fixed...)
+		}
+		if len(fixedAll) > 0 {
+			resp.FixedFindings = scanbase.FilterFindings(scanfindings.MergeByAdvisory(fixedAll), req)
+		}
+	}
+	return resp, nil
 }
 
 func marshalDrilldownJSON(v any) (string, error) {
