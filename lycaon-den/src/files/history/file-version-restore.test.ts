@@ -327,6 +327,12 @@ describe("file version restore", () => {
 
     const client = stubClient({
       restoreProjectSourceVersion: vi.fn(),
+      getProjectSource: vi.fn(async (_projectId, _path, opts) => {
+        const key = typeof opts?.worktreeId === "string" ? opts.worktreeId : "main";
+        const entry = files.get(key);
+        if (!entry) throw new Error(`missing in ${key}`);
+        return { content: entry.content, sha256: entry.sha256, encoding: "utf-8" as const };
+      }),
       replaceProjectSource: vi.fn(async (_projectId, body, _sessionId, worktreeId) => {
         const key = typeof worktreeId === "string" ? worktreeId : "main";
         files.set(key, { content: body.content, sha256: `sha-put-${key}` });
@@ -337,10 +343,10 @@ describe("file version restore", () => {
         files.set(key, { content: body.content ?? "", sha256: `sha-created-${key}` });
         return { path: body.path, kind: "file" as const, sha256: `sha-created-${key}` };
       }),
-      deleteProjectSourceEntry: vi.fn(async (_projectId, _path, _opts, _sessionId, worktreeId) => {
-        const key = typeof worktreeId === "string" ? worktreeId : "main";
+      deleteProjectSource: vi.fn(async (_projectId, _path, opts) => {
+        const key = typeof opts?.worktreeId === "string" ? opts.worktreeId : "main";
         files.set(key, null);
-        return { path: "src/main.ts" };
+        return undefined;
       }),
     });
 
