@@ -67,9 +67,9 @@ class SchedulerHardeningTests(unittest.TestCase):
             "github.com/lycaon/lycaon/test/contract/invariants",
         ]
 
-        # Shared path via Runner.packages
+        # Shared path via Executor.packages
         with tempfile.TemporaryDirectory() as tmp:
-            runner = verification_execute.Runner.__new__(verification_execute.Runner)
+            runner = verification_execute.Executor.__new__(verification_execute.Executor)
             runner.directory = Path(tmp)
             runner.selections = {}
             runner.exclusions = {}
@@ -184,7 +184,7 @@ class SchedulerHardeningTests(unittest.TestCase):
                 encoding="utf-8",
             )
             proc = subprocess.run(
-                [sys.executable, str(SCRIPTS_DIR / "vitest-digest.py"), "--name", "den:test", "--json", str(report_path)],
+                [sys.executable, str(SCRIPTS_DIR / "vitest-digest.py"), "--name", "den:test", "--input", str(report_path)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -217,7 +217,7 @@ class SchedulerHardeningTests(unittest.TestCase):
                 out,
                 {"GITHUB_RUN_ID": "123", "SOURCE_SHA": "abc", "SOURCE_TREE": "def"},
             )
-            self.assertEqual(measured["lanes"]["go-unit:1/1"], 42.0)
+            self.assertEqual(measured["lanes"][ci_timings.row_key("go-unit", "1/1")], 42.0)
 
     def test_fuzz_explore_reports_signal_killed_as_interrupted_and_ordinary_exit_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
