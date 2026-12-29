@@ -80,5 +80,5 @@ export const FIRST_TIME_TIP_ROLLOUT = (
   .map(([id]) => id);
 
 export function isFirstTimeTipId(value: unknown): value is FirstTimeTipId {
-  return typeof value === "string" && value in FIRST_TIME_TIPS;
+  return typeof value === "string" && Object.hasOwn(FIRST_TIME_TIPS, value);
 }

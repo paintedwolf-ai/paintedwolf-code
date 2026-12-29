@@ -11,7 +11,9 @@ import tempfile
 
 
 class ImmutableConflict(ValueError):
-    pass
+    def __init__(self, message: str, key: str | None = None):
+        super().__init__(message)
+        self.key = key
 
 
 def require_environment():
@@ -43,14 +45,20 @@ def object_stat(key):
         result = request("list-objects-v2", *arguments)
         if not isinstance(result, dict):
             raise ValueError("S3 listing has an invalid shape")
-        rows = result.get("Contents", [])
+        if "Contents" not in result and "IsTruncated" not in result and "KeyCount" not in result:
+            raise ValueError("S3 listing has an invalid shape")
+        rows = result["Contents"] if "Contents" in result else []
         if not isinstance(rows, list) or len(rows) > 1000:
             raise ValueError("S3 listing has an invalid shape")
+        if "KeyCount" in result:
+            key_count = result["KeyCount"]
+            if type(key_count) is not int or key_count < 0 or key_count != len(rows):
+                raise ValueError("S3 listing has an invalid shape")
         # A signature can precede its pointer in an R2 prefix listing.
         for row in rows:
-            if not isinstance(row, dict):
+            if not isinstance(row, dict) or not isinstance(row.get("Key"), str) or not row["Key"]:
                 raise ValueError("S3 listing has an invalid shape")
-            if row.get("Key") == key:
+            if row["Key"] == key:
                 if type(row.get("Size")) is not int or row["Size"] < 0 or not isinstance(row.get("ETag"), str):
                     raise ValueError("S3 object identity is incomplete")
                 return {"key": key, "size": row["Size"], "etag": row["ETag"].strip('"')}
@@ -58,6 +66,8 @@ def object_stat(key):
         if type(truncated) is not bool:
             raise ValueError("S3 listing has an invalid pagination state")
         if not truncated:
+            if result.get("NextContinuationToken"):
+                raise ValueError("S3 listing has an invalid pagination state")
             return None
         continuation = result.get("NextContinuationToken")
         if not isinstance(continuation, str) or not continuation or continuation in seen:
@@ -104,6 +114,10 @@ def put(key, source, content_type, cache_control):
         raise ValueError("S3 upload failed; check bucket credentials and object permissions")
 
 
+def _is_hex_digest(value, length):
+    return isinstance(value, str) and len(value) == length and all(ch in "0123456789abcdefABCDEF" for ch in value)
+
+
 def immutable(key, source, content_type, cache_control):
     size = source.stat().st_size
     sha, md5 = hashlib.sha256(), hashlib.md5()
@@ -114,14 +128,36 @@ def immutable(key, source, content_type, cache_control):
     existing = object_stat(key)
     if existing is not None:
         head = request("head-object", "--key", key)
-        metadata = head.get("Metadata", {})
-        same = metadata.get("sha256") == sha.hexdigest() if "sha256" in metadata else existing["etag"] == md5.hexdigest()
-        if head.get("ContentLength") != size or not same:
-            raise ImmutableConflict("immutable R2 object already exists with different bytes")
+        if not isinstance(head, dict):
+            raise ValueError("S3 object identity is incomplete")
+        content_length = head.get("ContentLength")
+        if type(content_length) is not int or content_length < 0:
+            raise ValueError("S3 object identity is incomplete")
+        if content_length != size:
+            raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
+        metadata = head.get("Metadata")
+        if metadata is None:
+            metadata = {}
+        elif not isinstance(metadata, dict):
+            raise ValueError("S3 object identity is incomplete")
+        if "sha256" in metadata:
+            remote_sha = metadata.get("sha256")
+            if not _is_hex_digest(remote_sha, 64):
+                raise ValueError("S3 object identity is incomplete")
+            if remote_sha.lower() != sha.hexdigest():
+                raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
+            return
+        etag = existing.get("etag")
+        if not _is_hex_digest(etag, 32):
+            raise ValueError("S3 object identity is incomplete")
+        if etag.lower() != md5.hexdigest():
+            raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
         return
     put(key, source, content_type, cache_control)
     head = request("head-object", "--key", key)
-    if head.get("ContentLength") != size or head.get("Metadata", {}).get("sha256") != sha.hexdigest():
+    if (not isinstance(head, dict) or head.get("ContentLength") != size
+            or not isinstance(head.get("Metadata"), dict)
+            or head["Metadata"].get("sha256") != sha.hexdigest()):
         raise ValueError("immutable R2 object differs immediately after upload")
 
 
@@ -150,7 +186,8 @@ def main():
             (immutable if args.operation == "immutable" else put)(
                 args.key, args.file, args.content_type, args.cache_control)
     except ImmutableConflict as error:
-        parser.exit(os.EX_DATAERR, str(error) + "\n")
+        payload = {"code": "immutable_object_conflict", "key": error.key or args.key}
+        parser.exit(os.EX_DATAERR, json.dumps(payload, sort_keys=True) + "\n")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         message = str(error) if isinstance(error, ValueError) else "S3 object operation failed"
         parser.exit(1, message + "\n")

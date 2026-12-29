@@ -91,14 +91,19 @@ describe("files editor context menu a11y", () => {
       },
     )!;
 
-    const { container, unmount } = render(() => (
+    const { unmount } = render(() => (
       <ContextMenu
         anchor={{ x: 40, y: 40 }}
         items={items}
         onDismiss={() => {}}
       />
     ));
-    const results = await axe.run(container, {
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).toBeTruthy();
+    const menuItems = menu!.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    expect(menuItems.length).toBeGreaterThan(0);
+
+    const results = await axe.run(menu!, {
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
     });
     const summary = results.violations
@@ -108,6 +113,17 @@ describe("files editor context menu a11y", () => {
       )
       .join("\n");
     expect(results.violations, summary || "axe violations").toEqual([]);
+
+    // Sensitivity control: an unnamed menu item inside the scanned portal must be caught by axe.
+    const brokenItem = document.createElement("button");
+    brokenItem.type = "button";
+    brokenItem.setAttribute("role", "menuitem");
+    menu!.appendChild(brokenItem);
+    const brokenResults = await axe.run(menu!, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
+    });
+    expect(brokenResults.violations.length).toBeGreaterThan(0);
+
     unmount();
     el.remove();
   });

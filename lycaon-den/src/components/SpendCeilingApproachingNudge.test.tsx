@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../api/http.ts";
 import type {
   CostSummary,
   SettingsLimitsResponse,
 } from "../api/types.ts";
+import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 import { formatUSD } from "../cost/cost-format.ts";
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
 import {
@@ -52,9 +54,24 @@ beforeEach(() => {
 
 describe("SpendCeilingApproachingNudge", () => {
   it.each(["read", "write"] as const)("keeps the warning actionable after a failed %s", async (stage) => {
-    const getLimitsSettings = vi.fn().mockResolvedValue(limitsDoc());
-    const updateLimitsSettings = vi.fn().mockResolvedValue(limitsDoc(10));
-    (stage === "read" ? getLimitsSettings : updateLimitsSettings).mockRejectedValueOnce(new Error("Connection interrupted"));
+    let global = limitsDoc();
+    const getLimitsSettings = vi.fn(async (pid?: string) =>
+      pid ? { ...global, scope: "project" as const } : { ...global },
+    );
+    const updateLimitsSettings = vi.fn(async (
+      body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+      pid?: string,
+    ) => {
+      if (!pid) global = { ...global, ...body };
+      return pid ? { ...global, scope: "project" as const } : { ...global };
+    });
+    if (stage === "read") {
+      getLimitsSettings.mockRejectedValueOnce(new Error("Connection interrupted"));
+    } else {
+      updateLimitsSettings.mockRejectedValueOnce(
+        new LycaonApiError("Validation rejected", 422, API_ERROR_CODE.INVALID_REQUEST),
+      );
+    }
     const onLimitsUpdated = vi.fn();
     render(() => <SpendCeilingApproachingNudge
       client={{ getLimitsSettings, updateLimitsSettings } as never}
@@ -231,5 +248,53 @@ describe("SpendCeilingApproachingNudge", () => {
       />
     ));
     expect(screen.queryByTestId("spend-ceiling-approaching-nudge")).toBeNull();
+  });
+
+  it("reconciles retry after a committed under-cap global write and failed project reread without compounding", async () => {
+    let global = limitsDoc(5);
+    let failNextProjectReread = false;
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    const getLimitsSettings = vi.fn(async (projectId?: string) => {
+      if (projectId && failNextProjectReread) {
+        failNextProjectReread = false;
+        throw new Error("transient project reread 503");
+      }
+      return projectId ? { ...global, scope: "project" as const } : global;
+    });
+    const updateLimitsSettings = vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, projectId?: string) => {
+      const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+      writes.push({ scope: projectId ? "project" : "global", usd });
+      if (!projectId) {
+        global = { ...global, ...body };
+        failNextProjectReread = true;
+      }
+      return projectId ? { ...global, scope: "project" as const } : global;
+    });
+    const onLimitsUpdated = vi.fn();
+
+    render(() => (
+      <SpendCeilingApproachingNudge
+        client={{ getLimitsSettings, updateLimitsSettings } as never}
+        sessionId="sess-1"
+        projectId="proj-1"
+        summary={pricedSummary(4.25)}
+        limits={limitsDoc(5)}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    // 1st click proactively raises $5 -> $10 under cap ($4.25 < $5), then post-write project GET fails.
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+    expect(onLimitsUpdated).not.toHaveBeenCalled();
+
+    // 2nd click reconciles without compounding into a second global write to $20.
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(screen.queryByTestId("spend-ceiling-approaching-nudge")).toBeNull());
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+    expect((global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD).toBe(10);
+    expect(onLimitsUpdated).toHaveBeenCalledOnce();
   });
 });

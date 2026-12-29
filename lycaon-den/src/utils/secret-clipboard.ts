@@ -19,22 +19,32 @@ export async function clearSecretClipboardText(copy: SecretClipboardCopy): Promi
 }
 
 /**
- * The single clear timer for copied secrets. Remasking never clears; a newer
- * copy restarts the timer, and native ownership decides whether ours is still current.
+ * Per-copy expiry timers for copied secrets. Each acknowledged write schedules
+ * one relative timer so wall-clock jumps never extend a lease; remasking never
+ * clears, and native ownership decides whether a copy is still current.
  */
 export function secretClipboardLease(adapter = {
   write: writeSecretClipboardText,
   clear: clearSecretClipboardText,
 }) {
-  let generation = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let latestRequest = 0;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+
   const write = async (text: string): Promise<boolean> => {
-    const request = ++generation;
+    const request = ++latestRequest;
     const copy = await adapter.write(text);
-    if (request !== generation) return false;
-    clearTimeout(timer);
-    timer = setTimeout(() => void adapter.clear(copy).catch(() => {}), SECRET_COPY_LIFETIME_MS);
-    return true;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      void adapter.clear(copy).catch(() => {});
+    }, SECRET_COPY_LIFETIME_MS);
+    timers.add(timer);
+    return request === latestRequest;
   };
-  return { write };
+
+  const dispose = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  };
+
+  return { write, dispose };
 }

@@ -7,6 +7,8 @@ type Props = {
   note: string;
   /** Whether the initial read is pending. */
   reading: boolean;
+  /** Whether the comparison could not be read (error or disconnected). */
+  unavailable?: boolean;
   fileCount: number;
   total: { added: number; removed: number } | null;
   /** Formatted writes count label, or null for git comparisons. */
@@ -27,8 +29,15 @@ export function DiffsPageHeading(props: Props) {
     <article class="den-diffs-page__article">
       <header class="den-diffs-page__head">
         <p class="den-diffs-page__eyebrow" data-testid="diffs-page-comparison">{props.title}</p>
-        <h1 class="den-diffs-page__title" data-testid="diffs-page-title">
-          <Show when={props.reading && props.fileCount === 0} fallback={fileCount(props.fileCount)}>
+        <h1
+          class="den-diffs-page__title"
+          data-testid="diffs-page-title"
+          data-unavailable={props.unavailable && props.fileCount === 0 ? "true" : undefined}
+        >
+          <Show
+            when={props.reading && props.fileCount === 0}
+            fallback={props.unavailable && props.fileCount === 0 ? "Comparison unavailable" : fileCount(props.fileCount)}
+          >
             Reading this comparison…
           </Show>
         </h1>

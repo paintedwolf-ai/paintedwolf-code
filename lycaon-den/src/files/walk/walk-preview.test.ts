@@ -87,3 +87,108 @@ it("keeps spacing facts for mounted cards when retained sessions fill the cache"
   expect(hasWalkPreviewCard("p", "0", "prompt")).toBe(false);
   for (const release of releases) release();
 });
+
+it("keeps invalidated previews stale when the last listener unmounts before a trailing rerun, while preserving mounted trailing refreshes", async () => {
+  vi.useFakeTimers();
+  let resolveFirst!: (rows: Array<{ message_id: string; turn: number; steps: number; items: number }>) => void;
+  let call = 0;
+  const read = vi.fn(() => {
+    call += 1;
+    if (call === 1) {
+      return new Promise<Array<{ message_id: string; turn: number; steps: number; items: number }>>((resolve) => {
+        resolveFirst = resolve;
+      });
+    }
+    return Promise.resolve([{ message_id: "m1", turn: 1, steps: 2, items: 2 }]);
+  });
+  const client = stubClient({ getProjectSourceWalkSummary: read });
+  const notifyA = vi.fn();
+  const stopA = subscribeWalkPreview(client, "p", "s", "m1", notifyA);
+
+  await vi.advanceTimersByTimeAsync(450);
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // Source change arrives while run 1 is in flight, then run 1 finishes with pre-invalidation data.
+  refreshWalkPreviews("p", "s");
+  resolveFirst([{ message_id: "m1", turn: 1, steps: 1, items: 1 }]);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Last listener unmounts before the trailing rerun fires.
+  stopA();
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // Remounting on the same client must still fetch because run 1 was invalidated mid-flight.
+  const notifyB = vi.fn();
+  const stopB = subscribeWalkPreview(client, "p", "s", "m1", notifyB);
+  await vi.advanceTimersByTimeAsync(450);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(notifyB).toHaveBeenLastCalledWith({ message_id: "m1", turn: 1, steps: 2, items: 2 });
+
+  // Once settled without further invalidation, same-client remount reuses the fresh cache.
+  stopB();
+  const notifyC = vi.fn();
+  const stopC = subscribeWalkPreview(client, "p", "s", "m1", notifyC);
+  await vi.advanceTimersByTimeAsync(450);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(notifyC).toHaveBeenLastCalledWith({ message_id: "m1", turn: 1, steps: 2, items: 2 });
+  stopC();
+});
+
+it("invalidates prior visible answers on client swap and blocks stale A->B->A completions", async () => {
+  vi.useFakeTimers();
+  let resolveA1!: (rows: Array<{ message_id: string; turn: number; steps: number; items: number }>) => void;
+  let callsA = 0;
+  const readA = vi.fn(() => {
+    callsA += 1;
+    if (callsA === 1) {
+      return new Promise<Array<{ message_id: string; turn: number; steps: number; items: number }>>((resolve) => {
+        resolveA1 = resolve;
+      });
+    }
+    return Promise.resolve([{ message_id: "m1", turn: 1, steps: 3, items: 3 }]);
+  });
+  const readB = vi.fn(async () => [{ message_id: "m1", turn: 1, steps: 2, items: 2 }]);
+  const clientA = stubClient({ getProjectSourceWalkSummary: readA });
+  const clientB = stubClient({ getProjectSourceWalkSummary: readB });
+
+  // Client A starts an in-flight request (epoch 1).
+  const notifyA1 = vi.fn();
+  const stopA1 = subscribeWalkPreview(clientA, "p", "s", "m1", notifyA1);
+  await vi.advanceTimersByTimeAsync(450);
+  expect(readA).toHaveBeenCalledTimes(1);
+
+  // Swap to Client B (epoch 2): fetches B's answer and exposes it.
+  const notifyB = vi.fn();
+  const stopB = subscribeWalkPreview(clientB, "p", "s", "m1", notifyB);
+  expect(notifyB).toHaveBeenCalledWith(null);
+  await vi.advanceTimersByTimeAsync(450);
+  expect(readB).toHaveBeenCalledTimes(1);
+  expect(cachedWalkPreview("p", "s", "m1")).toEqual({ message_id: "m1", turn: 1, steps: 2, items: 2 });
+  expect(hasWalkPreviewCard("p", "s", "m1")).toBe(true);
+
+  // Swap back to Client A (A->B->A, epoch 3): prior visible B answer is cleared immediately.
+  stopB();
+  const notifyA2 = vi.fn();
+  const stopA2 = subscribeWalkPreview(clientA, "p", "s", "m1", notifyA2);
+  expect(notifyA2).toHaveBeenCalledWith(null);
+  expect(cachedWalkPreview("p", "s", "m1")).toBeUndefined();
+  expect(hasWalkPreviewCard("p", "s", "m1")).toBe(false);
+
+  // Stale A1 completion must NOT populate cache or notify A2.
+  resolveA1([{ message_id: "m1", turn: 1, steps: 99, items: 99 }]);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cachedWalkPreview("p", "s", "m1")).toBeUndefined();
+  expect(notifyA2).toHaveBeenLastCalledWith(null);
+
+  // A2's own scheduled fetch settles cleanly.
+  await vi.advanceTimersByTimeAsync(450);
+  expect(readA).toHaveBeenCalledTimes(2);
+  expect(cachedWalkPreview("p", "s", "m1")).toEqual({ message_id: "m1", turn: 1, steps: 3, items: 3 });
+  expect(notifyA2).toHaveBeenLastCalledWith({ message_id: "m1", turn: 1, steps: 3, items: 3 });
+
+  stopA1();
+  stopA2();
+});

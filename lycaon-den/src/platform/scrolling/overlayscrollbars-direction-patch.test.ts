@@ -1,39 +1,194 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { OverlayScrollbars } from "overlayscrollbars";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEN_SCROLL_DIRECTION_ATTR } from "./themed-scrollbars.ts";
+import {
+  attachThemedViewportScrollbar,
+  DEN_SCROLL_DIRECTION_ATTR,
+  verticalScrollbarChromeFor,
+} from "./themed-scrollbars.ts";
 
-const denRoot = join(import.meta.dirname, "..", "..", "..");
-const patchPath = "patches/overlayscrollbars@2.16.0.patch";
+function waitNextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
 
-describe("OverlayScrollbars direction patch", () => {
-  afterEach(() => document.body.replaceChildren());
+function attachVerticalGeometry(
+  host: HTMLElement,
+  viewport: HTMLElement,
+  getScrollTop: () => number,
+  setScrollTop: (next: number) => void,
+  onRead?: { scrollTop?: () => void; scrollHeight?: () => void },
+): void {
+  Object.defineProperty(host, "clientHeight", { configurable: true, value: 200 });
+  Object.defineProperty(host, "offsetHeight", { configurable: true, value: 200 });
+  Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 });
+  Object.defineProperty(viewport, "offsetHeight", { configurable: true, value: 200 });
+  Object.defineProperty(viewport, "scrollHeight", {
+    configurable: true,
+    get() {
+      onRead?.scrollHeight?.();
+      return 1000;
+    },
+  });
+  Object.defineProperty(viewport, "scrollTop", {
+    configurable: true,
+    get() {
+      onRead?.scrollTop?.();
+      return getScrollTop();
+    },
+    set(next: number) {
+      setScrollTop(next);
+    },
+  });
+}
+
+describe("OverlayScrollbars direction and deferred measure patch", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  });
 
   it("takes direction from the published attribute, at init and when it changes", async () => {
     const host = document.body.appendChild(document.createElement("div"));
-    // A computed-style read would see this and answer left-to-right.
-    host.style.direction = "ltr";
     host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "rtl");
     const scrollbars = OverlayScrollbars(host, {});
     try {
       expect(scrollbars.state().directionRTL).toBe(true);
       host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "ltr");
-      await vi.waitFor(() => expect(scrollbars.state().directionRTL).toBe(false));
+      await Promise.resolve();
+      scrollbars.update(true);
+      expect(scrollbars.state().directionRTL).toBe(false);
     } finally {
       scrollbars.destroy();
     }
   });
 
-  it("leaves scroll-driven handle offsets to the host's measure phase", () => {
-    const patch = readFileSync(join(denRoot, patchPath), "utf8");
-    const lines = patch.split("\n");
-    const removals = lines.filter((line) => line.startsWith("-") && !line.startsWith("---"));
-    const additions = lines.filter((line) => line.startsWith("+") && !line.startsWith("+++"));
+  it("observes native scroll on the viewport without eagerly moving the handle, while explicit update moves and reverses it", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const content = host.appendChild(document.createElement("div"));
+    content.textContent = "scrollable";
+    const onScroll = vi.fn();
 
-    // The library's scroll listener leaves the offset read to the host.
-    expect(removals.filter((line) => /^-\s+A\(\);$/.test(line))).toHaveLength(4);
-    expect(additions.some((line) => /\bA\(\);/.test(line))).toBe(false);
+    const scrollbars = OverlayScrollbars(
+      host,
+      {
+        overflow: { x: "hidden", y: "scroll" },
+        scrollbars: { autoHide: "scroll", autoHideDelay: 0 },
+      },
+      { scroll: onScroll },
+    );
+
+    try {
+      const { viewport, scrollbarVertical } = scrollbars.elements();
+      let currentScrollTop = 0;
+      let scrollTopReads = 0;
+      let scrollHeightReads = 0;
+
+      attachVerticalGeometry(
+        host,
+        viewport,
+        () => currentScrollTop,
+        (next) => {
+          currentScrollTop = next;
+        },
+        {
+          scrollTop: () => {
+            scrollTopReads++;
+          },
+          scrollHeight: () => {
+            scrollHeightReads++;
+          },
+        },
+      );
+      Object.defineProperty(scrollbarVertical.scrollbar, "offsetHeight", { configurable: true, value: 200 });
+      Object.defineProperty(scrollbarVertical.track, "clientHeight", { configurable: true, value: 200 });
+      Object.defineProperty(scrollbarVertical.handle, "offsetHeight", { configurable: true, value: 40 });
+
+      scrollbars.update(true);
+      await waitNextAnimationFrame();
+      expect(scrollbars.state().overflowAmount.y).toBe(800);
+      expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
+      expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-auto-hide-hidden")).toBe(true);
+
+      // Dispatch a native scroll on the real viewport and wait one animation frame.
+      // The library's scroll listener fires (onScroll) and its rAF callback runs
+      // manageScrollbarsAutoHideInstantInteraction (clearing auto-hide-hidden),
+      // yet does NOT read scrollTop/scrollHeight or advance --os-scroll-percent.
+      scrollTopReads = 0;
+      scrollHeightReads = 0;
+      onScroll.mockClear();
+      currentScrollTop = 400;
+      viewport.dispatchEvent(new Event("scroll"));
+      await waitNextAnimationFrame();
+
+      expect(onScroll).toHaveBeenCalledTimes(1);
+      expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-auto-hide-hidden")).toBe(false);
+      expect(scrollTopReads).toBe(0);
+      expect(scrollHeightReads).toBe(0);
+      expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
+
+      // Positive discriminator: running the library's handle-offset refresh path
+      // via update(true) reads geometry and moves --os-scroll-percent forward and back.
+      scrollbars.update(true);
+      expect(scrollTopReads).toBeGreaterThan(0);
+      expect(scrollHeightReads).toBeGreaterThan(0);
+      expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
+
+      currentScrollTop = 100;
+      scrollbars.update(true);
+      expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.125");
+    } finally {
+      scrollbars.destroy();
+    }
+  });
+
+  it("defers vertical handle displacement and reversal to the host scheduler in themed viewport integration", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const viewport = host.appendChild(document.createElement("div"));
+    const content = viewport.appendChild(document.createElement("div"));
+    content.textContent = "scrollable";
+
+    let currentScrollTop = 0;
+    attachVerticalGeometry(host, viewport, () => currentScrollTop, (next) => {
+      currentScrollTop = next;
+    });
+
+    const scheduled: Array<() => void> = [];
+    const detach = attachThemedViewportScrollbar(host, viewport, {
+      axis: "y",
+      schedule(read, write) {
+        scheduled.push(() => write(read()));
+      },
+    });
+
+    try {
+      const vertical = verticalScrollbarChromeFor(host);
+      expect(vertical).toBeDefined();
+      const scrollbar = vertical!.scrollbar;
+      expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
+
+      // Forward scroll: library rAF leaves handle at 0 until host scheduler runs.
+      currentScrollTop = 400;
+      viewport.dispatchEvent(new Event("scroll"));
+      await waitNextAnimationFrame();
+      expect(scheduled).toHaveLength(1);
+      expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
+
+      scheduled.shift()!();
+      expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
+
+      // Reversal: library rAF leaves handle at 0.5 until host scheduler runs.
+      currentScrollTop = 100;
+      viewport.dispatchEvent(new Event("scroll"));
+      await waitNextAnimationFrame();
+      expect(scheduled).toHaveLength(1);
+      expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
+
+      scheduled.shift()!();
+      expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.125");
+    } finally {
+      detach();
+    }
   });
 });

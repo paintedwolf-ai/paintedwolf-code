@@ -78,10 +78,15 @@ export function ActionLinks(props: Props) {
   };
   const opener = createMemo(() => props.action.opener, { equals: sameShape });
   // The call's output as a chat attachment, citing its session and call.
-  const outputRef = createMemo(() => chatRefForToolRaw({
-    projectId: props.projectId?.trim() ?? "", sessionId: props.sessionId?.trim() ?? "",
-    toolCallId: props.part.toolCallId?.trim() ?? "", name: props.part.tool.trim() || props.part.toolCallId,
-  }));
+  const outputRef = createMemo(() => {
+    const active = targetPart();
+    return chatRefForToolRaw({
+      projectId: props.projectId?.trim() ?? "",
+      sessionId: props.sessionId?.trim() ?? "",
+      toolCallId: active.toolCallId?.trim() ?? "",
+      name: active.tool.trim() || active.toolCallId,
+    });
+  });
   return (
     <nav class="den-action-card__links" aria-label="Activity records" data-testid="action-links"
       draggable={outputRef() ? "true" : undefined} onDragStart={(event) => startChatAttachmentDrag(event, outputRef())}>

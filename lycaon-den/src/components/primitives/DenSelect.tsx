@@ -8,6 +8,7 @@ import {
   onCleanup,
 } from "solid-js";
 import { cn } from "../../shared/cn.ts";
+import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
 import { AnchoredSurface } from "./AnchoredSurface.tsx";
 import { DEN_SCROLLPORT_AXIS_ATTR, DEN_SCROLLPORT_CLASS, DEN_SCROLLPORT_CONTENT_CLASS, DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
 
@@ -64,7 +65,7 @@ export function DenSelect(props: Props) {
   const listboxId = () => `${props.id ?? `den-select-${generatedId}`}-listbox`;
   const optionId = (index: number) => `${listboxId()}-option-${index}`;
   const [open, setOpen] = createSignal(false);
-  const [active, setActive] = createSignal(-1);
+  const [activeValue, setActiveValue] = createSignal<string | null>(null);
   let triggerEl: HTMLButtonElement | undefined;
   let listboxEl: HTMLDivElement | undefined;
   let listboxViewportEl: HTMLDivElement | undefined;
@@ -79,6 +80,23 @@ export function DenSelect(props: Props) {
     options().findIndex((option) => option.value === currentValue()),
   );
   const selected = () => options()[selectedIndex()];
+
+  const active = createMemo<number>(() => {
+    const list = options();
+    if (!open() || list.length === 0) return -1;
+    const target = activeValue();
+    if (target !== null) {
+      const matched = list.findIndex(
+        (option) => option.value === target && !option.disabled,
+      );
+      if (matched >= 0) return matched;
+    }
+    const selectedOption = selectedIndex();
+    if (selectedOption >= 0 && !list[selectedOption]?.disabled) {
+      return selectedOption;
+    }
+    return edgeEnabled(list, 1);
+  });
 
   const focusActive = () => {
     queueMicrotask(() => {
@@ -105,17 +123,18 @@ export function DenSelect(props: Props) {
     if (disabled() || options().length === 0) return;
     const selectedOption = selectedIndex();
     const initial =
-      seed !== undefined && seed >= 0
+      seed !== undefined && seed >= 0 && !options()[seed]?.disabled
         ? seed
         : selectedOption >= 0 && !options()[selectedOption]?.disabled
           ? selectedOption
           : edgeEnabled(options(), 1);
-    setActive(initial);
+    setActiveValue(initial >= 0 ? (options()[initial]?.value ?? null) : null);
     setOpen(true);
   };
 
   const close = (refocus = true) => {
     setOpen(false);
+    setActiveValue(null);
     if (refocus) queueMicrotask(() => triggerEl?.focus());
   };
 
@@ -133,7 +152,7 @@ export function DenSelect(props: Props) {
     const seed = current >= 0 ? current : direction === 1 ? -1 : 0;
     const next = nextEnabled(options(), seed, direction);
     if (next >= 0) {
-      setActive(next);
+      setActiveValue(options()[next]?.value ?? null);
       focusActive();
     }
   };
@@ -154,7 +173,7 @@ export function DenSelect(props: Props) {
         !option.disabled &&
         option.label.toLocaleLowerCase().startsWith(typeahead)
       ) {
-        setActive(index);
+        setActiveValue(option.value);
         if (!open()) show(index);
         else focusActive();
         return;
@@ -177,6 +196,7 @@ export function DenSelect(props: Props) {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (isImeComposition(event)) return;
     if (event.key === "Escape" && open()) {
       event.preventDefault();
       event.stopPropagation();
@@ -202,7 +222,7 @@ export function DenSelect(props: Props) {
       event.preventDefault();
       const next = edgeEnabled(options(), event.key === "Home" ? 1 : -1);
       if (next >= 0) {
-        setActive(next);
+        setActiveValue(options()[next]?.value ?? null);
         focusActive();
       }
       return;
@@ -308,7 +328,9 @@ export function DenSelect(props: Props) {
                       data-option-index={index()}
                       data-value={option.value}
                       onPointerMove={() => {
-                        if (!disabled() && !option.disabled) setActive(index());
+                        if (!disabled() && !option.disabled) {
+                          setActiveValue(option.value);
+                        }
                       }}
                       onPointerDown={(event) => event.preventDefault()}
                       onClick={() => pick(index())}
