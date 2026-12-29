@@ -87,11 +87,14 @@ func TestClassifyProjectFindingsMatchesExactColumnBeforeWildcard(t *testing.T) {
 			{File: "app.go", Rule: "rule.a", Line: 10, Column: 5},
 		},
 	}
-	report := &scanReport{
-		Results: []scanResult{
-			{Path: "source/app.go", RuleID: "rule.a", Start: scanPosition{Line: 10, Col: 5}},
-			{Path: "source/app.go", RuleID: "rule.a", Start: scanPosition{Line: 10, Col: 9}},
-		},
+	report := &scanReport{}
+	if err := json.Unmarshal([]byte(`{
+		"results": [
+			{"path": "source/app.go", "check_id": "rule.a", "start": {"line": 10, "col": 5}},
+			{"path": "source/app.go", "check_id": "rule.a", "start": {"line": 10, "col": 9}}
+		]
+	}`), report); err != nil {
+		t.Fatalf("unmarshal scanReport: %v", err)
 	}
 	m := projectMeasurement{Families: map[string]familyCounts{}}
 	classifyProjectFindings(&m, project, report)

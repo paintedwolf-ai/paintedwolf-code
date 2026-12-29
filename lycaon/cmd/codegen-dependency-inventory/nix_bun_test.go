@@ -44,8 +44,13 @@ func TestPinnedBunGenerationPreservesInputsAndPublishesMatchedIdentity(t *testin
 					}
 					return []byte(converter + "\n"), nil
 				}
-				if name != filepath.Join(converter, "bin/bun2nix") || len(args) != 4 || args[0] != "--lock-file" || args[1] != lockPath || args[2] != "--output-file" {
+				if name != filepath.Join(converter, "bin/bun2nix") || len(args) != 4 || args[0] != "--lock-file" || args[1] == lockPath || args[2] != "--output-file" {
 					t.Fatalf("converter invocation: %s %q", name, args)
+				}
+				stagedLock, readLockErr := os.ReadFile(args[1])
+				testutil.FailErr(t, "read staged lock", readLockErr)
+				if string(stagedLock) != string(lock) {
+					t.Fatalf("staged lock = %q, want %q", string(stagedLock), string(lock))
 				}
 				if mode == "convert failure" {
 					return nil, errors.New("conversion failed")
