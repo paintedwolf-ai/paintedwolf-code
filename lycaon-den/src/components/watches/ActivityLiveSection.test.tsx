@@ -21,12 +21,14 @@ describe("ActivityLiveSection relative time clock", () => {
       {
         sessionId: "sess-1",
         sessionTitle: "Build check",
+        sessionArchived: false,
         processes: [
           {
             process_id: "proc-1",
             session_id: "sess-1",
+            session_archived: false,
+            running: true,
             command: "npm run dev",
-            status: "running",
             started_at: new Date(startMs).toISOString(),
             ports: [],
           },
