@@ -221,7 +221,7 @@ class ReconciliationTests(unittest.TestCase):
                 **row('pkg/server.go', 'source_files'),
                 'measured': 550,
                 'sources': ['pkg/server.go'],
-                'review': dict(base_review),
+                'review': {**base_review, 'reviewed_shape': ''},
             }),
             ('folder', {
                 **row('pkg', 'source_directories'),
