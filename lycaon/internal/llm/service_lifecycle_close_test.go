@@ -16,7 +16,7 @@ func TestServiceCloseReturnsContextErrorWhenCacheRefreshDoesNotFinish(t *testing
 	// cacheRefreshDone is intentionally never closed to simulate a stuck refresh loop.
 	stuckRefreshDone := make(chan struct{})
 	svc := &Service{
-		CacheRefresh:           cacherefresh.New(nil, cacherefresh.Hooks{}, nil),
+		CacheRefresh:           cacherefresh.NewManager(nil, cacherefresh.Hooks{}),
 		cacheRefreshDone:       stuckRefreshDone,
 		modelFeedRefreshCancel: func() { feedCanceled = true },
 		modelFeedRefreshDone:   feedDone,

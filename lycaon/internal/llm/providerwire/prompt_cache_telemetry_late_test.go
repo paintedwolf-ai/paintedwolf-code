@@ -12,11 +12,12 @@ func TestLateOlderResponseDoesNotClearPromptCacheWindowOrAlert(t *testing.T) {
 		f.note()
 	}
 	scope := PromptCacheScope("provider", f.req.Model, f.req.Debug)
-	raw, ok := f.tracker.sessions.Load(scope)
+	scope.CacheNamespace = cacheNamespaceKey(scope, f.req, f.policy)
+	key := promptCacheScopeKey(scope)
+	stBefore, ok := f.tracker.sessions.Load(key)
 	if !ok {
 		t.Fatal("expected tracked session stats")
 	}
-	stBefore := raw.(*promptCacheSessionStats)
 	if stBefore.count != promptCacheWindowSize || stBefore.alert != "no_reads_reported" {
 		t.Fatalf("precondition failed: count=%d alert=%q", stBefore.count, stBefore.alert)
 	}
@@ -28,8 +29,7 @@ func TestLateOlderResponseDoesNotClearPromptCacheWindowOrAlert(t *testing.T) {
 		t.Fatalf("expected LateResponse=true, got %+v", lateObs)
 	}
 
-	rawAfter, _ := f.tracker.sessions.Load(scope)
-	stAfter := rawAfter.(*promptCacheSessionStats)
+	stAfter, _ := f.tracker.sessions.Load(key)
 	if stAfter.count != promptCacheWindowSize {
 		t.Fatalf("late older response cleared sample window: count=%d, want %d", stAfter.count, promptCacheWindowSize)
 	}

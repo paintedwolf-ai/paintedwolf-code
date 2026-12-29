@@ -10,33 +10,18 @@ import (
 )
 
 func TestCapacityWindowExpiryPreservesCapacityFaultBodyOverLater429Body(t *testing.T) {
-	now := time.Unix(1000, 0)
-	origNow := nowFn
-	nowFn = func() time.Time { return now }
-	t.Cleanup(func() { nowFn = origNow })
-
-	policy := ProviderHTTPRetry{
-		MaxRetries: 4,
-		BaseDelay:  Duration(time.Millisecond),
-		MaxDelay:   Duration(time.Millisecond),
-		Capacity: ProviderCapacityRetry{
-			Enabled:     true,
-			Window:      Duration(10 * time.Second),
-			MaxAttempts: 5,
-			BaseDelay:   Duration(time.Millisecond),
-			MaxDelay:    Duration(time.Millisecond),
-		},
-		Rate: ProviderRatePolicy{
-			Enabled:           true,
-			Adaptive:          true,
-			DefaultCooldown:   Duration(time.Millisecond),
-			MinCooldown:       Duration(time.Millisecond),
-			MaxCooldown:       Duration(time.Millisecond),
-			RequestsPerMinute: 60,
-			Burst:             10,
-			MaxWait:           Duration(5 * time.Second),
-		},
-	}
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	clk := newFakeClock(t0)
+	policy := capacityTestPolicy(clk).BindCapacitySchedule(CapacityRetrySchedule{
+		WindowMs:         10_000,
+		InitialBackoffMs: 1_000,
+		MaxBackoffMs:     2_000,
+	})
+	gate := NewProviderRateGate("fixture", ProviderRatePolicy{
+		RequestsPerMinute: 60,
+		Adaptive:          true,
+	}, clk.Now, clk.Sleep)
+	policy = policy.BindRateGate(gate)
 
 	calls := 0
 	attempt := ProviderAttempt{
@@ -46,15 +31,13 @@ func TestCapacityWindowExpiryPreservesCapacityFaultBodyOverLater429Body(t *testi
 		Send: func(context.Context) (*http.Response, error) {
 			calls++
 			if calls == 1 {
-				// First attempt: capacity 503 with its own body.
 				return &http.Response{
 					StatusCode: http.StatusServiceUnavailable,
 					Header:     http.Header{},
 					Body:       io.NopCloser(strings.NewReader("overloaded-503-body")),
 				}, nil
 			}
-			// Second attempt: 429 rate-limit with a different body, and advance past capacity window.
-			now = now.Add(20 * time.Second)
+			clk.Advance(20 * time.Second)
 			return &http.Response{
 				StatusCode: http.StatusTooManyRequests,
 				Header:     http.Header{"Retry-After": {"0"}},
@@ -63,10 +46,8 @@ func TestCapacityWindowExpiryPreservesCapacityFaultBodyOverLater429Body(t *testi
 		},
 	}
 
-	resp, err := RunProviderAttempts(t.Context(), attempt)
-	if resp != nil {
-		_ = resp.Body.Close()
-	}
+	ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(10*time.Second))
+	err := runProviderAttemptsErr(ctx, attempt)
 	if err == nil {
 		t.Fatal("expected capacity exhaustion error, got nil")
 	}
