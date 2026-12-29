@@ -28,7 +28,7 @@ import {
 } from "../source/worker-workspaces.ts";
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 
-const copyTextToClipboard = vi.hoisted(() => vi.fn(async () => undefined));
+const copyTextToClipboard = vi.hoisted(() => vi.fn(async (_text: string) => undefined));
 const writeClipboardText = vi.hoisted(() => vi.fn(async (text: string) => copyTextToClipboard(text)));
 vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard, writeClipboardText }));
 
