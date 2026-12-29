@@ -8,9 +8,9 @@ from ci_policy.github import api, pages
 FAILURE_REASONS = frozenset({'CI_FAILURE', 'CI_TIMEOUT'})
 
 TIMELINE_QUERY = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $pr: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
+    pullRequest(number: $pr) {
       timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT], last: 20) {
         nodes {
           ... on AddedToMergeQueueEvent {
@@ -29,7 +29,7 @@ def stay_started_at(repository, number, removed_at=None):
     owner, name = repository.split('/', 1)
     data = api('graphql', 'POST', {
         'query': TIMELINE_QUERY,
-        'variables': {'owner': owner, 'name': name, 'number': number},
+        'variables': {'owner': owner, 'name': name, 'pr': number},
     })
     nodes = ((((data or {}).get('data') or {}).get('repository') or {}).get('pullRequest') or {}).get(
         'timelineItems', {},
