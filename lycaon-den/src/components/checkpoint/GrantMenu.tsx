@@ -19,9 +19,9 @@ type GrantMenuItem = {
 };
 
 type GrantMenuRow =
-  | { kind: "sep" }
-  | { kind: "heading"; group: string }
-  | { kind: "item"; item: GrantMenuItem; index: number };
+  | { kind: "sep"; key: string }
+  | { kind: "heading"; key: string; group: string }
+  | { kind: "item"; key: string; item: GrantMenuItem; index: number };
 
 export function GrantMenu(p: {
   face: { id?: string; title: string };
@@ -70,7 +70,7 @@ export function GrantMenu(p: {
   const focusItem = (idx: number) => {
     if (idx < 0) return;
     queueMicrotask(() => {
-      if (!p.open) return;
+      if (!untrack(() => p.open)) return;
       focusWithoutScroll(
         menuEl?.querySelectorAll<HTMLButtonElement>("[role=menuitem]")[idx],
       );
@@ -81,7 +81,7 @@ export function GrantMenu(p: {
     if (!open) return;
     setActive(untrack(firstEnabledIndex));
     queueMicrotask(() => {
-      if (p.open) {
+      if (untrack(() => p.open)) {
         focusFirstWithoutScroll<HTMLButtonElement>(
           menuEl,
           "[role=menuitem]:not([disabled])",
@@ -139,17 +139,24 @@ export function GrantMenu(p: {
   const menuRows = (): GrantMenuRow[] => {
     const rows: GrantMenuRow[] = [];
     let lastGroup = "";
+    let sepCount = 0;
     p.items.forEach((item, index) => {
       const group = item.group?.trim() ?? "";
       if (group && group !== lastGroup) {
-        if (rows.length > 0) rows.push({ kind: "sep" });
-        rows.push({ kind: "heading", group });
+        if (rows.length > 0) {
+          rows.push({ kind: "sep", key: `sep:${sepCount}` });
+          sepCount += 1;
+        }
+        rows.push({ kind: "heading", key: `heading:${group}`, group });
         lastGroup = group;
       } else if (!group && lastGroup) {
-        if (rows.length > 0) rows.push({ kind: "sep" });
+        if (rows.length > 0) {
+          rows.push({ kind: "sep", key: `sep:${sepCount}` });
+          sepCount += 1;
+        }
         lastGroup = "";
       }
-      rows.push({ kind: "item", item, index });
+      rows.push({ kind: "item", key: `item:${item.id}`, item, index });
     });
     return rows;
   };
@@ -228,91 +235,96 @@ export function GrantMenu(p: {
             onKeyDown={onMenuKeyDown}
           >
             <div class="den-approval-grant-list">
-              <For each={menuRows()}>
-                {(row) => (
-                  <Switch>
-                    <Match when={row.kind === "sep"}>
-                      <div
-                        class="den-approval-grant-sep"
-                        role="separator"
-                        data-testid="approval-grant-sep"
-                      />
-                    </Match>
-                    <Match when={row.kind === "heading" ? row : undefined} keyed>
-                      {(heading) => (
+              <For each={menuRows()} keyed={(row) => row.key}>
+                {(row) => {
+                  const headingGroup = () => {
+                    const current = row();
+                    return current.kind === "heading" ? current.group : "";
+                  };
+                  const itemRow = () =>
+                    row() as Extract<GrantMenuRow, { kind: "item" }>;
+                  const noteId = () => {
+                    const current = itemRow();
+                    return current.item.disabled && current.item.note
+                      ? `${menuId}-note-${current.index}`
+                      : undefined;
+                  };
+                  return (
+                    <Switch>
+                      <Match when={row().kind === "sep"}>
+                        <div
+                          class="den-approval-grant-sep"
+                          role="separator"
+                          data-testid="approval-grant-sep"
+                        />
+                      </Match>
+                      <Match when={row().kind === "heading"}>
                         <div
                           class="den-approval-grant-group"
                           role="presentation"
                           data-testid="approval-grant-group"
                         >
-                          {heading.group}
+                          {headingGroup()}
                         </div>
-                      )}
-                    </Match>
-                    <Match when={row.kind === "item" ? row : undefined} keyed>
-                      {(itemRow) => {
-                        const noteId = itemRow.item.disabled && itemRow.item.note
-                          ? `${menuId}-note-${itemRow.index}`
-                          : undefined;
-                        return (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            class={["den-approval-grant-item", {
-                              "den-approval-grant-item--disabled": Boolean(itemRow.item.disabled),
-                            }]}
-                            data-offer-id={itemRow.item.id}
-                            data-slot={itemRow.item.slot}
-                            aria-disabled={itemRow.item.disabled ? "true" : undefined}
-                            aria-describedby={noteId}
-                            aria-label={
-                              itemRow.item.slot
-                                ? APPROVALS_COPY.card.grantMenu.slotAria(itemRow.item.slot, itemRow.item.title)
-                                : itemRow.item.title
-                            }
-                            disabled={p.disabled || itemRow.item.disabled}
-                            onClick={() => {
-                              // Resolution receives the pick before focus leaves the item.
-                              p.onPick(itemRow.item.id);
-                              close(false);
-                            }}
-                          >
-                            <Show when={itemRow.item.slot} keyed>
-                              {(slot) => (
-                                <kbd class="den-approval-grant-slot" aria-hidden="true">
-                                  {APPROVALS_COPY.card.grantMenu.slotKey(slot)}
-                                </kbd>
+                      </Match>
+                      <Match when={row().kind === "item"}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class={["den-approval-grant-item", {
+                            "den-approval-grant-item--disabled": Boolean(itemRow().item.disabled),
+                          }]}
+                          data-offer-id={itemRow().item.id}
+                          data-slot={itemRow().item.slot}
+                          aria-disabled={itemRow().item.disabled ? "true" : undefined}
+                          aria-describedby={noteId()}
+                          aria-label={
+                            itemRow().item.slot
+                              ? APPROVALS_COPY.card.grantMenu.slotAria(itemRow().item.slot, itemRow().item.title)
+                              : itemRow().item.title
+                          }
+                          disabled={p.disabled || itemRow().item.disabled}
+                          onClick={() => {
+                            // Resolution receives the pick before focus leaves the item.
+                            p.onPick(itemRow().item.id);
+                            close(false);
+                          }}
+                        >
+                          <Show when={itemRow().item.slot} keyed>
+                            {(slot) => (
+                              <kbd class="den-approval-grant-slot" aria-hidden="true">
+                                {APPROVALS_COPY.card.grantMenu.slotKey(slot)}
+                              </kbd>
+                            )}
+                          </Show>
+                          <span class="den-approval-grant-item-body">
+                            <span class="den-approval-grant-item-title">
+                              {itemRow().item.title}
+                            </span>
+                            <Show
+                              when={itemRow().item.disabled ? itemRow().item.note : itemRow().item.meta}
+                              keyed
+                            >
+                              {(meta) => (
+                                <span
+                                  id={noteId()}
+                                  class="den-approval-grant-item-meta"
+                                  data-testid={
+                                    itemRow().item.disabled
+                                      ? "approval-grant-item-note"
+                                      : "approval-grant-item-meta"
+                                  }
+                                >
+                                  {meta}
+                                </span>
                               )}
                             </Show>
-                            <span class="den-approval-grant-item-body">
-                              <span class="den-approval-grant-item-title">
-                                {itemRow.item.title}
-                              </span>
-                              <Show
-                                when={itemRow.item.disabled ? itemRow.item.note : itemRow.item.meta}
-                                keyed
-                              >
-                                {(meta) => (
-                                  <span
-                                    id={noteId}
-                                    class="den-approval-grant-item-meta"
-                                    data-testid={
-                                      itemRow.item.disabled
-                                        ? "approval-grant-item-note"
-                                        : "approval-grant-item-meta"
-                                    }
-                                  >
-                                    {meta}
-                                  </span>
-                                )}
-                              </Show>
-                            </span>
-                          </button>
-                        );
-                      }}
-                    </Match>
-                  </Switch>
-                )}
+                          </span>
+                        </button>
+                      </Match>
+                    </Switch>
+                  );
+                }}
               </For>
             </div>
             <Show when={p.note}>

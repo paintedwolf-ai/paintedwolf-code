@@ -239,4 +239,26 @@ describe("GrantMenu pick", () => {
     expect(focusedAtPick).toBe(item);
     expect(open()).toBe(false);
   });
+
+  it("opens cleanly when items and disabled are reactive signals", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [disabled] = createSignal(false);
+    const [items] = createSignal<MenuProps["items"]>([
+      { id: "blocked", title: "Blocked", disabled: true },
+      { id: "chat", title: "For this chat" },
+    ]);
+    render(() => (
+      <GrantMenu
+        face={{ title: "Other choices" }}
+        items={items()}
+        disabled={disabled()}
+        open={open()}
+        onOpenChange={setOpen}
+        onPick={() => undefined}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("approval-grant-face"));
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("chat"));
+  });
 });
