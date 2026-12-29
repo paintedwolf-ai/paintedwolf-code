@@ -3840,7 +3840,11 @@ export interface paths {
         get: operations["listProjectScanners"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove project scanner overrides
+         * @description Removes scanners.yaml in the project overlay directory so the project inherits device scanner settings.
+         */
+        delete: operations["deleteProjectScanners"];
         options?: never;
         head?: never;
         patch?: never;
@@ -29761,6 +29765,32 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectScanners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project scanner overrides removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
     };
