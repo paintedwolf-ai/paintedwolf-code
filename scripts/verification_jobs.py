@@ -39,6 +39,23 @@ def completion_command(arguments):
     return command, arguments[2:]
 
 
+def _completion_lock_held(directory):
+    lock_path = directory / "completion.lock"
+    if not lock_path.is_file() or os.name == "nt":
+        return False
+    import fcntl
+    try:
+        with lock_path.open("a+") as stream:
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        return True
+    return False
+
+
 def prune_jobs(jobs_dir, keep=100):
     if not jobs_dir.is_dir():
         return
@@ -46,7 +63,7 @@ def prune_jobs(jobs_dir, keep=100):
         entries = sorted((p for p in jobs_dir.iterdir() if p.is_dir() and (p / "job.json").is_file()),
                          key=lambda p: (p / "job.json").stat().st_mtime, reverse=True)
         for old in entries[keep:]:
-            if (old / "result.json").is_file():
+            if (old / "result.json").is_file() and not _completion_lock_held(old):
                 shutil.rmtree(old, ignore_errors=True)
     except OSError:
         pass
@@ -125,16 +142,16 @@ def supervise(directory, binary, root, arguments, script, lock_file, names=None)
             if error:
                 result["reason"] = error
             write_json(directory / "result.json", result)
-    callback = read_json(directory / "job.json").get("on_complete")
-    if callback:
-        with (directory / "notification.log").open("ab", buffering=0) as log:
-            try:
-                delivered = subprocess.run([*callback, json.dumps(result)], cwd=root, stdin=subprocess.DEVNULL,
-                                           stdout=log, stderr=log, timeout=30, check=False)
-                notification = {"exit_code": delivered.returncode}
-            except (OSError, subprocess.TimeoutExpired) as failure:
-                notification = {"exit_code": 2, "reason": str(failure)}
-            write_json(directory / "notification.json", notification)
+        callback = read_json(directory / "job.json").get("on_complete")
+        if callback:
+            with (directory / "notification.log").open("ab", buffering=0) as log:
+                try:
+                    delivered = subprocess.run([*callback, json.dumps(result)], cwd=root, stdin=subprocess.DEVNULL,
+                                               stdout=log, stderr=log, timeout=30, check=False)
+                    notification = {"exit_code": delivered.returncode}
+                except (OSError, subprocess.TimeoutExpired) as failure:
+                    notification = {"exit_code": 2, "reason": str(failure)}
+                write_json(directory / "notification.json", notification)
     return 0
 
 

@@ -199,24 +199,35 @@ def task_command(stage):
     return ["./task", "--force", *stage["arguments"]]
 
 
+def resolve_go_packages(stage, records, *, shard="", measured=None, sharded_order=False):
+    """Validate, exclude-filter, and optionally shard Go packages identically across all paths."""
+    errors = [row for row in records if row.get("Error") or row.get("DepsErrors")]
+    if not records or errors:
+        raise ValueError(json.dumps(errors) if errors else "Go package listing returned no packages")
+    exclude = stage.get("exclude") or ""
+    packages = sorted({row["ImportPath"] for row in records
+                       if not exclude or not re.search(exclude, row["ImportPath"])})
+    if not packages:
+        raise ValueError("package selection matched no packages")
+    selected = shard_packages(packages, shard, measured) if shard else packages
+    if sharded_order:
+        return package_order(selected, measured, sharded=True)
+    return selected
+
+
 def direct_packages(stage):
     """Resolve a direct invocation before partitioning, as shared admission does."""
     shard = os.environ.get("PW_GO_SHARD", "")
-    if not shard:
+    if not shard and not stage.get("exclude"):
         return stage["packages"]
     result = subprocess.run(list_arguments(stage), cwd=Path(__file__).resolve().parents[1] / "lycaon",
                             text=True, capture_output=True, check=True)
     records = list(json_stream(result.stdout))
-    if not records or any(row.get("Error") or row.get("DepsErrors") for row in records):
-        raise ValueError("direct shard requires complete Go package metadata")
-    packages = sorted({row["ImportPath"] for row in records
-                       if not stage["exclude"] or not re.search(stage["exclude"], row["ImportPath"])})
-    if not packages:
-        raise ValueError("direct shard selection matched no packages")
-    measured = measured_durations()
-    selected = shard_packages(packages, shard, measured)
-    print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
-    return package_order(selected, measured, sharded=True)
+    measured = measured_durations() if shard else None
+    selected = resolve_go_packages(stage, records, shard=shard, measured=measured, sharded_order=bool(shard))
+    if shard:
+        print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
+    return selected
 
 
 def direct(names, cli, custody):
@@ -229,9 +240,6 @@ def direct(names, cli, custody):
             if not packages:
                 continue
             command = digest_command(stage, packages)
-            if stage["exclude"]:
-                index = command.index("--name")
-                command[index:index] = ["--exclude-pkg", stage["exclude"]]
         code = run_direct(command, custody)
         if code:
             return code
@@ -454,16 +462,10 @@ class Executor:
                 raise ValueError(f"Package selection failed (exit {code}); {errors}\n{errors.read_text(errors='replace')}")
             try:
                 records = list(json_stream(text))
-                errors = [record for record in records if record.get("Error") or record.get("DepsErrors")]
-                if errors:
-                    raise ValueError(json.dumps(errors))
-                packages = sorted({record["ImportPath"] for record in records
-                                   if not stage["exclude"] or not re.search(stage["exclude"], record["ImportPath"])})
+                packages = resolve_go_packages(stage, records, shard=os.environ.get("PW_GO_SHARD", ""),
+                                               measured=self.measured)
             except (KeyError, ValueError, TypeError) as error:
                 raise ValueError(f"Invalid package selection; {log}: {error}") from error
-            if not packages:
-                raise ValueError(f"Package selection matched no packages; {log}")
-            packages = shard_packages(packages, os.environ.get("PW_GO_SHARD", ""), self.measured)
             self.selections[key] = packages
             excluded = excluded_tier_tests(records, tier_tags(self.catalog),
                                            flag_tags(stage["options"], stage["flags"]))
