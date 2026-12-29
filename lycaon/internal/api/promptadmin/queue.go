@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	queuestore "github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/chats"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,8 +39,8 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "Queued sends can only carry an upgrade to Agent mode.")
 			return
 		}
-		if _, err := s.Sessions.Chats.SetMode(ctx, id, *req.Mode); err != nil {
-			s.writeQueueError(w, r, err, api.QueueDraft{})
+		if sess, getErr := s.SessionQueries.Get(ctx, id); getErr == nil && sess != nil && sess.ParentSessionID != "" {
+			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "Worker chats inherit the root chat’s mode.")
 			return
 		}
 	}
@@ -73,9 +74,9 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 		}
 		draft, err = s.Sessions.Chats.Drafts.SetHold(ctx, id, req.ExpectedRevision, *req.Hold)
 	case api.QueueMutateOpFireNow:
-		draft, err = s.Sessions.Chats.Drafts.FireNow(ctx, id, req.ExpectedRevision, req.ItemIDs)
+		draft, err = s.Sessions.Chats.Drafts.FireNowWithMode(ctx, id, req.ExpectedRevision, req.ItemIDs, req.Mode)
 	case api.QueueMutateOpSend:
-		draft, err = s.Sessions.Chats.Drafts.Send(ctx, id, req.ExpectedRevision)
+		draft, err = s.Sessions.Chats.Drafts.SendWithMode(ctx, id, req.ExpectedRevision, req.Mode)
 	case api.QueueMutateOpCancelSend:
 		draft, err = s.Sessions.Chats.Drafts.CancelSend(ctx, id, req.ExpectedRevision)
 	default:
@@ -96,7 +97,7 @@ func (s *Queue) writeQueueError(w http.ResponseWriter, r *http.Request, err erro
 	switch {
 	case requestscope.WriteSessionModeError(s.responses, w, err):
 		return
-	case errors.Is(err, chats.ErrWorkerChildLifecycle):
+	case errors.Is(err, chats.ErrWorkerChildLifecycle), errors.Is(err, store.ErrChildSessionMode):
 		s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "Worker chats inherit the root chat’s mode.")
 	case errors.Is(err, queuestore.ErrRevisionConflict):
 		var conflict *queuestore.RevisionConflictError

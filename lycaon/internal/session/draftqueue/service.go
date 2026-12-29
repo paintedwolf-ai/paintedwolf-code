@@ -18,6 +18,12 @@ type Sessions interface {
 }
 
 type Submissions interface {
+	ApplyModeAndQueuedPromptSubmissionInputs(
+		ctx context.Context,
+		sessionID string,
+		mode *api.SessionMode,
+		updates []store.PromptSubmissionInputUpdate,
+	) (bool, error)
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
@@ -163,7 +169,18 @@ func (m *Service) SetHold(ctx context.Context, id string, expectedRevision uint6
 
 // FireNow moves the given items to the front of the draft (run next).
 func (m *Service) FireNow(ctx context.Context, id string, expectedRevision uint64, ids []string) (api.QueueDraft, error) {
-	draft, err := m.queue.MoveFront(id, expectedRevision, ids)
+	return m.FireNowWithMode(ctx, id, expectedRevision, ids, nil)
+}
+
+// FireNowWithMode moves items to the front and applies an optional mode upgrade atomically.
+func (m *Service) FireNowWithMode(ctx context.Context, id string, expectedRevision uint64, ids []string, mode *api.SessionMode) (api.QueueDraft, error) {
+	draft, err := m.queue.MoveFront(id, expectedRevision, ids, func() error {
+		if mode == nil {
+			return nil
+		}
+		_, applyErr := m.submissionStore.ApplyModeAndQueuedPromptSubmissionInputs(context.WithoutCancel(ctx), id, mode, nil)
+		return applyErr
+	})
 	if err == nil {
 		m.Publish(ctx, id, draft.Revision)
 	}
@@ -172,15 +189,24 @@ func (m *Service) FireNow(ctx context.Context, id string, expectedRevision uint6
 
 // Send reserves the head group for the active turn's next boundary.
 func (m *Service) Send(ctx context.Context, id string, expectedRevision uint64) (api.QueueDraft, error) {
+	return m.SendWithMode(ctx, id, expectedRevision, nil)
+}
+
+// SendWithMode reserves the head group and applies an optional mode upgrade atomically.
+func (m *Service) SendWithMode(ctx context.Context, id string, expectedRevision uint64, mode *api.SessionMode) (api.QueueDraft, error) {
 	sess, err := m.sessionStore.Get(ctx, id)
 	if err != nil {
 		return m.Snapshot(id), err
 	}
 	draft, err := m.queue.RequestSend(id, expectedRevision, func(items []api.QueueItem) error {
 		if sess.Status != api.SessionStatusBusy {
-			return nil
+			if mode == nil {
+				return nil
+			}
+			_, applyErr := m.submissionStore.ApplyModeAndQueuedPromptSubmissionInputs(context.WithoutCancel(ctx), id, mode, nil)
+			return applyErr
 		}
-		return m.setContinuation(context.WithoutCancel(ctx), items, true)
+		return m.setContinuationWithMode(context.WithoutCancel(ctx), id, mode, items, true)
 	})
 	if err != nil {
 		return draft, err
@@ -214,6 +240,10 @@ func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) er
 }
 
 func (m *Service) setContinuation(ctx context.Context, items []api.QueueItem, continuation bool) error {
+	return m.setContinuationWithMode(ctx, "", nil, items, continuation)
+}
+
+func (m *Service) setContinuationWithMode(ctx context.Context, sessionID string, mode *api.SessionMode, items []api.QueueItem, continuation bool) error {
 	updates := make([]store.PromptSubmissionInputUpdate, 0, len(items))
 	for _, item := range items {
 		row, err := m.submissionStore.GetPromptSubmission(ctx, item.ID)
@@ -231,7 +261,7 @@ func (m *Service) setContinuation(ctx context.Context, items []api.QueueItem, co
 		}
 		updates = append(updates, store.PromptSubmissionInputUpdate{ID: item.ID, InputJSON: string(raw)})
 	}
-	updated, err := m.submissionStore.UpdateQueuedPromptSubmissionInputs(ctx, updates)
+	updated, err := m.submissionStore.ApplyModeAndQueuedPromptSubmissionInputs(ctx, sessionID, mode, updates)
 	if err != nil {
 		return err
 	}
