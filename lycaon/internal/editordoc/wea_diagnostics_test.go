@@ -30,6 +30,13 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 	})
 	testutil.FailErr(t, "record unrelated version", err)
 
+	page, err := ledger.History.QueryFileVersions(t.Context(), f.project.ID, d.FileID, 10, 0)
+	testutil.FailErr(t, "query recorded versions", err)
+	if len(page.Versions) == 0 {
+		t.Fatal("expected at least one recorded file version")
+	}
+	recorded := page.Versions[0]
+
 	// Target edit's own version is absent: must return no version facts instead
 	// of attributing the unrelated edit's author.
 	missing := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
@@ -47,11 +54,11 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 	found := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
 		projectID:   f.project.ID,
 		fileID:      d.FileID,
-		operationID: "op-other",
+		operationID: recorded.OperationID,
 		path:        "notes.txt",
 	}})
-	if len(found) != 1 || found[0].VersionID == "" || found[0].AuthorID != "call-other" {
-		t.Fatalf("matched version = %+v, want non-empty VersionID and author call-other", found)
+	if len(found) != 1 || found[0].VersionID != recorded.ID || found[0].AuthorID != "call-other" {
+		t.Fatalf("matched version = %+v, want VersionID %q and author call-other", found, recorded.ID)
 	}
 }
 
