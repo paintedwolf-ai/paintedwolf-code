@@ -163,7 +163,8 @@ func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *tes
 		return w
 	}
 
-	// 1. Explicit empty content without encoding is rejected at transport boundary with invalid_request and no file created.
+	// 1. Explicit empty content without encoding is rejected at transport boundary
+	// with invalid_request and no file created.
 	wMissingEnc := post(`{"operation_id":"` + uuid.NewString() + `","path":"empty-no-enc.txt","kind":"file","content":""}`)
 	if wMissingEnc.Code != http.StatusBadRequest {
 		t.Fatalf("explicit empty content without encoding status = %d, want 400; body=%s", wMissingEnc.Code, wMissingEnc.Body.String())
