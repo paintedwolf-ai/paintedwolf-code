@@ -112,6 +112,58 @@ func TestPinnedEditRefusesReviewBehindItsCapture(t *testing.T) {
 	}
 }
 
+func TestPinnedEditConflictsWhenAbsentPinOrUnrevisionedBaseMeetsExistingDocument(t *testing.T) {
+	t.Run("absent pin meets existing document", func(t *testing.T) {
+		f := newAgentFixture(t, map[string]string{"created.txt": "user-created\n"})
+		document := f.open(t, "created.txt")
+		edit := agentEdit(document, "python-overwrite\n")
+		edit.ToolName = "python"
+		edit.Pin = &ExecutionPin{Revision: document.Revision, Absent: true}
+
+		for _, step := range []string{"preview", "apply"} {
+			var (
+				conflict *ExecutionConflict
+				err      error
+			)
+			if step == "preview" {
+				_, err = f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit})
+			} else {
+				_, err = f.service.ApplyAgentEdit(t.Context(), edit)
+			}
+			if !errors.As(err, &conflict) || !conflict.Pinned.Absent || conflict.Current.Absent {
+				t.Fatalf("%s: expected ExecutionConflict for absent pin on existing doc, got err=%v", step, err)
+			}
+		}
+		if f.disk(t, "created.txt") != "user-created\n" {
+			t.Fatalf("disk text changed after conflict: %q", f.disk(t, "created.txt"))
+		}
+		stored, err := f.store.Get(t.Context(), document.ID)
+		testutil.FailErr(t, "read stored document", err)
+		if stored.Draft != "user-created\n" || stored.Revision != document.Revision {
+			t.Fatalf("editor document changed after conflict: %+v", stored)
+		}
+	})
+
+	t.Run("unrevisioned pin meets existing document", func(t *testing.T) {
+		for _, absent := range []bool{true, false} {
+			f := newAgentFixture(t, map[string]string{"existing.txt": "user-existing\n"})
+			document := f.open(t, "existing.txt")
+			edit := agentEdit(document, "python-overwrite\n")
+			edit.ToolName = "python"
+			edit.ExpectedRevision = 0
+			edit.Pin = &ExecutionPin{Revision: 0, Absent: absent}
+
+			var conflict *ExecutionConflict
+			if _, err := f.service.ApplyAgentEdit(t.Context(), edit); !errors.As(err, &conflict) {
+				t.Fatalf("absent=%v: expected ExecutionConflict for zero revision pin, got err=%v", absent, err)
+			}
+			if f.disk(t, "existing.txt") != "user-existing\n" {
+				t.Fatalf("absent=%v: disk text changed after conflict: %q", absent, f.disk(t, "existing.txt"))
+			}
+		}
+	})
+}
+
 func TestPublishAgentEditsSavesHeldAgentDraftWithoutTouchingHumanDraft(t *testing.T) {
 	f := newAgentFixture(t, nil)
 	dir := filepath.Join(f.root, "dir")

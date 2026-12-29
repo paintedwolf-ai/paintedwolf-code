@@ -55,7 +55,7 @@ func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in AgentEd
 	if d.Absent {
 		current.DiskSHA256 = ""
 	}
-	if current.Revision < in.Pin.Revision || d.Diverged {
+	if in.Pin.Revision <= 0 || in.Pin.Absent != current.Absent || current.Revision < in.Pin.Revision || d.Diverged {
 		return &ExecutionConflict{DocumentID: d.ID, RootID: d.RootID, Path: d.Path, Pinned: *in.Pin, Current: current}
 	}
 	p, err := s.projectBranch(ctx, d.ProjectID, d.BranchID)
