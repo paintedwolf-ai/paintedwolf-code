@@ -46,8 +46,8 @@ async function readerPosition(page: Page) {
 }
 
 webE2e.describe("pending transcript time", () => {
-  // Choose a midday-safe timezone so -61m never crosses local midnight.
-  webE2e.use({ timezoneId: new Date().getUTCHours() < 2 ? "Etc/GMT+12" : "UTC" });
+  // Choose a midday-safe timezone with >=4h margin on both sides of local midnight so -61m never crosses midnight.
+  webE2e.use({ timezoneId: new Date().getUTCHours() < 5 || new Date().getUTCHours() >= 21 ? "Etc/GMT+12" : "UTC" });
   webE2e.afterEach(async ({ page }) => {
     await page.evaluate(async () => {
       const harness = (window as unknown as { __harness?: HarnessApi }).__harness;
@@ -207,6 +207,43 @@ webE2e.describe("pending transcript time", () => {
       await expect(page.getByTestId("stream-scroll-jump")).toHaveAttribute("aria-hidden", "true");
     });
   }
+
+  webE2e("quiet hour stays deterministic against a fixed midday vs midnight clock", async ({ page, request }) => {
+    for (const clockCase of [
+      { label: "midday same day", nowIso: "2026-06-15T14:30:00.000Z", expectedMarker: "transcript-gap-time" },
+      { label: "across midnight", nowIso: "2026-06-15T00:30:00.000Z", expectedMarker: "transcript-day" },
+    ] as const) {
+      await page.clock.setFixedTime(new Date(clockCase.nowIso));
+      await bootstrapChatSession(page, request);
+      const sessionId = await settledChatSessionId(page);
+      await manualReplies(page);
+      const previous = new Date(Date.parse(clockCase.nowIso) - 61 * 60_000);
+      await apiSeedSessionTranscript(request, sessionId, transcriptMessages([{
+        id: crypto.randomUUID(), role: "assistant", content: `Prior ${clockCase.label}.`,
+        created_at: previous.toISOString(), seq: 1, ord: 1,
+      }]));
+      const stage = liveChatStage(page);
+      await expect(stage.getByText(`Prior ${clockCase.label}.`, { exact: true })).toBeVisible();
+      const composer = await waitForChatComposerReady(page);
+      const prompt = `Clock check ${clockCase.label}.`;
+      const held = await holdPromptRequest(page, prompt);
+      await composer.fill(prompt);
+      await composer.press("Enter");
+      await held.intercepted;
+      try {
+        const pending = stage.getByTestId("pending-send-bubble");
+        await expect(pending).toBeVisible();
+        const marker = await pending.evaluate((bubble) => {
+          const previousRow = bubble.closest<HTMLElement>(".transcript-viewport-row")?.previousElementSibling;
+          return previousRow?.getAttribute("data-testid") ?? previousRow?.querySelector("[data-testid]")?.getAttribute("data-testid") ?? null;
+        });
+        expect(marker, clockCase.label).toBe(clockCase.expectedMarker);
+      } finally {
+        held.release();
+      }
+      await finishReply(page);
+    }
+  });
 
   webE2e("a failed first send removes its date and a retry follows with reduced motion", async ({ page, request }) => {
     await bootstrapChatSession(page, request);

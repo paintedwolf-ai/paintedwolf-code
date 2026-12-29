@@ -57,50 +57,73 @@ webE2e.describe("cost tracking ui", () => {
     request,
   }) => {
     await bootstrapChatSession(page, request);
-    await updatePricingSettings(request, {
-      cost_tracking_enabled: true,
-      sources: [
-        { id: "models-dev", enabled: true },
-        { id: "litellm", enabled: false },
-        { id: "ai-pricing-fyi", enabled: false },
-      ],
-    });
-    // Settings hydrate on connect; reload so Den picks up pricing overlay.
-    await page.reload();
-    await expect(liveChatStage(page).getByTestId("chat-composer")).toBeVisible({
-      timeout: 90_000,
-    });
+    const originalPricing = await getPricingSettings(request);
+    try {
+      // Begin from tracking off to prove enabling tracking causes the chip to appear.
+      await updatePricingSettings(request, {
+        cost_tracking_enabled: false,
+        sources: [
+          { id: "models-dev", enabled: false },
+          { id: "litellm", enabled: false },
+          { id: "ai-pricing-fyi", enabled: false },
+        ],
+      });
+      await page.reload();
+      await expect(liveChatStage(page).getByTestId("chat-composer")).toBeVisible({
+        timeout: 90_000,
+      });
+      await expect(page.getByTestId("status-chip-cost")).toHaveCount(0);
 
-    await expect(page.getByTestId("status-chip-cost")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.getByTestId("status-chip-cost").click();
-    await expect(page.getByTestId("status-popover-cost")).toBeVisible();
-    await expect(page.getByTestId("cost-summary")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("status-popover-cost")).toHaveCount(0);
+      await updatePricingSettings(request, {
+        cost_tracking_enabled: true,
+        sources: [
+          { id: "models-dev", enabled: true },
+          { id: "litellm", enabled: false },
+          { id: "ai-pricing-fyi", enabled: false },
+        ],
+      });
+      // Settings hydrate on connect; reload so Den picks up pricing overlay.
+      await page.reload();
+      await expect(liveChatStage(page).getByTestId("chat-composer")).toBeVisible({
+        timeout: 90_000,
+      });
 
-    await page.getByTestId("project-cost-entry").click();
-    await expect(page.getByTestId("project-cost-view")).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByTestId("project-cost-kpis")).toBeVisible();
-    await expect(page.getByTestId("project-cost-sessions")).toBeVisible();
-    const guardrails = page.getByTestId("project-cost-guardrails");
-    await expect(guardrails).toBeVisible();
-    const guardrailFields = guardrails.locator(
-      ".project-cost-guardrails__fields > .den-field",
-    );
-    await expect(guardrailFields).toHaveCount(2);
-    for (const field of await guardrailFields.all()) {
-      const fieldBox = await field.boundingBox();
-      const numberBox = await field.locator(".den-number-input").boundingBox();
-      expect(fieldBox).not.toBeNull();
-      expect(numberBox).not.toBeNull();
-      expect(numberBox!.y).toBeGreaterThan(fieldBox!.y);
-      expect(Math.abs(numberBox!.width - fieldBox!.width)).toBeLessThan(1);
+      await expect(page.getByTestId("status-chip-cost")).toBeVisible({
+        timeout: 30_000,
+      });
+      await page.getByTestId("status-chip-cost").click();
+      await expect(page.getByTestId("status-popover-cost")).toBeVisible();
+      await expect(page.getByTestId("cost-summary")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("status-popover-cost")).toHaveCount(0);
+
+      await page.getByTestId("project-cost-entry").click();
+      await expect(page.getByTestId("project-cost-view")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("project-cost-kpis")).toBeVisible();
+      await expect(page.getByTestId("project-cost-sessions")).toBeVisible();
+      const guardrails = page.getByTestId("project-cost-guardrails");
+      await expect(guardrails).toBeVisible();
+      const guardrailFields = guardrails.locator(
+        ".project-cost-guardrails__fields > .den-field",
+      );
+      await expect(guardrailFields).toHaveCount(2);
+      for (const field of await guardrailFields.all()) {
+        const fieldBox = await field.boundingBox();
+        const numberBox = await field.locator(".den-number-input").boundingBox();
+        expect(fieldBox).not.toBeNull();
+        expect(numberBox).not.toBeNull();
+        expect(numberBox!.y).toBeGreaterThan(fieldBox!.y);
+        expect(Math.abs(numberBox!.width - fieldBox!.width)).toBeLessThan(1);
+      }
+      await expect(page.getByTestId("project-cost-export")).toBeVisible();
+    } finally {
+      await updatePricingSettings(request, {
+        cost_tracking_enabled: originalPricing.cost_tracking_enabled,
+        sources: originalPricing.sources?.map(({ id, enabled }) => ({ id, enabled })),
+      });
     }
-    await expect(page.getByTestId("project-cost-export")).toBeVisible();
   });
 
   webE2e("tracking off hides the chip but retains project Cost history", async ({

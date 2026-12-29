@@ -328,12 +328,32 @@ webE2e.describe("path access card layout and render matrix", () => {
         const card = stage.getByTestId("tool-approval-card");
         await expect(card).toBeVisible({ timeout: 30_000 });
 
+        for (let subjectIndex = 0; subjectIndex < row.subjects.length; subjectIndex++) {
+          const subject = row.subjects[subjectIndex]!;
+          const ladder = card.getByTestId(`approval-path-ladder-${subjectIndex}`);
+          await expect(ladder, `${row.id} subject ${subjectIndex} ladder`).toBeVisible();
+          if (subject.exact) {
+            await expect(card.getByTestId(`approval-path-wider-${subjectIndex}`), `${row.id} exact locks wider`).toHaveCount(0);
+            await expect(card.getByTestId(`approval-path-narrower-${subjectIndex}`), `${row.id} exact locks narrower`).toHaveCount(0);
+            await expect(card.getByTestId(`approval-path-exact-note-${subjectIndex}`), `${row.id} exact note`).toBeVisible();
+          } else {
+            const pressed = ladder.locator("button[aria-pressed='true']");
+            await expect(pressed, `${row.id} subject ${subjectIndex} initial rung`).toHaveAttribute("data-rung", "0");
+          }
+        }
+
         for (let i = 0; i < (row.widenClicks ?? 0); i++) {
           await card.getByTestId("approval-path-wider-0").click();
         }
+        if ((row.widenClicks ?? 0) > 0) {
+          const pressed = card.getByTestId("approval-path-ladder-0").locator("button[aria-pressed='true']");
+          await expect(pressed, `${row.id} widened rung`).toHaveAttribute("data-rung", String(row.widenClicks));
+        }
         if (row.openMenu) {
           await card.getByTestId("approval-grant-face").click();
-          await expect(page.getByRole("menu")).toBeVisible();
+          const menu = page.getByRole("menu");
+          await expect(menu).toBeVisible();
+          await expect(menu.getByRole("menuitem").first()).toBeVisible();
           await savePng(stage, `${row.id}.png`);
         } else {
           await savePng(card, `${row.id}.png`);

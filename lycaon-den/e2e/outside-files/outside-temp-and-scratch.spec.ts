@@ -128,7 +128,11 @@ webE2e("@scratch work is one editable location without program temp", async ({ p
   if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
   const file = tree.getByTestId("files-tree-file").filter({ hasText: "draft.md" });
   await expect(file).toBeVisible();
-  await expect(tree.getByTestId("files-tree-dir").filter({ hasText: /^\.tmp$/ })).toHaveCount(0);
+  // Inspect the actual directory and file lists so any leaked temp directory or junk file fails regardless of name.
+  const outsideDirs = (await tree.getByTestId("files-tree-dir").allTextContents()).map((s) => s.trim());
+  expect(outsideDirs).toEqual(["@scratch"]);
+  const visibleFiles = (await tree.getByTestId("files-tree-file").allTextContents()).map((s) => s.trim());
+  expect(visibleFiles).toEqual(["draft.md"]);
 
   await file.dblclick();
   const content = page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content");

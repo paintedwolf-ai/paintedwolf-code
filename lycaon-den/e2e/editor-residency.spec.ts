@@ -36,13 +36,22 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
   testInfo.setTimeout(180_000);
   const names = Array.from({ length: 300 }, (_, index) => `large-${index}.txt`);
   const text = "A bounded document working set.\n".repeat(65536);
+  const firstSentinel = "SENTINEL_FIRST_TAB_0\n";
+  const lastVisitedSentinel = "SENTINEL_VISITED_TAB_17\n";
   const { project } = await openProjectFilesFixture(page, request, {
     prefix: "editor-residency", name: "Editor residency",
     seed: root => {
       const first = names[0];
-      if (!first) throw new Error("Missing source fixture.");
-      writeFileSync(path.join(root, first), text);
-      for (const name of names.slice(1)) linkSync(path.join(root, first), path.join(root, name));
+      const shared = names[1];
+      const lastVisited = names[17];
+      if (!first || !shared || !lastVisited) throw new Error("Missing source fixture.");
+      writeFileSync(path.join(root, first), firstSentinel + text);
+      writeFileSync(path.join(root, lastVisited), lastVisitedSentinel + text);
+      writeFileSync(path.join(root, shared), text);
+      for (const name of names.slice(2)) {
+        if (name === lastVisited) continue;
+        linkSync(path.join(root, shared), path.join(root, name));
+      }
     },
   });
   const rootId = project.roots[0]?.id;
@@ -106,7 +115,8 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
   await expect(firstTab).toHaveAttribute("aria-selected", "true");
   await expect(firstTab).toHaveAttribute("aria-busy", "false");
   await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false");
-  await expect(page.locator('[data-testid="files-editor-host"] .cm-content:visible')).toContainText("A bounded document");
+  await expect(page.locator('[data-testid="files-editor-host"] .cm-content:visible')).toContainText("SENTINEL_FIRST_TAB_0");
+  await expect(page.locator('[data-testid="files-editor-host"] .cm-content:visible')).not.toContainText("SENTINEL_VISITED_TAB_17");
   // The source paints first; the resumed host document follows its adoption.
   await expect.poll(async () => (await residencyOf(first)).state).toBe("document");
   const resumed = await residencyOf(first);
