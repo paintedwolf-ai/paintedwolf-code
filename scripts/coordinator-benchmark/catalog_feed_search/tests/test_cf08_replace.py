@@ -185,11 +185,13 @@ class _FakeSidecarTransport:
             pid = path.split("/")[3]
             rel = str(body["path"])
             rid = str(body["root_id"])
+            _, root_dir = self.projects[pid]
             fid = self.file_ids.setdefault((pid, rel), self._next_id("file"))
             doc = self.docs.get(f"{pid}:{rel}")
             if doc is None:
                 doc = {"id": self._next_id("doc"), "file_id": fid, "root_id": rid, "path": rel, "revision": 1, "dirty": False}
                 self.docs[f"{pid}:{rel}"] = doc
+            doc["base_sha256"] = sha256_bytes((root_dir / rel).read_bytes())
             return doc
 
         if "/editor-documents/" in path and method == "PUT":
