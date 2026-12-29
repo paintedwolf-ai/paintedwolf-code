@@ -371,6 +371,7 @@ describe("FilesStageDialogs owned inline cancellation", () => {
       projectId: "proj-1",
       sessionId: "session-A",
       rootId: "root-1",
+      worktreeId: undefined,
       path: "src/alpha.ts",
       before: "const alpha = 1;\n",
       after: "const alpha = 9;\n",
