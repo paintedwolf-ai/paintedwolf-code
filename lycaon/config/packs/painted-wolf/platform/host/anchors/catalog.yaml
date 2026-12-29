@@ -683,6 +683,7 @@ anchors:
         round: { type: int, required: true }
         has_brief: { type: bool, required: true }
         instruction_count: { type: int, required: true }
+        instructions_omitted: { type: int }
         workspace: { type: string }
         prior_change: { type: string }
         earlier_results: { type: "string[]" }
