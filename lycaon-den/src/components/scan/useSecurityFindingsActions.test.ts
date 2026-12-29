@@ -163,6 +163,7 @@ describe("useSecurityFindingsActions", () => {
       .fn<LycaonClient["exportProjectFindings"]>()
       .mockRejectedValueOnce(
         new LycaonApiError("Invalid request", 400, "invalid_request", {
+          suggestedAction: "Check the fields and try again.",
           details: {
             field: "query",
             reason: ceilingReason,
@@ -212,12 +213,63 @@ describe("useSecurityFindingsActions", () => {
 
       if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
       await vi.waitFor(() => expect(errors).toContain(ceilingReason));
+      expect(errors.some((e) => e?.includes("Check the fields and try again."))).toBe(false);
       expect(downloadExport).not.toHaveBeenCalled();
 
       // Retry after narrowing filters clears error and downloads.
       if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
       await vi.waitFor(() => expect(downloadExport).toHaveBeenCalledOnce());
       expect(errors.at(-1)).toBeNull();
+
+      // Overlapping exports on the same project: older failure settling last must not overwrite newer result.
+      let rejectOlder!: (error: Error) => void;
+      let resolveNewer!: (result: { blob: Blob; filename: string }) => void;
+      exportProjectFindings
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => { rejectOlder = reject; }),
+        )
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { resolveNewer = resolve; }),
+        );
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await Promise.resolve();
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await Promise.resolve();
+      resolveNewer({
+        blob: new Blob(["{}"], { type: "application/sarif+json" }),
+        filename: "newer.sarif",
+      });
+      await vi.waitFor(() => expect(downloadExport).toHaveBeenCalledTimes(2));
+      expect(errors.at(-1)).toBeNull();
+      rejectOlder(new LycaonApiError("older export failed", 500, "internal_error"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(errors.at(-1)).toBeNull();
+      expect(errors).not.toContain("older export failed");
+
+      // Both overlapping exports may still finish downloading when both succeed.
+      let resolveFirst!: (result: { blob: Blob; filename: string }) => void;
+      let resolveSecond!: (result: { blob: Blob; filename: string }) => void;
+      exportProjectFindings
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { resolveFirst = resolve; }),
+        )
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { resolveSecond = resolve; }),
+        );
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await Promise.resolve();
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await Promise.resolve();
+      resolveSecond({
+        blob: new Blob(["second"], { type: "application/sarif+json" }),
+        filename: "second.sarif",
+      });
+      resolveFirst({
+        blob: new Blob(["first"], { type: "application/sarif+json" }),
+        filename: "first.sarif",
+      });
+      await vi.waitFor(() => expect(downloadExport).toHaveBeenCalledTimes(4));
 
       // Project switch during in-flight rejection drops stale error.
       let rejectPending!: (error: Error) => void;

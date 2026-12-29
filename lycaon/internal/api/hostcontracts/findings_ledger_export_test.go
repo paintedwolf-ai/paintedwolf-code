@@ -301,9 +301,40 @@ func TestFindingExportEnforcesCeilingBeforeFormatFilteringWithoutPartialAttachme
 }
 
 func TestFindingExportPreservesRequestCancellationWithoutAttachment(t *testing.T) {
-	srv, proj, _, _ := seedLedgerExportServer(t)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
+
+	store := scan.NewSQLStore(testdbfixture.Open(t, "ledger-export-cancel.db"))
+	coord := scantest.Coordinator(t, store, nil)
+	registry := contractfixture.MultiScannerRegistry{}
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	reachedExport := false
+	srv, _, _ := contractfixture.NewSettingsTestServer(t, func(d *hostapi.Dependencies) {
+		gates := scancfg.DefaultGatesConfig()
+		cadence := scancadence.New(store, coord, registry, d.Core.Settings.SecurityScanners, gates, &scan.TriggerService{
+			Coordinator: coord, Registry: registry, Gates: gates, Settings: d.Core.Settings.SecurityScanners,
+		})
+		surfaceGate := &settings.ProjectSurfaceGate{
+			Surface: projectcontrib.SurfaceScanConfig, Surfaces: d.Core.Settings.TrustSurfaces, Projects: d.Core.Projects,
+		}
+		cadence.Ignores.OverlayRootsApply = func(callCtx context.Context, paths []string) []string {
+			reachedExport = true
+			cancel()
+			return surfaceGate.FilterPaths(callCtx, paths)
+		}
+		d.Scans.ScanCoordinator = coord
+		d.Scans.ScannerRegistry = registry
+		d.Scans.ScanCadence = cadence
+	})
+
+	var proj wire.Project
+	contractfixture.DecodeCreateProjectForTest(t, srv, dir, &proj)
+	contractfixture.DrainBackground(t, srv)
+	canonicalDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		canonicalDir = dir
+	}
+	testdbseed.InsertProjectRoot(t, store.DB(), proj.ID, canonicalDir)
 
 	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+proj.ID+"/findings/export",
 		strings.NewReader(`{"format":"sarif"}`)).WithContext(ctx)
@@ -311,6 +342,9 @@ func TestFindingExportPreservesRequestCancellationWithoutAttachment(t *testing.T
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 
+	if !reachedExport {
+		t.Fatal("cancellation did not occur during FindingLedgerExport")
+	}
 	if w.Code != httpio.StatusClientClosedRequest {
 		t.Fatalf("canceled export status = %d, want %d body=%s", w.Code, httpio.StatusClientClosedRequest, w.Body.String())
 	}

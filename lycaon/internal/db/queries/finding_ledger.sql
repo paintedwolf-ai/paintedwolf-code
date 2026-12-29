@@ -2,9 +2,10 @@
 WITH input AS (
     SELECT CAST(sqlc.arg(filter_json) AS TEXT) AS filters,
            CAST(sqlc.arg(sort_key) AS TEXT) AS sort_key,
-           CAST(sqlc.arg(sort_descending) AS INTEGER) AS sort_descending
+           CAST(sqlc.arg(sort_descending) AS INTEGER) AS sort_descending,
+           COALESCE(NULLIF(CAST(sqlc.arg(as_of_date) AS TEXT), ''), date('now')) AS as_of_date
 ), filter AS (
-    SELECT sort_key, sort_descending,
+    SELECT sort_key, sort_descending, as_of_date,
         json_extract(filters, '$.levels') AS levels,
         json_extract(filters, '$.states') AS states,
         json_extract(filters, '$.scanners') AS scanners,
@@ -18,6 +19,53 @@ WITH input AS (
         json_extract(filters, '$.text') AS text,
         json_extract(filters, '$.introduced_since') AS introduced_since
     FROM input
+), resolved AS (
+    SELECT
+        ledger.canonical_path, ledger.scanner_id, ledger.fingerprint,
+        ledger.level, ledger.level_rank, ledger.kind, ledger.rule_id, ledger.message,
+        ledger.uri, ledger.start_line, ledger.advisory_ids, ledger.hint_code,
+        ledger.first_seen_at, ledger.first_scan_id, ledger.first_snapshot_id,
+        ledger.last_event_at, ledger.last_scan_id, ledger.observations,
+        ledger.left_coverage, ledger.left_execution, ledger.finding_json,
+        ledger.ignore_entry_id, ledger.ignore_reason, ledger.ignore_matched_on,
+        ledger.ignore_justification, ledger.ignore_expires,
+        series.last_completed_at AS series_completed_at,
+        series.last_covered_execution_fingerprint AS series_execution,
+        CAST(CASE
+            WHEN ledger.state IN (
+                -- codegen:FindingLedgerState.present:start
+                'open', 'reopened'
+                -- codegen:FindingLedgerState.present:end
+            ) AND ledger.ignore_entry_id != ''
+                 AND (ledger.ignore_expires = '' OR ledger.ignore_expires > filter.as_of_date) THEN 'ignored'
+            WHEN ledger.state IN (
+                -- codegen:FindingLedgerState.present:start
+                'open', 'reopened'
+                -- codegen:FindingLedgerState.present:end
+            ) THEN ledger.state
+            WHEN ledger.left_execution != ''
+                 AND series.last_covered_execution_fingerprint != ''
+                 AND ledger.left_execution != series.last_covered_execution_fingerprint THEN 'unverified'
+            WHEN ledger.left_target_kind = 'paths'
+                 AND ledger.left_coverage IN (
+                     -- codegen:ScanCoverageStatus.establishes_absence:start
+                     'complete', 'bounded'
+                     -- codegen:ScanCoverageStatus.establishes_absence:end
+                 ) THEN 'fixed'
+            WHEN ledger.left_coverage = 'complete' THEN 'fixed'
+            WHEN ledger.left_coverage IN (
+                     -- codegen:ScanCoverageStatus.incomplete_observation:start
+                     'bounded', 'partial'
+                     -- codegen:ScanCoverageStatus.incomplete_observation:end
+                 ) THEN 'not_observed'
+            WHEN ledger.left_coverage = '' OR ledger.left_coverage = 'unavailable' THEN 'unverified'
+        END AS TEXT) AS ledger_state
+    FROM scan_finding_ledger AS ledger
+    JOIN scan_series AS series
+      ON series.canonical_path = ledger.canonical_path
+     AND series.scanner_id = ledger.scanner_id
+    CROSS JOIN filter
+    WHERE ledger.canonical_path = sqlc.arg(canonical_path)
 )
 SELECT ledger.finding_json, ledger.scanner_id, ledger.fingerprint,
        ledger.first_seen_at, ledger.first_scan_id, ledger.first_snapshot_id,
@@ -27,9 +75,8 @@ SELECT ledger.finding_json, ledger.scanner_id, ledger.fingerprint,
        ledger.series_completed_at, ledger.series_execution,
        ledger.ignore_entry_id, ledger.ignore_reason, ledger.ignore_matched_on,
        ledger.ignore_justification, ledger.ignore_expires
-FROM scan_finding_ledger_view AS ledger, filter
-WHERE ledger.canonical_path = sqlc.arg(canonical_path)
-  AND (json_array_length(filter.levels) = 0 OR ledger.level IN (SELECT value FROM json_each(filter.levels)))
+FROM resolved AS ledger, filter
+WHERE (json_array_length(filter.levels) = 0 OR ledger.level IN (SELECT value FROM json_each(filter.levels)))
   AND (json_array_length(filter.states) = 0 OR ledger.ledger_state IN (SELECT value FROM json_each(filter.states)))
   AND (json_array_length(filter.scanners) = 0 OR ledger.scanner_id IN (SELECT value FROM json_each(filter.scanners)))
   AND (filter.kind = '' OR ledger.kind = filter.kind)
@@ -71,9 +118,10 @@ LIMIT CAST(sqlc.arg(page_limit) AS INTEGER) OFFSET CAST(sqlc.arg(page_offset) AS
 
 -- name: CountFindingLedger :one
 WITH input AS (
-    SELECT CAST(sqlc.arg(filter_json) AS TEXT) AS filters
+    SELECT CAST(sqlc.arg(filter_json) AS TEXT) AS filters,
+           COALESCE(NULLIF(CAST(sqlc.arg(as_of_date) AS TEXT), ''), date('now')) AS as_of_date
 ), filter AS (
-    SELECT
+    SELECT as_of_date,
         json_extract(filters, '$.levels') AS levels,
         json_extract(filters, '$.states') AS states,
         json_extract(filters, '$.scanners') AS scanners,
@@ -87,11 +135,51 @@ WITH input AS (
         json_extract(filters, '$.text') AS text,
         json_extract(filters, '$.introduced_since') AS introduced_since
     FROM input
+), resolved AS (
+    SELECT
+        ledger.canonical_path, ledger.scanner_id, ledger.fingerprint,
+        ledger.level, ledger.kind, ledger.rule_id, ledger.message,
+        ledger.uri, ledger.advisory_ids, ledger.hint_code,
+        ledger.first_seen_at,
+        CAST(CASE
+            WHEN ledger.state IN (
+                -- codegen:FindingLedgerState.present:start
+                'open', 'reopened'
+                -- codegen:FindingLedgerState.present:end
+            ) AND ledger.ignore_entry_id != ''
+                 AND (ledger.ignore_expires = '' OR ledger.ignore_expires > filter.as_of_date) THEN 'ignored'
+            WHEN ledger.state IN (
+                -- codegen:FindingLedgerState.present:start
+                'open', 'reopened'
+                -- codegen:FindingLedgerState.present:end
+            ) THEN ledger.state
+            WHEN ledger.left_execution != ''
+                 AND series.last_covered_execution_fingerprint != ''
+                 AND ledger.left_execution != series.last_covered_execution_fingerprint THEN 'unverified'
+            WHEN ledger.left_target_kind = 'paths'
+                 AND ledger.left_coverage IN (
+                     -- codegen:ScanCoverageStatus.establishes_absence:start
+                     'complete', 'bounded'
+                     -- codegen:ScanCoverageStatus.establishes_absence:end
+                 ) THEN 'fixed'
+            WHEN ledger.left_coverage = 'complete' THEN 'fixed'
+            WHEN ledger.left_coverage IN (
+                     -- codegen:ScanCoverageStatus.incomplete_observation:start
+                     'bounded', 'partial'
+                     -- codegen:ScanCoverageStatus.incomplete_observation:end
+                 ) THEN 'not_observed'
+            WHEN ledger.left_coverage = '' OR ledger.left_coverage = 'unavailable' THEN 'unverified'
+        END AS TEXT) AS ledger_state
+    FROM scan_finding_ledger AS ledger
+    JOIN scan_series AS series
+      ON series.canonical_path = ledger.canonical_path
+     AND series.scanner_id = ledger.scanner_id
+    CROSS JOIN filter
+    WHERE ledger.canonical_path = sqlc.arg(canonical_path)
 )
 SELECT COUNT(*)
-FROM scan_finding_ledger_view AS ledger, filter
-WHERE ledger.canonical_path = sqlc.arg(canonical_path)
-  AND (json_array_length(filter.levels) = 0 OR ledger.level IN (SELECT value FROM json_each(filter.levels)))
+FROM resolved AS ledger, filter
+WHERE (json_array_length(filter.levels) = 0 OR ledger.level IN (SELECT value FROM json_each(filter.levels)))
   AND (json_array_length(filter.states) = 0 OR ledger.ledger_state IN (SELECT value FROM json_each(filter.states)))
   AND (json_array_length(filter.scanners) = 0 OR ledger.scanner_id IN (SELECT value FROM json_each(filter.scanners)))
   AND (filter.kind = '' OR ledger.kind = filter.kind)
