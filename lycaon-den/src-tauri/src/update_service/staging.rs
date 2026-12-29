@@ -75,6 +75,16 @@ pub fn invalidate_confirmation() -> Result<(), UpdateError> {
     }
     Ok(())
 }
+pub fn invalidate_confirmation_for(release_id: &str) -> Result<(), UpdateError> {
+    let _lock = lock()?;
+    if let Some(mut staged) = read_ready_unlocked()? {
+        if staged.candidate.release_id == release_id && staged.offer_confirmed_at.is_some() {
+            staged.offer_confirmed_at = None;
+            write_ready(&staged)?;
+        }
+    }
+    Ok(())
+}
 pub fn read_ready() -> Result<Option<Staged>, UpdateError> {
     let _lock = lock()?;
     read_ready_unlocked()
