@@ -385,16 +385,26 @@ export function installHarnessDriver(): void {
       const awaitBounded = async <T,>(
         work: Promise<T>,
         deadline: number,
-      ): Promise<{ kind: "value"; value: T } | { kind: "invalid" } | { kind: "timeout" }> => {
+      ): Promise<
+        | { kind: "value"; value: T }
+        | { kind: "rejected"; error: unknown }
+        | { kind: "invalid" }
+        | { kind: "timeout" }
+      > => {
         if (!isActiveContext()) return { kind: "invalid" };
         const remaining = deadline - Date.now();
         if (remaining <= 0) return { kind: "timeout" };
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const result = await Promise.race<
-            { kind: "value"; value: T } | { kind: "timeout" }
+            | { kind: "value"; value: T }
+            | { kind: "rejected"; error: unknown }
+            | { kind: "timeout" }
           >([
-            work.then((value) => ({ kind: "value" as const, value })),
+            work.then(
+              (value) => ({ kind: "value" as const, value }),
+              (error: unknown) => ({ kind: "rejected" as const, error }),
+            ),
             new Promise<{ kind: "timeout" }>((resolve) => {
               timer = setTimeout(() => resolve({ kind: "timeout" }), remaining);
             }),
@@ -432,7 +442,22 @@ export function installHarnessDriver(): void {
         baselineDeadline,
       );
       if (baselineResult.kind === "timeout") {
-        return { ok: false, error: "baseline transcript read timed out", state: readState() };
+        return {
+          ok: false,
+          phase: "baseline",
+          submitted: false,
+          error: "baseline transcript read timed out",
+          state: readState(),
+        };
+      }
+      if (baselineResult.kind === "rejected") {
+        return {
+          ok: false,
+          phase: "baseline",
+          submitted: false,
+          error: "baseline transcript read failed",
+          state: readState(),
+        };
       }
       if (baselineResult.kind === "invalid" || !isActiveContext()) {
         return { ok: false, error: "session or connection changed before prompt submission", state: readState() };
@@ -459,7 +484,24 @@ export function installHarnessDriver(): void {
       const deadline = Date.now() + 5_000;
       const settledResult = await awaitBounded(submission.outcome, deadline);
       if (settledResult.kind === "timeout") {
-        return { ok: false, error: "prompt submission timed out", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          error: "prompt submission timed out",
+          state: readState(),
+        };
+      }
+      if (settledResult.kind === "rejected") {
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          error: "prompt submission failed",
+          state: readState(),
+        };
       }
       if (settledResult.kind === "invalid" || !isActiveContext()) {
         return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
@@ -488,7 +530,26 @@ export function installHarnessDriver(): void {
           deadline,
         );
         if (pageResult.kind === "timeout") {
-          return { ok: false, error: "prompt admission read timed out", state: readState() };
+          return {
+            ok: false,
+            phase: "admission",
+            submitted: true,
+            uncertain: true,
+            messageId: acceptedMessageId,
+            error: "prompt admission read timed out",
+            state: readState(),
+          };
+        }
+        if (pageResult.kind === "rejected") {
+          return {
+            ok: false,
+            phase: "admission",
+            submitted: true,
+            uncertain: true,
+            messageId: acceptedMessageId,
+            error: "prompt admission read failed",
+            state: readState(),
+          };
         }
         if (pageResult.kind === "invalid" || !isActiveContext()) {
           return { ok: false, error: "session or connection changed during prompt submission", state: readState() };

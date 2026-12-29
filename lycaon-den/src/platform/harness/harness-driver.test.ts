@@ -271,6 +271,47 @@ describe("harness prompt admission", () => {
     expect(clicks).toEqual([1]);
   });
 
+  it("returns structured failure when baseline transcript read rejects before clicking", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks = vi.fn();
+    wireSendButton(button, clicks);
+    vi.mocked(client.listSessionMessages).mockRejectedValueOnce(new Error("transcript read failed"));
+
+    const result = await window.__harness!.sendPrompt("hello");
+    expect(result).toMatchObject({
+      ok: false,
+      phase: "baseline",
+      submitted: false,
+    });
+    expect(result).not.toHaveProperty("uncertain", true);
+    expect(clicks).not.toHaveBeenCalled();
+    expect(client.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("returns structured uncertain admission when post-click transcript read rejects without retrying the click", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks = vi.fn();
+    wireSendButton(button, clicks);
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockRejectedValueOnce(new Error("admission transcript read failed"));
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(200);
+    const result = await pending;
+    expect(result).toMatchObject({
+      ok: false,
+      phase: "admission",
+      submitted: true,
+      uncertain: true,
+      messageId: "message-1",
+    });
+    expect(clicks).toHaveBeenCalledOnce();
+    expect(client.sendPrompt).toHaveBeenCalledOnce();
+  });
+
   it("paginates past 100 competing messages to find the accepted message_id", async () => {
     const button = document.querySelector("button")!;
     button.disabled = false;
