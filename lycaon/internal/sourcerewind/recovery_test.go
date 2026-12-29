@@ -1,0 +1,470 @@
+package sourcerewind_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type recoveryFixture struct {
+	handle    db.Handle
+	ledger    *sourceledger.Store
+	mutations *projectsource.SourceMutationService
+	service   *sourcerewind.Service
+	proj      *project.Project
+	rootDir   string
+	op        *sourcerewind.Operation
+}
+
+func newRecoveryFixture(t *testing.T) *recoveryFixture {
+	t.Helper()
+	rootDir := t.TempDir()
+	handle := testdbfixture.Open(t, "sourcerewind.db")
+	projectID := "proj-" + uuid.NewString()
+	rootID := "root-" + uuid.NewString()
+	testdbseed.InsertProject(t, handle, projectID)
+
+	ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
+	mutations := projectsource.NewSourceMutationService(handle, ledger)
+	proj := &project.Project{
+		ID:           projectID,
+		SourceBranch: sourcebranch.Trunk,
+		Roots: []project.Root{
+			{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true},
+		},
+	}
+
+	files := []struct {
+		name     string
+		expected []byte
+		target   []byte
+	}{
+		{name: "alpha.txt", expected: []byte("alpha-after-agent\n"), target: []byte("alpha-before-agent\n")},
+		{name: "beta.txt", expected: []byte("beta-after-agent\n"), target: []byte("beta-before-agent\n")},
+	}
+	op := &sourcerewind.Operation{
+		AttemptID:   uuid.NewString(),
+		ProjectID:   projectID,
+		WorkspaceID: proj.WorkspaceID(),
+		Phase:       sourcerewind.PhasePrepared,
+	}
+	for _, f := range files {
+		abs := filepath.Join(rootDir, f.name)
+		fileID := uuid.NewString()
+		testutil.FailErr(t, "seed file", os.WriteFile(abs, f.expected, 0o644))
+		testutil.FailErr(t, "seed history", ledger.Record(t.Context(), sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: f.name},
+			ProjectID:      projectID,
+			BranchID:       sourcebranch.Trunk,
+			FileID:         fileID,
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    uuid.NewString(),
+			After:          f.expected,
+			AfterSHA256:    textfile.SHA256(f.expected),
+		}))
+		op.Files = append(op.Files, sourcerewind.File{
+			RewindFile: sourceledger.RewindFile{
+				FileID:   fileID,
+				BranchID: sourcebranch.Trunk,
+				Expected: sourceledger.RestorableVersion{
+					RootID:  rootID,
+					Path:    f.name,
+					State:   api.SourceVersionStateContent,
+					SHA256:  textfile.SHA256(f.expected),
+					Content: f.expected,
+				},
+				Target: sourceledger.RestorableVersion{
+					RootID:  rootID,
+					Path:    f.name,
+					State:   api.SourceVersionStateContent,
+					SHA256:  textfile.SHA256(f.target),
+					Content: f.target,
+				},
+			},
+			RootPath:     rootDir,
+			AllowedRoots: []string{rootDir},
+			Mode:         0o644,
+		})
+	}
+
+	return &recoveryFixture{
+		handle:    handle,
+		ledger:    ledger,
+		mutations: mutations,
+		service:   &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations},
+		proj:      proj,
+		rootDir:   rootDir,
+		op:        op,
+	}
+}
+
+func (f *recoveryFixture) restart(t *testing.T) *sourcerewind.Service {
+	t.Helper()
+	restarted := projectsource.NewSourceMutationService(f.handle, f.ledger)
+	testutil.FailErr(t, "recover source mutations", restarted.Recover(t.Context()))
+	return &sourcerewind.Service{Planner: f.ledger.Comparisons, Mutations: restarted}
+}
+
+func (f *recoveryFixture) readDisk(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.rootDir, name))
+	testutil.FailErr(t, "read disk file", err)
+	return string(raw)
+}
+
+func (f *recoveryFixture) countHistory(t *testing.T, path, cause string) int {
+	t.Helper()
+	var n int
+	err := f.handle.QueryRowContext(
+		t.Context(),
+		`SELECT COUNT(*) FROM source_effects e JOIN source_operations o ON o.id = e.operation_id
+		 WHERE o.project_id = ? AND e.path = ? AND o.cause = ?`,
+		f.proj.ID, path, cause,
+	).Scan(&n)
+	testutil.FailErr(t, "count history entries", err)
+	return n
+}
+
+func marshalOp(t *testing.T, op *sourcerewind.Operation) []byte {
+	t.Helper()
+	raw, err := json.Marshal(op)
+	testutil.FailErr(t, "marshal operation", err)
+	return raw
+}
+
+func unmarshalOp(t *testing.T, raw []byte) *sourcerewind.Operation {
+	t.Helper()
+	var op sourcerewind.Operation
+	testutil.FailErr(t, "unmarshal operation", json.Unmarshal(raw, &op))
+	return &op
+}
+
+// TestRecoveryStopsOnEachSideOfEverySave verifies forward and rollback
+// recovery when stopping before or after every persisted progress save.
+func TestRecoveryStopsOnEachSideOfEverySave(t *testing.T) {
+	errStop := errors.New("simulated process stop")
+
+	// Forward Apply makes 6 saves for 2 files:
+	// 1: PhaseApplying
+	// 2: Pending=true (file 0)
+	// 3: Applied=1, Pending=false (after file 0 committed)
+	// 4: Pending=true (file 1)
+	// 5: Applied=2, Pending=false (after file 1 committed)
+	// 6: PhaseFilesApplied
+	for stopAt := 1; stopAt <= 6; stopAt++ {
+		for _, persistBeforeStop := range []bool{false, true} {
+			for _, recoverForward := range []bool{true, false} {
+				side := "before"
+				if persistBeforeStop {
+					side = "after"
+				}
+				dir := "rollback"
+				if recoverForward {
+					dir = "forward"
+				}
+				name := fmt.Sprintf("apply_save_%d_%s_recover_%s", stopAt, side, dir)
+				t.Run(name, func(t *testing.T) {
+					fix := newRecoveryFixture(t)
+					persisted := marshalOp(t, fix.op)
+					saves := 0
+					stopped := false
+					stopSave := func() error {
+						if stopped {
+							return errStop
+						}
+						saves++
+						if saves == stopAt {
+							if persistBeforeStop {
+								persisted = marshalOp(t, fix.op)
+							}
+							stopped = true
+							return errStop
+						}
+						persisted = marshalOp(t, fix.op)
+						return nil
+					}
+
+					err := fix.service.Apply(t.Context(), fix.proj, fix.op, stopSave)
+					if !errors.Is(err, errStop) {
+						t.Fatalf("Apply err = %v, want %v", err, errStop)
+					}
+
+					recovered := unmarshalOp(t, persisted)
+					restarted := fix.restart(t)
+					noopSave := func() error {
+						persisted = marshalOp(t, recovered)
+						return nil
+					}
+
+					if recoverForward {
+						testutil.FailErr(t, "forward recovery", restarted.Apply(t.Context(), fix.proj, recovered, noopSave))
+						if recovered.Phase != sourcerewind.PhaseFilesApplied || recovered.Applied != 2 || recovered.Pending {
+							t.Fatalf("recovered forward state = phase=%s applied=%d pending=%v", recovered.Phase, recovered.Applied, recovered.Pending)
+						}
+						if got := fix.readDisk(t, "alpha.txt"); got != "alpha-before-agent\n" {
+							t.Fatalf("alpha.txt = %q, want target bytes", got)
+						}
+						if got := fix.readDisk(t, "beta.txt"); got != "beta-before-agent\n" {
+							t.Fatalf("beta.txt = %q, want target bytes", got)
+						}
+						for _, path := range []string{"alpha.txt", "beta.txt"} {
+							if got := fix.countHistory(t, path, sourceledger.CauseSessionRewind); got != 1 {
+								t.Fatalf("%s forward history count = %d, want 1", path, got)
+							}
+							if got := fix.countHistory(t, path, sourceledger.CauseSessionRewindRollback); got != 0 {
+								t.Fatalf("%s rollback history count = %d, want 0", path, got)
+							}
+						}
+						return
+					}
+
+					testutil.FailErr(t, "rollback recovery", restarted.Rollback(t.Context(), recovered, noopSave))
+					if recovered.Phase != sourcerewind.PhaseRolledBack || recovered.Applied != 0 || recovered.Pending {
+						t.Fatalf("recovered rollback state = phase=%s applied=%d pending=%v", recovered.Phase, recovered.Applied, recovered.Pending)
+					}
+					if got := fix.readDisk(t, "alpha.txt"); got != "alpha-after-agent\n" {
+						t.Fatalf("alpha.txt = %q, want expected bytes", got)
+					}
+					if got := fix.readDisk(t, "beta.txt"); got != "beta-after-agent\n" {
+						t.Fatalf("beta.txt = %q, want expected bytes", got)
+					}
+					for _, path := range []string{"alpha.txt", "beta.txt"} {
+						fwd := fix.countHistory(t, path, sourceledger.CauseSessionRewind)
+						rev := fix.countHistory(t, path, sourceledger.CauseSessionRewindRollback)
+						if fwd > 1 || rev != fwd {
+							t.Fatalf("%s history counts forward=%d rollback=%d, want equal and <= 1", path, fwd, rev)
+						}
+					}
+				})
+			}
+		}
+	}
+
+	// Rollback from PhaseFilesApplied makes 4 saves for 2 files:
+	// 1: PhaseRollingBack
+	// 2: Applied=1 (after file 1 rolled back and committed)
+	// 3: Applied=0 (after file 0 rolled back and committed)
+	// 4: PhaseRolledBack
+	for stopAt := 1; stopAt <= 4; stopAt++ {
+		for _, persistBeforeStop := range []bool{false, true} {
+			side := "before"
+			if persistBeforeStop {
+				side = "after"
+			}
+			name := fmt.Sprintf("rollback_save_%d_%s", stopAt, side)
+			t.Run(name, func(t *testing.T) {
+				fix := newRecoveryFixture(t)
+				persisted := marshalOp(t, fix.op)
+				testutil.FailErr(t, "initial apply", fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
+					persisted = marshalOp(t, fix.op)
+					return nil
+				}))
+
+				saves := 0
+				stopped := false
+				stopSave := func() error {
+					if stopped {
+						return errStop
+					}
+					saves++
+					if saves == stopAt {
+						if persistBeforeStop {
+							persisted = marshalOp(t, fix.op)
+						}
+						stopped = true
+						return errStop
+					}
+					persisted = marshalOp(t, fix.op)
+					return nil
+				}
+
+				err := fix.service.Rollback(t.Context(), fix.op, stopSave)
+				if !errors.Is(err, errStop) {
+					t.Fatalf("Rollback err = %v, want %v", err, errStop)
+				}
+
+				recovered := unmarshalOp(t, persisted)
+				restarted := fix.restart(t)
+				testutil.FailErr(t, "resume rollback", restarted.Rollback(t.Context(), recovered, func() error {
+					persisted = marshalOp(t, recovered)
+					return nil
+				}))
+
+				if recovered.Phase != sourcerewind.PhaseRolledBack || recovered.Applied != 0 || recovered.Pending {
+					t.Fatalf("recovered rollback state = phase=%s applied=%d pending=%v", recovered.Phase, recovered.Applied, recovered.Pending)
+				}
+				if got := fix.readDisk(t, "alpha.txt"); got != "alpha-after-agent\n" {
+					t.Fatalf("alpha.txt = %q, want expected bytes", got)
+				}
+				if got := fix.readDisk(t, "beta.txt"); got != "beta-after-agent\n" {
+					t.Fatalf("beta.txt = %q, want expected bytes", got)
+				}
+				for _, path := range []string{"alpha.txt", "beta.txt"} {
+					if got := fix.countHistory(t, path, sourceledger.CauseSessionRewind); got != 1 {
+						t.Fatalf("%s forward history count = %d, want 1", path, got)
+					}
+					if got := fix.countHistory(t, path, sourceledger.CauseSessionRewindRollback); got != 1 {
+						t.Fatalf("%s rollback history count = %d, want 1", path, got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestRecoveryStopsAndKeepsDivergedFile verifies that recovery refuses to
+// advance or overwrite a file whose disk content changed after the receipt.
+func TestRecoveryStopsAndKeepsDivergedFile(t *testing.T) {
+	errStop := errors.New("simulated stop")
+
+	t.Run("forward_pending_receipt_with_external_edit", func(t *testing.T) {
+		fix := newRecoveryFixture(t)
+		persisted := marshalOp(t, fix.op)
+		saves := 0
+		err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
+			saves++
+			if saves == 3 {
+				// Stop right after file 0 committed, before Applied=1 is saved.
+				return errStop
+			}
+			if saves > 3 {
+				return errStop
+			}
+			persisted = marshalOp(t, fix.op)
+			return nil
+		})
+		if !errors.Is(err, errStop) {
+			t.Fatalf("Apply err = %v, want %v", err, errStop)
+		}
+
+		// Replace file 0 on disk with unrelated user bytes.
+		external := "user-modified-after-crash\n"
+		testutil.FailErr(t, "write external bytes", os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte(external), 0o644))
+
+		restarted := fix.restart(t)
+		recoveredFwd := unmarshalOp(t, persisted)
+		if err := restarted.Apply(t.Context(), fix.proj, recoveredFwd, func() error { return nil }); err == nil {
+			t.Fatal("forward recovery succeeded despite diverged file content")
+		}
+		if got := fix.readDisk(t, "alpha.txt"); got != external {
+			t.Fatalf("forward recovery overwrote diverged file: got %q, want %q", got, external)
+		}
+
+		recoveredRev := unmarshalOp(t, persisted)
+		if err := restarted.Rollback(t.Context(), recoveredRev, func() error { return nil }); err == nil {
+			t.Fatal("rollback recovery succeeded despite diverged file content")
+		}
+		if got := fix.readDisk(t, "alpha.txt"); got != external {
+			t.Fatalf("rollback recovery overwrote diverged file: got %q, want %q", got, external)
+		}
+	})
+
+	t.Run("rollback_receipt_with_external_edit", func(t *testing.T) {
+		fix := newRecoveryFixture(t)
+		persisted := marshalOp(t, fix.op)
+		testutil.FailErr(t, "initial apply", fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
+			persisted = marshalOp(t, fix.op)
+			return nil
+		}))
+
+		saves := 0
+		err := fix.service.Rollback(t.Context(), fix.op, func() error {
+			saves++
+			if saves == 2 {
+				// Stop right after file 1 rolled back, before Applied=1 is saved.
+				return errStop
+			}
+			persisted = marshalOp(t, fix.op)
+			return nil
+		})
+		if !errors.Is(err, errStop) {
+			t.Fatalf("Rollback err = %v, want %v", err, errStop)
+		}
+
+		external := "user-modified-during-rollback\n"
+		testutil.FailErr(t, "write external bytes", os.WriteFile(filepath.Join(fix.rootDir, "beta.txt"), []byte(external), 0o644))
+
+		restarted := fix.restart(t)
+		recovered := unmarshalOp(t, persisted)
+		if err := restarted.Rollback(t.Context(), recovered, func() error { return nil }); err == nil {
+			t.Fatal("rollback recovery succeeded despite diverged file content")
+		}
+		if got := fix.readDisk(t, "beta.txt"); got != external {
+			t.Fatalf("rollback recovery overwrote diverged file: got %q, want %q", got, external)
+		}
+	})
+}
+
+// TestNewCallerWithKnownOperationIDStillRefused verifies that receipt-based
+// recovery never weakens duplicate operation ID refusal for fresh callers.
+func TestNewCallerWithKnownOperationIDStillRefused(t *testing.T) {
+	fix := newRecoveryFixture(t)
+	initial := marshalOp(t, fix.op)
+	testutil.FailErr(t, "first apply", fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil }))
+
+	// Restore disk to expected bytes so validation passes, then replay a fresh
+	// PhasePrepared operation with the same AttemptID (same operation IDs).
+	testutil.FailErr(t, "restore alpha", os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte("alpha-after-agent\n"), 0o644))
+	testutil.FailErr(t, "restore beta", os.WriteFile(filepath.Join(fix.rootDir, "beta.txt"), []byte("beta-after-agent\n"), 0o644))
+
+	freshReplay := unmarshalOp(t, initial)
+	err := fix.service.Apply(t.Context(), fix.proj, freshReplay, func() error { return nil })
+	if !errors.Is(err, projectsource.ErrSourceMutationConflict) {
+		t.Fatalf("fresh replay err = %v, want %v", err, projectsource.ErrSourceMutationConflict)
+	}
+
+	// Direct PrepareEffect with a known operation ID is also still refused.
+	opID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", fix.op.AttemptID, sourceledger.CauseSessionRewind, 0))).String()
+	_, err = fix.mutations.PrepareEffect(t.Context(), sourceeffect.Plan{
+		Record: sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: fix.proj.Roots[0].ID, Path: "alpha.txt", EntryKind: sourceledger.EntryKindFile},
+			ProjectID:      fix.proj.ID,
+			BranchID:       sourcebranch.Trunk,
+			FileID:         fix.op.Files[0].FileID,
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    opID,
+			BatchID:        fix.op.AttemptID,
+			Cause:          sourceledger.CauseSessionRewind,
+			Before:         fix.op.Files[0].Expected.Content,
+			After:          fix.op.Files[0].Target.Content,
+			BeforeSHA256:   fix.op.Files[0].Expected.SHA256,
+			AfterSHA256:    fix.op.Files[0].Target.SHA256,
+		},
+		Change: sourcefeed.Change{
+			ProjectID:     fix.proj.ID,
+			WorkspaceID:   fix.proj.WorkspaceID(),
+			WorkspaceKind: api.SourceWorkspaceKindProject,
+			RootID:        fix.proj.Roots[0].ID,
+			Path:          "alpha.txt",
+			Op:            api.SourceChangeOpWrite,
+			Origin:        api.SourceChangeOriginUser,
+			AfterSHA256:   fix.op.Files[0].Target.SHA256,
+			AbsPath:       filepath.Join(fix.rootDir, "alpha.txt"),
+		},
+		Target: fseffect.Location{Root: fix.rootDir, Rel: "alpha.txt"},
+	})
+	if !errors.Is(err, projectsource.ErrSourceMutationConflict) {
+		t.Fatalf("direct PrepareEffect err = %v, want %v", err, projectsource.ErrSourceMutationConflict)
+	}
+}

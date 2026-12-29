@@ -60,6 +60,7 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 	if o.Phase == PhaseFilesApplied {
 		return nil
 	}
+	recovering := o.Phase == PhaseApplying
 	if o.Phase == PhasePrepared {
 		// Validate the whole plan once more before the first mutation.
 		for _, f := range o.Files {
@@ -78,7 +79,7 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 		if err := save(); err != nil {
 			return err
 		}
-		if err := s.applyFile(ctx, o, i, false); err != nil {
+		if err := s.applyFile(ctx, o, i, false, recovering); err != nil {
 			return err
 		}
 		o.Applied++
@@ -94,19 +95,31 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 // Rollback compensates only paths matching this operation's recorded states.
 func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error) error {
 	ctx = context.WithoutCancel(ctx)
+	recoveringRollback := o.Phase == PhaseRollingBack
 	if o.Pending && o.Applied < len(o.Files) {
 		f := o.Files[o.Applied]
-		if err := matchState(f.RootPath, f.Expected); err != nil {
-			// Resolve an effect whose filesystem step completed before its
-			// parent journal could advance; its stable receipt prevents duplicates.
-			if err := s.applyFile(ctx, o, o.Applied, false); err != nil {
+		effect, err := buildFileEffect(o, o.Applied, false)
+		if err != nil {
+			return err
+		}
+		committed, err := s.Mutations.EffectCommitted(ctx, effect)
+		if err != nil {
+			return err
+		}
+		if committed {
+			if err := matchEffectResult(f, f.Expected, f.Target); err != nil {
+				return err
+			}
+			o.Applied++
+		} else if err := matchState(f.RootPath, f.Expected); err != nil {
+			if err := s.applyFile(ctx, o, o.Applied, false, true); err != nil {
 				return err
 			}
 			o.Applied++
 		} else if f.Expected.Path != f.Target.Path {
 			// A staged rename may have both endpoints present.
 			if err := matchState(f.RootPath, f.Target); err == nil {
-				if err := s.applyFile(ctx, o, o.Applied, false); err != nil {
+				if err := s.applyFile(ctx, o, o.Applied, false, true); err != nil {
 					return err
 				}
 				o.Applied++
@@ -122,7 +135,7 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 		return err
 	}
 	for o.Applied > 0 {
-		if err := s.applyFile(ctx, o, o.Applied-1, true); err != nil {
+		if err := s.applyFile(ctx, o, o.Applied-1, true, recoveringRollback); err != nil {
 			return err
 		}
 		o.Applied--
@@ -134,7 +147,7 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 	return save()
 }
 
-func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool) error {
+func buildFileEffect(o *Operation, index int, reverse bool) (sourceeffect.Plan, error) {
 	f := o.Files[index]
 	before, after := f.Expected, f.Target
 	cause := sourceledger.CauseSessionRewind
@@ -159,7 +172,7 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	operationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", o.AttemptID, cause, index))).String()
 	loc, err := location(f.RootPath, after.Path)
 	if err != nil {
-		return err
+		return sourceeffect.Plan{}, err
 	}
 	effect := sourceeffect.Plan{
 		Record: sourceledger.RecordInput{
@@ -178,6 +191,44 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 		effect.Change.FromPath = before.Path
 		effect.Change.FromAbsPath = filepath.Join(f.RootPath, filepath.FromSlash(before.Path))
 		effect.From = fseffect.Location{Root: f.RootPath, Rel: filepath.FromSlash(before.Path)}
+	}
+	return effect, nil
+}
+
+func matchEffectResult(f File, before, after sourceledger.RestorableVersion) error {
+	if err := matchState(f.RootPath, after); err != nil {
+		return err
+	}
+	if before.Path != after.Path {
+		absent := before
+		absent.State = api.SourceVersionStateAbsent
+		absent.Content = nil
+		absent.SHA256 = ""
+		if err := matchState(f.RootPath, absent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool, recovering bool) error {
+	f := o.Files[index]
+	before, after := f.Expected, f.Target
+	if reverse {
+		before, after = after, before
+	}
+	effect, err := buildFileEffect(o, index, reverse)
+	if err != nil {
+		return err
+	}
+	if recovering {
+		committed, err := s.Mutations.EffectCommitted(ctx, effect)
+		if err != nil {
+			return err
+		}
+		if committed {
+			return matchEffectResult(f, before, after)
+		}
 	}
 	pending, err := s.Mutations.PrepareEffect(ctx, effect)
 	if err != nil {

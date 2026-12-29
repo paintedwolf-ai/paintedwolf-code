@@ -29,6 +29,9 @@ type Journal interface {
 	// RemoveEntry retains an entry for Undo before removing its original path.
 	// It returns the operation identity.
 	RemoveEntry(context.Context, Removal) (string, error)
+	// EffectCommitted reports whether a previously admitted operation ID has a
+	// committed receipt matching the plan.
+	EffectCommitted(context.Context, Plan) (bool, error)
 }
 
 // RemovalSnapshot names the exact tree measured before removal review.
