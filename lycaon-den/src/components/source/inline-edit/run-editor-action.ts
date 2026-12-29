@@ -99,7 +99,7 @@ export async function resolveScopeForView(
   args: EditorActionContext,
 ): Promise<ResolvedInlineEditScope> {
   const sel = editorSelectionRange(args.view);
-  const symbols = await fetchCachedSourceSymbols({
+  const symbolResult = await fetchCachedSourceSymbols({
     client: args.client,
     projectId: args.projectId,
     sessionId: args.sessionId,
@@ -109,7 +109,8 @@ export async function resolveScopeForView(
     path: args.path,
     sha256: args.contentSha256,
     signal: args.abortSignal,
-  }).catch(() => []);
+  }).catch(() => ({ status: "stale" as const }));
+  const symbols = symbolResult.status === "ready" ? symbolResult.symbols : [];
   return resolveInlineEditScope({
     selection: sel,
     caretLine: sel.startLine,

@@ -715,6 +715,7 @@ export function Crossbar(props: CrossbarProps) {
               coverageNote={coverageNote()}
               lineTarget={lineTarget()}
               symbolStatus={symbolStatus()}
+              hasFileSymbols={symbolRows().length > 0}
               projectRoots={props.projectRoots}
               contributionActions={props.contributionActions}
               activeSource={activeSource()}
