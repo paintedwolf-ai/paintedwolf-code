@@ -177,10 +177,52 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
         reportMissingChat();
         return;
       }
+      const resolvedSessionId = session.id?.trim() || sid;
+      const resolvedParentId = session.parent_session_id?.trim();
+      if (resolvedParentId) {
+        const parentRecent = recents.state.recents.find(
+          (r) => r.projectId === projectId && r.sessionId === resolvedParentId,
+        );
+        const parentRow: RecentSession = parentRecent ?? {
+          projectId,
+          sessionId: resolvedParentId,
+          title: "",
+        };
+        const isParentVisitCurrent = () => {
+          if (visit !== notificationVisit) return false;
+          const chat = activeChat();
+          return chat?.projectId === projectId && chat?.sessionId === resolvedParentId;
+        };
+        void revealConversation();
+        void Promise.resolve(resumeSession(parentRow)).then((admitted) => {
+          if (admitted === false || !isParentVisitCurrent()) return;
+          const openLoadedWorker = () => {
+            if (!isParentVisitCurrent()) return;
+            const loadedWorker = latestWorkerForChildSession(
+              appStore.state.workers,
+              resolvedSessionId,
+            );
+            if (loadedWorker) {
+              openWorkers(loadedWorker.id);
+              return;
+            }
+            if (typeof client.listWorkers !== "function") return;
+            void client.listWorkers(resolvedParentId).then((workers) => {
+              if (!isParentVisitCurrent()) return;
+              const fetchedWorker =
+                latestWorkerForChildSession(workers, resolvedSessionId) ??
+                latestWorkerForChildSession(appStore.state.workers, resolvedSessionId);
+              if (fetchedWorker) openWorkers(fetchedWorker.id);
+            }, () => undefined);
+          };
+          queueMicrotask(openLoadedWorker);
+        }, () => undefined);
+        return;
+      }
       void revealConversation();
       void resumeSession({
         projectId,
-        sessionId: session.id?.trim() || sid,
+        sessionId: resolvedSessionId,
         title: session.title ?? "",
       });
     }, (err: unknown) => {

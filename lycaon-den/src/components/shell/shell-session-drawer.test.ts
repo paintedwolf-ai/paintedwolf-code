@@ -331,4 +331,111 @@ describe("session drawer", () => {
       dispose();
     }
   });
+
+  it("opens the parent chat first and then the worker drawer when getSession returns a worker chat not in the store", async () => {
+    connectionMocks.getSession.mockResolvedValueOnce({
+      id: "child-unloaded",
+      project_id: "p-old",
+      parent_session_id: "s-parent-old",
+      title: "Worker child",
+    });
+    const { value, appStore, setChat, revealConversation, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [],
+    );
+    resumeSession.mockImplementationOnce(async (row: { projectId: string; sessionId: string }) => {
+      appStore.actions.setWorkers([
+        {
+          label: "implementer",
+          id: "job-unloaded",
+          child_session_id: "child-unloaded",
+          parent_session_id: "s-parent-old",
+          project_id: "p-old",
+          agent_type: "implementer",
+          status: "complete",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
+      flush(() => setChat({ projectId: row.projectId, sessionId: row.sessionId }));
+    });
+    try {
+      value.openNotificationSession("child-unloaded");
+      await vi.waitFor(() => expect(value.drawerContent()).toBe("worker"));
+      expect(revealConversation).toHaveBeenCalledTimes(1);
+      expect(resumeSession).toHaveBeenCalledWith({
+        projectId: "p-old",
+        sessionId: "s-parent-old",
+        title: "",
+      });
+      expect(value.selectedWorkerId()).toBe("job-unloaded");
+
+      // If the worker is not found in the parent's loaded workers, the parent chat stays open without opening a drawer.
+      connectionMocks.getSession.mockResolvedValueOnce({
+        id: "child-missing-worker",
+        project_id: "p-old",
+        parent_session_id: "s-parent-empty",
+        title: "Worker child",
+      });
+      value.openNotificationSession("child-missing-worker");
+      await vi.waitFor(() =>
+        expect(resumeSession).toHaveBeenCalledWith({
+          projectId: "p-old",
+          sessionId: "s-parent-empty",
+          title: "",
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(value.drawerContent()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not open the worker drawer if the user moves on after the parent chat opens", async () => {
+    connectionMocks.getSession.mockResolvedValueOnce({
+      id: "child-moved",
+      project_id: "p-old",
+      parent_session_id: "s-parent-moved",
+      title: "Worker child",
+    });
+    const { value, appStore, setChat, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [],
+    );
+    resumeSession.mockImplementationOnce(async (row: { projectId: string; sessionId: string }) => {
+      appStore.actions.setWorkers([
+        {
+          label: "implementer",
+          id: "job-moved",
+          child_session_id: "child-moved",
+          parent_session_id: "s-parent-moved",
+          project_id: "p-old",
+          agent_type: "implementer",
+          status: "complete",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
+      flush(() => setChat({ projectId: row.projectId, sessionId: row.sessionId }));
+      // User immediately moves on to another chat after the parent opens.
+      flush(() => setChat({ projectId: "p", sessionId: "s-other-after-parent" }));
+    });
+    try {
+      value.openNotificationSession("child-moved");
+      await vi.waitFor(() =>
+        expect(resumeSession).toHaveBeenCalledWith({
+          projectId: "p-old",
+          sessionId: "s-parent-moved",
+          title: "",
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(value.drawerContent()).toBeNull();
+      expect(value.selectedWorkerId()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
 });
