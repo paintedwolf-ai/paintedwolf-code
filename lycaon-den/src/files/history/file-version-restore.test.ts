@@ -346,12 +346,9 @@ describe("file version restore", () => {
 
     // 1. put fallback undo
     const wtPutBuffer = {
-      ...loadedBuffer(),
+      ...loadedBuffer({ content: "wt-original\n", sha256: "sha-wt-before" }),
       fileId: "file-wt-b",
       worktreeId: "wt-b",
-      baseSha256: "sha-wt-before",
-      baseContent: "wt-original\n",
-      content: "wt-original\n",
       encoding: "utf-8" as const,
     };
     vi.mocked(client.restoreProjectSourceVersion).mockResolvedValueOnce({
