@@ -28,8 +28,16 @@ func prepareIntegrity(ctx context.Context, sqlDB *sql.DB) error {
 	if value == "" || value == integrityAuditPendingValue {
 		return nil
 	}
-	ver, _ := ReadUserVersion(ctx, sqlDB)
-	return storeIncompatible(RecoveryReasonIntegrityFailed, ver, "A previous integrity audit confirmed damage: "+value)
+	ver, detail := readVersionForIncompatible(ctx, sqlDB, "A previous integrity audit confirmed damage: "+value)
+	return storeIncompatible(RecoveryReasonIntegrityFailed, ver, detail)
+}
+
+func readVersionForIncompatible(ctx context.Context, sqlDB DBTX, detail string) (int, string) {
+	ver, err := ReadUserVersion(ctx, sqlDB)
+	if err != nil {
+		return 0, fmt.Sprintf("%s (schema version unreadable: %v)", detail, err)
+	}
+	return ver, detail
 }
 
 // IntegrityAuditDue reports an unclean shutdown or an unfinished background audit.
@@ -167,9 +175,9 @@ func scanCheck(ctx context.Context, sqlDB DBTX, statement string) error {
 		}
 	}
 	if problemCount > 0 {
-		ver, _ := ReadUserVersion(ctx, sqlDB)
-		return storeIncompatible(RecoveryReasonIntegrityFailed, ver,
+		ver, detail := readVersionForIncompatible(ctx, sqlDB,
 			fmt.Sprintf("%s failed: %s", pragma, summarizeIntegrityProblems(problems, problemCount)))
+		return storeIncompatible(RecoveryReasonIntegrityFailed, ver, detail)
 	}
 	if err := rows.Err(); err != nil {
 		return integrityCheckError(err, "scan "+pragma)
@@ -206,9 +214,9 @@ func foreignKeyCheck(ctx context.Context, sqlDB DBTX, statement string) error {
 		}
 		return nil
 	}
-	ver, _ := ReadUserVersion(ctx, sqlDB)
-	return storeIncompatible(RecoveryReasonIntegrityFailed, ver,
+	ver, detail := readVersionForIncompatible(ctx, sqlDB,
 		fmt.Sprintf("foreign_key_check failed: %s", summarizeIntegrityProblems(problems, problemCount)))
+	return storeIncompatible(RecoveryReasonIntegrityFailed, ver, detail)
 }
 
 func summarizeIntegrityProblems(problems []string, total int) string {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -14,8 +15,13 @@ type untrustedCount struct {
 }
 
 // SessionUntrustedContent reads the cache with a background context.
+// If the trust state cannot be read, it fails closed and reports untrusted.
 func (ev *sqlEvidence) SessionUntrustedContent(sessionID string) bool {
-	value, _ := sessionUntrustedContentResultSQL(context.Background(), ev.core, sessionID)
+	value, err := sessionUntrustedContentResultSQL(context.Background(), ev.core, sessionID)
+	if err != nil {
+		slog.Warn("session untrusted content read failed; failing closed", "session_id", sessionID, "error", err)
+		return true
+	}
 	return value
 }
 

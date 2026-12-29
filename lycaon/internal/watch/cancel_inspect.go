@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // CancelReceipt is the single final receipt returned when a watch is canceled.
@@ -73,6 +75,10 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 			return CancelReceipt{}, err
 		}
 	}
+	stopped, err := isStoppedTx(ctx, tx, reg.Owner.SessionID)
+	if err != nil {
+		return CancelReceipt{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return CancelReceipt{}, err
 	}
@@ -80,8 +86,10 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 		NotifyEvents(s)
 	}
 	retireWatchRuntime(s, reg.WatchID)
-	_ = WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID)
-	stopped, _ := s.IsSessionStopped(ctx, reg.Owner.SessionID)
+	if err := WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID); err != nil {
+		slog.WarnContext(ctx, "withdraw ambient wake after watch cancel failed", "session_id", reg.Owner.SessionID, "error", err)
+	}
+	stopped = stopped || isTreeStopping(s, reg.Owner.SessionID)
 	for _, w := range woke {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		if !stopped {
@@ -202,7 +210,9 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	NotifyEvents(s)
 	if mode == DeliveryCollect {
-		_ = WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID)
+		if err := WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID); err != nil {
+			slog.WarnContext(ctx, "withdraw ambient wake after delivery change failed", "session_id", owner.SessionID, "error", err)
+		}
 	} else if owner.Kind == OwnerSession && mode == DeliveryWake {
 		s.OfferAmbientWake(owner.SessionID)
 	}
@@ -312,7 +322,7 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 	_ = stoppedRows.Close()
 	if len(stoppedIDs) > 0 {
 		if _, err := s.ReconcileStoppedSessions(ctx, stoppedIDs...); err != nil {
-			return err
+			slog.WarnContext(ctx, "reconcile stopped sessions during watch recovery failed", "sessions", len(stoppedIDs), "error", err)
 		}
 	}
 	return nil

@@ -3,6 +3,9 @@ package postturn
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -110,5 +113,54 @@ func TestProgressMissingSkipsAskModeAndUnofferedTools(t *testing.T) {
 	agentSvc.ProgressMissing(ctxOffered, "coordinator", []string{"task"})
 	if agentCalls.emits != 1 {
 		t.Fatalf("offered gated tool emitted %d progress-missing nudges, want 1", agentCalls.emits)
+	}
+}
+
+type captureLogHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *captureLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *captureLogHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.records = append(h.records, r.Clone())
+	h.mu.Unlock()
+	return nil
+}
+func (h *captureLogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *captureLogHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestAfterLogsUnhandledGroundingError(t *testing.T) {
+	handler := &captureLogHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	calls := &postTurnCalls{audit: errors.New("grounding transcript read failed")}
+	svc := New(calls, calls, calls)
+	svc.SetGrounding(calls)
+
+	if err := svc.After(t.Context(), "coordinator", "coordinator", nil); err != nil {
+		t.Fatalf("After returned %v, want nil for non-escalation grounding error", err)
+	}
+
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	found := false
+	for _, rec := range handler.records {
+		if rec.Level < slog.LevelWarn {
+			continue
+		}
+		rec.Attrs(func(a slog.Attr) bool {
+			if strings.Contains(a.Value.String(), "grounding transcript read failed") {
+				found = true
+				return false
+			}
+			return true
+		})
+	}
+	if !found {
+		t.Fatalf("expected warning log recording unhandled AfterPrompt error; got %d log records", len(handler.records))
 	}
 }

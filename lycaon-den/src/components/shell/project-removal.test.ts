@@ -296,3 +296,31 @@ it("bounds initial status recovery and preserves the exact request for retry", a
   expect(f.client.createProjectRemoval.mock.calls[0]).toEqual(f.client.createProjectRemoval.mock.calls[1]);
   expect(f.retire).toHaveBeenCalledOnce();
 });
+
+it("asks for confirmation when running background commands cannot be checked before removal", async () => {
+  const f = setup();
+  f.client.listProjectBackgroundProcesses.mockRejectedValueOnce(new Error("process list unavailable"));
+  f.confirm.mockResolvedValueOnce(false);
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledWith(expect.objectContaining({
+    message: expect.stringContaining("Could not check whether background commands are running"),
+    okLabel: "Delete anyway",
+  }));
+  expect(f.client.createProjectRemoval).not.toHaveBeenCalled();
+  expect(f.retire).not.toHaveBeenCalled();
+});
+
+it("re-confirms with an unknown background check warning when force-removal re-check fails", async () => {
+  const f = setup();
+  f.client.createProjectRemoval
+    .mockResolvedValueOnce({ ...result, project_state: "retained", cleanup_state: "retained", failure_code: "root_busy", workers: 1 })
+    .mockResolvedValueOnce(result);
+  f.client.listProjectBackgroundProcesses
+    .mockResolvedValueOnce({ processes: [], revision: 1 })
+    .mockRejectedValueOnce(new Error("process list unavailable"))
+    .mockRejectedValueOnce(new Error("process list unavailable"));
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledTimes(2);
+  expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("Could not check whether background commands are running");
+  expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith("p", expect.objectContaining({ force: true }));
+});

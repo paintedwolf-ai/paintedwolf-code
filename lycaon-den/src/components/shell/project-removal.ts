@@ -3,7 +3,6 @@ import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeProjectRemovalUnconfirmed } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type {
-  ProjectBackgroundProcess,
   ProjectRemovalAssessment,
   ProjectRemovalRequest,
   ProjectRemovalProgress,
@@ -15,6 +14,7 @@ import {
   sameRunningCommandList,
   type RunningCommandSummary,
 } from "../../session/confirm-chat-delete.ts";
+import { checkProjectRunningCommands } from "./running-commands-check.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
@@ -37,6 +37,7 @@ export function forceRemovalMessage(
     background_processes?: readonly RunningCommandSummary[];
   },
   fallbackProcesses?: readonly RunningCommandSummary[],
+  backgroundCheckUnknown = false,
 ): string {
   const bgProcesses = result.background_processes ?? fallbackProcesses ?? [];
   const parts = [
@@ -49,16 +50,18 @@ export function forceRemovalMessage(
     .filter(([count]) => Number(count) > 0)
     .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
   const summary = `${parts.join(", ") || "In-flight project work"} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
-  if (bgProcesses.length === 0) {
-    return summary;
+  const lines = [summary];
+  if (bgProcesses.length > 0) {
+    lines.push(
+      bgProcesses.length === 1
+        ? "1 background command in this project will stop:"
+        : `${bgProcesses.length} background commands in this project will stop:`,
+      ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
+    );
   }
-  const lines = [
-    summary,
-    bgProcesses.length === 1
-      ? "1 background command in this project will stop:"
-      : `${bgProcesses.length} background commands in this project will stop:`,
-    ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
-  ];
+  if (backgroundCheckUnknown) {
+    lines.push("Could not check whether background commands are running in this project.");
+  }
   return lines.join("\n");
 }
 
@@ -118,20 +121,19 @@ export function createProjectRemoval(options: {
           : await options.review(assessment, projectId);
       if (selected === null) throw new RemovalCancelled();
       if (typeof client.listProjectBackgroundProcesses === "function") {
-        let liveRunning: ProjectBackgroundProcess[] | null = null;
-        try {
-          const resp = await client.listProjectBackgroundProcesses(projectId);
-          liveRunning = (resp.processes ?? []).filter((p) => p.running);
-        } catch {
-          liveRunning = null;
-        }
-        if (
-          liveRunning !== null &&
-          !sameRunningCommandList(shownBackground, liveRunning)
-        ) {
-          shownBackground = liveRunning;
+        const liveCheck = await checkProjectRunningCommands(client, projectId);
+        if (liveCheck.status === "unknown") {
+          const proceed = await options.confirm({
+            title: "Delete project",
+            message:
+              "Could not check whether background commands are running in this project. Any running commands will stop when the project is removed. This cannot be undone.",
+            okLabel: "Delete anyway",
+          });
+          if (!proceed) throw new RemovalCancelled();
+        } else if (!sameRunningCommandList(shownBackground, liveCheck.processes)) {
+          shownBackground = liveCheck.processes;
           if (assessment) {
-            assessment = { ...assessment, background_processes: liveRunning };
+            assessment = { ...assessment, background_processes: [...liveCheck.processes] };
           }
           continue;
         }
@@ -224,27 +226,27 @@ export function createProjectRemoval(options: {
         pending.delete(projectId);
         let fallbackBg: readonly RunningCommandSummary[] | undefined =
           result.background_processes ?? reviewedBackground;
+        let bgCheckUnknown = false;
         for (;;) {
           const force = await options.confirm({
             title: "Delete project",
-            message: forceRemovalMessage(result, fallbackBg),
+            message: forceRemovalMessage(result, fallbackBg, bgCheckUnknown),
             okLabel: "Delete anyway",
           });
           if (!force) return;
           if (typeof client.listProjectBackgroundProcesses === "function") {
-            let liveRunning: ProjectBackgroundProcess[] | null = null;
-            try {
-              const resp = await client.listProjectBackgroundProcesses(projectId);
-              liveRunning = (resp.processes ?? []).filter((p) => p.running);
-            } catch {
-              liveRunning = null;
-            }
-            if (
-              liveRunning !== null &&
-              !sameRunningCommandList(fallbackBg ?? [], liveRunning)
+            const liveCheck = await checkProjectRunningCommands(client, projectId);
+            if (liveCheck.status === "unknown") {
+              if (!bgCheckUnknown) {
+                bgCheckUnknown = true;
+                continue;
+              }
+            } else if (
+              !sameRunningCommandList(fallbackBg ?? [], liveCheck.processes)
             ) {
-              fallbackBg = liveRunning;
-              result = { ...result, background_processes: liveRunning };
+              bgCheckUnknown = false;
+              fallbackBg = liveCheck.processes;
+              result = { ...result, background_processes: [...liveCheck.processes] };
               continue;
             }
           }

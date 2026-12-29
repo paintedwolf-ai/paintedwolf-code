@@ -235,6 +235,10 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	if len(retiredIDs) == 0 {
 		return nil
 	}
+	stopped, err := isStoppedTx(ctx, tx, owner.SessionID)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -242,7 +246,7 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	for _, wID := range retiredIDs {
 		retireWatchRuntime(s, wID)
 	}
-	stopped, _ := s.IsSessionStopped(ctx, owner.SessionID)
+	stopped = stopped || isTreeStopping(s, owner.SessionID)
 	for _, w := range wokeAll {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		if !stopped {

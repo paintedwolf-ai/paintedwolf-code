@@ -353,10 +353,16 @@ func (g *AmbientGroundingCoordinator) buildInput(ctx context.Context, sessionID 
 		in.ProjectDir = sess.WorkspacePath
 	}
 	if g.Queue != nil && sess != nil {
-		jobs, _ := g.Queue.ListBySession(ctx, sess.ProjectID, sessionID)
+		jobs, err := g.Queue.ListBySession(ctx, sess.ProjectID, sessionID)
+		if err != nil {
+			return AmbientGroundingInput{}, err
+		}
 		in.Jobs = append([]api.WorkerTask(nil), jobs...)
 	}
-	msgs, _ := g.Sessions.Runner.Transcript.GetMessages(ctx, sessionID)
+	msgs, err := g.Sessions.Runner.Transcript.GetMessages(ctx, sessionID)
+	if err != nil {
+		return AmbientGroundingInput{}, err
+	}
 	in.SummaryTags = summaryTagsFromMessages(msgs)
 	if audit := lastAssistantAudit(msgs); audit != nil {
 		in.LastAuditHostAssembled = audit.HostAssembled
