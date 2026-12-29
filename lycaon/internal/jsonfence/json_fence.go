@@ -64,23 +64,39 @@ func FirstJSONValue(content string) (string, bool) {
 	return out, true
 }
 
+// singleEnvelopePayload extracts the sole JSON value when content is either a
+// single bare JSON value or a single markdown code fence covering the entire
+// trimmed input. Multiple blocks, surrounding prose, or multiple JSON values
+// inside one fence are rejected.
+func singleEnvelopePayload(content string) (string, bool) {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return "", false
+	}
+	if json.Valid([]byte(trimmed)) {
+		return trimmed, true
+	}
+	matches := fenceRE.FindAllStringSubmatchIndex(trimmed, 2)
+	if len(matches) != 1 || matches[0][0] != 0 || matches[0][1] != len(trimmed) {
+		return "", false
+	}
+	inner := strings.TrimSpace(trimmed[matches[0][2]:matches[0][3]])
+	if inner == "" || !json.Valid([]byte(inner)) {
+		return "", false
+	}
+	return inner, true
+}
+
 // EnvelopeOnly reports whether content is exclusively one JSON payload — bare JSON
 // or a single markdown fence with no surrounding prose. valid parses a candidate;
 // callers supply domain-specific decode.
 func EnvelopeOnly(content string, valid func(candidate string) bool) bool {
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" || valid == nil {
+	if valid == nil {
 		return false
 	}
-	if valid(trimmed) {
-		return true
-	}
-	match := fenceRE.FindStringSubmatch(trimmed)
-	if len(match) < 2 {
+	payload, ok := singleEnvelopePayload(content)
+	if !ok {
 		return false
 	}
-	if strings.TrimSpace(fenceRE.ReplaceAllString(trimmed, "")) != "" {
-		return false
-	}
-	return valid(strings.TrimSpace(match[1]))
+	return valid(payload)
 }

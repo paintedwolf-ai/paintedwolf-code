@@ -27,6 +27,13 @@ type Perception struct {
 	DropBatch     int `yaml:"drop_batch"`
 }
 
+// AgentsMDBodyTruncatedMarker is appended when an AGENTS.md body exceeds the inject cap.
+const AgentsMDBodyTruncatedMarker = "\n…[agents_md_truncated]"
+
+// MinAgentsMDInjectMaxBodyBytes is the smallest valid agents_md_inject.max_body_bytes,
+// ensuring the truncation marker itself never exceeds the configured limit.
+const MinAgentsMDInjectMaxBodyBytes = len(AgentsMDBodyTruncatedMarker)
+
 // AgentsMDInject caps AGENTS.md chain-inject body size (UTF-8 bytes).
 type AgentsMDInject struct {
 	MaxBodyBytes int `yaml:"max_body_bytes"`
@@ -171,8 +178,8 @@ func decodePromptBudgets(raw []byte) (*PromptBudgets, error) {
 			return nil, fmt.Errorf("prompt budgets: absolute_maximums.reserved_session_tokens must be in [0, model_context_window_tokens)")
 		}
 	}
-	if cfg.AgentsMDInject == nil || cfg.AgentsMDInject.MaxBodyBytes <= 0 {
-		return nil, fmt.Errorf("prompt budgets: agents_md_inject.max_body_bytes must be positive")
+	if cfg.AgentsMDInject == nil || cfg.AgentsMDInject.MaxBodyBytes < MinAgentsMDInjectMaxBodyBytes {
+		return nil, fmt.Errorf("prompt budgets: agents_md_inject.max_body_bytes must be at least %d", MinAgentsMDInjectMaxBodyBytes)
 	}
 	if p := cfg.Perception; p == nil || p.MaxToolImages <= 0 || p.DropBatch <= 0 || p.DropBatch > p.MaxToolImages {
 		return nil, fmt.Errorf("prompt budgets: perception.max_tool_images must be positive and perception.drop_batch in [1, max_tool_images]")

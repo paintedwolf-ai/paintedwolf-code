@@ -66,6 +66,27 @@ func TestEnvelopeOnly(t *testing.T) {
 			t.Fatal("hybrid content must not be envelope-only")
 		}
 	})
+
+	t.Run("two fenced blocks rejected", func(t *testing.T) {
+		t.Parallel()
+		other := `{"synthesis":"Second.","cited_evidence":[],"cited_urls":[]}`
+		twoDifferent := "```json\n" + envelope + "\n```\n\n```json\n" + other + "\n```"
+		if jsonfence.EnvelopeOnly(twoDifferent, valid) {
+			t.Fatal("two different fenced blocks must not be envelope-only")
+		}
+		twoEqual := "```json\n" + envelope + "\n```\n\n```json\n" + envelope + "\n```"
+		if jsonfence.EnvelopeOnly(twoEqual, valid) {
+			t.Fatal("two equal fenced blocks must not be envelope-only")
+		}
+	})
+
+	t.Run("two bare json objects rejected", func(t *testing.T) {
+		t.Parallel()
+		content := envelope + "\n" + envelope
+		if jsonfence.EnvelopeOnly(content, valid) {
+			t.Fatal("two bare JSON objects must not be envelope-only")
+		}
+	})
 }
 
 func TestCandidates(t *testing.T) {

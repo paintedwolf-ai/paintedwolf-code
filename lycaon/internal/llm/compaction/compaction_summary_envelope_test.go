@@ -45,6 +45,8 @@ func TestParseCompactionSummaryStillRejectsNonEnvelope(t *testing.T) {
 		"missing key":        `{"facts":["ok"],"completed":[]}`,
 		"list is string":     `{"facts":"nope","completed":[],"reacquire":[]}`,
 		"two values":         validSummaryBody + " " + validSummaryBody,
+		"two fenced blocks":  "```json\n" + validSummaryBody + "\n```\n\n```json\n" + `{"facts":["second block fact"],"completed":[],"reacquire":[]}` + "\n```",
+		"two equal fences":   "```json\n" + validSummaryBody + "\n```\n\n```json\n" + validSummaryBody + "\n```",
 		"not an object":      `"just a string"`,
 		"empty":              "",
 	}

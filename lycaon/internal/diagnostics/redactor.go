@@ -1,7 +1,9 @@
 package diagnostics
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -17,6 +19,7 @@ import (
 type Redactor struct {
 	matcher            *secretmatch.Matcher
 	providerAssignment *regexp.Regexp
+	providerNames      map[string]struct{}
 }
 
 // NewRedactor builds the artifact redactor from bundled catalogs.
@@ -29,10 +32,64 @@ func NewRedactor() (*Redactor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("diagnostics secret matcher: %w", err)
 	}
+	lowerNames := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		lowerNames[strings.ToLower(name)] = struct{}{}
+	}
 	return &Redactor{
 		matcher:            matcher,
 		providerAssignment: providerAssignmentRE(names),
+		providerNames:      lowerNames,
 	}, nil
+}
+
+// RedactJSON scrubs v before encoding it as indented JSON, preserving valid JSON structure.
+func (r *Redactor) RedactJSON(ctx context.Context, v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var decoded any
+	if err := dec.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	scrubbed := r.redactJSONValue(ctx, observability.ScrubValue(decoded))
+	return json.MarshalIndent(scrubbed, "", "  ")
+}
+
+func (r *Redactor) redactJSONValue(ctx context.Context, v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, elem := range val {
+			if r.isProviderSecretKey(k) {
+				out[k] = "[REDACTED]"
+				continue
+			}
+			out[k] = r.redactJSONValue(ctx, elem)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, elem := range val {
+			out[i] = r.redactJSONValue(ctx, elem)
+		}
+		return out
+	case string:
+		return r.RedactText(ctx, val)
+	default:
+		return val
+	}
+}
+
+func (r *Redactor) isProviderSecretKey(key string) bool {
+	if r == nil || len(r.providerNames) == 0 {
+		return false
+	}
+	_, ok := r.providerNames[strings.ToLower(strings.TrimSpace(key))]
+	return ok
 }
 
 // RedactText removes structured and catalog-backed secret material.
@@ -91,5 +148,5 @@ func providerAssignmentRE(names []string) *regexp.Regexp {
 	for _, name := range names {
 		parts = append(parts, regexp.QuoteMeta(name))
 	}
-	return regexp.MustCompile(`(?i)((?:["']?(?:` + strings.Join(parts, "|") + `)["']?)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,}]+)`)
+	return regexp.MustCompile(`(?i)((?:["']?(?:` + strings.Join(parts, "|") + `)["']?)\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}]+)`)
 }

@@ -437,3 +437,74 @@ func TestBundleIncludesResolvedBoundaryOverrides(t *testing.T) {
 		t.Fatalf("boundary overrides = %+v", overrides)
 	}
 }
+
+func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
+	const (
+		secretHead = "made-up-secret-head-9911"
+		secretTail = "made-up-secret-tail-8822"
+		geminiVal  = "made-up-gemini-val-7733"
+		logHead    = "made-up-log-head-6644"
+		logTail    = "made-up-log-tail-5555"
+	)
+	redactor, err := NewRedactor()
+	testutil.FailErr(t, "build diagnostics redactor", err)
+	logDir := t.TempDir()
+	testutil.FailErr(t, "write escaped-quote log", os.WriteFile(
+		filepath.Join(logDir, "sidecar.log"),
+		[]byte(`OPENAI_API_KEY="`+logHead+`\"`+logTail+`" ok`+"\n"),
+		0o600,
+	))
+
+	raw, err := Build(t.Context(), Input{
+		Health: map[string]any{
+			"status":         "ok",
+			"version":        "1.2.3",
+			"OPENAI_API_KEY": secretHead + `"` + secretTail,
+			"nested": map[string]any{
+				"keep":           "normal-value",
+				"GEMINI_API_KEY": geminiVal,
+			},
+		},
+		Preflight: map[string]any{
+			"overall":        "ok",
+			"OPENAI_API_KEY": secretHead + `"` + secretTail,
+			"probes": []any{
+				map[string]any{"id": "git_engine", "status": "ok"},
+			},
+		},
+		LogDir:      logDir,
+		GeneratedAt: fixedTime(),
+		Redactor:    redactor,
+	})
+	testutil.FailErr(t, "build bundle", err)
+
+	for _, leaked := range []string{secretHead, secretTail, geminiVal, logHead, logTail} {
+		if bytes.Contains(raw, []byte(leaked)) {
+			t.Fatalf("bundle leaked secret fragment %q", leaked)
+		}
+	}
+
+	entries := bundleEntries(t, raw)
+	for name, body := range entries {
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+			t.Fatalf("%s is not valid JSON after redaction: %v\n%s", name, err, body)
+		}
+	}
+
+	var health map[string]any
+	testutil.FailErr(t, "decode health.json", json.Unmarshal([]byte(entries["health.json"]), &health))
+	if health["status"] != "ok" || health["version"] != "1.2.3" {
+		t.Fatalf("health.json lost normal fields: %+v", health)
+	}
+	if health["OPENAI_API_KEY"] != "[REDACTED]" {
+		t.Fatalf("health.json OPENAI_API_KEY = %#v, want [REDACTED]", health["OPENAI_API_KEY"])
+	}
+	nested, ok := health["nested"].(map[string]any)
+	if !ok || nested["keep"] != "normal-value" || nested["GEMINI_API_KEY"] != "[REDACTED]" {
+		t.Fatalf("health.json nested = %#v", health["nested"])
+	}
+}
