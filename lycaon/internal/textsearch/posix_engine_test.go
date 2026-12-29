@@ -69,6 +69,95 @@ func TestPOSIXEngineFoldsCaseOnRequest(t *testing.T) {
 	}
 }
 
+func TestPOSIXEnginePreservesMarkersAdjacentToAlternation(t *testing.T) {
+	engine, err := NewPOSIXEngine()
+	testutil.FailErr(t, "create POSIX regex engine", err)
+	for _, c := range []struct {
+		name     string
+		pattern  string
+		extended bool
+		folded   bool
+		subject  string
+		want     []int
+	}{
+		{"word boundary before bar with literal in group", `(\b|_)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word boundary after bar with literal in group", `(_|\b)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word boundary before bar with set", `(\b|[0-9])foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word boundary after bar with set", `([0-9]|\b)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word boundary before bar with dot", `(\b|.)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word boundary after bar with dot", `(.|\b)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word boundary at top level before bar", `\b|x`, true, false, "foo", []int{0, 0}},
+		{"word boundary at top level after bar", `x|\b`, true, false, "foo", []int{0, 0}},
+		{"non-word boundary before bar", `(\B|_)foo`, true, false, "barfoo", []int{3, 6, 3, 3}},
+		{"non-word boundary after bar", `(_|\B)foo`, true, false, "barfoo", []int{3, 6, 3, 3}},
+		{"word start before bar", `(\<|_)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word start after bar", `(_|\<)foo`, true, false, "foo", []int{0, 3, 0, 0}},
+		{"word end before bar", `foo(\>|_)`, true, false, "foo", []int{0, 3, 3, 3}},
+		{"word end after bar", `foo(_|\>)`, true, false, "foo", []int{0, 3, 3, 3}},
+		{"backref before bar with literal", `(a)(\1|b)`, true, false, "aa", []int{0, 2, 0, 1, 1, 2}},
+		{"backref after bar with literal", `(a)(b|\1)`, true, false, "aa", []int{0, 2, 0, 1, 1, 2}},
+		{"backref before bar with set", `(a)(\1|[0-9])`, true, false, "aa", []int{0, 2, 0, 1, 1, 2}},
+		{"backref after bar with dot", `(a)(.|\1)`, true, false, "aa", []int{0, 2, 0, 1, 1, 2}},
+		{"word boundary before bar folded", `(\b|_)foo`, true, true, "FOO", []int{0, 3, 0, 0}},
+		{"backref before bar folded", `(a)(\1|b)`, true, true, "aA", []int{0, 2, 0, 1, 1, 2}},
+		{"backref after bar folded", `(a)(b|\1)`, true, true, "aA", []int{0, 2, 0, 1, 1, 2}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var (
+				re  PosixRegex
+				err error
+			)
+			if c.folded {
+				re, err = engine.CompileFolded(t.Context(), c.pattern, c.extended)
+			} else {
+				re, err = engine.Compile(t.Context(), c.pattern, c.extended)
+			}
+			testutil.FailErr(t, "compile POSIX pattern", err)
+			got, err := re.Find(t.Context(), []byte(c.subject), 0)
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("find %q (folded=%v) in %q = %v, %v; want %v", c.pattern, c.folded, c.subject, got, err, c.want)
+			}
+		})
+	}
+}
+
+func TestPOSIXEngineFoldedBackrefMatchesAllCaseForms(t *testing.T) {
+	engine, err := NewPOSIXEngine()
+	testutil.FailErr(t, "create POSIX regex engine", err)
+	for _, c := range []struct {
+		name    string
+		pattern string
+		folded  bool
+		subject string
+		want    []int
+	}{
+		{"Greek sigma final folded", `\(Σ\)\1`, true, "Σς", []int{0, 4, 0, 2}},
+		{"Greek sigma medial folded", `\(Σ\)\1`, true, "Σσ", []int{0, 4, 0, 2}},
+		{"Greek final sigma to upper folded", `\(ς\)\1`, true, "ςΣ", []int{0, 4, 0, 2}},
+		{"Greek sigma mismatch folded", `\(Σ\)\1`, true, "Σα", nil},
+		{"Greek sigma final exact does not match", `\(Σ\)\1`, false, "Σς", nil},
+		{"Kelvin sign folded", `\(k\)\1`, true, "kK", []int{0, 4, 0, 1}},
+		{"Long s folded", `\(s\)\1`, true, "sſ", []int{0, 3, 0, 1}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var (
+				re  PosixRegex
+				err error
+			)
+			if c.folded {
+				re, err = engine.CompileFolded(t.Context(), c.pattern, false)
+			} else {
+				re, err = engine.Compile(t.Context(), c.pattern, false)
+			}
+			testutil.FailErr(t, "compile POSIX pattern", err)
+			got, err := re.Find(t.Context(), []byte(c.subject), 0)
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("find %q (folded=%v) in %q = %v, %v; want %v", c.pattern, c.folded, c.subject, got, err, c.want)
+			}
+		})
+	}
+}
+
 // TestPOSIXEngineSubstitutesGlobally drives the engine the way s///g does:
 // an empty match right after a previous match is skipped and the search
 // advances one scalar.

@@ -113,7 +113,7 @@ func (r *expansionRun) parameterPattern(value string, part commandsurface.Parame
 	if err != nil {
 		return nil, matcher.failure(err)
 	}
-	program, err := regexp2.CompileMarkedBounded(r.ctx, tree, limits)
+	program, err := regexp2.CompileSyntaxBounded(r.ctx, tree, limits)
 	if err != nil {
 		return nil, matcher.failure(err)
 	}

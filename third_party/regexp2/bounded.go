@@ -16,6 +16,7 @@ type SyntaxBudget = budget.Limits
 type SyntaxBudgetError = budget.Error
 type SyntaxParseError = posixsyntax.Error
 
+const HostMarkers = posixsyntax.HostMarkers
 const ScalarCollation = posixsyntax.ScalarCollation
 
 // MatchSyntaxBounded executes only a host-validated regular tree. It exposes no
