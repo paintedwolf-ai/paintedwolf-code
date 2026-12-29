@@ -159,7 +159,7 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 			obs := baseObs
 			versions := retainedEditVersionFacts(ctx, history, refs)
 			obs.FileVersions = versions
-			if len(versions) == 0 {
+			if len(versions) < len(refs) {
 				obs.VersionWitnessUnavailable = true
 			}
 			return cmddiag.WrapWEAObservation(obs), nil
@@ -184,9 +184,6 @@ func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History
 				(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.EffectID == ref.operationID)) {
 				matched = ver
 				break
-			}
-			if matched == nil && (ref.branchID == "" || ver.BranchID == ref.branchID) {
-				matched = ver
 			}
 		}
 		if matched != nil {

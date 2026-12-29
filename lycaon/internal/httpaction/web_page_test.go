@@ -98,3 +98,25 @@ func TestLoopbackPageIsNotARemotePage(t *testing.T) {
 		t.Fatal("a page from a local service under test counted as a remote page")
 	}
 }
+
+func TestPostRedirectGetHTMLRecognizedAsRemotePage(t *testing.T) {
+	postURL, err := url.Parse("https://docs.example.test/submit")
+	testutil.FailErr(t, "parse post url", err)
+	pageURL, err := url.Parse("https://docs.example.test/result")
+	testutil.FailErr(t, "parse page url", err)
+	loopbackURL, err := url.Parse("http://127.0.0.1:8080/result")
+	testutil.FailErr(t, "parse loopback url", err)
+
+	initial := requestSpec{method: http.MethodPost, target: postURL}
+	if remotePage(initial, htmlResponse()) {
+		t.Fatal("direct POST response must not be classified as a remote page")
+	}
+	afterRedirect := initial.forHop(outboundhttp.HopRequest{URL: pageURL, Method: http.MethodGet})
+	if !remotePage(afterRedirect, htmlResponse()) {
+		t.Fatal("HTML page reached by GET redirect after POST must be classified as a remote page")
+	}
+	afterLoopbackRedirect := initial.forHop(outboundhttp.HopRequest{URL: loopbackURL, Method: http.MethodGet})
+	if remotePage(afterLoopbackRedirect, htmlResponse()) {
+		t.Fatal("redirect to loopback must not be classified as a remote page")
+	}
+}
