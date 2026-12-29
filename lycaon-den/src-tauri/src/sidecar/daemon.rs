@@ -406,13 +406,20 @@ pub(super) fn attach_existing_daemon_in(dir: &Path) -> Result<Option<SidecarInfo
 pub(super) fn poll_health_on_host(host: &str, port: u16) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(2);
     let url = format!("http://{host}:{port}/health");
-    while Instant::now() < deadline {
-        if let Ok(resp) = ureq::get(&url).call() {
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        if remaining.is_zero() {
+            break;
+        }
+        if let Ok(resp) = ureq::get(&url).timeout(remaining).call() {
             if resp.status() == 200 {
                 return Ok(());
             }
         }
-        std::thread::sleep(HEALTH_POLL_INTERVAL);
+        let sleep_for = HEALTH_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()));
+        if sleep_for.is_zero() {
+            break;
+        }
+        std::thread::sleep(sleep_for);
     }
     Err(format!("daemon health failed for {host}:{port}"))
 }

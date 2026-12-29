@@ -100,6 +100,7 @@ pub struct SidecarState {
     presence_signing_key: SigningKey,
     pub(crate) presence_gate: Mutex<()>,
     lifecycle: Mutex<()>,
+    start_gate: Mutex<()>,
     starting: AtomicBool,
     cancel_start: AtomicBool,
     /// Advances on every launch and every stop, so a supervisor watching an
@@ -122,6 +123,7 @@ impl SidecarState {
             presence_signing_key: generate_presence_signing_key(),
             presence_gate: Mutex::new(()),
             lifecycle: Mutex::new(()),
+            start_gate: Mutex::new(()),
             starting: AtomicBool::new(false),
             cancel_start: AtomicBool::new(false),
             generation: AtomicU64::new(0),
@@ -256,11 +258,12 @@ where
     start_sidecar_locked(state, &emit)
 }
 
-struct StartingGuard<'a>(&'a AtomicBool);
+struct StartingGuard<'a>(&'a SidecarState);
 
 impl Drop for StartingGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        let _gate = self.0.start_gate.lock().unwrap();
+        self.0.starting.store(false, Ordering::Release);
     }
 }
 
@@ -293,9 +296,12 @@ where
 {
     installation::ensure_current()
         .map_err(installation::RestartReason::start_error)?;
-    state.cancel_start.store(false, Ordering::Release);
-    state.starting.store(true, Ordering::Release);
-    let _starting = StartingGuard(&state.starting);
+    {
+        let _gate = state.start_gate.lock().unwrap();
+        state.cancel_start.store(false, Ordering::Release);
+        state.starting.store(true, Ordering::Release);
+    }
+    let _starting = StartingGuard(state);
     let api_token = generate_api_token();
     let spawned = spawn_sidecar_process(&api_token, &state.presence_public_key())?;
     let child_pid = spawned.child.id();
@@ -364,7 +370,10 @@ pub(crate) fn setup_supervision(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn stop_sidecar(state: &SidecarState) {
-    state.cancel_start.store(true, Ordering::Release);
+    {
+        let _gate = state.start_gate.lock().unwrap();
+        state.cancel_start.store(true, Ordering::Release);
+    }
     let _lifecycle = state.lifecycle.lock().unwrap();
     stop_sidecar_locked(state);
 }
@@ -428,6 +437,7 @@ fn reset_credential_vault(state: &SidecarState) -> Result<(), String> {
 
 /// Avoids waiting on the lifecycle lock held by startup.
 pub fn cancel_sidecar_start(state: &SidecarState) -> bool {
+    let _gate = state.start_gate.lock().unwrap();
     if !state.starting.load(Ordering::Acquire) {
         return false;
     }

@@ -338,6 +338,13 @@ where
                         return Err(failure);
                     }
                     StartupKind::Ready => {
+                        let _gate = state.start_gate.lock().unwrap();
+                        if state.cancel_start.load(Ordering::Acquire) {
+                            return Err(SidecarStartError::Cancelled(
+                                "Engine startup was stopped.".into(),
+                            ));
+                        }
+                        state.starting.store(false, Ordering::Release);
                         return Ok(record.port);
                     }
                     StartupKind::Phase | StartupKind::Heartbeat => {
