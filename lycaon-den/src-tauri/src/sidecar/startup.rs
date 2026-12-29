@@ -35,6 +35,7 @@ pub(super) struct StartupFailureCodes {
 pub(super) struct ShellContract {
     pub(super) store_instance_locked_exit: i32,
     pub(super) shutdown_budget_seconds: u64,
+    pub(super) api_token_max_bytes: usize,
     pub(super) startup_failure_codes: StartupFailureCodes,
 }
 

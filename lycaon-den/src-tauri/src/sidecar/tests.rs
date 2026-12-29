@@ -474,11 +474,21 @@ fn api_token_frame_leaves_the_control_stream_available() {
 
 #[test]
 fn api_token_frame_rejects_tokens_the_engine_refuses() {
+    let limit = api_token_max_bytes();
+    assert_eq!(limit, 512);
     assert!(write_api_token(Vec::new(), "").is_err());
     assert!(write_api_token(Vec::new(), "has space").is_err());
     assert!(write_api_token(Vec::new(), "line\n").is_err());
-    assert!(write_api_token(Vec::new(), &"x".repeat(API_TOKEN_MAX_BYTES + 1)).is_err());
-    assert!(write_api_token(Vec::new(), &"x".repeat(API_TOKEN_MAX_BYTES)).is_ok());
+
+    let mut refused = Vec::new();
+    assert!(write_api_token(&mut refused, &"x".repeat(limit + 1)).is_err());
+    assert!(refused.is_empty());
+
+    let at_limit = "x".repeat(limit);
+    let mut accepted = Vec::new();
+    write_api_token(&mut accepted, &at_limit).expect("full 512-byte token accepted");
+    assert_eq!(&accepted[..4], &(limit as u32).to_be_bytes());
+    assert_eq!(&accepted[4..], at_limit.as_bytes());
 }
 
 #[cfg(unix)]
