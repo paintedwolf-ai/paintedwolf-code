@@ -17,7 +17,8 @@ describe("document byte budget", () => {
     expect(encodedByteLength(units, utf8, lines, { encoding: "utf-8", eol: "lf" })).toBe(4);
     expect(encodedByteLength(units, utf8, lines, { encoding: "utf-8", eol: "crlf" })).toBe(6);
     expect(encodedByteLength(units, utf8, lines, { encoding: "utf-8-bom", eol: "lf" })).toBe(7);
-    expect(encodedByteLength(units, utf8, lines, { encoding: "utf-16le", eol: "crlf" })).toBe(2 * 6 + 2);
+    expect(encodedByteLength(units, utf8, lines, { encoding: "utf-16le", eol: "crlf" })).toBe(2 * 6);
+    expect(encodedByteLength(units, utf8, lines, { encoding: "utf-16be", eol: "lf" })).toBe(2 * 4);
     expect(encodedByteLength(units, utf8, lines, { encoding: "utf-16le-bom", eol: "crlf" })).toBe(2 * 6 + 2);
     expect(encodedByteLength(units, utf8, lines, { encoding: "utf-16be-bom", eol: "lf" })).toBe(2 * 4 + 2);
     expect(() =>
