@@ -109,34 +109,48 @@ def _descendant_pids(root_pid: int) -> list[int]:
     return seen
 
 
-def _read_pid_metrics(pid: int) -> tuple[str, dict | None]:
+def _pid_is_ended_or_zombie(pid: int) -> bool:
     try:
-        raw_stat_text = Path(f'/proc/{pid}/stat').read_text()
+        raw_stat = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
         status = Path(f'/proc/{pid}/status').read_text()
     except (FileNotFoundError, ProcessLookupError):
-        return 'ended', None
+        return True
     except OSError:
-        return 'unreadable', None
-    raw_stat = raw_stat_text.rpartition(') ')[2].split()
+        return False
     if raw_stat and raw_stat[0] in {'Z', 'X', 'x'}:
-        return 'ended', None
+        return True
+    for line in status.splitlines():
+        key, sep, value = line.partition(':')
+        if sep and key == 'State' and value.strip().startswith(('Z', 'X')):
+            return True
+    return False
+
+
+def _read_pid_metrics(pid: int) -> dict | None:
+    try:
+        raw_stat = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
+        status = Path(f'/proc/{pid}/status').read_text()
+    except OSError:
+        return None
+    if raw_stat and raw_stat[0] in {'Z', 'X', 'x'}:
+        return None
+    if len(raw_stat) < 22 or any(not raw_stat[i].isdecimal() for i in (11, 12)):
+        return None
     fields: dict[str, str] = {}
     for line in status.splitlines():
         key, sep, value = line.partition(':')
         if sep and key in {'State', 'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
             fields[key] = value.strip()
     if fields.get('State', '').startswith(('Z', 'X')):
-        return 'ended', None
-    if len(raw_stat) < 22 or any(not raw_stat[i].isdecimal() for i in (11, 12)):
-        return 'unreadable', None
+        return None
     rss = fields.get('VmRSS', '').split()
     if len(rss) != 2 or rss[1] != 'kB' or not rss[0].isdecimal():
-        return 'unreadable', None
+        return None
     rss_bytes = int(rss[0]) * 1024
     switches = [fields.get(k, '') for k in ('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')]
     ctx = sum(int(v) for v in switches if v.isdecimal())
-    return 'ok', {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
-                  'context_switches': ctx}
+    return {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
+            'context_switches': ctx}
 
 
 def tree_resources(root_pid: int, engine_identity: dict) -> dict:
@@ -151,11 +165,10 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
     counted = 0
     unreadable = 0
     for pid in pids:
-        state, row = _read_pid_metrics(pid)
-        if state == 'unreadable':
-            unreadable += 1
-            continue
-        if state != 'ok' or row is None:
+        row = _read_pid_metrics(pid)
+        if row is None:
+            if not _pid_is_ended_or_zombie(pid):
+                unreadable += 1
             continue
         total_rss += row['rss_bytes']
         total_cpu += row['cpu_ticks']
