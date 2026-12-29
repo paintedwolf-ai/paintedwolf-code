@@ -99,8 +99,10 @@ class InstalledCasesHardeningTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(conversation, "add_keyless_provider_via_ui", return_value=("lbl", {}, {})))
                 stack.enter_context(mock.patch.object(conversation, "remove_provider_via_ui", return_value=False))
                 stack.enter_context(mock.patch.object(conversation, "first_credential_turn", return_value={}))
-                res = conversation.execute({}, "conversation", "provider-onboarding", Path(tmp))
-            self.assertEqual(res["status"], "failed")
+                stack.enter_context(mock.patch.object(conversation, "retain",
+                                                      side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "observations": obs}))
+                with self.assertRaises(CaseFailed):
+                    conversation.execute({}, "conversation", "provider-onboarding", Path(tmp))
 
         first = {"engine_pid": 100, "provider_id": "p1", "provider_label": "lbl",
                  "turn": {"session_id": "s1", "project_id": "proj1"}}
@@ -252,6 +254,7 @@ class InstalledCasesHardeningTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(desktop_portal_files, "InstalledApp", return_value=fake_app))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "DesktopUI", return_value=fake_ui))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", return_value=fake_monitor))
+                stack.enter_context(mock.patch.object(desktop_portal_files, "session_environment", return_value={}))
                 stack.enter_context(mock.patch.object(desktop_portal_files, "_check_portal_available"))
                 stack.enter_context(mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_subproc))
                 stack.enter_context(mock.patch.object(desktop_portal_files.time, "sleep"))
@@ -368,6 +371,8 @@ class InstalledCasesHardeningTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_bind_ephemeral_loopback_port",
                                                       side_effect=list(zip(fake_socks, fake_ports))))
                 stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "_run_pw_system_proxy", side_effect=fake_run))
+                stack.enter_context(mock.patch.object(desktop_kconfig_proxy, "retain",
+                                                      side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "observations": obs}))
                 res = desktop_kconfig_proxy.execute_inherited_and_immutable_kconfig({}, root)
             self.assertEqual(res["status"], "failed")
 
