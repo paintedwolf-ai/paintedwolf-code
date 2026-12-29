@@ -106,6 +106,7 @@ class TrainerProbabilities(unittest.TestCase):
 
     def test_main_fails_when_engine_omits_an_answer_key(self):
         import io
+        import os
         import tempfile
         from pathlib import Path
 
@@ -131,10 +132,11 @@ class TrainerProbabilities(unittest.TestCase):
                 "--corpus", str(Path(directory) / "corpus.json"),
                 "--engine", "fake-engine",
             ]
-            with mock.patch.object(sys, "argv", argv), \
+            with mock.patch.dict(os.environ, {"LYCAON_DECIDE_DEVICE": "cpu"}), \
+                    mock.patch.object(sys, "argv", argv), \
                     mock.patch.object(parity_probe.Corpus, "load", return_value=dummy_corpus), \
                     mock.patch.object(parity_probe.rowfile, "load", return_value=[{"partial": False, "labels": {"tools": ["command"]}}]), \
-                    mock.patch.object(parity_probe.laya, "load", return_value=dummy_agent), \
+                    mock.patch.object(parity_probe.laya, "load", return_value=dummy_agent, create=True), \
                     mock.patch.object(parity_probe, "load_file", return_value={}), \
                     mock.patch.object(parity_probe.headfile, "read_metadata", return_value=({"max_len": 1024, "head_max_len": 512},)), \
                     mock.patch.object(parity_probe.subprocess, "Popen", return_value=DummyProc()), \
