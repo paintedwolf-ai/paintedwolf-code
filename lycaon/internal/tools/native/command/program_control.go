@@ -180,15 +180,16 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	result, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	runErr = d.noteStatementStop(bound, result, tracker, runErr)
 	call := result.Outcome().Checked(runErr)
 	settlement := call.Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
-	return call, joinSettle(runErr, d.settleWith(ctx, child, settlement))
+	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
+		return d.noteStatementStop(bound, result, tracker, runErr, record)
+	})
 }
 
 // A host decision can follow a successful command or a different producer
 // failure. Only the selected cause supplies the statement's feedback.
-func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr *trackingWriter, cause error) error {
+func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr *trackingWriter, cause error, record bool) error {
 	stop, code := cause, result.Producer.StopCode
 	if result.HostStop != nil {
 		stop, code = result.HostStop, result.HostStop.Code()
@@ -205,13 +206,13 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 		decision := reject.Clone()
 		decision.Data["reason"] = host.Body
 		writeShellRefusal(stderr.w, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
-		return restate(cause, d.shared.note(bound, decision))
+		return restate(cause, d.shared.note(bound, decision, record))
 	}
 	// An external process cannot report a host check of its socket binding.
 	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
 		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
 	}
-	return d.shared.note(bound, stop)
+	return d.shared.note(bound, stop, record)
 }
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
