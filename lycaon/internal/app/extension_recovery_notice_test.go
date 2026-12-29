@@ -56,7 +56,7 @@ func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t
 
 	// Seed the real store with a project and an interrupted extension operation
 	// whose desired file was edited in between.
-	seedDB, err := db.Open(t.Context(), cfg.DBPath)
+	seedDB, err := db.Open(cfg.DBPath)
 	testutil.FailErr(t, "open seed db", err)
 	_, err = seedDB.ExecContext(t.Context(), `INSERT INTO projects(id, name, last_opened_at, created_at) VALUES('proj-1','P1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	testutil.FailErr(t, "seed project", err)
@@ -85,7 +85,7 @@ func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t
 		_ = app1.Close()
 		t.Fatalf("desired file overwritten on startup 1: got %q, want %q", gotDesired, editedDesired)
 	}
-	report1 := getPreflightReport(t, app1.Server.Handler(), apiToken)
+	report1 := getPreflightReport(t, app1.Server, apiToken)
 	probe1, ok := findPreflightProbe(report1, preflight.ProbeExtensionRecovery)
 	if !ok {
 		_ = app1.Close()
@@ -115,7 +115,7 @@ func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t
 	testutil.FailErr(t, "Build startup 2", err)
 	defer func() { _ = app2.Close() }()
 
-	report2 := getPreflightReport(t, app2.Server.Handler(), apiToken)
+	report2 := getPreflightReport(t, app2.Server, apiToken)
 	probe2, ok := findPreflightProbe(report2, preflight.ProbeExtensionRecovery)
 	if !ok {
 		t.Fatalf("startup 2 preflight missing %q probe", preflight.ProbeExtensionRecovery)
