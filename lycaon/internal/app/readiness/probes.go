@@ -28,7 +28,7 @@ type Probes struct {
 	decider decide.Decider
 	path    userpath.Snapshot
 
-	conflictMu        sync.Mutex
+	conflictMu         sync.Mutex
 	extensionConflicts []string
 }
 
