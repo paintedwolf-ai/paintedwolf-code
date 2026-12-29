@@ -16,12 +16,21 @@ sqlc_run() {
   "${PW_BIN_DIR}/sqlc" "$@"
 }
 
+clean_generated_files() {
+  local dir="$1" rel
+  while IFS= read -r rel; do
+    [[ -z "$rel" ]] && continue
+    rm -f "$dir/$rel"
+  done < <(generated_files "$dir")
+}
+
 run_generate() {
   local stage before after existing generated rel
   stage="$(mktemp -d "${TMPDIR:-/tmp}/db-sqlc.XXXXXX")"
   trap "rm -rf '$stage'; snapshot_publish_finish" EXIT
   before="$(db_source_digest)"
   cp -R "$DB_DIR" "$stage/db"
+  clean_generated_files "$stage/db"
   (
     cd "$stage/db"
     sqlc_run generate
@@ -76,6 +85,7 @@ case "${1:-generate}" in
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/db-sqlc-check-XXXXXX")"
     trap 'rm -rf "$tmp"' EXIT
     cp -R "$DB_DIR" "$tmp/db"
+    clean_generated_files "$tmp/db"
     (
       cd "$tmp/db"
       sqlc_run generate

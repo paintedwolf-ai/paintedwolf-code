@@ -45,12 +45,17 @@ if listed and listed[0] != record:
     raise SystemExit(f"schema revision {identity['revision']} is already released as {listed[0]}; advance SchemaVersion")
 if destination.exists() or destination.is_symlink():
     raise SystemExit(f"output already exists: {destination}")
-os.rename(source, destination)
-# Publishing seals the revision: later schema changes advance SchemaVersion.
+# Record the released revision before moving the fixture into place so a failed
+# ledger write leaves the destination absent and retries cleanly.
 if not listed:
     staged = ledger.with_name(ledger.name + '.prepare')
-    staged.write_text(json.dumps(released + [record], indent=2) + '\n')
-    os.replace(staged, ledger)
+    try:
+        staged.write_text(json.dumps(released + [record], indent=2) + '\n')
+        os.replace(staged, ledger)
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+os.rename(source, destination)
 if candidate.is_dir() and not candidate.is_symlink():
     shutil.rmtree(candidate)
 PYCODE

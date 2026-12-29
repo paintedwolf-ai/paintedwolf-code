@@ -30,10 +30,18 @@ class CacheTests(GoFixture):
 
     def go_temp(self, name, age, child_age=None):
         path = self.host / name
-        (path / "b001").mkdir(parents=True)
-        (path / "b001" / "pkg.test").write_bytes(b"x" * 4096)
         child = self.now - (age if child_age is None else child_age)
-        os.utime(path / "b001", (child, child))
+        if name.startswith("go-link-"):
+            path.mkdir(parents=True)
+            obj = path / "go.o"
+            obj.write_bytes(b"x" * 4096)
+            os.utime(obj, (child, child))
+        else:
+            (path / "b001").mkdir(parents=True)
+            artifact = path / "b001" / "pkg.test"
+            artifact.write_bytes(b"x" * 4096)
+            os.utime(artifact, (child, child))
+            os.utime(path / "b001", (child, child))
         os.utime(path, (self.now - age, self.now - age))
         return path
 
@@ -54,6 +62,41 @@ class CacheTests(GoFixture):
         self.assertEqual(result["removed_directories"], 2)
         self.assertGreaterEqual(result["reclaimed_bytes"], 2 * 4096)
         self.assertEqual(result["failures"], [])
+
+    def test_temp_sweep_keeps_non_go_prefixed_and_deeply_fresh_dirs_and_reports_skipped(self):
+        day = cache.ABANDONED_TEMP_SECONDS
+        old = self.now - 2 * day
+
+        notes = self.host / "go-build-notes"
+        notes.mkdir()
+        (notes / "todo.txt").write_text("keep")
+        os.utime(notes / "todo.txt", (old, old))
+        os.utime(notes, (old, old))
+
+        wrong_content = self.host / "go-build999"
+        wrong_content.mkdir()
+        (wrong_content / "notes.txt").write_text("not go build output")
+        os.utime(wrong_content / "notes.txt", (old, old))
+        os.utime(wrong_content, (old, old))
+
+        deep_fresh = self.host / "go-build555"
+        nested = deep_fresh / "b001" / "sub"
+        nested.mkdir(parents=True)
+        fresh_file = nested / "active.o"
+        fresh_file.write_bytes(b"active")
+        os.utime(fresh_file, (self.now - 60, self.now - 60))
+        os.utime(nested, (old, old))
+        os.utime(deep_fresh / "b001", (old, old))
+        os.utime(deep_fresh, (old, old))
+
+        result = cache.sweep_go_temp(self.host, now=self.now)
+        self.assertTrue(notes.exists(), "non-numeric go-build-notes must be kept")
+        self.assertTrue(wrong_content.exists(), "go-build dir without Go work content must be kept")
+        self.assertTrue(deep_fresh.exists(), "go-build dir with fresh nested file must be kept")
+        self.assertEqual(result["removed_directories"], 0)
+        skipped = result.get("skipped", [])
+        self.assertTrue(any("go-build-notes" in item for item in skipped), skipped)
+        self.assertTrue(any("go-build999" in item for item in skipped), skipped)
 
     def test_temp_sweep_runs_once_per_interval_across_runners(self):
         queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
