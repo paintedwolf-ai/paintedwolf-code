@@ -146,11 +146,14 @@ func braceAlternatives(inner string) ([]string, bool) {
 		if m := numericRange.FindStringSubmatch(alt); m != nil {
 			lo, errLo := strconv.Atoi(m[1])
 			hi, errHi := strconv.Atoi(m[2])
-			if errLo == nil && errHi == nil && lo < hi && hi-lo <= maxBraceRange {
-				for n := lo; n <= hi; n++ {
-					out = append(out, strconv.Itoa(n))
+			if errLo == nil && errHi == nil && lo < hi {
+				span := uint64(hi) - uint64(lo)
+				if span <= maxBraceRange {
+					for step := uint64(0); step <= span; step++ {
+						out = append(out, strconv.Itoa(int(uint64(lo)+step)))
+					}
+					continue
 				}
-				continue
 			}
 		}
 		out = append(out, alt)

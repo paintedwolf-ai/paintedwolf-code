@@ -244,20 +244,24 @@ func SummarizeConditions(conditions []awaitstore.Condition, timeZone string) str
 func summarizeOneCondition(c awaitstore.Condition, timeZone string) string {
 	switch c.Kind {
 	case "timer":
+		tz := strings.TrimSpace(c.TimeZone)
+		if tz == "" {
+			tz = strings.TrimSpace(timeZone)
+		}
 		if c.EveryMinutes > 0 {
 			return FormatEveryMinutesSummary(c.EveryMinutes)
 		}
 		if c.Calendar != nil {
 			dayPart := formatCalendarDaysSummary(c.Calendar.Days)
 			timePart := strings.Join(c.Calendar.Times, ", ")
-			if strings.TrimSpace(timeZone) != "" {
-				return fmt.Sprintf("%s at %s (%s)", dayPart, timePart, strings.TrimSpace(timeZone))
+			if tz != "" {
+				return fmt.Sprintf("%s at %s (%s)", dayPart, timePart, tz)
 			}
 			return fmt.Sprintf("%s at %s", dayPart, timePart)
 		}
 		if strings.TrimSpace(c.At) != "" {
-			if strings.TrimSpace(timeZone) != "" {
-				return fmt.Sprintf("Once at %s (%s)", strings.TrimSpace(c.At), strings.TrimSpace(timeZone))
+			if tz != "" {
+				return fmt.Sprintf("Once at %s (%s)", strings.TrimSpace(c.At), tz)
 			}
 			return fmt.Sprintf("Once at %s", strings.TrimSpace(c.At))
 		}
@@ -290,8 +294,12 @@ func summarizeOneCondition(c awaitstore.Condition, timeZone string) string {
 		}
 		return "When command finishes"
 	case "process_output":
-		if len(c.Handles) > 0 {
-			return fmt.Sprintf("When command %s writes output", c.Handles[0])
+		handle := strings.TrimSpace(c.Handle)
+		if handle == "" && len(c.Handles) > 0 {
+			handle = strings.TrimSpace(c.Handles[0])
+		}
+		if handle != "" {
+			return fmt.Sprintf("When command %s writes output", handle)
 		}
 		return "When command writes output"
 	case "http_ready":
