@@ -310,13 +310,15 @@ fn recovery_requires_the_whole_installed_bundle_to_match_its_receipt() {
 
 #[test]
 fn automatic_handoff_respects_durable_disable_while_preserving_explicit_and_committed() {
+    use super::super::UpdateChannel;
+
     let root = crate::test_support::TempDir::new("update-handoff-durable-pref");
     let dir = root.join("updates");
     fs::create_dir_all(&dir).unwrap();
     // Legitimate first use (absent preferences) permits automatic handoff when enabled in memory.
-    assert!(automatic_handoff_allowed(false, true, Some(&dir)));
-    assert!(!automatic_handoff_allowed(false, false, Some(&dir)));
-    assert!(!automatic_handoff_allowed(false, true, None));
+    assert!(automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, false, UpdateChannel::Stable, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Stable, None));
 
     // Intervening disable in shared profile blocks automatic handoff even with stale in-memory true.
     persistence::write_preferences(
@@ -324,19 +326,34 @@ fn automatic_handoff_respects_durable_disable_while_preserving_explicit_and_comm
         &persistence::Preferences {
             format_version: 2,
             automatic_updates_enabled: false,
-            channel: super::super::UpdateChannel::Stable,
+            channel: UpdateChannel::Stable,
             rollout_bucket: 0,
         },
     )
     .unwrap();
-    assert!(!automatic_handoff_allowed(false, true, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
     // Explicit manual restart is still allowed.
-    assert!(automatic_handoff_allowed(true, false, Some(&dir)));
+    assert!(automatic_handoff_allowed(true, false, UpdateChannel::Stable, Some(&dir)));
+
+    // Channel switch to Stable blocks an automatic Preview handoff while allowing Stable and explicit installs.
+    persistence::write_preferences(
+        &dir,
+        &persistence::Preferences {
+            format_version: 2,
+            automatic_updates_enabled: true,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 0,
+        },
+    )
+    .unwrap();
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Preview, Some(&dir)));
+    assert!(automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
+    assert!(automatic_handoff_allowed(true, true, UpdateChannel::Preview, Some(&dir)));
 
     // Malformed present preferences fail closed for automatic handoff, not explicit restart or committed recovery.
     fs::write(dir.join("preferences.json"), b"{bad-json").unwrap();
-    assert!(!automatic_handoff_allowed(false, true, Some(&dir)));
-    assert!(automatic_handoff_allowed(true, false, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
+    assert!(automatic_handoff_allowed(true, false, UpdateChannel::Stable, Some(&dir)));
     let committed = fixture(&root);
     committed_reuse(&committed, &committed.target, None).unwrap();
 }
