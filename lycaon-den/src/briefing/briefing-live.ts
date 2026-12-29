@@ -199,8 +199,15 @@ function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean,
     entry.reconcile = undefined;
   }
   const pending = snapshot.status === BRIEFING_ATTEMPT_STATUS.PENDING;
-  entry.setView({ snapshot, stalled: pending && fromReconcile });
-  if (pending && !fromReconcile && !entry.reconciled && snapshot.reconcile_after_at) {
+  const samePending =
+    pending &&
+    current.snapshot != null &&
+    BigInt(snapshot.cache_epoch) === BigInt(current.snapshot.cache_epoch) &&
+    BigInt(snapshot.revision) === BigInt(current.snapshot.revision);
+  const stalled = pending && (fromReconcile || (samePending && current.stalled));
+  if (fromReconcile) entry.reconciled = true;
+  entry.setView({ snapshot, stalled });
+  if (pending && !fromReconcile && !stalled && !entry.reconciled && snapshot.reconcile_after_at) {
     const wait = Math.max(0, Date.parse(snapshot.reconcile_after_at) - store.clock.now());
     entry.reconcile = store.clock.setTimeout(() => {
       entry.reconcile = undefined;
@@ -212,7 +219,7 @@ function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean,
     for (const siblingKey of [...keys]) {
       if (siblingKey === selfKey) continue;
       const sibling = store.entries.get(siblingKey);
-      if (sibling) apply(sibling, snapshot, false, false);
+      if (sibling) apply(sibling, snapshot, fromReconcile, false);
     }
   }
 }
