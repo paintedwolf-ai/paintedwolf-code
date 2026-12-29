@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 	"gopkg.in/yaml.v3"
 )

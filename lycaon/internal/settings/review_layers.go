@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
 )
 
