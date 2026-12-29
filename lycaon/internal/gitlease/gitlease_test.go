@@ -75,10 +75,14 @@ func TestCloneSourceResolvesRelativeSourceAgainstRunDir(t *testing.T) {
 		t.Fatalf("resolved relative source = %q, want %q", resolvedRel, wantAbs)
 	}
 
-	// Relative source and absolute path to the same repo must contend on the same lease.
-	ctx, cancel := context.WithCancel(t.Context())
+	// Resolve the repository key with a live context first, then probe acquire
+	// with a canceled context so failure proves the lease is held (not that
+	// repositoryKey saw a canceled context).
+	keyAbs, err := repositoryKey(t.Context(), wantAbs)
+	testutil.FailErr(t, "resolve repository key for absolute path", err)
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, second, err := CloneSource(ctx, runDir, wantAbs); err == nil {
+	if second, err := acquire(canceledCtx, keyAbs); err == nil {
 		if second != nil {
 			second()
 		}
@@ -92,7 +96,9 @@ func TestCloneSourceResolvesRelativeSourceAgainstRunDir(t *testing.T) {
 	if resolvedAbs != wantAbs {
 		t.Fatalf("resolved absolute source = %q, want %q", resolvedAbs, wantAbs)
 	}
-	if _, second, err := CloneSource(ctx, runDir, relSource); err == nil {
+	keyRel, err := repositoryKey(t.Context(), resolvedRel)
+	testutil.FailErr(t, "resolve repository key for relative path", err)
+	if second, err := acquire(canceledCtx, keyRel); err == nil {
 		if second != nil {
 			second()
 		}
