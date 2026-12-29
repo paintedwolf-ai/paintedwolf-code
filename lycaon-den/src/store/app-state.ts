@@ -76,6 +76,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   findings: unloaded(),
   gitStatus: unloaded(),
   gitWorktreeTargets: {},
+  gitWorktreeTargetVersions: {},
   gitWorktreeEpoch: 0,
   sidecarStatus: "connecting",
   isLoading: false,
