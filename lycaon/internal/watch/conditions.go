@@ -489,12 +489,7 @@ func parseCalendarTimes(field string, raw any) ([]string, error) {
 	for _, item := range items {
 		tm, ok := item.(string)
 		tm = strings.TrimSpace(tm)
-		if !ok || len(tm) != 5 || tm[2] != ':' {
-			return nil, invalidField(field, "each time must be HH:MM (00:00..23:59)")
-		}
-		hh, errH := strconv.Atoi(tm[:2])
-		mm, errM := strconv.Atoi(tm[3:])
-		if errH != nil || errM != nil || hh < 0 || hh > 23 || mm < 0 || mm > 59 {
+		if !ok || !isValidHHMM(tm) {
 			return nil, invalidField(field, "each time must be HH:MM (00:00..23:59)")
 		}
 		if seen[tm] {

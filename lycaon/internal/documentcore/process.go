@@ -171,9 +171,29 @@ func (p *process) exchange(ctx context.Context, request []byte) ([]byte, error) 
 		return nil, p.exitErr
 	default:
 	}
-	if err := writeFrame(p.stdin, request); err != nil {
-		<-p.done
+	writeErr := make(chan error, 1)
+	go func() {
+		writeErr <- writeFrame(p.stdin, request)
+	}()
+	select {
+	case err := <-writeErr:
+		if err != nil {
+			select {
+			case <-p.done:
+				return nil, p.exitErr
+			case <-ctx.Done():
+				p.stop(0)
+				return nil, ErrTimeout
+			}
+		}
+	case <-p.done:
+		_ = p.stdin.Close()
+		<-writeErr
 		return nil, p.exitErr
+	case <-ctx.Done():
+		p.stop(0)
+		<-writeErr
+		return nil, ErrTimeout
 	}
 	return p.receive(ctx)
 }
