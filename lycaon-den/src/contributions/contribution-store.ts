@@ -37,8 +37,9 @@ let inflight: Promise<void> | null = null;
 const [hydrating, setHydrating] = createSignal(false);
 export const contributionFrameHydrating = hydrating;
 let rerunQueued = false;
-let sleep: (ms: number) => Promise<void> = (ms) =>
+const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+let sleep: (ms: number) => Promise<void> = defaultSleep;
 
 export function contributionFrame(): ContributionFrameResponse | null {
   return frameStateSignal().frame;
@@ -149,6 +150,7 @@ export function resetContributionStoreForTest(): void {
   inflight = null;
   setHydrating(false);
   rerunQueued = false;
+  sleep = defaultSleep;
   clearContributionFrameCache();
   commitFrameState({ phase: "unavailable", frame: null });
   changeListeners.clear();

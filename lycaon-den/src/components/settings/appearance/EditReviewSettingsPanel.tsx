@@ -24,7 +24,7 @@ type Props = {
   appStore: AppStore;
   settingsStore: SettingsStore;
   projects: ProjectsStore;
-  projectDir?: string;
+  projectId?: string;
   alwaysProjectScope?: boolean;
 };
 
@@ -63,8 +63,9 @@ export function EditReviewSettingsPanel(props: Props) {
   const activeScope = () =>
     resolveEditorSettingsScope(
       props.alwaysProjectScope,
-      props.projectDir,
+      undefined,
       props.projects.state.projects,
+      props.projectId,
     );
   const activeScopeKey = () => activeScope().projectId ?? "global";
   const expectedScopeName = () => (activeScope().projectId ? "project" : "global");

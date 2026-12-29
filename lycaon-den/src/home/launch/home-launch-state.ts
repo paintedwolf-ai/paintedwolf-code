@@ -43,6 +43,10 @@ type State = {
   foregroundLaunchId?: string;
 };
 
+type PendingCompositionWrite =
+  | { kind: "save"; composition: CompositionRecord }
+  | { kind: "clear"; id?: string; maxRevision?: number };
+
 const [state, setState] = createStore<State>({ loaded: false, records: {}, runtime: {} });
 
 export const launchStore = {
@@ -52,7 +56,7 @@ export const launchStore = {
   removedHere: new Set<string>(),
   pendingSubmissions: new Map<string, Promise<void>>(),
   heldBytes: new Map<string, Blob>(),
-  compositionToSave: undefined as CompositionRecord | null | undefined,
+  compositionToSave: undefined as PendingCompositionWrite | undefined,
   writeChain: Promise.resolve(),
   outbox: homeOutbox,
 };

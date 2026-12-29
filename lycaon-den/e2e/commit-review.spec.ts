@@ -1,14 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { runFixtureGit } from "./fixtures/git-fixture.ts";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { openProjectFilesFixture, modelIndependentWebE2e } from "./helpers.ts";
 
+const REVIEW_IDENTITY = { name: "Review test", email: "review@example.test" };
+
 function git(root: string, ...args: string[]) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  execFileSync("git", ["-C", root, "-c", "user.name=Review test", "-c", "user.email=review@example.test", ...args], {
-    env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
-  });
+  runFixtureGit(root, args, { identity: REVIEW_IDENTITY });
 }
 
 modelIndependentWebE2e("commit review: unseen Git paths open and external staging refreshes without history", async ({ page, request }, testInfo) => {

@@ -110,12 +110,16 @@ async function drainAppMenu(): Promise<void> {
         appliedSections = next.sections;
         continue;
       }
-      const applied = await invoke<boolean>("set_app_menu", {
-        sections: next.hostSections,
-      });
-      if (applied) {
-        lastPushed = next.serialized;
-        appliedSections = next.sections;
+      try {
+        const applied = await invoke<boolean>("set_app_menu", {
+          sections: next.hostSections,
+        });
+        if (applied) {
+          lastPushed = next.serialized;
+          appliedSections = next.sections;
+        }
+      } catch (err) {
+        console.error("[app-menu] set failed — menu bar is the host default", err);
       }
     }
   } catch (err) {

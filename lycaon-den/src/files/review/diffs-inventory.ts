@@ -14,7 +14,7 @@ export type DiffsFile =
 
 export type DiffsInventory = {
   files: readonly DiffsFile[];
-  /** Whether file count exceeds DIFFS_FILE_CAP. */
+  /** Whether the displayed inventory is incomplete due to a file or page cap. */
   truncated: boolean;
   /** Whether the inventory read has finished. */
   settled: boolean;

@@ -57,7 +57,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir="/repo"
+          projectId="proj-1"
           alwaysProjectScope
         />
       ));
@@ -129,7 +129,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         appStore={appStore}
         settingsStore={settingsStore}
         projects={projects}
-        projectDir="/repo"
+        projectId="proj-1"
         alwaysProjectScope
       />
     ));
@@ -150,7 +150,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       const client = stubClient({ updateReviewSettings });
       const appStore = createAppStore();
       const settingsStore = createSettingsStore();
-      const [scopeDir, setScopeDir] = createSignal<string | undefined>("/repo");
+      const [scopeProjectId, setScopeProjectId] = createSignal<string | undefined>("proj-1");
       const [projectOnly, setProjectOnly] = createSignal(true);
 
       settingsStore.actions.setReview({
@@ -171,7 +171,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir={scopeDir()}
+          projectId={scopeProjectId()}
           alwaysProjectScope={projectOnly()}
         />
       ));
@@ -180,7 +180,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
 
       // Switch to global scope and load global review settings.
       setProjectOnly(false);
-      setScopeDir(undefined);
+      setScopeProjectId(undefined);
       settingsStore.actions.setReview({
         scope: "global",
         review_paths: [{ tool: "write", path: "global/**" }],
@@ -238,7 +238,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         appStore={appStore}
         settingsStore={settingsStore}
         projects={projects}
-        projectDir="/repo"
+        projectId="proj-1"
         alwaysProjectScope
       />
     ));
@@ -309,7 +309,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir="/repo"
+          projectId="proj-1"
           alwaysProjectScope
         />
       ));
@@ -345,7 +345,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       const client = stubClient({ updateReviewSettings });
       const appStore = createAppStore();
       const settingsStore = createSettingsStore();
-      const [scopeDir, setScopeDir] = createSignal<string | undefined>("/repo-a");
+      const [scopeProjectId, setScopeProjectId] = createSignal<string | undefined>("proj-a");
 
       settingsStore.actions.setReview({
         scope: "project",
@@ -369,7 +369,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir={scopeDir()}
+          projectId={scopeProjectId()}
           alwaysProjectScope
         />
       ));
@@ -377,7 +377,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/project-a.ts");
 
       // Switch to project B while settingsStore.state.review still holds stale project A review.
-      setScopeDir("/repo-b");
+      setScopeProjectId("proj-b");
       flush();
 
       // Project A's owned and inherited rules must not be displayed while awaiting project B.
@@ -440,7 +440,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir="/repo"
+          projectId="proj-1"
           alwaysProjectScope
         />
       ));
@@ -522,7 +522,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir="/repo"
+          projectId="proj-1"
           alwaysProjectScope
         />
       ));
@@ -595,7 +595,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           appStore={appStore}
           settingsStore={settingsStore}
           projects={projects}
-          projectDir="/repo"
+          projectId="proj-1"
           alwaysProjectScope
         />
       ));

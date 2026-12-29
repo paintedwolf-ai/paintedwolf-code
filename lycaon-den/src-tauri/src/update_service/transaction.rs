@@ -18,6 +18,7 @@ mod tests;
 pub use admission::{launch, run_helper, Launch, Lease};
 pub use confirmation::confirm_startup;
 pub use handoff::Activation;
+use handoff::ActivationOrigin;
 use installer::{executable, hash};
 use journal::{read, write, Phase, Transaction};
 pub use state::{clear_failed, recovery_guidance, resume};
@@ -71,6 +72,12 @@ fn offer_is_fresh(confirmed_at: Option<u64>, now: u64) -> bool {
         .and_then(|at| now.checked_sub(at))
         .is_some_and(|age| age <= OFFER_FRESHNESS.as_secs())
 }
+fn automatic_handoff_allowed(explicit: bool, in_memory_enabled: bool, dir: Option<&Path>) -> bool {
+    explicit
+        || dir.is_some_and(|dir| {
+            persistence::automatic_updates_allowed_in(dir, in_memory_enabled)
+        })
+}
 pub async fn prepare_exit(
     app: &AppHandle,
     expected: Option<&str>,
@@ -96,6 +103,11 @@ pub async fn prepare_exit(
             inner.state.capabilities.can_restart_to_update
         } else {
             inner.state.capabilities.can_install_automatically
+                && automatic_handoff_allowed(
+                    false,
+                    inner.state.automatic_updates_enabled,
+                    persistence::preferences_dir().ok().as_deref(),
+                )
         }) {
             return Ok(None);
         }
@@ -142,7 +154,11 @@ pub async fn prepare_exit(
     }
     let inner = service.inner.lock().await;
     if inner.state.staged_release_id.as_ref() != Some(&candidate.release_id)
-        || (!explicit && !inner.state.automatic_updates_enabled)
+        || !automatic_handoff_allowed(
+            explicit,
+            inner.state.automatic_updates_enabled,
+            persistence::preferences_dir().ok().as_deref(),
+        )
     {
         return Ok(None);
     }
@@ -184,7 +200,11 @@ pub async fn prepare_exit(
     let mut inner = service.inner.lock().await;
     if !service.current(generation)
         || inner.state.staged_release_id.as_ref() != Some(&candidate.release_id)
-        || (!explicit && !inner.state.automatic_updates_enabled)
+        || !automatic_handoff_allowed(
+            explicit,
+            inner.state.automatic_updates_enabled,
+            persistence::preferences_dir().ok().as_deref(),
+        )
     {
         return Ok(None);
     }
@@ -210,6 +230,11 @@ pub async fn prepare_exit(
     emit(app, &mut inner.state);
     Ok(Some(Activation {
         transaction: t,
+        origin: if explicit {
+            ActivationOrigin::Explicit
+        } else {
+            ActivationOrigin::Automatic
+        },
         _permit: permit,
     }))
 }
@@ -235,6 +260,7 @@ async fn resume_committed(
     emit(app, &mut inner.state);
     Ok(Activation {
         transaction: t,
+        origin: ActivationOrigin::CommittedRecovery,
         _permit: permit,
     })
 }

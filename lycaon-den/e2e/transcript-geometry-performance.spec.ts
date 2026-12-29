@@ -31,6 +31,8 @@ test("transcript geometry keeps measurement work bounded during scrolling and re
     };
     let reads = 0;
     let maxRows = 0;
+    let minRows = Number.POSITIVE_INFINITY;
+    const distinctRows = new Set<string>();
     const frameTimes: number[] = [];
     Element.prototype.getBoundingClientRect = function () {
       if (this === host || host.contains(this)) reads++;
@@ -42,19 +44,32 @@ test("transcript geometry keeps measurement work bounded during scrolling and re
       const now = performance.now();
       frameTimes.push(now - before);
       before = now;
-      maxRows = Math.max(maxRows, host.querySelectorAll(".transcript-viewport-row[data-index]").length);
+      const rows = host.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-index]");
+      maxRows = Math.max(maxRows, rows.length);
+      minRows = Math.min(minRows, rows.length);
+      for (const row of rows) {
+        const idx = row.dataset.index;
+        if (idx !== undefined) distinctRows.add(idx);
+      }
     };
     try {
+      const startScrollTop = host.scrollTop;
       for (let index = 0; index < 60; index++) {
         host.scrollTop = Math.max(0, host.scrollTop - 60);
         await frame();
       }
+      const endScrollTop = host.scrollTop;
       const scrollReads = reads;
       const scrollStyleReads = styleReads;
       const body = host.querySelector<HTMLElement>(".den-chat-stream-inner")!;
+      let minWidth = Number.POSITIVE_INFINITY;
+      let maxWidth = 0;
       for (let index = 0; index < 30; index++) {
         body.style.width = `${100 - Math.sin(index / 29 * Math.PI) * 25}%`;
         await frame();
+        const w = rect.call(body).width;
+        minWidth = Math.min(minWidth, w);
+        maxWidth = Math.max(maxWidth, w);
       }
       body.style.removeProperty("width");
       for (let index = 0; index < 10; index++) await frame();
@@ -63,7 +78,21 @@ test("transcript geometry keeps measurement work bounded during scrolling and re
       const idleStyleStart = styleReads;
       const idleStart = reads;
       for (let index = 0; index < 30; index++) await frame();
-      return { scrollReads, resizeReads, idleReads: reads - idleStart, scrollStyleReads, resizeStyleReads, idleStyleReads: styleReads - idleStyleStart, maxRows, frameTimes };
+      return {
+        startScrollTop,
+        endScrollTop,
+        minRows: Number.isFinite(minRows) ? minRows : 0,
+        distinctRowCount: distinctRows.size,
+        widthDelta: Number.isFinite(minWidth) ? maxWidth - minWidth : 0,
+        scrollReads,
+        resizeReads,
+        idleReads: reads - idleStart,
+        scrollStyleReads,
+        resizeStyleReads,
+        idleStyleReads: styleReads - idleStyleStart,
+        maxRows,
+        frameTimes,
+      };
     } finally {
       Element.prototype.getBoundingClientRect = rect;
       window.getComputedStyle = computedStyle;
@@ -73,6 +102,10 @@ test("transcript geometry keeps measurement work bounded during scrolling and re
   const output = process.env.TRANSCRIPT_PERF_REPORT ?? info.outputPath("transcript-performance.json");
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(report, null, 2));
+  expect(sample.startScrollTop - sample.endScrollTop).toBeGreaterThan(0);
+  expect(sample.minRows).toBeGreaterThan(0);
+  expect(sample.distinctRowCount).toBeGreaterThan(sample.maxRows);
+  expect(sample.widthDelta).toBeGreaterThan(20);
   expect(sample.maxRows).toBeLessThan(30);
   expect(sample.scrollReads).toBeLessThan(800);
   expect(sample.resizeReads).toBeLessThan(1000);

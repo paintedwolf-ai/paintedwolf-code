@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,21 @@ const MAX_ATTACHMENTS: usize = 128;
 // Bounds draft IPC allocation above the prompt policy limit.
 const MAX_DRAFT_TRANSPORT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ATTACHMENTS_JSON_BYTES: usize = 64 * 1024 * 1024;
+
+// Monotonic across document creation, mutations, and recreation so a stale
+// expected_revision can never match a recreated document for the same key.
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+
+fn next_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearComposerDocumentOutcome {
+    pub cleared: bool,
+    pub document: SharedComposerDocument,
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -420,7 +436,7 @@ fn record_from_seed(seed: ComposerDocumentSeed) -> SharedComposerDocument {
         session_id: seed.session_id,
         draft: seed.draft,
         attachments,
-        revision: 1,
+        revision: next_revision(),
         lease_client_id: None,
     }
 }
@@ -471,7 +487,7 @@ pub fn acquire_shared_composer_document_lease(
             .or_insert_with(|| record_from_seed(seed));
         if document.lease_client_id.as_deref() != Some(view_id.as_str()) {
             document.lease_client_id = Some(view_id);
-            document.revision = document.revision.saturating_add(1);
+            document.revision = next_revision();
         }
         document.clone()
     };
@@ -506,7 +522,7 @@ pub fn update_shared_composer_document_draft(
             return Err("shared composer document changed before this edit was applied".into());
         }
         document.draft = draft;
-        document.revision = document.revision.saturating_add(1);
+        document.revision = next_revision();
         document.clone()
     };
     emit_document(&app, &document);
@@ -539,7 +555,7 @@ fn apply_mutation_in_map(
             candidate.draft = prefill;
         }
     }
-    candidate.revision = candidate.revision.saturating_add(1);
+    candidate.revision = next_revision();
     documents.insert(key, candidate.clone());
     Ok(candidate)
 }
@@ -600,7 +616,7 @@ pub fn protect_shared_composer_selection(
         validate_content(&draft, &merged)?;
         document.draft = draft;
         document.attachments = merged;
-        document.revision = document.revision.saturating_add(1);
+        document.revision = next_revision();
         document.clone()
     };
     emit_document(&app, &document);
@@ -628,11 +644,41 @@ pub fn remove_shared_composer_document_attachment(
         document
             .attachments
             .retain(|attachment| attachment.id != attachment_id);
-        document.revision = document.revision.saturating_add(1);
+        document.revision = next_revision();
         document.clone()
     };
     emit_document(&app, &document);
     Ok(document)
+}
+
+fn clear_document_in_map(
+    documents: &mut HashMap<String, SharedComposerDocument>,
+    project_id: &str,
+    session_id: &str,
+    clear_draft: bool,
+    expected_revision: Option<u64>,
+) -> Result<ClearComposerDocumentOutcome, String> {
+    let key = document_key(project_id, session_id)?;
+    let Some(document) = documents.get_mut(&key) else {
+        return Err("shared composer document was not resolved".into());
+    };
+    if let Some(expected) = expected_revision {
+        if document.revision != expected {
+            return Ok(ClearComposerDocumentOutcome {
+                cleared: false,
+                document: document.clone(),
+            });
+        }
+    }
+    document.attachments.clear();
+    if clear_draft {
+        document.draft.clear();
+    }
+    document.revision = next_revision();
+    Ok(ClearComposerDocumentOutcome {
+        cleared: true,
+        document: document.clone(),
+    })
 }
 
 #[tauri::command(rename = "clear_shared_composer_document")]
@@ -641,24 +687,24 @@ pub fn clear_shared_composer_document(
     project_id: String,
     session_id: String,
     clear_draft: bool,
-) -> Result<SharedComposerDocument, String> {
-    let key = document_key(&project_id, &session_id)?;
-    let document = {
+    expected_revision: Option<u64>,
+) -> Result<ClearComposerDocumentOutcome, String> {
+    let outcome = {
         let mut documents = DOCUMENTS
             .lock()
             .map_err(|_| "shared composer document lock poisoned".to_string())?;
-        let Some(document) = documents.get_mut(&key) else {
-            return Err("shared composer document was not resolved".into());
-        };
-        document.attachments.clear();
-        if clear_draft {
-            document.draft.clear();
-        }
-        document.revision = document.revision.saturating_add(1);
-        document.clone()
+        clear_document_in_map(
+            &mut documents,
+            &project_id,
+            &session_id,
+            clear_draft,
+            expected_revision,
+        )?
     };
-    emit_document(&app, &document);
-    Ok(document)
+    if outcome.cleared {
+        emit_document(&app, &outcome.document);
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]

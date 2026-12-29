@@ -445,6 +445,7 @@ describe("worktree panel across Git and Files", () => {
 
     const onOpenInFiles = vi.fn();
     const props = baseStripProps();
+    const [status, setStatus] = createSignal(loaded(makeStatus()));
 
     const rendered = render(() => {
       mountWindowScope(appStore, client);
@@ -453,7 +454,7 @@ describe("worktree panel across Git and Files", () => {
           <GitStrip
             {...props}
             appStore={appStore}
-            status={loaded(makeStatus())}
+            status={status()}
             onLoadWorktrees={loadsView(view)}
             onOpenInFiles={onOpenInFiles}
           />
@@ -482,6 +483,11 @@ describe("worktree panel across Git and Files", () => {
     expect(screen.getByTestId("files-root-worktree-tag").dataset.picked).toBe("true");
 
     expect(screen.getByTestId("git-commit-target").textContent).toContain("feat/worker-b");
+    // Discard stays disabled until workspace status settles on the picked worktree.
+    expect((screen.getByTestId("git-discard") as HTMLButtonElement).disabled).toBe(true);
+    setStatus(loaded(makeStatus({ worktree_id: wtWorkerB, branch: "feat/worker-b", head_short: "3333ccc" })));
+    flush();
+    await waitFor(() => expect((screen.getByTestId("git-discard") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("git-discard"));
     await waitFor(() => screen.getByTestId("git-discard-modal"));
     expect(screen.getByTestId("git-discard-target").textContent).toContain("feat/worker-b");

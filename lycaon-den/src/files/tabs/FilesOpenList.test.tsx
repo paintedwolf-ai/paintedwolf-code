@@ -207,7 +207,7 @@ describe("FilesOpenList", () => {
   });
 
   it("keyboard matrix: arrows, Enter, live close-tab binding, Escape", async () => {
-    load("a.ts");
+    const a = load("a.ts");
     const b = load("b.ts");
     const onActivate = vi.fn();
     const onCloseBuffer = vi.fn();
@@ -235,15 +235,28 @@ describe("FilesOpenList", () => {
     ));
 
     const panel = screen.getByTestId("files-open-list");
-    fireEvent.keyDown(panel, { key: "ArrowDown" });
-    fireEvent.keyDown(panel, { key: "Enter" });
-    expect(onActivate).toHaveBeenCalled();
+    // Highlight starts at index 0 (a); ArrowDown moves to index 1 (b).
+    fireEvent.keyDown(panel, { key: "ArrowDown", code: "ArrowDown" });
+    flush();
+    fireEvent.keyDown(panel, { key: "Enter", code: "Enter" });
+    expect(onActivate).toHaveBeenCalledWith(b);
+    expect(onClose).toHaveBeenCalled();
+
+    // Mod+W closes currently highlighted row b.
+    onClose.mockClear();
+    fireEvent.keyDown(panel, { key: "w", code: "KeyW", metaKey: true });
+    expect(onCloseBuffer).toHaveBeenCalledWith(b);
+
+    // ArrowUp moves back to index 0 (a), and Enter activates a.
+    onActivate.mockClear();
+    onClose.mockClear();
+    fireEvent.keyDown(panel, { key: "ArrowUp", code: "ArrowUp" });
+    flush();
+    fireEvent.keyDown(panel, { key: "Enter", code: "Enter" });
+    expect(onActivate).toHaveBeenCalledWith(a);
     expect(onClose).toHaveBeenCalled();
 
     onClose.mockClear();
-    fireEvent.keyDown(panel, { key: "w", code: "KeyW", metaKey: true });
-    expect(onCloseBuffer).toHaveBeenCalled();
-
     fireEvent.keyDown(panel, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
     expect(focusSpy).toHaveBeenCalled();

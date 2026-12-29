@@ -376,4 +376,83 @@ mod tests {
         assert!(fingerprint_of(&dir.join("missing")).is_none());
         assert!(fingerprint_of(dir.path()).is_none());
     }
+
+    #[test]
+    fn atomic_replacement_preserves_sole_blob_across_sweep_and_stale_revision_refusal() {
+        let dir = TempDir::new("home-outbox-atomic-replace");
+        let root = dir.join("home");
+        let orphan = "2b6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7c22";
+        put_blob_at(&root, ITEM, b"sole-copy").expect("put sole blob");
+        put_blob_at(&root, orphan, b"orphan-copy").expect("put orphan blob");
+
+        let seeded = commit_at(
+            &root,
+            json!({
+                "launches": [{
+                    "launchId": "old-launch",
+                    "chips": [{"kind": "bytes", "itemId": ITEM}]
+                }]
+            }),
+            0,
+        )
+        .expect("seed old launch");
+        assert!(seeded.committed);
+
+        // Stale CAS replacement against revision 0 is refused and leaves old reachable manifest intact.
+        let stale_replace = commit_at(
+            &root,
+            json!({
+                "launches": [{
+                    "launchId": "stale-launch",
+                    "chips": [{"kind": "bytes", "itemId": ITEM}]
+                }],
+                "forgotten": ["old-launch"]
+            }),
+            0,
+        )
+        .expect("stale replace outcome");
+        assert!(!stale_replace.committed);
+        let current = read_at(&root).expect("read after stale").expect("manifest");
+        assert_eq!(current["revision"].as_u64(), Some(1));
+        assert_eq!(current["launches"][0]["launchId"].as_str(), Some("old-launch"));
+
+        // Atomic replacement transfers reachability to new-launch in one CAS commit (rev 1 -> rev 2).
+        let replaced = commit_at(
+            &root,
+            json!({
+                "launches": [{
+                    "launchId": "new-launch",
+                    "chips": [{"kind": "bytes", "itemId": ITEM}]
+                }],
+                "forgotten": ["old-launch"]
+            }),
+            1,
+        )
+        .expect("atomic replace");
+        assert!(replaced.committed);
+
+        // Stale sweep against rev 1 is refused.
+        assert_eq!(sweep_at(&root, &HashSet::new(), 1).expect("stale sweep"), 0);
+        assert_eq!(read_blob_at(&root, ITEM).expect("kept after stale sweep"), Some(b"sole-copy".to_vec()));
+
+        // Current sweep at rev 2 keeps reused sole blob and reclaims unreferenced orphan.
+        let keep = HashSet::from([ITEM.to_owned()]);
+        assert_eq!(sweep_at(&root, &keep, 2).expect("current sweep"), 1);
+        assert_eq!(read_blob_at(&root, ITEM).expect("sole blob preserved"), Some(b"sole-copy".to_vec()));
+        assert_eq!(read_blob_at(&root, orphan).expect("orphan swept"), None);
+
+        // Legitimate discard without replacement reclaims the sole blob at rev 3.
+        let discarded = commit_at(
+            &root,
+            json!({
+                "launches": [],
+                "forgotten": ["old-launch", "new-launch"]
+            }),
+            2,
+        )
+        .expect("true discard");
+        assert!(discarded.committed);
+        assert_eq!(sweep_at(&root, &HashSet::new(), 3).expect("discard sweep"), 1);
+        assert_eq!(read_blob_at(&root, ITEM).expect("sole blob swept on true discard"), None);
+    }
 }

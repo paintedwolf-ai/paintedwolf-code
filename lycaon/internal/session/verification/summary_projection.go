@@ -31,6 +31,7 @@ type PendingBindingReader interface {
 // SummaryInput holds host-owned inputs for BuildVerificationSummary.
 // Model-authored prose, checklist labels/states, and inline markers are never inputs.
 type SummaryInput struct {
+	SessionID               string
 	Objectives              []progress.Row
 	Settlements             []invocation.VerificationSettlement
 	RunningBindings         []invocation.ProgramObjectiveBinding
@@ -296,6 +297,7 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		return false, ""
 	}
 	return BuildVerificationSummary(SummaryInput{
+		SessionID:               sess.ID,
 		Objectives:              objectives,
 		Settlements:             settlements,
 		RunningBindings:         runningBindings,

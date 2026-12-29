@@ -563,16 +563,21 @@ modelIndependentWebE2e("renders source text at every scroll position", async ({ 
   const nodes: number[] = [];
   for (const items of [ITEMS_200_KB, ITEMS_1_MB]) {
     const { scroller } = await openPretty(page, request, items);
+    const offsets: number[] = [];
     for (const fraction of [0, 0.5, 1]) {
       await scroller.evaluate((element, fraction) => {
         element.scrollTop = (element.scrollHeight - element.clientHeight) * fraction;
       }, fraction);
       await settle(page);
       await settle(page);
-      const mismatches = await page.evaluate(() => {
+      const sample = await page.evaluate(() => {
         const view = window.__pretty.view();
         const doc = view.state.doc;
+        const port = view.scrollDOM.getBoundingClientRect();
         const bad: string[] = [];
+        let checkedLines = 0;
+        let visibleCheckedLines = 0;
+        let minVisibleFrom = Number.POSITIVE_INFINITY;
         for (const line of view.contentDOM.querySelectorAll(".cm-line")) {
           // A long line is drawn as a window; compare from its first text.
           const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -582,12 +587,29 @@ modelIndependentWebE2e("renders source text at every scroll position", async ({ 
           let text = "";
           for (let node: Node | null = first; node; node = walker.nextNode()) text += node.nodeValue ?? "";
           const from = view.posAtDOM(first, 0);
+          checkedLines++;
+          const rect = line.getBoundingClientRect();
+          if (rect.bottom > port.top && rect.top < port.bottom) {
+            visibleCheckedLines++;
+            minVisibleFrom = Math.min(minVisibleFrom, from);
+          }
           if (text.length < 200 || doc.sliceString(from, from + text.length) !== text) bad.push(`${from}:${text.length}`);
         }
-        return bad;
+        return {
+          bad,
+          checkedLines,
+          visibleCheckedLines,
+          minVisibleFrom: Number.isFinite(minVisibleFrom) ? minVisibleFrom : -1,
+          scrollTop: view.scrollDOM.scrollTop,
+        };
       });
-      expect(mismatches, `at ${fraction}`).toEqual([]);
+      expect(sample.checkedLines, `checked lines at ${fraction}`).toBeGreaterThan(0);
+      expect(sample.visibleCheckedLines, `visible checked lines at ${fraction}`).toBeGreaterThan(0);
+      expect(sample.bad, `at ${fraction}`).toEqual([]);
+      offsets.push(sample.minVisibleFrom);
     }
+    expect(offsets[1]!).toBeGreaterThan(offsets[0]!);
+    expect(offsets[2]!).toBeGreaterThan(offsets[1]!);
     await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     await expect.poll(() => page.evaluate(() => {
       const view = window.__pretty.view();

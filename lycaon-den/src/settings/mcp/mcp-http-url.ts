@@ -74,9 +74,16 @@ export function parseMcpHttpUrl(raw: string): McpHttpUrlOk | McpHttpUrlErr {
   if (trimmed.includes("://")) {
     return finish(trimmed);
   }
-  const parsed = finish(`http://${bracketBareIPv6(trimmed)}`);
-  if (!parsed.ok || parsed.kind === "loopback") return parsed;
-  return finish(parsed.url.replace(/^http:/, "https:"));
+  const hostPort = bracketBareIPv6(trimmed);
+  let probe: URL;
+  try {
+    probe = new URL(`http://${hostPort}`);
+  } catch {
+    return { ok: false, code: "invalid_url" };
+  }
+  if (!probe.hostname) return { ok: false, code: "invalid_url" };
+  const scheme = isLoopbackHost(probe.hostname) ? "http" : "https";
+  return finish(`${scheme}://${hostPort}`);
 }
 
 export function classifyMcpHttpUrl(

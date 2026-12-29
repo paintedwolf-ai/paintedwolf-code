@@ -91,8 +91,15 @@ for (const scenario of ["scattered replacements", "dense replacements", "whole-f
         await frame();
         const viewport = element.getBoundingClientRect();
         const rows = [...content.querySelectorAll(".cm-line, .cm-deletedLine")].map(row => row.getBoundingClientRect());
+        const probeYs = [
+          viewport.top + 30,
+          viewport.top + viewport.height * 0.35,
+          viewport.top + viewport.height * 0.5,
+          viewport.top + viewport.height * 0.65,
+          viewport.bottom - 30,
+        ];
         return { coordinateReads, refreshTransactions, durations, intervals, measurementDurations, offset: element.scrollTop,
-          covered: [viewport.top + 30, viewport.bottom - 30].every(y => rows.some(row => row.top <= y && row.bottom >= y)),
+          covered: probeYs.every(y => rows.some(row => row.top <= y && row.bottom >= y)),
           rows: rows.length };
       } finally { view.posAtCoords = originalCoords; view.dispatch = originalDispatch; view.measure = originalMeasure; }
     });
@@ -114,7 +121,14 @@ for (const scenario of ["scattered replacements", "dense replacements", "whole-f
       await expect.poll(() => scroller.evaluate(element => {
         const box = element.getBoundingClientRect();
         const rows = [...element.querySelectorAll(".cm-line, .cm-deletedLine")].map(row => row.getBoundingClientRect());
-        return [box.top + 30, box.bottom - 30].every(y => rows.some(row => row.top <= y && row.bottom >= y));
+        const probeYs = [
+          box.top + 30,
+          box.top + box.height * 0.35,
+          box.top + box.height * 0.5,
+          box.top + box.height * 0.65,
+          box.bottom - 30,
+        ];
+        return probeYs.every(y => rows.some(row => row.top <= y && row.bottom >= y));
       })).toBe(true);
       expect(await host.locator(".cm-line, .cm-deletedLine").count()).toBeLessThan(rowLimit);
     }

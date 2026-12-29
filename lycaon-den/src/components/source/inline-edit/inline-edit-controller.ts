@@ -19,10 +19,14 @@ export type InlineEditMode =
   | { kind: "rename"; symbolName: string | null };
 
 export type InlineEditOpenState = {
+  /** Monotonic instance identity stamped on every fresh open. */
+  openId?: number;
   projectId: string;
   rootId: string;
   path: string;
   bufferKey: string;
+  /** Tracked editor document revision captured when the panel opened; null for untracked/disk files. */
+  documentRevision?: number | null;
   scope: ResolvedInlineEditScope;
   mode: InlineEditMode;
   /** Anchor coords relative to the editor host (overlay positioning). */
@@ -36,6 +40,7 @@ const [openState, setOpenState] = createSignal<InlineEditOpenState | null>(
 );
 const [instruction, setInstruction] = createSignal("");
 const [running, setRunning] = createSignal(false);
+const [dispatched, setDispatched] = createSignal(false);
 const [progressNoun, setProgressNoun] = createSignal("Rewriting selection…");
 const [error, setError] = createSignal<string | null>(null);
 const [renameScope, setRenameScopeSignal] = createSignal<RenameScope>("file");
@@ -44,6 +49,10 @@ const [renameProjectCount, setRenameProjectCountSignal] =
   createSignal<RenameProjectCount | null>(null);
 const [renameCountPending, setRenameCountPending] = createSignal(false);
 
+let nextOpenId = 0;
+let currentOpenId = 0;
+let activeRequest: { openId: number; abort: () => void } | null = null;
+let dismissRunningHandler: (() => void) | null = null;
 let history: string[] = [];
 let historyCursor = -1;
 let historyAnchor: string | null = null;
@@ -52,12 +61,37 @@ export function inlineEditOpen() {
   return openState();
 }
 
+export function inlineEditOpenId(): number {
+  return currentOpenId;
+}
+
 export function inlineEditInstruction() {
   return instruction();
 }
 
 export function inlineEditRunning() {
   return running();
+}
+
+export function inlineEditDispatched() {
+  return dispatched();
+}
+
+export function setInlineEditDispatched(openId: number) {
+  if (currentOpenId !== openId || !running()) return;
+  setDispatched(true);
+}
+
+export function registerInlineEditAbort(
+  openId: number,
+  abort: () => void,
+): () => void {
+  if (currentOpenId !== openId) return () => undefined;
+  const entry = { openId, abort };
+  activeRequest = entry;
+  return () => {
+    if (activeRequest === entry) activeRequest = null;
+  };
 }
 
 export function inlineEditProgressNoun() {
@@ -107,7 +141,7 @@ export function setInlineEditInstruction(value: string) {
 
 function isSameRenameTarget(
   current: InlineEditOpenState,
-  next: InlineEditOpenState,
+  next: Omit<InlineEditOpenState, "openId">,
 ): boolean {
   return (
     current.mode.kind === "rename" &&
@@ -125,12 +159,16 @@ function isSameRenameTarget(
 }
 
 /** Open a card; repeated rename for the same target preserves the live card. */
-export function openInlineEdit(state: InlineEditOpenState): boolean {
+export function openInlineEdit(state: Omit<InlineEditOpenState, "openId">): boolean {
   const current = openState();
   if (current && isSameRenameTarget(current, state)) return false;
-  setOpenState(state);
+  nextOpenId += 1;
+  currentOpenId = nextOpenId;
+  activeRequest = null;
+  setOpenState({ ...state, openId: currentOpenId });
   setInstruction("");
   setRunning(false);
+  setDispatched(false);
   setError(null);
   setProgressNoun(
     state.mode.kind === "rename"
@@ -153,7 +191,10 @@ export function closeInlineEdit() {
 
 /** Clear both the panel and its running state after settlement. */
 export function finishInlineEdit() {
+  currentOpenId = 0;
+  activeRequest = null;
   setRunning(false);
+  setDispatched(false);
   setOpenState(null);
   setInstruction("");
   setError(null);
@@ -161,7 +202,16 @@ export function finishInlineEdit() {
   historyAnchor = null;
 }
 
-export { finishInlineEdit as cancelInlineEdit };
+/** Abort only the currently owned inline request and close the panel. */
+export function cancelInlineEdit() {
+  const owned = activeRequest;
+  const openId = currentOpenId;
+  activeRequest = null;
+  if (owned && owned.openId === openId) {
+    owned.abort();
+  }
+  finishInlineEdit();
+}
 
 export function setInlineEditRunning(value: boolean, noun?: string) {
   setRunning(value);
@@ -205,16 +255,36 @@ export function walkInlineEditHistory(delta: -1 | 1): string | null {
   return v;
 }
 
+export function registerInlineEditDismissRunning(handler: () => void): () => void {
+  dismissRunningHandler = handler;
+  return () => {
+    if (dismissRunningHandler === handler) dismissRunningHandler = null;
+  };
+}
+
+function dismissFromEscapeLadder() {
+  if (running() && dismissRunningHandler) {
+    dismissRunningHandler();
+    if (openState() != null) finishInlineEdit();
+    return;
+  }
+  finishInlineEdit();
+}
+
 registerEscapeLadderLayer("inlineEdit", {
   isOpen: () => openState() != null,
-  dismiss: finishInlineEdit,
+  dismiss: dismissFromEscapeLadder,
 });
 
 export function resetInlineEditForTests() {
+  currentOpenId = 0;
+  activeRequest = null;
   setOpenState(null);
   setInstruction("");
   setRunning(false);
+  setDispatched(false);
   setError(null);
+  dismissRunningHandler = null;
   history = [];
   historyCursor = -1;
   historyAnchor = null;
