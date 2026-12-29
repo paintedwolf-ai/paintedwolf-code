@@ -138,7 +138,6 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 	case strings.Contains(advice, "next_worker_done"):
 		args = map[string]any{
 			"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"worker-b"}}},
-			"timeout_ms": 60_000,
 		}
 	default:
 		t.Fatalf("coordinator-needs-decision-resume.md gave no recognized wait invocation:\n%s", advice)
