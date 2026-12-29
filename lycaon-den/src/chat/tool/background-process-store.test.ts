@@ -4,6 +4,7 @@ import {
   applyBackgroundProcessOutputs,
   forgetBackgroundProcessSession,
   getBackgroundProcessSnapshot,
+  getBackgroundProcessText,
   hasHydratedBackgroundProcesses,
   prepareBackgroundProcessOutput,
   refreshBackgroundProcessSnapshots,
@@ -348,5 +349,93 @@ describe("background-process-store", () => {
 
     expect(getBackgroundProcessSnapshot("s1", "gone-proc")).toBeUndefined();
     expect(getBackgroundProcessSnapshot("s1", "still-here")?.text).toBe("ok");
+  });
+
+  it("keeps evicted output unknown across status and exit events so prepareBackgroundProcessOutput reloads it", async () => {
+    resetBackgroundProcessStoreForTests();
+    // Seed a target process with output and a known-empty control process.
+    applyBackgroundProcessEvent({
+      session_id: "s1",
+      process_id: "evicted-target",
+      stream: "stdout",
+      text: "original output\n",
+      end_offset: 16,
+      running: true,
+    });
+    expect(getBackgroundProcessText("s1", "evicted-target")).toBe("original output\n");
+
+    // Fill the 4 MiB byte cache using 260 processes (< 512 entry cap) of 8192 chars (~16 KiB each)
+    // to trigger real eviction by byte size while keeping evicted-target's status snapshot intact.
+    const filler = "a".repeat(8192);
+    for (let i = 0; i < 260; i++) {
+      applyBackgroundProcessEvent({
+        session_id: "s1",
+        process_id: `filler-${i}`,
+        stream: "stdout",
+        text: filler,
+        end_offset: filler.length,
+        running: true,
+      });
+    }
+    expect(getBackgroundProcessSnapshot("s1", "evicted-target")).toBeDefined();
+    expect(getBackgroundProcessText("s1", "evicted-target")).toBeUndefined();
+
+    // Subsequent status and exit events must NOT record "" as known text.
+    applyBackgroundProcessEvent({
+      session_id: "s1",
+      process_id: "evicted-target",
+      stream: "status",
+      end_offset: 16,
+      running: true,
+      liveness: "active",
+    });
+    expect(getBackgroundProcessText("s1", "evicted-target")).toBeUndefined();
+
+    applyBackgroundProcessEvent({
+      session_id: "s1",
+      process_id: "evicted-target",
+      stream: "exit",
+      end_offset: 16,
+      running: false,
+      exit_code: 0,
+    });
+    expect(getBackgroundProcessText("s1", "evicted-target")).toBeUndefined();
+
+    // Preparing output must still fetch from the host and restore the real text.
+    const getSessionBackgroundProcessOutput = vi.fn(async () => ({
+      process_id: "evicted-target",
+      running: false,
+      exit_code: 0,
+      chunks: [{ offset: 0, stream: "stdout", text: "reloaded output\n" }],
+    }));
+    await prepareBackgroundProcessOutput(
+      { listSessionBackgroundProcesses: vi.fn(), getSessionBackgroundProcessOutput },
+      "s1",
+      "evicted-target",
+    );
+    expect(getSessionBackgroundProcessOutput).toHaveBeenCalledTimes(1);
+    expect(getBackgroundProcessText("s1", "evicted-target")).toBe("reloaded output\n");
+
+    // Control: a process whose empty output IS known stays "" across exit and does not re-fetch.
+    applyBackgroundProcessOutputs("s2", [
+      { process_id: "known-empty", running: true, chunks: [] },
+    ]);
+    expect(getBackgroundProcessText("s2", "known-empty")).toBe("");
+    applyBackgroundProcessEvent({
+      session_id: "s2",
+      process_id: "known-empty",
+      stream: "exit",
+      end_offset: 0,
+      running: false,
+      exit_code: 0,
+    });
+    expect(getBackgroundProcessText("s2", "known-empty")).toBe("");
+    const emptyFetch = vi.fn();
+    await prepareBackgroundProcessOutput(
+      { listSessionBackgroundProcesses: vi.fn(), getSessionBackgroundProcessOutput: emptyFetch },
+      "s2",
+      "known-empty",
+    );
+    expect(emptyFetch).not.toHaveBeenCalled();
   });
 });
