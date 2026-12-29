@@ -64,6 +64,7 @@ func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle str
 
 	proc.publishMu.Lock()
 	projection := r.projectWindow(ctx, proc, 0)
+	rawChunks, _, _ := proc.buffer.ReadSince(0)
 	proc.publishMu.Unlock()
 
 	state := ProcessOutputState{
@@ -78,11 +79,11 @@ func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle str
 		return state, nil
 	}
 	floor := max(since, projection.Head)
-	for _, chunk := range projection.Chunks {
-		if chunk.HostOrigin || chunk.Text == "" {
+	for _, chunk := range rawChunks {
+		if chunk.HostOrigin || chunk.Text == "" || chunk.Cursor >= projection.Next {
 			continue
 		}
-		end := chunk.Cursor + int64(len(chunk.Text))
+		end := min(chunk.Cursor+int64(len(chunk.Text)), projection.Next)
 		if end <= floor {
 			continue
 		}

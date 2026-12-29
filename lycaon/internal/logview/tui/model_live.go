@@ -47,11 +47,26 @@ func (m modelLive) attachLive() {
 	newest, err := logview.NewestCapture()
 	if err != nil {
 		m.liveCapt = nil
+		m.liveDir = ""
+		m.liveTailLLM = nil
 		m.liveTailSess = nil
 		return
 	}
+	m.attachCapture(newest)
+}
+
+func (m modelLive) attachCapture(newest *logview.Capture) {
+	switching := m.liveDir != "" && newest.Dir != m.liveDir
+	if switching {
+		m.liveEvents = nil
+		m.liveList.SetItems(nil)
+	}
 	m.liveCapt = newest
 	m.liveDir = newest.Dir
+	if switching {
+		m.liveEngine, m.liveTailLLM, m.liveTailSess = logview.AttachFollowFromStart(newest.LLMPath, newest.SessionsPath)
+		return
+	}
 	m.liveEngine, m.liveTailLLM, m.liveTailSess = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
 }
 
@@ -64,7 +79,7 @@ func (m modelLive) liveFollowing() bool { return !m.livePaused }
 // can drill in and return to a still-live feed.
 func (m modelLive) poll() {
 	if newest, err := logview.NewestCapture(); err == nil && newest.Dir != m.liveDir {
-		m.attachLive()
+		m.attachCapture(newest)
 	}
 	if m.liveTailSess == nil {
 		return
