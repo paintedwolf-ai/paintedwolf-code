@@ -161,17 +161,57 @@ func TestUnfinishedCloneIsReadFromTheRepository(t *testing.T) {
 		return errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), unix.Mkfifo(path, 0o600))
 	}
 	for name, tc := range map[string]struct {
-		entries map[string]func(string) error
-		want    bool
+		entries  map[string]func(string) error
+		worktree map[string]func(string) error
+		made     []string
+		want     bool
 	}{
-		"no repository":    {nil, false},
-		"clone":            {map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": file(commit)}, true},
-		"clone of a tag":   {map[string]func(string) error{"HEAD": file(commit)}, true},
-		"new repository":   {map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n")}, false},
-		"checked out":      {map[string]func(string) error{"HEAD": file(commit), "index": file("DIRC")}, false},
-		"ref outside":      {map[string]func(string) error{"HEAD": file("ref: ../../outside\n")}, false},
-		"pipe for HEAD":    {map[string]func(string) error{"HEAD": pipe}, false},
-		"pipe for the ref": {map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": pipe}, false},
+		"no repository": {want: false},
+		"clone": {
+			entries: map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": file(commit)},
+			want:    true,
+		},
+		"clone of a tag": {
+			entries: map[string]func(string) error{"HEAD": file(commit)},
+			want:    true,
+		},
+		"fresh clone with empty host-created folder": {
+			entries:  map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": file(commit)},
+			worktree: map[string]func(string) error{".agents": func(path string) error { return os.MkdirAll(path, 0o755) }},
+			made:     []string{".agents"},
+			want:     true,
+		},
+		"populated repo without index preserves user edits": {
+			entries:  map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": file(commit)},
+			worktree: map[string]func(string) error{"notes.txt": file("uncommitted user edits\n")},
+			want:     false,
+		},
+		"non-empty project folder is not an empty clone": {
+			entries:  map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": file(commit)},
+			worktree: map[string]func(string) error{".agents/local.md": file("local skill\n")},
+			made:     []string{".agents"},
+			want:     false,
+		},
+		"new repository": {
+			entries: map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n")},
+			want:    false,
+		},
+		"checked out": {
+			entries: map[string]func(string) error{"HEAD": file(commit), "index": file("DIRC")},
+			want:    false,
+		},
+		"ref outside": {
+			entries: map[string]func(string) error{"HEAD": file("ref: ../../outside\n")},
+			want:    false,
+		},
+		"pipe for HEAD": {
+			entries: map[string]func(string) error{"HEAD": pipe},
+			want:    false,
+		},
+		"pipe for the ref": {
+			entries: map[string]func(string) error{"HEAD": file("ref: refs/heads/main\n"), "refs/heads/main": pipe},
+			want:    false,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -179,7 +219,14 @@ func TestUnfinishedCloneIsReadFromTheRepository(t *testing.T) {
 			for entry, put := range tc.entries {
 				testutil.FailErr(t, entry, put(filepath.Join(root, ".git", entry)))
 			}
-			if got := neverCheckedOut(root); got != tc.want {
+			for entry, put := range tc.worktree {
+				testutil.FailErr(t, entry, put(filepath.Join(root, entry)))
+			}
+			made := make([]string, 0, len(tc.made))
+			for _, rel := range tc.made {
+				made = append(made, filepath.Join(root, rel))
+			}
+			if got := neverCheckedOut(root, made); got != tc.want {
 				t.Fatalf("unfinished clone = %v, want %v", got, tc.want)
 			}
 		})

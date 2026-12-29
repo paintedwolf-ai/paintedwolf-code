@@ -43,7 +43,7 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
@@ -58,10 +58,10 @@ export const API_ERROR_CODE_GROUPS = {
   source_analysis_incomplete: ["source_analysis_degraded"],
   source_analysis_unavailable: ["source_analysis_degraded"],
   invalid_page_cursor: [],
-  unsupported_media_type: ["mode_upgrade_refusal"],
-  method_not_allowed: [],
+  unsupported_media_type: ["mode_upgrade_refusal", "refused_before_write"],
+  method_not_allowed: ["refused_before_write"],
   background_process_not_found: [],
-  body_too_large: ["document_too_large", "document_update_refusal", "mode_upgrade_refusal"],
+  body_too_large: ["document_too_large", "document_update_refusal", "mode_upgrade_refusal", "refused_before_write"],
   prompt_text_too_large: [],
   diagnostics_export_failed: [],
   pricing_no_source: [],
@@ -127,7 +127,7 @@ export const API_ERROR_CODE_GROUPS = {
   worktree_unavailable: ["worktree_missing"],
   git_state_changed: [],
   internal_error: ["document_command_unsettled", "project_removal_unconfirmed"],
-  invalid_json: ["document_update_refusal", "mode_upgrade_refusal"],
+  invalid_json: ["document_update_refusal", "mode_upgrade_refusal", "refused_before_write"],
   invalid_path: [],
   blueprint_content_conflict: ["stale_review"],
   idempotency_conflict: [],
@@ -151,7 +151,7 @@ export const API_ERROR_CODE_GROUPS = {
   workflow_run_not_active: ["stale_review", "workflow_changed", "workflow_exit_stale"],
   cursor_generation_expired: [],
   event_replay_unavailable: [],
-  invalid_request: ["document_update_refusal", "mode_upgrade_refusal"],
+  invalid_request: ["document_update_refusal", "mode_upgrade_refusal", "refused_before_write"],
   provider_catalog_unavailable: [],
   invalid_workflow_transition: ["stale_review"],
   invalid_workflow_target: [],
@@ -178,7 +178,7 @@ export const API_ERROR_CODE_GROUPS = {
   extension_suggestion_invalid: [],
   overlay_format_unsupported: [],
   overlay_format_invalid: [],
-  project_settings_need_repair: [],
+  project_settings_need_repair: ["refused_before_write"],
   project_limits_device_only: [],
   project_spend_looser: [],
   project_spend_ceiling_required: [],
@@ -305,7 +305,7 @@ export const API_ERROR_CODE_GROUPS = {
   community_driver_forbidden: [],
   community_parser_forbidden: [],
   mapper_missing: [],
-  project_fields_forbidden: [],
+  project_fields_forbidden: ["refused_before_write"],
   argv_project_path_forbidden: [],
   argv_shell_forbidden: [],
   duplicate_id: [],
@@ -337,8 +337,8 @@ export const API_ERROR_CODE_GROUPS = {
   session_preparing: [],
   session_stopping: [],
   session_workflow_not_found: [],
-  unauthorized: ["document_command_unsettled", "mode_upgrade_refusal"],
-  forbidden: ["mode_upgrade_refusal"],
+  unauthorized: ["document_command_unsettled", "mode_upgrade_refusal", "refused_before_write"],
+  forbidden: ["mode_upgrade_refusal", "refused_before_write"],
   worker_not_found: [],
   worker_not_cancelable: [],
   decision_not_pending: ["feedback_closed"],
@@ -527,6 +527,14 @@ export function isApiErrorCodeProjectRemovalUnconfirmed(value: string | undefine
  */
 export function isApiErrorCodeProviderTransient(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("provider_transient");
+}
+
+/**
+ * refused_before_write: The host refused the request before committing any
+ * write.
+ */
+export function isApiErrorCodeRefusedBeforeWrite(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("refused_before_write");
 }
 
 /**
