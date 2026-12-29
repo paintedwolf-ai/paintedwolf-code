@@ -24,6 +24,8 @@ type PinnedRevealTool = {
 const [pinnedTool, setPinnedTool] = createSignal<PinnedRevealTool | null>(null);
 export const pinnedRevealTool = pinnedTool;
 
+const activeNavigationDisclosureOwner = new WeakMap<TranscriptViewportController, symbol>();
+
 const DEFAULT_TIMEOUT_MS = 6000;
 
 type ContainerSource =
@@ -176,6 +178,14 @@ export async function revealChicklet(
     ? await waitForRevealController(target.sessionId, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     : transcriptViewportForSession(target.sessionId);
   if (!controller || opts.isCurrent?.() === false) return false;
+  const disclosureToken = Symbol("transcript-reveal");
+  const ownsDisclosures = () => activeNavigationDisclosureOwner.get(controller) === disclosureToken;
+  const clearOwnedDisclosures = () => {
+    if (ownsDisclosures()) {
+      activeNavigationDisclosureOwner.delete(controller);
+      controller.clearNavigationDisclosures();
+    }
+  };
   const controllerStillTargetsSession = () =>
     opts.isCurrent?.() !== false &&
     controller.sessionId() === target.sessionId &&
@@ -209,6 +219,7 @@ export async function revealChicklet(
 
   const applyDisclosures = (el: HTMLElement) => {
     const keys = disclosureKeys(el);
+    activeNavigationDisclosureOwner.set(controller, disclosureToken);
     controller.setNavigationDisclosures(keys);
     if (anchor.persistExpansion) {
       for (const key of keys) controller.disclosures.setUserOpen(key, true);
@@ -216,9 +227,9 @@ export async function revealChicklet(
   };
   applyDisclosures(element);
   await nextPaint();
-  if (!controllerStillTargetsSession()) {
+  if (!ownsDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
-    controller.clearNavigationDisclosures();
+    clearOwnedDisclosures();
     return false;
   }
 
@@ -229,9 +240,9 @@ export async function revealChicklet(
       element = inner;
       applyDisclosures(element);
       await nextPaint();
-      if (!controllerStillTargetsSession()) {
+      if (!ownsDisclosures() || !controllerStillTargetsSession()) {
         clearPin();
-        controller.clearNavigationDisclosures();
+        clearOwnedDisclosures();
         return false;
       }
     }
@@ -243,12 +254,12 @@ export async function revealChicklet(
     controller.ensureVisible(element, { align: "start", smooth: true });
     setTimeout(() => {
       clearPin();
-      controller.clearNavigationDisclosures();
+      clearOwnedDisclosures();
     }, REVEAL_FLASH_MS);
   } else {
     bindRevealHighlightCleanup(() => {
       clearPin();
-      controller.clearNavigationDisclosures();
+      clearOwnedDisclosures();
     });
   }
   if (!element.matches("button, a, input, select, textarea, [tabindex]")) {

@@ -62,6 +62,7 @@ export function watchWorkerTranscriptLoadMore(opts: {
   let inFlight = false;
   let met = false;
   let stalled: string | undefined;
+  let failedKey: string | undefined;
 
   const check = () => {
     if (stopped || inFlight) return;
@@ -79,26 +80,37 @@ export function watchWorkerTranscriptLoadMore(opts: {
     const request = edge ? transcriptPageRequest(resident, edge) : undefined;
     if (!edge || !request) return;
     const key = transcriptPageRequestKey(request);
-    if (key === stalled) return;
+    if (key === stalled || key === failedKey) return;
+    failedKey = undefined;
     inFlight = true;
     opts.onLoading(edge);
+    let shouldContinue = false;
     void opts.load(edge)
       .then((changed) => {
-        if (!changed) stalled = key;
+        if (!changed) {
+          stalled = key;
+        } else {
+          shouldContinue = true;
+        }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        failedKey = key;
+      })
       .finally(() => {
         inFlight = false;
         if (stopped) return;
         opts.onLoading(undefined);
         // Continue once the new rows have laid out.
-        scheduleScrollportFrame(opts.viewport, "observe", check);
+        if (shouldContinue) {
+          scheduleScrollportFrame(opts.viewport, "observe", check);
+        }
       });
   };
 
-  const stopScroll = observeScrollportOffset(opts.viewport, () =>
-    scheduleScrollportFrame(opts.viewport, "observe", check),
-  );
+  const stopScroll = observeScrollportOffset(opts.viewport, () => {
+    failedKey = undefined;
+    scheduleScrollportFrame(opts.viewport, "observe", check);
+  });
   return {
     check,
     stop: () => {
