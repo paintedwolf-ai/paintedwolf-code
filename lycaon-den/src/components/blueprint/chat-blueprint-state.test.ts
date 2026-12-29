@@ -145,7 +145,8 @@ describe("createChatBlueprintState", () => {
     } finally { dispose(); }
   });
 
-  it("shows what the blueprint lacks until a run update no longer names it", async () => {
+  it("shows what the blueprint lacks only for the active path until a run update no longer names it", async () => {
+    const otherPath = overlayRel("blueprints", "other.md");
     const [run, setRun] = createSignal<WorkflowRun>({
       ...planRun,
       ui: { ...planUi, human_approval_awaiting: false, blueprint_missing: ["Goal", "Approach"] },
@@ -154,10 +155,19 @@ describe("createChatBlueprintState", () => {
     try {
       await Promise.resolve();
       for (const name of ["Goal", "Approach"]) expect(state.blueprintWarningFor(BLUEPRINT_PATH)).toContain(name);
+      expect(state.blueprintWarningFor(otherPath)).toBeNull();
       expect(state.canApprove()).toBe(false);
-      setRun({ ...run(), ui: { ...planUi, human_approval_awaiting: true } });
+
+      // Retargeting moves the missing warning to the new bound path and clears the old path.
+      setRun({ ...run(), blueprint_path: otherPath });
+      await Promise.resolve();
+      expect(state.blueprintWarningFor(BLUEPRINT_PATH)).toBeNull();
+      expect(state.blueprintWarningFor(otherPath)).toContain("Goal");
+
+      setRun({ ...run(), blueprint_path: BLUEPRINT_PATH, ui: { ...planUi, human_approval_awaiting: true, blueprint_missing: [] } });
       await Promise.resolve();
       expect(state.warning()).toBeNull();
+      expect(state.blueprintWarningFor(BLUEPRINT_PATH)).toBeNull();
       expect(state.canApprove()).toBe(true);
     } finally { dispose(); }
   });
@@ -476,11 +486,20 @@ describe("createChatBlueprintState", () => {
     await resolveEditorDocument("project-1", projectFilesState("project-1").byKey[key]!);
     editorReplica("document-1")!.replaceLocal("# Edited\n");
     applyFilesBufferDraft("project-1", key, "# Edited\n");
+
+    // A failed modal save must NOT be retried via saveProjectFileDocument into approval.
     const modalSave = vi.fn(async () => false);
     state.setDocumentSession({ save: modalSave });
     state.approve();
+    await vi.waitFor(() => expect(modalSave).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    expect(client.approveBlueprint).not.toHaveBeenCalled();
+
+    // When no modal documentSession is mounted, approve flushes the dirty Files buffer before approving.
+    state.setDocumentSession(null);
+    state.approve();
     await vi.waitFor(() => expect(client.approveBlueprint).toHaveBeenCalled());
-    expect(modalSave).toHaveBeenCalledOnce();
     expect(order.slice(0, 2)).toEqual(["save", "approve"]);
     dispose();
   });
@@ -494,47 +513,99 @@ describe("createChatBlueprintState", () => {
     dispose();
   });
 
-  it("maps an approve 409 to friendly copy instead of the raw host string", async () => {
-    const errors: string[] = [];
+  it("refreshes workflow state and keeps review open on approve stale-review conflict", async () => {
+    const errors: unknown[] = [];
+    const refreshedRun = { ...planRun, revision: 2 } as WorkflowRun;
+    const setWorkflowState = vi.fn();
+    let getCount = 0;
     const client = stubClient({
       listBlueprints: listBlueprintAtPath(),
-      getBlueprint: vi.fn(async () => ({
-        id: "bp-1",
-        path: BLUEPRINT_PATH,
-        title: "Plan",
-        content: "# Plan\n",
-        status: "draft",
-        updated_at: "2025-01-01T00:00:00Z",
-      })),
+      getBlueprint: vi.fn(async () => {
+        getCount++;
+        return {
+          id: "bp-1",
+          path: BLUEPRINT_PATH,
+          title: "Plan",
+          content: getCount === 1 ? "# Plan A\n" : "# Plan B\n",
+          status: "draft",
+          updated_at: "2025-01-01T00:00:00Z",
+        };
+      }),
       approveBlueprint: vi.fn(async () => {
         throw new LycaonApiError("workflow run revision mismatch", 409, "workflow_revision_conflict");
       }),
+      getActiveWorkflowRun: vi.fn(async () => refreshedRun),
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [refreshedRun] })),
+      listWorkflows: vi.fn(async () => planCatalog),
     });
+    mocks.client = client;
+    const appStore = {
+      state: {
+        messages: [],
+        workflowRuns: [],
+        sessionViewEpoch: 1,
+        workflowEventEpoch: 1,
+        workflowCatalog: planCatalog,
+        blueprints: [],
+        currentSession: { id: "sess-1", project_id: "project-1" },
+      },
+      actions: { reportError: vi.fn(), setWorkflowState, setWorkflowCatalog: vi.fn() },
+    } as unknown as AppStore;
     const { state, dispose } = createBlueprintState({
-      appStore: minimalStore({
-        currentSession: {
-          id: "sess-1",
-          project_id: "project-1",
-        } as AppStore["state"]["currentSession"],
-      }),
+      appStore,
       clientOrThrow: () => client,
-      withWorkflow: (fn) =>
-        void fn().catch((err) => errors.push(err instanceof Error ? err.message : String(err))),
+      withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
     });
 
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan A\n"));
+    flush(() => state.openReview());
     state.approve();
     await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(errors[0]).not.toBeInstanceOf(LycaonApiError);
+    expect(setWorkflowState).toHaveBeenCalledWith(
+      "sess-1",
+      1,
+      expect.objectContaining({ activeWorkflowRun: refreshedRun, workflowRuns: [refreshedRun] }),
+    );
+    expect(state.reviewOpen()).toBe(true);
+    expect(client.approveBlueprint).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan B\n"));
     dispose();
   });
 
-  it("maps a choice-transition 409 to friendly copy", async () => {
-    const errors: string[] = [];
+  it("refreshes workflow state and keeps review open on choice-transition stale-review conflict", async () => {
+    const errors: unknown[] = [];
+    const refreshedRun = {
+      ...planRun,
+      revision: 2,
+      ui: {
+        human_approval_awaiting: true,
+        choice_transitions: [{ id: "critique", label: "Run critique", armed: false }],
+      },
+    } as WorkflowRun;
+    const setWorkflowState = vi.fn();
     const client = stubClient({
       fireWorkflowTransition: vi.fn(async () => {
         throw new LycaonApiError("workflow run revision mismatch", 409, "workflow_revision_conflict");
       }),
+      getActiveWorkflowRun: vi.fn(async () => refreshedRun),
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [refreshedRun] })),
+      listWorkflows: vi.fn(async () => planCatalog),
     });
+    const appStore = {
+      state: {
+        messages: [],
+        workflowRuns: [],
+        sessionViewEpoch: 1,
+        workflowEventEpoch: 1,
+        workflowCatalog: planCatalog,
+        blueprints: [],
+        currentSession: { id: "sess-1", project_id: "project-1" },
+      },
+      actions: { reportError: vi.fn(), setWorkflowState, setWorkflowCatalog: vi.fn() },
+    } as unknown as AppStore;
     const { state, dispose } = createBlueprintState({
+      appStore,
       catalogRun: () =>
         ({
           ...planRun,
@@ -544,12 +615,20 @@ describe("createChatBlueprintState", () => {
           },
         }) as WorkflowRun,
       clientOrThrow: () => client,
-      withWorkflow: (fn) =>
-        void fn().catch((err) => errors.push(err instanceof Error ? err.message : String(err))),
+      withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
     });
 
+    flush(() => state.openReview());
     state.fireChoiceTransition("critique");
     await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(errors[0]).not.toBeInstanceOf(LycaonApiError);
+    expect(setWorkflowState).toHaveBeenCalledWith(
+      "sess-1",
+      1,
+      expect.objectContaining({ activeWorkflowRun: refreshedRun, workflowRuns: [refreshedRun] }),
+    );
+    expect(state.reviewOpen()).toBe(true);
+    expect(client.fireWorkflowTransition).toHaveBeenCalledOnce();
     dispose();
   });
 
