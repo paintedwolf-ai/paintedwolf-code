@@ -37,10 +37,13 @@ function publishProjectTrust(trust: ProjectTrust): void {
 }
 
 function begin(client: LycaonClient, projectId: string): number {
-  if (currentView.projectId !== projectId || currentClient !== client) {
+  const projectChanged = currentView.projectId !== projectId;
+  if (projectChanged || currentClient !== client) {
     scopeGeneration++;
     currentClient = client;
-    publishView({ projectId, value: null, error: null });
+    if (projectChanged) {
+      publishView({ projectId, value: null, error: null });
+    }
   }
   return ++generation;
 }
