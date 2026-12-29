@@ -135,7 +135,7 @@ class TrainerProbabilities(unittest.TestCase):
             with mock.patch.dict(os.environ, {"LYCAON_DECIDE_DEVICE": "cpu"}), \
                     mock.patch.object(sys, "argv", argv), \
                     mock.patch.object(parity_probe.Corpus, "load", return_value=dummy_corpus), \
-                    mock.patch.object(parity_probe.rowfile, "load", return_value=[{"partial": False, "labels": {"tools": ["command"]}}]), \
+                    mock.patch.object(parity_probe.rowfile, "load", return_value=[{**ROW, "partial": False, "labels": {"tools": ["command"]}}]), \
                     mock.patch.object(parity_probe.laya, "load", return_value=dummy_agent, create=True), \
                     mock.patch.object(parity_probe, "load_file", return_value={}), \
                     mock.patch.object(parity_probe.headfile, "read_metadata", return_value=({"max_len": 1024, "head_max_len": 512},)), \
