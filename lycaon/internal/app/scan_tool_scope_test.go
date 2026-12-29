@@ -311,8 +311,8 @@ func TestScanToolsEnforceSharedCallerScope(t *testing.T) {
 	testutil.FailErr(t, "scan_summary scan-pruned", err)
 	var prunedRec api.CodeScan
 	testutil.FailErr(t, "unmarshal pruned summary", json.Unmarshal([]byte(prunedRaw), &prunedRec))
-	if prunedRec.FindingsStored != 2 && prunedRec.FindingsCount != 2 {
-		t.Fatalf("unrestricted pruned scan lost stored totals: count=%d stored=%d", prunedRec.FindingsCount, prunedRec.FindingsStored)
+	if (prunedRec.FindingsStored == nil || *prunedRec.FindingsStored != 2) && prunedRec.FindingsCount != 2 {
+		t.Fatalf("unrestricted pruned scan lost stored totals: count=%d stored=%v", prunedRec.FindingsCount, prunedRec.FindingsStored)
 	}
 }
 
