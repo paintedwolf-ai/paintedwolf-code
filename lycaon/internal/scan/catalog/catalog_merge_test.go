@@ -264,6 +264,54 @@ func TestSetProjectScannerEnabledReplacesWholeSlotAtomically(t *testing.T) {
 	}
 }
 
+func TestClearProjectScannerOverridesRemovesOverlayAndRestoresDeviceSettings(t *testing.T) {
+	root := configlayout.FindModuleRoot()
+	home := t.TempDir()
+	projectDir := t.TempDir()
+	store := scancatalog.NewCatalogStore(root, home, nil)
+
+	deviceCfg, err := scancatalog.LoadMergedScannerConfig(root, "", home)
+	testutil.FailErr(t, "LoadMergedScannerConfig device", err)
+	var enabledID string
+	for _, entry := range deviceCfg.Scanners {
+		if entry.EnabledOrDefault() {
+			enabledID = entry.ID
+			break
+		}
+	}
+	if enabledID == "" {
+		t.Fatal("expected at least one device-enabled scanner")
+	}
+
+	testutil.FailErr(t, "SetProjectScannerEnabled false",
+		store.SetProjectScannerEnabled(t.Context(), projectDir, enabledID, false))
+	overlayPath := scancatalog.ProjectScannersPath(projectDir)
+	if _, err := os.Stat(overlayPath); err != nil {
+		t.Fatalf("expected project scanners.yaml before clear: %v", err)
+	}
+
+	testutil.FailErr(t, "ClearProjectScannerOverrides",
+		store.ClearProjectScannerOverrides(t.Context(), projectDir))
+	if _, err := os.Stat(overlayPath); !os.IsNotExist(err) {
+		t.Fatalf("project scanners.yaml still exists after clear: err=%v", err)
+	}
+
+	afterCfg, err := scancatalog.LoadMergedScannerConfig(root, projectDir, home)
+	testutil.FailErr(t, "LoadMergedScannerConfig after clear", err)
+	for _, entry := range afterCfg.Scanners {
+		if entry.CatalogSource == scancatalog.CatalogSourceProject {
+			t.Fatalf("scanner %q still has project catalog source after clear", entry.ID)
+		}
+		if entry.ID == enabledID && !entry.EnabledOrDefault() {
+			t.Fatalf("scanner %q remained disabled after clear", enabledID)
+		}
+	}
+
+	// Clearing again when no project overlay exists succeeds cleanly.
+	testutil.FailErr(t, "ClearProjectScannerOverrides idempotent",
+		store.ClearProjectScannerOverrides(t.Context(), projectDir))
+}
+
 func TestSaveDeviceScannerEntryReplacesWholeSlotAtomically(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	home := t.TempDir()

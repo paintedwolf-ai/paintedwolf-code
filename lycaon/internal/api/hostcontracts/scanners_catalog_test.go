@@ -3,6 +3,7 @@ package hostcontracts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,5 +178,89 @@ func TestScannersProjectCommandRejected(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected project_fields_forbidden in rejected scanners: %+v", list.Rejected)
+	}
+}
+
+func TestScannersProjectClearOverrideRestoresDeviceSettings(t *testing.T) {
+	t.Setenv("LYCAON_TEST", "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	srv := contractfixture.NewTestServer(t, contractfixture.WithScannerCatalog, contractfixture.WithTrustSurfaces(t))
+
+	projectDir := t.TempDir()
+	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, projectDir)
+	testutil.FailErr(t, "CreateWithRoot", err)
+
+	listRec := httptest.NewRecorder()
+	srv.ServeHTTP(listRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/scanners", nil))
+	var deviceList wire.ScannerListResponse
+	testutil.FailErr(t, "decode device list", json.Unmarshal(listRec.Body.Bytes(), &deviceList))
+	var enabledHostID string
+	for _, s := range deviceList.Scanners {
+		if s.Enabled {
+			enabledHostID = s.ID
+			break
+		}
+	}
+	if enabledHostID == "" {
+		t.Fatalf("expected at least one device-enabled scanner, got %+v", deviceList.Scanners)
+	}
+
+	// Turning a single scanner off in the project still writes a project override.
+	patchBody, err := json.Marshal(wire.UpdateProjectScannerRequest{Enabled: new(false)})
+	testutil.FailErr(t, "marshal patch", err)
+	patchRec := httptest.NewRecorder()
+	srv.ServeHTTP(patchRec, contractfixture.NewAuthedRequest(http.MethodPatch, "/v1/projects/"+p.ID+"/scanners/"+enabledHostID, bytes.NewReader(patchBody)))
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch project scanner status = %d, want 200 body=%s", patchRec.Code, patchRec.Body.String())
+	}
+	var patched wire.ScannerSummary
+	testutil.FailErr(t, "decode patch", json.Unmarshal(patchRec.Body.Bytes(), &patched))
+	if patched.Enabled || patched.CatalogSource != "project" {
+		t.Fatalf("patched scanner = %+v, want enabled=false catalog_source=project", patched)
+	}
+
+	overlayPath := filepath.Join(projectDir, settingsoverlay.DirName(), "scanners.yaml")
+	if _, err := os.Stat(overlayPath); err != nil {
+		t.Fatalf("expected project scanners.yaml after single-scanner disable: %v", err)
+	}
+
+	// Clearing the project override removes scanners.yaml and restores device settings.
+	delRec := httptest.NewRecorder()
+	srv.ServeHTTP(delRec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("delete project scanners status = %d, want 204 body=%s", delRec.Code, delRec.Body.String())
+	}
+	if _, err := os.Stat(overlayPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("project scanners.yaml still exists after clear: err=%v", err)
+	}
+
+	afterRec := httptest.NewRecorder()
+	srv.ServeHTTP(afterRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/scanners", nil))
+	if afterRec.Code != http.StatusOK {
+		t.Fatalf("list project scanners status = %d, want 200 body=%s", afterRec.Code, afterRec.Body.String())
+	}
+	var afterList wire.ScannerListResponse
+	testutil.FailErr(t, "decode after list", json.Unmarshal(afterRec.Body.Bytes(), &afterList))
+	restored := false
+	for _, s := range afterList.Scanners {
+		if s.CatalogSource == "project" {
+			t.Fatalf("scanner %q still has project catalog_source after clear: %+v", s.ID, s)
+		}
+		if s.ID == enabledHostID {
+			if !s.Enabled {
+				t.Fatalf("scanner %q stayed disabled after clearing project override: %+v", s.ID, s)
+			}
+			restored = true
+		}
+	}
+	if !restored {
+		t.Fatalf("scanner %q missing after clear", enabledHostID)
+	}
+
+	// Clearing again when no project override exists is idempotent.
+	delAgainRec := httptest.NewRecorder()
+	srv.ServeHTTP(delAgainRec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
+	if delAgainRec.Code != http.StatusNoContent {
+		t.Fatalf("second delete project scanners status = %d, want 204 body=%s", delAgainRec.Code, delAgainRec.Body.String())
 	}
 }

@@ -122,6 +122,7 @@ export const API_OPERATIONS = {
   deleteProjectFindingIgnore: { method: "DELETE", path: "/v1/projects/{id}/findings/ignores/{entry_id}", query: [
     {"name":"root_id","type":"string"},
   ] },
+  deleteProjectScanners: { method: "DELETE", path: "/v1/projects/{id}/scanners" },
   deleteProjectSecretIgnore: { method: "DELETE", path: "/v1/projects/{id}/secret-ignores/{entry_id}", query: [
     {"name":"root_id","type":"string","required":true},
   ] },
@@ -952,6 +953,7 @@ export type OperationPathParameters = {
   deleteMcpProvider: { provider_id: string | number; };
   deleteProjectArtifact: { id: string | number; artifact_id: string | number; };
   deleteProjectFindingIgnore: { id: string | number; entry_id: string | number; };
+  deleteProjectScanners: { id: string | number; };
   deleteProjectSecretIgnore: { id: string | number; entry_id: string | number; };
   deleteProjectSource: { id: string | number; };
   deleteProjectSourcePin: { id: string | number; pin_id: string | number; };
