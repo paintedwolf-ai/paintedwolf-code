@@ -161,7 +161,7 @@ type CodeScan struct {
 	SourceCaptureQuality string                 `json:"source_capture_quality,omitempty"`
 	SourceAdmissionMode  string                 `json:"source_admission_mode,omitempty"`
 	FindingsCount        int                    `json:"findings_count"`
-	FindingsStored       int                    `json:"findings_stored,omitempty"`
+	FindingsStored       int                    `json:"findings_stored"`
 	// FindingsMerged counts rows folded into shared advisories.
 	FindingsMerged        int                    `json:"findings_merged,omitempty"`
 	FindingsByLevel       map[string]int         `json:"findings_by_level,omitempty"`
