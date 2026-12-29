@@ -176,7 +176,13 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 			return lim
 		}
 		deps.Context.Tools = reg
-		deps.Context.Policy = &recordingToolPolicy{}
+		deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{
+			{Name: "terminal_read", ArgsSchema: map[string]any{"type": "object"}},
+			{Name: "terminal_send", ArgsSchema: map[string]any{"type": "object"}},
+		}}
+		deps.Context.LoadedTools = func(string) map[string]bool {
+			return map[string]bool{"terminal_read": true, "terminal_send": true}
+		}
 		deps.Nudges.DoomLoop = guard
 		deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, _ string) (*guidance.Refusal, error) {
 			doomRejects++
