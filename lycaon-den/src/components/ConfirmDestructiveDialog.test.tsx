@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { assertNamedControl } from "../test/controls.ts";
 import { confirmDestructive } from "../platform/interaction/confirm-dialog.ts";
-import { confirmChatDelete } from "../session/confirm-chat-delete.ts";
+import {
+  confirmChatDelete,
+  confirmChatDeleteWithAdmission,
+} from "../session/confirm-chat-delete.ts";
 import {
   ConfirmDestructiveDialog,
   ConfirmDestructiveHost,
@@ -484,6 +487,46 @@ describe("ConfirmDestructiveHost", () => {
     stale = true;
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
     await expect(pending).resolves.toBe(false);
+    unmount();
+  });
+
+  it("reports per-session fallback as unknown when project background list fails", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    const pending = confirmChatDeleteWithAdmission({
+      count: 1,
+      projectId: "proj-1",
+      chats: [{ sessionId: "s-1", title: "Root chat" }],
+      client: {
+        listProjectBackgroundProcesses: async () => {
+          throw new Error("project list unavailable");
+        },
+        listSessionBackgroundProcesses: async () =>
+          [
+            {
+              process_id: "p1",
+              command: "npm run dev",
+              running: true,
+            },
+          ] as never,
+      },
+    });
+
+    const dialog = await waitFor(() =>
+      screen.getByTestId("confirm-destructive-dialog"),
+    );
+    expect(dialog.textContent).toContain(
+      "Could not verify whether background commands are running",
+    );
+    expect(dialog.textContent).toContain("npm run dev");
+    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe(
+      "Delete and stop anyway",
+    );
+    expect(screen.getByTestId("confirm-destructive-retry").textContent).toBe(
+      "Retry check",
+    );
+
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await expect(pending).resolves.toEqual({ mode: "uncertain" });
     unmount();
   });
 });

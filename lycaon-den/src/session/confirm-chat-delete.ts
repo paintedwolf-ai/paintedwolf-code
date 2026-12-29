@@ -148,6 +148,7 @@ async function queryChatRunningCommands(
   }
 
   const pid = projectId?.trim();
+  let fellBackFromProjectList = false;
   if (pid && typeof client.listProjectBackgroundProcesses === "function") {
     try {
       const resp = await client.listProjectBackgroundProcesses(pid);
@@ -164,6 +165,7 @@ async function queryChatRunningCommands(
       if (typeof client.listSessionBackgroundProcesses !== "function") {
         return { status: "unknown", processes: [] };
       }
+      fellBackFromProjectList = true;
     }
   }
 
@@ -186,8 +188,9 @@ async function queryChatRunningCommands(
         allSucceeded = false;
       }
     }
+    // Per-session fallback omits worker-child commands, so keep status unknown.
     return {
-      status: allSucceeded ? "known" : "unknown",
+      status: allSucceeded && !fellBackFromProjectList ? "known" : "unknown",
       processes: collected,
     };
   }
