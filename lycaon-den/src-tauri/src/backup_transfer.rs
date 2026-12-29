@@ -52,11 +52,57 @@ impl Drop for ActiveTransfer<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelState {
+    Open,
+    Cancelled,
+    Closed,
+}
+
 struct Operation {
     id: String,
     window_label: String,
     cancel: Notify,
-    cancellable: Mutex<bool>,
+    cancel_state: Mutex<CancelState>,
+}
+
+impl Operation {
+    fn new(id: String, window_label: String) -> Self {
+        Self {
+            id,
+            window_label,
+            cancel: Notify::new(),
+            cancel_state: Mutex::new(CancelState::Open),
+        }
+    }
+
+    fn is_cancellable(&self) -> bool {
+        *self.cancel_state.lock().unwrap() == CancelState::Open
+    }
+
+    fn is_cancelled(&self) -> bool {
+        *self.cancel_state.lock().unwrap() == CancelState::Cancelled
+    }
+
+    fn request_cancel(&self) -> bool {
+        let mut state = self.cancel_state.lock().unwrap();
+        if *state != CancelState::Open {
+            return false;
+        }
+        *state = CancelState::Cancelled;
+        drop(state);
+        self.cancel.notify_waiters();
+        true
+    }
+
+    fn close_cancel_window(&self) -> bool {
+        let mut state = self.cancel_state.lock().unwrap();
+        if *state != CancelState::Open {
+            return false;
+        }
+        *state = CancelState::Closed;
+        true
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -82,9 +128,13 @@ fn progress(
             phase,
             bytes,
             total,
-            cancellable: *op.cancellable.lock().unwrap(),
+            cancellable: op.is_cancellable(),
         },
     );
+}
+
+fn cancel_operation(op: &Operation) -> bool {
+    op.request_cancel()
 }
 
 #[tauri::command]
@@ -100,11 +150,32 @@ pub fn cancel_backup_transfer(
     else {
         return false;
     };
-    if !*op.cancellable.lock().unwrap() {
-        return false;
+    cancel_operation(op)
+}
+
+async fn run_cancellable<F>(op: &Operation, work: F) -> Result<serde_json::Value, String>
+where
+    F: std::future::Future<Output = Result<serde_json::Value, String>>,
+{
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        _ = async {
+            loop {
+                if op.is_cancelled() {
+                    return;
+                }
+                op.cancel.notified().await;
+            }
+        } => Ok(serde_json::json!({"cancelled": true})),
+        result = &mut work => {
+            if op.is_cancelled() {
+                Ok(serde_json::json!({"cancelled": true}))
+            } else {
+                result
+            }
+        }
     }
-    op.cancel.notify_one();
-    true
 }
 
 #[tauri::command]
@@ -118,12 +189,7 @@ pub async fn transfer_backup(
     if id.len() > 128 || id.is_empty() {
         return Err("Invalid backup operation".into());
     }
-    let op = Arc::new(Operation {
-        id,
-        window_label: window.label().to_string(),
-        cancel: Notify::new(),
-        cancellable: Mutex::new(true),
-    });
+    let op = Arc::new(Operation::new(id, window.label().to_string()));
     {
         let mut active = state.0.lock().unwrap();
         if active.is_some() {
@@ -132,17 +198,7 @@ pub async fn transfer_backup(
         *active = Some(op.clone());
     }
     let _active = ActiveTransfer { state: &state };
-    let work = transfer(&window, &op, grant, restore);
-    tokio::pin!(work);
-    let result = loop {
-        tokio::select! {
-            result = &mut work => break result,
-            _ = op.cancel.notified() => {
-                if *op.cancellable.lock().unwrap() { break Ok(serde_json::json!({"cancelled": true})); }
-            },
-        }
-    };
-    result
+    run_cancellable(&op, transfer(&window, &op, grant, restore)).await
 }
 
 async fn transfer(
@@ -247,7 +303,12 @@ async fn upload(
                 buffer.truncate(n);
                 let sent = sent + n as u64;
                 if sent == total {
-                    *op.cancellable.lock().unwrap() = false;
+                    if !op.close_cancel_window() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "Backup upload cancelled",
+                        ));
+                    }
                     progress(&window, &op, "validating", sent, Some(total));
                 } else if last.elapsed() >= Duration::from_millis(150) {
                     progress(&window, &op, "uploading", sent, Some(total));
@@ -288,10 +349,11 @@ async fn download(
         tokio::time::Instant::now() + BACKUP_DOWNLOAD_TIMEOUT,
         crate::http_transport::retry::RetryPolicy::default(),
         |phase, bytes, total| {
-            if phase == "saving" {
-                *op.cancellable.lock().unwrap() = false;
+            if phase == "saving" && !op.close_cancel_window() {
+                return false;
             }
             progress(window, op, phase, bytes, total);
+            true
         },
     )
     .await
@@ -331,7 +393,7 @@ async fn download_archive_with_policy(
     config: &Path,
     deadline: tokio::time::Instant,
     policy: crate::http_transport::retry::RetryPolicy,
-    report: impl FnMut(&'static str, u64, Option<u64>),
+    report: impl FnMut(&'static str, u64, Option<u64>) -> bool,
 ) -> Result<serde_json::Value, String> {
     use crate::http_transport::retry::{
         is_transient_reqwest_error, is_transient_status, parse_retry_after, run_with_retry,
@@ -377,7 +439,7 @@ async fn download_archive_with_policy(
                     let mut report = report
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    report(phase, bytes, total);
+                    report(phase, bytes, total)
                 })
                 .await
                 .map_err(|err| match err {
@@ -401,16 +463,19 @@ async fn receive_archive(
     config: &Path,
     report: impl FnMut(&'static str, u64, Option<u64>),
 ) -> Result<serde_json::Value, ReceiveArchiveError> {
-    receive_archive_attempt(response, path, config, report)
-        .await
-        .map_err(crate::http_transport::retry::AttemptError::into_inner)
+    receive_archive_attempt(response, path, config, |phase, bytes, total| {
+        report(phase, bytes, total);
+        true
+    })
+    .await
+    .map_err(crate::http_transport::retry::AttemptError::into_inner)
 }
 
 async fn receive_archive_attempt(
     mut response: reqwest::Response,
     path: &Path,
     config: &Path,
-    mut report: impl FnMut(&'static str, u64, Option<u64>),
+    mut report: impl FnMut(&'static str, u64, Option<u64>) -> bool,
 ) -> Result<serde_json::Value, crate::http_transport::retry::AttemptError<ReceiveArchiveError>> {
     use crate::http_transport::retry::{is_transient_reqwest_error, AttemptError};
 
@@ -460,7 +525,7 @@ async fn receive_archive_attempt(
             .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
         digest.update(&chunk);
         if last.elapsed() >= Duration::from_millis(150) {
-            report("downloading", received, total);
+            let _ = report("downloading", received, total);
             last = Instant::now();
         }
     }
@@ -479,7 +544,11 @@ async fn receive_archive_attempt(
         .await
         .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     drop(file);
-    report("saving", received, total);
+    if !report("saving", received, total) {
+        return Err(AttemptError::permanent(ReceiveArchiveError::Message(
+            "Backup download cancelled".into(),
+        )));
+    }
     crate::atomic_file::replace(temporary.path(), path, true)
         .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     Ok(serde_json::json!({"saved": true}))
@@ -840,7 +909,7 @@ mod tests {
             &dir,
             tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
-            |_, _, _| {},
+            |_, _, _| true,
         )
         .await
         .expect("recovers after 503 and short read");
@@ -887,7 +956,7 @@ mod tests {
             &dir,
             tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
-            |_, _, _| {},
+            |_, _, _| true,
         )
         .await
         .unwrap_err();
@@ -926,7 +995,7 @@ mod tests {
             &dir,
             tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
             fast_policy(),
-            |_, _, _| {},
+            |_, _, _| true,
         )
         .await
         .unwrap_err();
@@ -935,5 +1004,35 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"previous");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn accepted_cancel_is_not_ignored_when_cancel_window_closes_before_poll() {
+        let op = Operation::new("op-race".into(), "main".into());
+        assert!(cancel_operation(&op));
+        assert!(
+            !op.close_cancel_window(),
+            "closing cancel window after accepted cancel must fail"
+        );
+        assert!(
+            !cancel_operation(&op),
+            "duplicate cancel after accepted cancel must return false"
+        );
+        let result = run_cancellable(&op, async { Ok(serde_json::json!({"saved": true})) }).await;
+        assert_eq!(
+            result,
+            Ok(serde_json::json!({"cancelled": true})),
+            "cancel returned true so transfer must not ignore it"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_after_window_closes_returns_false_and_allows_completion() {
+        let op = Operation::new("op-closed".into(), "main".into());
+        assert!(op.close_cancel_window());
+        assert!(!op.is_cancellable());
+        assert!(!cancel_operation(&op));
+        let result = run_cancellable(&op, async { Ok(serde_json::json!({"saved": true})) }).await;
+        assert_eq!(result, Ok(serde_json::json!({"saved": true})));
     }
 }

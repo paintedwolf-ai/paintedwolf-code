@@ -161,7 +161,13 @@ impl FileChooserResponse {
     pub fn failure(status: FileChooserStatus, detail: impl Into<String>) -> Self {
         let mut text = detail.into();
         text.retain(|c| c != '\0' && c != '\r' && c != '\n');
-        text.truncate(512);
+        if text.len() > 512 {
+            let mut end = 512;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+        }
         Self {
             schema_version: 1,
             status,
@@ -335,5 +341,18 @@ mod tests {
 
         let rel = FileChooserResponse::selected("relative/path".into());
         assert!(rel.validate().is_err());
+    }
+
+    #[test]
+    fn failure_truncates_multibyte_detail_at_char_boundary() {
+        let straddling_two_byte = format!("{}é", "a".repeat(511));
+        let resp = FileChooserResponse::failure(FileChooserStatus::Failed, straddling_two_byte);
+        resp.validate().expect("truncated response must remain valid");
+        assert_eq!(resp.detail.as_deref(), Some("a".repeat(511).as_str()));
+
+        let three_byte_chars = "€".repeat(200);
+        let resp = FileChooserResponse::failure(FileChooserStatus::Failed, three_byte_chars);
+        resp.validate().expect("truncated 3-byte response must remain valid");
+        assert_eq!(resp.detail.as_deref(), Some("€".repeat(170).as_str()));
     }
 }
