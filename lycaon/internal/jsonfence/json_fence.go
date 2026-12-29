@@ -75,12 +75,12 @@ func EnvelopeOnly(content string, valid func(candidate string) bool) bool {
 	if valid(trimmed) {
 		return true
 	}
-	match := fenceRE.FindStringSubmatch(trimmed)
-	if len(match) < 2 {
+	matches := fenceRE.FindAllStringSubmatch(trimmed, -1)
+	if len(matches) != 1 || len(matches[0]) < 2 {
 		return false
 	}
 	if strings.TrimSpace(fenceRE.ReplaceAllString(trimmed, "")) != "" {
 		return false
 	}
-	return valid(strings.TrimSpace(match[1]))
+	return valid(strings.TrimSpace(matches[0][1]))
 }
