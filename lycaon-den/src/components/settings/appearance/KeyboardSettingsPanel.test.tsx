@@ -565,7 +565,7 @@ describe("Overlay command sequence restriction", () => {
     // keymap resolution ignores it and keeps the default chord.
     setAppStateSnapshot({
       ...EMPTY_APP_STATE_V1,
-      shortcuts: { bindings: { [overlayBindingId]: seq } },
+      shortcuts: { overrides: { [overlayBindingId]: seq } },
     });
     syncShortcutPrefsFromSnapshot();
     const resolved = liveResolvedKeymap("macos", shortcutOverrides());
