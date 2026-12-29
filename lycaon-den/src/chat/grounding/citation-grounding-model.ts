@@ -49,6 +49,7 @@ export type CitationGroundingView = {
   checks: CitationGroundingCheckView[];
   hadTraceableWork: boolean;
   evidenceRecords: EvidenceRecordView[];
+  evidenceRecordCount?: number;
 };
 
 export type CitationGroundingCitedEvidenceView = {
@@ -205,5 +206,6 @@ export function buildCitationGroundingView(
     checks,
     hadTraceableWork,
     evidenceRecords: (grounding.evidence_records ?? []).map(mapEvidenceRecord),
+    evidenceRecordCount: grounding.evidence_record_count,
   };
 }

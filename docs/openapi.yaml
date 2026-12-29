@@ -12288,6 +12288,48 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/settings/review/skip-path:
+    post:
+      tags:
+        - settings
+      operationId: skipReviewPath
+      x-person-action: record
+      summary: Narrowly pause or remove exact-path edit review rules for one path
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkipReviewPathRequest'
+      responses:
+        '200':
+          description: Updated edit review settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/settings/file-summaries:
     get:
       tags:
@@ -28041,6 +28083,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        owned_review_paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentReviewRule'
+          description: Rules owned directly by the requested scope (editable layer).
+        inherited_review_paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentReviewRule'
+          description: Read-only rules inherited from lower layers (bundled or global).
+        revision:
+          type: string
+          description: Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
         merged_from:
           type: array
           items:
@@ -28060,6 +28115,26 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        expected_revision:
+          type: string
+          description: Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
+    SkipReviewPathRequest:
+      x-go-generate: true
+      type: object
+      required:
+        - path
+        - mode
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+        tool:
+          type: string
+        mode:
+          type: string
+          enum:
+            - day
+            - always
     VerifySettingsResponse:
       x-go-generate: true
       type: object

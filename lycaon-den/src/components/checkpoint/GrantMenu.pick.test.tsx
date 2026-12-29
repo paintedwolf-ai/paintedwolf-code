@@ -57,6 +57,37 @@ describe("GrantMenu keyboard", () => {
     expect(open()).toBe(false);
     expect(document.activeElement).not.toBe(face);
   });
+
+  it("skips disabled first, middle, and last entries on open and keyboard navigation", async () => {
+    mountMenu({
+      face: { title: "Face" },
+      items: [
+        { id: "first-disabled", title: "First disabled", disabled: true, note: "unavailable" },
+        { id: "b", title: "B" },
+        { id: "mid-disabled", title: "Middle disabled", disabled: true, note: "unavailable" },
+        { id: "d", title: "D" },
+        { id: "last-disabled", title: "Last disabled", disabled: true, note: "unavailable" },
+      ],
+    });
+    const face = screen.getByTestId("approval-grant-face");
+    fireEvent.click(face);
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("b"));
+
+    const steps: Array<[string, string]> = [
+      ["ArrowDown", "d"],
+      ["ArrowDown", "b"],
+      ["ArrowUp", "d"],
+      ["ArrowUp", "b"],
+      ["End", "d"],
+      ["Home", "b"],
+    ];
+    for (const [key, expected] of steps) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      flush();
+      await waitFor(() => expect(focusedOffer()).toBe(expected));
+    }
+  });
 });
 
 describe("GrantMenu face", () => {

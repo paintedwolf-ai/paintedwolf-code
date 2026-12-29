@@ -12,31 +12,71 @@ type Options = {
 export function createSettingsAutoSave(options: Options) {
   const [saving, setSaving] = createSignal(false);
   let syncDepth = 0;
+  let scheduled = false;
+  let inFlight = false;
+  let flushAfterSave = false;
 
-  const scheduler = createCoalescedAsyncScheduler(async () => {
-    if (syncDepth > 0 || !options.isReady() || !options.isDirty() || saving()) {
+  const runSave = async () => {
+    scheduled = false;
+    if (syncDepth > 0 || !options.isReady() || !options.isDirty() || inFlight) {
       return;
     }
+    inFlight = true;
     setSaving(true);
+    let shouldFlush = false;
     try {
       await options.save();
     } finally {
+      inFlight = false;
       setSaving(false);
+      if (flushAfterSave) {
+        flushAfterSave = false;
+        shouldFlush = true;
+      }
     }
-  }, options.delayMs ?? 400);
+    if (shouldFlush) {
+      await runSave();
+    }
+  };
 
-  onCleanup(() => scheduler.cancel());
+  const scheduler = createCoalescedAsyncScheduler(runSave, options.delayMs ?? 400);
+
+  const flush = () => {
+    if (inFlight) {
+      if (scheduled || (syncDepth === 0 && options.isReady() && options.isDirty())) {
+        scheduled = false;
+        scheduler.cancel();
+        flushAfterSave = true;
+      }
+      return;
+    }
+    if (!scheduled) return;
+    scheduled = false;
+    scheduler.cancel();
+    void runSave();
+  };
+
+  onCleanup(() => flush());
 
   return {
     saving,
+    hasPending: () => scheduled,
     schedule: () => {
       if (syncDepth > 0 || !options.isReady() || !options.isDirty()) return;
+      scheduled = true;
       scheduler.schedule();
     },
-    cancel: () => scheduler.cancel(),
+    cancel: () => {
+      scheduled = false;
+      flushAfterSave = false;
+      scheduler.cancel();
+    },
+    flush,
     /** Apply store/local sync without scheduling a trailing save. */
     runSynced: (fn: () => void) => {
       syncDepth++;
+      scheduled = false;
+      flushAfterSave = false;
       scheduler.cancel();
       try {
         fn();
