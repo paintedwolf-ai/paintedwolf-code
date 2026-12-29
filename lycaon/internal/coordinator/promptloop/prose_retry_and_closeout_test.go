@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -200,17 +202,43 @@ func (s stubCloseoutEvidenceReader) WatchMatches(context.Context, string, time.T
 	return nil, nil
 }
 
-func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndRendersStructuredProgress(t *testing.T) {
-	t.Run("lists_only_current_turn_files_and_renders_structured_update_progress", func(t *testing.T) {
+func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgressSnapshot(t *testing.T) {
+	t.Run("uses_stored_snapshot_with_insert_at_start_and_ignores_refused_edits", func(t *testing.T) {
 		ledger := evidence.InitLedger()
 		ledger.Handles["h-old"] = evidence.Record{Path: "earlier_turn.go"}
 		ledger.ByPath["earlier_turn.go"] = []string{"h-old"}
 		ledger.Handles["h-new"] = evidence.Record{Path: "current_turn.go"}
 		ledger.ByPath["current_turn.go"] = []string{"h-new"}
 
+		progStore := progresstest.New(t, "sess-1")
+		progresstest.SeedRows(t, progStore, "sess-1",
+			progress.RowSpec{Label: "Audit auth", State: progress.ProgressStatePending},
+			progress.RowSpec{Label: "Check tests", State: progress.ProgressStatePending},
+		)
+		// Insert at the start and mark the original first row done.
+		if _, err := progStore.Apply(t.Context(), "sess-1", progress.Mutation{
+			Add: []progress.AddRowSpec{{Label: "Verify invariants", State: progress.ProgressStatePending, AfterID: "start"}},
+			Update: []progress.UpdateRowSpec{{
+				ID:    "p1",
+				State: progresstest.State(progress.ProgressStateDone),
+			}},
+		}, progress.ApplyOptions{}); err != nil {
+			t.Fatalf("apply valid progress mutation: %v", err)
+		}
+		// Refused edit targeting a nonexistent row must not alter the stored snapshot.
+		if _, err := progStore.Apply(t.Context(), "sess-1", progress.Mutation{
+			Update: []progress.UpdateRowSpec{{
+				ID:    "p999",
+				Label: progresstest.Label("Refused ghost row"),
+			}},
+		}, progress.ApplyOptions{}); err == nil {
+			t.Fatalf("expected invalid update_progress mutation to be refused")
+		}
+
 		tc := &turnCloseout{
 			Deps: CloseoutDeps{
-				EvidenceLedger: stubCloseoutEvidenceReader{ledger: ledger},
+				EvidenceLedger:   stubCloseoutEvidenceReader{ledger: ledger},
+				ProgressSnapshot: progStore.Snapshot,
 			},
 		}
 		st := &promptLoopTurnState{
@@ -224,21 +252,11 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndRendersStructuredP
 					Role: api.MessageRoleAssistant,
 					ToolCalls: []api.ToolCall{
 						{
-							ID:   "up-1",
+							ID:   "up-refused",
 							Name: toolcontract.ToolUpdateProgress,
 							Args: map[string]any{
 								"replace": []any{
-									map[string]any{"label": "Audit auth", "state": "pending"},
-									map[string]any{"label": "Check tests", "state": "pending"},
-								},
-							},
-						},
-						{
-							ID:   "up-2",
-							Name: toolcontract.ToolUpdateProgress,
-							Args: map[string]any{
-								"update": []any{
-									map[string]any{"id": "p1", "state": "done"},
+									map[string]any{"label": "Refused history edit", "state": "done"},
 								},
 							},
 						},
@@ -255,8 +273,44 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndRendersStructuredP
 		if !strings.Contains(body, "current_turn.go") {
 			t.Fatalf("closing missed current-turn file: %q", body)
 		}
-		if !strings.Contains(body, "- [x] Audit auth") || !strings.Contains(body, "- [ ] Check tests") {
-			t.Fatalf("closing missed structured progress checklist: %q", body)
+		if strings.Contains(body, "Refused history edit") || strings.Contains(body, "Refused ghost row") {
+			t.Fatalf("closing included refused edit: %q", body)
+		}
+		wantChecklist := "- [ ] Verify invariants\n- [x] Audit auth\n- [ ] Check tests"
+		if !strings.Contains(body, wantChecklist) {
+			t.Fatalf("closing checklist = %q, want %q in exact stored order", body, wantChecklist)
+		}
+	})
+
+	t.Run("omits_checklist_when_stored_progress_cannot_be_read", func(t *testing.T) {
+		tc := &turnCloseout{
+			Deps: CloseoutDeps{
+				EvidenceLedger: stubCloseoutEvidenceReader{ledger: evidence.InitLedger()},
+				ProgressSnapshot: func(context.Context, string) (progress.Snapshot, error) {
+					return progress.Snapshot{}, errors.New("progress store unavailable")
+				},
+			},
+		}
+		st := &promptLoopTurnState{
+			history: []api.Message{
+				{Role: api.MessageRoleUser, Content: "audit"},
+				{
+					Role: api.MessageRoleAssistant,
+					ToolCalls: []api.ToolCall{
+						{
+							ID:   "up-1",
+							Name: toolcontract.ToolUpdateProgress,
+							Args: map[string]any{"content": "- [ ] Stale history checklist"},
+						},
+					},
+				},
+			},
+		}
+
+		draft := tc.hostClosingDraft(t.Context(), "sess-1", st)
+		body := draft.Synthesis
+		if strings.Contains(body, "Stale history checklist") || strings.Contains(body, "Checklist") {
+			t.Fatalf("closing rendered checklist when progress store failed: %q", body)
 		}
 	})
 
