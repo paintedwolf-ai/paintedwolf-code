@@ -139,11 +139,13 @@ describe("harness prompt admission", () => {
     const result = window.__harness!.sendPrompt("hello");
     button.disabled = false;
     await vi.advanceTimersByTimeAsync(500);
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(typeof sentOpId).toBe("string");
     expect(await result).toMatchObject({
       ok: true,
       sent: "hello",
       messageId: "message-1",
-      operationId: "op-1",
+      operationId: sentOpId,
     });
     expect(submit).toHaveBeenCalledOnce();
   });
@@ -163,11 +165,12 @@ describe("harness prompt admission", () => {
 
     const pending = window.__harness!.sendPrompt("line1\r\nline2");
     await vi.advanceTimersByTimeAsync(500);
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
     expect(await pending).toMatchObject({
       ok: true,
       sent: "line1\nline2",
       messageId: "message-1",
-      operationId: "op-1",
+      operationId: sentOpId,
     });
     expect(client.sendPrompt).toHaveBeenCalledWith(
       "session-1",
@@ -237,12 +240,13 @@ describe("harness prompt admission", () => {
     document.querySelector('[data-testid="chat-stream"]')!.setAttribute("data-session-id", "session-2");
     resolveAdmission(messagePage([{ id: "message-1", role: "user", content: "hello", seq: 1 }], 1));
     await vi.advanceTimersByTimeAsync(100);
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
     expect(await pending).toMatchObject({
       ok: false,
       phase: "admission",
       submitted: true,
       uncertain: true,
-      operationId: "op-1",
+      operationId: sentOpId,
       messageId: "message-1",
     });
   });
@@ -283,12 +287,13 @@ describe("harness prompt admission", () => {
     setLycaonClientForTest(makeClient());
     resolveAdmission(messagePage([{ id: "message-1", role: "user", content: "hello", seq: 1 }], 1));
     await vi.advanceTimersByTimeAsync(100);
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
     expect(await pending).toMatchObject({
       ok: false,
       phase: "admission",
       submitted: true,
       uncertain: true,
-      operationId: "op-1",
+      operationId: sentOpId,
       messageId: "message-1",
     });
   });
@@ -347,12 +352,13 @@ describe("harness prompt admission", () => {
     const pending = window.__harness!.sendPrompt("hello");
     await vi.advanceTimersByTimeAsync(200);
     const result = await pending;
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
     expect(result).toMatchObject({
       ok: false,
       phase: "admission",
       submitted: true,
       uncertain: true,
-      operationId: "op-1",
+      operationId: sentOpId,
       messageId: "message-1",
     });
     expect(clicks).toHaveBeenCalledOnce();

@@ -99,12 +99,14 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
 
     installHarnessDriver();
     const res = await window.__harness!.sendPrompt("real click prompt");
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(typeof sentOpId).toBe("string");
     expect(res.error).toBeUndefined();
     expect(res).toMatchObject({
       ok: true,
       sent: "real click prompt",
       messageId: "real-click-msg",
-      operationId: "op-real-click",
+      operationId: sentOpId,
     });
     expect(client.sendPrompt).toHaveBeenCalledOnce();
   });
