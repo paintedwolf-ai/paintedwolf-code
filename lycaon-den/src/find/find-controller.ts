@@ -10,6 +10,7 @@ import {
 import {
   collapsedRevealHostsContaining,
   getFindRevealHost,
+  listFindRevealHosts,
   resetFindRevealHostsForTests,
   type FindRevealHost,
 } from "./find-reveal.ts";
@@ -68,6 +69,7 @@ const [caseSensitive, setCaseSensitiveInternal] = createFindField(false);
 const [matches, setMatches] = createFindField<FindMatch[]>([]);
 const [activeIndex, setActiveIndex] = createFindField(-1);
 const [collapsedCount, setCollapsedCount] = createFindField(0);
+const [incomplete, setIncomplete] = createFindField(false);
 const [activeViewId, setActiveViewId] = createFindField<string | null>(null);
 const [primaryViewId, setPrimaryViewId] = createFindField<string | null>(null);
 const [scopeActive, setScopeActive] = createFindField(false);
@@ -109,6 +111,7 @@ export const findController = {
   matches,
   activeIndex,
   collapsedCount,
+  incomplete,
   activeViewId,
   primaryViewId,
   scopeActive,
@@ -146,11 +149,11 @@ function syncCmCount(): void {
   setCmCount(cmProvider.count());
 }
 
-export function findMatchCount(): FindMatchCount & { collapsed: number } {
+export function findMatchCount(): FindMatchCount & { collapsed: number; incomplete: boolean } {
   const view = resolveActiveView();
   if (viewProvider(view) === "codemirror") {
     const c = cmCount();
-    return { ...c, collapsed: 0 };
+    return { ...c, collapsed: 0, incomplete: false };
   }
   const list = matches();
   const capped = list.length >= FIND_MATCH_COUNT_CAP;
@@ -159,23 +162,26 @@ export function findMatchCount(): FindMatchCount & { collapsed: number } {
     activeIndex: activeIndex(),
     capped,
     collapsed: collapsedCount(),
+    incomplete: incomplete(),
   };
 }
 
-/** Render `3 of 47` · `No results` · `999+` (and collapsed suffix for DOM). */
+/** Render `3 of 47` · `No results` · `999+` (and collapsed/incomplete suffixes for DOM). */
 export function formatFindCountLabel(count: {
   total: number;
   activeIndex: number;
   capped: boolean;
   collapsed?: number;
+  incomplete?: boolean;
 }): string {
-  if (count.capped) return "999+";
-  if (count.total === 0) return "No results";
+  const suffix = count.incomplete ? " · incomplete" : "";
+  if (count.capped) return `999+${suffix}`;
+  if (count.total === 0) return `No results${suffix}`;
   const n = count.activeIndex >= 0 ? count.activeIndex + 1 : 0;
   const base = `${n} of ${count.total}`;
   const collapsed = count.collapsed ?? 0;
-  if (collapsed <= 0) return base;
-  return `${base} · ${collapsed} in collapsed`;
+  const collapsedSuffix = collapsed > 0 ? ` · ${collapsed} in collapsed` : "";
+  return `${base}${collapsedSuffix}${suffix}`;
 }
 
 export function findSupportsScope(): boolean {
@@ -605,6 +611,14 @@ function detachViewObservers(): void {
   cancelRepaint();
 }
 
+function hasIncompleteRevealHost(root: HTMLElement): boolean {
+  return listFindRevealHosts().some((host) => {
+    if (!host.isIncomplete?.()) return false;
+    const el = host.hostEl();
+    return !!el && (root === el || root.contains(el));
+  });
+}
+
 function recompute(opts?: {
   scroll?: boolean;
   preferHostId?: string;
@@ -624,6 +638,7 @@ function recompute(opts?: {
     setMatches([]);
     setActiveIndex(-1);
     setCollapsedCount(0);
+    setIncomplete(false);
     return;
   }
   const prev = activeIndex();
@@ -637,6 +652,7 @@ function recompute(opts?: {
     setMatches(next.matches);
     setActiveIndex(idx);
     setCollapsedCount(countCollapsed(next.matches));
+    setIncomplete(hasIncompleteRevealHost(root));
 
     if (opts?.activate) {
       const match = next.matches[idx];
@@ -971,6 +987,7 @@ export function resetFindControllerForTests(): void {
   setMatches([]);
   setActiveIndex(-1);
   setCollapsedCount(0);
+  setIncomplete(false);
   setActiveViewId(null);
   setPrimaryViewId(null);
   setScopeActive(false);

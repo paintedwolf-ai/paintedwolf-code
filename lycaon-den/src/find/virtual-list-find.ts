@@ -17,14 +17,20 @@ export function bindVirtualListFind<T>(options: {
 }) {
   type Match = VirtualListMatch & { index: number };
   let currentMatches: Match[] = [];
+  let currentIncomplete = false;
   const [matchesRevision, bumpMatchesRevision] = createSignal(0);
   const matches = () => {
     void matchesRevision();
     return currentMatches;
   };
-  const setMatches = (next: Match[]) => {
+  const isIncomplete = () => {
+    void matchesRevision();
+    return currentIncomplete;
+  };
+  const setResults = (next: Match[], incomplete: boolean) => {
     // Find recomputes immediately after a search publishes its matches.
     currentMatches = next;
+    currentIncomplete = incomplete;
     bumpMatchesRevision((revision) => revision + 1);
   };
   let active = -1;
@@ -39,6 +45,7 @@ export function bindVirtualListFind<T>(options: {
     const { host, ownsCorpus } = binding;
     return registerFindRevealHost({ id, ownsCorpus, hostEl: () => host,
       isCollapsed: () => false, revealForFind: () => () => {}, remoteMatches: matches,
+      isIncomplete,
       revealRemoteMatch: index => {
         if (active === index) return;
         active = index;
@@ -51,22 +58,30 @@ export function bindVirtualListFind<T>(options: {
     isOpen: findController.isOpen(), items: options.items(), enabled: options.enabled(),
   }), ({ query, sensitive, isOpen, items, enabled }) => {
     active = -1;
-    setMatches([]);
+    setResults([], false);
     if (!query || !isOpen || !enabled) return;
     const abort = new AbortController();
     const timer = setTimeout(() => {
       void (async () => {
         const found: Match[] = [];
+        let hadError = false;
         for (let index = 0; index < items.length && found.length < 10000; index++) {
           if (abort.signal.aborted) return;
           const item = items[index]!;
-          const matches = options.search ? await options.search(item, query, sensitive, abort.signal) :
-            findLiteralOffsets(options.corpus?.(item) ?? "", query, sensitive, 10000 - found.length).map(match => ({ from: match.start, to: match.start + match.length }));
-          found.push(...matches.slice(0, 10000 - found.length).map(match => ({ ...match, index })));
+          try {
+            const matches = options.search
+              ? await options.search(item, query, sensitive, abort.signal)
+              : findLiteralOffsets(options.corpus?.(item) ?? "", query, sensitive, 10000 - found.length).map(match => ({ from: match.start, to: match.start + match.length }));
+            found.push(...matches.slice(0, 10000 - found.length).map(match => ({ ...match, index })));
+          } catch {
+            if (abort.signal.aborted) return;
+            hadError = true;
+          }
         }
         if (abort.signal.aborted) return;
-        setMatches(found); untrack(refreshFindResults);
-      })().catch(() => { /* A content read exposes its own error when opened. */ });
+        setResults(found, hadError);
+        untrack(refreshFindResults);
+      })();
     }, 120);
     return () => { clearTimeout(timer); abort.abort(); };
   });
