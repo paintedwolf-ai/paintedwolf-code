@@ -63,6 +63,12 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			if len(r.Arguments) > 0 {
 				errs = append(errs, fmt.Errorf("record relation %s: visible column %s follows an argument", name, col.Name))
 			}
+			if col.Type != "TEXT" && col.Type != "INTEGER" {
+				errs = append(errs, fmt.Errorf("record relation %s: visible column %s has unsupported type %q", name, col.Name, col.Type))
+			}
+			if col.Name == "untrusted" && (col.Type != "INTEGER" || !col.Required) {
+				errs = append(errs, fmt.Errorf("record relation %s: untrusted marker column must be INTEGER NOT NULL (got type %q required=%t)", name, col.Type, col.Required))
+			}
 			r.Columns = append(r.Columns, col.Name)
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
