@@ -116,9 +116,11 @@ func seedTerminalWorkerTask(t *testing.T, q *SQLQueue, status api.WorkerStatus) 
 			t.Fatalf("fail won=%v err=%v", won, failErr)
 		}
 	case api.WorkerStatusCanceled:
-		canceled, cancelErr := q.Cancel(ctx, id, "stopped by operator")
-		if cancelErr != nil || !canceled {
-			t.Fatalf("cancel ok=%v err=%v", canceled, cancelErr)
+		if cancelErr := q.Cancel(ctx, id, &api.WorkerResult{
+			Status:   string(api.WorkerSummaryStatusCanceled),
+			Response: "stopped by operator",
+		}); cancelErr != nil {
+			t.Fatalf("cancel err=%v", cancelErr)
 		}
 	default:
 		t.Fatalf("unsupported status %q", status)
