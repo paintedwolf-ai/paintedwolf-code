@@ -20,4 +20,30 @@ describe("local-data-actions", () => {
     expect(client.getWebResearchIndex).toHaveBeenCalled();
     expect(status.docs).toBe(0);
   });
+
+  it("throws and skips refresh when a clear result item failed", async () => {
+    const client = {
+      clearLocalData: vi.fn().mockResolvedValue({
+        results: [{ id: "web_index", ok: false, code: "busy", message: "index locked" }],
+      }),
+      getWebResearchIndex: vi.fn(),
+    };
+
+    await expect(clearWebIndexViaLocalData(client as never)).rejects.toThrow(
+      "index locked",
+    );
+    expect(client.getWebResearchIndex).not.toHaveBeenCalled();
+  });
+
+  it("throws when web_index completion is missing from clear results", async () => {
+    const client = {
+      clearLocalData: vi.fn().mockResolvedValue({ results: [] }),
+      getWebResearchIndex: vi.fn(),
+    };
+
+    await expect(clearWebIndexViaLocalData(client as never)).rejects.toThrow(
+      "did not report completion",
+    );
+    expect(client.getWebResearchIndex).not.toHaveBeenCalled();
+  });
 });
