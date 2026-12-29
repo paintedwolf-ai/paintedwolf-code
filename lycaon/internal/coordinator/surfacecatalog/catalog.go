@@ -143,6 +143,9 @@ func validate(rows map[string]Surface) (Catalog, error) {
 		if id == "" {
 			return Catalog{}, fmt.Errorf("coordinator surfaces: empty surface id")
 		}
+		if _, dup := out.rows[id]; dup {
+			return Catalog{}, fmt.Errorf("coordinator surfaces: duplicate surface id %q", id)
+		}
 		if _, err := toolcontract.NewCommandEffects(row.CommandEffects...); err != nil {
 			return Catalog{}, fmt.Errorf("coordinator surface %q command effects: %w", id, err)
 		}

@@ -534,3 +534,133 @@ func TestPythonRetryWithDifferentPurposeClearsEarlierFailure(t *testing.T) {
 		t.Fatalf("expected py-fail retired as resolved, got (%v, %v)", state, ok)
 	}
 }
+
+func TestStaleRevisionPassDoesNotResolveCheckWithSameArgsDigest(t *testing.T) {
+	args := map[string]any{"command": "go test ./...", "cwd": "repo", "verification": true}
+	digest, err := invocation.ToolArgsDigest("command", args)
+	if err != nil {
+		t.Fatalf("ToolArgsDigest: %v", err)
+	}
+
+	failedNewRev := receiptMessage(receiptSpec{
+		batch:    "b1",
+		call:     "check-new-fail",
+		tool:     "command",
+		digest:   digest,
+		status:   api.InvocationStatusCompleted,
+		verdict:  api.SourceVerdictFailed,
+		revision: "rev-2",
+		root:     "root-a",
+		args:     args,
+	})
+	stalePass := receiptMessage(receiptSpec{
+		batch:    "b2",
+		call:     "check-stale-pass",
+		tool:     "command",
+		digest:   digest,
+		status:   api.InvocationStatusCompleted,
+		verdict:  api.SourceVerdictPassed,
+		revision: "rev-1",
+		root:     "root-a",
+		args:     args,
+	})
+
+	afterStale := projectExecutionState([]api.Message{failedNewRev, stalePass}, "")
+	if !afterStale.Recovery {
+		t.Fatalf("stale-revision pass cleared failed check on newer revision: %+v", afterStale)
+	}
+	if state, ok := retiredState(afterStale, "check-new-fail"); ok && state == reminderResolved {
+		t.Fatalf("check-new-fail was resolved by stale revision pass: %+v", afterStale.Retired)
+	}
+
+	wrongRootPass := receiptMessage(receiptSpec{
+		batch:    "b3",
+		call:     "check-other-root-pass",
+		tool:     "command",
+		digest:   digest,
+		status:   api.InvocationStatusCompleted,
+		verdict:  api.SourceVerdictPassed,
+		revision: "rev-2",
+		root:     "root-b",
+		args:     args,
+	})
+	afterWrongRoot := projectExecutionState([]api.Message{failedNewRev, wrongRootPass}, "")
+	if !afterWrongRoot.Recovery {
+		t.Fatalf("different-root pass cleared failed check: %+v", afterWrongRoot)
+	}
+
+	matchingPass := receiptMessage(receiptSpec{
+		batch:    "b4",
+		call:     "check-matching-pass",
+		tool:     "command",
+		digest:   digest,
+		status:   api.InvocationStatusCompleted,
+		verdict:  api.SourceVerdictPassed,
+		revision: "rev-2",
+		root:     "root-a",
+		args:     args,
+	})
+	afterMatch := projectExecutionState([]api.Message{failedNewRev, matchingPass}, "")
+	if afterMatch.Recovery {
+		t.Fatalf("matching revision and root pass did not clear failed check: %+v", afterMatch)
+	}
+	if state, ok := retiredState(afterMatch, "check-new-fail"); !ok || state != reminderResolved {
+		t.Fatalf("expected check-new-fail resolved on matching pass, got (%v, %v)", state, ok)
+	}
+}
+
+func TestDifferentLongScriptsWithSameFirstActivityDoNotRetireEachOther(t *testing.T) {
+	scriptA := "cat <<'EOF' > run_capture.py\n" + strings.Repeat("print('alpha')\n", 40) + "EOF\npython3 run_capture.py --alpha"
+	scriptB := "cat <<'EOF' > run_capture.py\n" + strings.Repeat("print('beta')\n", 40) + "EOF\npython3 run_capture.py --beta"
+	argsA := map[string]any{"command": scriptA, "cwd": "repo"}
+	argsB := map[string]any{"command": scriptB, "cwd": "repo"}
+	digestA, err := invocation.ToolArgsDigest("command", argsA)
+	if err != nil {
+		t.Fatalf("ToolArgsDigest(A): %v", err)
+	}
+	digestB, err := invocation.ToolArgsDigest("command", argsB)
+	if err != nil {
+		t.Fatalf("ToolArgsDigest(B): %v", err)
+	}
+	if digestA == digestB {
+		t.Fatalf("distinct scripts produced identical digest: %s", digestA)
+	}
+
+	rejectedA := receiptMessage(receiptSpec{
+		batch:  "b1",
+		call:   "script-a-reject",
+		tool:   "command",
+		digest: digestA,
+		status: api.InvocationStatusRejected,
+		code:   "PROGRESS_MISSING",
+		args:   argsA,
+	})
+	rejectedA.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+		ID:              "prog-a",
+		ParentReceiptID: rejectedA.ToolResult.Invocation.ID,
+		State:           api.CommandProgramStateRejected,
+		StopCode:        "PROGRESS_MISSING",
+		Activities:      []api.CommandActivity{{Subject: "cat <<EOF ... > run_capture.py"}},
+	}
+
+	completedB := receiptMessage(receiptSpec{
+		batch:   "b2",
+		call:    "script-b-ok",
+		tool:    "command",
+		digest:  digestB,
+		status:  api.InvocationStatusCompleted,
+		verdict: api.SourceVerdictPassed,
+		args:    argsB,
+	})
+	completedB.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+		ID:              "prog-b",
+		ParentReceiptID: completedB.ToolResult.Invocation.ID,
+		State:           api.CommandProgramStateCompleted,
+		Activities:      []api.CommandActivity{{Subject: "cat <<EOF ... > run_capture.py", CompletedEffects: 1}},
+	}
+
+	got := projectExecutionState([]api.Message{rejectedA, completedB}, "")
+	if !sameCalls(got.Operations, "script-a-reject") {
+		t.Fatalf("different long script sharing first activity retired earlier rejection: ops=%+v retired=%+v", got.Operations, got.Retired)
+	}
+}

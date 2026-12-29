@@ -212,7 +212,7 @@ func withoutRetiredOperations(operations []executionStateRow, completed executio
 		samePath := toolcontract.ChangesFiles(completed.Tool) && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
 		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
 		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
-			(row.Command != "" && row.Command == completed.Command || resolvesExecution(row, completed))
+			(row.rawCommand != "" && row.rawCommand == completed.rawCommand || resolvesExecution(row, completed))
 		if samePath || sameOperation || sameCommand {
 			row.State = reminderResolved
 			resolved = append(resolved, row)
@@ -265,6 +265,12 @@ func resolvesExecution(failed, later executionStateRow) bool {
 	if later.failed || !later.completed || !later.Invoked {
 		return false
 	}
+	if failed.check {
+		return later.check && later.SourceVerdict == api.SourceVerdictPassed &&
+			later.rawCommand != "" && later.rawCommand == failed.rawCommand && later.rawCwd == failed.rawCwd &&
+			later.rawRevision != "" && later.rawRevision == later.priorRevision &&
+			later.rawRoot != "" && (failed.rawRoot == "" || later.rawRoot == failed.rawRoot)
+	}
 	if failed.ArgsDigest != "" && later.Tool == failed.Tool && later.ArgsDigest == failed.ArgsDigest {
 		return true
 	}
@@ -272,10 +278,7 @@ func resolvesExecution(failed, later executionStateRow) bool {
 		failed.rawCommand != "" && later.rawCommand == failed.rawCommand {
 		return true
 	}
-	return failed.check && later.check && later.SourceVerdict == api.SourceVerdictPassed &&
-		later.rawCommand != "" && later.rawCommand == failed.rawCommand && later.rawCwd == failed.rawCwd &&
-		later.rawRevision != "" && later.rawRevision == later.priorRevision &&
-		later.rawRoot != "" && (failed.rawRoot == "" || later.rawRoot == failed.rawRoot)
+	return false
 }
 
 // boundedExecutionRows keeps the row cap, preferring live failures so a burst

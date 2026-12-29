@@ -115,6 +115,30 @@ func TestBoundPolicyRemovalRequiresAFreshRequest(t *testing.T) {
 	testutil.FailErr(t, "admit fresh request", fresh(t.Context(), []agentpolicy.Target{{RootID: root.ID, Path: "file.go", Mutation: true}}))
 }
 
+func TestBoundPolicyUnavailableReportsActualFailingMutationPath(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	first, second := roots.roots[0], roots.roots[1]
+	writePolicy(t, first.Path, "AGENTS.md", "Source policy")
+	// A symlinked AGENTS.md in the second root makes policy observation fail for that root.
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	testutil.FailErr(t, "write outside file", os.WriteFile(outside, []byte("outside"), 0o600))
+	testutil.FailErr(t, "symlink second root policy", os.Symlink(outside, filepath.Join(second.Path, "AGENTS.md")))
+
+	check, err := bindPolicyRequest(m, t.Context(), sess, nil)
+	testutil.FailErr(t, "bind policy check", err)
+	err = check(t.Context(), []agentpolicy.Target{
+		{RootID: first.ID, Path: "first.go", Mutation: true},
+		{RootID: second.ID, Path: "second.go", Mutation: true},
+	})
+	var rejection *toolrejection.ToolReject
+	if !errors.As(err, &rejection) || rejection.Code.String() != "POLICY_CONTEXT_UNAVAILABLE" {
+		t.Fatalf("policy rejection = %v, want POLICY_CONTEXT_UNAVAILABLE", err)
+	}
+	if gotPath, _ := rejection.Data["path"].(string); gotPath != "second.go" {
+		t.Fatalf("unavailable path = %q, want %q (data=%+v)", gotPath, "second.go", rejection.Data)
+	}
+}
+
 func bindPolicyRequest(m *Service, ctx context.Context, sess *api.Session, messages []api.Message) (tools.AgentPolicyCheck, error) {
 	binding, err := m.PrepareBinding(ctx, sess, messages)
 	if err != nil || binding == nil {

@@ -103,7 +103,38 @@ func (m *Service) HandlesRunning(sessionID string, handles []string) bool {
 			return true
 		}
 	}
+	for _, h := range deliverableFinishedHeldHandles(m.Held, sessionID, handles) {
+		if _, published := m.Report(sessionID, h); !published {
+			return true
+		}
+	}
 	return false
+}
+
+func deliverableFinishedHeldHandles(reg *heldcall.Registry, sessionID string, handles []string) []string {
+	if reg == nil {
+		return nil
+	}
+	var filter map[string]struct{}
+	if len(handles) > 0 {
+		filter = make(map[string]struct{}, len(handles))
+		for _, handle := range handles {
+			filter[handle] = struct{}{}
+		}
+	}
+	var finished []string
+	for _, item := range reg.List(sessionID) {
+		if item.Running {
+			continue
+		}
+		if filter != nil {
+			if _, ok := filter[item.Handle]; !ok {
+				continue
+			}
+		}
+		finished = append(finished, item.Handle)
+	}
+	return finished
 }
 
 // heldCallOutput describes a held call for a client that asks for its output.
