@@ -115,7 +115,7 @@ func validateThinkingRequest(profile providerprofile.Profile, entry modelinfo.En
 	if err := validateThinkingOverride(override); err != nil {
 		return fail(err)
 	}
-	capabilities := modelcall.ResolveThinkingCapabilities(profile, entry, override.Model)
+	capabilities := modelcall.ResolveThinkingCapabilitiesWith(req.EffectiveCatalogRules(), profile, entry, override.Model)
 	if err := acceptsThinkingCapabilities(capabilities, override); err != nil {
 		return fail(err)
 	}

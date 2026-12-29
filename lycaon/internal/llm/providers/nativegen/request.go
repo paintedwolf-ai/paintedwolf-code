@@ -71,10 +71,11 @@ func prepareRender(req modelcall.CompletionRequest) (renderRequest, error) {
 		return renderRequest{}, errors.New("native generation: unsupported tool protocol")
 	}
 	result := renderRequest{Tools: make([]renderTool, 0, len(req.Tools))}
-	for _, tool := range req.Tools {
+	for _, raw := range req.Tools {
 		if !req.ToolsCallable() || req.ResponseFormat != nil {
 			break
 		}
+		tool := providerwire.ProjectToolMetaForModel(raw)
 		if tool.Name == "" {
 			return renderRequest{}, errors.New("native generation: unnamed tool")
 		}

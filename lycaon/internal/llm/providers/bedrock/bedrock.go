@@ -460,7 +460,8 @@ func bedrockToolConfig(metas []tools.ToolMeta) *brtypes.ToolConfiguration {
 		return nil
 	}
 	out := make([]brtypes.Tool, 0, len(metas))
-	for _, t := range metas {
+	for _, raw := range metas {
+		t := providerwire.ProjectToolMetaForModel(raw)
 		schema := t.ArgsSchema
 		if schema == nil {
 			schema = map[string]any{"type": "object"}
