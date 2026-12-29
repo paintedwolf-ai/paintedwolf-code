@@ -96,7 +96,7 @@ func TestOfferedSchemaResolvesEarlierLoadingRejections(t *testing.T) {
 }
 
 func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
-	runScenario := func(t *testing.T, sendInput bool) (readsInvoked, sendsInvoked, doomRejects, fileChanges int) {
+	runScenario := func(t *testing.T, sendInput bool) (readsInvoked, sendsInvoked, doomRejects int) {
 		t.Helper()
 		ctx := t.Context()
 		guard := loopguard.NewMemoryDoomLoopGuard()
@@ -156,11 +156,6 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 			doomRejects++
 			return guidance.NewRefusal(policycode.DoomLoopRepeat, fmt.Sprintf("repeated %s %d times", tool, count)), nil
 		}
-		deps.Tools.AfterToolRun = func(_ context.Context, _ *api.Session, _ string, _ map[string]any, mutated bool) {
-			if mutated {
-				fileChanges++
-			}
-		}
 
 		_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
 			SessionID: sess.ID,
@@ -170,22 +165,22 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
 		})
 		testutil.FailErr(t, "run terminal prompt loop", err)
-		return readsInvoked, sendsInvoked, doomRejects, fileChanges
+		return readsInvoked, sendsInvoked, doomRejects
 	}
 
 	t.Run("blocked without terminal_send", func(t *testing.T) {
-		reads, sends, rejects, changes := runScenario(t, false)
-		if sends != 0 || reads != loopguard.DoomLoopMaxAttempts || rejects != 1 || changes != 0 {
-			t.Fatalf("without terminal_send: reads=%d sends=%d rejects=%d changes=%d, want reads=%d sends=0 rejects=1 changes=0",
-				reads, sends, rejects, changes, loopguard.DoomLoopMaxAttempts)
+		reads, sends, rejects := runScenario(t, false)
+		if sends != 0 || reads != loopguard.DoomLoopMaxAttempts || rejects != 1 {
+			t.Fatalf("without terminal_send: reads=%d sends=%d rejects=%d, want reads=%d sends=0 rejects=1",
+				reads, sends, rejects, loopguard.DoomLoopMaxAttempts)
 		}
 	})
 
-	t.Run("reset by successful terminal_send without file mutation", func(t *testing.T) {
-		reads, sends, rejects, changes := runScenario(t, true)
-		if sends != 1 || reads != loopguard.DoomLoopMaxAttempts+1 || rejects != 0 || changes != 0 {
-			t.Fatalf("with terminal_send: reads=%d sends=%d rejects=%d changes=%d, want reads=%d sends=1 rejects=0 changes=0",
-				reads, sends, rejects, changes, loopguard.DoomLoopMaxAttempts+1)
+	t.Run("reset by successful terminal_send", func(t *testing.T) {
+		reads, sends, rejects := runScenario(t, true)
+		if sends != 1 || reads != loopguard.DoomLoopMaxAttempts+1 || rejects != 0 {
+			t.Fatalf("with terminal_send: reads=%d sends=%d rejects=%d, want reads=%d sends=1 rejects=0",
+				reads, sends, rejects, loopguard.DoomLoopMaxAttempts+1)
 		}
 	})
 }

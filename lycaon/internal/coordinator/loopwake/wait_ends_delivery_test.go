@@ -13,9 +13,9 @@ import (
 func TestDeliverEndedWaitsRetainsUnsavedWaitsOnFailureWithoutDuplicatingFirst(t *testing.T) {
 	deliveries := &WaitDeliveries{}
 	sessionID := "session-wait-ends"
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w1", Summary: "first wait"})
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w2", Summary: "second wait"})
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w3", Summary: "third wait"})
+	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w1", Report: "first wait"})
+	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w2", Report: "second wait"})
+	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w3", Report: "third wait"})
 
 	saveErr := errors.New("transcript append failed")
 	var saved []string
@@ -50,7 +50,7 @@ func TestDeliverEndedWaitsRetainsUnsavedWaitsOnFailureWithoutDuplicatingFirst(t 
 func TestDeliverEndedWaitsDistinguishesIdenticalContentEntries(t *testing.T) {
 	deliveries := &WaitDeliveries{}
 	sessionID := "session-equal-waits"
-	identical := awaitstore.Condition{Kind: "process_exit", Handle: "proc-1", Summary: "exited 0"}
+	identical := awaitstore.Condition{Kind: "process_exit", Handle: "proc-1", Report: "exited 0"}
 	deliveries.rememberEndedWait(sessionID, identical)
 	deliveries.rememberEndedWait(sessionID, identical)
 
