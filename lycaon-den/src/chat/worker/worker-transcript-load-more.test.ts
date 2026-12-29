@@ -64,12 +64,15 @@ describe("worker transcript edge in reach", () => {
       return frames.length;
     });
     const caf = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+    const drainMicrotasks = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
     const flushFrames = async (limit = 5) => {
+      await drainMicrotasks();
       for (let i = 0; i < limit && frames.length > 0; i++) {
         const batch = frames.splice(0, frames.length);
         for (const cb of batch) cb(performance.now());
-        await Promise.resolve();
-        await Promise.resolve();
+        await drainMicrotasks();
       }
     };
 
