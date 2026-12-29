@@ -77,4 +77,66 @@ describe("bindReaderFind", () => {
       dispose();
     }
   });
+
+  it("tracks the last requested match across 0, 1, 0 when reveal 1 finishes late", async () => {
+    vi.useFakeTimers();
+    const hostEl = document.createElement("div");
+    const access = {
+      search: vi.fn(async () => ({
+        matches: [
+          { row: 10, from: 0, to: 6 },
+          { row: 20, from: 0, to: 6 },
+        ],
+      })),
+    } as unknown as SourceReaderAccess;
+
+    let resolveSecond!: () => void;
+    const reveal = vi.fn((row: number) => {
+      if (row === 20) {
+        return new Promise<void>((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    let dispose!: () => void;
+    createRoot((end) => {
+      dispose = end;
+      bindReaderFind({
+        access: () => access,
+        host: () => hostEl,
+        reveal,
+      });
+    });
+
+    try {
+      flush();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(capturedReveal).toBeDefined();
+
+      // Reveal 0 (resolves immediately).
+      capturedReveal!(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reveal).toHaveBeenCalledTimes(1);
+      expect(reveal).toHaveBeenLastCalledWith(10, { row: 10, from: 0, to: 6 });
+
+      // Reveal 1 (pending), then immediately go back to 0 before 1 resolves.
+      capturedReveal!(1);
+      capturedReveal!(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reveal).toHaveBeenCalledTimes(3);
+      expect(reveal).toHaveBeenLastCalledWith(10, { row: 10, from: 0, to: 6 });
+
+      // Late completion of 1 must not prevent a subsequent jump to 1 or corrupt requested state.
+      resolveSecond();
+      await vi.advanceTimersByTimeAsync(0);
+      capturedReveal!(0);
+      expect(reveal).toHaveBeenCalledTimes(3);
+      capturedReveal!(1);
+      expect(reveal).toHaveBeenCalledTimes(4);
+    } finally {
+      dispose();
+    }
+  });
 });
