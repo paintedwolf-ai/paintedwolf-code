@@ -168,7 +168,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	hasOutput := out.Content != "" || len(out.ToolCalls) > 0
 	if !hasOutput && failure.IsOutputLimitFinishReason(wire.Candidates[0].FinishReason) {
 		entry, _ := p.ModelEntry(model)
-		return out, modelcall.NewOutputTruncatedError(p.id, model, wire.Candidates[0].FinishReason, out.Usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, out.ToolCalls)
+		return out, modelcall.NewOutputTruncatedError(p.id, model, wire.Candidates[0].FinishReason, out.Usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, out.ToolCalls, out.ToolArgsDiagnostics)
 	}
 	if err := vertexExpressEmptyOutputErr(p.id, model, wire.Candidates[0].FinishReason, hasOutput); err != nil {
 		return out, err
@@ -291,7 +291,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 		if !sawOutput && failure.IsOutputLimitFinishReason(finishReason) {
 			entry, _ := p.ModelEntry(model)
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Err:          modelcall.NewOutputTruncatedError(p.id, model, finishReason, usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, toolCalls),
+				Err:          modelcall.NewOutputTruncatedError(p.id, model, finishReason, usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, toolCalls, nil),
 				Usage:        usage,
 				FinishReason: finishReason,
 				Done:         true,
