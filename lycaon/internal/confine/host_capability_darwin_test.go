@@ -85,6 +85,7 @@ func runDarwinHostCapProbe(t *testing.T, self string, c confine.Confinement, con
 		testutil.FailErr(t, "build confined host capability probe", err)
 	}
 	defer cleanup()
+	cmd.Env = append(cmd.Environ(), hostCapProbeStdinEnv+"=1")
 	cmd.Stdin = bytes.NewReader(payload)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -123,4 +124,18 @@ func verifyPlatformHostCapabilities(t *testing.T, self string, c confine.Confine
 			}
 		})
 	}
+
+	t.Run("privilege-escalation/sudo-version", func(t *testing.T) {
+		const sudoBin = "/usr/bin/sudo"
+		if _, err := os.Stat(sudoBin); err != nil {
+			t.Skipf("%s absent: %v", sudoBin, err)
+		}
+		unconfinedOut, err := exec.CommandContext(t.Context(), sudoBin, "-V").CombinedOutput()
+		if err != nil {
+			t.Fatalf("unconfined %s -V must succeed as OS control: %v (%q)", sudoBin, err, string(unconfinedOut))
+		}
+		if code, out := confinedRun(t, self, c, sudoBin, "-V"); code == 0 {
+			t.Fatalf("confined %s -V must be refused by the Seatbelt sandbox; exit=0 out=%q", sudoBin, out)
+		}
+	})
 }

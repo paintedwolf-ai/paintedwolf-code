@@ -13,7 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-const hostCapProbeTestFlag = "-test.run=^TestHostCapabilityProbeProcess$"
+const (
+	hostCapProbeTestFlag = "-test.run=^TestHostCapabilityProbeProcess$"
+	hostCapProbeStdinEnv = "PW_HOST_CAP_PROBE_STDIN"
+)
 
 type hostCapProbeRequest struct {
 	Probe       string `json:"probe"`
@@ -21,7 +24,7 @@ type hostCapProbeRequest struct {
 }
 
 func readParentHostCapProbeRequest(r io.Reader) (hostCapProbeRequest, bool) {
-	if r == nil {
+	if os.Getenv(hostCapProbeStdinEnv) != "1" || r == nil {
 		return hostCapProbeRequest{}, false
 	}
 	if f, ok := r.(*os.File); ok {

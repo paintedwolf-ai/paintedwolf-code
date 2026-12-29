@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -50,50 +51,54 @@ func TestHostCapabilityProbeProcess(t *testing.T) {
 	}
 }
 
-func runLinuxHostCapProbe(t *testing.T, self string, c confine.Confinement, confined bool, probe string) (int, string) {
+func runLinuxHostCapProbe(t *testing.T, self string, c confine.Confinement, confined bool, probe string) (syscall.WaitStatus, string) {
 	t.Helper()
 	testBin, err := os.Executable()
 	testutil.FailErr(t, "locate test executable", err)
 	payload := encodeHostCapProbeRequest(t, hostCapProbeRequest{Probe: probe})
 
+	var cmd *exec.Cmd
+	var cleanup func()
 	if !confined {
-		cmd := exec.CommandContext(t.Context(), testBin, hostCapProbeTestFlag)
-		cmd.Stdin = bytes.NewReader(payload)
-		out, _ := cmd.CombinedOutput()
-		return cmd.ProcessState.ExitCode(), string(out)
+		cmd = exec.CommandContext(t.Context(), testBin, hostCapProbeTestFlag)
+		cleanup = func() {}
+	} else {
+		c.Roots = liveBoundaryRoots(c.Roots...)
+		cmd, cleanup, err = confinetest.Command(t.Context(), self, testBin, []string{hostCapProbeTestFlag}, c)
+		testutil.FailErr(t, "build confined host capability probe", err)
 	}
-
-	c.Roots = liveBoundaryRoots(c.Roots...)
-	cmd, cleanup, err := confinetest.Command(t.Context(), self, testBin, []string{hostCapProbeTestFlag}, c)
-	testutil.FailErr(t, "build confined host capability probe", err)
 	defer cleanup()
+	cmd.Env = append(cmd.Environ(), hostCapProbeStdinEnv+"=1")
 	cmd.Stdin = bytes.NewReader(payload)
 	out, _ := cmd.CombinedOutput()
-	return cmd.ProcessState.ExitCode(), string(out)
+	if cmd.ProcessState == nil {
+		t.Fatalf("linux host capability probe %q (confined=%v) did not start: %s", probe, confined, string(out))
+	}
+	return cmd.ProcessState.Sys().(syscall.WaitStatus), string(out)
 }
 
 func verifyPlatformHostCapabilities(t *testing.T, self string, c confine.Confinement, _ string) {
 	t.Helper()
 	for _, probe := range []string{"reboot", "mount"} {
 		t.Run("seccomp/"+probe, func(t *testing.T) {
-			unconfinedCode, unconfinedOut := runLinuxHostCapProbe(t, self, c, false, probe)
-			if unconfinedCode != 0 || !strings.Contains(unconfinedOut, "os-refused:") {
-				t.Fatalf("unconfined %s control did not reach OS refusal: exit=%d out=%q", probe, unconfinedCode, unconfinedOut)
+			unconfinedStatus, unconfinedOut := runLinuxHostCapProbe(t, self, c, false, probe)
+			if !unconfinedStatus.Exited() || unconfinedStatus.ExitStatus() != 0 || !strings.Contains(unconfinedOut, "os-refused:") {
+				t.Fatalf("unconfined %s control did not reach OS refusal: status=%v out=%q", probe, unconfinedStatus, unconfinedOut)
 			}
-			confinedCode, confinedOut := runLinuxHostCapProbe(t, self, c, true, probe)
-			if confinedCode == 0 {
-				t.Fatalf("confined %s must be killed by seccomp; exit=0 out=%q", probe, confinedOut)
+			confinedStatus, confinedOut := runLinuxHostCapProbe(t, self, c, true, probe)
+			if !confinedStatus.Signaled() || confinedStatus.Signal() != unix.SIGSYS {
+				t.Fatalf("confined %s: want death by SIGSYS, got status=%v out=%q", probe, confinedStatus, confinedOut)
 			}
 			if strings.Contains(confinedOut, "os-refused:") {
-				t.Fatalf("confined %s reached OS refusal instead of sandbox seccomp kill: exit=%d out=%q", probe, confinedCode, confinedOut)
+				t.Fatalf("confined %s reached OS refusal instead of sandbox seccomp kill: status=%v out=%q", probe, confinedStatus, confinedOut)
 			}
 		})
 	}
 
 	t.Run("no-new-privs", func(t *testing.T) {
-		code, out := runLinuxHostCapProbe(t, self, c, true, "no-new-privs")
-		if code != 0 || !strings.Contains(out, "no-new-privs:1") {
-			t.Fatalf("confined process must have PR_SET_NO_NEW_PRIVS=1: exit=%d out=%q", code, out)
+		status, out := runLinuxHostCapProbe(t, self, c, true, "no-new-privs")
+		if !status.Exited() || status.ExitStatus() != 0 || !strings.Contains(out, "no-new-privs:1") {
+			t.Fatalf("confined process must have PR_SET_NO_NEW_PRIVS=1: status=%v out=%q", status, out)
 		}
 	})
 }

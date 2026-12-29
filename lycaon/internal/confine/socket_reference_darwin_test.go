@@ -194,6 +194,7 @@ func TestDarwinSessionScratchAllowsSocketBindWithIndependentConnectAuthority(t *
 
 const (
 	sysvForeignTestFlag = "-test.run=^TestDarwinSysVForeignProbeProcess$"
+	sysvForeignStdinEnv = "PW_DARWIN_SYSV_PROBE_STDIN"
 	sysvForeignSeed     = "host-seed"
 	sysvForeignWritten  = "confined!"
 )
@@ -252,6 +253,9 @@ func readParentSysVForeignFixture(r io.Reader, ppid int) (darwinSysVForeignFixtu
 }
 
 func TestDarwinSysVForeignProbeProcess(t *testing.T) {
+	if os.Getenv(sysvForeignStdinEnv) != "1" {
+		return
+	}
 	fx, ok := readParentSysVForeignFixture(os.Stdin, os.Getppid())
 	if !ok {
 		return
@@ -363,6 +367,7 @@ func TestDarwinConfinedSysVIPCReachesSameUserObjects(t *testing.T) {
 	testutil.FailErr(t, "marshal foreign SysV fixture", err)
 	cmd, cleanup, err := confinetest.Command(t.Context(), helper, testBin, []string{sysvForeignTestFlag}, c)
 	testutil.FailErr(t, "build confined command", err)
+	cmd.Env = append(cmd.Environ(), sysvForeignStdinEnv+"=1")
 	cmd.Stdin = bytes.NewReader(fixturePayload)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

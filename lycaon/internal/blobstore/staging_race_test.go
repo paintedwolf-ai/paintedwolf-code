@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
 
+const stagingRaceStdinEnv = "PW_STAGING_RACE_STDIN"
+
 type stagingRaceFixture struct {
 	ParentPID int    `json:"parent_pid"`
 	Root      string `json:"root"`
@@ -82,6 +84,7 @@ func TestConcurrentCrossProcessWritesShareStagingDir(t *testing.T) {
 				os.Args[0],
 				"-test.run=^TestStagingRaceWorkerHelper$",
 			)
+			cmd.Env = append(os.Environ(), stagingRaceStdinEnv+"=1")
 			cmd.Stdin = bytes.NewReader(payload)
 			out, err := cmd.CombinedOutput()
 			results <- workerResult{id: workerID, output: out, err: err}
@@ -98,6 +101,9 @@ func TestConcurrentCrossProcessWritesShareStagingDir(t *testing.T) {
 }
 
 func TestStagingRaceWorkerHelper(t *testing.T) {
+	if os.Getenv(stagingRaceStdinEnv) != "1" {
+		return
+	}
 	fx, ok := readParentStagingRaceFixture(os.Stdin, os.Getppid())
 	if !ok {
 		return
@@ -168,7 +174,8 @@ func TestStagingRaceWorkerRequiresParentFixtureAndIgnoresInheritedEnv(t *testing
 		t.Fatalf("valid parent fixture = (%+v, %v), want accepted", got, ok)
 	}
 
-	// Confirm the helper does not write to an inherited env root when invoked normally.
+	// Confirm the helper does not write to an inherited env root when invoked normally,
+	// and does not touch stdin unless the explicit stdin gate env var is set.
 	TestStagingRaceWorkerHelper(t)
 	entries, err := os.ReadDir(untouched)
 	testutil.FailErr(t, "read untouched dir", err)
