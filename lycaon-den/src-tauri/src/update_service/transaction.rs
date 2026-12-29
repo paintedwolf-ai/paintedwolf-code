@@ -52,6 +52,7 @@ fn committed_reuse(
     }
     Ok(())
 }
+#[derive(Debug)]
 enum Recheck {
     Confirmed,
     Withdrawn,
