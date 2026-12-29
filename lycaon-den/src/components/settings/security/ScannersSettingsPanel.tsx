@@ -271,7 +271,10 @@ export function ScannersSettingsPanel(props: Props) {
       if (!isCurrent()) return;
       await reload();
     } catch (err) {
-      if (isCurrent()) setSaveError(catchNotice(err, C.saveError));
+      if (isCurrent()) {
+        setSaveError(catchNotice(err, C.saveError));
+        await reload().catch(() => undefined);
+      }
     } finally {
       if (isCurrent()) setOverrideBusy(false);
     }
