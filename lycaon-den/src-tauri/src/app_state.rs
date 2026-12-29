@@ -193,22 +193,33 @@ fn merge_display_slice(
     Ok(serde_json::Value::Object(merged))
 }
 
+fn resolve_and_apply_app_state_patch_at(
+    dir: &Path,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    validate_app_state_patch(patch)?;
+    let mut applied = serde_json::Map::with_capacity(patch.len());
+    for (key, value) in patch {
+        if value.is_null() {
+            delete_app_state_slice(dir, key)?;
+            applied.insert(key.clone(), serde_json::Value::Null);
+        } else if key == "display" {
+            let merged = merge_display_slice(dir, value)?;
+            write_app_state_slice(dir, key, &merged)?;
+            applied.insert(key.clone(), merged);
+        } else {
+            write_app_state_slice(dir, key, value)?;
+            applied.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(applied)
+}
+
 pub(crate) fn apply_app_state_patch_at(
     dir: &Path,
     patch: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    validate_app_state_patch(patch)?;
-    for (key, value) in patch {
-        if value.is_null() {
-            delete_app_state_slice(dir, key)?;
-        } else if key == "display" {
-            let merged = merge_display_slice(dir, value)?;
-            write_app_state_slice(dir, key, &merged)?;
-        } else {
-            write_app_state_slice(dir, key, value)?;
-        }
-    }
-    Ok(())
+    resolve_and_apply_app_state_patch_at(dir, patch).map(|_| ())
 }
 
 #[cfg(test)]
@@ -262,14 +273,7 @@ pub(crate) async fn patch_app_state(
             let merged = views::merge_window_intents(current, requested, &label)?;
             patch.insert("filesTreeIntent".to_string(), merged);
         }
-        if let Some(requested) = patch.get("display") {
-            if !requested.is_null() {
-                let merged = merge_display_slice(&dir, requested)?;
-                patch.insert("display".to_string(), merged);
-            }
-        }
-        apply_app_state_patch_at(&dir, &patch)?;
-        Ok::<_, String>(patch)
+        resolve_and_apply_app_state_patch_at(&dir, &patch)
     })
     .await
     .map_err(|e| format!("app_state_write_did_not_complete: {e}"))??;
