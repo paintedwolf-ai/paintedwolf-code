@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -203,10 +204,29 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 	})
 }
 
+func startQuietRunInChoose(t *testing.T, ctx context.Context, mgr *workflow.RunManager) *api.WorkflowRun {
+	t.Helper()
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "quiet-choose-flow",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "choose", CompleteWhen: "gates_satisfied", Next: "done"},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"quiet-choose-flow@1.0.0": manifest})
+	run, err := startRun(ctx, mgr, "sess-1", "quiet-choose-flow", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+	return run
+}
+
 func TestFeedbackCardPhaseReentryPreservesPriorAnswerAndRetryIdempotency(t *testing.T) {
 	mgr, store, _, _ := testManager(t)
 	ctx := workflowCaller(t, store)
-	run := &api.WorkflowRun{ID: "run-reentry-seq", SessionID: "sess-1", CurrentPhase: "choose"}
+	run := startQuietRunInChoose(t, ctx, mgr)
 
 	vars := runstate.SetDecisionPending(map[string]any{}, "choose", "Pick direction", []string{"alpha", "beta"})
 	vars, card1 := runstate.StampPendingAnnouncement(run, vars)
@@ -272,7 +292,7 @@ func TestFeedbackCardPhaseReentryPreservesPriorAnswerAndRetryIdempotency(t *test
 func TestFeedbackCardPreUpgradeReentryPreservesPriorAnswer(t *testing.T) {
 	mgr, store, _, _ := testManager(t)
 	ctx := workflowCaller(t, store)
-	run := &api.WorkflowRun{ID: "run-pre-upgrade-reentry", SessionID: "sess-1", CurrentPhase: "choose"}
+	run := startQuietRunInChoose(t, ctx, mgr)
 
 	// Simulate a run saved before sequence tracking: answered decision entry and legacy card ID, no sequence key.
 	legacyID := runstate.AnnouncementMessageID(run.ID, "choose")
