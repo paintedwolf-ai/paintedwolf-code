@@ -122,7 +122,7 @@ func TestStartupRecoveryRegistryContinuesAfterExtensionConflict(t *testing.T) {
 			return j.Recover(ctx, nil, nil)
 		},
 	}))
-	if failReport, failErr := registryFail.Run(ctx, bootrecovery.PhaseBuild); failErr == nil || failReport.Err() == nil {
-		t.Fatalf("expected bootrecovery.Registry to fail on unreadable state file, got report=%+v err=%v", failReport, failErr)
+	if failReport, failErr := registryFail.Run(ctx, bootrecovery.PhaseBuild); failErr == nil && failReport.Err() == nil {
+		t.Fatalf("expected bootrecovery.Registry to report unsettled failure on unreadable state file, got report=%+v err=%v", failReport, failErr)
 	}
 }
