@@ -282,17 +282,32 @@ describe("project chats rows", () => {
   });
 
   it("routes active and archived context-menu actions exclusively to their own callbacks", async () => {
+    let archivedRows: SessionSummary[] = [
+      chat({
+        id: "chat-arch-1",
+        title: "Archived One",
+        pin_rank: undefined,
+        archived_at: "2026-10-03T12:00:00Z",
+      }),
+      chat({
+        id: "chat-arch-2",
+        title: "Archived Two",
+        pin_rank: undefined,
+        archived_at: "2026-10-03T13:00:00Z",
+      }),
+    ];
     listProjectSessions.mockImplementation(
       async (_projectId: string, opts?: { archived?: boolean }) => ({
-        sessions: [
-          chat({
-            id: opts?.archived ? "chat-arch" : "chat-act",
-            title: opts?.archived ? "Archived Chat" : "Active Chat",
-            pin_rank: opts?.archived ? undefined : undefined,
-            archived_at: opts?.archived ? "2026-10-03T12:00:00Z" : undefined,
-          }),
-        ],
-        total: 1,
+        sessions: opts?.archived
+          ? archivedRows
+          : [
+              chat({
+                id: "chat-act",
+                title: "Active Chat",
+                pin_rank: undefined,
+              }),
+            ],
+        total: opts?.archived ? archivedRows.length : 1,
       }),
     );
     listProjectBackgroundProcesses.mockResolvedValue({ processes: [] });
@@ -300,7 +315,10 @@ describe("project chats rows", () => {
     const onOpenSession = vi.fn((_sessionId: string) => {});
     const onSetArchived = vi.fn(async (_row: SessionSummary, _archived: boolean) => true);
     const onSetPinned = vi.fn(async (_row: SessionSummary, _pinned: boolean) => true);
-    const onDeleteSession = vi.fn(async (_row: SessionSummary) => true);
+    const onDeleteSession = vi.fn(async (row: SessionSummary) => {
+      archivedRows = archivedRows.filter((item) => item.id !== row.id);
+      return true;
+    });
     const resetCallbacks = () => {
       onOpenSession.mockClear();
       onSetArchived.mockClear();
@@ -369,42 +387,48 @@ describe("project chats rows", () => {
     expect(onSetArchived).not.toHaveBeenCalled();
     resetCallbacks();
 
-    // Archived tab: pin is absent; open, unarchive, delete each reach only their own callback.
+    // Archived tab: pin is absent; open, unarchive, delete reach only their own callback,
+    // and deleting one archived chat leaves the other archived chat intact.
     fireEvent.click(screen.getByTestId("project-chats-set-archived"));
-    await screen.findByTestId("chat-list-row-chat-arch");
+    await screen.findByTestId("chat-list-row-chat-arch-1");
+    expect(screen.getByTestId("chat-list-row-chat-arch-2")).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch-1"));
     flush();
     expect(screen.queryByTestId("chat-list-menu-pin")).toBeNull();
     fireEvent.click(await screen.findByTestId("chat-list-menu-open"));
     expect(onOpenSession).toHaveBeenCalledTimes(1);
-    expect(onOpenSession).toHaveBeenCalledWith("chat-arch");
+    expect(onOpenSession).toHaveBeenCalledWith("chat-arch-1");
     expect(onSetPinned).not.toHaveBeenCalled();
     expect(onSetArchived).not.toHaveBeenCalled();
     expect(onDeleteSession).not.toHaveBeenCalled();
     resetCallbacks();
 
-    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch-1"));
     flush();
     fireEvent.click(await screen.findByTestId("chat-list-menu-unarchive"));
     await waitFor(() => expect(onSetArchived).toHaveBeenCalledTimes(1));
-    expect(onSetArchived.mock.calls[0]?.[0]?.id).toBe("chat-arch");
+    expect(onSetArchived.mock.calls[0]?.[0]?.id).toBe("chat-arch-1");
     expect(onSetArchived.mock.calls[0]?.[1]).toBe(false);
     expect(onOpenSession).not.toHaveBeenCalled();
     expect(onSetPinned).not.toHaveBeenCalled();
     expect(onDeleteSession).not.toHaveBeenCalled();
     resetCallbacks();
 
-    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch-1"));
     flush();
     fireEvent.click(await screen.findByTestId("chat-list-menu-delete"));
     await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
     await waitFor(() => expect(onDeleteSession).toHaveBeenCalledTimes(1));
-    expect(onDeleteSession.mock.calls[0]?.[0]?.id).toBe("chat-arch");
+    expect(onDeleteSession.mock.calls[0]?.[0]?.id).toBe("chat-arch-1");
     expect(onOpenSession).not.toHaveBeenCalled();
     expect(onSetPinned).not.toHaveBeenCalled();
     expect(onSetArchived).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByTestId("chat-list-row-chat-arch-1")).toBeNull(),
+    );
+    expect(screen.getByTestId("chat-list-row-chat-arch-2")).toBeTruthy();
     unmount();
   });
 });

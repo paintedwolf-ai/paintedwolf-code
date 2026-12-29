@@ -3,10 +3,12 @@ package bgprocess_test
 import (
 	"context"
 	"errors"
+	"io"
 	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -81,4 +83,68 @@ func TestBeginSessionDeletionAdmitsReviewedSetAndFencesNewStarts(t *testing.T) {
 	releaseExited, err := reg.BeginSessionDeletion([]string{"chat-a"}, true, map[string]struct{}{pA: {}})
 	testutil.FailErr(t, "BeginSessionDeletion(confirmed exited pA)", err)
 	releaseExited()
+}
+
+func TestBeginSessionDeletionRejectsUnconfirmedTerminalAndProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pty/sleep fixtures are unix-oriented")
+	}
+	reg := newTestRegistry(t, bgprocess.Config{
+		MaxBackground: 4,
+		MaxAwaited:    4,
+		MaxRecent:     4,
+	}, bgprocess.Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+	runner := hostcmd.NewRunner()
+	dir := t.TempDir()
+
+	// 1. Terminal (PTY) started after approval must reject reviewed deletion with empty expected set.
+	ptyHandle, err := reg.Terminal.StartPTY(
+		t.Context(),
+		"chat-pty",
+		"",
+		"proj-1",
+		hostcmd.Request{
+			Launch:     exec.HostLaunch("chat-pty terminal"),
+			ProjectDir: dir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
+		},
+		runner,
+		exec.WinSize{},
+		confine.SpawnFacts{},
+	)
+	testutil.FailErr(t, "start PTY", err)
+	defer func() { _, _ = reg.Terminal.ClosePTY("chat-pty", ptyHandle) }()
+
+	if release, err := reg.BeginSessionDeletion([]string{"chat-pty"}, true, nil); !errors.Is(err, bgprocess.ErrSessionBackgroundChanged) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("BeginSessionDeletion(unconfirmed PTY) error = %v, want ErrSessionBackgroundChanged", err)
+	}
+	releasePTY, err := reg.BeginSessionDeletion([]string{"chat-pty"}, true, map[string]struct{}{ptyHandle: {}})
+	testutil.FailErr(t, "BeginSessionDeletion(confirmed PTY)", err)
+	releasePTY()
+
+	// 2. Background program started after approval must reject reviewed deletion with empty expected set.
+	progHandle, err := reg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID:   "chat-prog",
+		ProjectID:   "proj-1",
+		CommandLine: "long-program",
+		Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			<-ctx.Done()
+			return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+
+	if release, err := reg.BeginSessionDeletion([]string{"chat-prog"}, true, nil); !errors.Is(err, bgprocess.ErrSessionBackgroundChanged) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("BeginSessionDeletion(unconfirmed program) error = %v, want ErrSessionBackgroundChanged", err)
+	}
+	releaseProg, err := reg.BeginSessionDeletion([]string{"chat-prog"}, true, map[string]struct{}{progHandle: {}})
+	testutil.FailErr(t, "BeginSessionDeletion(confirmed program)", err)
+	releaseProg()
 }

@@ -22,9 +22,17 @@ var ErrTeardownInProgress = errors.New("workspace teardown in progress")
 // is not covered by the person's confirmed set.
 var ErrSessionBackgroundChanged = errors.New("session background processes changed")
 
+func isVisibleBackgroundProcess(proc *Process) bool {
+	return proc != nil && !proc.silent && !proc.discarded
+}
+
+func isLiveVisibleBackgroundProcess(proc *Process) bool {
+	return isVisibleBackgroundProcess(proc) && proc.running
+}
+
 // BeginSessionDeletion atomically verifies under processTable.mu that every live
-// running pipeline process attributed to sessionIDs is in expectedHandles (when
-// checkExpected is true) and fences new starts for those sessions until release runs.
+// visible background process attributed to sessionIDs is in expectedHandles
+// (when checkExpected is true) and fences new starts until release runs.
 func (r *Registry) BeginSessionDeletion(
 	sessionIDs []string,
 	checkExpected bool,
@@ -48,7 +56,7 @@ func (r *Registry) BeginSessionDeletion(
 	if checkExpected {
 		for _, procs := range r.jobs.projectProcs {
 			for handle, proc := range procs {
-				if proc == nil || !proc.running || proc.silent || proc.discarded || proc.kind != processKindPipeline {
+				if !isLiveVisibleBackgroundProcess(proc) {
 					continue
 				}
 				_, inSession := scope[proc.SessionID]
@@ -431,7 +439,7 @@ func (r *Registry) ListProjectBackground(ctx context.Context, projectID string) 
 	procs := r.jobs.projectProcs[projectID]
 	pending := make([]pendingProjectRow, 0, len(procs))
 	for _, proc := range procs {
-		if proc == nil || proc.silent || proc.discarded {
+		if !isVisibleBackgroundProcess(proc) {
 			continue
 		}
 		pending = append(pending, snapshotProjectRowLocked(r.jobs, proc))
@@ -450,7 +458,7 @@ func (r *Registry) AllRunningBackgroundProcesses(ctx context.Context) []ProjectP
 	var pending []pendingProjectRow
 	for _, procs := range r.jobs.projectProcs {
 		for _, proc := range procs {
-			if proc == nil || !proc.running || proc.silent || proc.discarded {
+			if !isLiveVisibleBackgroundProcess(proc) {
 				continue
 			}
 			pending = append(pending, snapshotProjectRowLocked(r.jobs, proc))
@@ -477,7 +485,7 @@ func (r *Registry) ProjectProcessesUnderRoot(
 	var pending []pendingProjectRow
 	for sessionID, procs := range r.jobs.sessions {
 		for handle, proc := range procs {
-			if proc == nil || !proc.running || proc.silent || proc.discarded {
+			if !isLiveVisibleBackgroundProcess(proc) {
 				continue
 			}
 			if !matchesProjectOrSessions(proc, sessionID, projectID, sessionIDs) {
