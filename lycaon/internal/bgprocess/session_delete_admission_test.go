@@ -76,7 +76,7 @@ func TestBeginSessionDeletionAdmitsReviewedSetAndFencesNewStarts(t *testing.T) {
 	releaseUncertain()
 
 	// Stopping pA allows reviewed admission with either {pA} (already exited) or empty expected set.
-	_, err = reg.Stop(t.Context(), "chat-a", pA)
+	_, err = reg.Lifecycle.Stop("chat-a", pA, bgprocess.TerminationStoppedByUser)
 	testutil.FailErr(t, "stop pA", err)
 	releaseExited, err := reg.BeginSessionDeletion([]string{"chat-a"}, true, map[string]struct{}{pA: {}})
 	testutil.FailErr(t, "BeginSessionDeletion(confirmed exited pA)", err)

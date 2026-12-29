@@ -80,13 +80,28 @@ func (s *Lifecycle) HandleDeleteSession(w http.ResponseWriter, r *http.Request) 
 	query := r.URL.Query()
 	var opts chats.DeleteOptions
 	if rawModes, present := query["background_admission"]; present {
-		if len(rawModes) != 1 || strings.TrimSpace(rawModes[0]) == "" {
+		if len(rawModes) != 1 {
 			s.responses.InvalidQueryParam(w, "background_admission", "must be reviewed or uncertain")
 			return
 		}
-		opts.BackgroundAdmission = chats.DeleteAdmissionMode(strings.TrimSpace(rawModes[0]))
+		mode := chats.DeleteAdmissionMode(strings.TrimSpace(rawModes[0]))
+		if mode != chats.DeleteAdmissionReviewed && mode != chats.DeleteAdmissionUncertain {
+			s.responses.InvalidQueryParam(w, "background_admission", "must be reviewed or uncertain")
+			return
+		}
+		opts.BackgroundAdmission = mode
 	}
 	if rawExpected, present := query["expected_background_processes"]; present {
+		if opts.BackgroundAdmission != chats.DeleteAdmissionReviewed {
+			s.responses.InvalidQueryParam(w, "expected_background_processes", "requires background_admission=reviewed")
+			return
+		}
+		for _, handle := range rawExpected {
+			if strings.TrimSpace(handle) == "" {
+				s.responses.InvalidQueryParam(w, "expected_background_processes", "must not contain blank handles")
+				return
+			}
+		}
 		opts.ExpectedBackgroundProcesses = rawExpected
 	}
 	if err := s.Sessions.Chats.DeleteWithOptions(r.Context(), id, opts); err != nil {

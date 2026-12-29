@@ -66,8 +66,8 @@ func TestDeleteWithOptionsRejectsUnconfirmedBackgroundBeforeTeardown(t *testing.
 	_ = startBg(chatC.ID, "chatC bg")
 
 	workers := &spyDeleteWorkers{}
-	svc := New(sessionStore.Sessions, nil, promptstate.NewMutexRegistry(), nil, nil, Lifecycle{
-		Gate: lifecycle.New(),
+	svc := New(sessionStore.Sessions, nil, &promptstate.MutexRegistry{}, nil, nil, Lifecycle{
+		Gate: lifecycle.New(sessionStore.Sessions),
 	})
 	svc.SetWorkers(workers)
 	svc.SetProcesses(reg)
