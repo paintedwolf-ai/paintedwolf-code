@@ -92,7 +92,7 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 		Platforms:                   []string{"darwin", "linux"},
 		HTTPRetryOverride:           retryOverride,
 		RejectionReasons: []ProviderRejectionRule{
-			{Status: 400, Code: "bad_request", Reason: "invalid_request"},
+			{Status: 400, CodePath: "error.code", Code: "bad_request", Reason: "invalid_request"},
 		},
 		PromptCacheProfile:       "anthropic",
 		ToolCallRejectionProfile: "parser",
