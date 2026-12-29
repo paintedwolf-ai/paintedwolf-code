@@ -74,6 +74,11 @@ class Partition(unittest.TestCase):
         torch_data.DataLoader = object
         torch_data.Dataset = object
         laya_stub = types.ModuleType("laya")
+        laya_common = types.ModuleType("laya.common")
+        laya_common.QTYPES = {}
+        laya_common.build_sequence = None
+        laya_common.collate_items = None
+        laya_stub.common = laya_common
         headfile_stub = types.ModuleType("headfile")
         stubs = {
             "torch": torch_stub,
@@ -82,6 +87,7 @@ class Partition(unittest.TestCase):
             "torch.utils": torch_utils,
             "torch.utils.data": torch_data,
             "laya": laya_stub,
+            "laya.common": laya_common,
             "headfile": headfile_stub,
         }
         with mock.patch.dict(sys.modules, stubs):
