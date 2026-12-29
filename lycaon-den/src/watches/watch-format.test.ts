@@ -359,10 +359,27 @@ describe("watch formatting and schedule preview", () => {
       "Missed while closed",
     ]);
 
-    expect(formatFirstPromptLine("  First line\nSecond line", 40)).toBe(
-      "First line",
-    );
-    expect(formatFirstPromptLine("1234567890abcdef", 10)).toBe("123456789…");
+    expect(formatFirstPromptLine("  First line\nSecond line", 40)).toEqual({
+      text: "First line…",
+      shortened: true,
+    });
+    expect(formatFirstPromptLine("  First line\n   \n", 40)).toEqual({
+      text: "First line",
+      shortened: false,
+    });
+    expect(formatFirstPromptLine("1234567890abcdef", 10)).toEqual({
+      text: "123456789…",
+      shortened: true,
+    });
+    // Whole-character counting must never cut a surrogate-pair emoji in half.
+    expect(formatFirstPromptLine("😀😀😀😀😀", 4)).toEqual({
+      text: "😀😀😀…",
+      shortened: true,
+    });
+    expect(formatFirstPromptLine("😀😀😀", 4)).toEqual({
+      text: "😀😀😀",
+      shortened: false,
+    });
 
     expect(
       formatHostWatchError(

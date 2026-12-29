@@ -236,10 +236,29 @@ export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: st
   }
 }
 
-export function formatFirstPromptLine(prompt: string, maxChars = 96): string {
-  const first = (prompt.split(/\r?\n/, 1)[0] ?? "").trim();
-  if (first.length <= maxChars) return first;
-  return `${first.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+export function formatFirstPromptLine(
+  prompt: string,
+  maxChars = 96,
+): { text: string; shortened: boolean } {
+  const trimmed = prompt.trim();
+  const lines = trimmed.split(/\r?\n/);
+  const first = (lines[0] ?? "").trim();
+  const hasMoreLines = lines.slice(1).some((line) => line.trim().length > 0);
+  const chars = Array.from(first);
+  if (chars.length > maxChars) {
+    const limit = Math.max(1, maxChars - 1);
+    return {
+      text: `${chars.slice(0, limit).join("").trimEnd()}…`,
+      shortened: true,
+    };
+  }
+  if (hasMoreLines) {
+    return {
+      text: first ? `${first}…` : "…",
+      shortened: true,
+    };
+  }
+  return { text: first, shortened: false };
 }
 
 export function formatHostWatchError(err: unknown): string {

@@ -359,15 +359,18 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     await refreshSessionWatches(client, SESS_ID);
     const opened = vi.fn();
     const unregister = registerOpenRunningStageSink(opened);
-    render(() => createWatchProposalSlot({ client: () => client, projectId: () => PROJ_ID,
-      sessionId: () => SESS_ID, announceLive: () => false }).children());
-    expect(screen.queryByTestId("watch-proposal-keep-watch-1")).toBeNull();
-    fireEvent.click(screen.getByTestId("watch-proposal-review-watch-1"));
-    expect(opened).toHaveBeenCalledWith(expect.objectContaining({
-      prefillFromWatch: expect.objectContaining({ handle: source.handle, reviewChanges: true }),
-    }));
-    expect(keepWatch).not.toHaveBeenCalled();
-    unregister();
+    try {
+      render(() => createWatchProposalSlot({ client: () => client, projectId: () => PROJ_ID,
+        sessionId: () => SESS_ID, announceLive: () => false }).children());
+      expect(screen.queryByTestId("watch-proposal-keep-watch-1")).toBeNull();
+      fireEvent.click(screen.getByTestId("watch-proposal-review-watch-1"));
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+        prefillFromWatch: expect.objectContaining({ handle: source.handle, reviewChanges: true }),
+      }));
+      expect(keepWatch).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
   });
 
   it("requires disabled replacement ownership and keeps the reviewed revision and explicit clears", async () => {
@@ -492,7 +495,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       created_at: "2026-04-20T10:01:00Z",
       standing_draft: {
         name: "First check",
-        prompt: "Check main CI\nSecond line",
+        prompt: "Check main CI",
       },
     });
     const p2 = makeAgentWatch({
@@ -591,32 +594,32 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
 
     const openedRequests: unknown[] = [];
-    registerOpenRunningStageSink((req) => openedRequests.push(req));
-
-    render(() => {
-      const proposal = createWatchProposalSlot({
-        sessionId: () => SESS_ID,
-        projectId: () => PROJ_ID,
-        client: () => client,
-        announceLive: () => true,
+    const unregisterOpened = registerOpenRunningStageSink((req) => openedRequests.push(req));
+    try {
+      render(() => {
+        const proposal = createWatchProposalSlot({
+          sessionId: () => SESS_ID,
+          projectId: () => PROJ_ID,
+          client: () => client,
+          announceLive: () => true,
+        });
+        return (
+          <div>
+            <div data-testid="pending-approval-banner">Approval waiting</div>
+            <ChatTopChromeStack
+              notifications={{
+                present: () => true,
+                children: () => <div>Shared notices</div>,
+              }}
+              proposal={proposal}
+              verify={{
+                present: () => true,
+                children: () => <div>Verify suggestion</div>,
+              }}
+            />
+          </div>
+        );
       });
-      return (
-        <div>
-          <div data-testid="pending-approval-banner">Approval waiting</div>
-          <ChatTopChromeStack
-            notifications={{
-              present: () => true,
-              children: () => <div>Shared notices</div>,
-            }}
-            proposal={proposal}
-            verify={{
-              present: () => true,
-              children: () => <div>Verify suggestion</div>,
-            }}
-          />
-        </div>
-      );
-    });
 
     // Pending approval coexists unaffected; two oldest proposal cards + overflow card render.
     expect(screen.getByTestId("pending-approval-banner")).toBeTruthy();
@@ -685,12 +688,15 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       min_gap_minutes: 15, run_spend_limit_nano_usd: 2_000_000_000, daily_run_cap: 8,
       allow_unpriced: false, time_zone: viewerTimeZone(),
     });
-    const dismissBtn = screen.getByTestId("watch-proposal-dismiss-watch-2");
-    expect(dismissBtn.getAttribute("aria-label")).toBe("Dismiss proposal");
-    fireEvent.click(dismissBtn);
-    await waitFor(() => {
-      expect(screen.queryByTestId("watch-proposal-card-watch-2")).toBeNull();
-    });
+      const dismissBtn = screen.getByTestId("watch-proposal-dismiss-watch-2");
+      expect(dismissBtn.getAttribute("aria-label")).toBe("Dismiss proposal");
+      fireEvent.click(dismissBtn);
+      await waitFor(() => {
+        expect(screen.queryByTestId("watch-proposal-card-watch-2")).toBeNull();
+      });
+    } finally {
+      unregisterOpened();
+    }
   });
 
   it("keeps collapsed transcript rows clean and exposes delivery, Cancel watch, Keep, and final receipt recovery inside expanded details alongside distinct Stop command", async () => {
@@ -1169,7 +1175,8 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const unregisterSink = registerOpenRunningStageSink((target) => {
       openedTargets.push(target);
     });
-    const noticeStore = createNoticeStore();
+    try {
+      const noticeStore = createNoticeStore();
     const pausedFirstSW = makeStandingWatch({
       watch_id: "00000000-0000-4000-8000-000000000311",
       name: "Paused Alpha",
@@ -1306,8 +1313,10 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       disabledSW.revision,
     );
 
-    stopDisabledNotices();
-    unregisterSink();
+      stopDisabledNotices();
+    } finally {
+      unregisterSink();
+    }
 
     // Exercise ActivityLiveSection directly with background processes, derived watches, active runs, and actions.
     const liveStanding = makeStandingWatch({ name: "Deploy check", revision: 2 });
@@ -1505,5 +1514,135 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     await waitFor(() => {
       expect(liveCancelWatch).toHaveBeenCalledWith(SESS_ID, "watch-prop-dismiss");
     });
+  });
+
+  it("shows proposal instruction preview in chat and Activity and routes only shortened proposals to Review changes with full editor text", async () => {
+    const shortPromptA = "Check nightly build status";
+    const longPrompt =
+      "Inspect every failing workflow run across all shards, summarize root causes, and list the exact failing packages with diagnostics";
+    const shortPromptC = "Watch release tag updates";
+
+    const propShortA = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000701",
+      handle: "watch-short-a",
+      standing_draft: { name: "Nightly build", prompt: shortPromptA },
+    });
+    const propLongB = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000702",
+      handle: "watch-long-b",
+      standing_draft: { name: "Detailed CI triage", prompt: longPrompt },
+    });
+    const propShortC = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000703",
+      handle: "watch-short-c",
+      standing_draft: { name: "Release tags", prompt: shortPromptC },
+    });
+
+    const keepWatch = vi.fn();
+    const client = stubClient({
+      keepWatch,
+      listWatches: vi.fn(async () => ({ watches: [propShortA, propLongB, propShortC] })),
+      getProjectWatchSnapshot: vi.fn(async () => ({
+        watches: [],
+        daily_spend_cap_nano_usd: 0,
+        has_unpriced_standing_watch: false,
+        sequence: 1,
+        runs: [],
+        enabled_standing_total: 0,
+      })),
+    });
+    await refreshSessionWatches(client, SESS_ID);
+    await refreshProjectWatches(client, PROJ_ID);
+
+    const opened: unknown[] = [];
+    const unregister = registerOpenRunningStageSink((req) => opened.push(req));
+    try {
+      const chat = render(() =>
+        createWatchProposalSlot({
+          sessionId: () => SESS_ID,
+          projectId: () => PROJ_ID,
+          client: () => client,
+          announceLive: () => false,
+        }).children(),
+      );
+
+      expect(screen.getByTestId("watch-proposal-prompt-watch-short-a").textContent).toBe(shortPromptA);
+      expect(screen.getByTestId("watch-proposal-prompt-watch-short-c").textContent).toBe(shortPromptC);
+      const longChatPreview = screen.getByTestId("watch-proposal-prompt-watch-long-b").textContent ?? "";
+      expect(longChatPreview.endsWith("…")).toBe(true);
+      expect(longChatPreview.length).toBeLessThan(longPrompt.length);
+
+      expect(screen.getByTestId("watch-proposal-keep-watch-short-a").textContent).toBe("Keep");
+      expect(screen.getByTestId("watch-proposal-keep-watch-short-c").textContent).toBe("Keep");
+      expect(screen.queryByTestId("watch-proposal-keep-watch-long-b")).toBeNull();
+      fireEvent.click(screen.getByTestId("watch-proposal-review-watch-long-b"));
+      expect(opened).toEqual([
+        {
+          projectId: PROJ_ID,
+          prefillFromWatch: {
+            sessionId: SESS_ID,
+            handle: "watch-long-b",
+            reviewChanges: true,
+          },
+        },
+      ]);
+      expect(keepWatch).not.toHaveBeenCalled();
+      chat.unmount();
+
+      // ActivityLiveSection shows the same preview and applies the same Review changes rule.
+      const onPrefill = vi.fn();
+      const actions = createActivityActions(() => client);
+      const activity = render(() => (
+        <ActivityLiveSection
+          actions={actions}
+          runningGroups={[]}
+          liveAgentWatches={[propShortA, propLongB, propShortC]}
+          outstandingRuns={[]}
+          standingById={new Map()}
+          highlightedSessionId={null}
+          isDisconnected={false}
+          isStopping={() => false}
+          stopError={() => null}
+          client={() => client}
+          onStopProcess={vi.fn()}
+          onOpenSession={vi.fn()}
+          onSelectStandingWatch={vi.fn()}
+          onPrefillFromAgentWatch={onPrefill}
+        />
+      ));
+
+      expect(screen.getByTestId("activity-proposal-prompt-watch-short-a").textContent).toBe(shortPromptA);
+      expect(screen.getByTestId("activity-proposal-prompt-watch-long-b").textContent).toBe(longChatPreview);
+      expect(screen.getByTestId("activity-proposal-prompt-watch-short-c").textContent).toBe(shortPromptC);
+
+      expect(screen.getByTestId("activity-proposal-keep-watch-short-a").textContent).toBe("Keep");
+      expect(screen.getByTestId("activity-proposal-keep-watch-long-b").textContent).toBe("Review changes");
+      expect(screen.getByTestId("activity-proposal-keep-watch-short-c").textContent).toBe("Keep");
+
+      fireEvent.click(screen.getByTestId("activity-proposal-keep-watch-long-b"));
+      flush();
+      expect(onPrefill).toHaveBeenCalledWith(propLongB);
+      expect(keepWatch).not.toHaveBeenCalled();
+      activity.unmount();
+
+      // Opening the reviewed editor from the long proposal reveals the full instruction text.
+      const seed = buildEditorSeedFromAgentWatch(propLongB, undefined, Date.now());
+      render(() => (
+        <StandingWatchEditor
+          projectId={PROJ_ID}
+          seed={seed}
+          client={() => client}
+          canSave
+          onSaved={vi.fn()}
+          onCancel={vi.fn()}
+          onDiscard={vi.fn()}
+          onReload={vi.fn()}
+        />
+      ));
+      const promptInput = screen.getByTestId<HTMLTextAreaElement>("standing-watch-prompt-input");
+      expect(promptInput.value).toBe(longPrompt);
+    } finally {
+      unregister();
+    }
   });
 });

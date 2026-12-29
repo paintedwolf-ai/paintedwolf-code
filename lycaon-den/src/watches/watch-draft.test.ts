@@ -206,4 +206,43 @@ describe("estimated runs", () => {
     expect(normalizeDraft(draftFromSeed(keepSeed), folders, ["default"], true, atNow, keepSeed))
       .toMatchObject({ field: "condition-0-at" });
   });
+
+  it("preserves an unchanged sub-cent spend limit on metadata edits and omits space-only renames", () => {
+    const subCentSeed: StandingWatchEditorSeed = {
+      ...seed,
+      runSpendLimitNanoUsd: 105_000_000, // $0.105
+    };
+    const unchangedNameDraft = { ...draftFromSeed(subCentSeed), name: "  Report  " };
+    const unchangedNorm = normalizeDraft(unchangedNameDraft, folders, ["default"], true, now, subCentSeed);
+    expect("field" in unchangedNorm).toBe(false);
+    if (!("field" in unchangedNorm)) {
+      expect(unchangedNorm.run_spend_limit_nano_usd).toBe(105_000_000);
+      expect(editPatch(subCentSeed, unchangedNorm, 18, false)).toEqual({ revision: 18 });
+    }
+
+    const renamedDraft = { ...draftFromSeed(subCentSeed), name: "  Renamed Report  " };
+    const renamedNorm = normalizeDraft(renamedDraft, folders, ["default"], true, now, subCentSeed);
+    expect("field" in renamedNorm).toBe(false);
+    if (!("field" in renamedNorm)) {
+      expect(renamedNorm.run_spend_limit_nano_usd).toBe(105_000_000);
+      expect(editPatch(subCentSeed, renamedNorm, 18, false)).toEqual({
+        revision: 18,
+        name: "Renamed Report",
+      });
+    }
+
+    // Changing the sub-cent spend field to another invalid sub-cent value is still rejected.
+    expect(normalizeDraft({ ...draftFromSeed(subCentSeed), spendUsd: "0.205" }, folders, ["default"], true, now, subCentSeed))
+      .toMatchObject({ field: "spend" });
+
+    // Changing it to a valid cent amount updates run_spend_limit_nano_usd.
+    const editedSpendNorm = normalizeDraft({ ...draftFromSeed(subCentSeed), spendUsd: "0.25" }, folders, ["default"], true, now, subCentSeed);
+    expect("field" in editedSpendNorm).toBe(false);
+    if (!("field" in editedSpendNorm)) {
+      expect(editPatch(subCentSeed, editedSpendNorm, 18, false)).toEqual({
+        revision: 18,
+        run_spend_limit_nano_usd: 250_000_000,
+      });
+    }
+  });
 });

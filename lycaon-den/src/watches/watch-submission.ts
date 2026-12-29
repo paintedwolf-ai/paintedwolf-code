@@ -65,7 +65,7 @@ export async function keepProposal(
     workflows.push(...(await client.listWorkflows({ projectId })).map(row => row.id));
   }
   if (!current()) return;
-  const value = normalizeDraft(draft, folders, workflows, hasPrimaryRoot(), Date.now());
+  const value = normalizeDraft(draft, folders, workflows, hasPrimaryRoot(), Date.now(), seed);
   if ("field" in value) return value;
   await saveStandingDraft(client, projectId, seed, value, false);
 }

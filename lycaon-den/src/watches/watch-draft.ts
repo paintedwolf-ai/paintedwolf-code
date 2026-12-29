@@ -50,7 +50,7 @@ export function draftFromSeed(seed: StandingWatchEditorSeed): WatchDraft {
 const {
   name: NAME, prompt: PROMPT, min_gap_minutes: GAP, daily_run_cap: CAP, run_spend_limit_nano_usd: SPEND,
 } = SCHEMA_BOUNDS.CreateStandingWatchRequest;
-export const NANO_USD_PER_CENT = 10_000_000;
+const NANO_USD_PER_CENT = 10_000_000;
 const SPEND_CENTS = { min: Math.ceil(SPEND.minimum / NANO_USD_PER_CENT), max: Math.floor(SPEND.maximum / NANO_USD_PER_CENT) };
 /** Bounds of the run limit fields; spend is in cents. */
 export const RUN_LIMITS = { gap: GAP, cap: CAP, spendCents: SPEND_CENTS } as const;
@@ -63,14 +63,30 @@ function spendCents(value: string) {
   if (cents >= SPEND_CENTS.min && cents <= SPEND_CENTS.max) return cents;
 }
 
-export function draftLimits(draft: WatchDraft): { gap: number; cents: number; cap: number } | FieldProblem {
+function spendNanoUsd(value: string, seed?: StandingWatchEditorSeed): number | undefined {
+  if (
+    seed &&
+    value === String(seed.runSpendLimitNanoUsd / 1_000_000_000) &&
+    seed.runSpendLimitNanoUsd >= SPEND.minimum &&
+    seed.runSpendLimitNanoUsd <= SPEND.maximum
+  ) {
+    return seed.runSpendLimitNanoUsd;
+  }
+  const cents = spendCents(value);
+  return cents === undefined ? undefined : cents * NANO_USD_PER_CENT;
+}
+
+export function draftLimits(
+  draft: WatchDraft,
+  seed?: StandingWatchEditorSeed,
+): { gap: number; spendNanoUsd: number; cap: number } | FieldProblem {
   const gap = wholeNumber(draft.minGapMinutes, GAP.minimum, GAP.maximum);
-  const cents = spendCents(draft.spendUsd);
+  const spend = spendNanoUsd(draft.spendUsd, seed);
   const cap = wholeNumber(draft.dailyRunCap, CAP.minimum, CAP.maximum);
   if (!gap) return { field: "gap", reason: `Enter ${countText(GAP.minimum)} to ${countText(GAP.maximum)} whole minutes.` } as const;
-  if (!cents) return { field: "spend", reason: `Enter ${usd(SPEND_CENTS.min)} to ${usd(SPEND_CENTS.max)} in cents.` } as const;
+  if (!spend) return { field: "spend", reason: `Enter ${usd(SPEND_CENTS.min)} to ${usd(SPEND_CENTS.max)} in cents.` } as const;
   if (!cap) return { field: "cap", reason: `Enter ${countText(CAP.minimum)} to ${countText(CAP.maximum)} whole runs.` } as const;
-  return { gap, cents, cap };
+  return { gap, spendNanoUsd: spend, cap };
 }
 
 export function usesFolders(draft: WatchDraft) {
@@ -108,7 +124,7 @@ export function normalizeDraft(
   const conditions = prepareConditions(draft.conditions, time_zone, now, folders, inherited);
   if ("field" in conditions) return conditions;
   if (!isValidTimeZone(time_zone)) return { field: "zone", reason: "Enter an IANA time zone." };
-  const limits = draftLimits(draft);
+  const limits = draftLimits(draft, seed);
   if ("field" in limits) return limits;
   const problem = targetProblem(draft.targetKind, hasPrimaryRoot);
   if (problem) return problem;
@@ -127,7 +143,7 @@ export function normalizeDraft(
     name, prompt, conditions, time_zone,
     ...(gate && { gate }),
     min_gap_minutes: limits.gap,
-    run_spend_limit_nano_usd: limits.cents * NANO_USD_PER_CENT,
+    run_spend_limit_nano_usd: limits.spendNanoUsd,
     daily_run_cap: limits.cap,
     allow_unpriced: draft.allowUnpriced,
     target: existing ? { kind: "existing_chat", session_id } : { kind: "new_chat" },

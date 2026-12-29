@@ -5,7 +5,7 @@ import type { AgentWatch, StandingWatch } from "../../api/types.ts";
 import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
 import { useNow } from "../../time/now.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
-import { formatHostWatchError, formatNanoUsdShort, formatWatchConditionsSummary } from "../../watches/watch-format.ts";
+import { formatFirstPromptLine, formatHostWatchError, formatNanoUsdShort, formatWatchConditionsSummary } from "../../watches/watch-format.ts";
 import { lookupStandingWatch } from "../../watches/watch-lookup.ts";
 import { buildEditorSeedFromAgentWatch, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import { PrimaryRootContext } from "../shell/shell-scope.ts";
@@ -63,11 +63,12 @@ export function createWatchProposal(
   const pending = () => Boolean(id && !current() && (!project().hydrated || project().loading ||
     lookup.loading() || lookup.value() === undefined));
   const unavailable = () => expired() || Boolean(!pending() && (!intent() || (id && !current() && !lookup.value())));
+  const promptPreview = createMemo(() => formatFirstPromptLine(source().standing_draft?.prompt ?? ""));
   const targetIssue = () => {
     const seed = intent();
     return seed && targetProblem(seed.targetKind, hasPrimaryRoot());
   };
-  const review = () => Boolean(targetIssue() || repair() || stale() || basis()?.state === "disabled" || !intent()?.timeZone ||
+  const review = () => Boolean(promptPreview().shortened || targetIssue() || repair() || stale() || basis()?.state === "disabled" || !intent()?.timeZone ||
     (intent()?.gate && intent()?.conditions.some(c => c.kind !== WATCH_CONDITION_KIND.TIMER)));
   const failed = () => id && !current() && (lookup.error() || project().error);
   const disabled = () => !backend() || busy() || expired() || (!stale() && (pending() || unavailable()));
@@ -112,5 +113,5 @@ export function createWatchProposal(
     if (project().error) void refreshProjectWatches(client, projectId);
     else void lookup.refresh();
   };
-  return { basis, intent, keep, text, error, busy, stale, review, disabled, failed, retry, unavailable };
+  return { basis, intent, keep, text, promptPreview, error, busy, stale, review, disabled, failed, retry, unavailable };
 }

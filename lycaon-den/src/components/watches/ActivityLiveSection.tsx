@@ -117,6 +117,16 @@ export function ActivityLiveSection(props: Props) {
                 <DenButton type="button" variant="link" onClick={() => proposal?.retry()}>Retry</DenButton>
               </Show>
             </span>
+            <Show when={proposal}>
+              {(prop) => (
+                <span
+                  class="text-den-caption text-den-text-muted"
+                  data-testid={`activity-proposal-prompt-${w.handle}`}
+                >
+                  {prop().promptPreview().text}
+                </span>
+              )}
+            </Show>
           </div>
 
           <div class="flex flex-wrap items-center gap-den-2">

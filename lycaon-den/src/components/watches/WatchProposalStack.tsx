@@ -5,7 +5,7 @@ import { createWatchProposal } from "./watch-proposal.ts";
 import type { AgentWatch } from "../../api/types.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
-import { formatFirstPromptLine, formatHostWatchError } from "../../watches/watch-format.ts";
+import { formatHostWatchError } from "../../watches/watch-format.ts";
 import { cancelSessionWatchAction } from "../../watches/watches-actions.ts";
 import {
   ensureProjectWatchesHydrated,
@@ -210,7 +210,7 @@ function WatchProposalStack(props: Props) {
                     </Show>
                   </p>
                   <p data-testid={`watch-proposal-prompt-${watch.handle}`}>
-                    {formatFirstPromptLine(draft.prompt)}
+                    {proposal.promptPreview().text}
                   </p>
                   <Show
                     when={proposal.stale()}
