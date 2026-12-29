@@ -32,6 +32,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 		wantCount int
 		siteLine  int
 		siteKey   string
+		wantKey   string
 	}{
 		"valid control": {
 			files: src("AllApprovalSubjectKinds", "ApprovalSubjectKindAction, ApprovalSubjectKindSecret"),
@@ -43,6 +44,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			wantCount: 1,
 			siteLine:  7,
 			siteKey:   "ApprovalSubjectKindSecret",
+			wantKey:   "approval-subject-kinds-missing:ApprovalSubjectKindSecret",
 		},
 		"repetition": {
 			files:     src("AllApprovalSubjectKinds", "ApprovalSubjectKindAction, ApprovalSubjectKindSecret, ApprovalSubjectKindAction"),
@@ -50,6 +52,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			wantCount: 1,
 			siteLine:  11,
 			siteKey:   "ApprovalSubjectKindAction",
+			wantKey:   "approval-subject-kinds-duplicate:ApprovalSubjectKindAction",
 		},
 		"discarded literal does not satisfy coverage": {
 			files: srcWithFnBody(
@@ -60,6 +63,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			wantCount: 1,
 			siteLine:  7,
 			siteKey:   "ApprovalSubjectKindSecret",
+			wantKey:   "approval-subject-kinds-missing:ApprovalSubjectKindSecret",
 		},
 		"local shadow with same spelling": {
 			files: srcWithFnBody(
@@ -70,6 +74,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			wantCount: 2,
 			siteLine:  7,
 			siteKey:   "ApprovalSubjectKindSecret",
+			wantKey:   "approval-subject-kinds-missing:ApprovalSubjectKindSecret",
 		},
 		"selector with same spelling": {
 			files: srcWithFnBody(
@@ -80,6 +85,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			wantCount: 2,
 			siteLine:  7,
 			siteKey:   "ApprovalSubjectKindSecret",
+			wantKey:   "approval-subject-kinds-missing:ApprovalSubjectKindSecret",
 		},
 		"unsupported return shape": {
 			files: srcWithFnBody(
@@ -90,6 +96,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			wantCount: 1,
 			siteLine:  12,
 			siteKey:   "slice literal",
+			wantKey:   "approval-subject-kinds-not-composite",
 		},
 		"empty result": {
 			files: src("AllApprovalSubjectKinds", ""),
@@ -105,7 +112,7 @@ func TestApprovalSubjectKindsClosureFailsClosed(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, result, tc.want, tc.wantCount)
 			if tc.siteLine > 0 {
-				invariantstest.ExpectSite(t, result.Violations, relFile, tc.siteLine, "")
+				invariantstest.ExpectSite(t, result.Violations, relFile, tc.siteLine, tc.wantKey)
 				matched := false
 				for _, v := range result.Violations {
 					if v.Line == tc.siteLine && strings.Contains(v.Message, tc.siteKey) {
