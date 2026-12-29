@@ -469,4 +469,86 @@ func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
 			t.Fatalf("relocated symlink = %q, %v", link, readErr)
 		}
 	})
+
+	t.Run("read-only folder in tree relocates and removes original", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("must run as non-root to enforce 0555 directory permissions")
+		}
+		_, dstRoot, treeDir, from, to, identity := setup(t)
+		roDir := filepath.Join(treeDir, "readonly")
+		testutil.FailErr(t, "create readonly dir", os.MkdirAll(roDir, 0o700))
+		testutil.FailErr(t, "seed readonly file", os.WriteFile(filepath.Join(roDir, "locked.txt"), []byte("locked"), 0o400))
+		testutil.FailErr(t, "chmod readonly dir", os.Chmod(roDir, 0o555))
+		t.Cleanup(func() {
+			_ = os.Chmod(roDir, 0o700)
+			_ = os.Chmod(filepath.Join(dstRoot, "tree", "readonly"), 0o700)
+		})
+
+		if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+			t.Fatalf("relocateSameMountSubvolume with 0555 folder = %v, want nil", err)
+		}
+		if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("original tree still exists after 0555 relocation: %v", statErr)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "readonly", "locked.txt")); readErr != nil || string(body) != "locked" {
+			t.Fatalf("relocated readonly file = %q, %v", body, readErr)
+		}
+	})
+
+	t.Run("hard links in tree relocate and remove original", func(t *testing.T) {
+		_, dstRoot, treeDir, from, to, identity := setup(t)
+		first := filepath.Join(treeDir, "nested", "hard-a.txt")
+		second := filepath.Join(treeDir, "nested", "hard-b.txt")
+		testutil.FailErr(t, "write first hard link", os.WriteFile(first, []byte("shared-inode"), 0o600))
+		testutil.FailErr(t, "create second hard link", os.Link(first, second))
+
+		if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+			t.Fatalf("relocateSameMountSubvolume with hard links = %v, want nil", err)
+		}
+		if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("original tree still exists after hard-link relocation: %v", statErr)
+		}
+		for _, name := range []string{"hard-a.txt", "hard-b.txt"} {
+			if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", name)); readErr != nil || string(body) != "shared-inode" {
+				t.Fatalf("relocated %s = %q, %v", name, body, readErr)
+			}
+		}
+	})
+
+	t.Run("mid-removal failure through platformMove keeps trashinfo and complete trash copy", func(t *testing.T) {
+		base := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+		treeDir := filepath.Join(base, "src", "tree")
+		testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
+		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
+		testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(treeDir, "b.txt"), []byte("beta"), 0o600))
+
+		prevRelocate := relocateGuarded
+		relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
+		t.Cleanup(func() { relocateGuarded = prevRelocate })
+
+		prevRemove := removeSubvolumeSource
+		removeSubvolumeSource = func(loc fseffect.Location, _ string) error {
+			stagedDir := filepath.Join(loc.Root, loc.Rel)
+			if err := os.Remove(filepath.Join(stagedDir, "a.txt")); err != nil {
+				return err
+			}
+			return errors.New("simulated mid-removal failure after first entry")
+		}
+		t.Cleanup(func() { removeSubvolumeSource = prevRemove })
+
+		receipt, err := platformMove(treeDir)
+		if !errors.Is(err, errSubvolumeSourceCleanupIncomplete) {
+			t.Fatalf("platformMove = %v, want errSubvolumeSourceCleanupIncomplete", err)
+		}
+		if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
+			t.Fatalf(".trashinfo was deleted after removal began: %v", statErr)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
+			t.Fatalf("trash copy missing a.txt: %q, %v", body, readErr)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "b.txt")); readErr != nil || string(body) != "beta" {
+			t.Fatalf("trash copy missing b.txt: %q, %v", body, readErr)
+		}
+	})
 }
