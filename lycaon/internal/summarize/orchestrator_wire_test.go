@@ -61,20 +61,20 @@ func TestFitWireUpdatesChildrenReturnedAndDeduplicatesNextActions(t *testing.T) 
 
 	subtree := &SubtreeNode{
 		Path: "pkg", Kind: SubtreeKindDir,
-		Material: MaterialCounts{SourceFiles: 5, Defs: 5},
+		Material: Material{SourceFiles: 5, Defs: 5},
 		Children: []*SubtreeNode{
-			{Path: "pkg/a.go", Kind: SubtreeKindFile, Material: MaterialCounts{SourceFiles: 1, Defs: 1}},
-			{Path: "pkg/b.go", Kind: SubtreeKindFile, Material: MaterialCounts{SourceFiles: 1, Defs: 1}},
-			{Path: "pkg/c.go", Kind: SubtreeKindFile, Material: MaterialCounts{SourceFiles: 1, Defs: 1}},
-			{Path: "pkg/d.go", Kind: SubtreeKindFile, Material: MaterialCounts{SourceFiles: 1, Defs: 1}},
-			{Path: "pkg/e.go", Kind: SubtreeKindFile, Material: MaterialCounts{SourceFiles: 1, Defs: 1}},
+			{Path: "pkg/a.go", Kind: SubtreeKindFile, Material: Material{SourceFiles: 1, Defs: 1}},
+			{Path: "pkg/b.go", Kind: SubtreeKindFile, Material: Material{SourceFiles: 1, Defs: 1}},
+			{Path: "pkg/c.go", Kind: SubtreeKindFile, Material: Material{SourceFiles: 1, Defs: 1}},
+			{Path: "pkg/d.go", Kind: SubtreeKindFile, Material: Material{SourceFiles: 1, Defs: 1}},
+			{Path: "pkg/e.go", Kind: SubtreeKindFile, Material: Material{SourceFiles: 1, Defs: 1}},
 		},
 	}
 	structure := make([]StructureCandidate, 0, len(subtree.Children))
 	for _, ch := range subtree.Children {
 		structure = append(structure, StructureCandidate{
 			RelPath: ch.Path, Kind: StructureKindFile,
-			Symbols: []OutlineSymbol{{Name: "Handler", Kind: "func", Line: 1}},
+			Symbols: []StructureSymbol{{Name: "Handler", Kind: "func", Line: 1}},
 		})
 	}
 	dup := NextAction{Tool: "read", Path: "pkg/a.go", Lines: "1-20", Why: "inspect"}
