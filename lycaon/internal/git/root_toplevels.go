@@ -30,7 +30,7 @@ type toplevelProbe func(ctx context.Context, rootPath string) (top string, ok, s
 // discover groups roots by repository, asking git only for roots it has not
 // settled. A root's answer lasts until the project's root set drops it or a
 // structural change covers it.
-func (c *RepoSetCache) discover(ctx context.Context, projectID string, roots []projectroot.RootRef) []RepoRef {
+func (c *RepoSetCache) discover(ctx context.Context, projectID string, roots []projectroot.RootRef, epoch uint64) []RepoRef {
 	c.keepToplevels(projectID, roots)
 	return groupRepos(roots, func(root projectroot.RootRef) (string, bool) {
 		key := rootKey{projectID: projectID, path: filepath.Clean(root.Path)}
@@ -43,7 +43,9 @@ func (c *RepoSetCache) discover(ctx context.Context, projectID string, roots []p
 		top, ok, settled := c.probe(ctx, root.Path)
 		if settled {
 			c.mu.Lock()
-			c.toplevels[key] = rootToplevel{canonical: gitrepo.CanonicalDir(root.Path), top: top, ok: ok}
+			if c.invalidations[projectID] == epoch {
+				c.toplevels[key] = rootToplevel{canonical: gitrepo.CanonicalDir(root.Path), top: top, ok: ok}
+			}
 			c.mu.Unlock()
 		}
 		return top, ok
@@ -118,6 +120,9 @@ func (c *RepoSetCache) forgetCovered(changed []string) {
 				break
 			}
 		}
+	}
+	for projectID := range projects {
+		c.invalidations[projectID]++
 	}
 	for key := range c.entries {
 		if _, affected := projects[key.projectID]; affected {

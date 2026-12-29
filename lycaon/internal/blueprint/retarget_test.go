@@ -96,3 +96,85 @@ func TestMintCollisionUsesNumericSuffix(t *testing.T) {
 		t.Fatalf("declared collision path should be locked: %q", second.Path)
 	}
 }
+
+func TestRetargetAvoidsPathWithPriorApprovalHistory(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+	ctx := context.Background()
+
+	// Seed a prior approval row at the target slug with no file on disk.
+	occupied := ConventionPath("ship-oauth.md")
+	_, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
+		VALUES (?, ?, ?, 'revoked', '2026-01-01T00:00:00Z')`,
+		testdbseed.DefaultProjectID, occupied, ContentDigest("old"))
+	testutil.FailErr(t, "seed prior approval", err)
+
+	bp, err := mgr.Create(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	from := bp.Path
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
+		VALUES (?, ?, ?, 'approved', '2026-01-02T00:00:00Z')`,
+		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "seed provisional approval", err)
+
+	to, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, from, "Ship OAuth")
+	testutil.FailErr(t, "RetargetToTitle", err)
+	if to == occupied {
+		t.Fatalf("retarget collided with prior approval path %q", occupied)
+	}
+	if got := PathFileStem(to); got != "ship-oauth-2" {
+		t.Fatalf("retargeted stem = %q, want ship-oauth-2", got)
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, to); err != nil {
+		t.Fatalf("moved file missing at %q: %v", to, err)
+	}
+	ok, err := approvals.Approved(ctx, testdbseed.DefaultProjectID, to, ContentDigest(bp.Content))
+	testutil.FailErr(t, "Approved after retarget", err)
+	if !ok {
+		t.Fatalf("approval did not relocate to %q", to)
+	}
+}
+
+func TestRetargetRollsBackFileAndApprovalWhenAfterRetargetFails(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+	ctx := context.Background()
+
+	bp, err := mgr.Create(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	from := bp.Path
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
+		VALUES (?, ?, ?, 'approved', '2026-01-02T00:00:00Z')`,
+		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "seed provisional approval", err)
+
+	mgr.AfterRetarget = func(_ context.Context, _, _, _ string) error {
+		return ErrConflict
+	}
+
+	if _, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, from, "Ship OAuth"); err == nil {
+		t.Fatal("expected RetargetToTitle to fail when AfterRetarget fails")
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, from); err != nil {
+		t.Fatalf("file was not rolled back to %q: %v", from, err)
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, ConventionPath("ship-oauth.md")); err == nil {
+		t.Fatal("destination file should not remain after rollback")
+	}
+	ok, err := approvals.Approved(ctx, testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "Approved after rollback", err)
+	if !ok {
+		t.Fatalf("approval row was not rolled back to %q", from)
+	}
+}

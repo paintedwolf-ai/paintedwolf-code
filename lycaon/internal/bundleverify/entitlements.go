@@ -52,12 +52,27 @@ func checkEntitlements(ctx context.Context, runner Runner, opts Options, machOs 
 	for _, m := range machOs {
 		rel := bundleRel(opts.AppPath, m.Path)
 		_, stderr, err := runner.Run(ctx, "codesign", "--display", "--verbose=2", m.Path)
+		if isToolMissing(err) {
+			continue
+		}
 		if err != nil {
+			findings = append(findings, Finding{
+				Code: CodeEntitlementUnreadable, Severity: severity, Path: rel,
+				Detail: map[string]string{"reason": err.Error()},
+			})
+			continue
+		}
+		flags, ok := parseCodesignFlags(stderr)
+		if !ok {
+			findings = append(findings, Finding{
+				Code: CodeEntitlementUnreadable, Severity: severity, Path: rel,
+				Detail: map[string]string{"reason": "codesign flags unreadable"},
+			})
 			continue
 		}
 		// An executable without the hardened runtime is already a finding;
 		// its entitlements would not constrain it.
-		if flags, ok := parseCodesignFlags(stderr); !ok || flags&hardenedRuntimeFlag == 0 {
+		if flags&hardenedRuntimeFlag == 0 {
 			continue
 		}
 		stdout, _, err := runner.Run(ctx, "codesign", "-d", "--entitlements", "-", "--xml", m.Path)

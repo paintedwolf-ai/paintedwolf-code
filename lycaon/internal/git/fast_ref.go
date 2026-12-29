@@ -437,7 +437,7 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 }
 
 func isObjectName(s string) bool {
-	if n := len(s); n < 7 || n > 64 {
+	if n := len(s); n != 40 && n != 64 {
 		return false
 	}
 	for _, c := range s {
