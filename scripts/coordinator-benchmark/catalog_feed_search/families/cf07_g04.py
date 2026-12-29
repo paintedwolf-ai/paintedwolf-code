@@ -137,7 +137,8 @@ def evaluate_g04_agreement(
     if agent_missing and not agent_gaps:
         issues.append(f"agent route omitted {len(agent_missing)} reference hits without agent declared gap: {agent_missing[:5]}")
 
-    # 2. Search stage vs stage reference (includes hidden files matching explicit include globs; outside-filter leaks are defects).
+    # 2. Search stage vs stage reference (includes hidden files matching explicit include globs;
+    #    outside-filter leaks are defects).
     stage_extra = sorted(stage_raw - stage_ref)
     stage_missing = sorted(stage_ref - stage_raw)
     if stage_extra:
