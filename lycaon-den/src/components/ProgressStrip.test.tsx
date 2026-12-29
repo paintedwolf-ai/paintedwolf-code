@@ -434,7 +434,7 @@ describe("ProgressStrip", () => {
     const activeLabels = screen
       .getAllByTestId("progress-strip-item")
       .filter((el) => !el.classList.contains("progress-strip__item--leaving"))
-      .map((el) => el.textContent?.trim());
+      .map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim());
     expect(activeLabels).toEqual(["Second", "First"]);
   });
 });
