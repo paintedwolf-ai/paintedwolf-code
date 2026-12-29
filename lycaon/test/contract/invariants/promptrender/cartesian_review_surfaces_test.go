@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -250,9 +251,9 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 }
 
 // TestReviewSurfacePromptLoopSystemCuesREV02 verifies REV-02:
-// model-facing host system messages emitted by promptloop/completion_cue.go,
-// closeout_repair.go, and settled_progress_recovery.go render non-empty copy
-// and remain claim-sound across coordinator authorities.
+// model-facing host system messages emitted by promptloop/completion_cue.go and
+// closeout_repair.go render non-empty copy and remain claim-sound across
+// coordinator authorities.
 func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 	t.Parallel()
 	t.Cleanup(hoststate.HoldAuthorityMemos())
@@ -330,6 +331,58 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			); err != nil {
 				t.Fatalf("validate completion cue surface (%s/%s): %v", code, st.Posture, err)
 			}
+		}
+	}
+
+	// 2. closeout_repair.go: render real coordinator.closeout_check refusals
+	// (with and without a phase) through the production policyfeedback.Service
+	// that fills refusal.Copy["message"] for closeoutBlockedNoticeCopy, and
+	// verify the rendered notice is non-empty and claim-sound.
+	hintCfg, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		t.Fatalf("LoadHintConfigStock: %v", err)
+	}
+	pipe := oar.NewGuardPipeline(ruleSet, loader, oar.NewCounterStore())
+	pipe.SetDetectors(oar.HostDetectors(nil))
+	pipe.EnableAnchor(oar.AnchorCoordinatorCloseoutCheck)
+	fb := policyfeedback.New()
+	fb.SetRenderer(oar.NewRenderer(guidance.NewStaticRejectFormatter(hintCfg), noopNudgeFormatter{}))
+	auth := freezeCoord(t, coordBuild)
+	for _, tc := range []struct {
+		name   string
+		phase  string
+		leaves string
+	}{
+		{name: "with_phase", phase: "challenge", leaves: "evidence_passed:survey_challenged, obligation_settled:scan"},
+		{name: "without_phase", phase: "", leaves: "worker_cycle_ready"},
+	} {
+		gc := oar.NewGuardContext()
+		gc.Reach = auth.Reach
+		gc.Workers.WorkersIdle = true
+		gc.Session.Phase = tc.phase
+		gc.Workflow.CloseoutGatesOpen = true
+		gc.Workflow.CloseoutGateOpenLeaves = tc.leaves
+		gc.PutRejectData(policycode.WorkflowGatesOpenBeforeCloseout.String(), map[string]any{
+			"phase":                     tc.phase,
+			"closeout_gate_open_leaves": tc.leaves,
+		})
+		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorCoordinatorCloseoutCheck, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock(%s): %v", tc.name, err)
+		}
+		refusal, blocked, err := fb.RenderResult(t.Context(), oar.AnchorCoordinatorCloseoutCheck, res)
+		if err != nil || !blocked || refusal == nil {
+			t.Fatalf("RenderResult(%s): blocked=%t refusal=%v err=%v", tc.name, blocked, refusal, err)
+		}
+		notice := strings.TrimSpace(refusal.Copy["message"])
+		if notice == "" {
+			t.Fatalf("RenderResult(%s) produced empty refusal.Copy[\"message\"]", tc.name)
+		}
+		if err := validateReviewSurfaceText(
+			s, "rev02/closeout-blocked/"+tc.name, notice, auth, coordBuild.SessionMode, coordBuild.Posture, false,
+			nil, nil,
+		); err != nil {
+			t.Fatalf("validate closeout-blocked notice (%s): %v", tc.name, err)
 		}
 	}
 }
