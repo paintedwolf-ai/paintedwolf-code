@@ -9907,7 +9907,7 @@ export interface components {
         QueueMutateRequest: {
             /** @description Upgrade the session to Agent when sending queued prompts. */
             mode?: components["schemas"]["SessionMode"];
-            op?: components["schemas"]["QueueMutateOp"];
+            op: components["schemas"]["QueueMutateOp"];
             /**
              * Format: int64
              * @description Queue revision the mutation was authored against; stale mutations are rejected atomically.

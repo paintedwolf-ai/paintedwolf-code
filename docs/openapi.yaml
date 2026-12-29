@@ -26054,6 +26054,7 @@ components:
       type: object
       additionalProperties: false
       required:
+        - op
         - expected_revision
       properties:
         mode:
