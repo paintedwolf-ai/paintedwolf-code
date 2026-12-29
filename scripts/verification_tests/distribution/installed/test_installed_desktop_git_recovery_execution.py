@@ -376,6 +376,22 @@ class InstalledDesktopGitRecoveryTests(unittest.TestCase):
                 res = drv._run_thin_installed_binary(noisy_binding, "git-observer", [], timeout=5)
             self.assertTrue(res["output_limit"])
 
+    def test_interrupted_capture_and_restore_dispatches_recovery_case_input(self):
+        from linux_release.installed_cases import interrupted_recovery
+
+        recovery_binding = {**BINDING, "case_inputs": {"recovery": {"mode": "fixture"}}}
+        expected_obs = {"status": "passed", "reason": "recovery-complete"}
+        expected_streams = {"recovery-log": b"ok"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir()
+            with patch.object(interrupted_recovery, "run", return_value=(expected_obs, expected_streams)) as run_mock:
+                result = desktop.execute(recovery_binding, "recovery", "interrupted-capture-and-restore", root)
+            run_mock.assert_called_once_with(recovery_binding)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "recovery", "interrupted-capture-and-restore")["observations"]
+            self.assertEqual(obs, expected_obs)
+
 
 if __name__ == "__main__":
     unittest.main()

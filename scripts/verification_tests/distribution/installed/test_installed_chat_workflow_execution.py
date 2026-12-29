@@ -68,6 +68,29 @@ class WorkflowEvidenceTests(unittest.TestCase):
         self.tool_status = "rejected"
         self.assertFalse(self.exercise()[0])
 
+    def test_unrelated_command_result_cannot_claim_the_workflow(self):
+        real_submit = self.submit
+
+        def submit_unrelated_command():
+            call = self.provider.calls[0]
+            if call["name"] == "command":
+                self.serial += 1
+                result = {
+                    "tool": "command",
+                    "outcome": "completed",
+                    "tool_args": {"command": "echo unrelated"},
+                    "content": "unrelated",
+                }
+                self.db.execute(
+                    "INSERT INTO messages VALUES (?,'tool',?,?)",
+                    (self.session, "id-" + str(self.serial), json.dumps(result, sort_keys=True)),
+                )
+                return
+            real_submit()
+
+        self.turn.submit = submit_unrelated_command
+        self.assertFalse(self.exercise()[0])
+
     def test_missing_or_ambiguous_run_is_not_accepted(self):
         self.db.execute("INSERT INTO workflow_runs SELECT * FROM workflow_runs")
         with self.assertRaisesRegex(ValueError, "ambiguous"):

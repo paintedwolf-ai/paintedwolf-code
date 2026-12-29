@@ -71,14 +71,18 @@ class InstalledApprovalTests(unittest.TestCase):
                 approval.selection(row, SESSION, [CALL], ARGS)
 
     def test_resolution_posts_exact_opaque_option_and_requires_matching_approval_receipt(self):
-        for receipt in ({'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'approved'},
-                        {'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'rejected'}):
+        for receipt in (
+            {'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'approved'},
+            {'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'rejected'},
+            {'id': CHECKPOINT, 'session_id': 'other-session', 'kind': 'tool_approval', 'status': 'approved'},
+            {'id': 'other-checkpoint', 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'approved'},
+        ):
             app = SimpleNamespace(request=Mock(side_effect=[
                 {'status': 200, 'body': {'checkpoints': [PLAN]}},
                 {'status': 200, 'body': {'messages': [{'tool_calls': [CALL]}]}},
                 {'status': 200, 'body': receipt}]))
             turn = SimpleNamespace(app=app, session_id=SESSION, observations={})
-            if receipt['status'] == 'approved':
+            if receipt == {'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'approved'}:
                 approval.approve_host_execution(turn, ARGS)
                 self.assertEqual(turn.observations['host_execution_approval']['status'], 'approved')
             else:
