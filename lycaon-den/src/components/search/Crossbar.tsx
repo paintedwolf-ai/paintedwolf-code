@@ -58,7 +58,11 @@ import { ContributionCommandFlow } from "./ContributionCommandFlow.tsx";
 import { createTablistKeyboard } from "../../platform/interaction/roving-focus.ts";
 import { sourceDisabledLabel, globIndicatorTitle } from "./CrossbarResults.tsx";
 import { handleCrossbarPanelKey } from "../../search/crossbar-panel-keys.ts";
-import { useCrossbarDataSources } from "./useCrossbarDataSources.ts";
+import {
+  sourcePrefixForQuery,
+  sourceQueryText,
+  useCrossbarDataSources,
+} from "./useCrossbarDataSources.ts";
 import { CrossbarRowList, outsideProjectFolder } from "./CrossbarRowList.tsx";
 
 export type CrossbarProps = {
@@ -91,7 +95,13 @@ export function Crossbar(props: CrossbarProps) {
   const initial = untrack(() => props.open
     ? { query: props.seed?.trim() ?? "", mode: props.initialMode ?? "everything" }
     : { query: "", mode: "everything" as const }, false);
-  const [query, setQuery] = createSignal(initial.query);
+  const [query, setQuerySignal] = createSignal(initial.query);
+  // Mirror the input synchronously so an immediate Enter in the same turn sees the typed query.
+  let latestQuery = initial.query;
+  const setQuery = (next: string) => {
+    latestQuery = next;
+    setQuerySignal(next);
+  };
   const [mode, setMode] = createSignal<CrossbarMode>(initial.mode);
   const [activeIndex, setActiveIndex] = createSignal(0);
   const [recentQueries, setRecentQueries] = createSignal<string[]>([]);
@@ -114,6 +124,9 @@ export function Crossbar(props: CrossbarProps) {
     symbolRows,
     symbolStatus,
     sourceResults,
+    sourceResultsCurrent,
+    sourceResultsMatch,
+    sourcePending,
     sourceError,
     searchSources,
     activeSource,
@@ -491,8 +504,16 @@ export function Crossbar(props: CrossbarProps) {
   };
 
   const activateActive = () => {
-    const source = activeSource();
+    const prefix = sourcePrefixForQuery(latestQuery);
+    const source = prefix ? searchSources().find((item) => item.prefix === prefix) ?? null : null;
     if (source) {
+      const sourceQuery = sourceQueryText(latestQuery);
+      if (!sourceResultsMatch(source.id, sourceQuery)) {
+        if (source.ready && projectId() && getLycaonClient() && sourceQuery.length >= source.min_query_length) {
+          setAwaitingActivation(true);
+        }
+        return;
+      }
       const result = sourceResults()[activeIndex()];
       if (result) activateSourceResult(source, result);
       return;
@@ -507,11 +528,14 @@ export function Crossbar(props: CrossbarProps) {
     if (row) activateRow(row);
   };
 
-  createEffect(() => awaitingActivation() && !searchBusy(), (ready) => {
-    if (!ready) return;
-    setAwaitingActivation(false);
-    untrack(activateActive, false);
-  });
+  createEffect(
+    () => awaitingActivation() && (activeSource() ? sourceResultsCurrent() && !sourcePending() : !searchBusy()),
+    (ready) => {
+      if (!ready) return;
+      setAwaitingActivation(false);
+      untrack(activateActive, false);
+    },
+  );
 
   const onQueryInput = (value: string) => {
     cancelAwaitingActivation();
