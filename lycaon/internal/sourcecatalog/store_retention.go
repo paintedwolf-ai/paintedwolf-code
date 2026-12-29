@@ -402,12 +402,66 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 		}
 		core.mu.Lock()
 		retired, release := retireTreeStoreLocked(s)
+		if !retired && !core.retired {
+			core.suspendPending = true
+		}
 		core.mu.Unlock()
 		closes = append(closes, release)
 		if retired {
 			delete(c.trees, key)
 		}
 	}
+}
+
+func (c *TreeStores) releaseStore(key string, store projectionStore) {
+	if c == nil || store == nil {
+		return
+	}
+	var closes deferredCloses
+	c.mu.Lock()
+	core := store.core()
+	core.mu.Lock()
+	if core.holders > 0 {
+		core.holders--
+	}
+	if c.trees[key] == store && core.suspendPending {
+		retired, closeFn := retireTreeStoreLocked(store)
+		if retired {
+			core.suspendPending = false
+			delete(c.trees, key)
+			closes = append(closes, closeFn)
+		}
+	}
+	core.mu.Unlock()
+	if len(c.trees) > max(1, c.limit) {
+		closes = append(closes, c.evictTreeStores(""))
+	}
+	c.mu.Unlock()
+	closes.run()
+}
+
+func (c *TreeStores) reapStore(key string, store projectionStore) {
+	if c == nil || store == nil {
+		return
+	}
+	var closes deferredCloses
+	c.mu.Lock()
+	core := store.core()
+	core.mu.Lock()
+	if c.trees[key] == store && core.suspendPending {
+		retired, closeFn := retireTreeStoreLocked(store)
+		if retired {
+			core.suspendPending = false
+			delete(c.trees, key)
+			closes = append(closes, closeFn)
+		}
+	}
+	core.mu.Unlock()
+	if len(c.trees) > max(1, c.limit) {
+		closes = append(closes, c.evictTreeStores(""))
+	}
+	c.mu.Unlock()
+	closes.run()
 }
 
 // evictTreeStores runs under the map lock; the returned close releases the
