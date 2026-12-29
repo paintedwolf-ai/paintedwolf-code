@@ -488,6 +488,65 @@ func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.C
 	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], winner)
 }
 
+// DeliverEndedWaits presents each ended wait for sessionID oldest first, passes
+// it to deliver, and removes it from memory only after deliver succeeds.
+func (l *WaitDeliveries) DeliverEndedWaits(ctx context.Context, sessionID string, deliver func(ctx context.Context, ended awaitstore.Condition) error) error {
+	if l == nil || deliver == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	for {
+		l.endedMu.Lock()
+		queue := l.endedWaits[sessionID]
+		if len(queue) == 0 {
+			l.endedMu.Unlock()
+			return nil
+		}
+		winner := queue[0]
+		l.endedMu.Unlock()
+
+		presented := winner
+		if l.Subscriptions != nil && l.Subscriptions.WatchStore() != nil {
+			if p, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", winner); err == nil {
+				presented = p
+			} else {
+				presented.Report = ""
+			}
+		}
+
+		if err := deliver(ctx, presented); err != nil {
+			return err
+		}
+
+		l.endedMu.Lock()
+		cur := l.endedWaits[sessionID]
+		if len(cur) > 0 && cur[0].ID == winner.ID {
+			cur = cur[1:]
+			if len(cur) == 0 {
+				delete(l.endedWaits, sessionID)
+			} else {
+				l.endedWaits[sessionID] = cur
+			}
+		}
+		l.endedMu.Unlock()
+	}
+}
+
+// DeliverEndedWaitTexts presents each ended wait for sessionID oldest first,
+// formats it as a loop-wake message, passes it to deliver, and removes it only
+// after deliver succeeds.
+func (l *WaitDeliveries) DeliverEndedWaitTexts(ctx context.Context, sessionID string, deliver func(ctx context.Context, text string) error) error {
+	if deliver == nil {
+		return nil
+	}
+	return l.DeliverEndedWaits(ctx, sessionID, func(ctx context.Context, ended awaitstore.Condition) error {
+		return deliver(ctx, WaitEndedText(ended))
+	})
+}
+
 // TakeEndedWaits returns, once, the wait ends the session's next turn opens
 // with, oldest first.
 func (l *WaitDeliveries) TakeEndedWaits(ctx context.Context, sessionID string) []awaitstore.Condition {

@@ -95,6 +95,101 @@ func TestOfferedSchemaResolvesEarlierLoadingRejections(t *testing.T) {
 	}
 }
 
+func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
+	runScenario := func(t *testing.T, sendInput bool) (readsInvoked, sendsInvoked, doomRejects, fileChanges int) {
+		t.Helper()
+		ctx := t.Context()
+		guard := loopguard.NewMemoryDoomLoopGuard()
+		messages := storetest.New(t, testdbseed.DefaultProjectID)
+		sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		reg := toolstest.NewRegistry()
+		readArgs := map[string]any{"session_id": "term-1"}
+		sendArgs := map[string]any{"session_id": "term-1", "keys": []any{"Enter"}}
+		testutil.FailErr(t, "register terminal_read", reg.Register("terminal_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			readsInvoked++
+			return "prompt> ", nil
+		}))
+		testutil.FailErr(t, "register terminal_send", reg.Register("terminal_send", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			sendsInvoked++
+			return "sent", nil
+		}))
+
+		var responses []llm.MockResponseEntry
+		for i := range loopguard.DoomLoopMaxAttempts {
+			responses = append(responses, llm.MockResponseEntry{
+				Pattern: ".*",
+				ToolCalls: []llm.MockToolCall{{
+					ID:   fmt.Sprintf("read-%d", i+1),
+					Name: "terminal_read",
+					Args: readArgs,
+				}},
+			})
+		}
+		if sendInput {
+			responses = append(responses, llm.MockResponseEntry{
+				Pattern: ".*",
+				ToolCalls: []llm.MockToolCall{{
+					ID:   "send-1",
+					Name: "terminal_send",
+					Args: sendArgs,
+				}},
+			})
+		}
+		responses = append(responses, llm.MockResponseEntry{
+			Pattern:      ".*",
+			FollowUpText: "Done checking terminal.",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "read-final",
+				Name: "terminal_read",
+				Args: readArgs,
+			}},
+		})
+
+		deps := promptloop.StoreDeps(messages)
+		deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: responses})
+		deps.Context.Tools = reg
+		deps.Context.Policy = &recordingToolPolicy{}
+		deps.Nudges.DoomLoop = guard
+		deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, _ string) (*guidance.Refusal, error) {
+			doomRejects++
+			return guidance.NewRefusal(policycode.DoomLoopRepeat, fmt.Sprintf("repeated %s %d times", tool, count)), nil
+		}
+		deps.Tools.AfterToolRun = func(_ context.Context, _ *api.Session, _ string, _ map[string]any, mutated bool) {
+			if mutated {
+				fileChanges++
+			}
+		}
+
+		_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
+			SessionID: sess.ID,
+			Session:   sess,
+			History:   userHistory("interact with terminal"),
+			ProfileID: "coordinator",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
+		})
+		testutil.FailErr(t, "run terminal prompt loop", err)
+		return readsInvoked, sendsInvoked, doomRejects, fileChanges
+	}
+
+	t.Run("blocked without terminal_send", func(t *testing.T) {
+		reads, sends, rejects, changes := runScenario(t, false)
+		if sends != 0 || reads != loopguard.DoomLoopMaxAttempts || rejects != 1 || changes != 0 {
+			t.Fatalf("without terminal_send: reads=%d sends=%d rejects=%d changes=%d, want reads=%d sends=0 rejects=1 changes=0",
+				reads, sends, rejects, changes, loopguard.DoomLoopMaxAttempts)
+		}
+	})
+
+	t.Run("reset by successful terminal_send without file mutation", func(t *testing.T) {
+		reads, sends, rejects, changes := runScenario(t, true)
+		if sends != 1 || reads != loopguard.DoomLoopMaxAttempts+1 || rejects != 0 || changes != 0 {
+			t.Fatalf("with terminal_send: reads=%d sends=%d rejects=%d changes=%d, want reads=%d sends=1 rejects=0 changes=0",
+				reads, sends, rejects, changes, loopguard.DoomLoopMaxAttempts+1)
+		}
+	})
+}
+
 type retryReadDocuments struct {
 	tools.EditorDocuments
 	reads map[string]documentcore.ReadBasis

@@ -152,6 +152,53 @@ func TestCompactionSuffixCannotMaskConcurrentPrefixEdit(t *testing.T) {
 	}
 }
 
+func TestCompactionMultiPageSuffixDetectsEditAndAppendBetweenPages(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	total := UncompactedLimit + 5
+	msgs := make([]api.Message, 0, total)
+	for i := range total {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("msg-%03d", i+1),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("page message %d", i+1),
+		})
+	}
+	testutil.FailErr(t, "seed multi-page transcript", sessionStore.Transcript.AppendMessages(ctx, sess.ID, msgs...))
+	seeded, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read seeded transcript", err)
+	firstRow := seeded[0]
+
+	pageCalls := 0
+	wrapped := &compactionInterleavedStore{
+		Transcript: sessionStore.Transcript,
+		beforeSuffix: func() {
+			pageCalls++
+			if pageCalls != 2 {
+				return
+			}
+			edited := firstRow
+			edited.Content = "edited after page 1"
+			_, updateErr := sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+			testutil.FailErr(t, "edit page-1 row before page 2", updateErr)
+			testutil.FailErr(t, "append newer row before page 2", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
+				api.Message{ID: "msg-appended-between-pages", Role: api.MessageRoleUser, Content: "new tail row"}))
+		},
+	}
+
+	reader := compactionReader{transcript: wrapped, compaction: sessionStore.Compaction}
+	cfg := compaction.DefaultCompactionConfig()
+	if _, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false); err == nil {
+		t.Fatalf("multi-page loadPage succeeded after page-1 edit and append (pageCalls=%d), want error", pageCalls)
+	}
+	if pageCalls < 2 {
+		t.Fatalf("expected at least 2 suffix page reads to test inter-page mutation, got %d", pageCalls)
+	}
+}
+
 func TestPersistedCompactionViewRestoresRetainedReasoning(t *testing.T) {
 	database := testdbfixture.Open(t, "reasoning-view.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
