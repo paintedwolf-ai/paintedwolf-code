@@ -96,7 +96,7 @@ func (p *parser) epoch() error {
 		return ErrInvalid
 	}
 	nanos := fraction(t.frac)
-	if t.value < 0 {
+	if t.negative() {
 		nanos = -nanos
 	}
 	at := time.Unix(t.value, nanos)
@@ -124,7 +124,7 @@ func (p *parser) offset(t token) error {
 		return ErrInvalid
 	}
 	sign, hours := int64(1), t.value
-	if hours < 0 {
+	if t.negative() {
 		sign, hours = -1, -hours
 	}
 	minutes := int64(0)

@@ -117,6 +117,7 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		return "", err
 	}
 	s.indexMod = entry.mode
+	s.indexOID = entry.oid
 	switch {
 	case file.IsNew && entry.oid != "":
 		return "already exists in index", nil
@@ -285,6 +286,24 @@ func (r *applyRun) publish(sections []*applySection) error {
 // removals, and a conflict's three stages. Its review and session staging
 // follow git add.
 func (r *applyRun) stage(sections []*applySection) error {
+	for _, s := range sections {
+		rel := s.oldRel
+		if s.file.IsNew {
+			rel = s.newRel
+		}
+		if rel == "" {
+			continue
+		}
+		current, err := r.indexEntry(rel)
+		if err != nil {
+			return err
+		}
+		if current.oid != s.indexOID || current.mode != s.indexMod {
+			writeLine(r.stderr, "error: "+s.name+": index changed while applying patch")
+			r.status = 1
+			return nil
+		}
+	}
 	var entries []git.IndexEntry
 	for _, s := range sections {
 		if s.change.RemoveOld && s.oldRel != "" {

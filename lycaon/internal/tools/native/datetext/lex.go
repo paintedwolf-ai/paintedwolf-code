@@ -28,6 +28,7 @@ type token struct {
 }
 
 func (t token) isPunct(p string) bool { return t.kind == tokPunct && t.text == p }
+func (t token) negative() bool        { return strings.HasPrefix(t.text, "-") }
 
 // lex splits date text into numbers, lowercase words and punctuation. A sign
 // followed by optional spaces and digits makes a signed number; a sign with

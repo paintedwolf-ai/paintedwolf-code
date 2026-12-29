@@ -84,7 +84,7 @@ func (l landing) publicationNote() string {
 	} else {
 		note += ": the file changed outside the editor, so the edit waits for the person's merge"
 	}
-	note += ". The file on disk still holds its earlier content, which is what commands and tests read until the document is saved."
+	note += ". The file on disk still holds its earlier content: external commands and tests read disk until the document is saved, while built-in file tools and native commands read the unsaved editor text."
 	if l.heldVersionID != "" {
 		note += " The edit is retained as version " + l.heldVersionID + "."
 	}

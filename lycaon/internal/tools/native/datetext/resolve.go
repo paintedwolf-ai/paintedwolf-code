@@ -1,6 +1,9 @@
 package datetext
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // items is what one date string set. Each absolute item may appear once.
 type items struct {
@@ -100,7 +103,22 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 		day += weekdayShift(time.Date(year, month, day, 12, 0, 0, 0, zone).Weekday(), w)
 	}
 	t := time.Date(year+int(it.rel.years), month+time.Month(it.rel.months), day+int(it.rel.days), hour, minute, sec, nanos, zone)
-	return t.Add(time.Duration(it.rel.seconds) * time.Second).In(loc), nil
+	t, err := addSeconds(t, it.rel.seconds)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.In(loc), nil
+}
+
+func addSeconds(t time.Time, seconds int64) (time.Time, error) {
+	if seconds == 0 {
+		return t, nil
+	}
+	base := t.Unix()
+	if (seconds > 0 && base > math.MaxInt64-seconds) || (seconds < 0 && base < math.MinInt64-seconds) {
+		return time.Time{}, ErrInvalid
+	}
+	return time.Unix(base+seconds, int64(t.Nanosecond())).In(t.Location()), nil
 }
 
 // fullYear reads a two-digit year as 1969-2068.

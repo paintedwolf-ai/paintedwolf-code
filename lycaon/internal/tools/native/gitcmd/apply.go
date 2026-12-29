@@ -41,6 +41,7 @@ type applySection struct {
 	// stages records a three-way conflict: base, ours and theirs.
 	stages   *[3][]byte
 	indexMod string
+	indexOID string
 }
 
 // applyRun is one git apply invocation.
