@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SourceWalkResponse } from "../../api/types.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
+import { mockReaderViewport } from "../../test/reader-viewport-mock.ts";
 import { stubFilesClient, type ComparisonLoader } from "../../test/source-client-fixture.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { walkEffectFixture } from "../walk/walk-fixtures.ts";
@@ -39,6 +40,7 @@ afterEach(() => {
 
 describe("diffs page recovery, availability, and live turn updates", () => {
   it("retries failed file sections on Collapse all followed by Expand all", async () => {
+    onTestFinished(mockReaderViewport());
     let failA = true;
     const readComparison: ComparisonLoader = async (_projectId, target) => {
       if ("fileId" in target && target.fileId === "file-a.go" && failA) {
@@ -107,8 +109,9 @@ describe("diffs page recovery, availability, and live turn updates", () => {
   });
 
   it("does not re-publish a dismissed failure notice for file A when file B recovers", async () => {
-    const notices = createNoticeStore();
-    registerNoticePublisher((notice, scope) => notices.publish(notice, scope));
+    onTestFinished(mockReaderViewport());
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
 
     let failB = true;
     const readComparison: ComparisonLoader = async (_projectId, target) => {
@@ -144,15 +147,15 @@ describe("diffs page recovery, availability, and live turn updates", () => {
     ));
 
     await waitFor(() => {
-      const groups = selectProjectNoticeGroups(notices.state.notices, "p1");
-      expect(groups.length).toBeGreaterThan(0);
+      const rows = selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [];
+      expect(rows.length).toBeGreaterThan(0);
     });
 
     // Dismiss every active notice for p1.
-    for (const notice of notices.state.notices) {
-      notices.dismiss(notice.id);
+    for (const row of selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? []) {
+      store.dismiss(row.id);
     }
-    expect(selectProjectNoticeGroups(notices.state.notices, "p1")).toHaveLength(0);
+    expect(selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? []).toHaveLength(0);
 
     // Now file B recovers when toggled closed and reopened.
     failB = false;
@@ -164,7 +167,7 @@ describe("diffs page recovery, availability, and live turn updates", () => {
     await waitFor(() => {
       expect(screen.getByTestId("diffs-page").textContent).toContain("fixed-b");
     });
-    expect(selectProjectNoticeGroups(notices.state.notices, "p1")).toHaveLength(0);
+    expect(selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? []).toHaveLength(0);
   });
 
   it("reloads an open turn page on invalidateTurnDiffs while leaving unaffected projects untouched", async () => {

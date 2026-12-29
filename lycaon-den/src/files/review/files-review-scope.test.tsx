@@ -90,10 +90,13 @@ it("refreshes the addressed comparison and releases the resolver while the Files
 it("resolves chat A's turn when returning from chat B after switching from commit to turn scope on a shared checkout", async () => {
   const project = "review-scope-chat-a-b-a";
   const [chat, setChat] = createSignal({ id: "chat-a", title: "Chat A", current_turn: 5 });
-  const read = vi.fn<LycaonClient["listProjectSourceWalk"]>(async (_project, options) => ({
-    baseline: options?.baseline ?? "",
-    files: [], git_changes: [], commands: [], turns: [], commit_available: true,
-  }));
+  const read = vi.fn<LycaonClient["listProjectSourceWalk"]>(async (_project, options) => {
+    const baseline = options?.baseline ?? "";
+    return {
+      baseline: baseline.startsWith("turn:") ? `${baseline},${untrack(chat).current_turn}` : baseline,
+      files: [], git_changes: [], commands: [], turns: [], commit_available: true,
+    };
+  });
   const client = stubClient({ listProjectSourceWalk: read });
   const appStore = { state: { get currentSession() { return chat(); } } } as unknown as AppStore;
   setSidebarScope(project, { kind: "commit" });
