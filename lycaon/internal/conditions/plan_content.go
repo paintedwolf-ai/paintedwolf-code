@@ -71,17 +71,35 @@ type planSection struct {
 	body    string
 }
 
+// stripUpToThreeSpaces removes 0–3 leading ASCII spaces and rejects tabs or 4+ spaces.
+func stripUpToThreeSpaces(line string) (string, bool) {
+	spaces := 0
+	for spaces < len(line) && line[spaces] == ' ' {
+		spaces++
+		if spaces > 3 {
+			return "", false
+		}
+	}
+	if spaces < len(line) && line[spaces] == '\t' {
+		return "", false
+	}
+	return line[spaces:], true
+}
+
 func normalizeHeading(line string) (string, bool) {
-	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "## ") && !strings.HasPrefix(trimmed, "###") {
-		title := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
+	rest, ok := stripUpToThreeSpaces(line)
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(rest, "## ") && !strings.HasPrefix(rest, "###") {
+		title := strings.TrimSpace(strings.TrimPrefix(rest, "## "))
 		if title == "" {
 			return "", false
 		}
 		return "## " + title, true
 	}
-	if strings.HasPrefix(trimmed, "# ") && !strings.HasPrefix(trimmed, "##") {
-		title := strings.TrimSpace(strings.TrimPrefix(trimmed, "# "))
+	if strings.HasPrefix(rest, "# ") && !strings.HasPrefix(rest, "##") {
+		title := strings.TrimSpace(strings.TrimPrefix(rest, "# "))
 		if title == "" {
 			return "", false
 		}
@@ -90,11 +108,49 @@ func normalizeHeading(line string) (string, bool) {
 	return "", false
 }
 
-// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass.
+func openFence(line string) (byte, int, bool) {
+	rest, ok := stripUpToThreeSpaces(line)
+	if !ok || len(rest) < 3 {
+		return 0, 0, false
+	}
+	ch := rest[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(rest) && rest[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.ContainsRune(rest[n:], '`') {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func closesFence(line string, ch byte, minLen int) bool {
+	rest, ok := stripUpToThreeSpaces(line)
+	if !ok || len(rest) < minLen {
+		return false
+	}
+	n := 0
+	for n < len(rest) && rest[n] == ch {
+		n++
+	}
+	return n >= minLen && strings.TrimSpace(rest[n:]) == ""
+}
+
+// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass,
+// ignoring indented code lines (4+ spaces or tab) and lines inside fenced code blocks.
 func parsePlanSections(text string) []planSection {
 	var sections []planSection
 	var currentHeading string
 	var bodyLines []string
+	var inFence bool
+	var fenceChar byte
+	var fenceLen int
 	flush := func() {
 		if currentHeading == "" {
 			return
@@ -107,6 +163,24 @@ func parsePlanSections(text string) []planSection {
 	}
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimRight(rawLine, "\r")
+		if inFence {
+			if closesFence(line, fenceChar, fenceLen) {
+				inFence = false
+			}
+			if currentHeading != "" {
+				bodyLines = append(bodyLines, line)
+			}
+			continue
+		}
+		if ch, n, ok := openFence(line); ok {
+			inFence = true
+			fenceChar = ch
+			fenceLen = n
+			if currentHeading != "" {
+				bodyLines = append(bodyLines, line)
+			}
+			continue
+		}
 		if heading, ok := normalizeHeading(line); ok {
 			flush()
 			currentHeading = heading
