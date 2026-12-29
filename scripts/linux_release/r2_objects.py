@@ -121,6 +121,22 @@ def tamper_fixture_object(key: str, source: Path, destination: Path):
     put(key, destination, True)
 
 
+def public_optional_bytes(url: str, *, max_bytes=1 << 20) -> bytes | None:
+    """Read a public mutable object, returning None only on HTTP 404 and raising on any read failure."""
+    try:
+        return fetch_bytes(
+            url,
+            max_bytes=max_bytes,
+            headers={"Cache-Control": "no-cache, no-store", "User-Agent": "painted-wolf-release/1"},
+            socket_timeout=30.0,
+            total_timeout=90.0,
+        )
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
 def public_bytes(url: str, source: Path, mutable=False, *, expected_identity=None, attempts=12):
     if type(attempts) is not int or not 1 <= attempts <= 24:
         raise ValueError("public verification requires a bounded retry count")

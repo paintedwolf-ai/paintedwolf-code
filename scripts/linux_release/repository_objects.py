@@ -68,7 +68,7 @@ def replace(path: Path, data: bytes):
     os.replace(staged, path)
 
 
-def activation_plan(record, expected, storage_prefix, base_url, phase, active, pending):
+def activation_plan(record, expected, storage_prefix, base_url, phase, active, pending, *, pending_withdrawn=False):
     plan = {"format_version": 1, "generation": record["generation"],
             "activation_sha256": hashlib.sha256(encoded(record)).hexdigest(), "expected": expected,
             "operation": record["operation"], "storage_prefix": storage_prefix,
@@ -91,6 +91,8 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
         raise ValueError("repository pending activation differs from the protected origin")
     if pending["state"] == "pending":
         if previous != plan:
+            if pending_withdrawn:
+                return plan
             if (active is not None
                     and active.get("generation") == record["generation"]
                     and expected == record["generation"]
