@@ -232,6 +232,8 @@ type Watch struct {
 	suspendedWatches     map[string]int
 	projectWatchWork     map[string]*workscope.Group
 	drainingWatchWork    map[*drainingProjectWork]struct{}
+	watchStopped         map[string]bool
+	watchLifecycleEpoch  map[string]uint64
 	sourceWatchJobs      map[string]*sourceWatchJob
 	watchCoverage        map[string]*projectWatchCoverage
 	sourceWatchMu        sync.Mutex

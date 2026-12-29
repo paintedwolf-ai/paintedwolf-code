@@ -17,6 +17,10 @@ type drainingProjectWork struct {
 	cleanup   sync.Once
 }
 
+func projectDefinitelyDeleted(err error) bool {
+	return errors.Is(err, project.ErrNotFound)
+}
+
 func (s *Watch) hasDrainingProjectWorkLocked(projectID string) bool {
 	for draining := range s.drainingWatchWork {
 		if draining.projectID == projectID {
@@ -84,14 +88,18 @@ func (s *Watch) stopAllProjectWatchWork() {
 	}
 }
 
-func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
+func (s *Watch) bindWorkspaceWatchForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
-	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) {
+	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) || s.watchStopped[p.ID] || s.watchLifecycleEpoch[p.ID] != attemptEpoch {
 		return false, false, nil, 0
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
-	if err != nil || current.RootsGeneration != p.RootsGeneration {
+	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
+		if projectDefinitelyDeleted(err) {
+			delete(s.watchStopped, p.ID)
+			delete(s.watchLifecycleEpoch, p.ID)
+		}
 		return false, false, nil, 0
 	}
 	roots := make([]sourcefeed.RootSpec, 0, len(p.Roots))
@@ -110,7 +118,7 @@ func (s *Watch) watchBindingCurrent(ctx context.Context, p *project.Project) boo
 		return false
 	}
 	s.watchBindingMu.Lock()
-	blocked := s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID)
+	blocked := s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) || s.watchStopped[p.ID]
 	s.watchBindingMu.Unlock()
 	if blocked {
 		return false
@@ -120,9 +128,39 @@ func (s *Watch) watchBindingCurrent(ctx context.Context, p *project.Project) boo
 		return false
 	}
 	s.watchBindingMu.Lock()
-	blocked = s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID)
+	blocked = s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) || s.watchStopped[p.ID]
 	s.watchBindingMu.Unlock()
 	return !blocked
+}
+
+func (s *Watch) watchBindingCurrentForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) bool {
+	if s == nil || p == nil || s.ProjectRegistry == nil || ctx.Err() != nil {
+		return false
+	}
+	s.watchBindingMu.Lock()
+	blocked := s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) || s.watchStopped[p.ID] || s.watchLifecycleEpoch[p.ID] != attemptEpoch
+	s.watchBindingMu.Unlock()
+	if blocked {
+		return false
+	}
+	current, err := s.ProjectRegistry.Get(ctx, p.ID)
+	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration || ctx.Err() != nil {
+		return false
+	}
+	s.watchBindingMu.Lock()
+	blocked = s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) || s.watchStopped[p.ID] || s.watchLifecycleEpoch[p.ID] != attemptEpoch
+	s.watchBindingMu.Unlock()
+	return !blocked
+}
+
+func (s *Watch) retireProjectWatchLifecycle(projectID string) {
+	if s == nil || projectID == "" {
+		return
+	}
+	s.watchBindingMu.Lock()
+	delete(s.watchStopped, projectID)
+	delete(s.watchLifecycleEpoch, projectID)
+	s.watchBindingMu.Unlock()
 }
 
 // RebindProjectWatch updates an active project watch to the project's current
@@ -132,16 +170,16 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 		return nil
 	}
 	if len(p.Roots) == 0 {
-		return s.StopProjectWatch(ctx, p.ID)
+		return s.stopAndDrainProjectWatch(ctx, p.ID)
 	}
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	s.retainProjectWatchCoverageRoots(p.ID, p.Roots)
-	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) {
+	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) || s.watchStopped[p.ID] {
 		return nil
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
-	if err != nil || current.RootsGeneration != p.RootsGeneration {
+	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
 		return nil
 	}
 	roots := make([]sourcefeed.RootSpec, 0, len(p.Roots))
@@ -154,12 +192,35 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	return nil
 }
 
-// StopProjectWatch seals project watch work, drains project work and feed
-// callbacks, and then allows new starts again.
-func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
+func (s *Watch) stopAndDrainProjectWatch(ctx context.Context, projectID string) error {
 	resume, err := s.SuspendProjectWatch(ctx, projectID)
 	resume()
 	return err
+}
+
+// StopProjectWatch seals project watch work, drains project work and feed
+// callbacks, and marks the project parked until an explicit restart.
+func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
+	if projectID != "" {
+		retired := false
+		if s.ProjectRegistry != nil {
+			if _, err := s.ProjectRegistry.Get(ctx, projectID); projectDefinitelyDeleted(err) {
+				retired = true
+			}
+		}
+		s.watchBindingMu.Lock()
+		if retired {
+			delete(s.watchStopped, projectID)
+			delete(s.watchLifecycleEpoch, projectID)
+		} else {
+			if s.watchStopped == nil {
+				s.watchStopped = make(map[string]bool)
+			}
+			s.watchStopped[projectID] = true
+		}
+		s.watchBindingMu.Unlock()
+	}
+	return s.stopAndDrainProjectWatch(ctx, projectID)
 }
 
 // SuspendProjectWatch closes binding admission, drains project watch work, and
@@ -169,7 +230,11 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	if s.suspendedWatches == nil {
 		s.suspendedWatches = make(map[string]int)
 	}
+	if s.watchLifecycleEpoch == nil {
+		s.watchLifecycleEpoch = make(map[string]uint64)
+	}
 	s.suspendedWatches[projectID]++
+	s.watchLifecycleEpoch[projectID]++
 	s.clearProjectWatchCoverage(projectID)
 	if active := s.projectWatchWork[projectID]; active != nil {
 		delete(s.projectWatchWork, projectID)
@@ -187,12 +252,22 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	}
 	s.watchBindingMu.Unlock()
 	resume := sync.OnceFunc(func() {
+		retired := false
+		if s.ProjectRegistry != nil {
+			if _, err := s.ProjectRegistry.Get(context.Background(), projectID); projectDefinitelyDeleted(err) {
+				retired = true
+			}
+		}
 		s.watchBindingMu.Lock()
 		defer s.watchBindingMu.Unlock()
 		if s.suspendedWatches[projectID] <= 1 {
 			delete(s.suspendedWatches, projectID)
 		} else {
 			s.suspendedWatches[projectID]--
+		}
+		if retired {
+			delete(s.watchStopped, projectID)
+			delete(s.watchLifecycleEpoch, projectID)
 		}
 	})
 	var waitErr error
