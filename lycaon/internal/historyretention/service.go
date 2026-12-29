@@ -249,10 +249,10 @@ func (s *Service) reviewed(ctx context.Context, request api.HistoryRetentionRequ
 	return p, nil
 }
 
-func (s *Service) SetPolicy(ctx context.Context, request api.HistoryRetentionRequest, projectID string) (api.HistoryRetentionPolicy, error) {
+func (s *Service) SetPolicy(ctx context.Context, request api.HistoryRetentionRequest) (api.HistoryRetentionPolicy, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.reviewed(ctx, request, projectID); err != nil {
+	if _, err := s.reviewed(ctx, request, ""); err != nil {
 		return request.Policy, err
 	}
 	policy := request.Policy

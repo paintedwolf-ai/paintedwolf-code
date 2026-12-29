@@ -640,11 +640,15 @@ export const API_OPERATIONS = {
   persistWorkflow: { method: "POST", path: "/v1/sessions/{id}/workflows/{workflow_id}/persist" },
   prepareHomeStart: { method: "POST", path: "/v1/home-starts/preparation" },
   previewEditorSecretMark: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/secret-spans/preview" },
-  previewHistoryRetention: { method: "POST", path: "/v1/history-storage/preview" },
+  previewHistoryRetention: { method: "POST", path: "/v1/history-storage/preview", query: [
+    {"name":"project_id","type":"string"},
+  ] },
   previewSearchReplacement: { method: "POST", path: "/v1/search/replace/preview" },
   previewSessionRewind: { method: "POST", path: "/v1/sessions/{id}/rewind/preview" },
   promoteProject: { method: "POST", path: "/v1/projects/{id}/promotion" },
-  pruneHistory: { method: "POST", path: "/v1/history-storage/prune" },
+  pruneHistory: { method: "POST", path: "/v1/history-storage/prune", query: [
+    {"name":"project_id","type":"string"},
+  ] },
   publishEditorDocumentPresence: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/presence" },
   pullGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/pull", query: [
     {"name":"ref","type":"string"},
@@ -835,9 +839,7 @@ export const API_OPERATIONS = {
     {"name":"scope","type":"string","enum":["project","device"]},
   ] },
   updateFileSummariesSettings: { method: "PATCH", path: "/v1/settings/file-summaries" },
-  updateHistoryStorage: { method: "PATCH", path: "/v1/history-storage", query: [
-    {"name":"project_id","type":"string"},
-  ] },
+  updateHistoryStorage: { method: "PATCH", path: "/v1/history-storage" },
   updateHostResource: { method: "PATCH", path: "/v1/host-resources/{resource_id}", query: [
     {"name":"project_id","type":"string"},
   ] },

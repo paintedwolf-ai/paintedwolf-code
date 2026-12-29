@@ -32583,9 +32583,7 @@ export interface operations {
     };
     updateHistoryStorage: {
         parameters: {
-            query?: {
-                project_id?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -32623,7 +32621,9 @@ export interface operations {
     };
     previewHistoryRetention: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -32661,7 +32661,9 @@ export interface operations {
     };
     pruneHistory: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
