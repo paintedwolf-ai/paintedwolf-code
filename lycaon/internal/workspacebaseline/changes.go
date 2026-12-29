@@ -38,7 +38,7 @@ type Change struct {
 	Kind     ChangeKind
 }
 
-// Changes compares metadata without loading the complete manifest into memory.
+// Changes lists the paths displayed by ChangeSet.
 func (r *Reader) Changes(ctx context.Context, roots []projectroot.RootRef, branch string) ([]string, error) {
 	changes, err := r.ChangeSet(ctx, roots, branch)
 	if err != nil {
@@ -51,10 +51,23 @@ func (r *Reader) Changes(ctx context.Context, roots []projectroot.RootRef, branc
 	return paths, nil
 }
 
-// ChangeSet is Changes with each path's kind, sorted by display path.
+// ChangeSet lists changes for the live view without rereading large files.
+// Use Survey for settlement and before releasing a worker folder.
 func (r *Reader) ChangeSet(ctx context.Context, roots []projectroot.RootRef, branch string) ([]Change, error) {
+	result, err := r.survey(ctx, roots, branch, false)
+	return result.Changed, err
+}
+
+// Survey verifies large files too. Older captures may lack the digest
+// required for disposal even when the worker can finish its round.
+func (r *Reader) Survey(ctx context.Context, roots []projectroot.RootRef, branch string) (Survey, error) {
+	return r.survey(ctx, roots, branch, true)
+}
+
+func (r *Reader) survey(ctx context.Context, roots []projectroot.RootRef, branch string, verifyLarge bool) (Survey, error) {
 	var changes []Change
-	err := r.eachChange(ctx, roots, branch, func(change Change) error {
+	c := comparison{verifyLarge: verifyLarge}
+	err := r.eachChange(ctx, roots, branch, &c, func(change Change) error {
 		changes = append(changes, change)
 		if len(changes) > DefaultMaxOverlayFiles {
 			return &OverlayBudgetExceededError{
@@ -66,7 +79,7 @@ func (r *Reader) ChangeSet(ctx context.Context, roots []projectroot.RootRef, bra
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return Survey{}, err
 	}
 	sort.Slice(changes, func(i, j int) bool {
 		if changes[i].Path != changes[j].Path {
@@ -77,21 +90,31 @@ func (r *Reader) ChangeSet(ctx context.Context, roots []projectroot.RootRef, bra
 		}
 		return changes[i].ScopeRel < changes[j].ScopeRel
 	})
-	return changes, nil
+	return Survey{Changed: changes, Unproven: c.unproven}, nil
 }
 
 // EachChange visits every path that differs from the manifest, whatever their number.
 func (r *Reader) EachChange(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(path string) error) error {
-	return r.eachChange(ctx, roots, branch, func(change Change) error { return visit(change.Path) })
+	c := comparison{verifyLarge: true}
+	if err := r.eachChange(ctx, roots, branch, &c, func(change Change) error { return visit(change.Path) }); err != nil {
+		return err
+	}
+	return c.unproven
 }
 
-func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(Change) error) error {
-	err := r.EachIdentity(ctx, roots, func(entry Entry) error {
-		abs, err := branchPathAt(roots, branch, entry.RootID, entry.ScopeRel)
+func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, branch string, c *comparison, visit func(Change) error) error {
+	root, err := os.OpenRoot(branch)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	c.root = root
+	err = r.EachIdentity(ctx, roots, func(entry Entry) error {
+		rel, err := branchPathAt(roots, ".", entry.RootID, entry.ScopeRel)
 		if err != nil {
 			return err
 		}
-		kind, err := statChange(abs, entry.File)
+		kind, err := c.change(ctx, rel, entry.File)
 		if err != nil {
 			return err
 		}
@@ -115,24 +138,6 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 		}
 		return nil
 	})
-}
-
-// statChange compares one baseline entry with the tree by metadata alone.
-func statChange(abs string, before File) (ChangeKind, error) {
-	after, err := os.Lstat(abs)
-	if pathGone(err) {
-		return ChangeDeleted, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if after.IsDir() {
-		return ChangeDeleted, nil
-	}
-	if after.Size() != before.Size || after.ModTime().UnixNano() != before.MtimeNano {
-		return ChangeModified, nil
-	}
-	return "", nil
 }
 
 // pathGone includes a parent that became a file, which reports ENOTDIR.
@@ -166,7 +171,20 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 		return PathComparison{}, err
 	}
 	if inBaseline {
-		out.Kind, err = statChange(abs, before)
+		root, err := os.OpenRoot(branch)
+		if err != nil {
+			return PathComparison{}, err
+		}
+		defer func() { _ = root.Close() }()
+		pathInBranch, err := filepath.Rel(branch, abs)
+		if err != nil {
+			return PathComparison{}, err
+		}
+		c := comparison{root: root, verifyLarge: true}
+		out.Kind, err = c.change(ctx, pathInBranch, before)
+		if c.unproven != nil {
+			return PathComparison{}, c.unproven
+		}
 		if err != nil {
 			return PathComparison{}, err
 		}

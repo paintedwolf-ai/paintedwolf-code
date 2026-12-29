@@ -34,11 +34,11 @@ func New(database db.Handle, blobs *sourceblob.Store, root string) *Store {
 }
 
 type CaptureFile struct {
+	Root *os.Root
 	// RootID and ScopeRel identify the file; Path is its display spelling.
 	RootID   string
 	ScopeRel string
 	Path     string
-	Abs      string
 	Info     os.FileInfo
 }
 
@@ -52,7 +52,7 @@ func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path stri
 			if err != nil {
 				return err
 			}
-			f, err := s.captureFile(ctx, w.pins, file, false)
+			f, err := s.captureFile(ctx, w.pins, file)
 			if err != nil {
 				return err
 			}
@@ -98,7 +98,7 @@ type OverlayCapture struct {
 }
 
 // CaptureOverlay seals the worker's changes against its baseline: every path
-// whose metadata moved, with a full body for each regular file and a tombstone
+// that differs, with a full body for each regular file and a tombstone
 // for each removal. Together with the baseline it is enough to rebuild the
 // branch tree, so the tree itself becomes reclaimable.
 func (s *Store) CaptureOverlay(ctx context.Context, jobID, baselinePath string, roots []projectroot.RootRef, branch string) (OverlayCapture, error) {
@@ -110,7 +110,8 @@ func (s *Store) CaptureOverlay(ctx context.Context, jobID, baselinePath string, 
 		return OverlayCapture{}, err
 	}
 	defer func() { _ = baseline.Close() }()
-	changed, err := baseline.ChangeSet(ctx, roots, branch)
+	survey, err := baseline.Survey(ctx, roots, branch)
+	changed := survey.Changed
 	if err != nil {
 		return OverlayCapture{}, err
 	}
@@ -158,12 +159,12 @@ type captureItem struct {
 	err      error
 }
 
-func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, branch, rootID, scopeRel, display string) captureItem {
-	abs, err := branchPathAt(roots, branch, rootID, scopeRel)
+func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, tree *os.Root, rootID, scopeRel, display string) captureItem {
+	rel, err := branchPathAt(roots, ".", rootID, scopeRel)
 	if err != nil {
 		return captureItem{err: err}
 	}
-	info, err := os.Lstat(abs)
+	info, err := tree.Lstat(rel)
 	if err != nil && !os.IsNotExist(err) {
 		return captureItem{err: err}
 	}
@@ -184,7 +185,7 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 		Mode:      uint32(mode),
 	}
 	if mode&os.ModeSymlink != 0 {
-		target, err := os.Readlink(abs)
+		target, err := tree.Readlink(rel)
 		if err != nil {
 			return captureItem{err: fmt.Errorf("capture symlink %s: %w", display, err)}
 		}
@@ -194,7 +195,7 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 	if !mode.IsRegular() {
 		return captureItem{rootID: rootID, scopeRel: scopeRel, display: display, file: f}
 	}
-	captured, err := s.blobs.PutFile(ctx, abs)
+	captured, err := s.blobs.CopyRootFile(ctx, tree, rel, nil)
 	if err != nil {
 		return captureItem{err: fmt.Errorf("capture baseline %s: %w", display, err)}
 	}
@@ -229,6 +230,11 @@ func (s *Store) captureOverlayFiles(
 		return nil
 	}
 
+	tree, err := os.OpenRoot(branch)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tree.Close() }()
 	numWorkers := runtime.GOMAXPROCS(0)
 	if numWorkers > 8 {
 		numWorkers = 8
@@ -259,7 +265,7 @@ func (s *Store) captureOverlayFiles(
 				if workCtx.Err() != nil {
 					return
 				}
-				item := s.captureOneFile(workCtx, roots, branch, change.rootID, change.scopeRel, change.display)
+				item := s.captureOneFile(workCtx, roots, tree, change.rootID, change.scopeRel, change.display)
 				select {
 				case resChan <- item:
 				case <-workCtx.Done():
@@ -414,24 +420,37 @@ func createManifest(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 // captureFile records one entry. Bodies are pinned for regular files within
-// MaxContentBytes, or of any size when unbounded; symlinks keep their target.
-func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file CaptureFile, unbounded bool) (File, error) {
+// MaxContentBytes. Larger files keep their digest and symlinks their target.
+func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file CaptureFile) (File, error) {
 	if err := ctx.Err(); err != nil {
 		return File{}, err
 	}
+	if file.Root == nil {
+		return File{}, fmt.Errorf("capture %q requires the branch root", file.Path)
+	}
+	rel := filepath.FromSlash(file.ScopeRel)
 	f := File{Size: file.Info.Size(), MtimeNano: file.Info.ModTime().UnixNano(), Opaque: true, Mode: uint32(file.Info.Mode())}
 	if file.Info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(file.Abs)
+		target, err := file.Root.Readlink(rel)
 		if err != nil {
 			return File{}, fmt.Errorf("capture symlink %s: %w", file.Path, err)
 		}
 		f.LinkTarget = target
 		return f, nil
 	}
-	if !file.Info.Mode().IsRegular() || (!unbounded && file.Info.Size() > MaxContentBytes) {
+	if !file.Info.Mode().IsRegular() {
 		return f, nil
 	}
-	captured, err := s.blobs.PutFile(ctx, file.Abs)
+	if file.Info.Size() > MaxContentBytes {
+		c := comparison{root: file.Root}
+		digest, err := c.digest(ctx, rel, file.Info)
+		if err != nil {
+			return File{}, err
+		}
+		f.SHA256 = digest
+		return f, nil
+	}
+	captured, err := s.blobs.CopyRootFile(ctx, file.Root, rel, nil)
 	if err != nil {
 		return File{}, fmt.Errorf("capture baseline %s: %w", file.Path, err)
 	}
