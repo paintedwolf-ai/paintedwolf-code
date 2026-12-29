@@ -114,6 +114,11 @@ def between(before: dict, after: dict) -> dict:
     """Counted work from one snapshot to a later one of the same engine: {family: {name: n}}."""
     if after['sequence'] < before['sequence']:
         raise ValueError('engine work snapshots are out of sequence')
+    for family, earlier in before['counters'].items():
+        later = after['counters'].get(family, {})
+        for name, value in earlier.items():
+            if value > 0 and name not in later:
+                raise ValueError(f'engine work count {family}.{name} disappeared between snapshots')
     work = {}
     for family, names in after['counters'].items():
         earlier = before['counters'].get(family, {})

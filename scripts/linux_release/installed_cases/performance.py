@@ -123,7 +123,9 @@ def _read_pid_metrics(pid: int) -> dict | None:
         if sep and key in {'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
             fields[key] = value.strip()
     rss = fields.get('VmRSS', '').split()
-    rss_bytes = int(rss[0]) * 1024 if len(rss) == 2 and rss[1] == 'kB' and rss[0].isdecimal() else 0
+    if len(rss) != 2 or rss[1] != 'kB' or not rss[0].isdecimal():
+        return None
+    rss_bytes = int(rss[0]) * 1024
     switches = [fields.get(k, '') for k in ('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')]
     ctx = sum(int(v) for v in switches if v.isdecimal())
     return {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
@@ -446,15 +448,19 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
         work_snapshot.disable_snapshot(snapshot_settings)
     failures = [{'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned]
     remaining = ['boot-bound-cold-launch']
-    read = [work for work in started_work if work is not None and work_snapshot.waits_read(work)]
-    if len(read) != len(started_work):
+    indexed_read = [
+        (index, work)
+        for index, work in enumerate(started_work)
+        if work is not None and work_snapshot.waits_read(work)
+    ]
+    if len(indexed_read) != len(started_work):
         remaining.append('restart-analogs-unread')
-    else:
-        declared = read[0]['gauges']['declared_waits']
-        for index, work in enumerate(read):
+    if indexed_read:
+        declared = indexed_read[0][1]['gauges']['declared_waits']
+        for index, work in indexed_read:
             failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
             failures.extend(work_snapshot.judge_waits(work['counters'], declared, 'restart', sample_index=index))
-        failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for work in read], declared, 'restart'))
+        failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for _, work in indexed_read], declared, 'restart'))
     # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.
     return {'measurements_ms': {'restart.ready': distribution(timings)}, 'samples_ms': timings, 'windows': windows,
             'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,

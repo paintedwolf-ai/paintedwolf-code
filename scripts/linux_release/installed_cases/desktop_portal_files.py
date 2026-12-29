@@ -582,7 +582,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 if len(returned_uris) != 1 or selected.netloc not in {"", "localhost"} or Path(returned_path) != target_dir:
                     raise CaseFailed("small-screen folder picker returned a different folder from the selected fixture")
                 after_select = _verify_app_alive_and_focused(app)
-                return {
+                result = {
                     "small_screen_constrained": True,
                     "viewport": "800x600",
                     "portal_geometry": portal_geom,
@@ -604,6 +604,9 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 target_dir.rmdir()
             except OSError:
                 pass
+    if not app.observations.get("capture_complete") or app.observations.get("output_limit"):
+        raise CaseFailed("small-screen installed app lost bounded process capture or hit output limit")
+    return result
 
 
 def _verify_portal_loss_fail_closed(binding: dict) -> dict:

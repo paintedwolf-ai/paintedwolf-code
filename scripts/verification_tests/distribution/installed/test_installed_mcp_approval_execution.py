@@ -91,7 +91,7 @@ class OperationTests(unittest.TestCase):
         ident = {"fixture-call"}
         db = MagicMock()
         db.execute.return_value.fetchone.return_value = ("approved", "system" if credential else "human")
-        pending = ("checkpoint",pending_id,"loopback_connect")
+        pending = ("checkpoint",pending_id,"local_port")
         reads = [[],[row]] if name == "command" else [[row]]
         with patch.object(case,"fixture_call_ids",side_effect=[set()] + [ident]*len(reads)), \
                 patch.object(case,"invocations",side_effect=reads), patch.object(case,"_database",return_value=nullcontext(db)), \
