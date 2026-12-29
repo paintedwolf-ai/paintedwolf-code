@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,5 +51,32 @@ func TestDispatchRetainsTheDetachedSourceRequest(t *testing.T) {
 	capture.RecordDispatch(req, []byte(`{"model":"m"}`))
 	if _, source, _ := wire.Snapshot(); source != nil {
 		t.Fatal("a second dispatch must discard the source")
+	}
+}
+
+func TestWireCaptureDeepCopiesNestedToolSchemas(t *testing.T) {
+	wire := &WireCapture{}
+	capture := &RequestControlCapture{Wire: wire}
+	nested := map[string]any{"type": "string", "enum": []any{"a", "b"}}
+	req := CompletionRequest{
+		Model: "m",
+		Tools: []tools.ToolMeta{{
+			Name:       "t1",
+			ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"mode": nested}},
+		}},
+		ControlCapture: capture,
+	}
+	capture.RecordDispatch(req, []byte(`{"model":"m"}`))
+
+	nested["type"] = "mutated"
+	nested["enum"].([]any)[0] = "corrupted"
+
+	_, source, n := wire.Snapshot()
+	if n != 1 || source == nil || len(source.Tools) != 1 {
+		t.Fatalf("snapshot = (%+v, %d)", source, n)
+	}
+	gotMode := source.Tools[0].ArgsSchema["properties"].(map[string]any)["mode"].(map[string]any)
+	if gotMode["type"] != "string" || gotMode["enum"].([]any)[0] != "a" {
+		t.Fatalf("captured tool schema mutated through caller map/slice: %#v", gotMode)
 	}
 }
