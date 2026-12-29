@@ -13,7 +13,10 @@ import (
 
 func (plan xargsPlan) replaced(inv *invocation, command commandprogram.Fields, lines [][]string) ([]commandprogram.Fields, error) {
 	placeholder := plan.placeholder.Value
-	argumentLimit, argvLimit := inv.limit("argument_bytes"), inv.limit("argv_bytes")
+	argumentLimit, argvLimit := inv.limit("argument_bytes"), plan.maxChars
+	if argvLimit <= 0 {
+		argvLimit = inv.limit("argv_bytes")
+	}
 	var out []commandprogram.Fields
 	for _, line := range lines {
 		item := line[0]

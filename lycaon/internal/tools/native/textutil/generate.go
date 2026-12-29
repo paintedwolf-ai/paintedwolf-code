@@ -123,12 +123,13 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 		if inv.flag("-w") {
 			return nil, inv.usage(value, "-f or -w, not both")
 		}
-		if !oneFloatConversion(value.Value) {
+		goFormat, ok := parseSeqFloatFormat(value.Value)
+		if !ok {
 			return nil, inv.usage(value, "a FORMAT with exactly one %e, %f, %g, %E, %F, %G, %a or %A conversion")
 		}
 		return func(v *big.Rat) string {
 			f, _ := v.Float64()
-			return fmt.Sprintf(value.Value, f)
+			return fmt.Sprintf(goFormat, f)
 		}, nil
 	}
 	precision := max(first.precision, step.precision)
@@ -148,30 +149,48 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 	}, nil
 }
 
-// oneFloatConversion admits literal text, %% and one conversion with flags,
-// width and precision.
-func oneFloatConversion(format string) bool {
+// parseSeqFloatFormat admits literal text, %% and one floating conversion with
+// flags, width and precision, translating C %a/%A verbs to Go's %x/%X.
+func parseSeqFloatFormat(format string) (string, bool) {
+	var out strings.Builder
 	conversions := 0
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' {
+			out.WriteByte(format[i])
 			continue
 		}
+		start := i
 		i++
 		if i < len(format) && format[i] == '%' {
+			out.WriteString("%%")
 			continue
 		}
-		for i < len(format) && strings.IndexByte("-+ #0'", format[i]) >= 0 {
+		for i < len(format) && strings.IndexByte("-+ #0", format[i]) >= 0 {
 			i++
 		}
-		for i < len(format) && (format[i] >= '0' && format[i] <= '9' || format[i] == '.') {
+		for i < len(format) && format[i] >= '0' && format[i] <= '9' {
 			i++
+		}
+		if i < len(format) && format[i] == '.' {
+			i++
+			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+				i++
+			}
 		}
 		if i >= len(format) || strings.IndexByte("efgEFGaA", format[i]) < 0 {
-			return false
+			return "", false
 		}
+		verb := format[i]
+		if verb == 'a' {
+			verb = 'x'
+		} else if verb == 'A' {
+			verb = 'X'
+		}
+		out.WriteString(format[start:i])
+		out.WriteByte(verb)
 		conversions++
 	}
-	return conversions == 1
+	return out.String(), conversions == 1
 }
 
 // runYes repeats its operands (default y) as lines until the consumer closes

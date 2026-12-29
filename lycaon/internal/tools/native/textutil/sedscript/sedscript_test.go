@@ -229,3 +229,58 @@ func (f *fixtureFile) Next() (Record, error) {
 	}
 	return Record{Text: text, Terminated: terminated}, nil
 }
+
+func TestSedNulDelimiterRestoresNulNotNewline(t *testing.T) {
+	out, _, status, err := (fixture{
+		script: "p; p",
+		quiet:  true,
+		nul:    true,
+		inputs: []string{"a"},
+	}).run(t, false)
+	testutil.FailErr(t, "sed -z unterminated record", err)
+	if status != 0 || out != "a\x00a" {
+		t.Fatalf("sed -z output = %q status=%d, want %q", out, status, "a\x00a")
+	}
+}
+
+type countingSedInput struct {
+	records []Record
+	reads   int
+}
+
+func (c *countingSedInput) Next() (Record, error) {
+	if c.reads >= len(c.records) {
+		return Record{}, io.EOF
+	}
+	rec := c.records[c.reads]
+	c.reads++
+	return rec, nil
+}
+
+func TestSedQuitDoesNotReadSecondRecord(t *testing.T) {
+	posix, err := textsearch.NewPOSIXEngine()
+	testutil.FailErr(t, "posix engine", err)
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	program, err := Parse(t.Context(), memory, "1q", false, engine{posix})
+	testutil.FailErr(t, "parse 1q", err)
+	defer program.Close()
+	var stdout bytes.Buffer
+	m, err := NewMachine(t.Context(), program, Config{Delimiter: '\n', Stdout: &stdout})
+	testutil.FailErr(t, "new machine", err)
+	input := &countingSedInput{records: []Record{
+		{Text: []byte("first"), Terminated: true},
+		{Text: []byte("second"), Terminated: true},
+		{Text: []byte("third"), Terminated: true},
+	}}
+	quit, err := m.Stream(input, nil)
+	testutil.FailErr(t, "stream 1q", err)
+	if !quit || stdout.String() != "first\n" {
+		t.Fatalf("1q quit=%v stdout=%q", quit, stdout.String())
+	}
+	if input.reads != 1 {
+		t.Fatalf("1q read %d records before stopping, want 1", input.reads)
+	}
+}
