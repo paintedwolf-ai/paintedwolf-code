@@ -114,19 +114,28 @@ func (o *Omitted) Record(edits []api.FileEditSnapshot, omitted int, edit api.Fil
 	}
 	// Capture the coalesced span in case api.RecordFileEdit evicts a held edit on overflow.
 	span := omittedSpan{first: editFirst, last: editLast}
-	for _, held := range edits {
+	var preds, succs []int
+	for i, held := range edits {
 		if held.RootID != edit.RootID || held.Path != edit.Path {
 			continue
 		}
-		switch {
-		case continuesEdit(held, edit):
-			span = omittedSpan{first: beforeStateOf(held.Before), last: editLast}
-		case continuesEdit(edit, held):
-			span = omittedSpan{first: editFirst, last: afterStateOf(held.After, held.Deleted)}
-		default:
-			continue
+		if continuesEdit(held, edit) {
+			preds = append(preds, i)
 		}
-		break
+		if continuesEdit(edit, held) {
+			succs = append(succs, i)
+		}
+	}
+	switch {
+	case len(preds) == 1 && len(succs) == 1 && preds[0] != succs[0]:
+		span = omittedSpan{
+			first: beforeStateOf(edits[preds[0]].Before),
+			last:  afterStateOf(edits[succs[0]].After, edits[succs[0]].Deleted),
+		}
+	case len(preds) == 1 && len(succs) == 0:
+		span = omittedSpan{first: beforeStateOf(edits[preds[0]].Before), last: editLast}
+	case len(preds) == 0 && len(succs) == 1:
+		span = omittedSpan{first: editFirst, last: afterStateOf(edits[succs[0]].After, edits[succs[0]].Deleted)}
 	}
 	var held bool
 	if edits, held = api.RecordFileEdit(edits, edit); !held {
