@@ -218,4 +218,50 @@ describe("startViewReporter", () => {
     disposeOther();
     stop();
   });
+
+  it("still withdraws when an earlier report succeeds after a replacement report fails", async () => {
+    vi.useFakeTimers();
+    const calls: Array<[string, ReplaceProjectViewRequest]> = [];
+    let resolveFirst!: () => void;
+    let rejectSecond!: (err: Error) => void;
+    const client = stubClient({
+      replaceProjectView: vi.fn((projectId: string, req: ReplaceProjectViewRequest) => {
+        calls.push([projectId, req]);
+        if (calls.length === 1) {
+          return new Promise<void>((resolve) => { resolveFirst = resolve; });
+        }
+        if (calls.length === 2) {
+          return new Promise<void>((_resolve, reject) => { rejectSecond = reject; });
+        }
+        return Promise.resolve();
+      }),
+    });
+    const stop = startViewReporter(() => client);
+    setStageShown(true);
+    const [facet, setFacet] = createSignal<ViewFacet | null>({ folder: { root_id: "r", path: "src/a" } });
+    const dispose = createRoot((dispose) => { offerViewFacet(() => "p", facet); return dispose; });
+
+    // Report A is sent and stays in flight.
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(1);
+
+    // Report B replaces A and stays in flight.
+    setFacet({ folder: { root_id: "r", path: "src/b" } });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(2);
+
+    // Report A succeeds on the host, then Report B fails.
+    resolveFirst();
+    await Promise.resolve();
+    rejectSecond(new Error("replacement failed"));
+    await Promise.resolve();
+
+    // Closing the view must still send a withdrawal because the host holds A.
+    dispose();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.[0]).toBe("p");
+    expect(calls[2]?.[1].folder).toBeNull();
+    stop();
+  });
 });

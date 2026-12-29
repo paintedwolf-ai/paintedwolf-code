@@ -69,7 +69,7 @@ function windowVisibility(): { visible: Accessor<boolean>; focused: Accessor<boo
 }
 
 type ProjectReportState =
-  | { kind: "shown"; signature: string; attempt: number; confirmed: boolean }
+  | { kind: "shown"; signature: string; attempt: number }
   | { kind: "withdrawing"; attempt: number }
   | { kind: "retry"; attempt: number };
 
@@ -111,17 +111,11 @@ export function startViewReporter(client: Accessor<LycaonClient | null> = () => 
         }
         const signature = JSON.stringify(report);
         if (current?.kind === "shown" && current.signature === signature && !renew) continue;
-        const hadView = current !== undefined && (current.kind !== "shown" || current.confirmed);
         const attempt = ++nextAttempt;
-        tracked.set(projectId, { kind: "shown", signature, attempt, confirmed: hadView });
-        void connected.replaceProjectView(projectId, report).then(() => {
-          const latest = tracked.get(projectId);
-          if (latest?.kind === "shown" && latest.attempt === attempt) latest.confirmed = true;
-        }, () => {
-          // Only clear or mark for retry if no newer report or withdraw superseded this attempt.
-          if (tracked.get(projectId)?.attempt !== attempt) return;
-          if (hadView) tracked.set(projectId, { kind: "retry", attempt });
-          else tracked.delete(projectId);
+        tracked.set(projectId, { kind: "shown", signature, attempt });
+        void connected.replaceProjectView(projectId, report).catch(() => {
+          // Keep tracking so a retry or subsequent withdrawal still runs when no newer attempt superseded this one.
+          if (tracked.get(projectId)?.attempt === attempt) tracked.set(projectId, { kind: "retry", attempt });
         });
       }
     };
