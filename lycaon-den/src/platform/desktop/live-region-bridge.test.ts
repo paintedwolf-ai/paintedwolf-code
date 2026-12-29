@@ -175,6 +175,71 @@ describe("installLiveRegionBridge", () => {
     expect(announce).not.toHaveBeenCalled();
     root.remove();
   });
+
+  it("announces nested assertive regions once when inserted inside a wrapper", async () => {
+    const { root, announce } = mount("");
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML =
+      '<div role="alert">Save failed</div><div role="status">Idle status</div>';
+    root.append(wrapper);
+    await settle();
+    expect(announce.mock.calls).toEqual([["Save failed", "assertive"]]);
+  });
+
+  it("announces an alert inside a non-atomic assertive ancestor once", async () => {
+    const { root, announce } = mount("");
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML =
+      '<div aria-live="assertive">Outer <span role="alert">Inner alert</span></div>';
+    root.append(wrapper);
+    await settle();
+    expect(announce.mock.calls).toEqual([["Outer Inner alert", "assertive"]]);
+  });
+
+  it("announces a wrapper inserted into an existing assertive region once", async () => {
+    const { announce, get } = mount('<div aria-live="assertive" id="outer"></div>');
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = '<span role="alert">Disk full</span>';
+    get("#outer").append(wrapper);
+    await settle();
+    expect(announce.mock.calls).toEqual([["Disk full", "assertive"]]);
+  });
+
+  it("announces a nested alert assertively and excludes its text from an outer polite region", async () => {
+    const { announce, get } = mount('<div role="log" id="log"></div>');
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = '<span>Step finished</span><span role="alert">Connection lost</span>';
+    get("#log").append(wrapper);
+    await settle();
+    expect(announce.mock.calls).toEqual([
+      ["Connection lost", "assertive"],
+      ["Step finished", "polite"],
+    ]);
+
+    announce.mockClear();
+    const { announce: atomicAnnounce, get: getAtomic } = mount('<div role="status" id="status">Ready</div>');
+    const alertWrap = document.createElement("div");
+    alertWrap.innerHTML = '<span role="alert">Quota reached</span>';
+    getAtomic("#status").append(alertWrap);
+    await settle();
+    expect(atomicAnnounce.mock.calls).toEqual([
+      ["Quota reached", "assertive"],
+      ["Ready", "polite"],
+    ]);
+  });
+
+  it("announces two separate alerts inside one inserted wrapper", async () => {
+    const { root, announce } = mount("");
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML =
+      '<div role="alert">First failure</div><div role="alert">Second failure</div>';
+    root.append(wrapper);
+    await settle();
+    expect(announce.mock.calls).toEqual([
+      ["First failure", "assertive"],
+      ["Second failure", "assertive"],
+    ]);
+  });
 });
 
 describe("setupLiveRegionBridge", () => {
