@@ -973,7 +973,8 @@ describe("ReviewLens names and lists the answer on screen", () => {
       .mockResolvedValueOnce({
         inventory: { status: "ready", complete: true, roots_generation: 4, indexed_files: 8 },
         storage: { lanes: [{ lane: "source_blobs", scope: "device", used_bytes: 0 }] },
-      });
+      })
+      .mockRejectedValueOnce(new Error("storage 503 again"));
     const [visible, setVisible] = createSignal(true);
     const client = mockClient({ getProjectSourceStorage });
 
@@ -982,13 +983,22 @@ describe("ReviewLens names and lists the answer on screen", () => {
     ));
 
     await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
+    for (const notice of noticeRows("p1")) notices.dismiss(notice.id);
+    await waitFor(() => expect(noticeRows("p1")).toHaveLength(0));
 
     // Toggle visibility on the same open panel instance so storage re-fetches and succeeds.
     setVisible(false);
     await Promise.resolve();
     setVisible(true);
     await waitFor(() => expect(getProjectSourceStorage).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_inventory_unavailable"));
+    expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_inventory_unavailable");
+
+    // A later failure on the same open panel fires a fresh notice, proving the earlier error cleared.
+    setVisible(false);
+    await Promise.resolve();
+    setVisible(true);
+    await waitFor(() => expect(getProjectSourceStorage).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
   });
 
   it("ignores mark-unseen settlements that arrive after the panel closes or changes project", async () => {
