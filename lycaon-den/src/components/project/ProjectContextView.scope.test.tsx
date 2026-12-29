@@ -219,7 +219,7 @@ function registerSinks(h: ReturnType<typeof makeHarness>, openedStages: string[]
       revealConversation: vi.fn(async () => true),
       resumeSession: vi.fn(async () => undefined),
       openNotificationSession: vi.fn(),
-      openWorkers: vi.fn(),
+      revealWorkerAnchor: vi.fn(async () => true),
       setNav: vi.fn(),
       openSettings: vi.fn(),
       selectContextSection: vi.fn(),

@@ -27,6 +27,10 @@ import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts"
 import type { AppStore } from "../../store/app-state-model.ts";
 import { valueOf } from "../../store/load-state.ts";
 import { ChatDestinationScope, chatDestinationOf } from "../../chat/composer/chat-destination-scope.tsx";
+import {
+  createTranscriptViewportController,
+  TranscriptViewportProvider,
+} from "../../chat/stream/transcript-viewport.tsx";
 import { bindFindableView } from "../../find/use-findable-view.ts";
 import { MarkdownBody } from "../transcript/MarkdownBody.tsx";
 import { SessionTranscript } from "../transcript/SessionTranscript.tsx";
@@ -91,6 +95,19 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const [paneRoot, setPaneRoot] = createSignal<HTMLDivElement | null>(null);
   const [activityBody, setActivityBody] = createSignal<HTMLElement>();
   const [loadingEdge, setLoadingEdge] = createSignal<TranscriptPageEdge>();
+  const childSessionId = () => props.worker().child_session_id?.trim() ?? "";
+  const transcriptViewport = createTranscriptViewportController({
+    sessionId: childSessionId,
+  });
+  createEffect(paneRoot, (pane) => {
+    const streamEl = pane
+      ? (scrollportMotionContaining(pane)?.viewport ??
+        pane.closest<HTMLElement>(`.${DEN_SCROLLPORT_VIEWPORT_CLASS}`) ??
+        pane)
+      : null;
+    transcriptViewport.attachStream(streamEl);
+    return () => transcriptViewport.attachStream(null);
+  });
   bindFindableView({
     id: "worker-transcript",
     root: paneRoot,
@@ -211,19 +228,21 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         busy={loadingEdge() !== undefined}
       >
         <Show when={activityRows().length > 0}>
-          <SessionTranscript
-            messages={activityRows()}
-            layout="worker"
-            sessionId={props.worker().child_session_id?.trim() || null}
-            projectId={props.worker().project_id?.trim() || undefined}
-            branchJobId={props.worker().id}
-            branchWorkspace={jobWorkspace()}
-            checkpointClient={getLycaonClient()}
-            checkpointAppStore={props.appStore}
-            projectDir={props.projectDir}
-            activeRootId={props.worker().workspace_root_id?.trim() || undefined}
-            workerRounds={props.roundJoin()}
-          />
+          <TranscriptViewportProvider value={transcriptViewport}>
+            <SessionTranscript
+              messages={activityRows()}
+              layout="worker"
+              sessionId={props.worker().child_session_id?.trim() || null}
+              projectId={props.worker().project_id?.trim() || undefined}
+              branchJobId={props.worker().id}
+              branchWorkspace={jobWorkspace()}
+              checkpointClient={getLycaonClient()}
+              checkpointAppStore={props.appStore}
+              projectDir={props.projectDir}
+              activeRootId={props.worker().workspace_root_id?.trim() || undefined}
+              workerRounds={props.roundJoin()}
+            />
+          </TranscriptViewportProvider>
         </Show>
         <Show
           when={
