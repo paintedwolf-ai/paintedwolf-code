@@ -88,10 +88,12 @@ export function transcriptViewportForSession(
 export function createTranscriptViewportController(opts: {
   sessionId: Accessor<string>;
   projectId?: Accessor<string | undefined>;
+  followTail?: boolean;
 }): TranscriptViewportController {
+  const allowTailFollow = opts.followTail !== false;
   const owner = getOwner();
   let stream: HTMLElement | null = null;
-  let followsTail = true;
+  let followsTail = allowTailFollow;
   const [publishedFollowing, publishFollowing] = createSignal(followsTail);
   const following = () => {
     void publishedFollowing();
@@ -140,6 +142,7 @@ export function createTranscriptViewportController(opts: {
   /** Drops older pages cut off by a gap so the live tail is presented again. */
   let closeHistoryGap = () => {};
   const scheduleSave = () => {
+    if (!allowTailFollow) return;
     const id = (activeSessionId || opts.sessionId()).trim();
     if (retiredSessionId && retiredSessionId === id) return;
     if (disclosureMotion) {
@@ -162,7 +165,7 @@ export function createTranscriptViewportController(opts: {
   };
   // Jump motion and active search suspend the tail pin.
   const tailPinned = () =>
-    followsTail && !gliding && !untrack(findSearchesChat, false) &&
+    allowTailFollow && followsTail && !gliding && !untrack(findSearchesChat, false) &&
     stream !== null && canPresentProse(stream);
 
   const disclosures = createTranscriptDisclosureStore(scheduleSave);
@@ -191,9 +194,10 @@ export function createTranscriptViewportController(opts: {
   };
 
   const setFollowing = (next: boolean) => {
-    if (following() === next) return;
-    setFollowingSignal(next);
-    if (next) {
+    const effective = allowTailFollow && next;
+    if (following() === effective) return;
+    setFollowingSignal(effective);
+    if (effective) {
       position = null;
       positionUnread = false;
     } else {
@@ -221,6 +225,7 @@ export function createTranscriptViewportController(opts: {
   };
 
   const followLatest = () => {
+    if (!allowTailFollow) return;
     navigation.invalidate();
     closeHistoryGap();
     clearDisclosureMotion();
@@ -293,11 +298,11 @@ export function createTranscriptViewportController(opts: {
       navigation.invalidate();
       proseDelivery.cancel();
       cancelGlide();
-      if (stream) setStreamTailPin(stream, null);
+      if (stream && allowTailFollow) setStreamTailPin(stream, null);
       stream = next;
       setStreamVersion((version) => version + 1);
       if (!next) return;
-      setStreamTailPin(next, tailPinned);
+      if (allowTailFollow) setStreamTailPin(next, tailPinned);
       applyPendingRestore();
     },
     activateSession: (sessionId, previousSessionId, preserveCurrent = false) => {
@@ -514,6 +519,7 @@ export function createTranscriptViewportController(opts: {
     },
     stopFollowing: holdPlace,
     beginDisclosureMotion: (key, direction) => {
+      if (!allowTailFollow) return () => {};
       const target = stream;
       if (!target) return () => {};
       if (saveTimer !== undefined) {

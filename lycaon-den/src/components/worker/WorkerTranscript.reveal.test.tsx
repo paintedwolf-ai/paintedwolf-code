@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { render, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { Show, flush } from "solid-js";
 import type { WorkerTask } from "../../api/types.ts";
 import { revealApprovalOrigin } from "../../chat/checkpoint/approval-reveal.ts";
@@ -7,6 +7,9 @@ import {
   createTranscriptViewportController,
   registerTranscriptViewport,
 } from "../../chat/stream/transcript-viewport.tsx";
+import { reconcileStreamLayout } from "../../chat/stream/stream-scroll.ts";
+import { Scrollport } from "../primitives/Scrollport.tsx";
+import { disclosureToggle, isDisclosureOpen } from "../../test/transcript-disclosure-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
@@ -280,5 +283,102 @@ describe("WorkerTranscript reveal via shared drawer viewport", () => {
     expect(revealed).toBe(false);
     expect(drawer.selectedWorkerId()).toBe("worker-b");
     expect(document.querySelector(`.${REVEAL_FLASH_CLASS}`)).toBeNull();
+  });
+
+  it("keeps initial scrollTop at 0 when opening the worker drawer in a real Scrollport", () => {
+    const parentSessionId = "parent-sess-scroll-open";
+    const worker = makeWorker("worker-scroll-open", "child-sess-scroll-open", parentSessionId);
+    const appStore = createAppStore();
+    appStore.actions.setWorkers([worker]);
+    seedWorkerToolRow(appStore, worker, "worker-scroll-open-call-1", "worker-scroll-open-msg-1");
+
+    const view = render(() => (
+      <Scrollport axis="y" style={{ height: "300px" }}>
+        <WorkerTranscript
+          workerId={worker.id}
+          workers={[worker]}
+          appStore={appStore}
+          projectDir="/tmp/p"
+        />
+      </Scrollport>
+    ));
+    onTestFinished(() => view.unmount());
+
+    const scrollEl = view.container.querySelector<HTMLElement>(`.${DEN_SCROLLPORT_VIEWPORT_CLASS}`)!;
+    expect(scrollEl).not.toBeNull();
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 300 });
+    Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, value: 1400 });
+
+    // On opening the drawer, layout reconciliation must keep the initial top position (0), not pull to the end (1100).
+    reconcileStreamLayout(scrollEl);
+    expect(scrollEl.scrollTop).toBe(0);
+  });
+
+  it("keeps reader scrollTop in the middle when a new row arrives and a disclosure button is clicked open and closed", async () => {
+    const parentSessionId = "parent-sess-scroll-mid";
+    const worker = makeWorker("worker-scroll-mid", "child-sess-scroll-mid", parentSessionId);
+    const appStore = createAppStore();
+    appStore.actions.setWorkers([worker]);
+    seedWorkerToolRow(appStore, worker, "worker-scroll-call-1", "worker-scroll-msg-1");
+
+    const view = render(() => (
+      <Scrollport axis="y" style={{ height: "300px" }}>
+        <WorkerTranscript
+          workerId={worker.id}
+          workers={[worker]}
+          appStore={appStore}
+          projectDir="/tmp/p"
+        />
+      </Scrollport>
+    ));
+    onTestFinished(() => view.unmount());
+
+    const scrollEl = view.container.querySelector<HTMLElement>(`.${DEN_SCROLLPORT_VIEWPORT_CLASS}`)!;
+    expect(scrollEl).not.toBeNull();
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 300 });
+    Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, value: 1400 });
+
+    // Reader scrolls to the middle of the drawer.
+    scrollEl.scrollTop = 320;
+    scrollEl.dispatchEvent(new Event("scroll"));
+
+    // A new row arrives and layout reconciles: reader stays at 320.
+    flush(() => {
+      appStore.actions.applyWorkerTranscriptRows(worker.child_session_id!, [
+        {
+          id: "worker-scroll-msg-2",
+          ord: 3,
+          role: "assistant",
+          origin: "model",
+          authority: "none",
+          trust_tier: "trusted",
+          worker_id: worker.id,
+          content: "New worker update while reader is scrolled up.",
+          created_at: "2026-01-01T00:00:02Z",
+        },
+      ]);
+    });
+    reconcileStreamLayout(scrollEl);
+    expect(scrollEl.scrollTop).toBe(320);
+
+    // Opening and closing the activity disclosure via its real toggle button must not pull to the end.
+    const activity = view.container.querySelector<HTMLElement>(".den-activity-span");
+    expect(activity).not.toBeNull();
+    expect(isDisclosureOpen(activity!)).toBe(false);
+
+    flush(() => {
+      fireEvent.click(disclosureToggle(activity!));
+    });
+    expect(isDisclosureOpen(activity!)).toBe(true);
+    reconcileStreamLayout(scrollEl);
+    expect(scrollEl.scrollTop).toBe(320);
+
+    flush(() => {
+      fireEvent.click(disclosureToggle(activity!));
+    });
+    expect(isDisclosureOpen(activity!)).toBe(false);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    reconcileStreamLayout(scrollEl);
+    expect(scrollEl.scrollTop).toBe(320);
   });
 });

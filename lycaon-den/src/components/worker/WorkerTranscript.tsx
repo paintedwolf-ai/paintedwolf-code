@@ -98,6 +98,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const childSessionId = () => props.worker().child_session_id?.trim() ?? "";
   const transcriptViewport = createTranscriptViewportController({
     sessionId: childSessionId,
+    followTail: false,
   });
   createEffect(paneRoot, (pane) => {
     const streamEl = pane
