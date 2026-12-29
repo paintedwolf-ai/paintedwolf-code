@@ -43,7 +43,7 @@ describe("Composer /exit with staged attachments", () => {
       activity_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };
-    appStore.actions.setSession(session);
+    appStore.actions.setCurrentSession(session);
     const activeRun: WorkflowRun = {
       id: "run-1",
       session_id: sessionId,
