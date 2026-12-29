@@ -178,8 +178,6 @@ func TestTemporaryWriteRefusalNamesTheRefusedPath(t *testing.T) {
 
 const (
 	sysvProbeEnv    = "PW_CONFINE_SYSV_PROBE"
-	sysvShmIDEnv    = "PW_CONFINE_SYSV_SHM_ID"
-	sysvSemIDEnv    = "PW_CONFINE_SYSV_SEM_ID"
 	sysvTestFlag    = "-test.run=^TestSysVIPCProbeProcess$"
 	sysvPrivateBody = "paintedwolf-sysv"
 )

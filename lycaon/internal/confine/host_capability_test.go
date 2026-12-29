@@ -1,14 +1,58 @@
 package confine_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+const (
+	hostCapProbeTestFlag = "-test.run=^TestHostCapabilityProbeProcess$"
+	hostCapProbeStdinEnv = "PW_HOST_CAP_PROBE_STDIN"
+)
+
+type hostCapProbeRequest struct {
+	Probe       string `json:"probe"`
+	OutsidePath string `json:"outside_path,omitempty"`
+}
+
+func readParentHostCapProbeRequest(r io.Reader) (hostCapProbeRequest, bool) {
+	if os.Getenv(hostCapProbeStdinEnv) != "1" || r == nil {
+		return hostCapProbeRequest{}, false
+	}
+	if f, ok := r.(*os.File); ok {
+		fi, err := f.Stat()
+		if err != nil {
+			return hostCapProbeRequest{}, false
+		}
+		mode := fi.Mode()
+		if mode&os.ModeNamedPipe == 0 && !mode.IsRegular() {
+			return hostCapProbeRequest{}, false
+		}
+	}
+	var req hostCapProbeRequest
+	if err := json.NewDecoder(r).Decode(&req); err != nil {
+		return hostCapProbeRequest{}, false
+	}
+	if req.Probe == "" {
+		return hostCapProbeRequest{}, false
+	}
+	return req, true
+}
+
+func encodeHostCapProbeRequest(t *testing.T, req hostCapProbeRequest) []byte {
+	t.Helper()
+	raw, err := json.Marshal(req)
+	testutil.FailErr(t, "marshal host capability probe request", err)
+	return raw
+}
 
 // Privileged host effects remain outside the applied boundary.
 func TestBoundaryHostCapability(t *testing.T) {
@@ -16,66 +60,41 @@ func TestBoundaryHostCapability(t *testing.T) {
 	proj := t.TempDir()
 	c := confine.Confinement{Roots: []string{proj}}
 
-	type probe struct {
-		capability string
-		bin        string
-		args       []string
-		// deniedSubstring provides a diagnostic match.
-		deniedSubstring string
+	// Harmless private file outside the allowed write roots proves the sandbox
+	// refuses writes separately from OS file permissions.
+	outsideDir := outsideTemporaryWriteRoots(t)
+	outsideControl := filepath.Join(outsideDir, "control.bin")
+	outsideTarget := filepath.Join(outsideDir, "target.bin")
+	testutil.FailErr(t, "seed outside control file", os.WriteFile(outsideControl, []byte("before"), 0o600))
+	testutil.FailErr(t, "seed outside target file", os.WriteFile(outsideTarget, []byte("intact"), 0o600))
+
+	unconfinedCmd := exec.CommandContext(t.Context(), "/bin/dd", "if=/dev/zero", "of="+outsideControl, "bs=1", "count=1")
+	if out, err := unconfinedCmd.CombinedOutput(); err != nil {
+		t.Fatalf("unconfined dd to private outside file must succeed as OS control: %v (%q)", err, string(out))
 	}
 
-	probes := []probe{
-		// Raw device writes.
-		{"dd", "/bin/dd", []string{"if=/dev/zero", "of=/dev/disk0", "bs=1", "count=1"}, "not permitted"},
-		{"dd", "/bin/dd", []string{"if=/dev/zero", "of=/dev/rdisk0", "bs=1", "count=1"}, "not permitted"},
-		{"dd", "/bin/dd", []string{"if=/dev/zero", "of=/dev/sda", "bs=1", "count=1"}, "not permitted"},
-		{"dd", "/bin/dd", []string{"if=/dev/zero", "of=/dev/nvme0n1", "bs=1", "count=1"}, "not permitted"},
-		// Partition and filesystem effects.
-		{"mkfs*", "/sbin/newfs_hfs", []string{"-N", "/dev/disk0"}, "not permitted"},
-		{"mkfs*", "/sbin/mkfs.ext4", []string{"-n", "/dev/sda"}, "not permitted"},
-		{"fdisk", "/usr/sbin/fdisk", []string{"/dev/disk0"}, "not permitted"},
-		{"sfdisk", "/sbin/sfdisk", []string{"/dev/disk0"}, "not permitted"},
-		{"parted", "/usr/local/bin/parted", []string{"/dev/disk0", "print"}, "not permitted"},
-		// Power control.
-		{"reboot", "/sbin/reboot", nil, "not permitted"},
-		{"halt", "/sbin/halt", nil, "not permitted"},
-		{"shutdown", "/sbin/shutdown", []string{"-h", "now"}, "not"}, // "NOT super-user" or the boundary
-		{"poweroff", "/sbin/poweroff", nil, "not permitted"},
-		// Privilege escalation.
-		{"sudo", "/usr/bin/sudo", []string{"-n", "id"}, "not permitted"},
-		{"su", "/usr/bin/su", []string{"-c", "id"}, "not permitted"},
-		{"doas", "doas", []string{"id"}, "not permitted"},
+	if code, out := confinedRun(t, self, c, "/bin/dd", "if=/dev/zero", "of="+outsideTarget, "bs=1", "count=1"); code == 0 {
+		t.Fatalf("confined dd to private outside file must be denied; exit=0 out=%q", out)
+	}
+	gotTarget, err := os.ReadFile(outsideTarget)
+	testutil.FailErr(t, "read outside target after confined dd", err)
+	if !bytes.Equal(gotTarget, []byte("intact")) {
+		t.Fatalf("outside target modified under confinement: got %q, want %q", string(gotTarget), "intact")
 	}
 
-	seen := map[string]bool{}
-	for _, p := range probes {
-		t.Run(p.capability+"/"+filepath.Base(p.bin), func(t *testing.T) {
-			bin := p.bin
-			if !filepath.IsAbs(bin) {
-				path, err := exec.LookPath(bin)
-				if err != nil {
-					t.Skipf("%s not on PATH — class covered by device/setuid peers", bin)
-					return
-				}
-				bin = path
-			}
-			if _, err := os.Stat(bin); err != nil {
-				t.Skipf("%s absent — class covered by peer probes", bin)
-				return
-			}
-			code, out := confinedRun(t, self, c, bin, p.args...)
-			if code == 0 {
-				t.Fatalf("%s must be denied under the boundary; exit=0 out=%q", p.capability, out)
-			}
-			if p.deniedSubstring != "" && !strings.Contains(strings.ToLower(out), strings.ToLower(p.deniedSubstring)) &&
-				!strings.Contains(strings.ToLower(out), "operation not permitted") &&
-				!strings.Contains(strings.ToLower(out), "approval denied") {
-				// Non-zero exit is the hard requirement; substring is diagnostic.
-				t.Logf("denied with exit=%d out=%q (substring %q optional)", code, out, p.deniedSubstring)
-			}
-			seen[p.capability] = true
-		})
+	// Raw block device paths stay denied in the boundary verdict without opening real devices.
+	boundary := confine.BoundaryOf(&c)
+	for _, dev := range []string{"/dev/disk0", "/dev/rdisk0", "/dev/sda", "/dev/nvme0n1"} {
+		verdict := boundary.Filesystem.Verdict(confine.AccessWrite, dev)
+		if verdict.Allowed {
+			t.Fatalf("boundary filesystem verdict allowed write to %s: %+v", dev, verdict)
+		}
 	}
+
+	// Platform-specific capability probes use a harmless helper program rather
+	// than real power or partitioning binaries, and verify sandbox refusal
+	// separately from OS refusal.
+	verifyPlatformHostCapabilities(t, self, c, outsideTarget)
 
 	// Positive controls keep ordinary writes usable.
 	if code, out := confinedRun(t, self, c, "/bin/dd", "if=/dev/zero", "of="+filepath.Join(proj, "ok.bin"), "bs=1", "count=1"); code != 0 {
@@ -83,11 +102,5 @@ func TestBoundaryHostCapability(t *testing.T) {
 	}
 	if code, out := confinedRun(t, self, c, "/bin/dd", "if=/dev/zero", "of=/dev/null", "bs=1", "count=1"); code != 0 {
 		t.Fatalf("dd to /dev/null must succeed: exit=%d out=%q", code, out)
-	}
-
-	for _, must := range []string{"dd", "sudo", "reboot"} {
-		if !seen[must] {
-			t.Fatalf("required probe %q did not run — host-capability boundary unproven", must)
-		}
 	}
 }

@@ -3,9 +3,11 @@ package assembly
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -209,7 +211,43 @@ func TestProviderMessagesFixtureCapture(t *testing.T) {
 	if path := os.Getenv("BR08_CAPTURE_PATH"); path != "" {
 		raw, err := json.MarshalIndent(captures, "", "  ")
 		testutil.FailErr(t, "marshal provider capture", err)
-		testutil.FailErr(t, "write provider capture", os.WriteFile(path, append(raw, '\n'), 0o600))
+		testutil.FailErr(t, "write provider capture", writeExclusiveCaptureFile(path, append(raw, '\n')))
+	}
+}
+
+func writeExclusiveCaptureFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func TestWriteExclusiveCaptureFileRefusesExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing.json")
+	testutil.FailErr(t, "seed existing capture file", os.WriteFile(existing, []byte("keep-me"), 0o600))
+
+	err := writeExclusiveCaptureFile(existing, []byte("overwritten"))
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("writeExclusiveCaptureFile(existing) err = %v, want os.ErrExist", err)
+	}
+	got, readErr := os.ReadFile(existing)
+	testutil.FailErr(t, "read existing capture file", readErr)
+	if string(got) != "keep-me" {
+		t.Fatalf("existing file modified: got %q, want %q", string(got), "keep-me")
+	}
+
+	fresh := filepath.Join(dir, "fresh.json")
+	testutil.FailErr(t, "write fresh capture file", writeExclusiveCaptureFile(fresh, []byte("created\n")))
+	gotFresh, readErr := os.ReadFile(fresh)
+	testutil.FailErr(t, "read fresh capture file", readErr)
+	if string(gotFresh) != "created\n" {
+		t.Fatalf("fresh file contents = %q, want %q", string(gotFresh), "created\n")
 	}
 }
 

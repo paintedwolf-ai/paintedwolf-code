@@ -13,12 +13,14 @@ import (
 
 // Volume is one mounted filesystem. Root is its mount point.
 type Volume struct {
-	Root    string
-	image   string
-	scope   string
-	shared  bool
-	eject   func(t *testing.T)
-	remount func(t *testing.T)
+	Root       string
+	image      string
+	ownedDir   string
+	recordPath string
+	scope      string
+	shared     bool
+	eject      func(t *testing.T)
+	remount    func(t *testing.T)
 }
 
 // Kind selects what the volume can do.
@@ -113,4 +115,9 @@ func sharedLifecycleFatal(t *testing.T) {
 // alone, so concurrently running test binaries never disturb each other.
 func SweepStrays() {
 	sweepStrays()
+}
+
+// CloseShared detaches and removes shared volumes owned by the finishing process.
+func CloseShared() {
+	closeShared()
 }
