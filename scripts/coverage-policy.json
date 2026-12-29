@@ -36,6 +36,7 @@
         "tests": "^Test",
         "git": true,
         "when_targets": [
+          "internal/programtest",
           "internal/toolhost",
           "internal/tools/native",
           "internal/tools/native/literal",
