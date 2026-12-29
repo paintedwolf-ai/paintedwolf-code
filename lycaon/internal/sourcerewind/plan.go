@@ -57,6 +57,7 @@ type Operation struct {
 	Files       []File `json:"files"`
 	Applied     int    `json:"applied"`
 	Pending     bool   `json:"pending"`
+	StepAttempt int    `json:"step_attempt,omitempty"`
 	Phase       Phase  `json:"phase"`
 }
 
@@ -189,13 +190,16 @@ func (o *Operation) ValidateWorkspace(p *project.Project) error {
 	if _, err := uuid.Parse(o.AttemptID); err != nil {
 		return fmt.Errorf("invalid rewind recovery attempt")
 	}
+	if o.StepAttempt < 0 {
+		return fmt.Errorf("invalid rewind recovery step attempt")
+	}
 	switch o.Phase {
 	case PhasePrepared, PhaseRolledBack:
-		if o.Applied != 0 || o.Pending {
+		if o.Applied != 0 || o.Pending || o.StepAttempt != 0 {
 			return fmt.Errorf("invalid rewind preparation cursor")
 		}
 	case PhaseFilesApplied:
-		if o.Applied != len(o.Files) || o.Pending {
+		if o.Applied != len(o.Files) || o.Pending || o.StepAttempt != 0 {
 			return fmt.Errorf("invalid rewind completion cursor")
 		}
 	case PhaseApplying, PhaseRollingBack:
