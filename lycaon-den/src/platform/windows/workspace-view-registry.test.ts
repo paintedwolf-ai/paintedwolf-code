@@ -91,8 +91,11 @@ describe("workspace view registry", () => {
     try {
       const starting = startWorkspaceViewPresentationMirror();
       await vi.waitFor(() => expect(hostListener).toBeDefined());
+      const listener = hostListener as
+        | ((event: { payload: unknown }) => void)
+        | undefined;
 
-      hostListener?.({
+      listener?.({
         payload: [{ label: "session:s-new", viewId: "peer-new", contexts: [newerChat] }],
       });
       expect(workspaceContextIsOpen(newerChat)).toBe(true);
