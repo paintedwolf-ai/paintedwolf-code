@@ -3,6 +3,8 @@ package blueprints
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -116,9 +118,13 @@ func TestBlueprintCardFollowsDeclaredPhase(t *testing.T) {
 type failingRetargetBindings struct {
 	runstate.BlueprintsRepository
 	sessions []string
+	err      error
 }
 
 func (f failingRetargetBindings) RelocateBlueprintPath(context.Context, string, string, string) ([]string, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	return f.sessions, nil
 }
 
@@ -148,15 +154,75 @@ func (noopRetargetRuns) ActiveByProjectForBlueprint(context.Context, string, str
 	return nil, nil
 }
 
-func TestRebindBlueprintPathPropagatesTranscriptUpdateError(t *testing.T) {
+type captureSlogHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *captureSlogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *captureSlogHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records = append(h.records, r.Clone())
+	return nil
+}
+
+func (h *captureSlogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *captureSlogHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestRebindBlueprintPathPropagatesBindingRelocationError(t *testing.T) {
+	wantErr := errors.New("relocate bindings failed")
+	svc := &Service{
+		Runs:     noopRetargetRuns{},
+		Bindings: failingRetargetBindings{err: wantErr},
+	}
+	err := svc.RebindBlueprintPath(context.Background(), "proj-1", ".paintedwolf/blueprints/old.md", ".paintedwolf/blueprints/new.md")
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("RebindBlueprintPath error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestRebindBlueprintPathLogsTranscriptUpdateFailureWithoutFailingMove(t *testing.T) {
 	wantErr := errors.New("transcript update failed")
+	from := ".paintedwolf/blueprints/old.md"
+	to := ".paintedwolf/blueprints/new.md"
+
+	handler := &captureSlogHandler{}
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
 	svc := &Service{
 		Runs:            noopRetargetRuns{},
 		Bindings:        failingRetargetBindings{sessions: []string{"sess-1"}},
 		TranscriptStore: failingRetargetTranscriptStore{updateErr: wantErr},
 	}
-	err := svc.RebindBlueprintPath(context.Background(), "proj-1", ".paintedwolf/blueprints/old.md", ".paintedwolf/blueprints/new.md")
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("RebindBlueprintPath error = %v, want %v", err, wantErr)
+	if err := svc.RebindBlueprintPath(context.Background(), "proj-1", from, to); err != nil {
+		t.Fatalf("RebindBlueprintPath error = %v, want nil", err)
+	}
+
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	if len(handler.records) != 1 {
+		t.Fatalf("logged %d records, want 1", len(handler.records))
+	}
+	attrs := map[string]any{}
+	handler.records[0].Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.Any()
+		return true
+	})
+	if attrs["session_id"] != "sess-1" {
+		t.Fatalf("log session_id = %v, want sess-1", attrs["session_id"])
+	}
+	if attrs["from"] != from {
+		t.Fatalf("log from = %v, want %q", attrs["from"], from)
+	}
+	if attrs["to"] != to {
+		t.Fatalf("log to = %v, want %q", attrs["to"], to)
+	}
+	loggedErr, _ := attrs["error"].(error)
+	if !errors.Is(loggedErr, wantErr) {
+		t.Fatalf("log error = %v, want %v", attrs["error"], wantErr)
 	}
 }

@@ -2,7 +2,7 @@ package blueprints
 
 import (
 	"context"
-	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -60,10 +60,14 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 	if err != nil {
 		return err
 	}
-	var retargetErrs []error
 	for _, sessionID := range sessions {
 		if err := m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to); err != nil {
-			retargetErrs = append(retargetErrs, err)
+			slog.WarnContext(ctx, "retarget blueprint transcript card failed",
+				"session_id", sessionID,
+				"from", from,
+				"to", to,
+				"error", err,
+			)
 		}
 		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
 	}
@@ -76,7 +80,7 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 		}
 		m.Publication.Publish(ctx, nil, run)
 	}
-	return errors.Join(retargetErrs...)
+	return nil
 }
 
 func (m *Service) retargetBlueprintTranscriptPath(ctx context.Context, sessionID, from, to string) error {
