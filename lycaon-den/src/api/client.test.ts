@@ -221,9 +221,40 @@ describe("LycaonClient", () => {
       const query = new URL(String(call[0])).searchParams;
       expect(query.get("project_id")).toBe("proj-uuid");
       expect(query.get("session_id")).toBe("sess-1");
+      expect(query.get("scope")).toBeNull();
       expect(query.get("limit")).toBe("500");
     }
     expect(new URL(String(at(fetchMock.mock.calls, 1)[0])).searchParams.get("cursor")).toBe(cursor);
+
+    const scopedFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ workers: [first] }), { status: 200 }));
+    vi.stubGlobal("fetch", scopedFetch);
+    expect(await client.listWorkers("proj-uuid", { sessionId: "sess-1", scope: "family" })).toEqual([first]);
+    expect(new URL(String(at(scopedFetch.mock.calls, 0)[0])).searchParams.get("scope")).toBe("family");
+  });
+
+  it("lists pending checkpoints with omitted or pending filter and rejects non-pending status filters", async () => {
+    const pending = { id: "cp-1", status: "pending" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ checkpoints: [pending] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ checkpoints: [pending] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient(connection);
+
+    expect(await client.listCheckpoints("sess-1")).toEqual([pending]);
+    expect(new URL(String(at(fetchMock.mock.calls, 0)[0])).searchParams.get("status")).toBeNull();
+
+    expect(await client.listCheckpoints("sess-1", { status: "pending", includeChildren: true })).toEqual([pending]);
+    const secondQuery = new URL(String(at(fetchMock.mock.calls, 1)[0])).searchParams;
+    expect(secondQuery.get("status")).toBe("pending");
+    expect(secondQuery.get("include_children")).toBe("true");
+
+    const rejectedFetch = vi.fn();
+    vi.stubGlobal("fetch", rejectedFetch);
+    await expect(
+      client.listCheckpoints("sess-1", { status: "approved" as "pending" }),
+    ).rejects.toThrow();
+    expect(rejectedFetch).not.toHaveBeenCalled();
   });
 
   it("passes stream identity and cancellation to fetch", async () => {

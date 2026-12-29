@@ -22,6 +22,9 @@ const (
 // projectScopedPaths list a project through a required project_id query.
 var projectScopedPaths = map[string]bool{"/v1/workers": true, "/v1/events": true}
 
+// sessionRequiredQueryPaths require session_id as a query parameter.
+var sessionRequiredQueryPaths = map[string]bool{"/v1/workers": true}
+
 func routeQueries(r *invariants.Run) []wirespec.RouteQuery {
 	routes, err := spec(r).RouteQueries()
 	must(r, "decode query parameters", err)
@@ -39,14 +42,17 @@ func queryParametersFollowConventions(r *invariants.Run) {
 			}
 		}
 		if projectScopedPaths[route.Path] {
-			if !slices.Contains(route.QueryParams, projectQuery) {
-				r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must declare query parameter %s, got %v", route.Path, projectQuery, route.QueryParams)
+			if !slices.Contains(route.RequiredQueryParams, projectQuery) {
+				r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must declare required query parameter %s, got required=%v all=%v", route.Path, projectQuery, route.RequiredQueryParams, route.QueryParams)
 			}
 			for _, name := range route.QueryParams {
 				if strings.HasPrefix(name, "project") && name != projectQuery {
 					r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s takes project-related query parameter %q", route.Path, name)
 				}
 			}
+		}
+		if sessionRequiredQueryPaths[route.Path] && !slices.Contains(route.RequiredQueryParams, sessionQuery) {
+			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must declare required query parameter %s, got required=%v all=%v", route.Path, sessionQuery, route.RequiredQueryParams, route.QueryParams)
 		}
 		if route.Path == costPath && (!slices.Contains(route.QueryParams, sessionQuery) || !slices.Contains(route.QueryParams, projectQuery)) {
 			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must accept %s and %s, got %v", costPath, sessionQuery, projectQuery, route.QueryParams)

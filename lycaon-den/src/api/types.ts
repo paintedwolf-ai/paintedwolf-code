@@ -22313,7 +22313,8 @@ export interface operations {
         parameters: {
             query?: {
                 kind?: components["schemas"]["CheckpointKind"];
-                status?: components["schemas"]["CheckpointStatus"];
+                /** @description Only pending checkpoints can be listed; omitting status defaults to pending. */
+                status?: "pending";
                 /** @description Include pending checkpoints across this session's worker family. */
                 include_children?: boolean;
             };

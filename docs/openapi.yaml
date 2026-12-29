@@ -2149,8 +2149,11 @@ paths:
         - name: status
           in: query
           required: false
+          description: Only pending checkpoints can be listed; omitting status defaults to pending.
           schema:
-            $ref: '#/components/schemas/CheckpointStatus'
+            type: string
+            enum:
+              - pending
             default: pending
         - name: include_children
           in: query
