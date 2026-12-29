@@ -1,5 +1,5 @@
 code: intake_gate_missing
 message: |
-  Phase {{phase}} declares intake but lacks the matching decision/consulted gate.
+  Phase {{phase}} declares intake "{{key}}" but lacks gate user_decision_received:{{key}}.
 replacement: |
-  Add user_decision_received or hitl_consulted for the intake key.
+  Add gate user_decision_received:{{key}} to phase {{phase}}.
