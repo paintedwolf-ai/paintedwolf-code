@@ -82,8 +82,11 @@ describe("worker transcript edge in reach", () => {
     act.getBoundingClientRect = () => ({ top: -200, bottom: 5000, left: 0, right: 400, width: 400, height: 5200, x: 0, y: -200, toJSON: () => ({}) });
 
     let shouldFail = true;
+    const whole = installTailWindow(emptyTranscriptWindow(), page(rows(1, 100), false, false), { resetPages: true });
+    let currentResident = withHistory;
     const load = vi.fn(async () => {
       if (shouldFail) throw new Error("network error");
+      currentResident = whole;
       return true;
     });
     const loadingStates: Array<string | undefined> = [];
@@ -91,7 +94,7 @@ describe("worker transcript edge in reach", () => {
     const watcher = watchWorkerTranscriptLoadMore({
       viewport: vp,
       activity: () => act,
-      resident: () => withHistory,
+      resident: () => currentResident,
       load,
       onLoading: (edge) => loadingStates.push(edge),
     });
