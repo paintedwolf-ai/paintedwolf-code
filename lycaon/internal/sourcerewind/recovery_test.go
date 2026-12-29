@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -22,8 +23,42 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func seedProjectRoot(t *testing.T, handle db.Handle, projectID, rootID, rootDir string) {
+	t.Helper()
+	testdbseed.InsertProject(t, handle, projectID)
+	_, err := handle.ExecContext(t.Context(), `
+		INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at, kind)
+		VALUES (?, ?, ?, 'root', 1, ?, 'attached')
+	`, rootID, projectID, rootDir, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(t, "insert project root", err)
+}
+
+func seedFileHistory(t *testing.T, handle db.Handle, ledger *sourceledger.Store, projectID, rootID, rootDir, relPath string, content []byte) string {
+	t.Helper()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(rootDir, filepath.FromSlash(relPath)), content, 0o644))
+	testutil.FailErr(t, "seed history", ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: relPath},
+		ProjectID:      projectID,
+		BranchID:       sourcebranch.Trunk,
+		Op:             api.SourceChangeOpCreate,
+		Origin:         api.SourceChangeOriginUser,
+		OperationID:    uuid.NewString(),
+		After:          content,
+		AfterSHA256:    textfile.SHA256(content),
+	}))
+	var fileID string
+	err := handle.QueryRowContext(
+		t.Context(),
+		`SELECT file_id FROM source_effects WHERE project_id = ? AND path = ? LIMIT 1`,
+		projectID, relPath,
+	).Scan(&fileID)
+	testutil.FailErr(t, "read seeded file_id", err)
+	return fileID
+}
 
 type recoveryFixture struct {
 	handle    db.Handle
@@ -41,7 +76,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 	handle := testdbfixture.Open(t, "sourcerewind.db")
 	projectID := "proj-" + uuid.NewString()
 	rootID := "root-" + uuid.NewString()
-	testdbseed.InsertProject(t, handle, projectID)
+	seedProjectRoot(t, handle, projectID, rootID, rootDir)
 
 	ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(handle, ledger)
@@ -68,20 +103,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 		Phase:       sourcerewind.PhasePrepared,
 	}
 	for _, f := range files {
-		abs := filepath.Join(rootDir, f.name)
-		fileID := uuid.NewString()
-		testutil.FailErr(t, "seed file", os.WriteFile(abs, f.expected, 0o644))
-		testutil.FailErr(t, "seed history", ledger.Record(t.Context(), sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: f.name},
-			ProjectID:      projectID,
-			BranchID:       sourcebranch.Trunk,
-			FileID:         fileID,
-			Op:             api.SourceChangeOpCreate,
-			Origin:         api.SourceChangeOriginUser,
-			OperationID:    uuid.NewString(),
-			After:          f.expected,
-			AfterSHA256:    textfile.SHA256(f.expected),
-		}))
+		fileID := seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, f.name, f.expected)
 		op.Files = append(op.Files, sourcerewind.File{
 			RewindFile: sourceledger.RewindFile{
 				FileID:   fileID,
@@ -476,7 +498,7 @@ func TestSecondWriteFailureRollsBackFirstFile(t *testing.T) {
 	handle := testdbfixture.Open(t, "sourcerewind-fail.db")
 	projectID := "proj-" + uuid.NewString()
 	rootID := "root-" + uuid.NewString()
-	testdbseed.InsertProject(t, handle, projectID)
+	seedProjectRoot(t, handle, projectID, rootID, rootDir)
 
 	ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(handle, ledger)
@@ -497,31 +519,8 @@ func TestSecondWriteFailureRollsBackFirstFile(t *testing.T) {
 	betaBefore := []byte("beta-after-agent\n")
 	betaAfter := []byte("beta-before-agent\n")
 
-	testutil.FailErr(t, "seed alpha", os.WriteFile(filepath.Join(rootDir, "alpha.txt"), alphaBefore, 0o644))
-	testutil.FailErr(t, "seed beta", os.WriteFile(filepath.Join(subDir, "beta.txt"), betaBefore, 0o644))
-
-	alphaID := uuid.NewString()
-	betaID := uuid.NewString()
-	for _, seed := range []struct {
-		id   string
-		path string
-		raw  []byte
-	}{
-		{id: alphaID, path: "alpha.txt", raw: alphaBefore},
-		{id: betaID, path: "locked/beta.txt", raw: betaBefore},
-	} {
-		testutil.FailErr(t, "seed history", ledger.Record(t.Context(), sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: seed.path},
-			ProjectID:      projectID,
-			BranchID:       sourcebranch.Trunk,
-			FileID:         seed.id,
-			Op:             api.SourceChangeOpCreate,
-			Origin:         api.SourceChangeOriginUser,
-			OperationID:    uuid.NewString(),
-			After:          seed.raw,
-			AfterSHA256:    textfile.SHA256(seed.raw),
-		}))
-	}
+	alphaID := seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "alpha.txt", alphaBefore)
+	betaID := seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "locked/beta.txt", betaBefore)
 
 	op := &sourcerewind.Operation{
 		AttemptID:   uuid.NewString(),
@@ -603,7 +602,7 @@ func TestSecondWriteFailureRollsBackFirstFile(t *testing.T) {
 type twoFileKindSpec struct {
 	name       string
 	secondFile func(rootID, rootDir, fileID string) sourcerewind.File
-	seedSecond func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string)
+	seedSecond func(t *testing.T, handle db.Handle, rootDir string, ledger *sourceledger.Store, projectID, rootID string) string
 	assertPre  func(t *testing.T, rootDir string)
 	assertPost func(t *testing.T, rootDir string)
 	fwdPath    string
@@ -634,14 +633,8 @@ func secondFileKindSpecs() []twoFileKindSpec {
 					Mode:         0o644,
 				}
 			},
-			seedSecond: func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string) {
-				testutil.FailErr(t, "seed beta", os.WriteFile(filepath.Join(rootDir, "beta.txt"), betaBefore, 0o644))
-				testutil.FailErr(t, "seed beta history", ledger.Record(t.Context(), sourceledger.RecordInput{
-					RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "beta.txt"},
-					ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: fileID,
-					Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
-					After: betaBefore, AfterSHA256: textfile.SHA256(betaBefore),
-				}))
+			seedSecond: func(t *testing.T, handle db.Handle, rootDir string, ledger *sourceledger.Store, projectID, rootID string) string {
+				return seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "beta.txt", betaBefore)
 			},
 			assertPre: func(t *testing.T, rootDir string) {
 				raw, err := os.ReadFile(filepath.Join(rootDir, "beta.txt"))
@@ -675,14 +668,8 @@ func secondFileKindSpecs() []twoFileKindSpec {
 					Mode:         0o644,
 				}
 			},
-			seedSecond: func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string) {
-				testutil.FailErr(t, "seed rename", os.WriteFile(filepath.Join(rootDir, "beta-new.txt"), renameBody, 0o644))
-				testutil.FailErr(t, "seed rename history", ledger.Record(t.Context(), sourceledger.RecordInput{
-					RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "beta-new.txt"},
-					ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: fileID,
-					Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
-					After: renameBody, AfterSHA256: textfile.SHA256(renameBody),
-				}))
+			seedSecond: func(t *testing.T, handle db.Handle, rootDir string, ledger *sourceledger.Store, projectID, rootID string) string {
+				return seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "beta-new.txt", renameBody)
 			},
 			assertPre: func(t *testing.T, rootDir string) {
 				raw, err := os.ReadFile(filepath.Join(rootDir, "beta-new.txt"))
@@ -722,14 +709,8 @@ func secondFileKindSpecs() []twoFileKindSpec {
 					Mode:         0o644,
 				}
 			},
-			seedSecond: func(t *testing.T, rootDir string, ledger *sourceledger.Store, projectID, rootID, fileID string) {
-				testutil.FailErr(t, "seed removal", os.WriteFile(filepath.Join(rootDir, "beta.txt"), removeBody, 0o644))
-				testutil.FailErr(t, "seed removal history", ledger.Record(t.Context(), sourceledger.RecordInput{
-					RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "beta.txt"},
-					ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: fileID,
-					Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
-					After: removeBody, AfterSHA256: textfile.SHA256(removeBody),
-				}))
+			seedSecond: func(t *testing.T, handle db.Handle, rootDir string, ledger *sourceledger.Store, projectID, rootID string) string {
+				return seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "beta.txt", removeBody)
 			},
 			assertPre: func(t *testing.T, rootDir string) {
 				raw, err := os.ReadFile(filepath.Join(rootDir, "beta.txt"))
@@ -807,7 +788,7 @@ func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
 		handle := testdbfixture.Open(t, "sourcerewind-"+spec.name+".db")
 		projectID := "proj-" + uuid.NewString()
 		rootID := "root-" + uuid.NewString()
-		testdbseed.InsertProject(t, handle, projectID)
+		seedProjectRoot(t, handle, projectID, rootID, rootDir)
 
 		ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
 		mutations := projectsource.NewSourceMutationService(handle, ledger)
@@ -817,16 +798,8 @@ func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
 			Roots:        []project.Root{{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true}},
 		}
 
-		alphaID := uuid.NewString()
-		betaID := uuid.NewString()
-		testutil.FailErr(t, "seed alpha", os.WriteFile(filepath.Join(rootDir, "alpha.txt"), alphaBefore, 0o644))
-		testutil.FailErr(t, "seed alpha history", ledger.Record(t.Context(), sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "alpha.txt"},
-			ProjectID:      projectID, BranchID: sourcebranch.Trunk, FileID: alphaID,
-			Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser, OperationID: uuid.NewString(),
-			After: alphaBefore, AfterSHA256: textfile.SHA256(alphaBefore),
-		}))
-		spec.seedSecond(t, rootDir, ledger, projectID, rootID, betaID)
+		alphaID := seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "alpha.txt", alphaBefore)
+		betaID := spec.seedSecond(t, handle, rootDir, ledger, projectID, rootID)
 
 		op := &sourcerewind.Operation{
 			AttemptID:   uuid.NewString(),
