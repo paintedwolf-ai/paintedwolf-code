@@ -25,7 +25,7 @@ func TestCodeScanJSONEmitsZeroFindingsStored(t *testing.T) {
 		Categories:     []ScanCategory{ScanCategorySAST},
 		Status:         CodeScanStatusComplete,
 		FindingsCount:  10,
-		FindingsStored: 0,
+		FindingsStored: new(0),
 	}
 	raw, err := json.Marshal(scan)
 	if err != nil {
@@ -44,5 +44,23 @@ func TestCodeScanJSONEmitsZeroFindingsStored(t *testing.T) {
 	}
 	if payload["findings_count"] != float64(10) {
 		t.Fatalf("findings_count = %v, want 10", payload["findings_count"])
+	}
+
+	unknown := CodeScan{
+		ID:            "scan-unknown-stored",
+		Categories:    []ScanCategory{ScanCategorySAST},
+		Status:        CodeScanStatusComplete,
+		FindingsCount: 10,
+	}
+	unknownRaw, err := json.Marshal(unknown)
+	if err != nil {
+		t.Fatalf("marshal unknown CodeScan: %v", err)
+	}
+	var unknownPayload map[string]any
+	if err := json.Unmarshal(unknownRaw, &unknownPayload); err != nil {
+		t.Fatalf("unmarshal unknown CodeScan JSON: %v", err)
+	}
+	if _, present := unknownPayload["findings_stored"]; present {
+		t.Fatalf("findings_stored unexpectedly present when unknown: %s", string(unknownRaw))
 	}
 }

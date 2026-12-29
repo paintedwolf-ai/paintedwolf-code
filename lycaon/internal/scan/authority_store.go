@@ -323,7 +323,7 @@ func (s *ReadStore) hydrateScan(ctx context.Context, scan *api.CodeScan) (*api.C
 			return nil, err
 		}
 		scan.Findings = findings
-		scan.FindingsStored = len(findings)
+		scan.FindingsStored = new(len(findings))
 		scan.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
 		scan.CoverageStatus = coverage
 	}
@@ -382,7 +382,7 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 	}
 	claimed.FindingSetID = setID
 	claimed.Findings = reduced
-	claimed.FindingsStored = len(reduced)
+	claimed.FindingsStored = new(len(reduced))
 	claimed.CoverageStatus = finalCoverage
 	return true, nil
 }
