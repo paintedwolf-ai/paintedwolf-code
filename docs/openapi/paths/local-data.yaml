@@ -88,12 +88,6 @@ paths:
       x-person-action: record
       tags: [local-data]
       summary: Apply a reviewed history retention policy
-      parameters:
-      - name: project_id
-        in: query
-        schema:
-          type: string
-          format: uuid
       requestBody:
         required: true
         content:
@@ -137,6 +131,12 @@ paths:
       x-person-action: none
       tags: [local-data]
       summary: Preview eligible historical bodies
+      parameters:
+      - name: project_id
+        in: query
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -180,6 +180,12 @@ paths:
       x-person-action: record
       tags: [local-data]
       summary: Prune one reviewed batch of historical bodies
+      parameters:
+      - name: project_id
+        in: query
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:

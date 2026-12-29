@@ -53,7 +53,7 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
     setPreview(undefined);
     setMessage(undefined);
   };
-  const request = (policy: HistoryRetentionPolicy) => ({ policy, ...(scope() ? { project_id: scope() } : {}) });
+  const selectedProjectId = () => scope() || undefined;
   const run = async (name: string, operation: (current: () => boolean) => Promise<void>) => {
     if (busy()) return;
     const started = lifetime; const client = props.client;
@@ -69,7 +69,7 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
   const review = () => run("preview", async (current) => {
     const client = props.client; const policy = draft();
     if (!client || !policy || !retentionValid(policy)) return;
-    const reviewed = await client.previewHistoryRetention(request(policy));
+    const reviewed = await client.previewHistoryRetention({ policy }, selectedProjectId());
     if (current()) setPreview(reviewed);
   });
   const save = () => run("save", async (current) => {
@@ -78,7 +78,7 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
     const losses = retentionLosses(policy);
     if (losses && !await confirmDestructive({ title: "Enable automatic history pruning?", okLabel: "Save retention policy", message: `This policy can permanently remove history items each day. Lost capabilities: ${losses}. Task text, audit summaries, usage and cost totals, settings, and credentials remain.` })) return;
     if (!current()) return;
-    const saved = await client.updateHistoryStorage({ ...request(policy), preview_token: reviewed.token });
+    const saved = await client.updateHistoryStorage({ policy, preview_token: reviewed.token });
     if (!current()) return;
     setDraft(saved); setPreview(undefined);
     await query.refresh();
@@ -87,13 +87,13 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
   const prune = () => run("prune", async (current) => {
     const client = props.client; const reviewed = preview(); const policy = draft();
     if (!client || !reviewed || !policy || reviewed.eligible_count === 0) return;
-    const selection = request(policy);
+    const projectId = selectedProjectId();
     stopPruning = false;
-    if (!await confirmDestructive({ title: "Permanently prune reviewed history?", okLabel: "Prune history", message: `Remove ${reviewed.eligible_count} eligible history items in ${selection.project_id ? "the selected project" : "all projects"}? Lost capabilities: ${retentionLosses(policy)}. Task text, audit summaries, usage and cost totals, settings, and credentials remain. This cannot be undone.` })) return;
+    if (!await confirmDestructive({ title: "Permanently prune reviewed history?", okLabel: "Prune history", message: `Remove ${reviewed.eligible_count} eligible history items in ${projectId ? "the selected project" : "all projects"}? Lost capabilities: ${retentionLosses(policy)}. Task text, audit summaries, usage and cost totals, settings, and credentials remain. This cannot be undone.` })) return;
     if (stopPruning || !current()) return;
     let token = reviewed.token; let count = 0; let bytes = 0; let more = false;
     do {
-      const result = await client.pruneHistory({ ...selection, preview_token: token });
+      const result = await client.pruneHistory({ policy, preview_token: token }, projectId);
       if (!current()) return;
       count += result.removed_count; bytes += result.released_bytes;
       more = !result.complete && result.preview_token !== undefined;
