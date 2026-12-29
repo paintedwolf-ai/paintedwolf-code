@@ -59,13 +59,27 @@ func TestDiagnosticsExportRouteReturnsRedactedArchive(t *testing.T) {
 
 	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
 	testutil.FailErr(t, "open HTTP diagnostics archive", err)
-	entries := make(map[string]struct{}, len(zr.File))
+	entries := make(map[string]string, len(zr.File))
 	for _, file := range zr.File {
-		entries[file.Name] = struct{}{}
+		rc, openErr := file.Open()
+		testutil.FailErr(t, "open HTTP diagnostics entry "+file.Name, openErr)
+		var buf bytes.Buffer
+		_, readErr := buf.ReadFrom(rc)
+		_ = rc.Close()
+		testutil.FailErr(t, "read HTTP diagnostics entry "+file.Name, readErr)
+		entries[file.Name] = buf.String()
 	}
 	for _, want := range []string{"manifest.json", "health.json", "preflight.json", "config/settings.yaml", "logs/engine.log"} {
-		if _, ok := entries[want]; !ok {
-			t.Fatalf("HTTP diagnostics archive missing %q: %v", want, entries)
+		content, ok := entries[want]
+		if !ok || strings.TrimSpace(content) == "" {
+			t.Fatalf("HTTP diagnostics archive missing or empty %q: %v", want, entries)
+		}
+	}
+	for name, content := range entries {
+		for _, secret := range []string{configSecret, logSecret, "excluded-secret"} {
+			if strings.Contains(name, secret) || strings.Contains(content, secret) {
+				t.Fatalf("HTTP diagnostics archive entry %q leaked %q", name, secret)
+			}
 		}
 	}
 	if _, ok := entries["config/credential-vault.age"]; ok {

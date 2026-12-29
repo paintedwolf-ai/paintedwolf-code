@@ -136,13 +136,8 @@ func TestBundleHealthInheritsPreviousAppVersion(t *testing.T) {
 }
 
 func TestBundleLeaksNoSecretAnywhere(t *testing.T) {
-	_, raw := buildTestBundle(t)
-
-	for _, secret := range []string{fakeKey, fakeToken} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("bundle bytes contain a secret (%s…)", secret[:12])
-		}
-	}
+	entries, raw := buildTestBundle(t)
+	assertNoSecretInBundle(t, entries, raw, fakeKey, fakeToken)
 }
 
 func TestBundleRedactsInlineSecretsInConfigAndLogs(t *testing.T) {
@@ -262,24 +257,9 @@ func TestBuildStartupUsesTheUsualRedactedBundleShape(t *testing.T) {
 
 	raw, err := BuildStartup(t.Context(), dir, fixedTime())
 	testutil.FailErr(t, "build startup bundle", err)
-	for _, secret := range []string{fakeKey, startupProviderSecret, "should-not-be-in-the-archive"} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("startup bundle leaked a secret (%q)", secret)
-		}
-	}
 
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	testutil.FailErr(t, "open startup bundle", err)
-	entries := make(map[string]string, len(zr.File))
-	for _, f := range zr.File {
-		rc, openErr := f.Open()
-		testutil.FailErr(t, "open startup entry "+f.Name, openErr)
-		var buf bytes.Buffer
-		_, readErr := buf.ReadFrom(rc)
-		_ = rc.Close()
-		testutil.FailErr(t, "read startup entry "+f.Name, readErr)
-		entries[f.Name] = buf.String()
-	}
+	entries := bundleEntries(t, raw)
+	assertNoSecretInBundle(t, entries, raw, fakeKey, startupProviderSecret, "should-not-be-in-the-archive")
 
 	for _, want := range []string{"manifest.json", "health.json", "preflight.json", "config/settings.yaml", "logs/engine.log.1"} {
 		if _, ok := entries[want]; !ok {
@@ -345,15 +325,31 @@ func TestBundleRedactsCatalogCredentialsFromStructuredEntries(t *testing.T) {
 		Redactor:    redactor,
 	})
 	testutil.FailErr(t, "build structured diagnostics bundle", err)
-	for _, secret := range []string{healthSecret, preflightSecret} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("structured diagnostics entry leaked %q", secret)
-		}
-	}
 	entries := bundleEntries(t, raw)
+	assertNoSecretInBundle(t, entries, raw, healthSecret, preflightSecret)
 	for _, name := range []string{"health.json", "preflight.json"} {
 		if !strings.Contains(entries[name], "[REDACTED]") {
 			t.Fatalf("%s did not record a redaction: %s", name, entries[name])
+		}
+	}
+}
+
+func assertNoSecretInBundle(t *testing.T, entries map[string]string, raw []byte, secrets ...string) {
+	t.Helper()
+	if len(entries) == 0 {
+		t.Fatal("diagnostics bundle has no entries to inspect")
+	}
+	for _, secret := range secrets {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("diagnostics archive raw bytes leaked secret (%q)", secret)
+		}
+		for name, content := range entries {
+			if strings.Contains(name, secret) {
+				t.Fatalf("diagnostics archive entry name %q leaked secret", name)
+			}
+			if strings.Contains(content, secret) {
+				t.Fatalf("diagnostics archive entry %q leaked secret (%q)", name, secret)
+			}
 		}
 	}
 }
@@ -418,9 +414,7 @@ func TestDiagnosticsSecretCanaryExclusion(t *testing.T) {
 		if _, ok := entries["config/"+name]; ok {
 			t.Errorf("diagnostics bundle contains excluded config file %s", name)
 		}
-		if bytes.Contains(raw, []byte(canary)) {
-			t.Errorf("diagnostics bundle leaked the contents of %s", name)
-		}
+		assertNoSecretInBundle(t, entries, raw, canary)
 	}
 }
 
