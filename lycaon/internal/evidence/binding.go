@@ -322,6 +322,10 @@ func NewMCPToolDeclaration(toolName, kind, shape string) (MCPToolDeclaration, er
 	if _, ok := DefaultShapeRegistry().Lookup(shape); !ok {
 		return MCPToolDeclaration{}, fmt.Errorf("mcp tool %q: unknown shape %q", toolName, shape)
 	}
+	finalKind := NamespaceMCPServerKind(kind)
+	if !HandleGrammar.MatchString(FormatHandle(finalKind, 1)) {
+		return MCPToolDeclaration{}, fmt.Errorf("mcp tool %q: invalid evidence kind %q", toolName, kind)
+	}
 	return MCPToolDeclaration{ToolName: toolName, Kind: kind, Shape: shape}, nil
 }
 
@@ -350,6 +354,7 @@ func (b *Binding) ReplaceMCPToolDeclarations(declarations []MCPToolDeclaration) 
 	}
 	normalized := make([]MCPToolDeclaration, 0, len(declarations))
 	seen := make(map[string]struct{}, len(declarations))
+	kindShapes := make(map[string]string, len(declarations))
 	for _, candidate := range declarations {
 		decl, err := NewMCPToolDeclaration(candidate.ToolName, candidate.Kind, candidate.Shape)
 		if err != nil {
@@ -359,6 +364,11 @@ func (b *Binding) ReplaceMCPToolDeclarations(declarations []MCPToolDeclaration) 
 			return fmt.Errorf("duplicate mcp evidence declaration %q", decl.ToolName)
 		}
 		seen[decl.ToolName] = struct{}{}
+		finalKind := NamespaceMCPServerKind(decl.Kind)
+		if prevShape, ok := kindShapes[finalKind]; ok && prevShape != decl.Shape {
+			return fmt.Errorf("conflicting shapes for mcp evidence kind %q: %q vs %q", finalKind, prevShape, decl.Shape)
+		}
+		kindShapes[finalKind] = decl.Shape
 		normalized = append(normalized, decl)
 	}
 	b.mu.Lock()
