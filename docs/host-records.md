@@ -22,7 +22,7 @@ A relation is recognized by the database that serves it, never by its name. A pe
 
 ## An answer says what it lacks
 
-An empty answer means that there is nothing. When an answer lacks something, the statement ends with status 3, and the `coverage` relation of `records.db` holds the reason for the statement before it. The reasons are a closed set in [`completeness.go`](../lycaon/internal/recordrelations/completeness.go), and each relation can report only those its declaration allows.
+An empty answer means that there is nothing. When an answer lacks something, the statement ends with status 3, and the `coverage` relation of `records.db` holds every gap reported in the invocation, not only the statement before it. The reasons are a closed set in [`completeness.go`](../lycaon/internal/recordrelations/completeness.go), and each relation can report only those its declaration allows.
 
 The distinction is between a gap and a refusal. A gap accompanies the rows that could be read: a command is still running, a file has no recorded history, a scan ended without a result, detail is no longer kept, rows are hidden from the reader, or the work limit was reached. A refusal has no rows, because any answer would be about something else: an unknown version of a file is never replaced by another version, and a scan that has not finished is not answered with an empty list of findings when the statement names it.
 
