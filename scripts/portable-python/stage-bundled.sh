@@ -69,22 +69,7 @@ if [[ -n "${PW_PORTABLE_PYTHON_ENGINE_DIR:-}" && -d "${PW_PORTABLE_PYTHON_ENGINE
   CACHE_DIR="${PW_PORTABLE_PYTHON_ENGINE_DIR}"
 fi
 
-ARGS=(-mode stage-bundle -manifest "${MANIFEST}" -root "${STAGE_ROOT}" -cache-dir "${CACHE_DIR}")
-if [[ -n "${TARGET}" ]]; then
-  ARGS+=(-target "${TARGET}")
-else
-  if [[ -n "${GOOS_ARG}" ]]; then ARGS+=(-goos "${GOOS_ARG}"); fi
-  if [[ -n "${GOARCH_ARG}" ]]; then ARGS+=(-goarch "${GOARCH_ARG}"); fi
-fi
-if [[ -n "${IMAGE_SOURCE}" ]]; then
-  ARGS+=(-image-source "${IMAGE_SOURCE}")
-fi
-if [[ -n "${ARTIFACT_DIR}" ]]; then
-  ARGS+=(-artifact-dir "${ARTIFACT_DIR}")
-fi
-
-(
-  resolve_caller_path() {
+resolve_caller_path() {
   local raw="$1"
   if [[ -z "${raw}" ]]; then
     return 0
@@ -102,7 +87,22 @@ CACHE_DIR="$(resolve_caller_path "${CACHE_DIR}")"
 IMAGE_SOURCE="$(resolve_caller_path "${IMAGE_SOURCE}")"
 ARTIFACT_DIR="$(resolve_caller_path "${ARTIFACT_DIR}")"
 
-cd "${ROOT_DIR}/lycaon"
+ARGS=(-mode stage-bundle -manifest "${MANIFEST}" -root "${STAGE_ROOT}" -cache-dir "${CACHE_DIR}")
+if [[ -n "${TARGET}" ]]; then
+  ARGS+=(-target "${TARGET}")
+else
+  if [[ -n "${GOOS_ARG}" ]]; then ARGS+=(-goos "${GOOS_ARG}"); fi
+  if [[ -n "${GOARCH_ARG}" ]]; then ARGS+=(-goarch "${GOARCH_ARG}"); fi
+fi
+if [[ -n "${IMAGE_SOURCE}" ]]; then
+  ARGS+=(-image-source "${IMAGE_SOURCE}")
+fi
+if [[ -n "${ARTIFACT_DIR}" ]]; then
+  ARGS+=(-artifact-dir "${ARTIFACT_DIR}")
+fi
+
+(
+  cd "${ROOT_DIR}/lycaon"
   go run ./cmd/portable-python-artifact "${ARGS[@]}"
 )
 

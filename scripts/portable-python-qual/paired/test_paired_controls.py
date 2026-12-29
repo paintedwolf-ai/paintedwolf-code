@@ -198,12 +198,12 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             stub_go = bin_dir / "go"
             stub_go.write_text(
                 "#!/usr/bin/env python3\n"
-                "import os, stat, sys\n"
+                "import os, shlex, stat, sys\n"
                 "out = sys.argv[sys.argv.index('-o') + 1]\n"
+                f"fixture = {json.dumps(str(fixture))}\n"
+                "script = '#!/usr/bin/env bash\\ncp ' + shlex.quote(fixture) + ' \"$PW_PAIRED_OUT_JSON\"\\nexit 1\\n'\n"
                 "with open(out, 'w', encoding='utf-8') as f:\n"
-                "    f.write('#!/usr/bin/env bash\\n')\n"
-                f"    f.write('cp {str(fixture)!r} \"$PW_PAIRED_OUT_JSON\"\\n')\n"
-                "    f.write('exit 1\\n')\n"
+                "    f.write(script)\n"
                 "os.chmod(out, os.stat(out).st_mode | stat.S_IXUSR)\n",
                 encoding="utf-8",
             )
