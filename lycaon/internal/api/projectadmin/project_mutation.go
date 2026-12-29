@@ -3,7 +3,9 @@ package projectadmin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
@@ -57,6 +59,19 @@ func (s *Projects) queryForce(w http.ResponseWriter, r *http.Request) (bool, boo
 		return false, false
 	}
 	return force, true
+}
+
+func (s *Projects) queryDependentsDigest(w http.ResponseWriter, r *http.Request) (string, bool, bool) {
+	q := r.URL.Query()
+	if !q.Has("dependents_digest") {
+		return "", false, true
+	}
+	digest := strings.TrimSpace(q.Get("dependents_digest"))
+	if digest == "" {
+		s.responses.InvalidQuery(w, fmt.Errorf("dependents_digest must not be empty"))
+		return "", false, false
+	}
+	return digest, true, true
 }
 
 func (s *Projects) writeRootBusy(w http.ResponseWriter, dependents projectcontrol.RootDependents) {
