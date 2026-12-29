@@ -99,7 +99,8 @@ func TestCloudflareUsageCacheSeparatesUTCDaysAcrossMidnight(t *testing.T) {
 		t.Fatalf("same-day cached quota = %+v fetches=%d, want Used=4200 fetches=1", q1Cached, fetches)
 	}
 
-	// 3. 15 seconds later across UTC midnight (still within 60s TTL) must miss day-1 cache.
+	// 3. 15 seconds later across UTC midnight (still within 60s TTL) must miss day-1 cache
+	// and prune earlier-day entries when writing day 2.
 	now = time.Date(2026, 6, 2, 0, 0, 10, 0, time.UTC)
 	q2 := cache.Quota(context.Background(), srv.Client(), "acct-1", "tok")
 	if q2 == nil || q2.Used != 150 || q2.ResetsAt != "2026-06-03T00:00:00Z" || fetches != 2 {
@@ -107,6 +108,28 @@ func TestCloudflareUsageCacheSeparatesUTCDaysAcrossMidnight(t *testing.T) {
 	}
 	if len(seenStarts) != 2 || seenStarts[0] != "2026-06-01T00:00:00Z" || seenStarts[1] != "2026-06-02T00:00:00Z" {
 		t.Fatalf("graphql day starts = %v, want [2026-06-01T00:00:00Z 2026-06-02T00:00:00Z]", seenStarts)
+	}
+
+	cache.mu.Lock()
+	if len(cache.entries) != 1 {
+		cache.mu.Unlock()
+		t.Fatalf("cache entries after day-2 write = %d, want 1 (earlier-day entry pruned)", len(cache.entries))
+	}
+	for _, entry := range cache.entries {
+		if entry.day != "2026-06-02" {
+			cache.mu.Unlock()
+			t.Fatalf("remaining entry day = %q, want 2026-06-02", entry.day)
+		}
+	}
+	cache.mu.Unlock()
+
+	// 4. Another account on the same day keeps both current-day entries intact.
+	_ = cache.Quota(context.Background(), srv.Client(), "acct-2", "tok")
+	cache.mu.Lock()
+	day2Count := len(cache.entries)
+	cache.mu.Unlock()
+	if day2Count != 2 {
+		t.Fatalf("cache entries after second same-day account = %d, want 2", day2Count)
 	}
 }
 

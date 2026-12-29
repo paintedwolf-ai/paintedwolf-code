@@ -142,6 +142,7 @@ type CloudflareUsageCache struct {
 }
 
 type cloudflareUsageCacheEntry struct {
+	day     string
 	used    float64
 	fetched time.Time
 	err     error
@@ -207,7 +208,12 @@ func (c *CloudflareUsageCache) dailyNeurons(
 	used, err := fetchCloudflareDailyNeurons(ctx, client, accountID, apiKey, now)
 
 	c.mu.Lock()
-	c.entries[key] = cloudflareUsageCacheEntry{used: used, fetched: now, err: err}
+	for k, existing := range c.entries {
+		if existing.day < day {
+			delete(c.entries, k)
+		}
+	}
+	c.entries[key] = cloudflareUsageCacheEntry{day: day, used: used, fetched: now, err: err}
 	c.mu.Unlock()
 	return used, err
 }
