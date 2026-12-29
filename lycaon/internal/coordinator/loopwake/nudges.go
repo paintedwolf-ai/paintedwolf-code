@@ -230,7 +230,11 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	state, reason, _ := l.Admission.decision(ctx, sessionID, dispatchWake)
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
+	if admErr != nil {
+		l.deferForReadRetry(ctx, sessionID, pending, admErr)
+		return
+	}
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
