@@ -14,8 +14,46 @@ import threading
 from .openpgp import selection
 
 
+APT_SIGNATURE_REFUSAL_MARKERS = (
+    "no_pubkey",
+    "badsig",
+    "expkeysig",
+    "revkeysig",
+    "signature verification failed",
+    "signatures couldn't be verified",
+)
+DNF_SIGNATURE_REFUSAL_MARKERS = (
+    "gpg signature verification error",
+    "bad gpg signature",
+    "gpg check failed",
+    "public key for",
+)
+
+
 class PackageManagerRefusal(subprocess.CalledProcessError):
-    """Typed refusal raised only when the package manager itself rejects update/install/upgrade."""
+    """Typed refusal raised only when apt or dnf rejects repository metadata or package signatures."""
+
+    def __init__(self, returncode: int, cmd, *, detail: str, output=None, stderr=None):
+        super().__init__(returncode, cmd, output=output, stderr=stderr)
+        self.detail = detail
+
+    def __str__(self) -> str:
+        return f"{super().__str__()}: {self.detail}"
+
+
+def _signature_refusal_detail(manager: str, exc: subprocess.CalledProcessError) -> str | None:
+    markers = APT_SIGNATURE_REFUSAL_MARKERS if manager == "apt" else DNF_SIGNATURE_REFUSAL_MARKERS
+    chunks = []
+    for stream in (exc.stderr, exc.output):
+        if isinstance(stream, bytes):
+            chunks.append(stream.decode("utf-8", errors="replace"))
+        elif isinstance(stream, str):
+            chunks.append(stream)
+    for line in "\n".join(chunks).splitlines():
+        lowered = line.lower()
+        if any(marker in lowered for marker in markers):
+            return line.strip()
+    return None
 
 
 class RepositoryTLSServer(ThreadingHTTPServer):
@@ -104,7 +142,13 @@ DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
             action = ["upgrade"] if (root / "usr/share" / package / "value").exists() else ["install", package]
             subprocess.run([*command, *action], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as exc:
-            refusal = PackageManagerRefusal(exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr)
+            detail = _signature_refusal_detail("apt", exc)
+            if detail is not None:
+                refusal = PackageManagerRefusal(
+                    exc.returncode, exc.cmd, detail=detail, output=exc.output, stderr=exc.stderr,
+                )
+            else:
+                raise
     finally:
         restore_owner(root)
     if refusal is not None:
@@ -151,7 +195,13 @@ metadata_expire=0
         try:
             subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as exc:
-            refusal = PackageManagerRefusal(exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr)
+            detail = _signature_refusal_detail("dnf", exc)
+            if detail is not None:
+                refusal = PackageManagerRefusal(
+                    exc.returncode, exc.cmd, detail=detail, output=exc.output, stderr=exc.stderr,
+                )
+            else:
+                raise
     finally:
         restore_owner(root)
     if refusal is not None:

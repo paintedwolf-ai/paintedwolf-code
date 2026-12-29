@@ -220,7 +220,9 @@ def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin:
         wrong_key_root = work / (family + "-wrong-key-root")
         try:
             installer(wrong_key_root, uri, certificate, catalog, PACKAGE, "0.0.3")
-        except PackageManagerRefusal:
+        except PackageManagerRefusal as exc:
+            if not exc.detail:
+                raise ValueError("native package manager refusal omitted signature diagnostic") from exc
             if (wrong_key_root / "usr/share" / PACKAGE / "value").exists():
                 raise ValueError("native package manager installed payload despite refusing successor signing key")
         else:

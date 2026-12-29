@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import gzip
 import hashlib
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -119,7 +120,7 @@ class RetainedGenerationAndUploadOrderTests(unittest.TestCase):
         receipt, _ = generation("deb-0.0.1", self.work / "deb")
         good_id = hashlib.sha256(repository_withdrawal.encoded(receipt)).hexdigest()
         unfinished_id = "f" * 64
-        prefix_root = "release-system-tests/p2647/generations/"
+        prefix_root = "release-system-tests/unfinished-gen/generations/"
 
         def fake_read(key, _directory):
             if key == f"{prefix_root}{unfinished_id}/generation.json":
@@ -132,7 +133,7 @@ class RetainedGenerationAndUploadOrderTests(unittest.TestCase):
             fake_read,
             self.work,
             enumerate_prefixes=lambda _p: [f"{prefix_root}{unfinished_id}/", f"{prefix_root}{good_id}/"],
-            storage_prefix="release-system-tests/p2647",
+            storage_prefix="release-system-tests/unfinished-gen",
         )
         self.assertEqual(records, [receipt])
 
@@ -142,7 +143,7 @@ class RetainedGenerationAndUploadOrderTests(unittest.TestCase):
                 lambda _k, _d: ["not-a-dict"],
                 self.work,
                 enumerate_prefixes=lambda _p: [f"{prefix_root}{good_id}/"],
-                storage_prefix="release-system-tests/p2647",
+                storage_prefix="release-system-tests/unfinished-gen",
             )
 
     def test_generation_json_is_uploaded_last_for_deb_rpm_pacman_and_retain_generation(self):
@@ -276,8 +277,8 @@ class PublishValidationAndIndexMatchingTests(unittest.TestCase):
         self.assertEqual(retain_calls, [], "must fail before retaining any companion withdrawal")
         self.assertEqual(publish_calls, [], "must fail before publishing any earlier family")
 
-    def test_apt_and_rpm_admit_require_indexed_packages_to_match_manifest_and_allow_empty_withdrawal(self):
-        # 1. APT: empty Packages index beside non-empty receipt["packages"] must be refused.
+    def test_apt_admit_requires_indexed_packages_to_match_manifest_and_allows_empty_withdrawal(self):
+        # Empty Packages index beside non-empty receipt["packages"] must be refused.
         deb_receipt, deb_dir = generation("deb-0.0.1", self.work / "deb-empty-idx")
         tampered_deb = _empty_deb_receipt(deb_receipt, deb_dir)
         with patch.object(repository_validation, "verify"):
@@ -292,7 +293,8 @@ class PublishValidationAndIndexMatchingTests(unittest.TestCase):
         with patch.object(repository_validation, "verify"):
             repository_validation.admit(deb_w_empty, deb_w_dir, self.catalog, True)
 
-        # 2. RPM: empty primary.xml.gz beside non-empty receipt["packages"] must be refused.
+    def test_rpm_admit_requires_indexed_packages_to_match_manifest_and_allows_empty_withdrawal(self):
+        # Empty primary.xml.gz beside non-empty receipt["packages"] must be refused.
         rpm_receipt, rpm_dir = generation("rpm-0.0.1", self.work / "rpm-empty-primary")
         tampered_rpm = _empty_rpm_receipt(rpm_receipt, rpm_dir)
         with patch.object(repository_validation, "verify"):
@@ -365,67 +367,233 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             self.assertEqual(report["status"], "failed", report)
             self.assertIn("signal", report.get("error", {}).get("message", "").lower(), report)
 
-    def test_repository_installation_distinguishes_package_manager_refusal_from_cleanup_or_query_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+    def _run_rehearsal_with_wrong_key_installer(self, work: Path, wrong_key_install):
+        local_active: dict[str, dict] = {}
+        local_withdrawn: set[tuple[str, str]] = set()
+        serial = 0
+
+        def fixture(directory, version):
+            paths = {}
+            for family in ("deb", "rpm"):
+                path = directory / f"{family}-{version}"
+                path.write_bytes(f"{family}-{version}".encode())
+                paths[family] = path
+            return {**paths, "architecture": "amd64"}
+
+        def ephemeral_catalog(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pub = path.parent / "public.asc"
+            pub.write_text("fixture-key\n")
+            path.write_text(json.dumps({
+                "signing_generation": 1,
+                "generations": [{"generation": 1, "public_key": pub.name}],
+            }))
+            return path
+
+        def assemble(family, manifest, _source_parent, destination, *_args):
+            destination.mkdir()
+            source = manifest["packages"][0]
+            (destination / source["file"]).write_bytes(b"package")
+            return {**manifest, "family": family, "channel": "preview", "objects": ["object"], "signer": str(_args[1])}
+
+        def admit(receipt, destination, catalog, rehearsal=False):
+            selected = destination / receipt["packages"][0]["file"]
+            if not rehearsal or str(catalog) != receipt["signer"] or not selected.is_file() or selected.read_bytes() != b"package":
+                raise ValueError("repository receipt did not match selected bytes and trust")
+
+        def publish(receipt, _directory, _store, _origin, catalog, previous, _rehearsal, operation="publish"):
+            nonlocal serial
+            family = receipt["family"]
+            if previous != local_active.get(family, {}).get("generation"):
+                raise ValueError("stale repository activation")
+            if str(catalog) != receipt["signer"]:
+                raise ValueError("wrong signing catalog")
+            if operation == "publish" and (
+                (family, receipt["version"]) in local_withdrawn
+                or (family in local_active and local_active[family]["signer"] != receipt["signer"])
+            ):
+                raise ValueError("withdrawn version or changed signer")
+            if operation == "withdraw":
+                local_withdrawn.add((family, local_active[family]["version"]))
+            serial += 1
+            local_active[family] = {"generation": str(serial), "version": receipt["version"], "signer": receipt["signer"]}
+            return {"generation": str(serial)}
+
+        def install(family, root, uri, certificate, catalog, package, version):
+            if root.name.endswith("wrong-key-root"):
+                return wrong_key_install(family, root, uri, certificate, catalog, package, version)
+            return None
+
+        with ExitStack() as patches:
+            for name, replacement in {
+                "fixtures": fixture,
+                "ephemeral": ephemeral_catalog,
+                "assemble": assemble,
+                "admit": admit,
+                "publish": publish,
+                "install_apt": lambda *a: install("deb", *a),
+                "install_dnf": lambda *a: install("rpm", *a),
+                "rehearse_setup": lambda *_a: None,
+                "rehearse_setup_upgrade": lambda *_a: None,
+                "digest": lambda _p: "f" * 64,
+            }.items():
+                patches.enter_context(patch.object(repository_rehearsal, name, replacement))
+            return repository_rehearsal.rehearse(work, "https://127.0.0.1:1234", work / "cert")
+
+    def test_rehearsal_fails_when_wrong_key_step_hits_plain_called_process_error_or_non_signature_failure(self):
+        with self.subTest(case="cleanup_or_query_called_process_error"):
+            with tempfile.TemporaryDirectory() as tmp:
+                def plain_cpe(_family, *_args):
+                    raise subprocess.CalledProcessError(1, ["sudo", "chown"])
+
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self._run_rehearsal_with_wrong_key_installer(Path(tmp), plain_cpe)
+
+        with self.subTest(case="apt_connection_failure_is_not_wrong_key_refusal"):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+
+                def apt_connection_error(family, root, uri, cert, catalog, package, version):
+                    if family != "deb":
+                        return None
+                    with (
+                        patch.object(repository_installation, "selection", return_value=({}, catalog.parent / "public.asc")),
+                        patch.object(repository_installation.subprocess, "check_output", return_value="amd64\n"),
+                        patch.object(
+                            repository_installation.subprocess,
+                            "run",
+                            side_effect=subprocess.CalledProcessError(
+                                100,
+                                ["apt-get", "update"],
+                                stderr=b"E: Failed to fetch https://127.0.0.1/InRelease  Could not connect to 127.0.0.1\n",
+                            ),
+                        ),
+                        patch.object(repository_installation, "restore_owner"),
+                    ):
+                        repository_installation.apt(root, uri, cert, catalog, package, version)
+
+                with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                    self._run_rehearsal_with_wrong_key_installer(work, apt_connection_error)
+                self.assertNotIsInstance(ctx.exception, getattr(repository_installation, "PackageManagerRefusal", ()))
+
+        with self.subTest(case="dnf_connection_failure_is_not_wrong_key_refusal"):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+
+                def dnf_connection_error(family, root, uri, cert, catalog, package, version):
+                    if family == "deb":
+                        refusal_cls = getattr(repository_installation, "PackageManagerRefusal", None)
+                        if refusal_cls is not None:
+                            raise refusal_cls(100, ["apt-get", "update"], detail="NO_PUBKEY E924B81E24DA3318")
+                        raise subprocess.CalledProcessError(100, ["apt-get", "update"])
+                    with (
+                        patch.object(repository_installation, "selection", return_value=({}, catalog.parent / "public.asc")),
+                        patch.object(
+                            repository_installation.subprocess,
+                            "run",
+                            side_effect=subprocess.CalledProcessError(
+                                1,
+                                ["dnf", "install"],
+                                stderr=b"Error: Failed to download metadata for repo 'paintedwolf-fixture': Curl error (7)\n",
+                            ),
+                        ),
+                        patch.object(repository_installation, "restore_owner"),
+                    ):
+                        repository_installation.dnf(root, uri, cert, catalog, package, version)
+
+                with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                    self._run_rehearsal_with_wrong_key_installer(work, dnf_connection_error)
+                self.assertNotIsInstance(ctx.exception, getattr(repository_installation, "PackageManagerRefusal", ()))
+
+    def test_package_manager_refusal_captures_real_apt_and_dnf_signature_diagnostics(self):
+        with self.subTest(manager="apt"), tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             catalog = trust(work / "trust")
-            apt_root = work / "apt-root"
-            # Simulate apt-get succeeding, then restore_owner (chown) failing with CalledProcessError.
+            apt_stderr = (
+                b"W: OpenPGP signature verification failed: https://127.0.0.1/preview InRelease: "
+                b"The following signatures couldn't be verified because the public key is not available: "
+                b"NO_PUBKEY E924B81E24DA3318\n"
+                b"E: The repository 'https://127.0.0.1/preview InRelease' is not signed.\n"
+            )
             with (
                 patch.object(repository_installation.subprocess, "check_output", return_value="amd64\n"),
-                patch.object(repository_installation.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
                 patch.object(
-                    repository_installation,
-                    "restore_owner",
-                    side_effect=subprocess.CalledProcessError(1, ["sudo", "chown"]),
+                    repository_installation.subprocess,
+                    "run",
+                    side_effect=subprocess.CalledProcessError(100, ["apt-get", "update"], stderr=apt_stderr),
                 ),
+                patch.object(repository_installation, "restore_owner"),
             ):
-                with self.assertRaises(subprocess.CalledProcessError) as ctx:
-                    repository_installation.apt(apt_root, "https://example.invalid/deb", None, catalog, "pkg", "0.0.1")
-                self.assertNotIsInstance(
-                    ctx.exception,
-                    getattr(repository_installation, "PackageManagerRefusal", type("Missing", (), {})),
-                )
-            # And repository_rehearsal must only catch PackageManagerRefusal (not generic CalledProcessError).
-            self.assertTrue(hasattr(repository_installation, "PackageManagerRefusal"))
-            self.assertIs(
-                getattr(repository_rehearsal, "PackageManagerRefusal", None),
-                getattr(repository_installation, "PackageManagerRefusal", object()),
+                with self.assertRaises(repository_installation.PackageManagerRefusal) as ctx:
+                    repository_installation.apt(work / "apt-root", "https://example.invalid/deb", None, catalog, "pkg", "0.0.1")
+            self.assertIn("NO_PUBKEY", ctx.exception.detail)
+            self.assertIn("NO_PUBKEY", str(ctx.exception))
+
+        with self.subTest(manager="dnf"), tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            catalog = trust(work / "trust")
+            dnf_stderr = (
+                b"Error: Failed to download metadata for repo 'paintedwolf-fixture': "
+                b"repomd.xml GPG signature verification error: Bad GPG signature\n"
             )
+            with (
+                patch.object(
+                    repository_installation.subprocess,
+                    "run",
+                    side_effect=subprocess.CalledProcessError(1, ["dnf", "install"], stderr=dnf_stderr),
+                ),
+                patch.object(repository_installation, "restore_owner"),
+            ):
+                with self.assertRaises(repository_installation.PackageManagerRefusal) as ctx:
+                    repository_installation.dnf(work / "dnf-root", "https://example.invalid/mirrorlist", None, catalog, "pkg", "0.0.1")
+            self.assertIn("Bad GPG signature", ctx.exception.detail)
+            self.assertIn("Bad GPG signature", str(ctx.exception))
 
     def test_repository_remote_refuses_receipt_without_required_cases_and_generations(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            receipt_out = work / "out.json"
-            identity = work / "id_ed25519"
-            known_hosts = work / "known_hosts"
-            identity.write_text("key")
-            known_hosts.write_text("host")
+        complete_receipt = {
+            "format_version": 1,
+            "rehearsal": True,
+            "application_qualified": False,
+            "cases": ["native-makepkg"],
+            "generations": [{"version": "0.0.1"}],
+        }
+        for missing_field in ("format_version", "cases", "generations"):
+            with self.subTest(missing_field=missing_field), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                receipt_out = work / "out.json"
+                identity = work / "id_ed25519"
+                known_hosts = work / "known_hosts"
+                identity.write_text("key")
+                known_hosts.write_text("host")
+                partial = {k: v for k, v in complete_receipt.items() if k != missing_field}
 
-            def fake_check_output(cmd, **_kwargs):
-                if "mktemp" in cmd[-1]:
-                    return "/tmp/paintedwolf-repository-check.AbCd1234\n"
-                if "cat " in cmd[-1]:
-                    return json.dumps({"rehearsal": True, "application_qualified": False}).encode()
-                raise AssertionError(f"unexpected ssh command: {cmd}")
+                def fake_check_output(cmd, **_kwargs):
+                    if "mktemp" in cmd[-1]:
+                        return "/tmp/paintedwolf-repository-check.AbCd1234\n"
+                    if "cat " in cmd[-1]:
+                        return json.dumps(partial).encode()
+                    raise AssertionError(f"unexpected ssh command: {cmd}")
 
-            argv = [
-                "repository_remote",
-                "--receipt", str(receipt_out),
-                "--ssh-host", "host.example.invalid",
-                "--ssh-port", "22",
-                "--ssh-identity", str(identity),
-                "--ssh-known-hosts", str(known_hosts),
-            ]
-            with (
-                patch("sys.argv", argv),
-                patch.object(repository_remote.subprocess, "check_output", side_effect=fake_check_output),
-                patch.object(repository_remote.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
-            ):
-                with self.assertRaises(SystemExit) as ctx:
-                    repository_remote.main()
-            self.assertEqual(ctx.exception.code, 1)
-            self.assertFalse(receipt_out.exists())
+                argv = [
+                    "repository_remote",
+                    "--receipt", str(receipt_out),
+                    "--ssh-host", "host.example.invalid",
+                    "--ssh-port", "22",
+                    "--ssh-identity", str(identity),
+                    "--ssh-known-hosts", str(known_hosts),
+                ]
+                stderr_buf = StringIO()
+                with (
+                    patch("sys.argv", argv),
+                    patch("sys.stderr", stderr_buf),
+                    patch.object(repository_remote.subprocess, "check_output", side_effect=fake_check_output),
+                    patch.object(repository_remote.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+                ):
+                    with self.assertRaises(SystemExit) as ctx:
+                        repository_remote.main()
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn("remote receipt differs from the selected fixture scope", stderr_buf.getvalue())
+                self.assertFalse(receipt_out.exists())
 
 
 class LowReportedControlsTests(unittest.TestCase):
@@ -435,21 +603,19 @@ class LowReportedControlsTests(unittest.TestCase):
                 super().__init__(data)
                 self.headers = {"Cache-Control": cache_control}
 
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "obj"
-            path.write_bytes(b"payload")
-            with (
-                patch.object(r2_objects.urllib.request, "urlopen", side_effect=lambda *a, **kw: _Resp(b"payload", "public, max-age=60, x-immutable")),
-                patch.object(r2_objects.time, "sleep"),
-            ):
-                with self.assertRaisesRegex(ValueError, "did not converge"):
-                    r2_objects.public_bytes("https://example.invalid/obj", path, mutable=False, attempts=1)
-            with (
-                patch.object(r2_objects.urllib.request, "urlopen", side_effect=lambda *a, **kw: _Resp(b"payload", "public, x-no-store")),
-                patch.object(r2_objects.time, "sleep"),
-            ):
-                with self.assertRaisesRegex(ValueError, "did not converge"):
-                    r2_objects.public_bytes("https://example.invalid/obj", path, mutable=True, attempts=1)
+        for mutable, header in (
+            (False, "public, max-age=60, x-immutable"),
+            (True, "public, x-no-store"),
+        ):
+            with self.subTest(mutable=mutable, header=header), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "obj"
+                path.write_bytes(b"payload")
+                with (
+                    patch.object(r2_objects.urllib.request, "urlopen", side_effect=lambda *a, **kw: _Resp(b"payload", header)),
+                    patch.object(r2_objects.time, "sleep"),
+                ):
+                    with self.assertRaisesRegex(ValueError, "did not converge"):
+                        r2_objects.public_bytes("https://example.invalid/obj", path, mutable=mutable, attempts=1)
 
     def test_nix_cache_r2_listing_refuses_two_step_continuation_token_cycle(self):
         client = object.__new__(nix_r2.R2Transport)
