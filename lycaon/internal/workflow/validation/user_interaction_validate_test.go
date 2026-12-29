@@ -96,3 +96,40 @@ func TestValidateUserInteractionGatesRejectsDecisionMismatch(t *testing.T) {
 		t.Fatalf("errs = %+v", errs)
 	}
 }
+
+func TestValidateUserInteractionGatesReportsActualPredicateField(t *testing.T) {
+	m := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "field-accuracy",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "review",
+				EntryWhen:    "user_feedback_received:missing_entry",
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"user_feedback_received:missing_gate"},
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "approve", To: "done", When: "user_decision:missing_choice,yes"},
+				},
+				Next: "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	errs := ValidateUserInteractionGates(m)
+	gotFields := map[string]bool{}
+	for _, e := range errs {
+		gotFields[e.Field] = true
+	}
+	for _, want := range []string{
+		"phases[review].entry_when",
+		"phases[review].gates[0]",
+		"phases[review].transitions[approve].when",
+	} {
+		if !gotFields[want] {
+			t.Fatalf("expected diagnostic on field %q, got fields %+v (errs=%+v)", want, gotFields, errs)
+		}
+	}
+	if gotFields["phases[review].complete_when"] {
+		t.Fatalf("unexpected diagnostic attributed to phases[review].complete_when: %+v", errs)
+	}
+}
