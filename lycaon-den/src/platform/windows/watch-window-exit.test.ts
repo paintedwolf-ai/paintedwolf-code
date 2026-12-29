@@ -464,7 +464,8 @@ describe("application exit and update preservation", () => {
     expect(destroy).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
 
-    // With a new watcher installed: stale callbacks from the removed watcher must not invoke the new watcher's handlers or cancel its exit.
+    // With a new watcher installed, stale callbacks from the removed watcher
+    // must not invoke the new watcher's handlers or cancel its exit.
     let finishSecondFlush!: () => void;
     const secondFlush = vi.fn(() => new Promise<void>((resolve) => { finishSecondFlush = resolve; }));
     const secondResume = vi.fn();
