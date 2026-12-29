@@ -72,9 +72,14 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
   if (!sessionId || !processId) return;
   const refresh = refreshTokens.get(sessionId); if (refresh) refresh.changed = true;
   const id = key(sessionId, processId); const prev = snapshots.get(id);
-  const before = textCache.get(id) ?? "";
-  const text = ev.stream === "exit" || ev.stream === "status" ? before : ev.reset ? ev.text ?? "" : before + (ev.text ?? "");
-  rememberText(id, text);
+  const cached = textCache.get(id);
+  const isMetadataOnly = ev.stream === "exit" || ev.stream === "status";
+  let textLength = 0;
+  if (!isMetadataOnly) {
+    const text = ev.reset ? (ev.text ?? "") : (cached ?? "") + (ev.text ?? "");
+    rememberText(id, text);
+    textLength = text.length;
+  }
   const liveness = ev.running ? (ev.liveness ?? prev?.liveness) : undefined;
   const terminationReason = ev.running ? undefined : (ev.termination_reason ?? prev?.terminationReason);
   const activity = ev.running ? undefined : (ev.activity ?? prev?.activity);
@@ -88,7 +93,7 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
     exitCode: ev.exit_code ?? prev?.exitCode,
     ...(activity ? { activity } : {}),
     ...(terminationReason ? { terminationReason } : {}),
-    truncated: text.length > MAX_BACKGROUND_TEXT_CHARS || ev.truncated || prev?.truncated,
+    truncated: textLength > MAX_BACKGROUND_TEXT_CHARS || ev.truncated || prev?.truncated,
   });
   touchSession(sessionId);
   notify(
