@@ -43,10 +43,33 @@ export function createScanDetail(options: {
     name: "scan-results",
     source: resultSource,
     scope: ({ scope }) => scope,
-    load: ({ client, projectId, scanId, since }) => client.queryCodeScan(projectId, scanId, {
-      limit: FINDINGS_QUERY_LIMIT,
-      ...(since ? { fixed_since_at: since } : {}),
-    }),
+    load: async ({ client, projectId, scanId, since }, signal) => {
+      const first = await client.queryCodeScan(projectId, scanId, {
+        limit: FINDINGS_QUERY_LIMIT,
+        ...(since ? { fixed_since_at: since } : {}),
+      });
+      if (!first.next_cursor) return first;
+      const findings = [...(first.findings ?? [])];
+      let cursor: string | undefined = first.next_cursor;
+      let truncated = first.truncated;
+      const seen = new Set<string>();
+      while (cursor && !seen.has(cursor) && !signal.aborted) {
+        seen.add(cursor);
+        const next = await client.queryCodeScan(projectId, scanId, {
+          limit: FINDINGS_QUERY_LIMIT,
+          cursor,
+        });
+        if (next.findings?.length) findings.push(...next.findings);
+        cursor = next.next_cursor;
+        truncated = next.truncated;
+      }
+      return {
+        ...first,
+        findings,
+        truncated: Boolean(truncated || cursor),
+        next_cursor: cursor,
+      };
+    },
     required: false,
   });
   const refresh = async () => {
