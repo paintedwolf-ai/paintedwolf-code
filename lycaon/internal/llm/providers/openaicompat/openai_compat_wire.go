@@ -85,7 +85,7 @@ type Request struct {
 	Stream               bool                          `json:"stream,omitempty"`
 	MaxTokens            int                           `json:"max_tokens,omitempty"`
 	MaxCompletionTokens  int                           `json:"max_completion_tokens,omitempty"`
-	Temperature          float32                       `json:"temperature,omitempty"`
+	Temperature          *float32                      `json:"temperature,omitempty"`
 	ReasoningEffort      string                        `json:"reasoning_effort,omitempty"`
 	Thinking             *thinkingTypeWire             `json:"thinking,omitempty"`
 	Reasoning            *modelcall.ReasoningWire      `json:"reasoning,omitempty"`
@@ -225,11 +225,16 @@ func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest,
 		PromptCache:             proj,
 		ToolResultImages:        p.profile.ToolResultImages,
 	}
+	includeTools := len(req.Tools) > 0 && (req.ToolsCallable() || !p.profile.OmitToolsWhenNotCallable)
+	wireToolCount := 0
+	if includeTools {
+		wireToolCount = len(req.Tools)
+	}
 	var wireMessages []Message
 	if req.Provenance != nil {
 		var wireEntries []providerwire.SequentialWireMessage
 		wireMessages, wireEntries = projectMessagesWithOrigins(preparedMsgs, preOrigins, rawOrigMsgs, msgProj)
-		attachWireProvenanceFromOrigins(req, rawOrigMsgs, wireEntries)
+		attachWireProvenanceFromOrigins(req, rawOrigMsgs, wireToolCount, wireEntries)
 	} else {
 		wireMessages = ProjectMessages(preparedMsgs, msgProj)
 	}
@@ -252,12 +257,13 @@ func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest,
 		wire.MaxTokens = controls.MaxTokens
 	}
 	if controls.Temperature != nil {
-		wire.Temperature = float32(*controls.Temperature)
+		t := float32(*controls.Temperature)
+		wire.Temperature = &t
 	}
 	if stream {
 		wire.StreamOptions = &openai.StreamOptions{IncludeUsage: true}
 	}
-	if len(req.Tools) > 0 && (req.ToolsCallable() || !p.profile.OmitToolsWhenNotCallable) {
+	if includeTools {
 		wire.Tools = ProjectTools(req.Tools)
 		if !req.ToolsCallable() {
 			wire.ToolChoice = toolChoiceNone

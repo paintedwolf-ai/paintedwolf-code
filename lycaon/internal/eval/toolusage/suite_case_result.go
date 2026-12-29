@@ -12,7 +12,7 @@ func failedSuiteCase(result CaseReport, err error, candidateStarted bool) CaseRe
 	var failure *ExecutionFailure
 	if errors.As(err, &failure) {
 		result.Failure = failure
-		if failure.Kind == "model" {
+		if failure.Kind == "model" && !hasHarnessFailure(err) {
 			result.Status = "failed"
 		}
 	} else if !candidateStarted && retryableLiveError(err) {
@@ -23,6 +23,26 @@ func failedSuiteCase(result CaseReport, err error, candidateStarted bool) CaseRe
 		result.Failure = &ExecutionFailure{Kind: "harness", Code: "execution_collection"}
 	}
 	return result
+}
+
+func hasHarnessFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if failure, ok := err.(*ExecutionFailure); ok && failure.Kind == "harness" {
+		return true
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, sub := range multi.Unwrap() {
+			if hasHarnessFailure(sub) {
+				return true
+			}
+		}
+	}
+	if single, ok := err.(interface{ Unwrap() error }); ok {
+		return hasHarnessFailure(single.Unwrap())
+	}
+	return false
 }
 
 func collectSuiteResult(ctx context.Context, client *liveClient, opts SuiteOptions, spec SuiteCase, result CaseReport, runErr, abortErr error) CaseReport {

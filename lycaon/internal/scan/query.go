@@ -152,7 +152,7 @@ func QuerySecurityFindings(scanID string, findings []api.SecurityFinding, guidan
 
 func paginateQueryResponse(scanID string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req QueryRequest) (*api.ScanQueryResponse, error) {
 	scope := queryScope(req)
-	offset := 0
+	offset := req.Offset
 	if req.Cursor != "" {
 		dec, err := scanQueryPages.Decode(req.Cursor, scope)
 		if err != nil {
@@ -337,6 +337,22 @@ func dedupeQueryGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary
 	return out
 }
 
+// FilterIntroducedSince keeps only findings whose stamped history records
+// first observation at or after since.
+func FilterIntroducedSince(in []api.SecurityFinding, since *time.Time) []api.SecurityFinding {
+	if since == nil || len(in) == 0 {
+		return in
+	}
+	cutoff := since.UTC()
+	kept := make([]api.SecurityFinding, 0, len(in))
+	for _, finding := range in {
+		if finding.History != nil && !finding.History.IntroducedAt.Before(cutoff) {
+			kept = append(kept, finding)
+		}
+	}
+	return kept
+}
+
 // queryIntroducedSince loads the set, stamps history, and keeps the findings
 // the series first observed at or after the requested time.
 func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeScan, req QueryRequest) (*api.ScanQueryResponse, error) {
@@ -347,13 +363,7 @@ func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeS
 	if err := s.attachFindingHistory(ctx, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
 		return nil, err
 	}
-	since := req.IntroducedSince.UTC()
-	kept := make([]api.SecurityFinding, 0, len(findings))
-	for _, finding := range findings {
-		if finding.History != nil && !finding.History.IntroducedAt.Before(since) {
-			kept = append(kept, finding)
-		}
-	}
+	kept := FilterIntroducedSince(findings, req.IntroducedSince)
 	return QuerySecurityFindings(scan.ID, kept, scan.Guidance, req)
 }
 

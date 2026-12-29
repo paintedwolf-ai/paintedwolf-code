@@ -223,7 +223,7 @@ func (p *Provider) retryCompleteAfterProviderError(ctx context.Context, req mode
 	if retryErr != nil {
 		return nil, err, true
 	}
-	markReasoningFallback(p.id, req.Model, next)
+	markReasoningFallback(p.id, model, next)
 	return out, nil, true
 }
 

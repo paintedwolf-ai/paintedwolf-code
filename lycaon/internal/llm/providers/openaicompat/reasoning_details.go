@@ -34,8 +34,13 @@ func newReasoningDetailAccumulator() *reasoningDetailAccumulator {
 	return &reasoningDetailAccumulator{blocks: map[int]*reasoningDetailDelta{}}
 }
 
-func (a *reasoningDetailAccumulator) merge(deltas []reasoningDetailDelta) {
+// merge incorporates streamed reasoning detail deltas and returns only the
+// newly added plaintext from this batch, independent of block arrival order.
+func (a *reasoningDetailAccumulator) merge(deltas []reasoningDetailDelta) string {
+	var added strings.Builder
 	for _, d := range deltas {
+		added.WriteString(d.Text)
+		added.WriteString(d.Summary)
 		block, ok := a.blocks[d.Index]
 		if !ok {
 			clone := d
@@ -61,6 +66,7 @@ func (a *reasoningDetailAccumulator) merge(deltas []reasoningDetailDelta) {
 			block.Format = d.Format
 		}
 	}
+	return added.String()
 }
 
 func (a *reasoningDetailAccumulator) empty() bool { return len(a.blocks) == 0 }
