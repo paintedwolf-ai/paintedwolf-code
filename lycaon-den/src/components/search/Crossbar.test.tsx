@@ -604,6 +604,112 @@ describe("Crossbar", () => {
     );
   });
 
+  it("refuses activating a source search result shown under an older contribution frame", async () => {
+    const makeFrame = (revision: string, commandTitle: string) => ({
+      frame_revision: revision,
+      commands: [{
+        id: "acme/issues:open",
+        provider: "acme/issues",
+        title: commandTitle,
+        category: "Issues",
+        icon: "tool",
+        executor: "host" as const,
+        invocation: "project" as const,
+        action_kind: "mcp_tool" as const,
+        result_treatment: "discard" as const,
+        input: [{ id: "issue_id", title: "Issue ID", type: "string" as const, required: true }],
+      }],
+      menus: [],
+      keybindings: [],
+      binding_defaults: [],
+      editor_actions: [],
+      themes: [],
+      configuration: [],
+      requirements: [],
+      search_sources: [{
+        id: "acme/issues:search",
+        provider: "acme/issues",
+        title: "Issues",
+        prefix: "issues",
+        min_query_length: 2,
+        ready: true,
+        activation_command: "acme/issues:open",
+      }],
+      operations: [],
+      notes: [],
+    });
+
+    let resolveSecond!: (value: {
+      frame_revision: string;
+      results: Array<{ id: string; title: string; arguments: Record<string, unknown> }>;
+    }) => void;
+    const secondSearch = new Promise<{
+      frame_revision: string;
+      results: Array<{ id: string; title: string; arguments: Record<string, unknown> }>;
+    }>((resolve) => {
+      resolveSecond = resolve;
+    });
+    const searchContributionSource = vi.fn()
+      .mockResolvedValueOnce({
+        frame_revision: "frame-1",
+        results: [{ id: "res-1", title: "Old issue row", arguments: { issue_id: "I-1" } }],
+      })
+      .mockReturnValueOnce(secondSearch);
+    const invokeProjectCommand = vi.fn(async () => ({
+      status: "completed" as const,
+      frame_revision: "frame-2",
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(
+      stubClient({ searchContributionSource, invokeProjectCommand }),
+    );
+    seedContributionFrameForTest(makeFrame("frame-1", "Open issue v1"));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={crossbarCommands()}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: "issues:bug" } });
+    const oldRow = await screen.findByText("Old issue row");
+
+    // Extension reloads with a new frame revision keeping the same command id.
+    seedContributionFrameForTest(makeFrame("frame-2", "Open issue v2"));
+    flush();
+
+    fireEvent.click(oldRow);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+
+    // Once search results refresh under frame-2, activating the fresh row runs frame-2.
+    await waitFor(() => expect(searchContributionSource).toHaveBeenCalledTimes(2));
+    resolveSecond({
+      frame_revision: "frame-2",
+      results: [{ id: "res-2", title: "Fresh issue row", arguments: { issue_id: "I-2" } }],
+    });
+    const freshRow = await screen.findByText("Fresh issue row");
+    fireEvent.click(freshRow);
+    flush();
+
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({
+        frame_revision: "frame-2",
+        args: { issue_id: "I-2" },
+      }),
+    );
+  });
+
   it("cycles modes via mode pills", () => {
     render(() => (
       <Crossbar

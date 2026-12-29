@@ -392,20 +392,21 @@ export function Crossbar(props: CrossbarProps) {
       ? searchSources().find((item) => item.prefix === prefix) ?? null
       : null;
     const sourceQuery = sourceQueryText(latestQuery);
+    const frame = contributionFrame();
     if (
+      !frame ||
       !currentSource ||
       currentSource.id !== source.id ||
-      !sourceResultsMatch(source.id, sourceQuery)
+      !sourceResultsMatch(source.id, sourceQuery, frame.frame_revision)
     ) {
       return false;
     }
-    const frame = contributionFrame();
-    const command = frame?.commands.find((row) => row.id === source.activation_command);
+    const command = frame.commands.find((row) => row.id === source.activation_command);
     if (!command || !contributionCommandEnabled(command)) return false;
     recordRecentAction(command.id);
     setFlowInitialAnswers((result.arguments ?? {}) as Record<string, unknown>);
     setFlowAutoSubmit(true);
-    setFlowCommand({ command, frameRevision: frame?.frame_revision });
+    setFlowCommand({ command, frameRevision: frame.frame_revision });
     return true;
   };
 
