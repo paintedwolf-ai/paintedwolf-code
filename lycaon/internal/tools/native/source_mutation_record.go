@@ -109,6 +109,7 @@ type agentMutation struct {
 	BeforeSize      int64
 	AfterSize       int64
 	IsDir           bool
+	BeforeIsDir     bool
 	IsLink          bool
 	Recursive       bool
 	Unrecoverable   bool

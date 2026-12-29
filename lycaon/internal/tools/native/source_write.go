@@ -139,11 +139,11 @@ type agentStreamRequest struct {
 	Target       mutationTarget
 	Source       io.Reader
 	KnownAbsent  bool
+	ReplaceMode  bool
 	BeforeCommit func(fseffect.Target, fseffect.Result) error
 }
 
 func applyAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStreamRequest) (fseffect.Result, error) {
-
 	stage, result, err := stageAgentStream(ctx, tctx, req)
 	if err != nil {
 		return result, err
@@ -200,7 +200,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent && !req.ReplaceMode, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -451,7 +451,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
-		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}
+		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir, BeforeIsDir: before.isDir}
 	reportMutationIntent(tctx, mutation, to.Location, from.Location, api.AgentIntentOperationMove)
 	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false); err != nil {
 		return err
@@ -569,12 +569,6 @@ func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	})
 }
 
-// timesAgentPath sets access and modification times through the reviewed
-// metadata path; a nil time is left unchanged.
-func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
-	return timesAgentPathChecked(ctx, tctx, target, access, modify, nil)
-}
-
 func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time, beforeCommit func(fseffect.Target) error) error {
 	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
 		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{
@@ -587,15 +581,17 @@ func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target m
 	})
 }
 
-func timesDescription(access, modify *time.Time) string {
-	parts := make([]string, 0, 2)
-	if access != nil {
-		parts = append(parts, "access time "+access.UTC().Format(time.RFC3339))
+func stageInternalStagingFile(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+	replacement, _, err := fseffect.StageReplace(req)
+	if err != nil {
+		return fseffect.Result{Publication: fseffect.PublicationNotCommitted}, err
 	}
-	if modify != nil {
-		parts = append(parts, "modification time "+modify.UTC().Format(time.RFC3339))
-	}
-	return "Set " + strings.Join(parts, " and ") + "."
+	defer replacement.Close()
+	return replacement.Commit()
+}
+
+func removeInternalStagingFile(loc fseffect.Location) error {
+	return fseffect.Remove(fseffect.RemoveRequest{Location: loc})
 }
 
 func chownAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, uid, gid int) error {

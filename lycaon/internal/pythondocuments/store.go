@@ -51,6 +51,7 @@ type DocumentRevision struct {
 	DocumentRevision string `json:"document_revision,omitempty"`
 	DiskSHA256       string `json:"disk_sha256,omitempty"`
 	BackingIdentity  string `json:"backing_identity,omitempty"`
+	EntryIdentity    string `json:"entry_identity,omitempty"`
 	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
 	HasModTime       bool   `json:"has_mod_time,omitempty"`
 	Absent           bool   `json:"absent,omitempty"`
@@ -103,6 +104,9 @@ func (r DocumentRevision) HasIdentity() bool {
 
 // Matches reports whether r and other represent the same host revision.
 func (r DocumentRevision) Matches(other DocumentRevision) bool {
+	if r.UnsavedDraft != other.UnsavedDraft {
+		return false
+	}
 	if r.Absent != other.Absent {
 		return false
 	}
@@ -121,6 +125,11 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 		}
 	}
 	if r.DiskSHA256 != "" && other.DiskSHA256 != "" && r.DiskSHA256 != other.DiskSHA256 {
+		return false
+	}
+	if r.DiskSHA256 == "" && other.DiskSHA256 == "" &&
+		r.BackingIdentity != "" && other.BackingIdentity != "" &&
+		r.BackingIdentity != other.BackingIdentity {
 		return false
 	}
 	return true
@@ -157,19 +166,43 @@ type DocumentSnapshot struct {
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	Bytes        []byte
-	Mode         fs.FileMode
-	Create       bool
+	Target                    pythonruntime.CanonicalTarget
+	BaseRevision              DocumentRevision
+	ContentSource             *pythonruntime.CanonicalTarget
+	ContentSourceBaseRevision DocumentRevision
+	Bytes                     []byte
+	Mode                      fs.FileMode
+	Create                    bool
+	ReplaceMode               bool
+	InternalStaging           bool
 }
+
+// StagingKind declares whether an internal staging entry is a disposable copy
+// or the sole original moved aside during a cyclic relocation.
+type StagingKind uint8
+
+const (
+	StagingNone StagingKind = iota
+	StagingCopy
+	StagingOriginal
+)
 
 // PublishDeleteRequest removes an existing file or directory through the host
 // write door against its canonical earliest-base revision.
 type PublishDeleteRequest struct {
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	IsDir        bool
+	Target          pythonruntime.CanonicalTarget
+	BaseRevision    DocumentRevision
+	IsDir           bool
+	InternalStaging bool
+	StagingKind     StagingKind
+}
+
+// PublishMovePair names one logical source-to-target move in a cyclic
+// relocation so the host can review every real path before moving anything to
+// a temporary staging name.
+type PublishMovePair struct {
+	Source pythonruntime.CanonicalTarget
+	Target pythonruntime.CanonicalTarget
 }
 
 // PublishMoveRequest moves an existing workspace entry to a destination path,
@@ -182,6 +215,9 @@ type PublishMoveRequest struct {
 	HasModifiedBytes   bool
 	Bytes              []byte
 	Mode               fs.FileMode
+	InternalStaging    bool
+	LogicalSource      *pythonruntime.CanonicalTarget
+	CycleReviewMoves   []PublishMovePair
 }
 
 // PublishMkdirRequest creates a directory through the host write door.
@@ -201,8 +237,21 @@ type PublishSetTimesRequest struct {
 	IsDir        bool
 }
 
+// PublishOutcome states what became of the target on disk or in the editor.
+// Its zero value is PublishOutcomeUnknown so any adapter that returns an error
+// without explicitly certifying PublishOutcomeNotChanged is treated safely as
+// unknown.
+type PublishOutcome uint8
+
+const (
+	PublishOutcomeUnknown PublishOutcome = iota
+	PublishOutcomeNotChanged
+	PublishOutcomeChanged
+)
+
 // PublishResult reports the authoritative outcome of a host publication call.
 type PublishResult struct {
+	Outcome           PublishOutcome
 	CommittedRevision DocumentRevision
 	BytesWritten      int64
 	Conflict          *pythonruntime.RevisionConflict
@@ -670,7 +719,7 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 			Bytes:     append([]byte(nil), req.Bytes...),
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	s.ensureParentDirsLocked(k.RootID, k.Branch, k.RelPath)
@@ -703,6 +752,7 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 		Bytes:     append([]byte(nil), req.Bytes...),
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(req.Bytes)),
 	}, nil
@@ -727,7 +777,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 			Target:    req.Target,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	delete(s.entries, k)
@@ -738,6 +788,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 		Target:    req.Target,
 	})
 	return PublishResult{
+		Outcome: PublishOutcomeChanged,
 		CommittedRevision: DocumentRevision{
 			RootID:           k.RootID,
 			Branch:           k.Branch,
@@ -770,7 +821,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 			Source:    &srcCopy,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	curDst := s.currentRevisionLocked(dstKey)
@@ -787,12 +838,12 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 			Source:    &srcCopy,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	srcEntry, ok := s.entries[srcKey]
 	if !ok {
-		return PublishResult{}, fmt.Errorf("move source %s does not exist", req.Source.RelPath)
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, fmt.Errorf("move source %s does not exist", req.Source.RelPath)
 	}
 	delete(s.entries, srcKey)
 	s.tombstoneRev[srcKey] = fmt.Sprintf("r%d", s.allocRev())
@@ -825,6 +876,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		Bytes:     append([]byte(nil), moved.savedBytes...),
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(moved.savedBytes)),
 	}, nil
@@ -849,7 +901,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 			Target:    req.Target,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	s.ensureParentDirsLocked(k.RootID, k.Branch, k.RelPath)
@@ -872,6 +924,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 		Target:    req.Target,
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: s.revisionLocked(k, e),
 	}, nil
 }
@@ -895,11 +948,11 @@ func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetT
 			Target:    req.Target,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 	e, ok := s.entries[k]
 	if !ok {
-		return PublishResult{}, pythonruntime.ErrnoENOENT
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoENOENT
 	}
 	if req.Modify != nil {
 		e.modTime = req.Modify.UTC()
@@ -910,6 +963,7 @@ func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetT
 		Target:    req.Target,
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: s.revisionLocked(k, e),
 		BytesWritten:      0,
 	}, nil

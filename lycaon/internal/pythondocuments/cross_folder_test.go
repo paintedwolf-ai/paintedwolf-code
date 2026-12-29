@@ -78,11 +78,11 @@ func verifyCrossFolderSourceConflict(t *testing.T, ctx context.Context) {
 	if gotA, ok := store.EffectiveBytes("root-a", "", "src.txt"); !ok || string(gotA) != "human-updated-a" {
 		t.Fatalf("root-a/src.txt = %q ok=%v, want human-updated-a", string(gotA), ok)
 	}
-	if gotB, ok := store.SavedBytes("root-b", "", "dst.txt"); !ok || string(gotB) != "from-root-a" {
-		t.Fatalf("root-b/dst.txt = %q ok=%v, want from-root-a", string(gotB), ok)
+	if gotB, ok := store.SavedBytes("root-b", "", "dst.txt"); ok {
+		t.Fatalf("root-b/dst.txt = %q ok=%v, want untouched before pre-settlement source conflict", string(gotB), ok)
 	}
-	if report.PartialFailure == nil || len(report.Published) != 1 || report.Published[0].Target.RootID != "root-b" {
-		t.Fatalf("expected PartialFailure with 1 published root-b op, got %+v", report)
+	if report.PartialFailure == nil || len(report.Published) != 0 {
+		t.Fatalf("expected PartialFailure with 0 published ops on pre-settlement conflict, got %+v", report)
 	}
 }
 
