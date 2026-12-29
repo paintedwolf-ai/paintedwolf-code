@@ -188,7 +188,7 @@ it("validates both identities on a direct lookup and keeps unrelated errors retr
 });
 
 it("keeps the higher revision when a watch changes during snapshot reload", async () => {
-  // Case 1: local rev 2 changed during reload, snapshot arrives with newer rev 3 -> takes snapshot rev 3.
+  // Case 1: local rev 2 changed during the applied reload, snapshot arrives with newer rev 3 -> takes snapshot rev 3.
   const first = deferred<ProjectWatchSnapshot>();
   const second = deferred<ProjectWatchSnapshot>();
   const getProjectWatchSnapshot = vi.fn()
@@ -197,17 +197,21 @@ it("keeps the higher revision when a watch changes during snapshot reload", asyn
   const client = stubClient({ getProjectWatchSnapshot });
 
   const loading1 = refreshProjectWatches(client, "project");
-  upsertStandingWatchInStore({ ...watch, name: "Local rev 2", revision: 2 });
-  first.resolve(list({ ...watch, name: "Snapshot rev 3", revision: 3 }));
+  upsertStandingWatchInStore({ ...watch, name: "Initial rev 1", revision: 1 });
+  first.resolve(list({ ...watch, name: "Stale rev 1", revision: 1 }));
   await first.promise;
+  // Wait for the coalesced second snapshot request to start, then mutate locally during it.
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
+  upsertStandingWatchInStore({ ...watch, name: "Local rev 2", revision: 2 });
+  second.resolve(list({ ...watch, name: "Snapshot rev 3", revision: 3 }));
+  await loading1;
   expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
     revision: 3,
     name: "Snapshot rev 3",
   });
-  second.resolve(list({ ...watch, name: "Snapshot rev 3", revision: 3 }));
-  await loading1;
 
-  // Case 2: local rev 3 changed during reload, snapshot arrives with older rev 2 -> keeps local rev 3.
+  // Case 2: local rev 3 changed during the applied reload, snapshot arrives with older rev 2 -> keeps local rev 3.
   retainProjectWatchesProject(null);
   const third = deferred<ProjectWatchSnapshot>();
   const fourth = deferred<ProjectWatchSnapshot>();
@@ -216,13 +220,12 @@ it("keeps the higher revision when a watch changes during snapshot reload", asyn
     .mockReturnValueOnce(fourth.promise);
 
   const loading2 = refreshProjectWatches(client, "project");
-  upsertStandingWatchInStore({ ...watch, name: "Local rev 3", revision: 3 });
-  third.resolve(list({ ...watch, name: "Snapshot rev 2", revision: 2 }));
+  upsertStandingWatchInStore({ ...watch, name: "Initial rev 1", revision: 1 });
+  third.resolve(list({ ...watch, name: "Stale rev 1", revision: 1 }));
   await third.promise;
-  expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
-    revision: 3,
-    name: "Local rev 3",
-  });
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(4);
+  upsertStandingWatchInStore({ ...watch, name: "Local rev 3", revision: 3 });
   fourth.resolve(list({ ...watch, name: "Snapshot rev 2", revision: 2 }));
   await loading2;
   expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
