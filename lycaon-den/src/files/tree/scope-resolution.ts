@@ -83,6 +83,7 @@ type ResolvedScope = {
 };
 
 const FILE_LIMIT = 500;
+const SEEN_REQUEST_LIMIT = 100;
 
 const NO_SEEN: Pick<ResolvedScope, "seen" | "seenMore"> = {
   seen: [],
@@ -384,6 +385,40 @@ function answerWithoutFiles(
   };
 }
 
+async function readSeenPages(
+  client: LycaonClient,
+  projectId: string,
+  wanted: number,
+  markUserEdits: boolean,
+  sessionId: string | undefined,
+  current: () => boolean,
+): Promise<SourceSeenList | undefined> {
+  const files: SourceSeenFile[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  let nextCursor: string | undefined;
+  while (files.length < wanted) {
+    if (!current()) return undefined;
+    const page = await client.listProjectSourceSeen(projectId, {
+      limit: Math.min(SEEN_REQUEST_LIMIT, wanted - files.length),
+      cursor,
+      ...(markUserEdits ? {} : { markUserEdits: false }),
+      sessionId,
+    });
+    for (const file of page.files) {
+      if (seenIds.has(file.file_id)) continue;
+      seenIds.add(file.file_id);
+      files.push(file);
+    }
+    nextCursor = page.next_cursor;
+    if (!nextCursor || seenCursors.has(nextCursor)) break;
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return { files, next_cursor: nextCursor };
+}
+
 /** Publishes the comparison atomically if its request is still current. */
 export async function resolveScope(
   projectId: string,
@@ -426,15 +461,14 @@ export async function resolveScope(
   // Seen loads beside the new files; any failed Seen read keeps the list shown.
   const seenPage: Promise<SourceSeenList | undefined> | null =
     scope.kind === "new"
-      ? Promise.resolve()
-          .then(() =>
-            client.listProjectSourceSeen(id, {
-              limit: getSeenLimit(id),
-              ...(markUserEdits ? {} : { markUserEdits: false }),
-              sessionId: subjectAddress(scope, subject),
-            }),
-          )
-          .catch(() => undefined)
+      ? readSeenPages(
+          client,
+          id,
+          getSeenLimit(id),
+          markUserEdits,
+          subjectAddress(scope, subject),
+          () => epochs.get(id) === epoch,
+        ).catch(() => undefined)
       : null;
 
   try {

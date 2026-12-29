@@ -30,15 +30,14 @@ export function diffsFileWrites(file: SourceWalkFile): readonly SourceWalkEffect
 }
 
 export function diffsFileChange(file: SourceWalkFile): SourceReaderChange {
+  // For net comparisons backed by a commit, the commit op defines the net change.
+  if (file.commit) {
+    return sourceChangeFromPresence(file.commit.op !== SOURCE_CHANGE_OP.CREATE, file.commit.op !== SOURCE_CHANGE_OP.DELETE);
+  }
   const writes = diffsFileWrites(file);
   const first = writes[0];
   const last = writes[writes.length - 1];
-  if (!first || !last) {
-    // Infer change from the recorded commit op when no writes are recorded.
-    return file.commit
-      ? sourceChangeFromPresence(file.commit.op !== SOURCE_CHANGE_OP.CREATE, file.commit.op !== SOURCE_CHANGE_OP.DELETE)
-      : "changed";
-  }
+  if (!first || !last) return "changed";
   return sourceChangeFromPresence(first.op !== SOURCE_CHANGE_OP.CREATE, last.op !== SOURCE_CHANGE_OP.DELETE);
 }
 
@@ -127,10 +126,14 @@ export function diffsRowSource(context: DiffsRowContext, file: SourceWalkFile,
       const selector = selectorFor(revision);
       if (!client || !selector) return undefined;
       const projectId = context.projectId(), session = sessionId();
-      const key = JSON.stringify([projectId, session ?? null, selector]);
+      const latest = writes[writes.length - 1];
+      const cacheVariant = revision === null && selector.kind === "turn"
+        ? `${writes.length}:${latest?.id ?? ""}:${latest?.ordinal ?? ""}:${file.tip.state}:${file.tip.sha256 ?? ""}`
+        : undefined;
+      const key = JSON.stringify([projectId, session ?? null, selector, cacheVariant ?? null]);
       const held = opened.get(key);
       if (held?.client === client) return held.access;
-      const access = sourceReaderAccess(client, projectId, selector, session);
+      const access = sourceReaderAccess(client, projectId, selector, session, undefined, cacheVariant);
       opened.set(key, { client, access });
       return access;
     },

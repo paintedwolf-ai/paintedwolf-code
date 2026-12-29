@@ -62,6 +62,19 @@ describe("diffs page recovery, availability, and live turn updates", () => {
         git_changes: [],
         commit_available: true,
       }),
+      digestSourceComparisons: async (_projectId, request) => ({
+        digests: request.sources.map(() => ({
+          in_range: true,
+          changes_rows: 2,
+          summary: {
+            added: 1,
+            removed: 1,
+            rows: 2,
+            before: { state: "content", size_bytes: 4, availability: "available" },
+            after: { state: "content", size_bytes: 10, availability: "available" },
+          },
+        })),
+      }),
       readComparison,
     });
 
@@ -136,6 +149,19 @@ describe("diffs page recovery, availability, and live turn updates", () => {
         commands: [],
         git_changes: [],
         commit_available: true,
+      }),
+      digestSourceComparisons: async (_projectId, request) => ({
+        digests: request.sources.map(() => ({
+          in_range: true,
+          changes_rows: 2,
+          summary: {
+            added: 1,
+            removed: 1,
+            rows: 2,
+            before: { state: "content", size_bytes: 4, availability: "available" },
+            after: { state: "content", size_bytes: 10, availability: "available" },
+          },
+        })),
       }),
       readComparison,
     });
