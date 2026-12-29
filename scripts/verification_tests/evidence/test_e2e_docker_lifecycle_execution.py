@@ -397,6 +397,229 @@ exit 0
             self.assertIn("missing APPLE_API_KEY", proc_probe.stderr)
             self.assertNotIn("APPLE_API_KEY_ID", proc_probe.stderr)
 
+    def test_purge_keeps_other_user_live_process_and_when_ps_cannot_answer(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="e2e-other-user-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            down_log = tmp_path / "down.log"
+            projects_dir = tmp_path / "projects"
+            projects_dir.mkdir()
+            (projects_dir / "lycae2eother01").write_text(
+                "pid=55555\nstarted=Mon Jan  1 00:00:00 2026\nstate_dir=/tmp/other-state\n",
+                encoding="utf-8",
+            )
+            _write_executable(
+                stub_bin / "docker",
+                f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "info" ]]; then exit 0; fi
+if [[ "${{1:-}}" == "compose" && "${{2:-}}" == "ls" ]]; then
+  printf '%s\\n' lycae2eother01
+  exit 0
+fi
+printf '%s\\n' "$*" >> "{down_log}"
+exit 0
+""",
+            )
+            # Case 1: kill -0 fails (simulating EPERM on another user's PID), while ps reports it alive.
+            cmd_eperm = f"""
+set -euo pipefail
+export PATH="{stub_bin}:$PATH"
+export LYCAON_E2E_PROJECTS_DIR="{projects_dir}"
+kill() {{ return 1; }}
+ps() {{
+  if [[ "$*" == *"55555"* && "$*" == *"stat="* ]]; then
+    echo "S Mon Jan  1 00:00:00 2026"
+    return 0
+  fi
+  if [[ "$*" == *"55555"* ]]; then
+    echo "Mon Jan  1 00:00:00 2026"
+    return 0
+  fi
+  echo "$$"
+  return 0
+}}
+source "{REPO_ROOT}/scripts/e2e/docker-lib.sh"
+e2e_docker_purge_orphan_projects "{REPO_ROOT}"
+"""
+            proc_eperm = subprocess.run(["bash", "-c", cmd_eperm], capture_output=True, text=True, check=False)
+            self.assertEqual(proc_eperm.returncode, 0, proc_eperm.stderr)
+            self.assertFalse(
+                down_log.exists() and down_log.read_text(encoding="utf-8").strip(),
+                f"other user's live project must not be removed when kill -0 fails with EPERM; log={down_log.read_text(encoding='utf-8') if down_log.exists() else ''}",
+            )
+            self.assertIn("lycae2eother01", proc_eperm.stderr)
+
+            # Case 2: ps itself cannot answer (fails with error) -> project must be kept.
+            cmd_ps_err = f"""
+set -euo pipefail
+export PATH="{stub_bin}:$PATH"
+export LYCAON_E2E_PROJECTS_DIR="{projects_dir}"
+ps() {{ echo "ps: cannot read procfs" >&2; return 1; }}
+source "{REPO_ROOT}/scripts/e2e/docker-lib.sh"
+e2e_docker_purge_orphan_projects "{REPO_ROOT}"
+"""
+            proc_ps_err = subprocess.run(["bash", "-c", cmd_ps_err], capture_output=True, text=True, check=False)
+            self.assertEqual(proc_ps_err.returncode, 0, proc_ps_err.stderr)
+            self.assertFalse(
+                down_log.exists() and down_log.read_text(encoding="utf-8").strip(),
+                "project must be kept when ps cannot answer",
+            )
+            self.assertIn("lycae2eother01", proc_ps_err.stderr)
+
+    def test_persist_project_round_trip_keeps_live_then_purges_after_exit(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="e2e-roundtrip-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            down_log = tmp_path / "down.log"
+            projects_dir = tmp_path / "projects"
+            projects_dir.mkdir()
+            state_dir = tmp_path / "owner-state"
+            state_dir.mkdir()
+            ready_fifo = tmp_path / "ready.fifo"
+            os.mkfifo(ready_fifo)
+
+            _write_executable(
+                stub_bin / "docker",
+                f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "info" ]]; then exit 0; fi
+if [[ "${{1:-}}" == "compose" && "${{2:-}}" == "ls" ]]; then
+  printf '%s\\n' lycae2eround01
+  exit 0
+fi
+if [[ "${{1:-}}" == "compose" ]]; then
+  proj=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "-p" ]]; then proj="$2"; shift 2; continue; fi
+    shift
+  done
+  printf '%s\\n' "${{proj}}" >> "{down_log}"
+  exit 0
+fi
+exit 0
+""",
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                "LYCAON_E2E_PROJECTS_DIR": str(projects_dir),
+            }
+            owner_cmd = f"""
+set -euo pipefail
+export LYCAON_E2E_STATE_DIR="{state_dir}"
+export LYCAON_E2E_PROJECTS_DIR="{projects_dir}"
+source "{REPO_ROOT}/scripts/e2e/docker-lib.sh"
+e2e_docker_persist_project "lycae2eround01"
+printf 'ready\\n' > "{ready_fifo}"
+exec sleep 60
+"""
+            owner = subprocess.Popen(["bash", "-c", owner_cmd], env=env)
+            try:
+                with ready_fifo.open("r", encoding="utf-8") as fifo:
+                    self.assertEqual(fifo.readline().strip(), "ready")
+                self.assertTrue((projects_dir / "lycae2eround01").is_file(), "record must be created by e2e_docker_persist_project")
+
+                # Second process purges while owner is alive -> must keep project.
+                purge1 = subprocess.run(
+                    ["bash", "-c", f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_docker_purge_orphan_projects "{REPO_ROOT}"'],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(purge1.returncode, 0, purge1.stderr)
+                self.assertFalse(down_log.exists(), "live persisted project must not be torn down")
+                self.assertIn("lycae2eround01", purge1.stderr)
+            finally:
+                owner.terminate()
+                owner.wait()
+
+            # Now that owner has exited, next purge must remove project and its record.
+            purge2 = subprocess.run(
+                ["bash", "-c", f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_docker_purge_orphan_projects "{REPO_ROOT}"'],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(purge2.returncode, 0, purge2.stderr)
+            removed = down_log.read_text(encoding="utf-8").splitlines() if down_log.exists() else []
+            self.assertEqual(removed, ["lycae2eround01"], f"exited owner's project must be purged; got {removed}")
+            self.assertFalse((projects_dir / "lycae2eround01").exists(), "registry record must be deleted after purge")
+
+    def test_wait_http_with_per_stack_token_rejects_second_stack_with_same_health_and_title(self) -> None:
+        def make_handler(expected_token: str) -> type[BaseHTTPRequestHandler]:
+            class StackHandler(BaseHTTPRequestHandler):
+                def do_GET(self) -> None:  # noqa: N802
+                    if self.path == "/health":
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(b'{"status":"ok"}')
+                        return
+                    if self.path == "/":
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(b"<title>Painted Wolf Code</title>")
+                        return
+                    if self.path == "/v1/projects":
+                        if self.headers.get("Authorization") == f"Bearer {expected_token}":
+                            self.send_response(200)
+                            self.end_headers()
+                            self.wfile.write(b'{"projects":[]}')
+                        else:
+                            self.send_response(401)
+                            self.end_headers()
+                            self.wfile.write(b'{"error":"unauthorized"}')
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                    pass
+
+            return StackHandler
+
+        stack_a = HTTPServer(("127.0.0.1", 0), make_handler("stack-token-a"))
+        stack_b = HTTPServer(("127.0.0.1", 0), make_handler("stack-token-b"))
+        port_a = stack_a.server_address[1]
+        port_b = stack_b.server_address[1]
+        threading.Thread(target=stack_a.serve_forever, daemon=True).start()
+        threading.Thread(target=stack_b.serve_forever, daemon=True).start()
+        try:
+            # Stack B serves the exact same /health and / title, but must fail Stack A's authenticated probe.
+            wrong = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_wait_http "http://127.0.0.1:{port_b}/v1/projects" "other stack" 1 0.05 "" "stack-token-a"',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(
+                wrong.returncode,
+                0,
+                "e2e_wait_http with per-stack token must reject a second stack serving identical /health and title",
+            )
+            right = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_wait_http "http://127.0.0.1:{port_a}/v1/projects" "own stack" 1 0.05 "" "stack-token-a"',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(right.returncode, 0, f"own stack with matching token must pass: {right.stderr}")
+        finally:
+            stack_a.shutdown()
+            stack_a.server_close()
+            stack_b.shutdown()
+            stack_b.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

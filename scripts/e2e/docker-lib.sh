@@ -122,6 +122,9 @@ e2e_docker_crash_restart_sidecar() {
     return 1
   }
   e2e_wait_http "${LYCAON_E2E_HEALTH_URL}" "sidecar /health" 300 1 '"status":"ok"'
+  if [[ -n "${LYCAON_E2E_TOKEN:-}" ]]; then
+    e2e_wait_http "${LYCAON_E2E_API_URL}/v1/projects" "sidecar /v1/projects (auth)" 30 1 "" "${LYCAON_E2E_TOKEN}"
+  fi
 }
 
 e2e_refresh_derived_urls() {
@@ -137,9 +140,14 @@ e2e_wait_http() {
   local tries="${3:-90}"
   local sleep_s="${4:-1}"
   local expected="${5:-}"
+  local auth_token="${6:-}"
   local i body
+  local curl_args=(-sf --max-time 2)
+  if [[ -n "${auth_token}" ]]; then
+    curl_args+=(-H "Authorization: Bearer ${auth_token}")
+  fi
   for ((i = 1; i <= tries; i++)); do
-    if body="$(curl -sf --max-time 2 "${url}" 2>/dev/null)"; then
+    if body="$(curl "${curl_args[@]}" "${url}" 2>/dev/null)"; then
       if [[ -z "${expected}" || "${body}" == *"${expected}"* ]]; then
         return 0
       fi
@@ -161,6 +169,40 @@ e2e_docker_projects_dir() {
 
 e2e_process_started_at() {
   ps -p "$1" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+# Classify a recorded owner PID using ps (never kill -0, which fails with EPERM for another user).
+# Outputs: "live", "dead", or "unknown" (when ps itself cannot answer).
+e2e_process_status() {
+  local pid="$1"
+  local expected_started="${2:-}"
+  local ps_out ps_err trimmed state current_started
+  if ! ps -p "$$" -o pid= >/dev/null 2>&1; then
+    echo "unknown"
+    return 0
+  fi
+  ps_out="$(ps -p "${pid}" -o stat=,lstart= 2>/dev/null || true)"
+  trimmed="$(printf '%s' "${ps_out}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  if [[ -n "${trimmed}" ]]; then
+    state="${trimmed%%[[:space:]]*}"
+    current_started="$(printf '%s' "${trimmed#${state}}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    if [[ "${state}" == Z* ]]; then
+      echo "dead"
+      return 0
+    fi
+    if [[ -n "${expected_started}" && -n "${current_started}" && "${current_started}" != "${expected_started}" ]]; then
+      echo "dead"
+      return 0
+    fi
+    echo "live"
+    return 0
+  fi
+  ps_err="$(ps -p "${pid}" -o stat=,lstart= 2>&1 >/dev/null || true)"
+  if [[ -n "${ps_err}" ]]; then
+    echo "unknown"
+    return 0
+  fi
+  echo "dead"
 }
 
 e2e_docker_persist_project() {
@@ -270,15 +312,22 @@ e2e_docker_purge_orphan_projects() {
     done <"${record_file}"
 
     if [[ "${rec_pid}" =~ ^[0-9]+$ ]] && ((rec_pid > 1)); then
-      if kill -0 "${rec_pid}" 2>/dev/null; then
-        current_started="$(e2e_process_started_at "${rec_pid}" || true)"
-        if [[ -z "${rec_started}" || "${current_started}" == "${rec_started}" ]]; then
+      local owner_status
+      owner_status="$(e2e_process_status "${rec_pid}" "${rec_started}")"
+      case "${owner_status}" in
+        live)
           echo "e2e-docker-purge: keeping live project=${proj} pid=${rec_pid}" >&2
           continue
-        fi
-      fi
-      e2e_docker_teardown_project "${rec_compose:-${e2e_compose}}" "${proj}" || status=1
-      continue
+          ;;
+        unknown)
+          echo "e2e-docker-purge: keeping unknown project=${proj} pid=${rec_pid}" >&2
+          continue
+          ;;
+        dead)
+          e2e_docker_teardown_project "${rec_compose:-${e2e_compose}}" "${proj}" || status=1
+          continue
+          ;;
+      esac
     fi
 
     if [[ -n "${rec_state_dir}" && ! -d "${rec_state_dir}" ]]; then
