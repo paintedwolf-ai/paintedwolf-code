@@ -276,9 +276,21 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
+type stashOperator interface {
+	Stash(ctx context.Context, dir, message string) error
+	Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error)
+}
+
+func (s *Handler) stashManager() stashOperator {
+	if s.stashOps != nil {
+		return s.stashOps
+	}
+	return s.git
+}
+
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
+	mgr := s.stashManager()
 	var req wire.GitStashRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)

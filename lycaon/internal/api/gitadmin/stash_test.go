@@ -83,8 +83,30 @@ func postStashRequest(t *testing.T, h *Handler, projID, repoID string, payload w
 	return w
 }
 
+type interleavingStashManager struct {
+	*git.Manager
+	afterApply func()
+}
+
+func (m *interleavingStashManager) Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+	res, err := m.Manager.Operate(ctx, dir, req)
+	if err == nil && res.Status != git.OperationFailed && req.Kind == "stash" && req.Action == "apply" && m.afterApply != nil {
+		m.afterApply()
+	}
+	return res, err
+}
+
 func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
 	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-pop-race",
+		Name:  "PopRace",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), []git.RootSpec{{ID: "root-1", Label: "main", Path: dir}})
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
 
 	// Push stash A (modifies base.txt).
 	testutil.FailErr(t, "write A", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("from-stash-A\n"), 0o644))
@@ -96,43 +118,41 @@ func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
 		t.Fatal("expected resolved OID for stash A")
 	}
 
-	// Apply stash A using its resolved OID.
-	applied, err := mgr.Operate(t.Context(), dir, git.OperationRequest{
-		Kind:   "stash",
-		Action: "apply",
-		Ref:    oidA,
-	})
-	testutil.FailErr(t, "apply stash A by OID", err)
-	if applied.Status == git.OperationFailed {
-		t.Fatalf("apply stash A failed: %+v", applied)
+	var oidB string
+	wrapped := &interleavingStashManager{
+		Manager: mgr,
+		afterApply: func() {
+			// Push a new stash B after HandleGitStash applies stash A and before it drops.
+			testutil.FailErr(t, "write B", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("from-stash-B\n"), 0o644))
+			runGitCmd(t, dir, "add", "other.txt")
+			runGitCmd(t, dir, "stash", "push", "-m", "stash-B", "--", "other.txt")
+			var rErr error
+			oidB, rErr = git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
+			testutil.FailErr(t, "resolve stash B", rErr)
+		},
 	}
 
-	// Simulate another process stashing new work in between apply and drop.
-	testutil.FailErr(t, "write B", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("from-stash-B\n"), 0o644))
-	runGitCmd(t, dir, "add", "other.txt")
-	runGitCmd(t, dir, "stash", "push", "-m", "stash-B", "--", "other.txt")
+	h := &Handler{
+		ProjectRegistry: &stubProjectRegistry{project: proj},
+		Board:           &board.SnapshotBuilder{Git: mgr},
+		git:             mgr,
+		stashOps:        wrapped,
+		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
+	}
 
-	oidB, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
-	testutil.FailErr(t, "resolve stash B", err)
+	// Send the pop through HandleGitStash; without OID pinning, drop(stash@{0}) drops stash B.
+	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "pop"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("HandleGitStash pop status = %d, want 200 (body=%s)", w.Code, w.Body.String())
+	}
 	if oidB == "" || oidB == oidA {
-		t.Fatalf("expected distinct stash B OID at stash@{0}, got oidA=%q oidB=%q", oidA, oidB)
-	}
-
-	// Dropping by the resolved OID must drop stash A (now stash@{1}) and keep stash B (stash@{0}).
-	dropped, err := mgr.Operate(t.Context(), dir, git.OperationRequest{
-		Kind:   "stash",
-		Action: "drop",
-		Ref:    oidA,
-	})
-	testutil.FailErr(t, "drop stash A by OID", err)
-	if dropped.Status == git.OperationFailed {
-		t.Fatalf("drop stash A failed: %+v", dropped)
+		t.Fatalf("expected distinct interleaved stash B OID, got oidA=%q oidB=%q", oidA, oidB)
 	}
 
 	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
 	testutil.FailErr(t, "list stashes", err)
 	if len(remaining) != 1 || remaining[0].OID != oidB {
-		t.Fatalf("remaining stashes = %+v, want only stash B (%s)", remaining, oidB)
+		t.Fatalf("remaining stashes = %+v, want only new stash B (%s) and old stash A (%s) gone", remaining, oidB, oidA)
 	}
 
 	gotBase, err := os.ReadFile(filepath.Join(dir, "base.txt"))
