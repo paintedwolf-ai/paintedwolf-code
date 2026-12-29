@@ -20,6 +20,7 @@ import { createAppStore } from "../../store/app-state.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { createHomeLaunchController } from "./home-launch-controller.ts";
 
 const connection = vi.hoisted(() => ({
@@ -95,14 +96,14 @@ function makeFakeClient(
     if (opts?.onSendPrompt) await opts.onSendPrompt();
   });
 
-  const client = {
+  const client = stubClient({
     getHomeStartCapabilities,
     stopHomeStart,
     reserveHomeStart,
     getHomeStart,
     sendPrompt,
     reissueHomeStartFirstPrompt: vi.fn(),
-  } as unknown as LycaonClient;
+  });
   return { client, getHomeStartCapabilities, stopHomeStart, sendPrompt };
 }
 
