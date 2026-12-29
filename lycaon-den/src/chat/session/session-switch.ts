@@ -57,6 +57,7 @@ type SessionHydrateContext = {
 
 type ResumeSessionParams = {
   generation: SessionSwitchGeneration;
+  claimedGeneration?: number;
   scope: SessionScope;
   kind: SwitchKind;
   deps: SessionSwitchDeps;
@@ -68,6 +69,7 @@ type ResumeSessionParams = {
 
 type CreateSessionParams = {
   generation: SessionSwitchGeneration;
+  claimedGeneration?: number;
   projectId: string;
   deps: SessionSwitchDeps;
   hasClient: boolean;
@@ -102,26 +104,26 @@ function sessionSwitchError(err: unknown): unknown {
 }
 
 /** Preserve same-project transcripts while a resumed session hydrates. */
-export async function runResumeSession(params: ResumeSessionParams): Promise<void> {
+export async function runResumeSession(params: ResumeSessionParams): Promise<boolean> {
   // Clear the outgoing chat's reveal marker.
   clearRevealHighlight();
-  const generation = params.generation.next();
+  const generation = params.claimedGeneration ?? params.generation.next();
   const signal = params.generation.signal();
   if (!params.hasClient) {
     params.deps.reportError(
       DEFAULT_OFFLINE,
       sessionScope(params.scope.projectId, params.scope.sessionId),
     );
-    return;
+    return false;
   }
-  if (!params.generation.isLatest(generation)) return;
+  if (!params.generation.isLatest(generation)) return false;
 
   try {
     params.deps.snapshotSessionChat();
 
     if (params.kind === "cross-project") {
       params.deps.clearChatForSessionSwitch("*");
-      if (!params.generation.isLatest(generation)) return;
+      if (!params.generation.isLatest(generation)) return false;
       params.deps.openSession(params.scope);
       await params.deps.prepareProject?.(params.scope.projectId);
     } else {
@@ -132,10 +134,10 @@ export async function runResumeSession(params: ResumeSessionParams): Promise<voi
       await params.deps.prepareProject?.(params.scope.projectId);
     }
 
-    if (!params.generation.isLatest(generation)) return;
+    if (!params.generation.isLatest(generation)) return false;
     const shouldApply = () => params.generation.isLatest(generation);
     await params.hydrate({ shouldApply, signal });
-    if (!shouldApply()) return;
+    if (!shouldApply()) return false;
     params.deps.completeChatSessionHydration();
     params.deps.setConnected?.();
     const afterHydrate = params.afterHydrate;
@@ -146,15 +148,16 @@ export async function runResumeSession(params: ResumeSessionParams): Promise<voi
         await afterHydrate(params.scope);
       });
     }
+    return shouldApply();
   } catch (err) {
-    if (!params.generation.isLatest(generation)) return;
+    if (!params.generation.isLatest(generation)) return false;
     if (isSessionNotFoundError(err)) {
       try {
         await params.onSessionNotFound?.(params.scope);
       } catch {
         // Continue reset when cleanup fails.
       }
-      if (!params.generation.isLatest(generation)) return;
+      if (!params.generation.isLatest(generation)) return false;
     }
     params.deps.resetChat();
     params.deps.returnToHome();
@@ -162,6 +165,7 @@ export async function runResumeSession(params: ResumeSessionParams): Promise<voi
       sessionSwitchError(err) ?? clientNoticeError("session_load_failed"),
       sessionScope(params.scope.projectId, params.scope.sessionId),
     );
+    return false;
   }
 }
 
@@ -169,7 +173,7 @@ export async function runResumeSession(params: ResumeSessionParams): Promise<voi
 export async function runCreateSession(
   params: CreateSessionParams,
 ): Promise<CreateSessionResult | null> {
-  const generation = params.generation.next();
+  const generation = params.claimedGeneration ?? params.generation.next();
   const signal = params.generation.signal();
   if (!params.hasClient) {
     params.deps.reportError(
