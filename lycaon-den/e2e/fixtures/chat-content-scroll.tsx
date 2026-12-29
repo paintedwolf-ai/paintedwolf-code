@@ -1,5 +1,6 @@
 import { ApprovalCard } from "../../src/components/checkpoint/ApprovalCard.tsx";
 import { CheckpointDecisionChicklet } from "../../src/components/checkpoint/CheckpointDecisionChicklet.tsx";
+import { GrantMenu } from "../../src/components/checkpoint/GrantMenu.tsx";
 import { toolApprovalFixture } from "../../src/chat/checkpoint/approval-test-fixtures.ts";
 import "../../src/components/source/reader/source-reader.css";
 import "../../src/fonts/font-faces.generated.css";
@@ -46,6 +47,7 @@ const entries=Array.from({ length:10000 },(_,index)=>{
 });
 function Fixture() {
  const [approvals,setApprovals]=createSignal(false);
+ const [grantMenuOpen,setGrantMenuOpen]=createSignal(false);
  const [decisions,setDecisions]=createSignal(0);
  const [requests,setRequests]=createSignal(0);
  const [width,setWidth]=createSignal(640);
@@ -87,6 +89,23 @@ function Fixture() {
       tool_approval:toolApprovalFixture({subject:{kind:"destination_set",title:"Allow network: 1000 configured endpoints",targets:Array.from({length:1000},(_,index)=>({kind:"destination",label:`host-${index}.example`}))},
         presentation:{who:"Current worker",if_wrong:"Unintended destinations could receive requests."}})}} onToolApproval={()=>setDecisions(value=>value+1)} onContentApply={()=>setDecisions(value=>value+1)} />
     <CheckpointDecisionChicklet projectId="fixture" sessionId="fixture" entryKey="approval-fixture-decision" meta={{checkpoint_id:"approval-recorded",kind:"tool_approval",status:"rejected",tool:"command",subject:"Remove generated files",guidance:"Preserve the build manifest and inspect the generated directory first."}} />
+    <GrantMenu
+      face={{ title: "Long disabled reason menu" }}
+      testid="grant-menu-long-reason-face"
+      open={grantMenuOpen()}
+      onOpenChange={setGrantMenuOpen}
+      onPick={() => setDecisions((value) => value + 1)}
+      items={[
+        { id: "allow-chat", title: "Allow for this chat", meta: "Current conversation", slot: 1 },
+        {
+          id: "allow-project",
+          title: "Allow for this project",
+          disabled: true,
+          slot: 2,
+          note: "Project-wide standing approvals are unavailable because this command targets a path outside the trusted workspace boundary.",
+        },
+      ]}
+    />
    </Show>
    <Show when={document()}>{value => <div style={{ height: "500px", display: "flex", "flex-direction": "column" }}><ChatContentPage projectId="fixture" document={value()} client={client} /></div>}</Show>
   </main>

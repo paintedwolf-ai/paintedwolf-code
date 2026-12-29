@@ -155,8 +155,12 @@ describe("GrantMenu rows", () => {
     flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const held = menu.querySelector<HTMLButtonElement>('[data-offer-id="held"]')!;
+    const note = held.querySelector<HTMLElement>('[data-testid="approval-grant-item-note"]')!;
     expect(menu.querySelector('[data-offer-id="open"]')?.querySelector('[data-testid="approval-grant-item-meta"]')?.textContent).toBe("open coverage");
-    expect(held.querySelector('[data-testid="approval-grant-item-note"]')?.textContent).toBe("held note");
+    expect(note.textContent).toBe("held note");
+    expect(note.id).toBeTruthy();
+    expect(held.getAttribute("aria-describedby")).toBe(note.id);
+    expect(menu.querySelector('[data-offer-id="open"]')?.getAttribute("aria-describedby")).toBeNull();
     expect(held.textContent).not.toContain("held coverage");
     expect(held.disabled).toBe(true);
     fireEvent.click(held);
