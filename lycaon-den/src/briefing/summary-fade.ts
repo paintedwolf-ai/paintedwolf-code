@@ -31,8 +31,19 @@ export function markSummaryShown(key: string | undefined): void {
   if (normalized) remember(normalized);
 }
 
-export function clearSummaryFades(): void {
-  shown.clear();
+/** Clears all fade memory, or only entries matching the given reset record IDs. */
+export function clearSummaryFades(recordIds?: ReadonlySet<string>): void {
+  if (!recordIds) {
+    shown.clear();
+    return;
+  }
+  if (recordIds.size === 0) return;
+  for (const key of [...shown]) {
+    const sep = key.indexOf("\0");
+    if (sep > 0 && recordIds.has(key.slice(0, sep))) {
+      shown.delete(key);
+    }
+  }
 }
 
 /** A completed summary fades as one group, once, only if it arrives while open. */
