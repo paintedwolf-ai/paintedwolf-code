@@ -92,9 +92,6 @@ func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 		{`{ x=toupper($0) } END {print NR}`, 32768, false},
 		{`function temporary(s,a){split(s,a,"");return 1} {temporary($0)} END {print NR}`, 524288, false},
 		{`{ x=$0; gsub(/^./,"yyy",x) } END {print NR}`, 32768, false},
-		{`function tiny(s){return substr(s,1,4)} { a[NR]=tiny($0) } END {print NR}`, 32768, true},
-		{`{ a[NR]=$1 } END {print NR}`, 32768, true},
-		{`{ a[NR]=tolower($1) } END {print NR}`, 32768, true},
 		{`{ x=x $0 } END {print length(x)}`, 32768, true},
 		{`{ a[substr($0,1,4)]++ } END {print length(a)}`, 262144, false},
 		{`function tiny(s){return substr(s,1,4)} { a[NR]=tiny($0) "!" } END {print length(a)}`, 262144, false},
@@ -118,6 +115,60 @@ func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 				}
 			} else if err != nil || out.String() != "1000\n" {
 				t.Fatalf("stream=%q err=%v", out.String(), err)
+			}
+		})
+	}
+}
+
+func TestBudgetCountsRetainedTextBeyondEntryOverhead(t *testing.T) {
+	// 100 entries have a fixed elementOverhead share of 19,200 bytes, well below
+	// the 65,536-byte limit. Keeping small records must pass while keeping the
+	// same 100 entries over 1,000-byte records (~100,000 bytes of kept text or
+	// backing storage) must fail the budget.
+	const (
+		entries = 100
+		limit   = 65536
+	)
+	var smallInput, largeInput strings.Builder
+	for i := 0; i < entries; i++ {
+		fmt.Fprintf(&smallInput, "%04d x\n", i)
+		fmt.Fprintf(&largeInput, "%04d %s\n", i, strings.Repeat("x", 994))
+	}
+	programs := []string{
+		`function tiny(s){return substr(s,1,4)} { a[NR]=tiny($0) } END {print NR}`,
+		`{ a[NR]=$1 } END {print NR}`,
+		`{ a[NR]=tolower($1) } END {print NR}`,
+		`{ a[NR]=$0 } END {print NR}`,
+		`{ a[$0]++ } END {print length(a)}`,
+	}
+	for _, src := range programs {
+		t.Run(src, func(t *testing.T) {
+			program, err := parser.ParseProgram([]byte(src), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var smallOut strings.Builder
+			smallBudget := &countingBudget{maxSteps: 1 << 20, maxBytes: limit}
+			if _, err := interp.ExecProgram(program, &interp.Config{
+				Stdin:          strings.NewReader(smallInput.String()),
+				Output:         &smallOut,
+				Environ:        []string{},
+				Budget:         smallBudget,
+				MaxInputRecord: 4096,
+			}); err != nil || smallOut.String() != fmt.Sprintf("%d\n", entries) {
+				t.Fatalf("small kept text: out=%q err=%v", smallOut.String(), err)
+			}
+
+			var largeOut strings.Builder
+			largeBudget := &countingBudget{maxSteps: 1 << 20, maxBytes: limit}
+			if _, err := interp.ExecProgram(program, &interp.Config{
+				Stdin:          strings.NewReader(largeInput.String()),
+				Output:         &largeOut,
+				Environ:        []string{},
+				Budget:         largeBudget,
+				MaxInputRecord: 4096,
+			}); !errors.Is(err, errBudget) {
+				t.Fatalf("large kept text accepted: out=%q err=%v", largeOut.String(), err)
 			}
 		})
 	}
