@@ -150,7 +150,7 @@ export function resolveProjectPath(
     }
   | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" } {
   const projectId = args.projectId.trim();
-  const path = (args.path ?? "").trim();
+  const path = args.path ?? "";
   if (!path) return { status: "noop", reason: "no_path" };
   if (!projectId) return { status: "noop", reason: "no_project" };
   const project = (lookup ?? projectLookup)?.(projectId);
@@ -168,11 +168,13 @@ export function resolveProjectPath(
   const resolveProject = requestedRootId
     ? { roots: project.roots.filter((root) => root.id === requestedRootId) }
     : { roots: project.roots, activeRootId };
-  const resolved = resolveProjectFile(resolveProject, path);
+  const resolved = resolveProjectFile(resolveProject, path, undefined, { preserveWhitespace: true });
   if ("error" in resolved) return { status: "noop", reason: "resolve_failed" };
   const root = resolveProject.roots.find((root) => root.id === resolved.rootId);
   if (!root) return { status: "noop", reason: "resolve_failed" };
-  const relativePath = relativeUnderRoot(resolved.absolutePath, root.path);
+  const relativePath = relativeUnderRoot(resolved.absolutePath, root.path, undefined, {
+    preserveWhitespace: true,
+  });
   if (relativePath == null) return { status: "noop", reason: "resolve_failed" };
   const checkoutRoot = args.worktreeId?.trim()
     ? resolveCheckoutRootPath(projectId, resolved.rootId, args.worktreeId, root.path)
@@ -205,7 +207,7 @@ export function resolveSourceRequest(
   if (resolved.status === "noop") {
     const projectId = args.projectId.trim();
     const rootId = args.rootId?.trim();
-    const path = (args.path ?? "").trim();
+    const path = args.path ?? "";
     if (!workspaceKey || !projectId || !rootId || !path) return resolved;
     target = { projectId, rootId, path, absolutePath: path };
   } else {
