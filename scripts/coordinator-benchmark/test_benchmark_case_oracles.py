@@ -555,7 +555,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])),
             ):
                 obs, _ = pc_observe.build_observation(
-                    case, session_id="s1", identity={"profile": "implement"}, project_dir=str(self.root),
+                    case, session_id="s1", identity={"profile": "implement"}, project_dir=self.root,
                     db_path=self.root / "db.sqlite", sidecar_log=self.root / "sidecar.log",
                     turn_records=base_turn, prelude_records=[],
                 )
@@ -575,7 +575,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])),
             ):
                 obs, bundle = pc_observe.build_observation(
-                    case, session_id="s1", identity={"profile": "implement"}, project_dir=str(self.root),
+                    case, session_id="s1", identity={"profile": "implement"}, project_dir=self.root,
                     db_path=self.root / "db.sqlite", sidecar_log=self.root / "sidecar.log",
                     turn_records=base_turn, prelude_records=[],
                 )
