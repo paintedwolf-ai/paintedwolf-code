@@ -54,11 +54,13 @@ def _watch_binding() -> dict:
 
 def _make_strict_watch_app(seen_payloads: list[dict]):
     class StrictApp:
-        observations = {
-            'private_api_available': True,
-            'capture_complete': True,
-            'output_limit': False,
-        }
+        def __init__(self):
+            self.observations = {
+                'private_api_available': True,
+                'capture_complete': True,
+                'output_limit': False,
+            }
+            self._ws_polls = 0
 
         def __enter__(self):
             return self
@@ -75,7 +77,9 @@ def _make_strict_watch_app(seen_payloads: list[dict]):
                     return {'status': 400, 'body': {'error': 'unknown field'}}
                 return {'status': 201, 'body': {'id': 'proj-1'}}
             if method == 'GET' and path == '/v1/projects/proj-1/source/workspace':
-                return {'status': 200, 'body': {'roots': [{'id': 'r1', 'watch': {'state': 'exhausted'}}]}}
+                self._ws_polls += 1
+                state = 'exhausted' if self._ws_polls == 1 else 'watching'
+                return {'status': 200, 'body': {'roots': [{'id': 'r1', 'watch': {'state': state}}]}}
             raise AssertionError(f'unexpected {method} {path}')
 
         def stop(self):
@@ -139,39 +143,49 @@ class WatchExhaustionGuardTests(unittest.TestCase):
 
 class LowDiskAndContentGuardTests(unittest.TestCase):
     def test_desktop_low_disk_reads_exit_code_from_real_stop(self) -> None:
-        app = object.__new__(installed_app.InstalledApp)
-        app.process = SimpleNamespace(poll=lambda: None, terminate=lambda: None, wait=lambda timeout=10: 0, kill=lambda: None)
-        app.observations = {}
-        app._streams = {}
-        app._threads = []
-        app._capture_complete = True
-        app._output_limit = False
-        app._stop_result = None
-        stop_result = installed_app.InstalledApp.stop(app)
-        self.assertIn('exit_code', stop_result)
-        self.assertNotIn('returncode', stop_result)
+        import threading
+        # Construct real InstalledApp instances whose real stop() records observations['exit_code'].
+        apps = []
 
-        fake_app = MagicMock()
-        fake_app.__enter__.return_value = fake_app
-        fake_app.__exit__.return_value = False
-        fake_app.stop.return_value = {'exit_code': 42}
-        fake_app.observations = {'capture_complete': True, 'output_limit': False}
-        fake_app.streams.return_value = {}
-        fake_app.request.return_value = {'status': 200, 'body': {'status': 'ok'}}
-        with (
-            patch.object(desktop_low_disk, 'InstalledApp', return_value=fake_app),
-            patch.object(desktop_low_disk, '_mount_small_tmpfs', return_value=(Path('/tmp/low'), True)),
-            patch.object(desktop_low_disk, '_unmount_tmpfs'),
-            patch.object(desktop_low_disk, '_fill_to_enospc', return_value={'filled': True}),
-            patch.object(desktop_low_disk, '_exercise_write_under_enospc', return_value={'rejected': True}),
-            patch.object(desktop_low_disk, '_free_space_and_verify_recovery', return_value={'recovered': True}),
-            patch.object(desktop_low_disk, 'require_owned_guest'),
-        ):
-            with tempfile.TemporaryDirectory() as tmp:
+        def make_app(binding, timeout=30):
+            app = object.__new__(installed_app.InstalledApp)
+            idx = len(apps)
+            app.binding = binding
+            app.process = SimpleNamespace(pid=99990 + idx, poll=lambda i=idx: -11 if i == 1 else 0)
+            app.observations = {}
+            app._streams = {'stdout': b'', 'stderr': b''}
+            app._readers = []
+            app._overflow = threading.Event()
+            app.api = SimpleNamespace(request=lambda m, p, payload=None: {'status': 200, 'body': {'status': 'ok'}})
+            app.__enter__ = lambda: app
+            app.__exit__ = lambda *a: False
+            app.require_engine = lambda: None
+            apps.append(app)
+            return app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpfs_dir = Path(tmp) / 'lowfs'
+            tmpfs_dir.mkdir()
+            ballast = tmpfs_dir / 'ballast.bin'
+            ballast.write_bytes(b'x')
+            with (
+                patch.object(installed_app, 'stop_stack'),
+                patch.object(desktop_low_disk, 'InstalledApp', side_effect=make_app),
+                patch.object(desktop_low_disk, 'require_owned_guest'),
+                patch.object(desktop_low_disk, '_mount_bounded_tmpfs', return_value=tmpfs_dir),
+                patch.object(desktop_low_disk, '_unmount_bounded_tmpfs'),
+                patch.object(desktop_low_disk, '_fill_tmpfs_to_enospc',
+                             return_value={'enospc_hit': True, 'free_bytes_after_fill': 0, 'ballast_path': str(ballast)}),
+                patch.object(desktop_low_disk, '_seed_baseline_db', return_value={'seeded': True}),
+                patch.object(desktop_low_disk, '_verify_db_integrity', return_value={'ok': True}),
+            ):
                 res = desktop_low_disk.execute_low_disk_recovery(
-                    {'artifact': {'id': 'a'}, 'source_commit': '0' * 40}, Path(tmp),
+                    {'artifact': {'id': 'a'}, 'source_commit': '0' * 40, 'environment_id': 'e', 'variant_id': 'v'},
+                    Path(tmp) / 'ev',
                 )
         self.assertEqual(res['status'], 'failed')
+        self.assertEqual(apps[1].observations['exit_code'], -11)
+        self.assertNotIn('returncode', apps[1].observations)
 
     def test_workspace_restore_compares_file_hash_against_seeded_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -335,8 +349,12 @@ class LowDiskAndContentGuardTests(unittest.TestCase):
                 lang = path.stem.split('-')[-1] if path.stem.startswith('language-') else 'eng'
                 return {'passed': True, 'text': raster.LANGUAGES.get(lang, raster.LANGUAGES['eng'])}
 
+            last_text = [raster.LANGUAGES['eng']]
+
             def fake_recognize(_binding, _pgm, _size, language):
-                text = raster.LANGUAGES.get(language, raster.LANGUAGES['eng'])
+                if language in raster.LANGUAGES:
+                    last_text[0] = raster.LANGUAGES[language]
+                text = last_text[0]
                 return {'language': language, 'words': [{'text': text}], 'text': text}
 
             def fake_decode(raw):
@@ -615,7 +633,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
             patch.object(desktop_portal_files.time, 'sleep'),
         ):
             with self.assertRaises(CaseFailed) as ctx:
-                desktop_portal_files._verify_small_screen_folder_return({})
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return({})
             self.assertIn('800x600', str(ctx.exception))
 
         # 2. Primary error without observations + xrandr timeout in finally -> preserves primary error & creates observations.
@@ -635,7 +653,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
             patch.object(desktop_portal_files.time, 'sleep'),
         ):
             with self.assertRaises(CaseFailed) as ctx2:
-                desktop_portal_files._verify_small_screen_folder_return({})
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return({})
             self.assertIn('800x600', str(ctx2.exception))
             self.assertIsInstance(getattr(ctx2.exception, 'observations', None), dict)
             self.assertIn('restore_mode_probe', ctx2.exception.observations)
@@ -700,19 +718,32 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
 
                     def fake_assemble(fam, src, arch, ver, full_ver, dst, cat):
                         dst.mkdir(parents=True, exist_ok=True)
-                        (dst / 'p.pkg').write_bytes(ver.encode('utf-8'))
+                        raw = ver.encode('utf-8')
+                        (dst / 'p.pkg').write_bytes(raw)
+                        digest = hashlib.sha256(raw).hexdigest()
                         return {
                             'family': fam,
                             'channel': 'preview',
                             'architecture': arch,
                             'version': ver,
                             'source_commit': 'a' * 40,
+                            'inventory_sha256': digest,
+                            'signing_generation': 1,
+                            'key_fingerprint': 'fp1',
+                            'rehearsal': True,
                             'packages': [{'file': 'p.pkg'}],
-                            'objects': [{'path': 'p.pkg', 'sha256': hashlib.sha256(ver.encode('utf-8')).hexdigest()}],
+                            'objects': [{'path': 'p.pkg', 'sha256': digest}],
                         }
 
                     def call_real_publish(fam, rec, dst, st, orig, cat, prev, mode='publish'):
                         return pub_mod.publish(rec, dst, st, orig, cat, prev, rehearsal=True, operation=mode)
+
+                    def fake_pacman_stage(rec, d, st, u, c, r):
+                        from linux_release.repository_operations import encoded, identity as gen_id
+                        gen_dir = st / 'generations' / gen_id(rec)
+                        gen_dir.mkdir(parents=True, exist_ok=True)
+                        (gen_dir / 'generation.json').write_bytes(encoded(rec))
+                        return None, gen_dir
 
                     patches = [
                         patch.object(distribution, 'ephemeral', return_value=fwork / 'cat'),
@@ -733,9 +764,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
                             patch.object(pub_mod, 'configuration', return_value='deb https://example/ preview main\n'),
                         ])
                     else:
-                        patches.append(
-                            patch.object(pub_mod, 'stage', side_effect=lambda rec, d, s, u, c, r: (None, s / 'generations' / 'g')),
-                        )
+                        patches.append(patch.object(pub_mod, 'stage', side_effect=fake_pacman_stage))
                     with patch.object(distribution, 'ORIGIN_PLACEHOLDER', 'https://127.0.0.1:9'):
                         from contextlib import ExitStack
                         with ExitStack() as stack:
@@ -908,28 +937,27 @@ class IndividualLowItemGuardTests(unittest.TestCase):
         fake_turn.__exit__.return_value = False
         fake_turn.observations = {}
         fake_turn.wait.return_value = [{'ok': True}]
-        snap = {'sequence': 1, 'goroutines': 4, 'counters': {'runtime': {}}, 'gauges': {}}
         with (
             patch.object(desktop_workflow_latency_gui, 'WORKFLOW_LATENCY_SAMPLES', 1),
             patch.object(desktop_workflow_latency_gui, 'InstalledApp', return_value=fake_app),
             patch.object(desktop_workflow_latency_gui, 'interactive_window', return_value={'visible': True}),
             patch.object(desktop_workflow_latency_gui, 'ProviderFixture', return_value=fake_provider),
-            patch.object(desktop_workflow_latency_gui, 'GuiToolTurn', return_value=fake_turn),
-            patch.object(desktop_workflow_latency_gui, 'successful_invocation', return_value=True),
+            patch.object(desktop_workflow_latency_gui, '_open_turn', return_value=(fake_turn, True)),
+            patch.object(desktop_workflow_latency_gui, '_invocation_succeeded', return_value=True),
             patch.object(desktop_workflow_latency_gui, '_transcript_identities', return_value=None),
             patch.object(desktop_workflow_latency_gui.work_snapshot, 'enable_snapshot', return_value={}),
             patch.object(desktop_workflow_latency_gui.work_snapshot, 'disable_snapshot'),
-            patch.object(desktop_workflow_latency_gui.work_snapshot, 'quiescent_read', return_value=snap),
+            patch.object(desktop_workflow_latency_gui, '_engine_edge', return_value=None),
+            patch.object(desktop_workflow_latency_gui, '_engine_windows', return_value=({}, None)),
+            patch.object(desktop_workflow_latency_gui, '_judge_engine_windows', return_value=[]),
             patch.object(desktop_workflow_latency_gui, '_provider_work', return_value={
-                'model_requests': 2, 'utility_requests': 0, 'completed_requests': 2,
+                'model_requests': 2, 'utility_requests': 0, 'completed_requests': 1,
                 'discovery_requests': 0, 'provider_errors': [], 'refused_requests': [],
             }),
-            patch.object(desktop_workflow_latency_gui, '_engine_window', return_value={}),
-            patch.object(desktop_workflow_latency_gui, '_check_engine_edges', return_value=[]),
         ):
-            with self.assertRaises(CaseFailed) as ctx:
-                desktop_workflow_latency_gui.workflow_samples_gui({})
-        self.assertIn('prompt.settle.transcript-unreadable', json.dumps(getattr(ctx.exception, 'observations', {})))
+            obs, _ = desktop_workflow_latency_gui.workflow_samples_gui({})
+        self.assertEqual(obs['sub_assertions']['protected_gui_workflow_turn_latency'], 'failed')
+        self.assertTrue(any(f.get('analog') == 'prompt.settle.transcript-unreadable' for f in obs['failures']))
 
     def test_update_source_panel_accepts_scrolled_four_lines_in_same_reading(self) -> None:
         record = {'name': 'painted-wolf-code', 'version': '1.0.0', 'architecture': 'amd64'}
@@ -949,6 +977,9 @@ class IndividualLowItemGuardTests(unittest.TestCase):
 
             def getRole(self):
                 return self._role
+
+            def queryText(self):
+                raise NotImplementedError()
 
             def queryAction(self):
                 return SimpleNamespace(nActions=1, doAction=lambda _i: True)

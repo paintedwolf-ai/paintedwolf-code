@@ -88,8 +88,12 @@ class RasterTests(unittest.TestCase):
                 lang = path.stem.split("-")[-1] if path.stem.startswith("language-") else "eng"
                 return {"passed": True, "text": raster.LANGUAGES.get(lang, raster.LANGUAGES["eng"])}
 
+            last_text = [raster.LANGUAGES["eng"]]
+
             def fake_recognize(_binding, _pgm, _size, language):
-                text = raster.LANGUAGES.get(language, raster.LANGUAGES["eng"])
+                if language in raster.LANGUAGES:
+                    last_text[0] = raster.LANGUAGES[language]
+                text = last_text[0]
                 return {"language": language, "words": [{"text": text}], "text": text}
 
             def fake_decode(raw):
