@@ -118,6 +118,15 @@ def _is_hex_digest(value, length):
     return isinstance(value, str) and len(value) == length and all(ch in "0123456789abcdefABCDEF" for ch in value)
 
 
+def _strict_content_length(head):
+    if not isinstance(head, dict):
+        return None
+    length = head.get("ContentLength")
+    if type(length) is not int or length < 0:
+        return None
+    return length
+
+
 def immutable(key, source, content_type, cache_control):
     size = source.stat().st_size
     sha, md5 = hashlib.sha256(), hashlib.md5()
@@ -128,10 +137,8 @@ def immutable(key, source, content_type, cache_control):
     existing = object_stat(key)
     if existing is not None:
         head = request("head-object", "--key", key)
-        if not isinstance(head, dict):
-            raise ValueError("S3 object identity is incomplete")
-        content_length = head.get("ContentLength")
-        if type(content_length) is not int or content_length < 0:
+        content_length = _strict_content_length(head)
+        if content_length is None:
             raise ValueError("S3 object identity is incomplete")
         if content_length != size:
             raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
@@ -147,7 +154,10 @@ def immutable(key, source, content_type, cache_control):
             if remote_sha.lower() != sha.hexdigest():
                 raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
             return
-        etag = existing.get("etag")
+        head_etag = head.get("ETag")
+        if not isinstance(head_etag, str):
+            raise ValueError("S3 object identity is incomplete")
+        etag = head_etag.strip('"')
         if not _is_hex_digest(etag, 32):
             raise ValueError("S3 object identity is incomplete")
         if etag.lower() != md5.hexdigest():
@@ -155,7 +165,8 @@ def immutable(key, source, content_type, cache_control):
         return
     put(key, source, content_type, cache_control)
     head = request("head-object", "--key", key)
-    if (not isinstance(head, dict) or head.get("ContentLength") != size
+    post_length = _strict_content_length(head)
+    if (post_length != size
             or not isinstance(head.get("Metadata"), dict)
             or head["Metadata"].get("sha256") != sha.hexdigest()):
         raise ValueError("immutable R2 object differs immediately after upload")

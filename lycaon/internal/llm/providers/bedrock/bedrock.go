@@ -221,7 +221,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			entry, _ := p.ModelEntry(model)
 			return completion, modelcall.EmptyOrTruncatedOutputError(
 				p.id, model, reason, bedrockEmptyCompletionRetryable(out), reason != "",
-				usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil,
+				usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil, nil,
 			)
 		}
 		lastErr = err

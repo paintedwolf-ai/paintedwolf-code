@@ -127,11 +127,14 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                     webkit_harness_bin=root / "webkit-harness",
                 )
             self.assertTrue(rec["passed"])
+            self.assertEqual(rec["schema"], "wea-native-den-macos-wkwebview-v1")
             self.assertEqual(rec["tier"], "native-den-wkwebview")
             self.assertEqual(rec["owned_window_number"], 4242)
             self.assertEqual(rec["screenshot_dimensions"], [1280, 800])
             self.assertEqual(len(rec["screenshot_sha256"]), 64)
-            self.assertTrue((out_ok / "native-den-macos-wkwebview-receipt.json").is_file())
+            disk_ok = json.loads((out_ok / "native-den-macos-wkwebview-receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(disk_ok["schema"], "wea-native-den-macos-wkwebview-v1")
+            self.assertEqual(disk_ok["tier"], "native-den-wkwebview")
 
             # Fail-closed: focus_changed=False MUST NOT pass even with rc=0 and valid PNG.
             out_fail = root / "mac-fail"
@@ -141,6 +144,7 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                 png_dest.parent.mkdir(parents=True, exist_ok=True)
                 png_dest.write_bytes(_minimal_png_bytes(1280, 800))
                 payload = {
+                    "schema": "wea-native-den-macos-wkwebview-v1",
                     "tier": "native-den-wkwebview",
                     "owned_window_number": 4242,
                     "pid": 9999,
@@ -169,7 +173,13 @@ class TestTB02DesktopDrivers(unittest.TestCase):
         def harness(command, **_):
             dest = pathlib.Path(command[-1])
             dest.write_bytes(_minimal_png_bytes(800, 600))
-            observed = {"session_id": "fixture-session", "focus_changed": True, "passed": True}
+            observed = {
+                "schema": "wea-native-den-macos-wkwebview-v1",
+                "tier": "native-den-wkwebview",
+                "session_id": "fixture-session",
+                "focus_changed": True,
+                "passed": True,
+            }
             return mock.Mock(returncode=0, stdout=json.dumps(observed), stderr="")
 
         with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output,
@@ -187,12 +197,127 @@ class TestTB02DesktopDrivers(unittest.TestCase):
             text = receipt_file.read_text(encoding="utf-8")
             self.assertNotIn(token, text)
             receipt = json.loads(text)
-            self.assertEqual(receipt, json.loads(output.getvalue()))
+            stdout_receipt = json.loads(output.getvalue())
+            self.assertEqual(receipt, stdout_receipt)
+            self.assertEqual(receipt["schema"], "wea-native-den-macos-wkwebview-v1")
+            self.assertEqual(receipt["tier"], "native-den-wkwebview")
             self.assertEqual(receipt["live_api_readback"], {"health": {"status": "ok"},
                                                           "session": {"id": "fixture-session"}})
             self.assertEqual(receipt["screenshot_dimensions"], [800, 600])
             self.assertEqual([record["path"] for record in api.records()], list(routes))
             self.assertTrue(all(record["header_canary_matched"] for record in api.records()))
+
+    def test_cli_rejects_missing_schema_crossed_modes_conflicting_tier_and_single_browser_markers(self) -> None:
+        token = "fixture-wkwebview-token"
+        routes = {"/health": (200, {"status": "ok"}),
+                  "/v1/sessions/fixture-session": (200, {"id": "fixture-session"})}
+        base_ok = {"session_id": "fixture-session", "focus_changed": True, "passed": True}
+        rejected_payloads = {
+            "absent_schema": {**base_ok, "tier": "native-den-wkwebview"},
+            "crossed_linux_tauri": {
+                **base_ok,
+                "schema": "wea-native-den-linux-tauri-v1",
+                "tier": "native-den-tauri-app",
+            },
+            "conflicting_tier": {
+                **base_ok,
+                "schema": "wea-native-den-macos-wkwebview-v1",
+                "tier": "native-den-linux",
+            },
+            "single_browser_schema": {
+                **base_ok,
+                "schema": "wea-desktop-browser-den-v1",
+                "tier": "native-den-wkwebview",
+            },
+            "single_browser_tier": {
+                **base_ok,
+                "schema": "wea-native-den-macos-wkwebview-v1",
+                "tier": "desktop-browser",
+            },
+            "single_is_tauri_false": {
+                **base_ok,
+                "schema": "wea-native-den-macos-wkwebview-v1",
+                "tier": "native-den-wkwebview",
+                "is_tauri_runtime": False,
+            },
+            "single_browser_name": {
+                **base_ok,
+                "schema": "wea-native-den-macos-wkwebview-v1",
+                "tier": "native-den-wkwebview",
+                "browser_name": "chromium",
+            },
+            "real_browser_shaped": {
+                **base_ok,
+                "schema": "wea-desktop-browser-den-v1",
+                "tier": "desktop-browser",
+                "is_tauri_runtime": False,
+                "browser_name": "chromium",
+            },
+        }
+        for name, observed in rejected_payloads.items():
+            def make_harness(payload: dict[str, object]):
+                def harness(command, **_):
+                    dest = pathlib.Path(command[-1])
+                    dest.write_bytes(_minimal_png_bytes(800, 600))
+                    return mock.Mock(returncode=0, stdout=json.dumps(payload), stderr="")
+                return harness
+
+            with (self.subTest(case=name), tempfile.TemporaryDirectory() as tmp,
+                  redirect_stdout(io.StringIO()) as output,
+                  RecordingHTTPFixture(routes=routes, redact_tokens=(token,)) as api,
+                  mock.patch.object(desktop_driver, "collect_provenance",
+                                    return_value={"product_source": {"verified": True}}),
+                  mock.patch.object(desktop_driver.subprocess, "run", side_effect=make_harness(observed))):
+                out = pathlib.Path(tmp) / "receipt"
+                with self.assertRaises(ValueError):
+                    desktop_driver.main([
+                        "--mode", "macos-wkwebview-native", "--url", f"{api.base_url}/fixture",
+                        "--api-url", api.base_url, "--token", token, "--out", str(out),
+                        "--webkit-harness-bin", str(pathlib.Path(tmp) / "harness"),
+                    ])
+                self.assertFalse((out / "native-den-macos-wkwebview-receipt.json").exists())
+                self.assertEqual(output.getvalue(), "")
+
+    def test_cli_screens_canary_leak_into_blocked_failure_receipt(self) -> None:
+        token = "fixture-secret-canary-token"
+        routes = {"/health": (200, {"status": "ok"}),
+                  "/v1/sessions/fixture-session": (200, {"id": "fixture-session", "leak": token})}
+
+        def harness(command, **_):
+            dest = pathlib.Path(command[-1])
+            dest.write_bytes(_minimal_png_bytes(800, 600))
+            observed = {
+                "schema": "wea-native-den-macos-wkwebview-v1",
+                "tier": "native-den-wkwebview",
+                "session_id": "fixture-session",
+                "focus_changed": True,
+                "passed": True,
+            }
+            return mock.Mock(returncode=0, stdout=json.dumps(observed), stderr="")
+
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output,
+              RecordingHTTPFixture(routes=routes, redact_tokens=(token,)) as api,
+              mock.patch.object(desktop_driver, "collect_provenance",
+                                return_value={"product_source": {"verified": True}}),
+              mock.patch.object(desktop_driver.subprocess, "run", side_effect=harness)):
+            out = pathlib.Path(tmp) / "receipt"
+            status = desktop_driver.main([
+                "--mode", "macos-wkwebview-native", "--url", f"{api.base_url}/fixture",
+                "--api-url", api.base_url, "--token", token, "--out", str(out),
+                "--webkit-harness-bin", str(pathlib.Path(tmp) / "harness"),
+            ])
+            self.assertEqual(status, 1)
+            text = (out / "native-den-macos-wkwebview-receipt.json").read_text(encoding="utf-8")
+            self.assertNotIn(token, text)
+            self.assertNotIn(token, output.getvalue())
+            disk = json.loads(text)
+            stdout_rec = json.loads(output.getvalue())
+            self.assertEqual(disk, stdout_rec)
+            self.assertEqual(disk["schema"], "wea-native-den-macos-wkwebview-v1")
+            self.assertEqual(disk["tier"], "native-den-wkwebview")
+            self.assertEqual(disk["status"], "blocked")
+            self.assertEqual(disk["blocked_reason"], "canary_in_receipt")
+            self.assertFalse(disk["passed"])
 
     def test_wkwebview_receipt_blocks_unverified_and_malformed_probe_results(self) -> None:
         cases = ((False, "unverified_product_engine_provenance"), (True, "webkit_harness_no_json_receipt (rc=0)"))

@@ -13,6 +13,12 @@ function waitNextAnimationFrame(): Promise<void> {
   });
 }
 
+async function waitAnimationFrames(count: number): Promise<void> {
+  for (let i = 0; i < count; i++) {
+    await waitNextAnimationFrame();
+  }
+}
+
 function attachVerticalGeometry(
   host: HTMLElement,
   viewport: HTMLElement,
@@ -49,14 +55,87 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
     document.body.replaceChildren();
   });
 
-  it("takes direction from the published attribute, at init and when it changes", async () => {
+  it("tracks unforced attribute-only direction changes against opposite CSS after init settles", async () => {
     const host = document.body.appendChild(document.createElement("div"));
+    host.style.direction = "ltr";
     host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "rtl");
     const scrollbars = OverlayScrollbars(host, {});
     try {
+      await waitAnimationFrames(2);
       expect(scrollbars.state().directionRTL).toBe(true);
+
+      // Attribute-only flip with no explicit update() and no style mutation.
       host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "ltr");
-      await Promise.resolve();
+      await vi.waitFor(() => {
+        expect(scrollbars.state().directionRTL).toBe(false);
+      });
+
+      // Reverse attribute-only flip back against opposite inline CSS direction: ltr.
+      host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "rtl");
+      await vi.waitFor(() => {
+        expect(scrollbars.state().directionRTL).toBe(true);
+      });
+    } finally {
+      scrollbars.destroy();
+    }
+
+    // Opposite-CSS mirror: attribute "ltr" wins over inline CSS direction: rtl.
+    const host2 = document.body.appendChild(document.createElement("div"));
+    host2.style.direction = "rtl";
+    host2.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "ltr");
+    const scrollbars2 = OverlayScrollbars(host2, {});
+    try {
+      await waitAnimationFrames(2);
+      expect(scrollbars2.state().directionRTL).toBe(false);
+
+      host2.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "rtl");
+      await vi.waitFor(() => {
+        expect(scrollbars2.state().directionRTL).toBe(true);
+      });
+
+      host2.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "ltr");
+      await vi.waitFor(() => {
+        expect(scrollbars2.state().directionRTL).toBe(false);
+      });
+    } finally {
+      scrollbars2.destroy();
+    }
+  });
+
+  it("fails autonomous transition when direction attribute observation is omitted, while forced update still reads it", async () => {
+    const originalObserve = MutationObserver.prototype.observe;
+    let strippedFilterCount = 0;
+
+    vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (
+      this: MutationObserver,
+      target: Node,
+      options?: MutationObserverInit,
+    ) {
+      if (options?.attributeFilter?.includes(DEN_SCROLL_DIRECTION_ATTR)) {
+        strippedFilterCount++;
+        return originalObserve.call(this, target, {
+          ...options,
+          attributeFilter: options.attributeFilter.filter((attr) => attr !== DEN_SCROLL_DIRECTION_ATTR),
+        });
+      }
+      return originalObserve.call(this, target, options);
+    });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    host.style.direction = "ltr";
+    host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "rtl");
+    const scrollbars = OverlayScrollbars(host, {});
+    try {
+      await waitAnimationFrames(2);
+      expect(strippedFilterCount).toBeGreaterThan(0);
+      expect(scrollbars.state().directionRTL).toBe(true);
+
+      // Without observer registration for the attribute, unforced change does not propagate.
+      host.setAttribute(DEN_SCROLL_DIRECTION_ATTR, "ltr");
+      await waitAnimationFrames(4);
+      expect(scrollbars.state().directionRTL).toBe(true);
+
+      // Explicit forced update still rediscovers the attribute via the separate getter.
       scrollbars.update(true);
       expect(scrollbars.state().directionRTL).toBe(false);
     } finally {
@@ -64,7 +143,7 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
     }
   });
 
-  it("observes native scroll on the viewport without eagerly moving the handle, while explicit update moves and reverses it", async () => {
+  it("observes native scroll without delayed eager geometry reads across controlled frames, while explicit update moves and reverses", async () => {
     const host = document.body.appendChild(document.createElement("div"));
     const content = host.appendChild(document.createElement("div"));
     content.textContent = "scrollable";
@@ -74,7 +153,7 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
       host,
       {
         overflow: { x: "hidden", y: "scroll" },
-        scrollbars: { autoHide: "scroll", autoHideDelay: 0 },
+        scrollbars: { autoHide: "scroll", autoHideDelay: 1000 },
       },
       { scroll: onScroll },
     );
@@ -106,21 +185,19 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
       Object.defineProperty(scrollbarVertical.handle, "offsetHeight", { configurable: true, value: 40 });
 
       scrollbars.update(true);
-      await waitNextAnimationFrame();
+      await waitAnimationFrames(2);
       expect(scrollbars.state().overflowAmount.y).toBe(800);
       expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
       expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-auto-hide-hidden")).toBe(true);
 
-      // Dispatch a native scroll on the real viewport and wait one animation frame.
-      // The library's scroll listener fires (onScroll) and its rAF callback runs
-      // manageScrollbarsAutoHideInstantInteraction (clearing auto-hide-hidden),
-      // yet does NOT read scrollTop/scrollHeight or advance --os-scroll-percent.
+      // Dispatch a native scroll and wait several animation frames.
+      // Auto-hide interaction runs, yet no delayed eager geometry reads or handle moves occur.
       scrollTopReads = 0;
       scrollHeightReads = 0;
       onScroll.mockClear();
       currentScrollTop = 400;
       viewport.dispatchEvent(new Event("scroll"));
-      await waitNextAnimationFrame();
+      await waitAnimationFrames(4);
 
       expect(onScroll).toHaveBeenCalledTimes(1);
       expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-auto-hide-hidden")).toBe(false);
@@ -128,8 +205,7 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
       expect(scrollHeightReads).toBe(0);
       expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
 
-      // Positive discriminator: running the library's handle-offset refresh path
-      // via update(true) reads geometry and moves --os-scroll-percent forward and back.
+      // Explicit update exercises the library handle-offset refresh path forward and back.
       scrollbars.update(true);
       expect(scrollTopReads).toBeGreaterThan(0);
       expect(scrollHeightReads).toBeGreaterThan(0);
@@ -143,16 +219,31 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
     }
   });
 
-  it("defers vertical handle displacement and reversal to the host scheduler in themed viewport integration", async () => {
+  it("withholds delayed geometry reads and handle movement across controlled frames until the host scheduler runs forward and reverse", async () => {
     const host = document.body.appendChild(document.createElement("div"));
     const viewport = host.appendChild(document.createElement("div"));
     const content = viewport.appendChild(document.createElement("div"));
     content.textContent = "scrollable";
 
     let currentScrollTop = 0;
-    attachVerticalGeometry(host, viewport, () => currentScrollTop, (next) => {
-      currentScrollTop = next;
-    });
+    let scrollTopReads = 0;
+    let scrollHeightReads = 0;
+    attachVerticalGeometry(
+      host,
+      viewport,
+      () => currentScrollTop,
+      (next) => {
+        currentScrollTop = next;
+      },
+      {
+        scrollTop: () => {
+          scrollTopReads++;
+        },
+        scrollHeight: () => {
+          scrollHeightReads++;
+        },
+      },
+    );
 
     const scheduled: Array<() => void> = [];
     const detach = attachThemedViewportScrollbar(host, viewport, {
@@ -163,29 +254,42 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
     });
 
     try {
+      await waitAnimationFrames(2);
       const vertical = verticalScrollbarChromeFor(host);
       expect(vertical).toBeDefined();
       const scrollbar = vertical!.scrollbar;
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
 
-      // Forward scroll: library rAF leaves handle at 0 until host scheduler runs.
+      // Forward scroll: withhold scheduler across 4 frames -> no delayed reads or movement.
       currentScrollTop = 400;
       viewport.dispatchEvent(new Event("scroll"));
-      await waitNextAnimationFrame();
+      scrollTopReads = 0;
+      scrollHeightReads = 0;
+      await waitAnimationFrames(4);
       expect(scheduled).toHaveLength(1);
+      expect(scrollTopReads).toBe(0);
+      expect(scrollHeightReads).toBe(0);
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
 
       scheduled.shift()!();
+      expect(scrollTopReads).toBeGreaterThan(0);
+      expect(scrollHeightReads).toBeGreaterThan(0);
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
 
-      // Reversal: library rAF leaves handle at 0.5 until host scheduler runs.
+      // Reverse scroll: withhold scheduler across 4 frames -> no delayed reads or movement.
       currentScrollTop = 100;
       viewport.dispatchEvent(new Event("scroll"));
-      await waitNextAnimationFrame();
+      scrollTopReads = 0;
+      scrollHeightReads = 0;
+      await waitAnimationFrames(4);
       expect(scheduled).toHaveLength(1);
+      expect(scrollTopReads).toBe(0);
+      expect(scrollHeightReads).toBe(0);
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
 
       scheduled.shift()!();
+      expect(scrollTopReads).toBeGreaterThan(0);
+      expect(scrollHeightReads).toBeGreaterThan(0);
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.125");
     } finally {
       detach();

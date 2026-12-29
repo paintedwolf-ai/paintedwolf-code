@@ -63,7 +63,7 @@ export function createFilesEditorMenus(
   createEffect(options.version, (version) => { if (!version) setVersionComparisonMenu(null); });
 
   const toolbarMenus = createEditorToolbarMenus({
-    setToolbarMenu, roots: options.roots, buffer: options.buffer,
+    projectId: options.projectId, setToolbarMenu, roots: options.roots, buffer: options.buffer,
     activeReaderHandle: options.activeReaderHandle, activeEditorView: options.activeEditorView,
   });
 

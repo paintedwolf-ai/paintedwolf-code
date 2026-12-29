@@ -194,7 +194,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	if !modelcall.CompletionHasPayload(out) {
 		return out, modelcall.EmptyOrTruncatedOutputError(
 			p.id, model, wire.StopReason, EmptyCompletionRetryable(wire.StopReason), wire.StopReason != "",
-			out.Usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, out.ToolCalls,
+			out.Usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, out.ToolCalls, out.ToolArgsDiagnostics,
 		)
 	}
 	return out, modelcall.OutputTruncation(req, p.id, model, wire.StopReason, out.Usage, len(out.ToolCalls) > 0)
@@ -381,7 +381,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				Err: modelcall.EmptyOrTruncatedOutputError(
 					p.id, model, stopReason, EmptyCompletionRetryable(stopReason), stopReason != "",
-					usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil,
+					usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil, nil,
 				),
 				Usage:        usage,
 				FinishReason: stopReason,
@@ -390,12 +390,14 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			return
 		}
 		if len(toolAcc) > 0 {
+			toolCalls, toolDiags := providerwire.CollectToolCallsWithDiagnostics(toolAcc, stopReason == "max_tokens", true)
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				ToolCalls:        providerwire.CollectToolCalls(toolAcc, stopReason == "max_tokens", true),
-				ReasoningDetails: anthropicReasoningDetails(reasoningBlocks),
-				Usage:            usage,
-				FinishReason:     stopReason,
-				Done:             true,
+				ToolCalls:           toolCalls,
+				ToolArgsDiagnostics: toolDiags,
+				ReasoningDetails:    anthropicReasoningDetails(reasoningBlocks),
+				Usage:               usage,
+				FinishReason:        stopReason,
+				Done:                true,
 			})
 			return
 		}
