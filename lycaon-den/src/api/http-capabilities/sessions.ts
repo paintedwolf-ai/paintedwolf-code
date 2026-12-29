@@ -72,7 +72,7 @@ export interface SessionsClient {
   getSession(id: string): Promise<Session>;
   /** Each call changes exactly one of title, archived, or pinned. */
   updateSession(id: string, req: UpdateSessionRequest): Promise<Session>;
-  /** Refused with session_not_idle while a turn is running or session_background_changed if reviewed background work drifted. */
+  /** Refused when a turn is running or reviewed background work changed. */
   deleteSession(id: string, opts?: DeleteSessionOptions): Promise<void>;
   /** Pages a project's chats, worker children excluded; `pinned` narrows to either group. */
   listProjectSessions(
