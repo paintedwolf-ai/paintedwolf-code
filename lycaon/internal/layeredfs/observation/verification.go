@@ -6,12 +6,57 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+// SnapshotScopeGeneration captures the tracker's source generations and watch epochs
+// at the start of a verification check so overflows or changes while the check runs
+// invalidate its binding.
+func (v *VerificationTracker) SnapshotScopeGeneration(scopeRoots []string) ScopeGenerationSnapshot {
+	t := v.tr
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	roots := append([]string(nil), scopeRoots...)
+	if len(roots) == 0 {
+		for rID := range t.rootsByID {
+			roots = append(roots, rID)
+		}
+		sort.Strings(roots)
+	}
+
+	rootGens := make(map[string]uint64, len(roots))
+	rootEpochs := make(map[string]WatchEpoch, len(roots))
+	for _, rID := range roots {
+		rootGens[rID] = rootGenLocked(t, rID)
+		if ep := watchEpochLocked(t, rID); ep.Valid() {
+			rootEpochs[rID] = ep
+		}
+	}
+	if len(rootEpochs) == 0 {
+		rootEpochs = nil
+	}
+	return ScopeGenerationSnapshot{
+		ScopeSourceGeneration: t.store.sourceGen,
+		RootSourceGenerations: rootGens,
+		RootWatchEpochs:       rootEpochs,
+	}
+}
+
 // BindVerificationReceipt creates a VerificationBinding bound to checkpointID, current observed
 // sources, effective read attribution completeness, and enclosing scope source generations.
 func (v *VerificationTracker) BindVerificationReceipt(
 	receiptID string,
 	checkpointID string,
 	scopeRoots []string,
+) VerificationBinding {
+	return v.BindVerificationReceiptAt(receiptID, checkpointID, scopeRoots, ScopeGenerationSnapshot{})
+}
+
+// BindVerificationReceiptAt creates a VerificationBinding using the source generations and watch
+// epochs captured at check start when start is populated, falling back to current values otherwise.
+func (v *VerificationTracker) BindVerificationReceiptAt(
+	receiptID string,
+	checkpointID string,
+	scopeRoots []string,
+	start ScopeGenerationSnapshot,
 ) VerificationBinding {
 	t := v.tr
 	t.mu.RLock()
@@ -41,9 +86,29 @@ func (v *VerificationTracker) BindVerificationReceipt(
 		sort.Strings(roots)
 	}
 
+	scopeGen := t.store.sourceGen
+	if start.ScopeSourceGeneration > 0 {
+		scopeGen = start.ScopeSourceGeneration
+	}
 	rootGens := make(map[string]uint64, len(roots))
+	rootEpochs := make(map[string]WatchEpoch, len(roots))
 	for _, rID := range roots {
-		rootGens[rID] = rootGenLocked(t, rID)
+		switch {
+		case start.RootSourceGenerations[rID] > 0:
+			rootGens[rID] = start.RootSourceGenerations[rID]
+		case start.ScopeSourceGeneration > 0:
+			rootGens[rID] = start.ScopeSourceGeneration
+		default:
+			rootGens[rID] = rootGenLocked(t, rID)
+		}
+		if ep := start.RootWatchEpochs[rID]; ep.Valid() {
+			rootEpochs[rID] = ep
+		} else if ep := watchEpochLocked(t, rID); ep.Valid() {
+			rootEpochs[rID] = ep
+		}
+	}
+	if len(rootEpochs) == 0 {
+		rootEpochs = nil
 	}
 
 	return VerificationBinding{
@@ -53,8 +118,9 @@ func (v *VerificationTracker) BindVerificationReceipt(
 		ObservedSources:             observed,
 		ReadAttributionCompleteness: completeness,
 		EnclosingScopeRoots:         roots,
-		ScopeSourceGeneration:       t.store.sourceGen,
+		ScopeSourceGeneration:       scopeGen,
 		RootSourceGenerations:       rootGens,
+		RootWatchEpochs:             rootEpochs,
 		BoundAt:                     t.clock(),
 	}
 }
@@ -118,8 +184,13 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 	}
 
 	for _, rID := range effectiveScopeRootsLocked(t, binding) {
-		if len(t.coherence.overflowByRoot[rID]) > 0 {
+		if overflowGen := t.coherence.overflowGenByRoot[rID]; overflowGen > 0 && overflowGen > bindingRootGen(binding, rID) {
 			hasOverflow = true
+		}
+		if openEp := t.coherence.openingEpochByRoot[rID]; openEp.Valid() {
+			if boundEp := binding.RootWatchEpochs[rID]; boundEp.Before(openEp) {
+				hasOverflow = true
+			}
 		}
 	}
 
@@ -205,17 +276,20 @@ func effectiveScopeRootsLocked(t *Tracker, binding VerificationBinding) []string
 	return roots
 }
 
+func bindingRootGen(binding VerificationBinding, rID string) uint64 {
+	if g, ok := binding.RootSourceGenerations[rID]; ok && g > 0 {
+		return g
+	}
+	return binding.ScopeSourceGeneration
+}
+
 func scopeGenerationAdvancedLocked(t *Tracker, binding VerificationBinding) bool {
 	if len(binding.EnclosingScopeRoots) == 0 {
 		return t.store.sourceGen > binding.ScopeSourceGeneration
 	}
 	for _, rID := range binding.EnclosingScopeRoots {
 		curRootGen := rootGenLocked(t, rID)
-		boundGen := binding.ScopeSourceGeneration
-		if g, ok := binding.RootSourceGenerations[rID]; ok && g > 0 {
-			boundGen = g
-		}
-		if curRootGen > boundGen {
+		if curRootGen > bindingRootGen(binding, rID) {
 			return true
 		}
 	}
