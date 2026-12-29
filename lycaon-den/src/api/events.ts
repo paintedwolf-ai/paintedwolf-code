@@ -340,7 +340,7 @@ export function subscribeEvents(
     }
   };
   const boardCoalescer = options.storeActions
-    ? createStoreBoardCoalescer(options.storeActions)
+    ? createStoreBoardCoalescer(options.storeActions, options.appStore?.state)
     : undefined;
   const revisionContext = options.storeActions ?? options.appStore?.actions ?? handlers;
   const sessionRevisions = sessionRevisionWatermarks(revisionContext);
