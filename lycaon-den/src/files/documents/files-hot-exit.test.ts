@@ -10,7 +10,12 @@ import { fileVersionFromSnapshot } from "../history/file-version.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
 import { applyFilesBufferDraft, applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buffers.ts";
-import { projectFilesState, setFilesStore } from "./files-buffer-state.ts";
+import {
+  filesBufferText,
+  projectFilesState,
+  registerFilesBufferReplicaReader,
+  setFilesStore,
+} from "./files-buffer-state.ts";
 import {
   flushFilesHotExitToDisk,
   restoreFilesHotExitForProject,
@@ -100,6 +105,18 @@ describe("Files hot exit", () => {
       buf.documentId = "doc-hot-exit-a";
       buf.content = { state: "suspended", generation: buf.editRevision };
     });
+    registerFilesBufferReplicaReader((documentId) =>
+      documentId === "doc-hot-exit-a"
+        ? {
+            currentText: "unsaved-local-draft-bytes",
+            baseText: "base-disk-content",
+            dirty: true,
+          }
+        : undefined,
+    );
+    expect(filesBufferText(projectFilesState(projectId).byKey[key]!)).toBe(
+      "unsaved-local-draft-bytes",
+    );
     openFilesBuffer(projectId, {
       rootId: "root-1",
       rootLabel: "repo",
