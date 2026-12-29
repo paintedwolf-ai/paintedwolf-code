@@ -74,7 +74,8 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 				h.Sessions.Manager.Verification.RecordSourceRunEvidence(ctx, sess.ID, sess, verification.ProducerVerify, run)
 			}
 
-			verifyPassed, verifyRepair, verifyUnverified := h.Sessions.Manager.Verification.GateState(ctx, sess, history)
+			verifyPassed, verifyRepair, verifyUnverified, gateErr := h.Sessions.Manager.Verification.GateState(ctx, sess, history)
+			testutil.FailErr(t, "verification gate state", gateErr)
 			if verifyPassed != tc.WantVerifyPassed {
 				t.Fatalf("derived verifyPassed = %v, want %v", verifyPassed, tc.WantVerifyPassed)
 			}
