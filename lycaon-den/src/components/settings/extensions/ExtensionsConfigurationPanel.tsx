@@ -1,7 +1,7 @@
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   ContributionConfigurationProperty,
@@ -37,6 +37,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
   const [acceptedPacks, setAcceptedPacks] = createSignal<
     Record<string, Record<string, ExtensionConfigurationValue>>
   >({});
+  const [acceptedPacksRevision, setAcceptedPacksRevision] = createSignal("");
   const [acceptedRevision, setAcceptedRevision] = createSignal("");
   const supersededRevisions = new Set<string>();
   let saveSeq = 0;
@@ -46,23 +47,22 @@ export function ExtensionsConfigurationPanel(props: Props) {
     () => ({ rev: props.expectedRevision(), accepted: acceptedRevision() }),
     ({ rev, accepted }) => {
       if (accepted && (rev === accepted || !supersededRevisions.has(rev))) {
-        const isForeign = rev !== accepted && !supersededRevisions.has(rev);
         supersededRevisions.clear();
         setAcceptedRevision("");
-        if (isForeign) {
-          setAcceptedPacks({});
-        }
       }
     },
   );
 
   const query = createSurfaceQuery({
     name: "extension-configuration",
-    source: () => ({ client: props.client, key: "device", revision: props.expectedRevision() }),
-    load: async ({ client, revision }) => ({
-      frame: await client.getContributions(),
-      revision,
-    }),
+    source: () => ({ client: props.client, key: "device" }),
+    load: async ({ client }) => {
+      const revision = untrack(() => currentRevision());
+      return {
+        frame: await client.getContributions(),
+        revision,
+      };
+    },
   });
   const frame = () => query.value()?.frame;
   const loadedRevision = () => query.value()?.revision ?? "";
@@ -123,15 +123,18 @@ export function ExtensionsConfigurationPanel(props: Props) {
     try {
       const baseRevision = currentRevision();
       const ownAccepted = acceptedRevision();
+      const ownAcceptedPacksRev = acceptedPacksRevision();
       const isForeignToLoaded =
         loadedRevision() !== baseRevision &&
-        !(ownAccepted && baseRevision === ownAccepted);
+        !(ownAccepted && baseRevision === ownAccepted) &&
+        !(ownAcceptedPacksRev && baseRevision === ownAcceptedPacksRev);
       const sourceProperties = isForeignToLoaded
         ? (await props.client.getContributions())?.configuration ?? []
         : properties();
       const accepted = isForeignToLoaded ? {} : acceptedPacks();
       if (isForeignToLoaded) {
         setAcceptedPacks({});
+        setAcceptedPacksRevision("");
       }
       const replacements: Record<string, Record<string, ExtensionConfigurationValue>> = {};
       for (const [packId, values] of packs) {
@@ -154,6 +157,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
       if (nextRevision && nextRevision !== baseRevision) {
         supersededRevisions.add(baseRevision);
         setAcceptedRevision(nextRevision);
+        setAcceptedPacksRevision(nextRevision);
       }
       const seq = ++saveSeq;
       setAcceptedPacks((prev) => ({ ...prev, ...replacements }));
@@ -163,6 +167,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
       void refetch().then((refreshed) => {
         if (refreshed !== undefined && saveSeq === seq) {
           setAcceptedPacks({});
+          setAcceptedPacksRevision("");
         }
       }).catch(() => undefined);
     } catch (err) {
