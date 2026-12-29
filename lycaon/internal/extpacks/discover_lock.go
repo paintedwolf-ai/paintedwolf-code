@@ -147,11 +147,12 @@ func inspectLockedPackage(locked LockedPackage) (packInspection, error) {
 	lockedCopy := locked
 	ins.integrity = walked.Integrity
 	ins.content = PackContent{
-		Pack:     Pack{ID: locked.ID, Root: OnDisk(root)},
-		Manifest: man,
-		Kind:     locked.Kind,
-		Locked:   &lockedCopy,
-		Units:    walked.Units,
+		Pack:        Pack{ID: locked.ID, Root: OnDisk(root)},
+		Manifest:    man,
+		Kind:        locked.Kind,
+		Locked:      &lockedCopy,
+		Units:       walked.Units,
+		Diagnostics: walked.Diagnostics,
 	}
 	return ins, nil
 }
