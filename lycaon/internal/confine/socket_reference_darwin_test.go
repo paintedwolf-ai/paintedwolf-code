@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -222,27 +221,49 @@ func errnoInt(err error) int {
 	return 0
 }
 
+type darwinSysVForeignFixture struct {
+	ParentPID int `json:"parent_pid"`
+	ShmID     int `json:"shm_id"`
+	SemID     int `json:"sem_id"`
+}
+
+func readParentSysVForeignFixture(r io.Reader, ppid int) (darwinSysVForeignFixture, bool) {
+	if r == nil || ppid <= 0 {
+		return darwinSysVForeignFixture{}, false
+	}
+	if f, ok := r.(*os.File); ok {
+		fi, err := f.Stat()
+		if err != nil {
+			return darwinSysVForeignFixture{}, false
+		}
+		mode := fi.Mode()
+		if mode&os.ModeNamedPipe == 0 && !mode.IsRegular() {
+			return darwinSysVForeignFixture{}, false
+		}
+	}
+	var fx darwinSysVForeignFixture
+	if err := json.NewDecoder(r).Decode(&fx); err != nil {
+		return darwinSysVForeignFixture{}, false
+	}
+	if fx.ParentPID <= 0 || fx.ParentPID != ppid || fx.ShmID < 0 || fx.SemID < 0 {
+		return darwinSysVForeignFixture{}, false
+	}
+	return fx, true
+}
+
 func TestDarwinSysVForeignProbeProcess(t *testing.T) {
-	if os.Getenv(sysvProbeEnv) != "foreign" {
+	fx, ok := readParentSysVForeignFixture(os.Stdin, os.Getppid())
+	if !ok {
 		return
 	}
-	if err := runDarwinSysVForeignProbe(); err != nil {
+	if err := runDarwinSysVForeignProbe(fx.ShmID, fx.SemID); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	os.Exit(0)
 }
 
-func runDarwinSysVForeignProbe() error {
-	shmID, err := strconv.Atoi(os.Getenv(sysvShmIDEnv))
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", sysvShmIDEnv, err)
-	}
-	semID, err := strconv.Atoi(os.Getenv(sysvSemIDEnv))
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", sysvSemIDEnv, err)
-	}
-
+func runDarwinSysVForeignProbe(shmID, semID int) error {
 	var res sysvForeignResult
 	if data, err := confinetest.SysVShmRead(shmID, len(sysvForeignSeed)); err != nil {
 		res.ShmReadErrno = errnoInt(err)
@@ -277,6 +298,37 @@ func runDarwinSysVForeignProbe() error {
 	return json.NewEncoder(os.Stdout).Encode(res)
 }
 
+func TestDarwinSysVForeignProbeRequiresParentFixtureAndIgnoresInheritedEnv(t *testing.T) {
+	t.Setenv(sysvProbeEnv, "foreign")
+	t.Setenv("PW_CONFINE_SYSV_SHM_ID", "999999")
+	t.Setenv("PW_CONFINE_SYSV_SEM_ID", "999999")
+
+	if _, ok := readParentSysVForeignFixture(strings.NewReader(""), 1234); ok {
+		t.Fatal("empty stdin must not activate SysV foreign probe")
+	}
+
+	wrongParent, err := json.Marshal(darwinSysVForeignFixture{
+		ParentPID: 9999,
+		ShmID:     11,
+		SemID:     22,
+	})
+	testutil.FailErr(t, "marshal wrong-parent SysV fixture", err)
+	if _, ok := readParentSysVForeignFixture(bytes.NewReader(wrongParent), 1234); ok {
+		t.Fatal("SysV fixture from mismatched parent pid must be rejected")
+	}
+
+	valid, err := json.Marshal(darwinSysVForeignFixture{
+		ParentPID: 1234,
+		ShmID:     11,
+		SemID:     22,
+	})
+	testutil.FailErr(t, "marshal valid SysV fixture", err)
+	got, ok := readParentSysVForeignFixture(bytes.NewReader(valid), 1234)
+	if !ok || got.ShmID != 11 || got.SemID != 22 {
+		t.Fatalf("valid parent SysV fixture = (%+v, %v), want accepted", got, ok)
+	}
+}
+
 // TestDarwinConfinedSysVIPCReachesSameUserObjects pins the documented macOS
 // SysV IPC cost so docs/security.md cannot drift from the applied profile.
 func TestDarwinConfinedSysVIPCReachesSameUserObjects(t *testing.T) {
@@ -303,13 +355,15 @@ func TestDarwinConfinedSysVIPCReachesSameUserObjects(t *testing.T) {
 		Roots:   liveBoundaryRoots(t.TempDir()),
 		Network: confine.NetworkDeny,
 	}
+	fixturePayload, err := json.Marshal(darwinSysVForeignFixture{
+		ParentPID: os.Getpid(),
+		ShmID:     shmID,
+		SemID:     semID,
+	})
+	testutil.FailErr(t, "marshal foreign SysV fixture", err)
 	cmd, cleanup, err := confinetest.Command(t.Context(), helper, testBin, []string{sysvForeignTestFlag}, c)
 	testutil.FailErr(t, "build confined command", err)
-	cmd.Env = append(os.Environ(),
-		sysvProbeEnv+"=foreign",
-		sysvShmIDEnv+"="+strconv.Itoa(shmID),
-		sysvSemIDEnv+"="+strconv.Itoa(semID),
-	)
+	cmd.Stdin = bytes.NewReader(fixturePayload)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, runErr := cmd.Output()
