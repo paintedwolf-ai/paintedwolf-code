@@ -45,7 +45,7 @@ export type IndexPage = {
   outside?: SourceSearchOutside;
 };
 
-export type CrossbarSymbolStatus = "idle" | "loading" | "ready" | "unavailable";
+export type CrossbarSymbolStatus = "idle" | "loading" | "ready" | "stale" | "unavailable";
 
 export type CrossbarRevisions = {
   projectId: string;
@@ -354,10 +354,15 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
         path,
         sha256,
         signal: controller.signal,
-      })).then((symbols) => {
+      })).then((result) => {
         if (controller.signal.aborted) return;
+        if (result.status === "stale") {
+          setSymbolRows([]);
+          setSymbolStatus("stale");
+          return;
+        }
         setSymbolRows(
-          symbols.map((s) => ({
+          result.symbols.map((s) => ({
             name: s.name,
             kind: s.kind,
             line: s.line,

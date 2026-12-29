@@ -209,7 +209,7 @@ export function selectAllFindMatches(): boolean {
   const view = resolveActiveView();
   if (viewProvider(view) !== "codemirror") return false;
   const result = ensureCmProvider(view!).selectAllMatches();
-  if (!result) return false;
+  if (!result || result.cursors === 0) return false;
   rememberFindQuery(query());
   closeFind();
   // Preserve the cap result after closing.

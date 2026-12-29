@@ -18,7 +18,7 @@ it("leaves IME commit and candidate navigation in the symbol filter before ordin
   const [symbolActive, setSymbolActive] = createSignal(0);
   const [rows] = createSignal<SourceSymbol[]>([{ name: "target", kind: "function", line: 7 }]);
   const [open] = createSignal(true);
-  const [status] = createSignal<"ready" | "loading" | "unavailable">("ready");
+  const [status] = createSignal<"ready" | "loading" | "stale" | "unavailable">("ready");
   const symbols = {
     symbolMenuOpen: open, symbolFilter, setSymbolFilter, symbolActive, setSymbolActive,
     symbolListId: "qualified-symbol-list", symbols: rows, symbolsStatus: status,

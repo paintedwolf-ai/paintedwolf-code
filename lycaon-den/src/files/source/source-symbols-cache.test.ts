@@ -29,15 +29,15 @@ describe("source symbol revisions", () => {
     expect(f.list).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects a response for a different disk revision without poisoning the cache", async () => {
+  it("reports a response for a different disk revision as stale without poisoning the cache", async () => {
     const f = fixture();
     const first = fetchCachedSourceSymbols(f.args);
     f.resolve(response("changed"));
-    expect(await first).toEqual([]);
+    expect(await first).toEqual({ status: "stale" });
     const retry = fetchCachedSourceSymbols(f.args);
     expect(f.list).toHaveBeenCalledTimes(2);
     f.resolve();
-    expect(await retry).toEqual(response().symbols);
+    expect(await retry).toEqual({ status: "ready", symbols: response().symbols });
   });
 
   it("cancels subscribers independently and aborts work when nobody needs it", async () => {
@@ -84,7 +84,7 @@ it("backs off structured analysis failures while allowing a changed revision imm
     expect(list).toHaveBeenCalledTimes(2);
     // Current failure expires after 30s backoff and retries cleanly.
     await vi.advanceTimersByTimeAsync(30_001);
-    expect(await fetchCachedSourceSymbols(args)).toEqual(response("old").symbols);
+    expect(await fetchCachedSourceSymbols(args)).toEqual({ status: "ready", symbols: response("old").symbols });
     expect(list).toHaveBeenCalledTimes(3);
   } finally {
     vi.useRealTimers();
@@ -109,7 +109,7 @@ it("does not let a late aborted degraded failure hide a newer cached success for
   await expect(first).rejects.toThrow();
 
   // Replacement flight succeeds and populates the cache.
-  expect(await fetchCachedSourceSymbols(args)).toEqual(response().symbols);
+  expect(await fetchCachedSourceSymbols(args)).toEqual({ status: "ready", symbols: response().symbols });
 
   // Late degraded failure from the aborted flight settles afterward.
   rejectAborted(new LycaonApiError("Analysis budget exceeded", 503, "source_analysis_incomplete"));
@@ -117,7 +117,7 @@ it("does not let a late aborted degraded failure hide a newer cached success for
   await Promise.resolve();
 
   // Cached success remains visible and is not hidden by a 30s failure entry.
-  expect(await fetchCachedSourceSymbols(args)).toEqual(response().symbols);
+  expect(await fetchCachedSourceSymbols(args)).toEqual({ status: "ready", symbols: response().symbols });
   expect(list).toHaveBeenCalledTimes(2);
 });
 
@@ -125,10 +125,10 @@ describe("outside file symbols", () => {
   it("skips requests for an outside root without a fileId", async () => {
     const list = vi.fn(async () => response());
     const client = stubClient({ listProjectSourceSymbols: list });
-    const symbols = await fetchCachedSourceSymbols({
+    const result = await fetchCachedSourceSymbols({
       client, projectId: "p-out", rootId: "outside-root", isOutside: true, path: "tmp/a.yml", sha256: "sha",
     });
-    expect(symbols).toEqual([]);
+    expect(result).toEqual({ status: "ready", symbols: [] });
     expect(list).not.toHaveBeenCalled();
   });
 
@@ -138,7 +138,7 @@ describe("outside file symbols", () => {
     const first = await fetchCachedSourceSymbols({
       client, projectId: "p-out-2", rootId: "outside-root-2", isOutside: true, fileId: "file-1", path: "tmp/a.go", sha256: "sha",
     });
-    expect(first).toEqual(response().symbols);
+    expect(first).toEqual({ status: "ready", symbols: response().symbols });
     expect(list).toHaveBeenCalledTimes(1);
     expect(list.mock.calls[0]![2]).toMatchObject({ fileId: "file-1", rootId: "outside-root-2" });
     await fetchCachedSourceSymbols({
