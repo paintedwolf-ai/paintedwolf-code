@@ -572,12 +572,7 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 
 		close(gated.insideRelease)
 		testutil.FailErr(t, "EnsureOnEnter", <-admitDone)
-		cancelErr := <-cancelDone
-		if errors.Is(cancelErr, runstate.ErrRevisionConflict) {
-			// Post-admission summary stamping can bump revision between Cancel's initial read and tree cancel.
-			_, cancelErr = wfMgr.Controls.Cancel(ctx, run.ID, "")
-		}
-		testutil.FailErr(t, "Cancel", cancelErr)
+		testutil.FailErr(t, "Cancel", <-cancelDone)
 
 		finalRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload final run", err)

@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -103,6 +104,33 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 	var unlockSession func()
 	if replacementTarget != nil && m.Controls != nil && m.Controls.Vars != nil {
 		unlockSession = m.Controls.Vars.LockSessionOnce(replacementTarget.SessionID)
+		fresh, getErr := m.Runs.Get(ctx, replacementTarget.ID)
+		if getErr != nil {
+			unlockSession()
+			return nil, getErr
+		}
+		if fresh == nil || fresh.SessionID != sessionID || fresh.Status.IsTerminal() {
+			if explicitReplacement || req.ExpectedRevision > 0 {
+				unlockSession()
+				return nil, fmt.Errorf("%w: reviewed replacement run %s is not active", runstate.ErrRevisionConflict, replacementTarget.ID)
+			}
+			current, activeErr := m.Runs.ActiveBySession(ctx, sessionID)
+			if activeErr != nil {
+				unlockSession()
+				return nil, activeErr
+			}
+			replacementTarget = current
+		} else {
+			if req.ExpectedRevision > 0 && fresh.Revision != req.ExpectedRevision {
+				unlockSession()
+				return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, fresh.ID, req.ExpectedRevision, fresh.Revision)
+			}
+			if revErr := runstate.VerifyExpectedRevision(ctx, fresh); revErr != nil {
+				unlockSession()
+				return nil, revErr
+			}
+			replacementTarget = fresh
+		}
 	}
 	replaced, err := m.Starts.ActivateStart(ctx, req.OperationID, startDigest, replacementTarget, run, initialized.Mutation)
 	if unlockSession != nil {
