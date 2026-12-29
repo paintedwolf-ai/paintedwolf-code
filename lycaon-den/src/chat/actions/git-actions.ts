@@ -158,10 +158,12 @@ export function discardAll(
   projectId: string,
   repoId: string,
   sessionId?: string,
-  worktreeId?: string,
+  worktreeId?: string | null,
   guard?: GitDiscardGuard,
 ): Promise<GitWorkspaceStatus> {
-  const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
+  const target = worktreeId === null
+    ? undefined
+    : (worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId));
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
     projection, (wt) => (wt || guard)
       ? client.discardGit(projectId, repoId, sessionId, wt, guard)

@@ -71,14 +71,53 @@ describe("source symbol revisions", () => {
 });
 
 it("backs off structured analysis failures while allowing a changed revision immediately", async () => {
+  vi.useFakeTimers();
+  try {
+    const { LycaonApiError } = await import("../../api/http.ts");
+    const error = new LycaonApiError("Analysis budget exceeded", 503, "source_analysis_incomplete");
+    const list = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValueOnce(response("old"));
+    const args = { client: stubClient({ listProjectSourceSymbols: list }), projectId: "p", rootId: "r", path: "large.ts", sha256: "old" };
+    await expect(fetchCachedSourceSymbols(args)).rejects.toBe(error);
+    await expect(fetchCachedSourceSymbols(args)).rejects.toBe(error);
+    expect(list).toHaveBeenCalledTimes(1);
+    await expect(fetchCachedSourceSymbols({ ...args, sha256: "new" })).rejects.toBe(error);
+    expect(list).toHaveBeenCalledTimes(2);
+    // Current failure expires after 30s backoff and retries cleanly.
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(await fetchCachedSourceSymbols(args)).toEqual(response("old").symbols);
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not let a late aborted degraded failure hide a newer cached success for the same key", async () => {
   const { LycaonApiError } = await import("../../api/http.ts");
-  const error = new LycaonApiError("Analysis budget exceeded", 503, "source_analysis_incomplete");
-  const list = vi.fn().mockRejectedValue(error);
-  const args = { client: stubClient({ listProjectSourceSymbols: list }), projectId: "p", rootId: "r", path: "large.ts", sha256: "old" };
-  await expect(fetchCachedSourceSymbols(args)).rejects.toBe(error);
-  await expect(fetchCachedSourceSymbols(args)).rejects.toBe(error);
-  expect(list).toHaveBeenCalledTimes(1);
-  await expect(fetchCachedSourceSymbols({ ...args, sha256: "new" })).rejects.toBe(error);
+  let rejectAborted!: (err: unknown) => void;
+  const abortedFlight = new Promise<never>((_, rej) => {
+    rejectAborted = rej;
+  });
+  const list = vi.fn()
+    .mockReturnValueOnce(abortedFlight)
+    .mockResolvedValueOnce(response());
+  const client = stubClient({ listProjectSourceSymbols: list });
+  const args = { client, projectId: "p-race", rootId: "r", path: "a.ts", sha256: "sha" };
+
+  const c1 = new AbortController();
+  const first = fetchCachedSourceSymbols({ ...args, signal: c1.signal });
+  c1.abort();
+  await expect(first).rejects.toThrow();
+
+  // Replacement flight succeeds and populates the cache.
+  expect(await fetchCachedSourceSymbols(args)).toEqual(response().symbols);
+
+  // Late degraded failure from the aborted flight settles afterward.
+  rejectAborted(new LycaonApiError("Analysis budget exceeded", 503, "source_analysis_incomplete"));
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Cached success remains visible and is not hidden by a 30s failure entry.
+  expect(await fetchCachedSourceSymbols(args)).toEqual(response().symbols);
   expect(list).toHaveBeenCalledTimes(2);
 });
 

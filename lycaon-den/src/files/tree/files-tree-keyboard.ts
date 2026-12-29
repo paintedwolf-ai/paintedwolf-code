@@ -227,9 +227,13 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
           const parentAddr = workspaceKey && path === "." && rootId !== workspaceKey
             ? { workspace_key: workspaceKey, root_id: workspaceKey, path: "." }
             : { ...(workspaceKey ? { workspace_key: workspaceKey } : {}), root_id: rootId, path: parent };
-          if (view) void view.locate(parentAddr).then(index => {
-            if (view === ports.sourceView() && ports.surfaceLive() && index >= 0) return focusEntryByDisplayIndex(index);
-          }).catch(ports.reportTreeError);
+          if (view) {
+            const navigation = ports.advanceNavigation();
+            void view.locate(parentAddr).then(index => {
+              if (navigation !== ports.navigationGeneration() || view !== ports.sourceView() || !ports.surfaceLive() || index < 0) return;
+              return focusEntryByDisplayIndex(ports.displayModel().displayIndex(index));
+            }).catch(ports.reportTreeError);
+          }
         }
         break;
     }

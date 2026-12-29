@@ -124,7 +124,9 @@ modelIndependentWebE2e("switching summarized historical diffs never paints the f
   const history = page.getByTestId("file-version-file").filter({ visible: true });
   await expect(history.locator(".cm-content")).toContainText("version 0");
   await expect(history.locator(".cm-content")).not.toContainText("unchanged top marker");
+  let delayedRowsIntercepted = 0;
   await page.route("**/source/views/*/presentations/*/rows?*", async route => {
+    delayedRowsIntercepted++;
     // injected latency: the reader scrolls while this response is in flight
     await new Promise(resolve => setTimeout(resolve, 150));
     await route.continue();
@@ -135,13 +137,31 @@ modelIndependentWebE2e("switching summarized historical diffs never paints the f
       if ([...element.querySelectorAll<HTMLElement>(".cm-content")].some(node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && node.textContent?.includes("unchanged top marker"))) element.setAttribute("data-full-prefix-painted", "true");
     };
     const observer = new MutationObserver(check);
-    observer.observe(element, { subtree: true, childList: true, characterData: true });
-    Object.assign(element, { stopPaintObservation: () => observer.disconnect() });
+    observer.observe(element, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden", "aria-hidden"],
+    });
+    let frameId = 0;
+    const sampleFrame = () => {
+      check();
+      frameId = requestAnimationFrame(sampleFrame);
+    };
+    frameId = requestAnimationFrame(sampleFrame);
+    Object.assign(element, {
+      stopPaintObservation: () => {
+        observer.disconnect();
+        cancelAnimationFrame(frameId);
+      },
+    });
   });
   await page.getByTestId("file-version-trigger").click();
   const versions = menu.getByRole("menuitemradio");
   await versions.nth(await versions.count() - 2).click();
   await expect(history.locator(".cm-content")).toContainText("version 1");
+  expect(delayedRowsIntercepted).toBeGreaterThan(0);
   await expect(documentStage).not.toHaveAttribute("data-full-prefix-painted", "true");
   await documentStage.evaluate(element => (element as HTMLElement & { stopPaintObservation(): void }).stopPaintObservation());
 });

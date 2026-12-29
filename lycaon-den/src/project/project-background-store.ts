@@ -34,22 +34,49 @@ type SessionPatch = {
   session_archived?: boolean;
 };
 
+type SessionPatchEntry = SessionPatch & {
+  seq: number;
+};
+
+type PendingProcessDelta = {
+  maxRevision: number;
+  running?: boolean;
+  liveness?: ProjectBackgroundProcess["liveness"];
+  hasLiveness?: boolean;
+  ports?: ProjectBackgroundProcess["ports"];
+  exit_code?: number;
+  termination_reason?: ProjectBackgroundProcess["termination_reason"];
+  ended?: boolean;
+};
+
 type ProjectState = {
   processes: Map<string, ProjectBackgroundProcess>;
   /** Newest event revision applied per process id since the stream opened. */
   revisions: Map<string, number>;
+  /** Merged partial updates for processes not yet present in `processes`. */
+  pendingDeltas: Map<string, PendingProcessDelta>;
+  /** Events received while a resync fetch is in flight (including new-epoch events). */
+  resyncBuffer: ProjectBackgroundEvent[];
+  resyncBufferOverflowed: boolean;
+  resyncInFlight: boolean;
   /** Events at or below the last snapshot's revision are already reflected. */
   floor: number;
   generation: number;
+  snapshotSeq: number;
+  lastCommittedSnapshotSeq: number;
+  patchSeq: number;
   hydrated: boolean;
   loading: boolean;
   error: string | null;
   stoppingIds: Set<string>;
   stopErrors: Map<string, string>;
-  sessionPatches: Map<string, SessionPatch>;
+  sessionPatches: Map<string, SessionPatchEntry>;
 };
 
 const MAX_RECENTLY_ENDED = 32;
+const MAX_PENDING_DELTAS = 256;
+const MAX_SESSION_PATCHES = 256;
+const MAX_RESYNC_BUFFER = 512;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_MAP: ReadonlyMap<string, string> = new Map();
 
@@ -90,8 +117,15 @@ function state(projectId: string): ProjectState {
     found = {
       processes: new Map(),
       revisions: new Map(),
+      pendingDeltas: new Map(),
+      resyncBuffer: [],
+      resyncBufferOverflowed: false,
+      resyncInFlight: false,
       floor: 0,
       generation: 0,
+      snapshotSeq: 0,
+      lastCommittedSnapshotSeq: 0,
+      patchSeq: 0,
       hydrated: false,
       loading: false,
       error: null,
@@ -102,6 +136,64 @@ function state(projectId: string): ProjectState {
     states.set(projectId, found);
   }
   return found;
+}
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function mergePendingDelta(
+  prev: PendingProcessDelta | undefined,
+  event: ProjectBackgroundEvent,
+): PendingProcessDelta {
+  const next: PendingProcessDelta = {
+    ...(prev ?? { maxRevision: event.revision }),
+    maxRevision: Math.max(prev?.maxRevision ?? 0, event.revision),
+    running: event.running,
+  };
+  if (event.running) {
+    if (event.liveness !== undefined) {
+      next.liveness = event.liveness;
+      next.hasLiveness = true;
+    }
+    next.ended = false;
+  } else {
+    next.liveness = undefined;
+    next.hasLiveness = true;
+    if (event.action === "ended") next.ended = true;
+  }
+  if (event.ports !== undefined) next.ports = event.ports;
+  if (event.exit_code !== undefined) next.exit_code = event.exit_code;
+  if (event.termination_reason !== undefined) {
+    next.termination_reason = event.termination_reason;
+  }
+  return next;
+}
+
+function applyPendingDeltaToProcess(
+  base: ProjectBackgroundProcess,
+  delta: PendingProcessDelta,
+): ProjectBackgroundProcess {
+  const running = delta.running ?? base.running;
+  const liveness = running
+    ? (delta.hasLiveness ? delta.liveness : base.liveness)
+    : undefined;
+  return {
+    ...base,
+    running,
+    liveness,
+    ports: delta.ports ?? base.ports,
+    ...(delta.exit_code !== undefined ? { exit_code: delta.exit_code } : {}),
+    ...(delta.termination_reason !== undefined
+      ? { termination_reason: delta.termination_reason }
+      : {}),
+  };
 }
 
 function applySessionPatchToProcess(
@@ -216,14 +308,14 @@ export function projectBackgroundFor(projectId: string): ProjectBackgroundView {
   return published.get(id) ?? emptyView(id);
 }
 
-/** Applies a single `project_background` SSE event with revision reconciliation. */
-export function applyProjectBackgroundEvent(
+function applyEventToState(
+  projectId: string,
+  s: ProjectState,
   event: ProjectBackgroundEvent,
+  emitListeners: boolean,
 ): void {
-  const projectId = event.project_id.trim();
   const procId = (event.process?.process_id ?? event.process_id).trim();
-  if (!projectId || !procId) return;
-  const s = state(projectId);
+  if (!procId) return;
   if (event.revision <= (s.revisions.get(procId) ?? s.floor)) return;
   s.revisions.set(procId, event.revision);
 
@@ -242,8 +334,18 @@ export function applyProjectBackgroundEvent(
         : {}),
     };
   }
-  if (!nextProc) return;
+  if (!nextProc) {
+    // Buffer disjoint partial updates for processes not yet hydrated.
+    setBounded(
+      s.pendingDeltas,
+      procId,
+      mergePendingDelta(s.pendingDeltas.get(procId), event),
+      MAX_PENDING_DELTAS,
+    );
+    return;
+  }
 
+  s.pendingDeltas.delete(procId);
   const patched = applySessionPatchToProcess(
     nextProc,
     s.sessionPatches.get(nextProc.session_id),
@@ -254,29 +356,89 @@ export function applyProjectBackgroundEvent(
     s.stopErrors.delete(procId);
   }
   publish(projectId);
-  for (const listener of projectBackgroundEventListeners) {
-    listener(event);
+  if (emitListeners) {
+    for (const listener of projectBackgroundEventListeners) {
+      listener(event);
+    }
   }
 }
 
-/** Merges a snapshot from `GET /v1/projects/{id}/background` with newer live events. */
-export function applyProjectBackgroundSnapshot(
+/** Applies a single `project_background` SSE event with revision reconciliation. */
+export function applyProjectBackgroundEvent(
+  event: ProjectBackgroundEvent,
+): void {
+  const projectId = event.project_id.trim();
+  const procId = (event.process?.process_id ?? event.process_id).trim();
+  if (!projectId || !procId) return;
+  const s = state(projectId);
+  if (s.resyncInFlight) {
+    if (s.resyncBuffer.length >= MAX_RESYNC_BUFFER) {
+      s.resyncBuffer.shift();
+      s.resyncBufferOverflowed = true;
+    }
+    s.resyncBuffer.push(event);
+  }
+  applyEventToState(projectId, s, event, true);
+}
+
+type ApplySnapshotOptions = {
+  allowEpochReset?: boolean;
+  fetchedAtPatchSeq?: number;
+};
+
+function applySnapshotInternal(
   projectId: string,
   snapshot: ProjectBackgroundProcessListResponse,
-): void {
+  options: ApplySnapshotOptions = {},
+): boolean {
   const id = projectId.trim();
-  if (!id) return;
+  if (!id) return false;
   const s = state(id);
+
+  const isEpochReset =
+    Boolean(options.allowEpochReset) &&
+    s.hydrated &&
+    snapshot.revision < s.floor;
+
+  if (!isEpochReset && s.hydrated && snapshot.revision < s.floor) {
+    return false;
+  }
+
+  if (isEpochReset) {
+    s.revisions.clear();
+    s.pendingDeltas.clear();
+  }
+
   const nextProcesses = new Map<string, ProjectBackgroundProcess>();
 
   for (const raw of snapshot.processes) {
-    s.sessionPatches.delete(raw.session_id);
-    nextProcesses.set(raw.process_id, raw);
+    const existingPatch = s.sessionPatches.get(raw.session_id);
+    if (
+      existingPatch &&
+      options.fetchedAtPatchSeq !== undefined &&
+      existingPatch.seq <= options.fetchedAtPatchSeq
+    ) {
+      // An authoritative host snapshot requested after this patch retires it
+      // so later host-side renames during disconnect are not masked.
+      s.sessionPatches.delete(raw.session_id);
+    }
+    const delta = s.pendingDeltas.get(raw.process_id);
+    if (delta && delta.maxRevision > snapshot.revision) {
+      nextProcesses.set(
+        raw.process_id,
+        applyPendingDeltaToProcess(raw, delta),
+      );
+      s.pendingDeltas.delete(raw.process_id);
+    } else {
+      if (delta) s.pendingDeltas.delete(raw.process_id);
+      nextProcesses.set(raw.process_id, raw);
+    }
   }
 
   for (const [procId, revision] of s.revisions) {
     if (revision <= snapshot.revision) {
       s.revisions.delete(procId);
+      s.pendingDeltas.delete(procId);
       continue;
     }
     const newer = s.processes.get(procId);
@@ -326,6 +488,15 @@ export function applyProjectBackgroundSnapshot(
   s.loading = false;
   s.error = null;
   publish(id);
+  return true;
+}
+
+/** Merges a snapshot from `GET /v1/projects/{id}/background` with newer live events. */
+export function applyProjectBackgroundSnapshot(
+  projectId: string,
+  snapshot: ProjectBackgroundProcessListResponse,
+): void {
+  applySnapshotInternal(projectId, snapshot);
 }
 
 /**
@@ -341,17 +512,18 @@ export function patchProjectBackgroundSession(
   const sid = sessionId.trim();
   if (!id || !sid) return;
   const s = state(id);
-  const prevPatch = s.sessionPatches.get(sid) ?? {};
-  const nextPatch: SessionPatch = {
-    ...prevPatch,
+  const prevPatch = s.sessionPatches.get(sid);
+  const nextPatch: SessionPatchEntry = {
+    ...(prevPatch ?? {}),
     ...(patch.session_title !== undefined
       ? { session_title: patch.session_title }
       : {}),
     ...(patch.session_archived !== undefined
       ? { session_archived: patch.session_archived }
       : {}),
+    seq: ++s.patchSeq,
   };
-  s.sessionPatches.set(sid, nextPatch);
+  setBounded(s.sessionPatches, sid, nextPatch, MAX_SESSION_PATCHES);
 
   let changed = false;
   for (const [procId, proc] of s.processes) {
@@ -376,6 +548,16 @@ export function applyProjectBackgroundSessionEvent(
   const projectId = event.project_id.trim();
   const sessionId = event.id.trim();
   if (!projectId || !sessionId) return;
+
+  if (event.title !== undefined || event.archived !== undefined) {
+    patchProjectBackgroundSession(projectId, sessionId, {
+      ...(event.title !== undefined ? { session_title: event.title } : {}),
+      ...(event.archived !== undefined
+        ? { session_archived: event.archived }
+        : {}),
+    });
+  }
+
   const s = states.get(projectId);
   if (!s) return;
 
@@ -387,15 +569,6 @@ export function applyProjectBackgroundSessionEvent(
     }
   }
   if (!hasSessionProcesses) return;
-
-  if (event.title !== undefined || event.archived !== undefined) {
-    patchProjectBackgroundSession(projectId, sessionId, {
-      ...(event.title !== undefined ? { session_title: event.title } : {}),
-      ...(event.archived !== undefined
-        ? { session_archived: event.archived }
-        : {}),
-    });
-  }
 
   if (client && event.action === SESSION_EVENT_ACTION.UPDATED) {
     void refreshProjectBackgroundMetadata(client, projectId);
@@ -410,11 +583,16 @@ async function refreshProjectBackgroundMetadata(
   if (!id) return;
   const s = states.get(id);
   if (!s) return;
-  const generation = s.generation;
+  const seq = ++s.snapshotSeq;
+  const fetchedAtPatchSeq = s.patchSeq;
   try {
     const snapshot = await client.listProjectBackgroundProcesses(id);
-    if (states.get(id) !== s || s.generation !== generation) return;
-    applyProjectBackgroundSnapshot(id, snapshot);
+    if (states.get(id) !== s || seq < s.lastCommittedSnapshotSeq) {
+      return;
+    }
+    if (applySnapshotInternal(id, snapshot, { fetchedAtPatchSeq })) {
+      s.lastCommittedSnapshotSeq = seq;
+    }
   } catch {
     // Keep existing rows when a background metadata refresh fails.
   }
@@ -422,8 +600,9 @@ async function refreshProjectBackgroundMetadata(
 
 /**
  * Re-syncs a project's background processes from the host. Keeps existing rows
- * visible while loading and discards late responses if the project or generation
- * changes before the response arrives.
+ * visible while loading and arbitrates against concurrent metadata refreshes
+ * using a unified snapshot sequence so older resync responses cannot overwrite
+ * newer committed snapshots or be misclassified as epoch resets.
  */
 export async function resyncProjectBackground(
   client: LycaonClient,
@@ -433,17 +612,51 @@ export async function resyncProjectBackground(
   if (!id) return;
   const s = state(id);
   const generation = ++s.generation;
-  s.revisions.clear();
-  s.floor = 0;
+  const seq = ++s.snapshotSeq;
+  const fetchedAtPatchSeq = s.patchSeq;
+  s.resyncInFlight = true;
+  s.resyncBuffer = [];
+  s.resyncBufferOverflowed = false;
   s.loading = true;
   s.error = null;
   publish(id);
   try {
     const snapshot = await client.listProjectBackgroundProcesses(id);
     if (states.get(id) !== s || s.generation !== generation) return;
-    applyProjectBackgroundSnapshot(id, snapshot);
+    if (seq < s.lastCommittedSnapshotSeq) {
+      s.resyncInFlight = false;
+      s.resyncBuffer = [];
+      s.resyncBufferOverflowed = false;
+      s.loading = false;
+      publish(id);
+      return;
+    }
+    const buffered = s.resyncBuffer;
+    const overflowed = s.resyncBufferOverflowed;
+    s.resyncInFlight = false;
+    s.resyncBuffer = [];
+    s.resyncBufferOverflowed = false;
+    if (
+      applySnapshotInternal(id, snapshot, {
+        allowEpochReset: true,
+        fetchedAtPatchSeq,
+      })
+    ) {
+      s.lastCommittedSnapshotSeq = seq;
+    }
+    for (const ev of buffered) {
+      if (ev.revision > snapshot.revision) {
+        applyEventToState(id, s, ev, false);
+      }
+    }
+    if (overflowed) {
+      void resyncProjectBackground(client, id);
+    }
   } catch (err) {
     if (states.get(id) !== s || s.generation !== generation) return;
+    s.resyncInFlight = false;
+    s.resyncBuffer = [];
+    s.resyncBufferOverflowed = false;
     s.loading = false;
     s.error = err instanceof Error ? err.message : String(err);
     publish(id);

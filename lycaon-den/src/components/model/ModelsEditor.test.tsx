@@ -91,13 +91,14 @@ function renderEditor(
   client: LycaonClient = mockClient(),
 ) {
   const appStore = createAppStore();
+  const project = wireProject("/tmp/demo");
   return render(() => (
     <ModelsEditor
-      projects={mockProjectsStore([wireProject("/tmp/demo")])}
+      projects={mockProjectsStore([project])}
       client={client}
       appStore={appStore}
       settingsStore={settingsStore}
-      projectDir="/tmp/demo"
+      projectId={project.id}
     />
   ));
 }

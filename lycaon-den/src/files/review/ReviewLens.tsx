@@ -199,16 +199,21 @@ export function ReviewLens(props: Props) {
     openFilesSurface({ kind: "diffs", projectId: props.projectId, address: { kind: "lens" } });
   };
 
+  const [storageError, setStorageError] = createSignal(false);
   const incompleteInventory = () => {
     if (shown().kind === "commit") return undefined;
     const inventory = storage()?.inventory;
     return inventory && !inventory.complete ? inventory : undefined;
   };
   const inventoryNote = createMemo(() =>
-    incompleteInventory()?.status === "error" ? null : incompleteInventory() ? "Indexing repository history in the background…" : null);
+    storageError() || incompleteInventory()?.status === "error"
+      ? null
+      : incompleteInventory()
+        ? "Indexing repository history in the background…"
+        : null);
   observeSurfaceFailure(
     { code: "files_inventory_unavailable", title: "Repository inventory unavailable", suggestedAction: "Recorded changes remain available; reopen Review to refresh." },
-    () => incompleteInventory()?.status === "error" && "Repository inventory could not be refreshed. Recorded changes remain available.",
+    () => (storageError() || incompleteInventory()?.status === "error") && "Repository inventory could not be refreshed. Recorded changes remain available.",
     () => props.projectId,
   );
 
@@ -218,16 +223,23 @@ export function ReviewLens(props: Props) {
     projectId: props.projectId,
     visible: props.visible !== false,
   }), ({ c, projectId, visible }) => {
+    setStorageError(false);
     if (!visible || !c) return;
     let disposed = false;
     void c.getProjectSourceStorage(projectId).then((next) => {
-      if (!disposed) setStorage(next);
-    }, () => undefined);
+      if (!disposed) {
+        setStorageError(false);
+        setStorage(next);
+      }
+    }, () => {
+      if (!disposed) setStorageError(true);
+    });
     requestScopeResolve(projectId);
     return () => { disposed = true; };
   });
 
   const inventoryPending = createMemo(() => {
+    if (storageError()) return false;
     const inventory = storage()?.inventory;
     return !!inventory && !inventory.complete && inventory.status !== "error";
   });
@@ -246,6 +258,7 @@ export function ReviewLens(props: Props) {
         void c.getProjectSourceStorage(projectId).then(
           (next) => {
             if (disposed) return;
+            setStorageError(false);
             setStorage(next);
             if (next.inventory.complete || next.inventory.status === "error") {
               requestScopeResolve(projectId);
@@ -256,8 +269,7 @@ export function ReviewLens(props: Props) {
           },
           () => {
             if (disposed) return;
-            delay = Math.min(delay * 2, INVENTORY_PROBE_MAX_MS);
-            probe();
+            setStorageError(true);
           },
         );
       }, delay);
@@ -361,25 +373,30 @@ export function ReviewLens(props: Props) {
     }
   };
 
+  let reviewLensDisposed = false;
+  onCleanup(() => { reviewLensDisposed = true; });
   const markUnseen = async (row: ReviewSeenRow) => {
     const c = props.client;
     if (!c) return;
+    const projectId = props.projectId;
     reviewedRequest++;
     setLoadingReviewed(null);
     try {
       await c.withdrawProjectSourcePresentation(
-        props.projectId,
+        projectId,
         row.fileId,
         row.throughOrdinal,
       );
     } catch (err) {
+      if (reviewLensDisposed || props.projectId !== projectId) return;
       // A newer look replaced this one; the refreshed list shows where it stands.
       const superseded =
         err instanceof LycaonApiError &&
         isApiErrorCodeSourcePresentationStale(err.code);
-      if (!superseded) reportSurfaceFailure(UNSEEN_FAILED, `Couldn’t mark ${row.basename} unseen.`, props.projectId);
+      if (!superseded) reportSurfaceFailure(UNSEEN_FAILED, `Couldn’t mark ${row.basename} unseen.`, projectId);
     }
-    requestScopeResolve(props.projectId);
+    if (reviewLensDisposed || props.projectId !== projectId) return;
+    requestScopeResolve(projectId);
   };
 
   const onListKeyDown = (event: KeyboardEvent) => {
@@ -388,8 +405,9 @@ export function ReviewLens(props: Props) {
     if (visible.length === 0) return;
     event.preventDefault();
     const at = visible.findIndex((row) => rowKey(row) === selected());
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const next = visible[(at + step + visible.length) % visible.length];
+    const next = at < 0
+      ? visible[event.key === "ArrowDown" ? 0 : visible.length - 1]
+      : visible[(at + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length];
     if (next) openRow(next, true);
   };
 

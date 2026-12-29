@@ -40,7 +40,29 @@ func commandDigest(action string, input any) (string, error) {
 	return action + ":" + hex.EncodeToString(digest[:]), nil
 }
 
-func (c saveCommitter) checkedSnapshotCommand(ctx context.Context, id, projectID string, in DocumentCommand, digest string) (*Document, bool, error) {
+// commandDigests computes the canonical receipt digest (excluding server-derived Turn)
+// and, when turn != 0, the exact pre-fix legacy digest that included Turn. Because
+// editor_replica_receipts has no stored turn column, legacy matching only replays
+// exact same-turn retries and fails closed on cross-turn retries of pre-fix receipts.
+func commandDigests(action string, canonical, original any, turn int) (digest, legacyDigest string, err error) {
+	digest, err = commandDigest(action, canonical)
+	if err != nil {
+		return "", "", err
+	}
+	if turn != 0 {
+		legacyDigest, err = commandDigest(action, original)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return digest, legacyDigest, nil
+}
+
+func matchesReceiptDigest(stored, canonical, legacy string) bool {
+	return stored == canonical || (legacy != "" && stored == legacy)
+}
+
+func (c saveCommitter) checkedSnapshotCommand(ctx context.Context, id, projectID string, in DocumentCommand, digest, legacyDigest string) (*Document, bool, error) {
 	s := c.s
 	if _, err := uuid.Parse(in.OperationID); err != nil {
 		return nil, false, ErrOperationConflict
@@ -51,7 +73,7 @@ func (c saveCommitter) checkedSnapshotCommand(ctx context.Context, id, projectID
 	}
 	receipt, err := s.store.replicaReceipt(ctx, id, in.OperationID)
 	if err == nil {
-		if receipt.InputDigest != digest {
+		if !matchesReceiptDigest(receipt.InputDigest, digest, legacyDigest) {
 			return nil, false, ErrOperationConflict
 		}
 		if err := s.replicaProjection(ctx, d, nil); err != nil {
@@ -100,11 +122,14 @@ func (c *SnapshotService) ReplaceSnapshot(ctx context.Context, id, projectID str
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(id))
 	defer unlock()
-	digest, err := commandDigest("replace", in)
+	// User affiliation turn is server-derived at admission; a retry may arrive in a later turn.
+	canonical := in
+	canonical.Turn = 0
+	digest, legacyDigest, err := commandDigests("replace", canonical, in, in.Turn)
 	if err != nil {
 		return nil, err
 	}
-	d, replayed, err := s.checkedSnapshotCommand(ctx, id, projectID, in.DocumentCommand, digest)
+	d, replayed, err := s.checkedSnapshotCommand(ctx, id, projectID, in.DocumentCommand, digest, legacyDigest)
 	if err != nil || replayed {
 		return d, err
 	}
@@ -137,11 +162,13 @@ func (c *SnapshotService) Discard(ctx context.Context, id, projectID string, in 
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(id))
 	defer unlock()
-	digest, err := commandDigest("discard", in)
+	canonical := in
+	canonical.Turn = 0
+	digest, legacyDigest, err := commandDigests("discard", canonical, in, in.Turn)
 	if err != nil {
 		return nil, err
 	}
-	d, replayed, err := s.checkedSnapshotCommand(ctx, id, projectID, in, digest)
+	d, replayed, err := s.checkedSnapshotCommand(ctx, id, projectID, in, digest, legacyDigest)
 	if err != nil || replayed {
 		return d, err
 	}
@@ -165,11 +192,13 @@ func (c *SnapshotService) Reload(ctx context.Context, p *project.Project, id str
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(id))
 	defer unlock()
-	digest, err := commandDigest("reload", in)
+	canonical := in
+	canonical.Turn = 0
+	digest, legacyDigest, err := commandDigests("reload", canonical, in, in.Turn)
 	if err != nil {
 		return nil, err
 	}
-	d, replayed, err := s.checkedSnapshotCommand(ctx, id, p.ID, in, digest)
+	d, replayed, err := s.checkedSnapshotCommand(ctx, id, p.ID, in, digest, legacyDigest)
 	if err != nil || replayed {
 		return d, err
 	}

@@ -1,4 +1,4 @@
-import { createEffect, createStore } from "solid-js";
+import { createEffect, createSignal, createStore, onCleanup } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { nextNumberedProviderLabel, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
@@ -33,6 +33,38 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const cards = new Map<string, ProviderCardDraft>();
   const [publishedCards, publishCard] = createStore<Record<string, ProviderCardDraft>>({});
   const validationVersions = new Map<string, number>();
+  let catalogVersion = 0;
+  let pendingAdd: {
+    id: string;
+    client: LycaonClient;
+    kind: string;
+    label: string;
+    baseUrl: string;
+    models: string[];
+    requireApiKey: boolean;
+    phase: "credential" | "reload";
+    committedCredentialHash: number | null;
+  } | null = null;
+  const [pendingAddStep, setPendingAddStep] = createSignal<"credential" | "reload" | null>(null);
+  const clearPendingAdd = () => {
+    pendingAdd = null;
+    setPendingAddStep(null);
+  };
+  const sameClient = (a: LycaonClient, b: LycaonClient) =>
+    a === b ||
+    (a.createProvider === b.createProvider &&
+      a.replaceProviderCredential === b.replaceProviderCredential);
+  const hashCredentialInput = (value: string): number => {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  };
+  const resetPendingAdd = () => {
+    clearPendingAdd();
+  };
   const readCard = (id: string) => {
     void publishedCards[id];
     return cards.get(id);
@@ -58,12 +90,16 @@ export function createProviderActions(options: ProviderActionsOptions) {
     );
   };
 
-  const refreshProviders = async () => {
-    const list = await client().listProviders();
-    settingsStore().actions.setProviders(list);
+  const refreshProviders = async (targetClient: LycaonClient = client()) => {
+    const version = ++catalogVersion;
+    const list = await targetClient.listProviders();
+    if (version === catalogVersion && sameClient(client(), targetClient)) {
+      settingsStore().actions.setProviders(list);
+    }
   };
 
   const onKindChange = (kind: string) => {
+    clearPendingAdd();
     const tmpl = kinds().find((k) => k.kind === kind);
     setForm({
       kind,
@@ -76,51 +112,152 @@ export function createProviderActions(options: ProviderActionsOptions) {
     });
   };
 
+  const sameModels = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((item, idx) => item === b[idx]);
+
   const addProvider = async () => {
-    const baseUrl = form().baseUrl.trim();
+    const startClient = client();
+    const currentForm = form();
+    const kind = currentForm.kind;
+    const baseUrl = currentForm.baseUrl.trim();
     const tmpl = selectedTemplate();
     const style = endpointStyle(tmpl?.endpoint_style);
     if (!tmpl || (style !== PROVIDER_ENDPOINT_STYLE.DERIVED && !(endpointEditable(style) && baseUrl))) return;
-    if (tmpl.requires_deployments && parseConfiguredModels(form().models).length === 0) return;
+    const configuredModels = tmpl.requires_deployments
+      ? parseConfiguredModels(currentForm.models)
+      : [];
+    const configuredModelIds = configuredModels.map((m) => m.id);
+    if (tmpl.requires_deployments && configuredModels.length === 0) return;
     if (providerEndpointError(tmpl.requires_account_id, baseUrl)) return;
-    const typedLabel = form().label.trim();
+    const typedLabel = currentForm.label.trim();
     const ids = existingIds();
-    const apiKey = form().apiKey.trim();
+    const apiKey = currentForm.apiKey.trim();
+    const requireApiKey =
+      tmpl?.api_key_optional || kindOffersCredentialChoice(tmpl)
+        ? currentForm.requireApiKey
+        : (tmpl?.requires_api_key ?? false);
 
+    if (pendingAdd && !sameClient(pendingAdd.client, startClient)) {
+      clearPendingAdd();
+    }
+
+    const activePending = pendingAdd;
+    if (activePending) {
+      const configMatches =
+        activePending.kind === kind &&
+        activePending.label === typedLabel &&
+        activePending.baseUrl === baseUrl &&
+        activePending.requireApiKey === requireApiKey &&
+        sameModels(activePending.models, configuredModelIds);
+      if (!configMatches) {
+        setForm({
+          busy: false,
+          error:
+            activePending.phase === "reload"
+              ? `Provider "${activePending.id}" is already saved; retry to finish refreshing the provider list, or close this dialog to edit its configuration.`
+              : `Provider "${activePending.id}" is already created; finish saving its credential with the original configuration, or close this dialog to edit it.`,
+        });
+        return;
+      }
+      if (activePending.phase === "reload" && apiKey.length > 0) {
+        const inputHash = hashCredentialInput(apiKey);
+        if (inputHash !== activePending.committedCredentialHash) {
+          setForm({
+            busy: false,
+            error: `Provider "${activePending.id}" is already saved; retry without changing the credential to finish refreshing the provider list, or close this dialog to update its credential.`,
+          });
+          return;
+        }
+      }
+    }
+
+    const resuming = activePending != null;
     let id: string;
     let label: string;
-    if (typedLabel) {
+    if (resuming) {
+      id = activePending.id;
+      label = typedLabel || id;
+    } else if (typedLabel) {
       id = uniqueProviderId(typedLabel, ids);
       label = typedLabel;
     } else {
-      label = nextNumberedProviderLabel(tmpl?.label || form().kind, providers());
+      label = nextNumberedProviderLabel(tmpl?.label || kind, providers());
       id = uniqueProviderId(label, ids);
     }
-    const requireApiKey =
-      tmpl?.api_key_optional || kindOffersCredentialChoice(tmpl)
-        ? form().requireApiKey
-        : (tmpl?.requires_api_key ?? false);
+
     setForm({ busy: true, error: undefined });
     try {
-      await client().createProvider({
-        id,
-        ...(style === PROVIDER_ENDPOINT_STYLE.DERIVED ? {} : { base_url: baseUrl }),
-        kind: form().kind,
-        label,
-        requires_api_key: requireApiKey,
-        ...(tmpl?.requires_deployments
-          ? { models: parseConfiguredModels(form().models) }
-          : {}),
-      });
-      if (apiKey) {
-        await client().replaceProviderCredential(id, apiKey);
+      if (!resuming) {
+        await startClient.createProvider({
+          id,
+          ...(style === PROVIDER_ENDPOINT_STYLE.DERIVED ? {} : { base_url: baseUrl }),
+          kind,
+          label,
+          requires_api_key: requireApiKey,
+          ...(tmpl?.requires_deployments ? { models: configuredModels } : {}),
+        });
+        if (!sameClient(client(), startClient)) {
+          return;
+        }
+        const nextPhase = apiKey ? "credential" : "reload";
+        pendingAdd = {
+          id,
+          client: startClient,
+          kind,
+          label: typedLabel,
+          baseUrl,
+          models: [...configuredModelIds],
+          requireApiKey,
+          phase: nextPhase,
+          committedCredentialHash: null,
+        };
+        setPendingAddStep(nextPhase);
       }
-      await refreshProviders();
+
+      if (pendingAdd && sameClient(pendingAdd.client, startClient) && pendingAdd.phase === "credential") {
+        if (apiKey) {
+          try {
+            await startClient.replaceProviderCredential(id, apiKey);
+          } catch (credErr) {
+            if (!sameClient(client(), startClient)) return;
+            try {
+              await refreshProviders(startClient);
+            } catch {
+              // Preserve primary credential failure.
+            }
+            setForm({
+              busy: false,
+              error: credErr instanceof Error ? credErr.message : String(credErr),
+            });
+            return;
+          }
+          if (!sameClient(client(), startClient)) return;
+          pendingAdd.committedCredentialHash = hashCredentialInput(apiKey);
+        }
+        pendingAdd.phase = "reload";
+        setPendingAddStep("reload");
+      }
+
+      if (!sameClient(client(), startClient)) return;
+      try {
+        await refreshProviders(startClient);
+      } catch (reloadErr) {
+        if (!sameClient(client(), startClient)) return;
+        setForm({
+          busy: false,
+          error: reloadErr instanceof Error ? reloadErr.message : String(reloadErr),
+        });
+        return;
+      }
+
+      if (!sameClient(client(), startClient)) return;
+      clearPendingAdd();
       setForm(emptyForm());
       setShowAddForm(false);
       notifyAddOpenChange?.(false);
       setSelectedId(id);
     } catch (err) {
+      if (!sameClient(client(), startClient)) return;
       setForm({ busy: false, error: err instanceof Error ? err.message : String(err) });
     }
   };
@@ -255,9 +392,14 @@ export function createProviderActions(options: ProviderActionsOptions) {
           : res.message ?? "Test failed",
       });
       if (typeof client().listProviders === "function") {
-        const list = await client().listProviders();
-        if (validationVersions.get(provider.id) === version) {
-          settingsStore().actions.setProviders(list);
+        const listVersion = ++catalogVersion;
+        try {
+          const list = await client().listProviders();
+          if (validationVersions.get(provider.id) === version && listVersion === catalogVersion) {
+            settingsStore().actions.setProviders(list);
+          }
+        } catch {
+          // Preserve the primary test outcome if secondary status refresh fails.
         }
       }
     } catch (err) {
@@ -279,6 +421,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     try {
       const updated = await client().refreshProviderModels(provider.id);
       if (validationVersions.get(provider.id) !== version) return;
+      catalogVersion += 1;
       settingsStore().actions.setProviders({
         providers: providers().map((p) => (p.id === updated.id ? updated : p)),
       });
@@ -320,6 +463,17 @@ export function createProviderActions(options: ProviderActionsOptions) {
 
   const observeProviders = () => {
     createEffect(
+      () => client(),
+      (current) => {
+        if (pendingAdd && !sameClient(pendingAdd.client, current)) {
+          clearPendingAdd();
+        }
+      },
+    );
+    onCleanup(() => {
+      clearPendingAdd();
+    });
+    createEffect(
       () => providers().map(provider => ({ provider, baseUrl: readCard(provider.id)?.baseUrl })),
       (catalog) => {
         for (const { provider, baseUrl } of catalog) {
@@ -335,5 +489,5 @@ export function createProviderActions(options: ProviderActionsOptions) {
       },
     );
   };
-  return { card, patchCard, onKindChange, addProvider, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
+  return { card, patchCard, onKindChange, addProvider, pendingAddStep, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
 }

@@ -105,7 +105,12 @@ export async function fetchCachedSourceSymbols(args: {
       retain(cache, key, symbols);
       return symbols;
     }).catch((error: unknown) => {
-      if (error instanceof LycaonApiError && isApiErrorCodeSourceAnalysisDegraded(error.code)) {
+      if (
+        !controller.signal.aborted &&
+        cache.flights.get(key) === next &&
+        error instanceof LycaonApiError &&
+        isApiErrorCodeSourceAnalysisDegraded(error.code)
+      ) {
         cache.failures.set(key, { error, until: Date.now() + 30_000 });
         while (cache.failures.size > 64) {
           const oldest = cache.failures.keys().next().value;

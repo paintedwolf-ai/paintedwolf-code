@@ -1300,4 +1300,58 @@ describe("selection identity across async rows", () => {
       });
     });
   });
+
+  it("distinguishes unavailable symbol lookup from genuine empty file without exposing raw errors", async () => {
+    const { openFilesBuffer, resetProjectFilesForTests } = await import("../../files/documents/project-files-buffer-lifecycle.ts");
+    const { applyFilesBufferLoad } = await import("../../files/documents/project-files-buffer-io.ts");
+    const { resetSourceSymbolsCacheForTests } = await import("../../files/source/source-symbols-cache.ts");
+    const rawDetail = "internal-sql-token-leak-500";
+    const list = vi.fn()
+      .mockRejectedValueOnce(new Error(rawDetail))
+      .mockResolvedValueOnce({ sha256: "sha-ui-empty", symbols: [], truncated: false });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));
+
+    const openFile = (pid: string, path: string, sha256: string) => {
+      const key = openFilesBuffer(pid, { rootId: "r1", rootLabel: "Repo", path, intent: "permanent" });
+      applyFilesBufferLoad(pid, key, {
+        file_id: `f-${pid}`, version_id: "", workspace_id: "ws", workspace_kind: "project",
+        path, content: "const x = 1;\n", sha256, encoding: "utf-8", writable: true,
+        over_limit: false, binary: false, size_bytes: 13,
+      });
+    };
+
+    try {
+      openFile("proj-ui-fail", "src/fail.ts", "sha-ui-fail");
+      openFile("proj-ui-empty", "src/empty.ts", "sha-ui-empty");
+
+      const [pid, setPid] = createSignal<string | null>("proj-ui-fail");
+      render(() => (
+        <Crossbar
+          open
+          seed="@"
+          originProjectId={pid()}
+          contributionActions={{ phase: "ready", commands: [] }}
+          onClose={vi.fn()}
+          onEscalate={vi.fn()}
+          onNavigateHit={vi.fn()}
+        />
+      ));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("unavailable");
+      });
+      const unavailableText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(unavailableText).not.toContain(rawDetail);
+
+      setPid("proj-ui-empty");
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("ready");
+      });
+      const emptyText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(emptyText).not.toBe(unavailableText);
+    } finally {
+      resetProjectFilesForTests();
+      resetSourceSymbolsCacheForTests();
+    }
+  });
 });

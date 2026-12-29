@@ -111,6 +111,36 @@ modelIndependentWebE2e.describe("activateProject helper boot-resume and identity
     expect(steps).toEqual(["nav-brand", "home-nav-all", "row-click", "target-mounted"]);
   });
 
+  modelIndependentWebE2e("activates a project directly from its Home card and waits for delayed nav identity", async ({ page }) => {
+    await page.setContent(`
+      <div data-testid="shell" data-contributions-ready="true">
+        <div id="stage">
+          <div data-testid="home-view">
+            <div data-testid="project-card-proj-direct">
+              <button type="button">Direct Project</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <script>
+        window.__directSteps = [];
+        const stage = document.getElementById('stage');
+        document.querySelector('[data-testid="project-card-proj-direct"] button').addEventListener('click', () => {
+          window.__directSteps.push('card-click');
+          setTimeout(() => {
+            window.__directSteps.push('direct-mounted');
+            stage.innerHTML = '<div data-testid="focused-project-nav" data-project-id="proj-direct">Direct</div>';
+          }, 30);
+        });
+      </script>
+    `);
+
+    await activateProject(page, "proj-direct");
+    await expect(page.locator('[data-testid="focused-project-nav"][data-project-id="proj-direct"]')).toBeVisible();
+    const steps = await page.evaluate(() => (window as unknown as { __directSteps: string[] }).__directSteps);
+    expect(steps).toEqual(["card-click", "direct-mounted"]);
+  });
+
   modelIndependentWebE2e("findProjectListRow preserves aria-current page control on Home All", async ({ page }) => {
     await page.setContent(`
       <div data-testid="shell" data-contributions-ready="true">

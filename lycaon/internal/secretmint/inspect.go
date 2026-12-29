@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -220,16 +221,34 @@ func (i *Inspector) inspectSQL(commandLine string) []Candidate {
 	return hits
 }
 
+func indexFoldEnd(s, pattern string) (int, bool) {
+	patRunes := utf8.RuneCountInString(pattern)
+	if patRunes == 0 {
+		return 0, false
+	}
+	offsets := make([]int, 0, len(s)+1)
+	for i := range s {
+		offsets = append(offsets, i)
+	}
+	offsets = append(offsets, len(s))
+	total := len(offsets) - 1
+	for r := 0; r+patRunes <= total; r++ {
+		if strings.EqualFold(s[offsets[r]:offsets[r+patRunes]], pattern) {
+			return offsets[r+patRunes], true
+		}
+	}
+	return 0, false
+}
+
 func quotedAfter(s, pattern string) (string, bool) {
 	if pattern == "" {
 		return "", false
 	}
-	lower := strings.ToLower(s)
-	idx := strings.Index(lower, strings.ToLower(pattern))
-	if idx < 0 {
+	end, ok := indexFoldEnd(s, pattern)
+	if !ok {
 		return "", false
 	}
-	rest := s[idx+len(pattern):]
+	rest := s[end:]
 	for i := 0; i < len(rest); i++ {
 		c := rest[i]
 		if c != '\'' && c != '"' {

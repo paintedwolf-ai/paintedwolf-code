@@ -3,6 +3,7 @@ import {
   abandonFileTabTransfer,
   beginFileTabTransfer,
   commitFileTabTransfer,
+  itemWindowInventoryReady,
   itemWindowViews,
   listenFileTabTransfer,
   readyFileTabTransfer,
@@ -68,6 +69,108 @@ describe("window registry mirror", () => {
     expect(host.listen).toHaveBeenCalledTimes(2);
     stop(); stop = undefined;
     expect(unlisten).toHaveBeenCalledOnce();
+  });
+
+  it("retains the live subscription when an event arrives before initial list rejection", async () => {
+    let deliver: (event: { payload: ItemWindowView[] }) => void = () => {};
+    const unlisten = vi.fn();
+    host.listen.mockImplementationOnce(async (_event, handler) => {
+      deliver = handler;
+      return unlisten;
+    });
+    let rejectList: (err: Error) => void = () => {};
+    host.invoke.mockImplementationOnce(() => new Promise((_res, rej) => { rejectList = rej; }));
+
+    const first = startItemWindowViewMirror();
+    const second = startItemWindowViewMirror();
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenCalledOnce());
+
+    const live: ItemWindowView[] = [{ label: "file:1", title: "live.ts", viewNumber: 1, kind: "file", projectId: "p" }];
+    deliver({ payload: live });
+    rejectList(new Error("initial list failed"));
+
+    const stopFirst = await first;
+    const stopSecond = await second;
+    expect(itemWindowInventoryReady()).toBe(true);
+    expect(itemWindowViews()).toEqual(live);
+    expect(unlisten).not.toHaveBeenCalled();
+
+    const later: ItemWindowView[] = [{ label: "file:2", title: "later.ts", viewNumber: 2, kind: "file", projectId: "p" }];
+    deliver({ payload: later });
+    expect(itemWindowViews()).toEqual(later);
+    expect(host.listen).toHaveBeenCalledOnce();
+
+    stopFirst();
+    expect(unlisten).not.toHaveBeenCalled();
+    expect(itemWindowInventoryReady()).toBe(true);
+
+    stopSecond();
+    expect(unlisten).toHaveBeenCalledOnce();
+    expect(itemWindowInventoryReady()).toBe(false);
+
+    // Late callbacks after final release are ignored.
+    deliver({ payload: [{ label: "file:3", title: "stale.ts", viewNumber: 3, kind: "file", projectId: "p" }] });
+    expect(itemWindowViews()).toEqual(later);
+    expect(itemWindowInventoryReady()).toBe(false);
+  });
+
+  it("cleans up, rejects, and recovers cleanly when initial list fails with no live event", async () => {
+    const unlisten1 = vi.fn();
+    host.listen.mockResolvedValueOnce(unlisten1);
+    host.invoke.mockRejectedValueOnce(new Error("list failed"));
+
+    await expect(startItemWindowViewMirror()).rejects.toThrow("list failed");
+    expect(unlisten1).toHaveBeenCalledOnce();
+    expect(itemWindowInventoryReady()).toBe(false);
+
+    let deliver2: (event: { payload: ItemWindowView[] }) => void = () => {};
+    const unlisten2 = vi.fn();
+    host.listen.mockImplementationOnce(async (_event, handler) => {
+      deliver2 = handler;
+      return unlisten2;
+    });
+    const initial: ItemWindowView[] = [{ label: "file:4", title: "recovered.ts", viewNumber: 4, kind: "file", projectId: "p" }];
+    host.invoke.mockResolvedValueOnce(initial);
+
+    stop = await startItemWindowViewMirror();
+    expect(itemWindowInventoryReady()).toBe(true);
+    expect(itemWindowViews()).toEqual(initial);
+
+    const next: ItemWindowView[] = [{ label: "file:5", title: "next.ts", viewNumber: 5, kind: "file", projectId: "p" }];
+    deliver2({ payload: next });
+    expect(itemWindowViews()).toEqual(next);
+    expect(host.listen).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases the subscription when disposed while listener registration is still pending", async () => {
+    let resolveListen: (unlisten: () => void) => void = () => {};
+    let deliver: (event: { payload: ItemWindowView[] }) => void = () => {};
+    const unlisten = vi.fn();
+    host.listen.mockImplementationOnce((_event, handler) => new Promise((resolve) => {
+      deliver = handler;
+      resolveListen = resolve;
+    }));
+    host.invoke.mockResolvedValueOnce([{ label: "file:6", title: "late.ts", viewNumber: 6, kind: "file", projectId: "p" }]);
+
+    // Public disposal pattern used by shell-navigation-sinks when unmounted before startup resolves.
+    let disposed = false;
+    let activeStop: (() => void) | undefined;
+    const startup = startItemWindowViewMirror().then((release) => {
+      if (disposed) release();
+      else activeStop = release;
+    });
+
+    disposed = true;
+    resolveListen(unlisten);
+    await startup;
+
+    expect(activeStop).toBeUndefined();
+    expect(unlisten).toHaveBeenCalledOnce();
+    expect(itemWindowInventoryReady()).toBe(false);
+
+    // Late callback after release does not mark inventory ready.
+    deliver({ payload: [{ label: "file:7", title: "ghost.ts", viewNumber: 7, kind: "file", projectId: "p" }] });
+    expect(itemWindowInventoryReady()).toBe(false);
   });
 
   it("forwards native file tab transfer lifecycle commands and settlement events", async () => {

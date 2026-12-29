@@ -23,29 +23,18 @@ import {
   isComposerSendBlocked,
   type ComposerBlockReason,
 } from "../../chat/composer/composer-rules.ts";
-import { composerDraftForSession, flushComposerDraftsToDisk } from "../../chat/composer/composer-drafts.ts";
+import { composerDraftForSession } from "../../chat/composer/composer-drafts.ts";
 import type { CoordinatorVisionSupport } from "../../chat/composer/composer-vision.ts";
-import { clearRevealHighlight } from "../../chat/transcript/presentation/reveal-highlight.ts";
 import {
-  attachmentTurnBytes,
   attachPastedFiles,
   composerAttachmentCapabilities,
-  rejectMessageForCode,
 } from "../../chat/composer/composer-attachments.ts";
-import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
   acquireComposerDocumentLease,
-  consumeComposerDocument,
-  removeComposerDocumentAttachment,
-  stageComposerMutation,
   updateComposerDocumentDraft,
 } from "../../chat/composer/composer-document-store.ts";
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
-import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
 import type {
-  PromptAttachmentPart,
-  PromptReferencePart,
-  PromptSecretReferencePart,
   SessionStatus,
   TurnClock,
   WorkflowRun,
@@ -60,7 +49,7 @@ import { chromeProps } from "../../styling/ui-chrome.ts";
 import { ExternalContentBadge } from "../nav/ExternalContentBadge.tsx";
 import { createSettledVisibility } from "../../chat/composer/composer-status-settle.ts";
 import { openInSearch } from "../../search/search-nav.ts";
-import { exitRecall, recordSentPrompt } from "../../chat/composer/prompt-recall.ts";
+import { exitRecall } from "../../chat/composer/prompt-recall.ts";
 import { externalContentSearchQuery } from "../../chat/untrusted/untrusted-content-copy.ts";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -80,20 +69,15 @@ import {
 import { ComposerAttachmentStrip } from "./ComposerAttachmentStrip.tsx";
 import { createFadingInputHint } from "../../ui/fading-input-hint.ts";
 import { fitDraftHeight, useComposerDraftSizing } from "./useComposerDraftSizing.ts";
+import {
+  useComposerSubmission,
+  type ComposerSendPayload,
+  type ComposerSendResult,
+} from "./useComposerSubmission.ts";
+
+export type { ComposerSendPayload, ComposerSendResult };
 
 let nextSlashListboxId = 0;
-
-export type ComposerSendPayload = {
-  recoveryContinuationId?: string;
-  recovery?: import("../../api/types.ts").PromptRecovery;
-  text: string;
-  attachments?: PromptAttachmentPart[];
-  references?: PromptReferencePart[];
-  secrets?: PromptSecretReferencePart[];
-  /** Fires after the pending submission is visible. */
-  onPendingSend?: (destination: "transcript" | "queue") => void;
-  attachmentLabels?: readonly string[];
-};
 
 type Props = {
   sidecarStatus: SidecarStatus;
@@ -115,8 +99,8 @@ type Props = {
   pauseHint?: string | null;
   /** Host-reported image support for the active model. */
   visionSupport?: CoordinatorVisionSupport;
-  /** False keeps the draft after submission. */
-  onSend: (payload: ComposerSendPayload) => boolean | void | Promise<boolean | void>;
+  /** False or `{ consumed: "none" }` keeps the draft; `{ consumed: "text-only" }` preserves staged attachments. */
+  onSend: (payload: ComposerSendPayload) => ComposerSendResult | Promise<ComposerSendResult>;
   /** A local prompt already has its pending transcript row. */
   pendingTranscriptSend?: boolean;
   streaming?: boolean;
@@ -126,6 +110,8 @@ type Props = {
   askPending?: boolean;
   /** A staged ask choice arms Send. */
   askAnswerReady?: boolean;
+  /** Identifies choice controls belonging to this composer's active ask dock. */
+  askChoiceEnterTarget?: ((target: EventTarget | null) => boolean) | null;
   /** One pending approval controls Send. */
   approvalRedirect?: boolean;
   activityLabel?: string;
@@ -329,22 +315,27 @@ export function Composer(props: Props) {
     revision: () => `${props.projectId}:${props.sidecarStatus}`,
   });
 
-  // Plain prompts overlap; decision sends serialize.
-  const pendingSubmissions = new Map<string, number>();
-  // Each draft maps to one active submission.
-  const inFlightDrafts = new Map<string, Set<string>>();
-  const [pendingSubmissionVersion, setPendingSubmissionVersion] = createSignal(0);
-  const submitPending = () => {
-    pendingSubmissionVersion();
-    return (pendingSubmissions.get(destinationKey()) ?? 0) > 0;
-  };
-  const bumpSubmitPending = (target: ChatDestination, delta: 1 | -1) => {
-    const targetKey = destinationKey(target);
-    const next = (pendingSubmissions.get(targetKey) ?? 0) + delta;
-    if (next <= 0) pendingSubmissions.delete(targetKey);
-    else pendingSubmissions.set(targetKey, next);
-    setPendingSubmissionVersion((version) => version + 1);
-  };
+  /** Each decision accepts one submission at a time. */
+  const decisionSend = () => Boolean(props.askPending || props.approvalRedirect);
+
+  const { submitPending, isSubmitBlockedFor, submit } = useComposerSubmission({
+    sessionId: () => props.sessionId,
+    destination,
+    destinationKey,
+    currentDraft: () => inputRef?.value ?? text(),
+    sendableAttachments,
+    hasRejectChips,
+    hasPastedTextUploads,
+    sendBlocked,
+    decisionSend,
+    askAnswerReady: () => Boolean(props.askAnswerReady),
+    emptySubmitEnabled: () => Boolean(props.emptySubmitEnabled),
+    onSend: (payload) => props.onSend(payload),
+    setComposerError,
+    replaceText,
+    clearDraft,
+    growDraft,
+  });
 
   // Distinguishes this composer from other focus claimants.
   const focusClaim = {};
@@ -367,10 +358,7 @@ export function Composer(props: Props) {
     text().trim().length > 0 ||
     sendableAttachments().length > 0 ||
     Boolean(props.askAnswerReady);
-  const hasSendableDraft = () =>
-    hasDraftContent() || Boolean(props.emptySubmitEnabled);
   const submitHeld = () => sendBlocked() || hasRejectChips() || hasPastedTextUploads();
-  const canSubmit = () => !submitHeld() && hasSendableDraft();
   // An armed empty submit does not displace Stop.
   const showStopAsPrimary = () =>
     liveDesired() &&
@@ -381,8 +369,6 @@ export function Composer(props: Props) {
   /** A staged ask selection arms Send with an empty draft. */
   const sendArmedByAsk = () =>
     Boolean(props.askPending && props.askAnswerReady) && !sendBlocked();
-  /** Each decision accepts one submission at a time. */
-  const decisionSend = () => Boolean(props.askPending || props.approvalRedirect);
   const stopTitle = () =>
     props.stopping
       ? "Stopping…"
@@ -400,7 +386,10 @@ export function Composer(props: Props) {
     });
   };
   /** A staged choice keeps focus on its control, so it arms Enter for the displayed chat only. */
-  const holdsAskSend = () => presence() === "active" && sendArmedByAsk();
+  const holdsAskSend = () =>
+    presence() === "active" &&
+    sendArmedByAsk() &&
+    Boolean(props.askChoiceEnterTarget);
 
 
   const openExternalContentSearch = () => {
@@ -411,143 +400,12 @@ export function Composer(props: Props) {
     openInSearch(projectId, query);
   };
 
-  const submit = async () => {
-    const submittedDestination = destination();
-    const submittedKey = destinationKey(submittedDestination);
-    if (decisionSend() && (pendingSubmissions.get(submittedKey) ?? 0) > 0) {
-      return;
-    }
-    const submittedDraft = inputRef?.value ?? text();
-    if (inFlightDrafts.get(submittedKey)?.has(submittedDraft)) return;
-    const value = submittedDraft.trim();
-    const pending = sendableAttachments();
-    const submittedAttachmentIDs = attachments().map((attachment) => attachment.id).join("\0");
-    // A ready ask selection sends on its own; the message field may stay empty.
-    if (
-      (!value && pending.length === 0 && !props.askAnswerReady && !props.emptySubmitEnabled) ||
-      sendBlocked()
-    ) {
-      return;
-    }
-    if (hasRejectChips()) {
-      setComposerError(submittedDestination, "Remove unsupported attachments before sending");
-      return;
-    }
-    if (!inlineTextWithinLimit(value, composerAttachmentCapabilities())) {
-      setComposerError(submittedDestination, INLINE_TEXT_TOO_LARGE_MESSAGE);
-      return;
-    }
-    const pendingBytes = attachmentTurnBytes(pending);
-    // Restored chips defer unknown limits to host validation at send time.
-    const capabilities = composerAttachmentCapabilities();
-    if (
-      pendingBytes > 0 &&
-      capabilities &&
-      (capabilities.max_turn_bytes <= 0 || pendingBytes > capabilities.max_turn_bytes)
-    ) {
-      setComposerError(submittedDestination, rejectMessageForCode("attachment_too_large"));
-      return;
-    }
-    clearRevealHighlight();
-    const { attachments: attachParts, references, secrets } =
-      promptPartsFromPendingAttachments(pending);
-    // Release only the submitted draft and attachments.
-    let eagerCleared = false;
-    const eagerClear = () => {
-      if (eagerCleared) return;
-      eagerCleared = true;
-      recordSentPrompt(submittedDestination.sessionId, value);
-      if (
-        composerDraftForSession(submittedDestination.sessionId) === submittedDraft
-      ) {
-        updateComposerDocumentDraft(submittedDestination, "");
-        void flushComposerDraftsToDisk();
-        if (props.sessionId === submittedDestination.sessionId) {
-          replaceText("");
-          clearDraft();
-        }
-      }
-      for (const attachment of pending) {
-        void removeComposerDocumentAttachment(submittedDestination, attachment.id);
-      }
-      setComposerError(submittedDestination, null);
-    };
-    // Restore a failed send only when no newer input exists.
-    const restoreDraft = () => {
-      if (!eagerCleared) return;
-      if (
-        value &&
-        composerDraftForSession(submittedDestination.sessionId) === ""
-      ) {
-        updateComposerDocumentDraft(submittedDestination, submittedDraft);
-        if (props.sessionId === submittedDestination.sessionId) {
-          replaceText(submittedDraft);
-          queueMicrotask(growDraft);
-        }
-      }
-      if (pending.length > 0) {
-        void stageComposerMutation(submittedDestination, pending);
-      }
-    };
-    bumpSubmitPending(submittedDestination, 1);
-    const inFlight = inFlightDrafts.get(submittedKey) ?? new Set<string>();
-    inFlight.add(submittedDraft);
-    inFlightDrafts.set(submittedKey, inFlight);
-    try {
-      const keepDraft =
-        (await props.onSend({
-          text: value,
-          attachments: attachParts.length > 0 ? attachParts : undefined,
-          references: references.length > 0 ? references : undefined,
-          secrets: secrets.length > 0 ? secrets : undefined,
-          onPendingSend: eagerClear,
-          attachmentLabels:
-            pending.length > 0 ? pending.map((a) => a.name) : undefined,
-        })) === false;
-      if (keepDraft) {
-        restoreDraft();
-        return;
-      }
-      if (eagerCleared) return;
-
-      // Non-prompt sends clear after resolution.
-      recordSentPrompt(submittedDestination.sessionId, value);
-      const draftUnchanged =
-        composerDraftForSession(submittedDestination.sessionId) === submittedDraft;
-      const attachmentsUnchanged =
-        pendingAttachmentsForSession(submittedDestination.sessionId)
-          .map((attachment) => attachment.id)
-          .join("\0") === submittedAttachmentIDs;
-      if (!draftUnchanged || !attachmentsUnchanged) return;
-
-      if (props.sessionId === submittedDestination.sessionId) replaceText("");
-      void consumeComposerDocument(submittedDestination).catch((error) => {
-        setComposerError(
-          submittedDestination,
-          error instanceof Error
-            ? error.message
-            : "Message sent, but its staged composer state could not be cleared.",
-        );
-      });
-      setComposerError(submittedDestination, null);
-      if (props.sessionId === submittedDestination.sessionId) clearDraft();
-    } catch {
-      restoreDraft();
-      setComposerError(submittedDestination, "Message could not be sent. Try again.");
-    } finally {
-      inFlight.delete(submittedDraft);
-      if (inFlight.size === 0) inFlightDrafts.delete(submittedKey);
-      bumpSubmitPending(submittedDestination, -1);
-    }
-  };
-
   // The focus event claims keyboard commands before another event can dispatch.
   let focused = false;
-  let askArmed = false;
   let removeSend: (() => void) | undefined;
   let removeEditingCommands: (() => void) | undefined;
   const syncSendHandler = () => {
-    if (focused || askArmed) {
+    if (focused) {
       removeSend ??= registerCommandHandler("composer.send", () => { void submit(); });
     } else {
       removeSend?.();
@@ -574,11 +432,21 @@ export function Composer(props: Props) {
     }
     setComposerFocused(next, focusClaim);
   };
-  createEffect(holdsAskSend, armed => {
-    askArmed = armed;
-    setAskSendArmed(armed, focusClaim);
-    syncSendHandler();
-  });
+  createEffect(
+    () => ({
+      armed: holdsAskSend(),
+      target: props.askChoiceEnterTarget ?? null,
+    }),
+    ({ armed, target }) => {
+      if (armed && target) {
+        setAskSendArmed(true, focusClaim, target, () => {
+          void submit();
+        });
+      } else {
+        setAskSendArmed(false, focusClaim);
+      }
+    },
+  );
   const detachListener = attachDispatcher();
   onCleanup(() => {
     detachListener();
@@ -831,7 +699,7 @@ export function Composer(props: Props) {
                     class={["den-composer-send den-quiet-icon-btn", { "den-composer-send--armed": sendArmedByAsk() }]}
                     data-armed={sendArmedByAsk() ? "" : undefined}
                     data-testid="composer-send"
-                    disabled={(decisionSend() && submitPending()) || !canSubmit()}
+                    disabled={isSubmitBlockedFor(text(), sendableAttachments().length) || hasRejectChips()}
                     onClick={() => void submit()}
                     aria-label={
                       props.askPending
