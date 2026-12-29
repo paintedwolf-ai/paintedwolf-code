@@ -18,8 +18,14 @@ const gitBranchListMax = 200
 // gitCommandFailed answers a refused git command with host copy; git's own
 // output stays in the log because it can carry remote URLs and paths.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
-	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
-	s.responses.Fail(w, code, message)
+	s.gitCommandFailedDetails(w, r, code, nil, message, err)
+}
+
+func (s *Handler) gitCommandFailedDetails(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, details map[string]any, message string, err error) {
+	if s.responses.Logger != nil {
+		s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
+	}
+	s.responses.FailDetails(w, code, details, message)
 }
 
 // HandleGitBranches lists the repository's local branches for the Git tab picker.
@@ -295,7 +301,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "push":
 		if err := mgr.Stash(ctx, target.Repo.Toplevel, req.Message); err != nil {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not stash the changes.", err)
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": "push"}, "Git could not stash the changes.", err)
 			return
 		}
 	case "apply", "drop":
@@ -306,7 +312,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			ReinstateIndex: req.ReinstateIndex,
 		})
 		if err != nil || res.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not update the stash.", err)
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": action}, "Git could not update the stash.", err)
 			return
 		}
 	case "pop":
@@ -314,22 +320,33 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 		if ref == "" {
 			ref = "stash@{0}"
 		}
+		// Resolve once so an interleaved stash cannot shift the target dropped after apply.
+		oid, err := git.ResolveOptionalObject(ctx, target.Repo.Toplevel, ref)
+		if err != nil || oid == "" {
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": "pop"}, "Git could not pop the stash.", err)
+			return
+		}
 		applied, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
 			Kind:           "stash",
 			Action:         "apply",
-			Ref:            ref,
+			Ref:            oid,
 			ReinstateIndex: req.ReinstateIndex,
 		})
 		if err != nil || applied.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not pop the stash.", err)
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": "pop"}, "Git could not pop the stash.", err)
 			return
 		}
 		if dropped, dErr := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
 			Kind:   "stash",
 			Action: "drop",
-			Ref:    ref,
+			Ref:    oid,
 		}); dErr != nil || dropped.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git applied the stash, then could not drop the stash entry.", dErr)
+			s.writeMutationGuardOrCommandErrorDetails(
+				w, r, wire.ApiErrorCodeGitStashFailed,
+				map[string]any{"action": "pop", "completed_step": "apply"},
+				"Git applied the stash, then could not drop the stash entry.",
+				dErr,
+			)
 			return
 		}
 	default:

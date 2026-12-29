@@ -1,0 +1,237 @@
+package gitadmin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/board"
+	lyexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/usernotice"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type stubProjectRegistry struct {
+	project.Registry
+	project *project.Project
+}
+
+func (r *stubProjectRegistry) Get(_ context.Context, id string) (*project.Project, error) {
+	if r.project != nil && r.project.ID == id {
+		return r.project, nil
+	}
+	return nil, project.ErrNotFound
+}
+
+func runGitCmd(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(lyexec.InheritedEnviron(),
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func initRealGitRepoForTest(t *testing.T) (string, *git.Manager) {
+	t.Helper()
+	dir := t.TempDir()
+	mgr := git.NewManager()
+	testutil.FailErr(t, "git init", mgr.Init(t.Context(), dir))
+	testutil.FailErr(t, "write seed", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("seed\n"), 0o644))
+	runGitCmd(t, dir, "add", "base.txt")
+	runGitCmd(t, dir, "commit", "-m", "initial")
+	return dir, mgr
+}
+
+func loadNoticeCatalogForTest(t *testing.T) *usernotice.Catalog {
+	t.Helper()
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load user notices", err)
+	return usernotice.NewCatalog(cfg)
+}
+
+func postStashRequest(t *testing.T, h *Handler, projID, repoID string, payload wire.GitStashRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	testutil.FailErr(t, "marshal stash request", err)
+	req := httptest.NewRequest(http.MethodPost, "/v1/projects/"+projID+"/git/repos/"+repoID+"/stash", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", projID)
+	rctx.URLParams.Add("repo_id", repoID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	h.HandleGitStash(w, req)
+	return w
+}
+
+func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+
+	// Push stash A (modifies base.txt).
+	testutil.FailErr(t, "write A", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("from-stash-A\n"), 0o644))
+	testutil.FailErr(t, "stash A", mgr.Stash(t.Context(), dir, "stash-A"))
+
+	oidA, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
+	testutil.FailErr(t, "resolve stash A", err)
+	if oidA == "" {
+		t.Fatal("expected resolved OID for stash A")
+	}
+
+	// Apply stash A using its resolved OID.
+	applied, err := mgr.Operate(t.Context(), dir, git.OperationRequest{
+		Kind:   "stash",
+		Action: "apply",
+		Ref:    oidA,
+	})
+	testutil.FailErr(t, "apply stash A by OID", err)
+	if applied.Status == git.OperationFailed {
+		t.Fatalf("apply stash A failed: %+v", applied)
+	}
+
+	// Simulate another process stashing new work in between apply and drop.
+	testutil.FailErr(t, "write B", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("from-stash-B\n"), 0o644))
+	runGitCmd(t, dir, "add", "other.txt")
+	runGitCmd(t, dir, "stash", "push", "-m", "stash-B", "--", "other.txt")
+
+	oidB, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
+	testutil.FailErr(t, "resolve stash B", err)
+	if oidB == "" || oidB == oidA {
+		t.Fatalf("expected distinct stash B OID at stash@{0}, got oidA=%q oidB=%q", oidA, oidB)
+	}
+
+	// Dropping by the resolved OID must drop stash A (now stash@{1}) and keep stash B (stash@{0}).
+	dropped, err := mgr.Operate(t.Context(), dir, git.OperationRequest{
+		Kind:   "stash",
+		Action: "drop",
+		Ref:    oidA,
+	})
+	testutil.FailErr(t, "drop stash A by OID", err)
+	if dropped.Status == git.OperationFailed {
+		t.Fatalf("drop stash A failed: %+v", dropped)
+	}
+
+	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
+	testutil.FailErr(t, "list stashes", err)
+	if len(remaining) != 1 || remaining[0].OID != oidB {
+		t.Fatalf("remaining stashes = %+v, want only stash B (%s)", remaining, oidB)
+	}
+
+	gotBase, err := os.ReadFile(filepath.Join(dir, "base.txt"))
+	testutil.FailErr(t, "read base.txt", err)
+	if string(gotBase) != "from-stash-A\n" {
+		t.Fatalf("base.txt = %q, want stash A content", string(gotBase))
+	}
+}
+
+func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-stash",
+		Name:  "Stash",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), []git.RootSpec{{ID: "root-1", Label: "main", Path: dir}})
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+	repoID := repos[0].ID
+	catalog := loadNoticeCatalogForTest(t)
+	h := &Handler{
+		ProjectRegistry: &stubProjectRegistry{project: proj},
+		Board:           &board.SnapshotBuilder{Git: mgr},
+		git:             mgr,
+		responses:       &httpio.Responder{Notices: catalog, Logger: slog.Default()},
+	}
+
+	decodeErr := func(t *testing.T, w *httptest.ResponseRecorder) wire.ErrorResponse {
+		t.Helper()
+		var body wire.ErrorResponse
+		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &body))
+		if body.Code != wire.ApiErrorCodeGitStashFailed {
+			t.Fatalf("code = %q, want %q (status=%d body=%s)", body.Code, wire.ApiErrorCodeGitStashFailed, w.Code, w.Body.String())
+		}
+		return body
+	}
+
+	// 1. apply failure carries action=apply and renders apply-specific notice.
+	applyBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
+		Action: "apply",
+		Ref:    "stash@{99}",
+	}))
+	if applyBody.Details["action"] != "apply" || applyBody.Details["completed_step"] != nil {
+		t.Fatalf("apply details = %#v, want action=apply without completed_step", applyBody.Details)
+	}
+
+	// 2. drop failure carries action=drop and renders drop-specific notice.
+	dropBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
+		Action: "drop",
+		Ref:    "stash@{99}",
+	}))
+	if dropBody.Details["action"] != "drop" || dropBody.Details["completed_step"] != nil {
+		t.Fatalf("drop details = %#v, want action=drop without completed_step", dropBody.Details)
+	}
+
+	// 3. pop failure before apply carries action=pop without completed_step.
+	popBeforeApplyBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
+		Action: "pop",
+		Ref:    "stash@{99}",
+	}))
+	if popBeforeApplyBody.Details["action"] != "pop" || popBeforeApplyBody.Details["completed_step"] != nil {
+		t.Fatalf("pop-before-apply details = %#v, want action=pop without completed_step", popBeforeApplyBody.Details)
+	}
+
+	// 4. pop where apply succeeds and drop fails in a real repository:
+	// pre-creating .git/refs/stash.lock allows git stash apply (read-only on refs/stash)
+	// while causing git stash drop (which updates refs/stash) to fail.
+	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("popped-content\n"), 0o644))
+	testutil.FailErr(t, "create stash", mgr.Stash(t.Context(), dir, "pop-target"))
+
+	lockPath := filepath.Join(dir, ".git", "refs", "stash.lock")
+	testutil.FailErr(t, "create stash.lock", os.WriteFile(lockPath, []byte("lock"), 0o600))
+	t.Cleanup(func() { _ = os.Remove(lockPath) })
+
+	popAfterApplyBody := decodeErr(t, postStashRequest(t, h, proj.ID, repoID, wire.GitStashRequest{
+		Action: "pop",
+	}))
+	if popAfterApplyBody.Details["action"] != "pop" || popAfterApplyBody.Details["completed_step"] != "apply" {
+		t.Fatalf("pop-after-apply details = %#v, want action=pop and completed_step=apply", popAfterApplyBody.Details)
+	}
+
+	// Verify the working tree actually received the applied stash changes.
+	gotBase, err := os.ReadFile(filepath.Join(dir, "base.txt"))
+	testutil.FailErr(t, "read base.txt after partial pop", err)
+	if string(gotBase) != "popped-content\n" {
+		t.Fatalf("base.txt = %q, want applied stash content", string(gotBase))
+	}
+
+	// Rendered notices must distinguish push, apply, drop, pop-failed, and pop-applied-drop-failed.
+	pushNotice := catalog.RenderWire(string(wire.ApiErrorCodeGitStashFailed), map[string]any{"action": "push"})
+	if applyBody.Message == pushNotice.Message || dropBody.Message == pushNotice.Message {
+		t.Fatalf("apply/drop reused push notice: push=%q apply=%q drop=%q", pushNotice.Message, applyBody.Message, dropBody.Message)
+	}
+	if popAfterApplyBody.Message == pushNotice.Message || popAfterApplyBody.Message == popBeforeApplyBody.Message {
+		t.Fatalf("partial pop did not distinguish applied-then-drop-failed: %q", popAfterApplyBody.Message)
+	}
+	if strings.Contains(popAfterApplyBody.Message, "save the working changes") {
+		t.Fatalf("partial pop still claims stash save failed: %q", popAfterApplyBody.Message)
+	}
+}
