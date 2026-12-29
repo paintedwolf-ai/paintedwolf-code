@@ -628,3 +628,41 @@ func TestEnsureManagedRetriesTransientStatusesAndFailsFastOn404(t *testing.T) {
 		}
 	})
 }
+
+func TestEnsureManagedRefusesIncompleteArchiveBeforePublishing(t *testing.T) {
+	plat, err := cftPlatform()
+	if err != nil {
+		t.Skip(err)
+	}
+
+	// Build a zip with the executable but missing icudtl.dat so installReady fails.
+	var buf strings.Builder
+	zw := zip.NewWriter(&buf)
+	hdr := &zip.FileHeader{Name: "chrome-headless-shell-plat/" + headlessShellName(), Method: zip.Deflate}
+	hdr.SetMode(0o755)
+	w, err := zw.CreateHeader(hdr)
+	testutil.FailErr(t, "create zip entry", err)
+	_, err = w.Write([]byte("#!/bin/sh\nexit 0\n"))
+	testutil.FailErr(t, "write zip entry", err)
+	testutil.FailErr(t, "close zip", zw.Close())
+
+	zipBytes := []byte(buf.String())
+	pinFixtureHash(t, plat, zipBytes)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(zipBytes)
+	}))
+	t.Cleanup(srv.Close)
+	prev := chromeForTestingBase
+	chromeForTestingBase = srv.URL + "/chrome-for-testing-public"
+	t.Cleanup(func() { chromeForTestingBase = prev })
+	t.Setenv(EnvBrowserBin, "")
+	t.Setenv(EnvBrowserSkipDownload, "0")
+
+	cache := t.TempDir()
+	if path, err := ensureManaged(context.Background(), cache, fastDownloadRetry()); err == nil {
+		t.Fatalf("ensureManaged succeeded on archive missing icudtl.dat: %s", path)
+	}
+	if _, err := os.Stat(managedRoot(cache)); !os.IsNotExist(err) {
+		t.Fatalf("incomplete browser install was published to %s (err=%v)", managedRoot(cache), err)
+	}
+}

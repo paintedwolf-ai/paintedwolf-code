@@ -177,3 +177,71 @@ func TestMistralRecordsFilterNonConversationModels(t *testing.T) {
 		t.Fatalf("pixtral-large-latest should report attachment support: %+v", pixtral)
 	}
 }
+
+func TestRefreshRejectsEmptyOrNullDocumentWithoutClobberingCache(t *testing.T) {
+	goodRaw, err := os.ReadFile(filepath.Join("testdata", "models_dev_fixture.json"))
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	dir := t.TempDir()
+	current := goodRaw
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	f, err := New(Options{
+		URL:      DefaultURL,
+		CacheDir: dir,
+		TTL:      time.Hour,
+		GetBytes: func(context.Context, string) ([]byte, error) { return current, nil },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	f.now = func() time.Time { return now }
+
+	listenerCalls := 0
+	f.AddRefreshListener(func() { listenerCalls++ })
+
+	if _, err := f.Refresh(context.Background()); err != nil {
+		t.Fatalf("initial Refresh: %v", err)
+	}
+	if listenerCalls != 1 {
+		t.Fatalf("listenerCalls = %d, want 1", listenerCalls)
+	}
+	goodFetchedAt := f.FetchedAt()
+	goodDisk, err := os.ReadFile(filepath.Join(dir, "api.json"))
+	if err != nil {
+		t.Fatalf("read initial cache: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "null", body: "null"},
+		{name: "empty object", body: "{}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now = now.Add(2 * time.Hour)
+			current = []byte(tc.body)
+			if _, err := f.Refresh(context.Background()); err == nil {
+				t.Fatalf("Refresh(%s) succeeded, want error", tc.name)
+			}
+			doc, _, usable := f.Snapshot()
+			if !usable || doc == nil || len(doc.Providers) == 0 {
+				t.Fatalf("Refresh(%s) clobbered in-memory document: usable=%v doc=%v", tc.name, usable, doc)
+			}
+			if !f.FetchedAt().Equal(goodFetchedAt) {
+				t.Fatalf("Refresh(%s) updated FetchedAt to %v, want %v", tc.name, f.FetchedAt(), goodFetchedAt)
+			}
+			if listenerCalls != 1 {
+				t.Fatalf("Refresh(%s) fired listener: count=%d, want 1", tc.name, listenerCalls)
+			}
+			diskAfter, err := os.ReadFile(filepath.Join(dir, "api.json"))
+			if err != nil {
+				t.Fatalf("read cache after %s: %v", tc.name, err)
+			}
+			if string(diskAfter) != string(goodDisk) {
+				t.Fatalf("Refresh(%s) overwrote api.json on disk", tc.name)
+			}
+		})
+	}
+}
