@@ -22,6 +22,7 @@ type projectCorpus struct {
 	Projects  []projectCase    `yaml:"projects"`
 	Partition string           `yaml:"partition"`
 	Admission *admissionPolicy `yaml:"admission"`
+	raw       []byte
 }
 
 type projectCase struct {
@@ -79,11 +80,13 @@ func loadProjects(path string) (*projectCorpus, error) {
 	if err := decodeCorpus(raw, &corpus); err != nil {
 		return nil, err
 	}
+	corpus.raw = raw
 	if len(corpus.Projects) == 0 {
 		return nil, fmt.Errorf("project corpus is empty")
 	}
 	names := map[string]bool{}
 	units := map[string]bool{}
+	sources := map[[2]string]bool{}
 	for _, project := range corpus.Projects {
 		if project.ReviewStatus != "" && project.ReviewStatus != "complete" && project.ReviewStatus != "pending" {
 			return nil, fmt.Errorf("%s: unknown review status %q", project.Name, project.ReviewStatus)
@@ -93,7 +96,7 @@ func loadProjects(path string) (*projectCorpus, error) {
 		}
 		names[project.Name] = true
 		if corpus.Partition == "held_out" {
-			if err := validateHeldOutProject(project, units); err != nil {
+			if err := validateHeldOutProject(project, units, sources); err != nil {
 				return nil, err
 			}
 		} else if project.Provenance != nil {
@@ -172,7 +175,7 @@ func evaluateProjects(binary, path, candidateRules string, options projectEvalua
 		return err
 	}
 	encoder := json.NewEncoder(os.Stdout)
-	if err := writeEvaluationIdentity(encoder, binary, bundle, path, admit != "", budget); err != nil {
+	if err := writeEvaluationIdentity(encoder, binary, bundle, corpus.raw, admit != "", budget); err != nil {
 		return err
 	}
 	var failures []error
@@ -201,7 +204,7 @@ func evaluateProjects(binary, path, candidateRules string, options projectEvalua
 	return errors.Join(failures...)
 }
 
-func writeEvaluationIdentity(encoder *json.Encoder, binary string, bundle []byte, corpus string, admitting bool, budget projectBudget) error {
+func writeEvaluationIdentity(encoder *json.Encoder, binary string, bundle, corpusBytes []byte, admitting bool, budget projectBudget) error {
 	path, err := exec.LookPath(binary)
 	if err != nil {
 		return err
@@ -219,13 +222,9 @@ func writeEvaluationIdentity(encoder *json.Encoder, binary string, bundle []byte
 	if _, err := io.Copy(hash, engine); err != nil {
 		return err
 	}
-	fixtures, err := os.ReadFile(corpus) // #nosec G304 -- explicit developer corpus path.
-	if err != nil {
-		return err
-	}
 	return encoder.Encode(map[string]string{
 		"type": "evaluation_identity", "engine_sha256": fmt.Sprintf("%x", hash.Sum(nil)), "engine_artifact_format": format,
-		"rules_sha256": fmt.Sprintf("%x", sha256.Sum256(bundle)), "corpus_sha256": fmt.Sprintf("%x", sha256.Sum256(fixtures)),
+		"rules_sha256": fmt.Sprintf("%x", sha256.Sum256(bundle)), "corpus_sha256": fmt.Sprintf("%x", sha256.Sum256(corpusBytes)),
 		"project_deadline": time.Duration(budget).String(),
 		"scanner_jobs":     "1", "scanner_rule_timeout": "0",
 		"cache_policy":         "Fresh scanner process and working directory per run; OS and executable extraction caches are uncontrolled",
