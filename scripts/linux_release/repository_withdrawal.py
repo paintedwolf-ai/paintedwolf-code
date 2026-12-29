@@ -210,15 +210,13 @@ def _pending_generation_is_public(family, channel, architecture, pending_receipt
         if (live_inrelease is not None and live_inrelease == read_gen(f"dists/{channel}/InRelease")
                 and (active_gen is None or live_inrelease != read_active(f"dists/{channel}/InRelease"))):
             return True
-        live_release = read_channel(f"dists/{channel}/Release")
-        live_release_gpg = read_channel(f"dists/{channel}/Release.gpg")
-        if (live_release is not None and live_release_gpg is not None
-                and live_release == read_gen(f"dists/{channel}/Release")
-                and live_release_gpg == read_gen(f"dists/{channel}/Release.gpg")
-                and (active_gen is None
-                     or live_release != read_active(f"dists/{channel}/Release")
-                     or live_release_gpg != read_active(f"dists/{channel}/Release.gpg"))):
-            return True
+        if active_gen is None:
+            live_release = read_channel(f"dists/{channel}/Release")
+            live_release_gpg = read_channel(f"dists/{channel}/Release.gpg")
+            if (live_release is not None and live_release_gpg is not None
+                    and live_release == read_gen(f"dists/{channel}/Release")
+                    and live_release_gpg == read_gen(f"dists/{channel}/Release.gpg")):
+                return True
         return False
     if family == "rpm":
         live_mirrorlist = read_channel("mirrorlist")

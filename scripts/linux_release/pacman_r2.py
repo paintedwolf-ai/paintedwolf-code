@@ -5,13 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
 from .pacman_publication import publish
 from .r2_objects import current, prefix, public_bytes, put
-from .repository_objects import activation_plan, encoded, marker as activation_marker_record
+from .repository_objects import activation_plan, encoded, marker as activation_marker_record, pending_is_withdrawn
 from .repository_objects import OPERATIONS, PublicationRequest
 from .repository_operations import transition, withdrawal, version_marker
 
@@ -49,15 +48,8 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
         record = transition(receipt, active, expected, operation)
         pending_key = storage_prefix + "/" + channel + "/pending.json"
         pending_existing = read(pending_key, work)
-        pending_withdrawn = (
-            isinstance(pending_existing, dict) and pending_existing.get("state") == "pending"
-            and isinstance(pending_existing.get("plan"), dict)
-            and isinstance(pending_existing["plan"].get("generation"), str)
-            and bool(re.fullmatch("[0-9a-f]{64}", pending_existing["plan"]["generation"]))
-            and read(storage_prefix + "/withdrawn/" + pending_existing["plan"]["generation"] + ".json", work) is not None
-        )
         plan = activation_plan(record, expected, storage_prefix, base_url, phase, active, pending_existing,
-                               pending_withdrawn=pending_withdrawn)
+                               pending_withdrawn=pending_is_withdrawn(pending_existing, read, work, storage_prefix))
 
         def retain_activation(state):
             payload = activation_marker_record(plan, state)

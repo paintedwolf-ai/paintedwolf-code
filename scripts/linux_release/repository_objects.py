@@ -106,6 +106,17 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
     return plan
 
 
+def pending_is_withdrawn(pending, read, work: Path, storage_prefix: str) -> bool:
+    """Report whether a pending activation marker names a generation that is already withdrawn."""
+    return (
+        isinstance(pending, dict) and pending.get("state") == "pending"
+        and isinstance(pending.get("plan"), dict)
+        and isinstance(pending["plan"].get("generation"), str)
+        and bool(re.fullmatch("[0-9a-f]{64}", pending["plan"]["generation"]))
+        and read(storage_prefix + "/withdrawn/" + pending["plan"]["generation"] + ".json", work) is not None
+    )
+
+
 def marker(plan, state):
     if state not in ACTIVATION_STATES:
         raise ValueError("unsupported repository activation marker state")

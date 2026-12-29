@@ -692,9 +692,8 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                 self.assertEqual(live, gen)
 
     def test_halt_withdraws_interrupted_publish_after_each_upload_for_apt_rpm_and_pacman(self):
-        pac_catalog = pacman_repository_fixtures.trust(self.work / "each-upload-pac-trust")
         for family in ("deb", "rpm", "pacman"):
-            catalog = pac_catalog if family == "pacman" else self.catalog
+            catalog = self.catalog
             v1, v2 = ("0.0.1", "0.0.2") if family == "pacman" else ("1.2.2", "1.2.3")
             state_key = (f"{PREFIX}/channels/pacman/preview/x86_64/current.json"
                          if family == "pacman" else f"{PREFIX}/channels/{family}/preview/current.json")
@@ -703,8 +702,10 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
             # Record the exact upload sequence starting from pending.json on a clean publish of v2.
             probe = RehearsalOrigin()
             if family == "pacman":
-                r1, d1 = pacman_repository_fixtures.generation(f"pacman-{v1}-x86_64", self.work / f"eu-probe-{family}-1")
-                r2, d2 = pacman_repository_fixtures.generation(f"pacman-{v2}-x86_64", self.work / f"eu-probe-{family}-2")
+                _, raw_pac1 = pacman_repository_fixtures.generation(f"pacman-{v1}-x86_64", self.work / f"eu-probe-{family}-1-raw")
+                _, raw_pac2 = pacman_repository_fixtures.generation(f"pacman-{v2}-x86_64", self.work / f"eu-probe-{family}-2-raw")
+                r1, d1 = self._resign_pacman_fixture(raw_pac1, self.work / f"eu-probe-{family}-1")
+                r2, d2 = self._resign_pacman_fixture(raw_pac2, self.work / f"eu-probe-{family}-2")
                 s1 = pacman_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=probe)
             else:
                 r1, d1 = self.assemble(family, v1, self.work / f"eu-probe-{family}-1")
@@ -788,7 +789,7 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                     # Determine whether stop_key was strictly before the halted generation became public.
                     halted_gen = identity(r2)
                     if family == "deb":
-                        public_trigger = f"{PREFIX}/channels/deb/preview/dists/preview/Release.gpg"
+                        public_trigger = f"{PREFIX}/channels/deb/preview/dists/preview/InRelease"
                     elif family == "rpm":
                         public_trigger = f"{PREFIX}/channels/rpm/preview/mirrorlist"
                     else:
@@ -830,6 +831,15 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                             r_next, d_next, catalog, PREFIX, ORIGIN, active["generation"], True, transport=origin
                         )
                         self.assertEqual(s_next["version"], "1.2.4")
+                    else:
+                        d_next = self.work / f"eu-next-pacman-{step_index}"
+                        shutil.copytree(d2, d_next)
+                        r_next = {**r2, "version": "0.0.3"}
+                        (d_next / "generation.json").write_bytes(encoded(r_next))
+                        s_next = pacman_r2.publish_r2(
+                            r_next, d_next, catalog, PREFIX, ORIGIN, active["generation"], True, transport=origin
+                        )
+                        self.assertEqual(s_next["version"], "0.0.3")
 
     def test_halt_withdraws_after_same_version_republish_stops(self):
         pac_catalog = pacman_repository_fixtures.trust(self.work / "repub-pac-trust")
