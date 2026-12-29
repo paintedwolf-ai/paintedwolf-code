@@ -120,6 +120,11 @@ describe("ShellCommandPanel", () => {
     fireEvent.click(screen.getByTestId("shell-command-install"));
     await waitFor(() => {
       expect(
+        invokeMock.mock.calls.filter(([cmd]) => cmd === "shell_command_status"),
+      ).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(
         (screen.getByTestId("shell-command-install") as HTMLButtonElement).disabled,
       ).toBe(false);
     });

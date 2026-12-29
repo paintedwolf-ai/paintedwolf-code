@@ -758,6 +758,7 @@ it.each(["before", "after"] as const)("retires the preparation timer when the re
 it("holds interest across unattached search so an expired view is reopened instead of failing", async () => {
   let creates = 0;
   let searchCalls = 0;
+  let expired = false;
   let current: SourceComparisonView = {
     kind: "comparison",
     id: "cmp-1",
@@ -785,12 +786,17 @@ it("holds interest across unattached search so an expired view is reopened inste
     if (init?.method === "POST") {
       creates++;
       current = { ...current, id: `cmp-${creates}` };
+      expired = false;
       return current as T;
     }
     if (init?.method === "DELETE") return undefined as T;
+    if (expired) {
+      throw Object.assign(new Error("View expired"), { code: "source_view_not_found" });
+    }
     if (path.includes("/search?")) {
       searchCalls++;
       if (searchCalls === 1) {
+        expired = true;
         throw Object.assign(new Error("View expired"), { code: "source_view_not_found" });
       }
       return {
