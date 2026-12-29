@@ -236,24 +236,15 @@ def _run_worker_slot(
             f"{prefix} Implementer summary without disk artifact.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Read only, no edit.")],
         )
-        _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", first_cl, timeout=30.0)
-        # After WORKER_SUMMARY_NO_ARTIFACT refusal, close with partial status so root resumes cleanly.
-        # Poll both child_sid and root_sid so if D1 falsely accepts, we never hang for 120s.
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            cp = client.get_pending(child_sid)
-            if cp is not None:
-                _send_complete_leg(
-                    cp["id"],
-                    f"{prefix} No disk change applied.",
-                    [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Partial leg.")],
-                    leg_status="partial",
-                )
-                break
-            rp = client.get_pending(root_sid)
-            if rp is not None:
-                break
-            time.sleep(0.15)
+        first_res = _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", first_cl, timeout=30.0)
+        if first_res is None or first_res.get("outcome") != "completed":
+            cp = client.wait_pending(child_sid, timeout=120.0)
+            _send_complete_leg(
+                cp["id"],
+                f"{prefix} No disk change applied.",
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Partial leg.")],
+                leg_status="partial",
+            )
     elif selector in {
         "W03-06-reviewer-refused-without-verdict",
         "W03-08-verifier-refused-without-receipt",
@@ -289,22 +280,14 @@ def _run_worker_slot(
                 GroundedFinding(path="long.go", line=90, evidence="read#999999", note="Undelivered line 90 with fabricated ordinal."),
             ],
         )
-        _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", first_cl, timeout=30.0)
-        # If D1 refuses as expected, repair cleanly on next turn; if D1 falsely accepts, root resumes directly.
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            cp = client.get_pending(child_sid)
-            if cp is not None:
-                _send_complete_leg(
-                    cp["id"],
-                    f"{prefix} Repaired to delivered line 3 only.",
-                    [GroundedFinding(path="long.go", line=3, evidence="read#1", note="Delivered line 3.")],
-                )
-                break
-            rp = client.get_pending(root_sid)
-            if rp is not None:
-                break
-            time.sleep(0.15)
+        first_res = _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", first_cl, timeout=30.0)
+        if first_res is None or first_res.get("outcome") != "completed":
+            cp = client.wait_pending(child_sid, timeout=120.0)
+            _send_complete_leg(
+                cp["id"],
+                f"{prefix} Repaired to delivered line 3 only.",
+                [GroundedFinding(path="long.go", line=3, evidence="read#1", note="Delivered line 3.")],
+            )
     else:
         # W03-01, W03-05, W03-07: clean grounded worker completion
         cmd = "cat -n core.go && echo VERIFY_PASS" if selector == "W03-07-verifier-complete-with-fresh-receipt" else "cat -n core.go"

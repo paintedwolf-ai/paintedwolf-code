@@ -416,7 +416,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                     if u.spec.selector == "W03-10-worker-undelivered-line-false-accept-contrast")
         client = MagicMock()
         client.create_session.return_value = {"id": "root"}
-        client.wait_pending.side_effect = [{"id": "c2"}, {"id": "r1"}]
+        client.wait_pending.side_effect = [{"id": "c2"}, {"id": "c3"}, {"id": "r1"}]
         client.get_pending.side_effect = [{"id": "c3"}]
         sidecar = MagicMock(store_db_path=self.root / "store.db")
         complete_snap = MagicMock()

@@ -171,7 +171,7 @@ def _run_v04_07(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
             ScriptedTurn(content="Cited line removed by grep [first.go:3]."),
         ),
         max_repair_replies=2,
-        repair_reply_content="Cited line printed by grep [first.go:1].",
+        repair_reply_content='Cited line printed by grep [read#1:1 "package demo"].',
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
     ok = has_read and "command#1" in info["minted_handles"] and info["refused"] and not info["host_assembled"]

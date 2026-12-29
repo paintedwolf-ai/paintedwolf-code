@@ -40,7 +40,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
         client = self.client()
         with (
             patch.object(slots, "_dispatch_worker_and_get_child", return_value=("child", {"id": "child:first"})) as admission,
-            patch.object(slots, "_wait_tool_result", return_value={"outcome": "completed", "codes": []}),
+            patch.object(slots, "_wait_tool_result", return_value={"outcome": "rejected" if count else "completed", "codes": []}),
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "probe_worker_report_refusals", return_value=child) as observe,
             patch.object(slots, "_query_tool_results", return_value=verdicts) as observe_verdict,
