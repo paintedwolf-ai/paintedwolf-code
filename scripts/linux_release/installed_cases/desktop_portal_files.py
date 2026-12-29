@@ -653,6 +653,8 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
         failure.observations = {**result_obs, "restore_mode_probe": restore_probe}
         raise failure
     result_obs["restore_mode_probe"] = restore_probe
+    if not app.observations.get("capture_complete") or app.observations.get("output_limit"):
+        raise CaseFailed("small-screen installed app lost bounded process capture or hit output limit")
     return result_obs
 
 
