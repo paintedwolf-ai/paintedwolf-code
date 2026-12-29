@@ -15,23 +15,106 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 )
 
-func (s *Service) executePreview(
-	ctx context.Context,
-	req ToolRequest,
-	execID string,
-	overlay *pythondocuments.OverlayAdapter,
-	observer *pythonadmission.AdmissionObserver,
-	stopLatch *pythonruntime.StopLatch,
-	admEvidence pythonadmission.EvidenceSink,
-	memAdm *pythonadmission.MemoryEvidenceStore,
-	memDoc *pythondocuments.EvidenceLog,
-) (*ToolResponse, error) {
-	jobReg := req.Admission.JobRegistry
+// settledRun holds the per-invocation values settled once before execution:
+// limits, evidence sinks, document overlay, admission observer, stop latch,
+// and settled HTTP and secret-screening settings. It carries no service
+// handles or general context.
+type settledRun struct {
+	req         ToolRequest
+	execID      string
+	limits      pythonruntime.ResourceLimits
+	rootSpecs   []pythondocuments.RootSpec
+	overlay     *pythondocuments.OverlayAdapter
+	stopLatch   *pythonruntime.StopLatch
+	observer    *pythonadmission.AdmissionObserver
+	admEvidence pythonadmission.EvidenceSink
+	memAdm      *pythonadmission.MemoryEvidenceStore
+	memDoc      *pythondocuments.EvidenceLog
+	http        pythonhttp.HTTPAuthority
+	screener    pythonevidence.SecretScreener
+}
+
+func (s *Service) settleRun(ctx context.Context, req ToolRequest, execID string, cancel context.CancelFunc) settledRun {
+	var memAdm *pythonadmission.MemoryEvidenceStore
+	admEvidence := req.Admission.AdmissionEvidence
+	if admEvidence == nil {
+		memAdm = pythonadmission.NewMemoryEvidenceStore()
+		admEvidence = memAdm
+	}
+	var memDoc *pythondocuments.EvidenceLog
+	docEvidence := req.Admission.DocumentEvidence
+	if docEvidence == nil {
+		memDoc = pythondocuments.NewEvidenceLog()
+		docEvidence = memDoc
+	}
+
+	limits := applyDefaultLimits(req.Limits)
+	store, rootSpecs := buildDocumentStore(req)
+	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+		ExecutionID:    execID,
+		Store:          store,
+		Roots:          rootSpecs,
+		CWD:            req.CWD,
+		BlockedPaths:   req.TempLayout.BlockedPaths,
+		SharedTempPath: req.TempLayout.SharedTempDir,
+		Evidence:       docEvidence,
+		Now:            s.clock.Now,
+	})
+
+	stopLatch := pythonruntime.NewStopLatch(cancel)
+	protectedPaths := mergeProtectedPaths(defaultProtectedPaths, req.Admission.ProtectedPaths)
+	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
+		ExecutionID:    execID,
+		CallID:         req.CallID,
+		Actor:          req.Actor,
+		View:           req.View,
+		Surface:        req.Surface,
+		ReadOnly:       req.ReadOnly,
+		AllowedEffects: req.AllowedEffects,
+		AllowedRoots:   req.Admission.AllowedRoots,
+		ProtectedPaths: protectedPaths,
+		MaxHostWork:    limits.MaxHostWork,
+		StopLatch:      stopLatch,
+		Clock:          s.clock,
+		Policy:         req.Policy,
+		Evidence:       admEvidence,
+	})
+
+	httpAuth := req.HTTP
+	if httpAuth.TLS == nil {
+		httpAuth.TLS = s.defaultTLS.Load()
+	}
+	httpAuth.EchoScreen = &secretcap.EchoScreen{}
+	screener := s.executionScreener(ctx, httpAuth.EchoScreen)
+	httpAuth.DestinationScreener = screener
+	if timer := s.httpReadTimer.Load(); timer != nil {
+		httpAuth.NewIdleTimer = *timer
+	}
+
+	return settledRun{
+		req:         req,
+		execID:      execID,
+		limits:      limits,
+		rootSpecs:   rootSpecs,
+		overlay:     overlay,
+		stopLatch:   stopLatch,
+		observer:    observer,
+		admEvidence: admEvidence,
+		memAdm:      memAdm,
+		memDoc:      memDoc,
+		http:        httpAuth,
+		screener:    screener,
+	}
+}
+
+func (s *Service) executePreview(ctx context.Context, run settledRun) (*ToolResponse, error) {
+	jobReg := run.req.Admission.JobRegistry
 	if jobReg == nil {
 		jobReg = s.jobRegistry
 	}
@@ -43,27 +126,27 @@ func (s *Service) executePreview(
 		}
 	}
 	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-		ExecutionID:   execID,
-		CallID:        req.CallID,
-		CWD:           req.CWD,
-		Args:          req.Args,
-		Workspace:     overlay,
-		Observer:      observer,
+		ExecutionID:   run.execID,
+		CallID:        run.req.CallID,
+		CWD:           run.req.CWD,
+		Args:          run.req.Args,
+		Workspace:     run.overlay,
+		Observer:      run.observer,
 		JobRegistry:   jobReg,
-		StopLatch:     stopLatch,
+		StopLatch:     run.stopLatch,
 		Clock:         s.clock,
-		Evidence:      admEvidence,
+		Evidence:      run.admEvidence,
 		ScreenDisplay: screenDisplay,
 	})
 	if err != nil {
 		return &ToolResponse{
-			ExecutionID:       execID,
+			ExecutionID:       run.execID,
 			ExitCode:          1,
 			CleanCompletion:   false,
 			Stderr:            err.Error() + "\n",
-			Stop:              stopLatch.Stop(),
-			AdmissionEvidence: memAdm,
-			DocumentEvidence:  memDoc,
+			Stop:              run.stopLatch.Stop(),
+			AdmissionEvidence: run.memAdm,
+			DocumentEvidence:  run.memDoc,
 		}, err
 	}
 	rec := pl.Record()
@@ -79,14 +162,14 @@ func (s *Service) executePreview(
 	s.activePreviews[rec.JobID] = pl
 	s.lifecycleMu.Unlock()
 	resp := &ToolResponse{
-		ExecutionID:       execID,
+		ExecutionID:       run.execID,
 		ExitCode:          0,
 		CleanCompletion:   true,
 		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
 		Preview:           pl,
 		PreviewRecord:     &rec,
-		AdmissionEvidence: memAdm,
-		DocumentEvidence:  memDoc,
+		AdmissionEvidence: run.memAdm,
+		DocumentEvidence:  run.memDoc,
 	}
 	return resp, nil
 }
@@ -290,27 +373,6 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 
 type runtimePreparer interface {
 	Prepare(ctx context.Context, metered bool) error
-}
-
-func (s *Service) newGuestHTTPBridge(
-	ctx context.Context,
-	execCtx context.Context,
-	req ToolRequest,
-	execID string,
-	observer *pythonadmission.AdmissionObserver,
-	admEvidence pythonadmission.EvidenceSink,
-	stopLatch *pythonruntime.StopLatch,
-) (*pythonhttp.GuestHTTPAdapter, *GuestHTTPBridgeFS) {
-	if req.HTTP.TLS == nil {
-		req.HTTP.TLS = s.defaultTLS.Load()
-	}
-	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
-	req.HTTP.DestinationScreener = s.executionScreener(ctx, req)
-	if timer := s.httpReadTimer.Load(); timer != nil {
-		req.HTTP.NewIdleTimer = *timer
-	}
-	adapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
-	return adapter, NewGuestHTTPBridgeFS(execCtx, adapter, stopLatch)
 }
 
 func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonruntime.StopLatch, limits *pythonruntime.ResourceLimits, end context.CancelCauseFunc) (context.Context, error) {

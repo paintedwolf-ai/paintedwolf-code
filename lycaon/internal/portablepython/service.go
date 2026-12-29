@@ -618,118 +618,73 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 }
 
 func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
-	var memAdm *pythonadmission.MemoryEvidenceStore
-	admEvidence := req.Admission.AdmissionEvidence
-	if admEvidence == nil {
-		memAdm = pythonadmission.NewMemoryEvidenceStore()
-		admEvidence = memAdm
-	}
-	var memDoc *pythondocuments.EvidenceLog
-	docEvidence := req.Admission.DocumentEvidence
-	if docEvidence == nil {
-		memDoc = pythondocuments.NewEvidenceLog()
-		docEvidence = memDoc
-	}
-
-	// Apply production default limits whenever any limit field is unset.
-	limits := applyDefaultLimits(req.Limits)
-
-	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
-	store, rootSpecs := buildDocumentStore(req)
-	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-		ExecutionID:    execID,
-		Store:          store,
-		Roots:          rootSpecs,
-		CWD:            req.CWD,
-		BlockedPaths:   req.TempLayout.BlockedPaths,
-		SharedTempPath: req.TempLayout.SharedTempDir,
-		Evidence:       docEvidence,
-		Now:            s.clock.Now,
-	})
-
 	execCtx, end := context.WithCancelCause(ctx)
 	cancel := func() { end(context.Canceled) }
 	defer cancel()
-	stopLatch := pythonruntime.NewStopLatch(cancel)
 
-	protectedPaths := mergeProtectedPaths(defaultProtectedPaths, req.Admission.ProtectedPaths)
-	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
-		ExecutionID:    execID,
-		CallID:         req.CallID,
-		Actor:          req.Actor,
-		View:           req.View,
-		Surface:        req.Surface,
-		ReadOnly:       req.ReadOnly,
-		AllowedEffects: req.AllowedEffects,
-		AllowedRoots:   req.Admission.AllowedRoots,
-		ProtectedPaths: protectedPaths,
-		MaxHostWork:    limits.MaxHostWork,
-		StopLatch:      stopLatch,
-		Clock:          s.clock,
-		Policy:         req.Policy,
-		Evidence:       admEvidence,
-	})
+	run := s.settleRun(ctx, req, execID, cancel)
 
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
-		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
+	if run.req.Mode == pythonruntime.ModeModule && strings.TrimSpace(run.req.Module) == "http.server" {
+		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, run.overlay, run.req.CWD)
 		if selected {
 			startedAt := s.clock.Now().UTC()
-			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, admEvidence, memAdm, memDoc)
+			resp, err := s.executePreview(execCtx, run)
 			if err == nil {
-				s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
+				s.finalizeResponse(ctx, run, resp, startedAt)
 			}
 			return resp, err
 		}
 	}
 
-	execCtx, err := s.prepareAndLimitRunTime(execCtx, stopLatch, &limits, end)
+	execCtx, err := s.prepareAndLimitRunTime(execCtx, run.stopLatch, &run.limits, end)
 	if err != nil {
 		return nil, err
 	}
 
-	guestHTTPAdapter, httpBridgeFS := s.newGuestHTTPBridge(ctx, execCtx, req, execID, observer, admEvidence, stopLatch)
+	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(run.http, run.execID, run.req.CallID, run.observer, run.admEvidence, run.stopLatch)
+	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, run.stopLatch)
 
-	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
-	mounts := buildWorkspaceMounts(overlay, rootSpecs)
+	guestCWD := resolveGuestCWD(run.req.CWD, run.rootSpecs)
+	mounts := buildWorkspaceMounts(run.overlay, run.rootSpecs)
 
 	var (
 		tempGuestPath string
 		tempHostFS    *pythonruntime.ConfinedTempFS
 	)
-	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
-		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
+	if run.req.TempLayout.AllowSharedTemp && run.req.TempLayout.SharedTempDir != "" && !run.req.ReadOnly && (run.req.AllowedEffects == nil || run.req.AllowedEffects.AllowMutation) {
+		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(run.req.TempLayout.SharedTempDir))
 		if openErr != nil {
 			return nil, fmt.Errorf("open shared temp directory: %w", openErr)
 		}
 		tempHostFS = ctfs
-		tempGuestPath = req.TempLayout.SharedTempDir
+		tempGuestPath = run.req.TempLayout.SharedTempDir
 		defer cleanupSharedTemp()
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	inv := pythonruntime.Invocation{
-		ExecutionID:   execID,
-		Actor:         req.Actor,
-		View:          req.View,
-		Surface:       req.Surface,
-		Mode:          req.Mode,
-		Code:          req.Code,
-		Script:        req.Script,
-		Module:        req.Module,
-		CLI:           req.CLI,
-		ConsoleEntry:  req.consoleEntry,
+		ExecutionID:   run.execID,
+		Actor:         run.req.Actor,
+		View:          run.req.View,
+		Surface:       run.req.Surface,
+		Mode:          run.req.Mode,
+		Code:          run.req.Code,
+		Script:        run.req.Script,
+		Module:        run.req.Module,
+		CLI:           run.req.CLI,
+		ConsoleEntry:  run.req.consoleEntry,
 		CWD:           guestCWD,
-		Args:          req.Args,
-		Env:           req.Env,
-		Stdin:         req.Stdin,
+		Args:          run.req.Args,
+		Env:           run.req.Env,
+		Stdin:         run.req.Stdin,
 		Stdout:        &stdoutBuf,
 		Stderr:        &stderrBuf,
-		Limits:        limits,
-		Workspace:     overlay,
+		Limits:        run.limits,
+		Workspace:     run.overlay,
 		Mounts:        mounts,
 		TempGuestPath: tempGuestPath,
-		Observer:      observer,
-		StopLatch:     stopLatch,
+		Observer:      run.observer,
+		StopLatch:     run.stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
@@ -738,7 +693,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	workspace := s.attachWorkspace(execCtx, req, &inv, stopLatch, observer)
+	workspace := s.attachWorkspace(execCtx, run.req, &inv, run.stopLatch, run.observer)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
@@ -766,11 +721,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Settlement:         res.Settlement,
 		RuntimeDiagnostics: res.Diagnostics,
 		Usage:              res.Usage,
-		AdmissionEvidence:  memAdm,
-		DocumentEvidence:   memDoc,
+		AdmissionEvidence:  run.memAdm,
+		DocumentEvidence:   run.memDoc,
 	}
 	applyWorkspaceOutcome(resp, workspace)
-	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
+	s.finalizeResponse(ctx, run, resp, startedAt)
 	return resp, nil
 }
 
