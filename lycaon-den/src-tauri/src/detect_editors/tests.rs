@@ -188,6 +188,14 @@ fn windows_lookup_prefers_any_cli_on_path_over_local_app_data() {
     let probe = FakeProbe::new(&[installed.as_str()], &[second_cli]);
     let got = find_windows_editor_with(vscode, Some("C:\\Users\\chris\\AppData\\Local"), &probe);
     assert_eq!(got, Some(WindowsEditorTarget::Cli(second_cli)));
+    let all = windows_editor_targets_with(vscode, Some("C:\\Users\\chris\\AppData\\Local"), &probe);
+    assert_eq!(
+        all,
+        vec![
+            WindowsEditorTarget::Cli(second_cli),
+            WindowsEditorTarget::Executable(installed),
+        ]
+    );
 }
 
 #[test]

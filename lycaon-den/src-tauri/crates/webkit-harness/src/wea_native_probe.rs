@@ -95,6 +95,16 @@ const FOCUS_AFTER_EXPR: &str = r#"(async () => {
 
 const FOCUS_CLEANUP_EXPR: &str = "(delete window.__weaProbeFocusBefore, true)";
 
+const MUTATE_ACTIVE_LABEL_EXPR: &str = r#"(async () => {
+  const el = document.activeElement;
+  if (!el || !el.setAttribute) {
+    return false;
+  }
+  const prev = el.getAttribute("aria-label") || "";
+  el.setAttribute("aria-label", `${prev} [probe-label-changed]`);
+  return true;
+})()"#;
+
 fn focus_moved(focus_after: &Value) -> bool {
     focus_after
         .get("elementChanged")
@@ -135,6 +145,14 @@ fn probe_passed(
 }
 
 pub fn run(url: &str, screenshot_path: &str) -> i32 {
+    run_with_mode(url, screenshot_path, false)
+}
+
+pub fn run_same_element_label_control(url: &str, screenshot_path: &str) -> i32 {
+    run_with_mode(url, screenshot_path, true)
+}
+
+fn run_with_mode(url: &str, screenshot_path: &str, same_element_label_control: bool) -> i32 {
     let mtm = MainThreadMarker::new().expect("wea-native-probe runs on the main thread");
     let driver = Driver::open(mtm, WINDOW, Some(RETURNING_PERSON));
     let owned_window_number = driver.window.windowNumber();
@@ -178,23 +196,35 @@ pub fn run(url: &str, screenshot_path: &str) -> i32 {
         .unwrap_or_else(|_| "{}".into());
     let focus_before: Value = serde_json::from_str(&focus_before_raw).unwrap_or_else(|_| json!({}));
 
-    // Dispatch a real native Tab NSEvent (macOS virtual keyCode 48) through NSApplication::sendEvent:.
-    driver.send_key(48, "\t");
-    driver.spin(Duration::from_millis(300));
-
-    let mut focus_after_raw = driver
-        .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
-        .unwrap_or_else(|_| "{}".into());
-    let mut focus_after: Value = serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
-
-    if !focus_moved(&focus_after) {
-        driver.send_key(48, "\t");
-        driver.spin(Duration::from_millis(300));
-        focus_after_raw = driver
+    let focus_after = if same_element_label_control {
+        // Control: keep focus on the same DOM element and mutate only its aria-label.
+        let _ = driver.eval_async(MUTATE_ACTIVE_LABEL_EXPR, Duration::from_secs(5));
+        driver.spin(Duration::from_millis(150));
+        let focus_after_raw = driver
             .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
             .unwrap_or_else(|_| "{}".into());
-        focus_after = serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
-    }
+        serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}))
+    } else {
+        // Dispatch a real native Tab NSEvent (macOS virtual keyCode 48) through NSApplication::sendEvent:.
+        driver.send_key(48, "\t");
+        driver.spin(Duration::from_millis(300));
+
+        let mut focus_after_raw = driver
+            .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
+            .unwrap_or_else(|_| "{}".into());
+        let mut focus_after: Value =
+            serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
+
+        if !focus_moved(&focus_after) {
+            driver.send_key(48, "\t");
+            driver.spin(Duration::from_millis(300));
+            focus_after_raw = driver
+                .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
+                .unwrap_or_else(|_| "{}".into());
+            focus_after = serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
+        }
+        focus_after
+    };
     let _ = driver.eval_async(FOCUS_CLEANUP_EXPR, Duration::from_secs(2));
 
     let focus_changed = focus_moved(&focus_after);

@@ -38,6 +38,7 @@ impl EditorProbe for SystemProbe {
 }
 
 /// Find an install path, preferring the CLI on PATH.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn find_among(probe: &impl EditorProbe, cli: &str, candidates: &[String]) -> Option<String> {
     if !cli.is_empty() && probe.cli_on_path(cli) {
         return Some(format!("cli:{cli}"));
@@ -94,23 +95,36 @@ fn windows_editor_candidates(
 }
 
 /// Shared Windows lookup used by both editor detection and launch.
+/// Returns all found targets in priority order (PATH CLIs first, then %LOCALAPPDATA%\Programs).
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_editor_targets_with(
+    entry: &EditorCatalogEntry,
+    local_app_data: Option<&str>,
+    probe: &impl EditorProbe,
+) -> Vec<WindowsEditorTarget> {
+    let mut targets = Vec::new();
+    for cli in entry.windows_clis {
+        if !cli.is_empty() && probe.cli_on_path(cli) {
+            targets.push(WindowsEditorTarget::Cli(cli));
+        }
+    }
+    for candidate in windows_editor_candidates(entry, local_app_data) {
+        if probe.path_exists(&candidate) {
+            targets.push(WindowsEditorTarget::Executable(candidate));
+        }
+    }
+    targets
+}
+
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn find_windows_editor_with(
     entry: &EditorCatalogEntry,
     local_app_data: Option<&str>,
     probe: &impl EditorProbe,
 ) -> Option<WindowsEditorTarget> {
-    for cli in entry.windows_clis {
-        if !cli.is_empty() && probe.cli_on_path(cli) {
-            return Some(WindowsEditorTarget::Cli(cli));
-        }
-    }
-    for candidate in windows_editor_candidates(entry, local_app_data) {
-        if probe.path_exists(&candidate) {
-            return Some(WindowsEditorTarget::Executable(candidate));
-        }
-    }
-    None
+    windows_editor_targets_with(entry, local_app_data, probe)
+        .into_iter()
+        .next()
 }
 
 impl EditorCatalogEntry {
