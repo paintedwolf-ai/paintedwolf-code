@@ -55,11 +55,22 @@ export function WorkerHistorySection(props: {
   const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
   const [loading, setLoading] = createSignal(false);
   const [loadingEarlier, setLoadingEarlier] = createSignal(false);
+  const [loadEarlierError, setLoadEarlierError] = createSignal<string | null>(null);
   const [expandedSummaries, setExpandedSummaries] = createSignal<Record<number, boolean>>({});
   const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
   let sectionBodyEl: HTMLElement | undefined;
   let highlightTimer: number | undefined;
-  onCleanup(() => window.clearTimeout(highlightTimer));
+  let loadEarlierController: AbortController | undefined;
+  const cancelLoadEarlier = () => {
+    loadEarlierController?.abort();
+    loadEarlierController = undefined;
+    setLoadingEarlier(false);
+    setLoadEarlierError(null);
+  };
+  onCleanup(() => {
+    window.clearTimeout(highlightTimer);
+    cancelLoadEarlier();
+  });
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
@@ -91,11 +102,15 @@ export function WorkerHistorySection(props: {
     return pid && sid && target && client ? { key: refreshKey(), pid, sid, target, client } : undefined;
   }, { equals: (a, b) => a?.key === b?.key && a?.client === b?.client });
   createEffect(historyRequest, (request) => {
-    if (!request) return;
+    if (!request) {
+      cancelLoadEarlier();
+      return;
+    }
     const { pid, sid, target, client } = request;
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
     previousTarget = `${pid}|${sid}|${target}`;
     if (switchedWorker) {
+      cancelLoadEarlier();
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
@@ -152,15 +167,29 @@ export function WorkerHistorySection(props: {
     const target = workerTarget();
     const client = getLycaonClient();
     if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
+    const requestKey = `${pid}|${sid}|${target}`;
+    const controller = new AbortController();
+    loadEarlierController = controller;
     setLoadingEarlier(true);
+    setLoadEarlierError(null);
+    const isStillCurrent = () =>
+      !controller.signal.aborted &&
+      loadEarlierController === controller &&
+      `${projectId()}|${sessionId()}|${workerTarget()}` === requestKey &&
+      getLycaonClient() === client;
     try {
-      const page = await client.getWorkerHistory(pid, {
-        sessionId: sid,
-        worker: target,
-        before: (before() ?? 0) > 0 ? before() : undefined,
-        beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
-        limit: WORKER_HISTORY_PAGE_LIMIT,
-      });
+      const page = await client.getWorkerHistory(
+        pid,
+        {
+          sessionId: sid,
+          worker: target,
+          before: (before() ?? 0) > 0 ? before() : undefined,
+          beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
+          limit: WORKER_HISTORY_PAGE_LIMIT,
+        },
+        { signal: controller.signal },
+      );
+      if (!isStillCurrent()) return;
       setRounds((prev) => {
         const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
         props.onRoundsChange?.(next);
@@ -169,8 +198,18 @@ export function WorkerHistorySection(props: {
       setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
       setBefore(page.before);
       setBeforeRound(page.before_round);
+    } catch (err) {
+      if (!isStillCurrent()) return;
+      setLoadEarlierError(
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : "Could not load earlier history.",
+      );
     } finally {
-      setLoadingEarlier(false);
+      if (loadEarlierController === controller) {
+        loadEarlierController = undefined;
+        setLoadingEarlier(false);
+      }
     }
   };
 
@@ -221,6 +260,13 @@ export function WorkerHistorySection(props: {
         }}
         onSelect={props.onSelect}
       >
+      <Show when={loadEarlierError()}>
+        {(message) => (
+          <p class="den-worker-history-error" role="alert" data-testid="worker-history-load-more-error">
+            Could not load earlier history: {message()}
+          </p>
+        )}
+      </Show>
       <Show when={hasMoreEarlier()}>
         <button
           type="button"
@@ -229,7 +275,11 @@ export function WorkerHistorySection(props: {
           disabled={loadingEarlier()}
           onClick={() => void loadEarlier()}
         >
-          {loadingEarlier() ? "Loading earlier…" : "Load earlier"}
+          {loadingEarlier()
+            ? "Loading earlier…"
+            : loadEarlierError()
+              ? "Try again"
+              : "Load earlier"}
         </button>
       </Show>
       <Show

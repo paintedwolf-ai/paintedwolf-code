@@ -152,13 +152,18 @@ describe("WorkerHistorySection", () => {
 
     fireEvent.click(screen.getByTestId("worker-history-load-more"));
     await waitFor(() =>
-      expect(getWorkerHistory).toHaveBeenNthCalledWith(2, "proj-1", {
-        sessionId: "sess-1",
-        worker: "rec-1",
-        before: 2,
-        beforeRound: 2,
-        limit: 20,
-      }),
+      expect(getWorkerHistory).toHaveBeenNthCalledWith(
+        2,
+        "proj-1",
+        {
+          sessionId: "sess-1",
+          worker: "rec-1",
+          before: 2,
+          beforeRound: 2,
+          limit: 20,
+        },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     );
     await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(3));
     const seqOrder = screen
@@ -363,5 +368,218 @@ describe("WorkerHistorySection", () => {
       ),
     );
     expect(await screen.findByText("Event-first history payload.")).toBeTruthy();
+  });
+
+  it("cancels and ignores an in-flight loadEarlier response after switching workers", async () => {
+    const workerB: WorkerTask = {
+      ...activeWorker,
+      id: "job-b1",
+      worker_record_id: "rec-2",
+      worker_name: "reviewer-beta",
+      label: "reviewer-beta",
+      round: 1,
+    };
+    let resolveEarlierA!: (page: WorkerHistoryResponse) => void;
+    let earlierASignal: AbortSignal | undefined;
+    const getWorkerHistory = vi.fn(
+      (_pid: string, params: { worker: string; before?: number }, opts?: { signal?: AbortSignal }) => {
+        if (params.worker === "rec-1" && !params.before) {
+          return Promise.resolve({
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: 2,
+            before_round: 2,
+            messages: [
+              {
+                seq: 2,
+                sender_role: "worker",
+                round_ordinal: 2,
+                body: "Worker A round 2 message.",
+                delivered: true,
+                created_at: "2026-11-15T01:05:00Z",
+              },
+            ],
+            rounds: [
+              {
+                ordinal: 2,
+                worker_id: "job-a2",
+                status: "complete",
+                created_at: "2026-11-15T01:05:00Z",
+              },
+            ],
+          } satisfies WorkerHistoryResponse);
+        }
+        if (params.worker === "rec-1" && params.before) {
+          earlierASignal = opts?.signal;
+          return new Promise<WorkerHistoryResponse>((resolve) => {
+            resolveEarlierA = resolve;
+          });
+        }
+        return Promise.resolve({
+          worker_id: "rec-2",
+          name: "reviewer-beta",
+          agent_type: "reviewer",
+          state: "delivered",
+          messages: [
+            {
+              seq: 10,
+              sender_role: "worker",
+              round_ordinal: 1,
+              body: "Worker B round 1 message.",
+              delivered: true,
+              created_at: "2026-11-15T01:06:00Z",
+            },
+          ],
+          rounds: [
+            {
+              ordinal: 1,
+              worker_id: "job-b1",
+              status: "complete",
+              created_at: "2026-11-15T01:06:00Z",
+            },
+          ],
+        } satisfies WorkerHistoryResponse);
+      },
+    );
+    setLycaonClientForTest({ getWorkerHistory } as never);
+
+    const [worker, setWorker] = createSignal<WorkerTask>(activeWorker);
+    const seenRounds: string[][] = [];
+    render(() => (
+      <WorkerHistorySection
+        worker={worker}
+        onSelect={vi.fn()}
+        onRoundsChange={(rows) => seenRounds.push(rows.map((r) => r.worker_id))}
+      />
+    ));
+
+    await screen.findByText("Worker A round 2 message.");
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    await waitFor(() => expect(resolveEarlierA).toBeDefined());
+
+    // Switch to worker B while worker A's earlier page is still in flight.
+    setWorker(workerB);
+    await screen.findByText("Worker B round 1 message.");
+    expect(earlierASignal?.aborted).toBe(true);
+
+    // Late resolution from worker A must not appear under worker B.
+    resolveEarlierA({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "delivered",
+      messages: [
+        {
+          seq: 1,
+          sender_role: "worker",
+          round_ordinal: 1,
+          body: "Stale Worker A round 1 message.",
+          delivered: true,
+          created_at: "2026-11-15T01:00:00Z",
+        },
+      ],
+      rounds: [
+        {
+          ordinal: 1,
+          worker_id: "job-a1",
+          status: "complete",
+          created_at: "2026-11-15T01:00:00Z",
+        },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.queryByText("Stale Worker A round 1 message.")).toBeNull();
+    expect(
+      screen.getAllByTestId("worker-history-round").map((el) => el.getAttribute("data-round-job-id")),
+    ).toEqual(["job-b1"]);
+    expect(seenRounds.at(-1)).toEqual(["job-b1"]);
+  });
+
+  it("handles loadEarlier errors without unhandled rejection, keeps rows, and lets the user retry", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    onTestFinished(() => {
+      process.off("unhandledRejection", onUnhandled);
+    });
+
+    const getWorkerHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        before: 2,
+        before_round: 2,
+        messages: [
+          {
+            seq: 2,
+            sender_role: "worker",
+            round_ordinal: 2,
+            body: "Existing round 2 message.",
+            delivered: true,
+            created_at: "2026-11-15T01:05:00Z",
+          },
+        ],
+        rounds: [
+          {
+            ordinal: 2,
+            worker_id: "job-2",
+            status: "complete",
+            created_at: "2026-11-15T01:05:00Z",
+          },
+        ],
+      } satisfies WorkerHistoryResponse)
+      .mockRejectedValueOnce(new Error("history temporarily unavailable"))
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        messages: [
+          {
+            seq: 1,
+            sender_role: "worker",
+            round_ordinal: 1,
+            body: "Recovered earlier round 1 message.",
+            delivered: true,
+            created_at: "2026-11-15T01:00:00Z",
+          },
+        ],
+        rounds: [
+          {
+            ordinal: 1,
+            worker_id: "job-1",
+            status: "complete",
+            created_at: "2026-11-15T01:00:00Z",
+          },
+        ],
+      } satisfies WorkerHistoryResponse);
+    setLycaonClientForTest({ getWorkerHistory } as never);
+
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+    await screen.findByText("Existing round 2 message.");
+
+    // First loadEarlier fails: keep existing rows, show error, offer retry, no unhandled rejection.
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    const alert = await screen.findByTestId("worker-history-load-more-error");
+    expect(alert.textContent).toContain("history temporarily unavailable");
+    expect(screen.getByText("Existing round 2 message.")).toBeTruthy();
+    const retryBtn = screen.getByTestId("worker-history-load-more");
+    expect(retryBtn.textContent).toMatch(/try again/i);
+    expect(unhandled).toHaveLength(0);
+
+    // Clicking retry succeeds, clears the error, and merges earlier rows.
+    fireEvent.click(retryBtn);
+    await screen.findByText("Recovered earlier round 1 message.");
+    expect(screen.queryByTestId("worker-history-load-more-error")).toBeNull();
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2);
+    expect(unhandled).toHaveLength(0);
   });
 });
