@@ -68,8 +68,9 @@ pub(crate) fn find_entry(
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            // A file at this precedence decides for the id, even when it hides it.
-            return parse_entry(&text).and_then(|parsed| {
+            // A file at this precedence decides for this id, even when it hides
+            // or cannot run it; continue with the next id in the catalog.
+            let entry = parse_entry(&text).and_then(|parsed| {
                 if parsed.try_exec.as_deref().is_some_and(|program| !runnable(program)) {
                     return None;
                 }
@@ -80,6 +81,10 @@ pub(crate) fn find_entry(
                     None
                 }
             });
+            if entry.is_some() {
+                return entry;
+            }
+            break;
         }
     }
     None
@@ -126,7 +131,16 @@ fn parse_entry(text: &str) -> Option<ParsedEntry> {
 /// Whether `program` names something this process could execute.
 pub(crate) fn program_runnable(program: &str) -> bool {
     if program.contains('/') {
-        return Path::new(program).is_file();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            return std::fs::metadata(program)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        }
+        #[cfg(not(unix))]
+        {
+            return Path::new(program).is_file();
+        }
     }
     which::which(program).is_ok()
 }
