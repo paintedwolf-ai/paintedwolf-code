@@ -283,7 +283,8 @@ describe("coordinate tab handoff", () => {
     finish();
     await vi.waitFor(() => expect(controller.finish).toHaveBeenCalledOnce());
 
-    await closeFilesBuffer(PROJECT, f.key);
+    await closeFilesBuffer(PROJECT, f.key, { discardDraft: true });
+    expect(projectFilesState(PROJECT).byKey[f.key]).toBeUndefined();
     const reopenedKey = openFilesBuffer(PROJECT, { rootId: "root", rootLabel: "Root", path: "draft.txt", intent: "permanent" });
     expect(reopenedKey).toBe(f.key);
 
@@ -320,7 +321,8 @@ describe("coordinate tab handoff", () => {
     window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 2, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
     window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 2, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
 
-    await closeFilesBuffer(PROJECT, reopenedKey);
+    await closeFilesBuffer(PROJECT, reopenedKey, { discardDraft: true });
+    expect(projectFilesState(PROJECT).byKey[reopenedKey]).toBeUndefined();
     openFilesBuffer(PROJECT, { rootId: "root", rootLabel: "Root", path: "draft.txt", intent: "permanent" });
     opening.resolve(undefined);
     await Promise.resolve();
