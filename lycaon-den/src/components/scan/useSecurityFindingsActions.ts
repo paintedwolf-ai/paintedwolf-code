@@ -72,14 +72,16 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
     await downloadExport(blob, findingsExportFilename(id, format, scope));
   };
 
+  let ledgerExportSeq = 0;
+
   const formatExportError = (error: unknown): string => {
     if (error instanceof LycaonApiError) {
       const reason =
         typeof error.details?.reason === "string" ? error.details.reason.trim() : "";
-      const base =
-        error.code === API_ERROR_CODE.INVALID_REQUEST && reason
-          ? reason
-          : error.message.trim() || reason;
+      if (error.code === API_ERROR_CODE.INVALID_REQUEST && reason) {
+        return reason;
+      }
+      const base = error.message.trim() || reason;
       const suggestion = error.suggestedAction?.trim() ?? "";
       if (base && suggestion) {
         return `${base} ${suggestion}`;
@@ -96,6 +98,7 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
     const c = options.client();
     const projectId = options.projectId()?.trim();
     if (!c || !projectId) return;
+    const seq = ++ledgerExportSeq;
     options.setError(null);
     try {
       const { blob, filename } = await c.exportProjectFindings(projectId, {
@@ -105,7 +108,7 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
       if (options.projectId()?.trim() !== projectId) return;
       await downloadExport(blob, filename);
     } catch (error) {
-      if (options.projectId()?.trim() === projectId) {
+      if (seq === ledgerExportSeq && options.projectId()?.trim() === projectId) {
         options.setError(formatExportError(error));
       }
     }
