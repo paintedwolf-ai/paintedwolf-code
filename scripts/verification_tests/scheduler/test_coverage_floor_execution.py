@@ -189,6 +189,7 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
             "workers": "shared",
             "floor": 2,
             "continuable": True,
+            "build_caches": ["go"],
         })
         base = json.loads(plan.CATALOG.read_text())
         with tempfile.TemporaryDirectory() as root:
