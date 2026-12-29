@@ -281,6 +281,8 @@ export type AppStoreActions = {
   ) => void;
   mergeCheckpoint: (event: CheckpointEvent) => void;
   setBoard: (board?: BoardView) => void;
+  markBoardEventScheduled: (board?: BoardView) => void;
+  cancelPendingBoardEvent: () => void;
   setBoardLoad: (sessionId: string, epoch: number, eventEpoch: number, load: LoadState<true>) => void;
   setBoardSnapshot: (
     sessionId: string,
