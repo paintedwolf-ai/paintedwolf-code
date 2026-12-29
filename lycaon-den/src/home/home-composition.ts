@@ -4,6 +4,7 @@ import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
 import {
+  clearCompositionIfUnchanged,
   discardPendingCompositionSave,
   readLaunchBytes,
   saveComposition,
@@ -101,8 +102,9 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
                 transferredByteIds.delete(item.id);
               } else {
                 // Attachment was genuinely removed while putBlob was in flight; clear only
-                // the composition and revision it belonged to, then sweep unreferenced bytes.
-                void saveComposition(null, { id: savedId, maxRevision: savedRevision })
+                // the stored composition if still at or below savedRevision without touching
+                // any newer draft waiting to save, then sweep unreferenced bytes.
+                void clearCompositionIfUnchanged(savedId, savedRevision)
                   .then(() => sweepHomeOutbox())
                   .catch(() => undefined);
               }
