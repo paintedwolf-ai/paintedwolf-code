@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 )
@@ -108,17 +110,21 @@ func narrativeContainsPathToken(narrative, path string) bool {
 	if !observedPathEligibleForProse(path) {
 		return false
 	}
-	return narrativeContainsBoundedToken(narrative, path, isPathTokenChar)
+	return narrativeContainsBoundedToken(narrative, path, isPathTokenChar, isPlainPathAfterBoundary)
 }
 
 func narrativeContainsPathLineToken(narrative, token string) bool {
 	if strings.TrimSpace(token) == "" {
 		return false
 	}
-	return narrativeContainsBoundedToken(narrative, token, isPathTokenChar)
+	return narrativeContainsBoundedToken(narrative, token, isPathTokenChar, isPathLineAfterBoundary)
 }
 
-func narrativeContainsBoundedToken(narrative, token string, isTokenChar func(rune) bool) bool {
+func narrativeContainsBoundedToken(
+	narrative, token string,
+	isBeforeTokenChar func(rune) bool,
+	isAfterBoundary func(string) bool,
+) bool {
 	offset := 0
 	for offset <= len(narrative)-len(token) {
 		idx := strings.Index(narrative[offset:], token)
@@ -127,14 +133,36 @@ func narrativeContainsBoundedToken(narrative, token string, isTokenChar func(run
 		}
 		start := offset + idx
 		end := start + len(token)
-		beforeOK := start == 0 || !isTokenChar(rune(narrative[start-1]))
-		afterOK := end >= len(narrative) || !isTokenChar(rune(narrative[end]))
+		beforeOK := start == 0 || !isBeforeTokenChar(rune(narrative[start-1]))
+		afterOK := isAfterBoundary(narrative[end:])
 		if beforeOK && afterOK {
 			return true
 		}
 		offset = start + 1
 	}
 	return false
+}
+
+func isPathLineAfterBoundary(after string) bool {
+	if after == "" {
+		return true
+	}
+	return after[0] < '0' || after[0] > '9'
+}
+
+func isPlainPathAfterBoundary(after string) bool {
+	if after == "" {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(after)
+	if r == '.' {
+		if len(after) == size {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(after[size:])
+		return unicode.IsSpace(next)
+	}
+	return !isPathTokenChar(r)
 }
 
 func isPathTokenChar(c rune) bool {

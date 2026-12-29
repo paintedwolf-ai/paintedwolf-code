@@ -115,25 +115,47 @@ func TestProseLeaksCompareWholePathLineReferencesAcrossWholeText(t *testing.T) {
 		Body:       []string{"42: func target() {}"},
 	}
 	ev.ByPath["f.go"] = []string{"read#1"}
+	ev.Handles["read#2"] = evidence.Record{
+		Handle: "read#2",
+		Kind:   "read",
+		Path:   "pkg/app.go",
+		Body:   []string{"package app"},
+	}
+	ev.ByPath["pkg/app.go"] = []string{"read#2"}
+
+	hasLeak := func(leaks []Leak, kind, token string) bool {
+		for _, leak := range leaks {
+			if leak.Kind == kind && leak.Token == token {
+				return true
+			}
+		}
+		return false
+	}
 
 	// f.go:42 must not match inside f.go:420.
-	leaks := ProseLeaks("See f.go:420 for details.", ev, TypedChannel{})
-	for _, leak := range leaks {
-		if leak.Kind == leakKindPathLine && leak.Token == "f.go:42" {
-			t.Fatalf("f.go:42 falsely matched inside f.go:420: %+v", leaks)
+	if leaks := ProseLeaks("See f.go:420 for details.", ev, TypedChannel{}); hasLeak(leaks, leakKindPathLine, "f.go:42") {
+		t.Fatalf("f.go:42 falsely matched inside f.go:420: %+v", leaks)
+	}
+
+	// Sentence-ending period and line-range hyphen end a path:line reference.
+	for _, narrative := range []string{
+		"See f.go:42.",
+		"f.go:42-50",
+		"Compare f.go:420 with f.go:42 in the trace.",
+	} {
+		if leaks := ProseLeaks(narrative, ev, TypedChannel{}); !hasLeak(leaks, leakKindPathLine, "f.go:42") {
+			t.Fatalf("expected path:line leak f.go:42 in %q, got %+v", narrative, leaks)
 		}
 	}
 
-	// When f.go:420 precedes an actual standalone f.go:42, the standalone match is still found.
-	leaks = ProseLeaks("Compare f.go:420 with f.go:42 in the trace.", ev, TypedChannel{})
-	found := false
-	for _, leak := range leaks {
-		if leak.Kind == leakKindPathLine && leak.Token == "f.go:42" {
-			found = true
+	// Sentence-ending period ends a plain path reference, while an extended suffix does not.
+	for _, narrative := range []string{"See pkg/app.go.", "See pkg/app.go. Next line."} {
+		if leaks := ProseLeaks(narrative, ev, TypedChannel{}); !hasLeak(leaks, evidence.ObservedCitationKindBacktickPath, "pkg/app.go") {
+			t.Fatalf("expected plain path leak pkg/app.go in %q, got %+v", narrative, leaks)
 		}
 	}
-	if !found {
-		t.Fatalf("expected standalone f.go:42 after f.go:420 to be detected, got %+v", leaks)
+	if leaks := ProseLeaks("See pkg/app.go.bak for backup.", ev, TypedChannel{}); hasLeak(leaks, evidence.ObservedCitationKindBacktickPath, "pkg/app.go") {
+		t.Fatalf("pkg/app.go falsely matched inside pkg/app.go.bak: %+v", leaks)
 	}
 }
 
