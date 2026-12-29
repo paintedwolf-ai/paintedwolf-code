@@ -289,4 +289,48 @@ describe("contribution store", () => {
     });
     stop();
   });
+
+  it("ignores a late reply from a replaced backend client and hydrates from the current one", async () => {
+    resetContributionStoreForTest();
+    let resolveOld!: (frame: ContributionFrameResponse) => void;
+    const clientA = clientWith(
+      () => new Promise<ContributionFrameResponse>((resolve) => { resolveOld = resolve; }),
+    );
+    const clientB = clientWith(() => Promise.resolve(emptyFrame("rev-b")));
+    let activeClient: LycaonClient | null = clientA;
+    const changed = vi.fn();
+    const stop = onContributionFrameChange(changed);
+
+    initContributionStore(() => activeClient);
+    await vi.waitFor(() => expect(clientA.getContributions).toHaveBeenCalledOnce());
+
+    // Switch backend before clientA replies.
+    activeClient = clientB;
+    resolveOld(emptyFrame("rev-a-stale"));
+
+    await vi.waitFor(() => expect(contributionFrame()?.frame_revision).toBe("rev-b"));
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith({
+      phase: "ready",
+      frame: emptyFrame("rev-b"),
+    });
+    stop();
+  });
+
+  it("ignores a late reply after the backend client disconnects", async () => {
+    resetContributionStoreForTest();
+    let resolveOld!: (frame: ContributionFrameResponse) => void;
+    const clientA = clientWith(
+      () => new Promise<ContributionFrameResponse>((resolve) => { resolveOld = resolve; }),
+    );
+    let activeClient: LycaonClient | null = clientA;
+    initContributionStore(() => activeClient);
+    await vi.waitFor(() => expect(clientA.getContributions).toHaveBeenCalledOnce());
+
+    activeClient = null;
+    resolveOld(emptyFrame("rev-disconnected"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(contributionFrame()).toBeNull();
+  });
 });

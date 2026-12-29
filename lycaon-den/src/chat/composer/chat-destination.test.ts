@@ -36,4 +36,25 @@ describe("chat destination boundary", () => {
     settleChatDestination(null);
     await expect(newer).resolves.toBeNull();
   });
+
+  it("ignores a stale settle carrying an older request id", async () => {
+    const older = chooseChatDestination({ projectId: "project-1" });
+    const olderId = pendingChatDestinationRequest()!.id;
+    const newer = chooseChatDestination({ projectId: "project-2" });
+    const newerId = pendingChatDestinationRequest()!.id;
+
+    await expect(older).resolves.toBeNull();
+    expect(
+      settleChatDestination({ projectId: "project-1", sessionId: "late-session" }, olderId),
+    ).toBe(false);
+    expect(pendingChatDestinationRequest()?.id).toBe(newerId);
+
+    expect(
+      settleChatDestination({ projectId: "project-2", sessionId: "current-session" }, newerId),
+    ).toBe(true);
+    await expect(newer).resolves.toEqual({
+      projectId: "project-2",
+      sessionId: "current-session",
+    });
+  });
 });

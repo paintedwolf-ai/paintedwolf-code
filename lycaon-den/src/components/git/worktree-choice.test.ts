@@ -538,4 +538,98 @@ describe("worktree choice per chat", () => {
     flush();
     expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-newer");
   });
+
+  it("clears a worktree pick only from an inventory requested after the pick was made", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    let releaseFirst!: () => void;
+    let calls = 0;
+    const staleView = {
+      repo_id: "repo-1",
+      project_checkout_id: "wt-main",
+      worktrees: [{ worktree_id: "wt-main", branch: "main", available: true }],
+    };
+    const client = stubClient({
+      listGitWorktrees: vi.fn(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((resolve) => {
+            releaseFirst = () => resolve(staleView);
+          });
+        }
+        return Promise.resolve(staleView);
+      }) as never,
+    });
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => null,
+      loadRepos: async () => [],
+    });
+    onTestFinished(scope.dispose);
+
+    // Start inventory load BEFORE the user picks wt-newer.
+    const earlierLoad = loadWorktreeInventory(client, P, "chat-a", "repo-1");
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-newer");
+    flush();
+
+    // Earlier list resolves without wt-newer: must NOT clear the newer pick.
+    releaseFirst();
+    await earlierLoad;
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-newer");
+
+    // A fresh list requested AFTER the pick resolves without wt-newer: DOES clear it.
+    await loadWorktreeInventory(client, P, "chat-a", "repo-1");
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBeUndefined();
+  });
+
+  it("recovers a refused pick in one repo despite a pick change in another, and never retries unchanged", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-a", "wt-a-dead");
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-b", "wt-b-1");
+    flush();
+
+    const client = stubClient({
+      listGitWorktrees: vi.fn(async (_pid: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: `${repoId}-main`,
+        worktrees: [{ worktree_id: `${repoId}-main`, branch: "main", available: true }],
+      })) as never,
+    });
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => null,
+      loadRepos: async () => [],
+    });
+    onTestFinished(scope.dispose);
+
+    // 1. Changing repo-b's pick while repo-a's read fails must NOT block recovery for repo-a.
+    const runA = vi.fn(async (sent: CarriedWorktrees) => {
+      if (sent === "wt-a-dead") {
+        appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-b", "wt-b-2");
+        flush();
+        throw refusal();
+      }
+      return sent ?? "default";
+    });
+    await expect(
+      recoverPickRefusal("read", { projectId: P, worktreeIds: "wt-a-dead", chatId: "chat-a" }, runA),
+    ).resolves.toBe("default");
+    expect(runA).toHaveBeenCalledTimes(2);
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-a", "chat-a")).toBeUndefined();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-b", "chat-a")).toBe("wt-b-2");
+
+    // 2. When no carried pick can be dropped, recoverPickRefusal must not repeat the refused request unchanged.
+    const runUnchanged = vi.fn(async () => {
+      throw refusal();
+    });
+    await expect(
+      recoverPickRefusal("read", { projectId: P, worktreeIds: "wt-never-stored", chatId: "chat-a" }, runUnchanged),
+    ).rejects.toBeInstanceOf(LycaonApiError);
+    expect(runUnchanged).toHaveBeenCalledTimes(1);
+  });
 });
