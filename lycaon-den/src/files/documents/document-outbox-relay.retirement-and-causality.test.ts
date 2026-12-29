@@ -5,6 +5,7 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
 import { DocumentReplica } from "./document-replica.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { relayDocumentOutbox, startDocumentOutboxRelay } from "./document-outbox-relay.ts";
 import type { PendingDocumentUpdate } from "./document-outbox.ts";
 
@@ -298,7 +299,7 @@ describe("document replica causal batching and attribution", () => {
     const client = stubClient({
       syncEditorDocument: host.sync,
       submitEditorDocumentUpdate: vi.fn(async (p, id, req) => {
-        if (refuse) throw new LycaonApiError("too large", 413, "editor_document_too_large");
+        if (refuse) throw new LycaonApiError("too large", 413, API_ERROR_CODE.SOURCE_CONTENT_TOO_LARGE);
         return host.submit(p, id, req);
       }),
       createEditorDocumentSnapshot: async () => host.snapshot(),

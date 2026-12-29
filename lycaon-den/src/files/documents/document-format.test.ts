@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
@@ -60,7 +61,7 @@ describe("durable document format", () => {
     queue.stage(host.snapshot(), "window", { eol: "crlf", mixedEol: false }, { sessionId: "chat" });
     const latest = host.accepted();
     const replace = vi.fn<LycaonClient["replaceEditorDocument"]>()
-      .mockRejectedValue(new LycaonApiError("too large", 413, "editor_document_too_large"));
+      .mockRejectedValue(new LycaonApiError("too large", 413, API_ERROR_CODE.SOURCE_CONTENT_TOO_LARGE));
     const client = stubClient({ replaceEditorDocument: replace });
     await expect(
       queue.deliver(client, () => ({ document: latest, text: host.text.toString() }), () => {}, async () => {}),
