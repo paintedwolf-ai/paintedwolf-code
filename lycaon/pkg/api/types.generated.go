@@ -13878,6 +13878,10 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	UpdateBlueprintRequestTitleMinLength              = 1
+	UpdateBlueprintRequestTitleMaxLength              = 120
+	UpdateProviderRequestLabelMaxLength               = 64
+	UpdateProviderRequestMaxConcurrentRequestsMin     = 1
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1
@@ -13912,4 +13916,9 @@ const (
 	CreateStandingWatchRequestDailyRunCapMin          = 1
 	CreateStandingWatchRequestDailyRunCapMax          = 96
 	CreateStandingWatchRequestTimeZoneMinLength       = 1
+	UpdateSessionRequestTitleMinLength                = 1
+	UpdateSessionRequestTitleMaxLength                = 80
+	UpdateSessionRequestPinPositionMin                = 1
+	UpdateProjectRootRequestLabelMinLength            = 1
+	UpdateProjectRootRequestLabelMaxLength            = 64
 )
