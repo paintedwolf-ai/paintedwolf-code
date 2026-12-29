@@ -474,6 +474,18 @@ export function saveComposition(
   return writeManifest(() => undefined);
 }
 
+/**
+ * Clears the stored composition only when its id matches and its revision is at
+ * or below maxRevision, without touching the waiting compositionToSave slot.
+ */
+export function clearCompositionIfUnchanged(id: string, maxRevision: number): Promise<void> {
+  return writeManifest((next) => {
+    if (next.composition?.id === id && next.composition.revision <= maxRevision) {
+      next.composition = undefined;
+    }
+  });
+}
+
 /** Drops any queued save for a composition that was just handed off to a launch. */
 export function discardPendingCompositionSave(compositionId: string, maxRevision: number): void {
   const pending = launchStore.compositionToSave;
