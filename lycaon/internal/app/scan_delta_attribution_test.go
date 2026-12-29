@@ -110,6 +110,7 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 				TargetPaths:   []string{"a.go"},
 				Findings:      ledgerOpen,
 			}
+			testutil.FailErr(t, "insert seed scan", store.Runs.Insert(ctx, seedJob, []string{"a.go"}, ""))
 			testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
 		}
 

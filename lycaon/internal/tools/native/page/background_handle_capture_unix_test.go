@@ -74,9 +74,17 @@ func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing
 		t.Fatalf("capture_page rejected live background handle %q: %v", handle, reject)
 	}
 
-	// After stopping the background job, the same capture_page call must reject with CaptureProcessNotRunning.
+	// After stopping the background job and waiting for it to exit,
+	// the same capture_page call must reject with CaptureProcessNotRunning.
+	exited := make(chan struct{})
+	f.Background.Lifecycle.OnExit(f.Session, handle, func() { close(exited) })
 	_, stopErr := f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByAgent)
 	testutil.FailErr(t, "stop background command", stopErr)
+	select {
+	case <-exited:
+	case <-t.Context().Done():
+		t.Fatalf("background command %q did not exit after stop: %v", handle, t.Context().Err())
+	}
 	_, err = handler(t.Context(), captureArgs, tctx)
 	reject = nil
 	if !errors.As(err, &reject) || reject.Code != policycode.CaptureProcessNotRunning {
