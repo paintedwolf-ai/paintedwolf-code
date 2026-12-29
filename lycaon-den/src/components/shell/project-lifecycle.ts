@@ -313,11 +313,12 @@ export function createWorkspaceProjectRemoval(
 ) {
   const projectRemovalReview = createProjectRemovalReview();
   const deleteProject = createProjectRemoval({
-    review: (assessment, projectId) =>
+    review: (assessment, projectId, backgroundProcesses) =>
       projectRemovalReview.show(
         assessment,
         props.projects.summary(projectId)?.displayName ?? "this project",
         onOpenRunning ? () => onOpenRunning(projectId) : undefined,
+        backgroundProcesses,
       ),
     client: getLycaonClient,
     confirm: confirmDestructive,
