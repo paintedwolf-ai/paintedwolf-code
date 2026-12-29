@@ -116,24 +116,29 @@ func (w *openWatch) read() {
 }
 
 // Count drains queued events through an end-mark event of our own before
-// returning the opens seen so far; an overflowed queue lost some and reads -1.
+// returning the opens seen so far; an overflowed queue or failed barrier reads -1.
 func (w *openWatch) Count() int64 {
 	if w.overflow.Load() {
 		return -1
 	}
 	w.mu.Lock()
-	if !w.closed {
-		target := w.marksSent + 1
-		now := time.Now()
-		if err := os.Chtimes(w.markDir, now, now); err == nil {
-			w.marksSent = target
-			for !w.closed && !w.overflow.Load() && w.marksSeen < target {
-				w.cond.Wait()
-			}
-		}
+	if w.closed {
+		w.mu.Unlock()
+		return -1
 	}
+	target := w.marksSent + 1
+	now := time.Now()
+	if err := os.Chtimes(w.markDir, now, now); err != nil {
+		w.mu.Unlock()
+		return -1
+	}
+	w.marksSent = target
+	for !w.closed && !w.overflow.Load() && w.marksSeen < target {
+		w.cond.Wait()
+	}
+	unconfirmed := w.closed && w.marksSeen < target
 	w.mu.Unlock()
-	if w.overflow.Load() {
+	if w.overflow.Load() || unconfirmed {
 		return -1
 	}
 	return w.opens.Load()

@@ -38,4 +38,9 @@ func TestOpenWatchCountWaitsForQueuedEventsAndPreservesOverflow(t *testing.T) {
 	if got := watch.Count(); got != -1 {
 		t.Fatalf("openWatch.Count() after overflow = %d, want -1", got)
 	}
+	watch.overflow.Store(false)
+	testutil.FailErr(t, "close openWatch", watch.Close())
+	if got := watch.Count(); got != -1 {
+		t.Fatalf("openWatch.Count() after close = %d, want -1", got)
+	}
 }
