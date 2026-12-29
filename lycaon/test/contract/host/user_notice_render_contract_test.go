@@ -91,14 +91,43 @@ func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
 	contractcheck.FailErr(t, "create synthetic home legacy config dir", os.MkdirAll(legacyDir, 0o700))
 	contractcheck.FailErr(t, "write synthetic home sentinel", os.WriteFile(sentinelPath, []byte(wantSentinel), 0o600))
 
-	checkSentinel := func(stage string) {
+	snapshotTree := func(stage string) map[string]string {
 		t.Helper()
-		got, err := os.ReadFile(sentinelPath)
-		if err != nil {
-			t.Fatalf("%s: read synthetic home sentinel %q: %v", stage, sentinelPath, err)
+		entries := map[string]string{}
+		err := filepath.WalkDir(synthHome, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			rel, err := filepath.Rel(synthHome, path)
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				entries[rel] = "<dir>"
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			entries[rel] = string(data)
+			return nil
+		})
+		contractcheck.FailErr(t, stage+": walk synthetic home", err)
+		return entries
+	}
+	wantHomeTree := snapshotTree("initial")
+
+	checkHomeUnchanged := func(stage string) {
+		t.Helper()
+		gotTree := snapshotTree(stage)
+		if len(gotTree) != len(wantHomeTree) {
+			t.Fatalf("%s: synthetic home tree changed: got %v want %v", stage, gotTree, wantHomeTree)
 		}
-		if string(got) != wantSentinel {
-			t.Fatalf("%s: synthetic home sentinel = %q want %q", stage, string(got), wantSentinel)
+		for k, wantVal := range wantHomeTree {
+			if gotVal, ok := gotTree[k]; !ok || gotVal != wantVal {
+				t.Fatalf("%s: synthetic home entry %q = %q (ok=%v), want %q", stage, k, gotVal, ok, wantVal)
+			}
 		}
 	}
 
@@ -106,19 +135,25 @@ func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		var tempDir string
 		t.Run(name, func(t *testing.T) {
-			rec := &recordingTestingT{t: t}
-			fixtures := preflightDetailFixtures(rec)
-
-			if len(rec.tempDirs) != 1 {
-				t.Fatalf("%s: TempDir calls = %d want 1", name, len(rec.tempDirs))
-			}
-			tempDir = rec.tempDirs[0]
+			tempDir = t.TempDir()
 			rel, relErr := filepath.Rel(synthHome, tempDir)
 			if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				t.Fatalf("%s: fixture TempDir %q resides inside synthetic HOME %q", name, tempDir, synthHome)
 			}
 
-			fixtureConfigDir := filepath.Join(tempDir, "lycaon-usernotice-context")
+			envs := preflightFixtureEnvs(tempDir)
+			if len(envs) == 0 {
+				t.Fatalf("%s: expected non-empty preflight fixture envs", name)
+			}
+			for i, env := range envs {
+				envRel, err := filepath.Rel(tempDir, env.ConfigDir)
+				if err != nil || envRel == ".." || strings.HasPrefix(envRel, ".."+string(filepath.Separator)) {
+					t.Fatalf("%s: env[%d].ConfigDir %q escapes private root %q", name, i, env.ConfigDir, tempDir)
+				}
+			}
+
+			fixtures := preflightDetailFixturesInRoot(tempDir)
+			fixtureConfigDir := envs[0].ConfigDir
 			if info, err := os.Stat(fixtureConfigDir); err != nil || !info.IsDir() {
 				t.Fatalf("%s: real configDirProbe did not create private dir %q (err=%v)", name, fixtureConfigDir, err)
 			}
@@ -134,32 +169,19 @@ func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
 				}
 			}
 
-			checkSentinel(name + " during subtest")
+			checkHomeUnchanged(name + " during subtest")
 		})
 
 		if _, err := os.Stat(tempDir); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: subtest TempDir %q still present after cleanup (err=%v)", name, tempDir, err)
 		}
-		checkSentinel(name + " after subtest cleanup")
+		checkHomeUnchanged(name + " after subtest cleanup")
 		dirs = append(dirs, tempDir)
 	}
 
 	if dirs[0] == dirs[1] {
 		t.Fatalf("distinct invocations reused temp dir %q", dirs[0])
 	}
-}
-
-type recordingTestingT struct {
-	t        *testing.T
-	tempDirs []string
-}
-
-func (r *recordingTestingT) Helper() { r.t.Helper() }
-
-func (r *recordingTestingT) TempDir() string {
-	dir := r.t.TempDir()
-	r.tempDirs = append(r.tempDirs, dir)
-	return dir
 }
 
 func TestUserNoticeDefaultsRender(t *testing.T) {
