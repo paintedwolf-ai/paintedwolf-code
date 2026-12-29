@@ -298,20 +298,52 @@ describe("secret clipboard lease", () => {
     expect(board.currentValue()).toBeNull();
   });
 
-  it("cancels pending expiry timers on dispose", async () => {
+  it("retries clearing an expired secret and notifies the user if retries are exhausted while still owned", async () => {
     vi.useFakeTimers();
-    const board = createDummyNativeClipboard();
-    const adapter = {
-      write: vi.fn(async (value: string) => board.acquire(value)),
-      clear: board.clear,
-    };
-    const lease = secretClipboardLease(adapter);
+    const onClearFailed = vi.fn();
+    const clear = vi.fn(async () => {
+      throw new Error("clipboard busy");
+    });
+    const lease = secretClipboardLease({
+      write: vi.fn(async () => 42),
+      clear,
+      onClearFailed,
+    });
 
-    expect(await lease.write("disposed-secret")).toBe(true);
-    lease.dispose();
+    expect(await lease.write("top-secret")).toBe(true);
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(onClearFailed).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS * 2);
-    expect(board.clear).not.toHaveBeenCalled();
+    // Advance through limited retries; user is notified once retries exhaust.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(clear.mock.calls.length).toBeGreaterThan(1);
+    expect(clear.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(onClearFailed).toHaveBeenCalledOnce();
+  });
+
+  it("stops retrying and does not notify when a newer copy supersedes a failed clear", async () => {
+    vi.useFakeTimers();
+    const onClearFailed = vi.fn();
+    const clear = vi.fn(async (copy: number) => {
+      if (copy === 1) throw new Error("clipboard busy");
+    });
+    let nextCopy = 0;
+    const lease = secretClipboardLease({
+      write: vi.fn(async () => ++nextCopy),
+      clear,
+      onClearFailed,
+    });
+
+    expect(await lease.write("first")).toBe(true);
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS);
+    expect(clear).toHaveBeenCalledTimes(1);
+
+    // A newer copy takes ownership before retries exhaust.
+    expect(await lease.write("second")).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(clear.mock.calls.filter(([c]) => c === 1)).toHaveLength(1);
+    expect(onClearFailed).not.toHaveBeenCalled();
   });
 });
 

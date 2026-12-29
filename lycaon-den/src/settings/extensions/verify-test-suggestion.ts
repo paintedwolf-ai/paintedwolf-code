@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { VerifySettingsResponse } from "../../api/types.ts";
 import { VERIFY_SUGGESTION_STATE } from "../../api/vocab.generated.ts";
@@ -37,6 +37,7 @@ export function createVerifyTestSuggestion(args: {
   // mid-flight; only the newest generation may write.
   let loadSerial = 0;
   let writeToken = 0;
+  onCleanup(() => { writeToken++; });
 
   // Re-fetch when async detection publishes a settings event.
   createEffect(
@@ -88,7 +89,7 @@ export function createVerifyTestSuggestion(args: {
         setDoc(next);
       }
     } catch (err) {
-      if (serial === loadSerial && client === args.client() && projectId === args.projectId()) {
+      if (token === writeToken && client === args.client() && projectId === args.projectId()) {
         reportSurfaceFailure(VERIFY_SUGGESTION_FAILURE, err, projectId);
       }
       throw err;
