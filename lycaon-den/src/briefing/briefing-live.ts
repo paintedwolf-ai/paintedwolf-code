@@ -208,13 +208,13 @@ function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean,
       void send(entry, "automatic", true);
     }, wait);
   }
-    if (propagate && keys) {
-      for (const siblingKey of [...keys]) {
-        if (siblingKey === selfKey) continue;
-        const sibling = store.entries.get(siblingKey);
-        if (sibling) apply(sibling, snapshot, false, false);
-      }
+  if (propagate && keys) {
+    for (const siblingKey of [...keys]) {
+      if (siblingKey === selfKey) continue;
+      const sibling = store.entries.get(siblingKey);
+      if (sibling) apply(sibling, snapshot, false, false);
     }
+  }
 }
 
 async function send(entry: Entry, trigger: "automatic" | "manual", reconciling = false): Promise<void> {
@@ -230,7 +230,8 @@ async function send(entry: Entry, trigger: "automatic" | "manual", reconciling =
   } catch {
     // Show the summary as missing unless a newer answer arrived while this request was in flight.
     const current = entry.view();
-    if (current.snapshot === before && (reconciling || !current.snapshot)) {
+    const strandedPending = current.snapshot?.status === BRIEFING_ATTEMPT_STATUS.PENDING && entry.reconcile === undefined;
+    if (current.snapshot === before && (reconciling || !current.snapshot || strandedPending)) {
       entry.setView({ ...current, stalled: true });
     }
   } finally {

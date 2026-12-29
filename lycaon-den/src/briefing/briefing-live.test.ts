@@ -411,4 +411,61 @@ describe("briefing live store", () => {
     viewB.dispose();
     clearSummaryFades();
   });
+
+  it("keeps a pending summary stalled when manual retry fails and recovers on a second retry", async () => {
+    const clock = new FakeClock();
+    setBriefingClockForTests(clock);
+    const pending = snapshot({
+      status: "pending",
+      revision: "1",
+      pending_sections: ["purpose"],
+      reconcile_after_at: new Date(5000).toISOString(),
+    });
+    const outcomes: Array<BriefingSnapshot | Error> = [
+      pending,
+      new Error("reconcile failed"),
+      new Error("first manual retry failed"),
+      snapshot({ status: "complete", revision: "2" }),
+    ];
+    const calls: BriefingRequest[] = [];
+    setBriefingClient(() => ({
+      requestBriefing: async (_project, req) => {
+        calls.push(req);
+        const next = outcomes.shift();
+        if (next instanceof Error) throw next;
+        return next ?? snapshot();
+      },
+      getBriefingRecord: async () => {
+        throw new Error("unused");
+      },
+    }));
+
+    const { view, dispose } = watch("p", target);
+    clock.advance(BRIEFING_DEBOUNCE_MS);
+    await settle();
+    expect(view().snapshot?.status).toBe("pending");
+    expect(view().stalled).toBe(false);
+
+    // Reconciliation check fails -> stalled, no running timer.
+    clock.advance(5000);
+    await settle();
+    expect(view().snapshot?.status).toBe("pending");
+    expect(view().stalled).toBe(true);
+    expect(clock.pending()).toBe(0);
+
+    // First manual retry fails -> must be stalled again rather than waiting forever.
+    retryBriefing("p", target);
+    await settle();
+    expect(view().snapshot?.status).toBe("pending");
+    expect(view().stalled).toBe(true);
+    expect(clock.pending()).toBe(0);
+
+    // Second manual retry succeeds.
+    retryBriefing("p", target);
+    await settle();
+    expect(view().snapshot?.status).toBe("complete");
+    expect(view().stalled).toBe(false);
+    expect(calls.map((c) => c.trigger)).toEqual(["automatic", "automatic", "manual", "manual"]);
+    dispose();
+  });
 });
