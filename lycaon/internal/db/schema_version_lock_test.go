@@ -14,7 +14,14 @@ func TestSchemaVersionRecordAdmitsOnlyOnePositiveRevision(t *testing.T) {
 	if got := mustSchemaVersion([]byte(`{"schema_version": 7}`)); got != 7 {
 		t.Fatalf("schema version = %d, want 7", got)
 	}
-	for _, raw := range []string{`{"schema_version": 0}`, `{"schema_version": 5, "revision": 5}`, `{}`, `5`} {
+	for _, raw := range []string{
+		`{"schema_version": 0}`,
+		`{"schema_version": 5, "revision": 5}`,
+		`{}`,
+		`5`,
+		`{"schema_version": 5} {"schema_version": 6}`,
+		`{"schema_version": 5} trailing`,
+	} {
 		func() {
 			defer func() {
 				if recover() == nil {

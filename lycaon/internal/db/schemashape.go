@@ -184,12 +184,12 @@ func namedSQLMap(normalized []string) map[string]string {
 
 func objectNameFromSQL(sqlText string) string {
 	fields := strings.Fields(sqlText)
-	// CREATE [UNIQUE] INDEX|TRIGGER|VIEW [IF NOT EXISTS] name …
+	// CREATE [UNIQUE|VIRTUAL] INDEX|TRIGGER|VIEW|TABLE [IF NOT EXISTS] name …
 	i := 0
 	if i < len(fields) && strings.EqualFold(fields[i], "CREATE") {
 		i++
 	}
-	if i < len(fields) && strings.EqualFold(fields[i], "UNIQUE") {
+	if i < len(fields) && (strings.EqualFold(fields[i], "UNIQUE") || strings.EqualFold(fields[i], "VIRTUAL")) {
 		i++
 	}
 	if i < len(fields) {

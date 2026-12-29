@@ -481,8 +481,8 @@ func purgeAgedBlobFindings(ctx context.Context, sqlDB Handle, now time.Time, ret
 		return 0, nil
 	}
 	res, err := sqlDB.ExecContext(ctx, `
-		DELETE FROM scan_blob_findings WHERE (execution_fingerprint, content_id) IN (
-			SELECT execution_fingerprint, content_id FROM scan_blob_findings
+		DELETE FROM scan_blob_findings WHERE (execution_fingerprint, content_id, target_path) IN (
+			SELECT execution_fingerprint, content_id, target_path FROM scan_blob_findings
 			WHERE created_at < ? ORDER BY created_at LIMIT ?
 		)`, cutoffTime(now, retention), batchSize)
 	if err != nil {
