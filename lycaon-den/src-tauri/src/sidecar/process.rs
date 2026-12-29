@@ -15,7 +15,9 @@ const CONTROL_STDIN_ENV: &str = "LYCAON_CONTROL_STDIN";
 /// environment stays readable through the process filesystem until the engine
 /// disables dumps, and to same-user processes on macOS for its whole life.
 const API_TOKEN_STDIN_ENV: &str = "LYCAON_API_TOKEN_STDIN";
-pub(super) const API_TOKEN_MAX_BYTES: usize = 512;
+pub(super) fn api_token_max_bytes() -> usize {
+    super::startup::shell_contract().api_token_max_bytes
+}
 const CONTROL_SHUTDOWN_FRAME: &[u8] = b"shutdown\n";
 /// Exceeds the engine's ordered shutdown budget.
 pub(super) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -166,11 +168,14 @@ pub(super) fn engine_command(bin: &Path, presence_public_key: &str, config_dir: 
 
 /// Writes the engine's API bearer as a length-prefixed frame.
 pub(super) fn write_api_token<W: Write>(mut writer: W, token: &str) -> Result<(), String> {
+    let max_bytes = api_token_max_bytes();
     if token.is_empty()
-        || token.len() > API_TOKEN_MAX_BYTES
+        || token.len() > max_bytes
         || !token.bytes().all(|b| b.is_ascii_graphic())
     {
-        return Err("engine api token must be 1 to 512 printable ASCII bytes".to_string());
+        return Err(format!(
+            "engine api token must be 1 to {max_bytes} printable ASCII bytes"
+        ));
     }
     let size =
         u32::try_from(token.len()).map_err(|_| "engine api token is too large".to_string())?;

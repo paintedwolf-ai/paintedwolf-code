@@ -1,5 +1,5 @@
 use super::layout::{bundled_engine_layout, resolve_lycaon_binary};
-use super::process::{API_TOKEN_MAX_BYTES, GRACEFUL_STOP_POLL};
+use super::process::{api_token_max_bytes, GRACEFUL_STOP_POLL};
 use super::{attach_only_requested, SidecarInfo};
 use serde::Deserialize;
 use std::fs;
@@ -194,7 +194,7 @@ pub(super) fn run_token_print_command_bounded_fallback(
         .stdout
         .take()
         .ok_or(TokenPrintError::StdoutUnavailable)?;
-    let max_capture = (API_TOKEN_MAX_BYTES + 64) as u64;
+    let max_capture = (api_token_max_bytes() + 64) as u64;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut buf = Vec::with_capacity(128);
@@ -255,7 +255,7 @@ where
         .ok_or(TokenPrintError::StdoutUnavailable)?;
     setup_nonblocking(&stdout)?;
 
-    let max_capture = API_TOKEN_MAX_BYTES + 64;
+    let max_capture = api_token_max_bytes() + 64;
     let mut stdout_bytes = Vec::with_capacity(128);
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -295,7 +295,7 @@ fn validate_printed_token(
     if token.is_empty() {
         return Err(TokenPrintError::EmptyToken);
     }
-    if token.len() > API_TOKEN_MAX_BYTES || token.chars().any(char::is_whitespace) {
+    if token.len() > api_token_max_bytes() || token.chars().any(char::is_whitespace) {
         return Err(TokenPrintError::InvalidToken);
     }
     Ok(token)
