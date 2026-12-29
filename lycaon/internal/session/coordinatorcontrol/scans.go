@@ -80,14 +80,7 @@ type ScanDeltaGroups struct {
 	Cleared           []api.SecurityFinding
 }
 
-func (m *Scans) Delta(ctx context.Context, scan api.CodeScan, introduced, fixed []api.SecurityFinding) {
-	m.DeltaAttribution(ctx, scan, ScanDeltaGroups{
-		NewlyRecorded: introduced,
-		Cleared:       fixed,
-	})
-}
-
-func (m *Scans) DeltaAttribution(ctx context.Context, scan api.CodeScan, delta ScanDeltaGroups) {
+func (m *Scans) Delta(ctx context.Context, scan api.CodeScan, delta ScanDeltaGroups) {
 	total := len(delta.IntroducedByEdits) + len(delta.NewlyRecorded) + len(delta.FixedByEdits) + len(delta.Cleared)
 	if m == nil || m.Sessions == nil || strings.TrimSpace(scan.CanonicalPath) == "" || total == 0 {
 		return

@@ -307,15 +307,8 @@ func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.Code
 	if err := r.findings.RecordFindingEvents(ctx, job, introduced, fixed, time.Now().UTC()); err != nil {
 		slog.WarnContext(ctx, "record finding history", "scan_id", job.ID, "error", err)
 	}
-	if len(introduced) == 0 && len(fixed) == 0 {
-		return
-	}
-	if r.OnDeltaAttribution != nil {
-		r.OnDeltaAttribution(ctx, *job, partitionDeltaAttribution(introduced, fixed, baseDelta))
-		return
-	}
-	if r.OnDelta != nil {
-		r.OnDelta(ctx, *job, introduced, fixed)
+	if r.OnDelta != nil && (len(introduced) > 0 || len(fixed) > 0) {
+		r.OnDelta(ctx, *job, partitionDeltaAttribution(introduced, fixed, baseDelta))
 	}
 }
 

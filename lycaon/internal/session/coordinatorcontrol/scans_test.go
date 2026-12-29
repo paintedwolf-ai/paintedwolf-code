@@ -51,7 +51,7 @@ func TestScanDeltaPagesRecipientsWithoutDuplicatingWorkflowEvidence(t *testing.T
 	recipients := &scanRecipients{t: t}
 	scans := &Scans{Runtime: rt, Sessions: recipients, Evidence: scanEvidence{}}
 	findings := []api.SecurityFinding{{RuleID: "rule", Message: "observed finding"}}
-	scans.Delta(t.Context(), api.CodeScan{ID: "scan", CanonicalPath: "/project"}, findings, nil)
+	scans.Delta(t.Context(), api.CodeScan{ID: "scan", CanonicalPath: "/project"}, ScanDeltaGroups{NewlyRecorded: findings})
 	if !reflect.DeepEqual(recipients.cursors, []string{"", "ordinary", "next"}) {
 		t.Fatalf("notification pages=%v", recipients.cursors)
 	}
@@ -120,7 +120,7 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 				sessionID: "sess-1",
 			},
 		}
-		scans.DeltaAttribution(t.Context(), api.CodeScan{
+		scans.Delta(t.Context(), api.CodeScan{
 			ID:            "scan-1",
 			ScannerID:     "sast",
 			CanonicalPath: "/project",

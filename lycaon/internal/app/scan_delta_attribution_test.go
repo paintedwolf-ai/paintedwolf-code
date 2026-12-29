@@ -1,4 +1,4 @@
-package app_test
+package app
 
 import (
 	"context"
@@ -153,16 +153,12 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 			Runtime:  rt,
 			Sessions: &staticDeltaRecipient{sessionID: "sess-1"},
 		}
-		runner.OnDeltaAttribution = func(cbCtx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
+		forward := forwardScanDelta(scans)
+		runner.OnDelta = func(cbCtx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
 			if completed.Delta == nil || completed.Delta.Status != "complete" {
 				t.Errorf("expected complete base comparison, got %+v", completed.Delta)
 			}
-			scans.DeltaAttribution(cbCtx, completed, coordinatorcontrol.ScanDeltaGroups{
-				IntroducedByEdits: delta.IntroducedByEdits,
-				NewlyRecorded:     delta.NewlyRecorded,
-				FixedByEdits:      delta.FixedByEdits,
-				Cleared:           delta.Cleared,
-			})
+			forward(cbCtx, completed, delta)
 			cancel()
 		}
 

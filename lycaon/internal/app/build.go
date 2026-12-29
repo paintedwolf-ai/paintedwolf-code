@@ -126,7 +126,6 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 		{"workflows", startupprotocol.PhaseWorkflows, b.wireWorkflows},
 		{"workers", startupprotocol.PhaseWorkers, b.wireWorkers},
 		{"scan", startupprotocol.PhaseScan, b.wireScan},
-		{"scan-delta-attribution", startupprotocol.PhaseScan, b.wireScanDeltaAttribution},
 		{"board-research", startupprotocol.PhaseResearch, b.wireBoardAndResearch},
 		{"grounding-findings", startupprotocol.PhaseGrounding, b.wireGroundingAndFindings},
 		{"coordinator-runtime", startupprotocol.PhaseCoordinator, b.wireCoordinatorRuntime},

@@ -76,7 +76,7 @@ type Dependencies struct {
 	Fixtures              ScannerFixtures
 	WorkflowRunsGet       func(context.Context, string) (*api.WorkflowRun, error)
 	WorkflowRunParams     func(context.Context, string, string, string) (map[string]any, error)
-	OnDelta               func(context.Context, api.CodeScan, []api.SecurityFinding, []api.SecurityFinding)
+	OnDelta               func(context.Context, api.CodeScan, scanexecution.DeltaAttribution)
 	OnScanDone            func(context.Context, api.CodeScan)
 	OnScanCloseout        func(context.Context, api.CodeScan) error
 	WorkflowTerminals     func(context.Context, string) error
