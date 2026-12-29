@@ -470,7 +470,7 @@ describe("briefing live store", () => {
   });
 
   it("stops waiting on both views of one target when both reconcile timers expire still pending, and delivers a later complete answer to both", async () => {
-    const clock = fakeClock();
+    const clock = new FakeClock();
     setBriefingClockForTests(clock);
     const targetA: BriefingTarget = { profileId: "source_step", ref: { kind: "effect", effect_id: "e1", alias: "a" } };
     const targetB: BriefingTarget = { profileId: "source_step", ref: { kind: "effect", effect_id: "e1", alias: "b" } };

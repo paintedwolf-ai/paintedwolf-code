@@ -915,7 +915,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     vi.useFakeTimers();
     try {
       let hostRev = "rev-1";
-      let hostRules = [{ tool: "write", path: "src/a.ts" }];
+      let hostRules: ReviewSettingsResponse["review_paths"] = [{ tool: "write", path: "src/a.ts" }];
       let rejectFirst!: (err: Error) => void;
       const firstCall = new Promise<ReviewSettingsResponse>((_resolve, reject) => {
         rejectFirst = reject;
