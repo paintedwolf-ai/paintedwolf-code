@@ -209,6 +209,7 @@ detection:
   const dryBody = (await dry.json()) as DetectionPackImportResult;
   expect(dryBody.ignored).toEqual(expect.arrayContaining(["README.md"]));
 
+  customPackImported = true;
   const commit = await request.post(
     `${apiUrl}/v1/detection-packs`,
     {
@@ -217,7 +218,6 @@ detection:
     },
   );
   expect(commit.ok(), await commit.text()).toBeTruthy();
-  customPackImported = true;
 
   await openDetectionsTab(page);
   await expect
@@ -235,18 +235,24 @@ detection:
   expect(del.status()).toBe(204);
   customPackDeleted = true;
   } finally {
+    let deleteErr: unknown;
     if (customPackImported && !customPackDeleted) {
-      const cleanupDel = await request.delete(
-        `${apiUrl}/v1/detection-packs/${customPackId}`,
-        { headers: auth },
-      );
-      expect([204, 404], await cleanupDel.text()).toContain(cleanupDel.status());
+      try {
+        const cleanupDel = await request.delete(
+          `${apiUrl}/v1/detection-packs/${customPackId}`,
+          { headers: auth },
+        );
+        expect([204, 404], await cleanupDel.text()).toContain(cleanupDel.status());
+      } catch (err) {
+        deleteErr = err;
+      }
     }
     const restoreAws = await request.patch(`${apiUrl}/v1/detection-packs/aws-cli`, {
       headers: { ...auth, "Content-Type": "application/json" },
       data: { enabled: initialAwsEnabled },
     });
     expect(restoreAws.ok(), await restoreAws.text()).toBeTruthy();
+    if (deleteErr !== undefined) throw deleteErr;
   }
 
 });

@@ -209,7 +209,12 @@ func checkGitengineWeight(appPath string, walkDir func(string, fs.WalkDirFunc) e
 
 	var findings []Finding
 	status := filepath.Join(root, "libexec", "git-core", "git-status")
-	if st, err := os.Lstat(status); err == nil && st.Mode().IsRegular() && st.Size() > 1024*1024 {
+	st, err := os.Lstat(status)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("bundleverify: lstat %s: %w", filepath.Join(engineGitRelPath, "libexec/git-core/git-status"), err)
+		}
+	} else if st.Mode().IsRegular() && st.Size() > 1024*1024 {
 		findings = append(findings, Finding{
 			Code:     CodeGitengineBloated,
 			Severity: SeverityError,
@@ -227,6 +232,8 @@ func checkGitengineWeight(appPath string, walkDir func(string, fs.WalkDirFunc) e
 			Path:     filepath.Join(engineGitRelPath, "libexec/git-core/libclrgc.dylib"),
 			Detail:   map[string]string{"reason": "GCM residue"},
 		})
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("bundleverify: lstat %s: %w", filepath.Join(engineGitRelPath, "libexec/git-core/libclrgc.dylib"), err)
 	}
 
 	var total int64
