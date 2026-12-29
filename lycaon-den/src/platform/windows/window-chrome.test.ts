@@ -146,6 +146,30 @@ describe("setupWindowChrome", () => {
     onFocusChangedHandler?.({ payload: false });
     expect(windowFocused()).toBe(false);
   });
+
+  it("still tracks focus when reading the color theme fails and subscribes before reading", async () => {
+    theme.mockRejectedValueOnce(new Error("theme unavailable"));
+    let resolveFocused!: (value: boolean) => void;
+    isFocused.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => { resolveFocused = resolve; }),
+    );
+    const { setupWindowChrome, setWindowFocused, windowFocused } = await import("./window-chrome.ts");
+    setWindowFocused(true);
+
+    const pending = setupWindowChrome();
+    await vi.waitFor(() => expect(onFocusChanged).toHaveBeenCalledOnce());
+
+    // A focus change arriving before isFocused() settles must not be overwritten.
+    onFocusChangedHandler?.({ payload: false });
+    expect(windowFocused()).toBe(false);
+
+    resolveFocused(true);
+    await pending;
+    expect(windowFocused()).toBe(false);
+
+    onFocusChangedHandler?.({ payload: true });
+    expect(windowFocused()).toBe(true);
+  });
 });
 
 describe("widenWindowBy", () => {
@@ -270,5 +294,41 @@ describe("widenWindowBy", () => {
     await Promise.all([first, second]);
 
     expect(writtenBounds().map((bounds) => bounds.width)).toEqual([861, 900]);
+  });
+
+  it("does not grow twice when a second request arrives after native bounds settle but before paint", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    const { widenWindowBy } = await import("./window-chrome.ts");
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "den_set_window_bounds" && args) {
+        innerSize.mockResolvedValue(physicalSize(args.width, args.height));
+      }
+    });
+
+    try {
+      const first = widenWindowBy(61);
+      // Wait until native bounds have been written and waitForWindowGeometryPaint is awaiting rAF.
+      await vi.waitFor(() => expect(frames).toHaveLength(1));
+      expect(writtenBounds().map((bounds) => bounds.width)).toEqual([861]);
+
+      // Caller 2 measures the still-unpainted 800 px viewport and asks for the same 61 px.
+      const second = widenWindowBy(61);
+
+      while (frames.length > 0) {
+        const batch = frames.splice(0, frames.length);
+        for (const cb of batch) cb(performance.now());
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      expect(await first).toBe("claimed");
+      expect(await second).toBe("claimed");
+      expect(writtenBounds().map((bounds) => bounds.width)).toEqual([861]);
+    } finally {
+      raf.mockRestore();
+    }
   });
 });

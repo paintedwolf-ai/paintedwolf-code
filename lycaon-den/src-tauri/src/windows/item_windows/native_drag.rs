@@ -436,19 +436,19 @@ pub fn ipc_abandon_file_tab_transfer(app: AppHandle, window: WebviewWindow, toke
     )
 }
 
-/// The recipient opened the delivered file.
-#[tauri::command(rename = "commit_file_tab_transfer")]
-pub fn ipc_commit_file_tab_transfer(app: AppHandle, window: WebviewWindow, token: String) -> Result<(), String> {
-    let notice = transfers().commit(&token, window.label()).map_err(refused)?;
-    notify(&app, notice);
-    Ok(())
-}
-
-/// The recipient could not open the delivered file.
-#[tauri::command(rename = "return_file_tab_transfer")]
-pub fn ipc_return_file_tab_transfer(app: AppHandle, window: WebviewWindow, token: String) -> Result<(), String> {
-    let notice = transfers().give_back(&token, window.label()).map_err(refused)?;
-    notify(&app, notice);
+/// Settles a Linux native file tab transfer from the recipient window.
+pub(super) fn settle_file_tab_transfer(
+    app: &AppHandle,
+    recipient: &str,
+    token: &str,
+    accepted: bool,
+) -> Result<(), String> {
+    let notice = if accepted {
+        transfers().commit(token, recipient).map_err(refused)?
+    } else {
+        transfers().give_back(token, recipient).map_err(refused)?
+    };
+    notify(app, notice);
     Ok(())
 }
 

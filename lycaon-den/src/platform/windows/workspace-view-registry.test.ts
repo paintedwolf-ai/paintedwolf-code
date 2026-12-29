@@ -1,12 +1,32 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   resetWorkspaceViewRegistryForTests,
   setCurrentWorkspaceContexts,
   setWorkspaceViewPresentationsForTests,
+  startWorkspaceViewPresentationMirror,
   workspaceContextEqual,
   workspaceContextIsOpen,
   type WorkspaceContext,
 } from "./workspace-view-registry.ts";
+
+let tauriRuntime = false;
+const invokeMock = vi.fn();
+let hostListener: ((event: { payload: unknown }) => void) | undefined;
+
+vi.mock("../runtime.ts", () => ({
+  isTauriRuntime: () => tauriRuntime,
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+vi.mock("./window-channel.ts", () => ({
+  listenHostEvent: vi.fn(async (_event: string, handler: (event: { payload: unknown }) => void) => {
+    hostListener = handler;
+    return () => {
+      if (hostListener === handler) hostListener = undefined;
+    };
+  }),
+}));
 
 const chat: WorkspaceContext = {
   kind: "session",
@@ -57,5 +77,36 @@ describe("workspace view registry", () => {
       { label: "main", viewId: "main", contexts: [chat] },
     ]);
     expect(workspaceContextIsOpen(chat)).toBe(false);
+  });
+
+  it("keeps a newer presentation event when the initial host list resolves later", async () => {
+    tauriRuntime = true;
+    invokeMock.mockReset();
+    hostListener = undefined;
+    let resolveInitial!: (value: unknown) => void;
+    invokeMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveInitial = resolve; }),
+    );
+    const newerChat: WorkspaceContext = { kind: "session", projectId: "p1", sessionId: "s-new" };
+    try {
+      const starting = startWorkspaceViewPresentationMirror();
+      await vi.waitFor(() => expect(hostListener).toBeDefined());
+      const listener = hostListener as
+        | ((event: { payload: unknown }) => void)
+        | undefined;
+
+      listener?.({
+        payload: [{ label: "session:s-new", viewId: "peer-new", contexts: [newerChat] }],
+      });
+      expect(workspaceContextIsOpen(newerChat)).toBe(true);
+
+      resolveInitial([{ label: "session:s1", viewId: "peer-old", contexts: [chat] }]);
+      const stop = await starting;
+      expect(workspaceContextIsOpen(newerChat)).toBe(true);
+      expect(workspaceContextIsOpen(chat)).toBe(false);
+      stop();
+    } finally {
+      tauriRuntime = false;
+    }
   });
 });
