@@ -29,6 +29,7 @@ describe("ActivityLiveSection relative time clock", () => {
             session_archived: false,
             running: true,
             command: "npm run dev",
+            working_dir: "/workspace/app",
             started_at: new Date(startMs).toISOString(),
             ports: [],
           },
