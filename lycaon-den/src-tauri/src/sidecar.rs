@@ -192,11 +192,10 @@ impl SidecarState {
     }
 
     pub fn cached_info(&self) -> Option<SidecarInfo> {
-        let info = self.connection.lock().unwrap().clone()?;
         if !child_alive(self.process.lock().unwrap().as_mut()) {
             return None;
         }
-        Some(info)
+        self.connection.lock().unwrap().clone()
     }
 
     fn clear(&self) {

@@ -133,8 +133,8 @@ fn wait_with_pipes<F>(
 where
     F: FnMut(&mut Child) -> std::io::Result<Option<std::process::ExitStatus>>,
 {
-    let stdout_reader = spawn_bounded_reader(child.stdout.take());
-    let stderr_reader = spawn_bounded_reader(child.stderr.take());
+    let stdout_rx = spawn_bounded_reader(child.stdout.take());
+    let stderr_rx = spawn_bounded_reader(child.stderr.take());
     let deadline = Instant::now() + timeout;
     let status = loop {
         match try_wait(&mut child) {
@@ -142,23 +142,21 @@ where
             Ok(None) => {}
             Err(error) => {
                 stop(&mut child);
-                let _ = join_reader(stdout_reader);
-                let _ = join_reader(stderr_reader);
                 return Err(DocumentExportError::Unavailable(error.to_string()));
             }
         }
         if Instant::now() >= deadline {
             stop(&mut child);
-            let _ = join_reader(stdout_reader);
-            let _ = join_reader(stderr_reader);
             return Err(DocumentExportError::TimedOut);
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    let stdout = recv_reader_until(stdout_rx, deadline)?;
+    let stderr = recv_reader_until(stderr_rx, deadline)?;
     Ok(Output {
         success: status.success(),
-        stdout: join_reader(stdout_reader),
-        stderr: join_reader(stderr_reader),
+        stdout,
+        stderr,
     })
 }
 
@@ -169,14 +167,29 @@ fn stop(child: &mut Child) {
 
 fn spawn_bounded_reader<R: Read + Send + 'static>(
     stream: Option<R>,
-) -> Option<std::thread::JoinHandle<Vec<u8>>> {
-    stream.map(|stream| std::thread::spawn(move || drain_bounded(stream)))
+) -> Option<std::sync::mpsc::Receiver<Vec<u8>>> {
+    stream.map(|stream| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(drain_bounded(stream));
+        });
+        rx
+    })
 }
 
-fn join_reader(handle: Option<std::thread::JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    handle
-        .and_then(|thread| thread.join().ok())
-        .unwrap_or_default()
+fn recv_reader_until(
+    rx: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+    deadline: Instant,
+) -> Result<Vec<u8>, DocumentExportError> {
+    let Some(rx) = rx else {
+        return Ok(Vec::new());
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(bytes) => Ok(bytes),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(DocumentExportError::TimedOut),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    }
 }
 
 fn drain_bounded(mut stream: impl Read) -> Vec<u8> {

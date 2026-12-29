@@ -24,6 +24,8 @@ impl Flatpak {
              refuse) echo 'app id is not allowed' >&2; exit 1;;\n\
              refuse-large) dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'e' >&2; exit 1;;\n\
              stdout-large) dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'o'; exit 0;;\n\
+             orphan-hang) sleep 5 & echo $! > \"$dir/bg.pid\"; exec sleep 5;;\n\
+             orphan-exit) sleep 5 & echo $! > \"$dir/bg.pid\"; cat \"$dir/stdout\"; exit 0;;\n\
              hang) exec sleep 30;;\n\
              esac\n",
         )
@@ -44,6 +46,18 @@ impl Flatpak {
             .lines()
             .map(|line| line.split('\u{1f}').filter(|word| !word.is_empty()).map(String::from).collect())
             .collect()
+    }
+}
+
+impl Drop for Flatpak {
+    fn drop(&mut self) {
+        if let Ok(pid_text) = std::fs::read_to_string(self.dir.join("bg.pid")) {
+            if let Ok(pid) = pid_text.trim().parse::<libc::pid_t>() {
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+        }
     }
 }
 
@@ -166,4 +180,26 @@ fn try_wait_error_stops_and_reaps_the_child() {
     );
     let alive = unsafe { libc::kill(pid, 0) == 0 };
     assert!(!alive, "child pid {pid} must be stopped and reaped after try_wait error");
+}
+
+#[test]
+fn pipe_held_open_by_background_child_does_not_block_past_deadline() {
+    for mode in ["orphan-hang", "orphan-exit"] {
+        let holder = Flatpak::new(mode, b"/run/user/1000/doc/abc/a.txt\n");
+        let started = Instant::now();
+        let error = export_within(
+            &holder.program(),
+            Path::new("/outside/a.txt"),
+            APP,
+            Duration::from_millis(250),
+        )
+        .err()
+        .expect("pipe held past deadline must time out");
+        assert_eq!(error, DocumentExportError::TimedOut, "mode={mode}");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "mode={mode} waited {:?} past 250ms deadline",
+            started.elapsed(),
+        );
+    }
 }

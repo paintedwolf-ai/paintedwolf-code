@@ -310,9 +310,8 @@ export function reconcileBootstrapLlmCall(
     const restoresClearedAtEqualSeq =
       !entry.llmTurn &&
       order.highWaterSeq !== undefined &&
-      (callSeq !== undefined
-        ? callSeq === order.highWaterSeq
-        : snapSeq === order.highWaterSeq);
+      snapSeq !== undefined &&
+      snapSeq === order.highWaterSeq;
     if (!alreadyTerminated) {
       if (
         order.highWaterSeq === undefined ||

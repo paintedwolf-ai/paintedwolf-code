@@ -539,5 +539,32 @@ describe("createAppStore", () => {
       makeBootstrap({ ...activeCall, seq: 6 }, 6),
     );
     expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+
+    // A call whose own seq (5) is lower than the shared publisher snapshot seq (9)
+    // must still restore after switching away and returning while the snapshot seq stays 9.
+    const sharedSeqCall: import("../api/types.ts").LLMCallEvent = {
+      call_id: "call-shared",
+      session_id: "sess-1",
+      provider: "mock",
+      model: "mock",
+      status: "active",
+      seq: 5,
+      epoch: "epoch-1",
+      tokens: {},
+    };
+    store.actions.installSessionBootstrap(makeBootstrap(sharedSeqCall, 9));
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-shared",
+      status: "active",
+      seq: 5,
+    });
+    store.actions.clearSessionActivity("sess-1");
+    expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
+    store.actions.installSessionBootstrap(makeBootstrap(sharedSeqCall, 9));
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-shared",
+      status: "active",
+      seq: 5,
+    });
   });
 });
