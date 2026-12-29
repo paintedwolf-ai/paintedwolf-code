@@ -707,13 +707,14 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     const appStore = createAppStore();
     const settingsStore = createSettingsStore();
     const [loadedProjects, setLoadedProjects] = createSignal<readonly Project[]>([]);
+    const baseProjects = mockProjectsStore([]);
     const projects = {
-      ...mockProjectsStore([]),
+      ...baseProjects,
       state: {
+        ...baseProjects.state,
         get projects() {
           return loadedProjects();
         },
-        loaded: true,
       },
     };
 
