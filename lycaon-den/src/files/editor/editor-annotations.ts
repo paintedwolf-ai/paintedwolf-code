@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SecurityFinding, SourceAttributionResponse } from "../../api/types.ts";
 import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
+import { queryAllCodeScanPages } from "../../lib/scan-query-pages.ts";
 
 type AnnotationSource = {
   projectId: string;
@@ -33,17 +34,12 @@ async function loadScanFindings(client: LycaonClient, source: AnnotationSource) 
   const { scans } = await client.listCodeScans(source.projectId, { limit: 8 });
   const scanId = scans.find((scan) => scan.status === CODE_SCAN_STATUS.COMPLETE)?.id ?? "";
   if (!scanId) return { scanId, findings: [] };
-  const findings: SecurityFinding[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 50; page++) {
-    const result = await client.queryCodeScan(source.projectId, scanId, {
-      path: source.path,
-      limit: 200,
-      ...(cursor ? { cursor } : {}),
-    });
-    if (result.findings?.length) findings.push(...result.findings);
-    if (!result.next_cursor || result.next_cursor === cursor) break;
-    cursor = result.next_cursor;
-  }
-  return { scanId, findings };
+  const result = await queryAllCodeScanPages(
+    client,
+    source.projectId,
+    scanId,
+    { path: source.path, limit: 200 },
+    { maxPages: 50 },
+  );
+  return { scanId, findings: result.findings ?? [] };
 }
