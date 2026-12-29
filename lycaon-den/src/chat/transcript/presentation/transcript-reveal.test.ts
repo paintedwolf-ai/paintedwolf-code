@@ -250,4 +250,66 @@ describe("transcript reveal", () => {
       vi.useRealTimers();
     }
   });
+
+  it("still closes the first reveal's disclosure when a later reveal fails before opening cards", async () => {
+    vi.useFakeTimers();
+    const cardA = transcriptDisclosureKey.checkpoint("card-a");
+    const stream = document.createElement("div");
+    stream.className = "den-chat-stream";
+    stream.dataset.sessionId = "s-failed-second";
+    const body = document.createElement("div");
+    body.className = "den-chat-stream-body";
+
+    const rowA = document.createElement("div");
+    rowA.dataset.msgId = "m1";
+    rowA.dataset.disclosureKey = cardA;
+    rowA.className = "transcript-viewport-row";
+    rowA.textContent = "first";
+    body.append(rowA);
+    stream.append(body);
+    document.body.append(stream);
+
+    const controller = createTranscriptViewportController({ sessionId: () => "s-failed-second" });
+    controller.attachStream(stream);
+    const releaseController = registerTranscriptViewport(controller);
+    const releaseView = controller.attachVirtualWindow({
+      items: () => [{ kind: "user", key: "m1", text: "first" }],
+      readingPosition: () => null,
+      offsetForPosition: () => null,
+      scrollToIndex: vi.fn(),
+      scrollToOffset: vi.fn(),
+      ensureAnchorLoaded: async () => {},
+      ensureRowLoaded: async () => {},
+      readingDay: () => null,
+      measureOrigin: () => {},
+    });
+    vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
+
+    try {
+      const firstReveal = revealChicklet(stream, {
+        sessionId: "s-failed-second",
+        anchor: { chicklet: "message", anchorId: "m1" },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(firstReveal).resolves.toBe(true);
+      expect(controller.disclosures.isOpen(cardA)).toBe(true);
+
+      // A second reveal for a missing anchor fails without opening any disclosures.
+      const failedSecond = revealChicklet(stream, {
+        sessionId: "s-failed-second",
+        anchor: { chicklet: "message", anchorId: "missing-row" },
+      }, { timeoutMs: 200 });
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(failedSecond).resolves.toBe(false);
+      expect(controller.disclosures.isOpen(cardA)).toBe(true);
+
+      // Reveal A's timer must still close cardA once its flash window ends.
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(controller.disclosures.isOpen(cardA)).toBe(false);
+    } finally {
+      releaseView();
+      releaseController();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -20,7 +20,6 @@ type SnapshotBatch = {
   session: string;
   client: LycaonClient;
   results: Map<string, CommandProgramReceipt>;
-  failedIds: Set<string>;
 };
 
 const clientCaches = new WeakMap<LycaonClient, ClientSnapshotCache>();
@@ -101,18 +100,13 @@ async function loadSnapshotBatch(
   programs: readonly CommandProgramReceipt[],
 ): Promise<SnapshotBatch> {
   const results = new Map<string, CommandProgramReceipt>();
-  const failedIds = new Set<string>();
   for (let offset = 0; offset < programs.length; offset += 2) {
-    await Promise.allSettled(programs.slice(offset, offset + 2).map(async program => {
-      try {
-        const receipt = await fetchSharedSummary(client, session, program);
-        results.set(program.id, receipt);
-      } catch {
-        failedIds.add(program.id);
-      }
+    await Promise.all(programs.slice(offset, offset + 2).map(async program => {
+      const receipt = await fetchSharedSummary(client, session, program);
+      results.set(program.id, receipt);
     }));
   }
-  return { session, client, results, failedIds };
+  return { session, client, results };
 }
 
 /**
@@ -142,11 +136,14 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     return { session, client, programs, key };
   }, { equals: (a, b) => a?.session === b?.session && a?.client === b?.client && a?.key === b?.key });
   const [settled, setSettled] = createSignal<SnapshotBatch>();
+  const [failed, setFailed] = createSignal<ReturnType<typeof requests>>();
   createEffect(requests, request => {
+    setFailed(undefined);
     if (!request) return;
     let current = true;
     void loadSnapshotBatch(request.session, request.client, request.programs).then(
       batch => { if (current) setSettled(batch); },
+      () => { if (current) setFailed(request); },
     );
     // Shared reads may finish for another consumer. Only this consumer's publication stops.
     return () => { current = false; };
@@ -164,19 +161,18 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
       );
       if (warm) return warm;
     }
+    const request = requests();
+    if (request && failed() === request) return { ...program, activities: undefined };
     const latest = settled();
-    const sameBatch = latest?.session === session && latest?.client === client;
-    const retained = sameBatch ? latest.results.get(program.id) : undefined;
+    const retained = latest?.session === session && latest?.client === client
+      ? latest?.results.get(program.id)
+      : undefined;
     if (retained) {
       if (program.activity_revision !== undefined && (retained.activity_revision ?? 0) < program.activity_revision) {
         return { ...program, activities: program.activities };
       }
       return retained;
     }
-    if (sameBatch && latest.failedIds.has(program.id)) {
-      return { ...program, activities: undefined };
-    }
-    const request = requests();
     if (!request?.programs.some(value => value.id === program.id)) return undefined;
     // An unsettled program keeps its recorded rows until the receipt arrives.
     return commandProgramActive(program) ? program : { ...program, activities: [] };

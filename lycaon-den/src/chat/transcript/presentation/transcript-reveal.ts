@@ -24,7 +24,7 @@ type PinnedRevealTool = {
 const [pinnedTool, setPinnedTool] = createSignal<PinnedRevealTool | null>(null);
 export const pinnedRevealTool = pinnedTool;
 
-const activeRevealByController = new WeakMap<TranscriptViewportController, symbol>();
+const activeNavigationDisclosureOwner = new WeakMap<TranscriptViewportController, symbol>();
 
 const DEFAULT_TIMEOUT_MS = 6000;
 
@@ -178,20 +178,15 @@ export async function revealChicklet(
     ? await waitForRevealController(target.sessionId, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     : transcriptViewportForSession(target.sessionId);
   if (!controller || opts.isCurrent?.() === false) return false;
-  const revealToken = Symbol("transcript-reveal");
-  activeRevealByController.set(controller, revealToken);
-  const ownsReveal = () => activeRevealByController.get(controller) === revealToken;
-  const releaseRevealToken = () => {
-    if (ownsReveal()) activeRevealByController.delete(controller);
-  };
+  const disclosureToken = Symbol("transcript-reveal");
+  const ownsDisclosures = () => activeNavigationDisclosureOwner.get(controller) === disclosureToken;
   const clearOwnedDisclosures = () => {
-    if (ownsReveal()) {
-      activeRevealByController.delete(controller);
+    if (ownsDisclosures()) {
+      activeNavigationDisclosureOwner.delete(controller);
       controller.clearNavigationDisclosures();
     }
   };
   const controllerStillTargetsSession = () =>
-    ownsReveal() &&
     opts.isCurrent?.() !== false &&
     controller.sessionId() === target.sessionId &&
     transcriptViewportForSession(target.sessionId) === controller;
@@ -206,12 +201,10 @@ export async function revealChicklet(
 
   if (!(await controller.revealAnchor(anchor, { align: "start" }))) {
     clearPin();
-    releaseRevealToken();
     return false;
   }
   if (!controllerStillTargetsSession()) {
     clearPin();
-    releaseRevealToken();
     return false;
   }
   let element = await waitForRevealElement(
@@ -221,12 +214,12 @@ export async function revealChicklet(
   );
   if (!element || !controllerStillTargetsSession()) {
     clearPin();
-    releaseRevealToken();
     return false;
   }
 
   const applyDisclosures = (el: HTMLElement) => {
     const keys = disclosureKeys(el);
+    activeNavigationDisclosureOwner.set(controller, disclosureToken);
     controller.setNavigationDisclosures(keys);
     if (anchor.persistExpansion) {
       for (const key of keys) controller.disclosures.setUserOpen(key, true);
@@ -234,7 +227,7 @@ export async function revealChicklet(
   };
   applyDisclosures(element);
   await nextPaint();
-  if (!controllerStillTargetsSession()) {
+  if (!ownsDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
     clearOwnedDisclosures();
     return false;
@@ -247,7 +240,7 @@ export async function revealChicklet(
       element = inner;
       applyDisclosures(element);
       await nextPaint();
-      if (!controllerStillTargetsSession()) {
+      if (!ownsDisclosures() || !controllerStillTargetsSession()) {
         clearPin();
         clearOwnedDisclosures();
         return false;

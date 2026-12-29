@@ -124,7 +124,7 @@ export function ProgressStrip(props: ProgressStripProps) {
           result.push({ ...step, key, leaving: false });
         }
       }
-      for (const row of prev) {
+      for (const [index, row] of prev.entries()) {
         if (activeKeys.has(row.key)) continue;
         if (embedded) {
           const t = exitTimers.get(row.key);
@@ -143,7 +143,11 @@ export function ProgressStrip(props: ProgressStripProps) {
               }, ITEM_EXIT_MS),
             );
           }
-          result.push({ ...departing, key: row.key, leaving: true });
+          result.splice(Math.min(index, result.length), 0, {
+            ...departing,
+            key: row.key,
+            leaving: true,
+          });
         }
       }
       return result;

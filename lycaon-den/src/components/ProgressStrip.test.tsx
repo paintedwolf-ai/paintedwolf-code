@@ -437,4 +437,35 @@ describe("ProgressStrip", () => {
       .map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim());
     expect(activeLabels).toEqual(["Second", "First"]);
   });
+
+  it("keeps a disappearing step in its original place while fading out", async () => {
+    vi.useFakeTimers();
+    try {
+      const [steps, setSteps] = createSignal<ProgressStep[]>([
+        { state: "pending", label: "Alpha" },
+        { state: "pending", label: "Beta" },
+        { state: "pending", label: "Gamma" },
+      ]);
+      render(() => <ProgressStrip steps={steps()} />);
+
+      flush(() => setSteps([
+        { state: "pending", label: "Alpha" },
+        { state: "pending", label: "Gamma" },
+      ]));
+      const items = screen.getAllByTestId("progress-strip-item");
+      expect(
+        items.map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim()),
+      ).toEqual(["Alpha", "Beta", "Gamma"]);
+      expect(items[1]?.classList.contains("progress-strip__item--leaving")).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(240);
+      expect(
+        screen
+          .getAllByTestId("progress-strip-item")
+          .map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim()),
+      ).toEqual(["Alpha", "Gamma"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
