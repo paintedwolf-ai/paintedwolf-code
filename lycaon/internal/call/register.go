@@ -48,7 +48,7 @@ func parsePathList(raw any) ([]string, error) {
 	case []string:
 		var out []string
 		for _, s := range items {
-			if s != "" {
+			if strings.TrimSpace(s) != "" {
 				out = append(out, s)
 			}
 		}
@@ -60,7 +60,7 @@ func parsePathList(raw any) ([]string, error) {
 		var out []string
 		for _, item := range items {
 			s, _ := item.(string)
-			if s != "" {
+			if strings.TrimSpace(s) != "" {
 				out = append(out, s)
 			}
 		}
