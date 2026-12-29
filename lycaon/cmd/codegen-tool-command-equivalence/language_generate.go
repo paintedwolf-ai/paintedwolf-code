@@ -194,7 +194,7 @@ func validateLanguageCatalog(root string, c toolcontract.LanguageCatalog) error 
 			return fmt.Errorf("duplicate required command %s", name)
 		}
 		required[name] = true
-		if !names[name] {
+		if commandOwners[name] == "" {
 			return fmt.Errorf("missing required command %s", name)
 		}
 	}

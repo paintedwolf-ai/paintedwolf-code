@@ -99,3 +99,35 @@ func batchEngine(t *testing.T, script func(string) string) (*bialy.Client, *infe
 	testutil.FailErr(t, "warm decision engine", client.Warm(t.Context()))
 	return client, device, fifo
 }
+
+func TestRankRejectsSyntheticNullScoreWhileAcceptingNumericZero(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		payload   string
+		wantErr   bool
+		wantScore []float64
+	}{
+		{name: "synthetic_null", payload: `[0.5,null]`, wantErr: true},
+		{name: "numeric_zero_control", payload: `[0.5,0]`, wantErr: false, wantScore: []float64{0.5, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := fakeConfig(t)
+			body := strings.Replace(fakeEngine, `    *'"method":"rank"'*)`, `    *'"method":"rank"'*) printf '{"id":%s,"scores":`+tc.payload+`}\n' "$id" ;;
+    *'"method":"rank_unused"'*)`, 1)
+			testutil.FailErr(t, "install score fixture", os.WriteFile(cfg.Binary, []byte(body), 0o755))
+			client := bialy.New(cfg)
+			t.Cleanup(func() { _ = client.Close() })
+			scores, _, err := client.Rank(t.Context(), decide.HeadCodeRank, "task", []string{"a", "b"})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "invalid engine response") || scores != nil {
+					t.Fatalf("null score returned scores=%v err=%v, want invalid engine response error", scores, err)
+				}
+				return
+			}
+			testutil.FailErr(t, "rank numeric zero", err)
+			if !reflect.DeepEqual(scores, tc.wantScore) {
+				t.Fatalf("scores = %v, want %v", scores, tc.wantScore)
+			}
+		})
+	}
+}
