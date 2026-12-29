@@ -27,6 +27,8 @@ components:
       required:
       - scope
       - review_paths
+      - owned_review_paths
+      - inherited_review_paths
       - merged_from
       additionalProperties: false
       properties:

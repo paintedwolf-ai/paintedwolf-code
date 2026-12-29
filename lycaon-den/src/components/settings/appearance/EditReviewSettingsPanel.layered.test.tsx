@@ -1015,4 +1015,75 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       vi.useRealTimers();
     }
   });
+
+  it("treats empty owned_review_paths as empty without falling back to inherited review_paths, allowing add and remove of last rule", async () => {
+    vi.useFakeTimers();
+    try {
+      const inherited = [{ tool: "write", path: "global/**" }];
+      const updateReviewSettings = vi.fn(
+        async (req: { review_paths?: ReviewSettingsResponse["review_paths"]; expected_revision?: string }): Promise<ReviewSettingsResponse> => ({
+          scope: "project",
+          review_paths: [...inherited, ...(req.review_paths ?? [])],
+          owned_review_paths: [...(req.review_paths ?? [])],
+          inherited_review_paths: inherited,
+          revision: req.expected_revision === "rev-empty" ? "rev-one" : "rev-empty-2",
+          merged_from: ["bundled", "global", "project"],
+        }),
+      );
+      const client = stubClient({ updateReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: inherited,
+        owned_review_paths: [],
+        inherited_review_paths: inherited,
+        revision: "rev-empty",
+        merged_from: ["bundled", "global"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+      ] as never);
+
+      render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      // Must NOT fall back to review_paths: zero owned editable inputs initially.
+      expect(screen.queryByTestId("edit-review-path-0")).toBeNull();
+
+      // Add one rule and let it save.
+      fireEvent.click(screen.getByTestId("edit-review-add-rule"));
+      flush();
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/only.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        1,
+        { review_paths: [{ tool: "", path: "src/only.ts" }], expected_revision: "rev-empty" },
+        "proj-1",
+      );
+
+      // Remove the last rule and verify empty owned list saves cleanly.
+      fireEvent.click(screen.getByText("Remove"));
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        2,
+        { review_paths: [], expected_revision: "rev-one" },
+        "proj-1",
+      );
+      expect(screen.queryByTestId("edit-review-path-0")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
