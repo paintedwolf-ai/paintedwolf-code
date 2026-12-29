@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -523,7 +524,7 @@ func (l *WaitDeliveries) DeliverEndedWaits(ctx context.Context, sessionID string
 
 		l.endedMu.Lock()
 		cur := l.endedWaits[sessionID]
-		if len(cur) > 0 && cur[0].ID == winner.ID {
+		if len(cur) > 0 && reflect.DeepEqual(cur[0], winner) {
 			cur = cur[1:]
 			if len(cur) == 0 {
 				delete(l.endedWaits, sessionID)

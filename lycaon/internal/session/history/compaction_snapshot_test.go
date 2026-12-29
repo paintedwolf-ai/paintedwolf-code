@@ -191,6 +191,7 @@ func TestCompactionMultiPageSuffixDetectsEditAndAppendBetweenPages(t *testing.T)
 
 	reader := compactionReader{transcript: wrapped, compaction: sessionStore.Compaction}
 	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
 	if _, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false); err == nil {
 		t.Fatalf("multi-page loadPage succeeded after page-1 edit and append (pageCalls=%d), want error", pageCalls)
 	}
@@ -240,7 +241,9 @@ func TestCompactionMultiPageSuffixLoadsWhenEarlierRowEditedBeforeRead(t *testing
 	if len(suffix) != newerCount {
 		t.Fatalf("suffix length = %d, want %d", len(suffix), newerCount)
 	}
-	loaded, _, _, _, _, err := reader.loadPage(ctx, sess, compaction.DefaultCompactionConfig(), false)
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
+	loaded, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false)
 	testutil.FailErr(t, "load multi-page history after pre-read edit to compacted row", err)
 	if len(loaded) < UncompactedLimit+1 {
 		t.Fatalf("loaded %d rows, want > %d", len(loaded), UncompactedLimit)
@@ -275,7 +278,9 @@ func TestCompactionMultiPageSuffixLoadsWhenFirstPageExceedsLagLimitBehindClock(t
 	testutil.FailErr(t, "advance session transcript clock beyond lag limit", err)
 
 	reader := compactionReader{transcript: sessionStore.Transcript, compaction: sessionStore.Compaction}
-	loaded, _, _, _, _, err := reader.loadPage(ctx, sess, compaction.DefaultCompactionConfig(), false)
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
+	loaded, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false)
 	testutil.FailErr(t, "load multi-page history with first page >4096 behind clock", err)
 	if len(loaded) != total {
 		t.Fatalf("loaded %d rows, want %d", len(loaded), total)

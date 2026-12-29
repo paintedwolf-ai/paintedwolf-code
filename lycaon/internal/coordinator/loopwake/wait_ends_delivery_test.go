@@ -6,26 +6,26 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/awaitstore"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDeliverEndedWaitsRetainsUnsavedWaitsOnFailureWithoutDuplicatingFirst(t *testing.T) {
 	deliveries := &WaitDeliveries{}
 	sessionID := "session-wait-ends"
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{ID: "w1", Summary: "first wait"})
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{ID: "w2", Summary: "second wait"})
-	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{ID: "w3", Summary: "third wait"})
+	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w1", Summary: "first wait"})
+	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w2", Summary: "second wait"})
+	deliveries.rememberEndedWait(sessionID, awaitstore.Condition{Handle: "w3", Summary: "third wait"})
 
 	saveErr := errors.New("transcript append failed")
 	var saved []string
 	failSecond := true
 	err := deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ context.Context, ended awaitstore.Condition) error {
-		if failSecond && ended.ID == "w2" {
+		if failSecond && ended.Handle == "w2" {
 			failSecond = false
 			return saveErr
 		}
-		saved = append(saved, ended.ID)
+		saved = append(saved, ended.Handle)
 		return nil
 	})
 	if !errors.Is(err, saveErr) {
@@ -36,7 +36,7 @@ func TestDeliverEndedWaitsRetainsUnsavedWaitsOnFailureWithoutDuplicatingFirst(t 
 	}
 
 	testutil.FailErr(t, "retry remaining ended waits", deliveries.DeliverEndedWaits(t.Context(), sessionID, func(_ context.Context, ended awaitstore.Condition) error {
-		saved = append(saved, ended.ID)
+		saved = append(saved, ended.Handle)
 		return nil
 	}))
 	if !slices.Equal(saved, []string{"w1", "w2", "w3"}) {
