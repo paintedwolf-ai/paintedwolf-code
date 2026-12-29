@@ -528,7 +528,7 @@ class FilesystemEgressTests(unittest.TestCase):
             port = listener.getsockname()[1]
             host_outside = root / 'host-outside.txt'
             host_protected = root / 'host-protected.txt'
-            host_protected.write_bytes(b'intact-fixture')
+            host_protected.write_bytes(b'public qualification fixture')
 
             denied_matrix = [
                 (errno.EROFS, errno.ENOENT, errno.ENETUNREACH),
