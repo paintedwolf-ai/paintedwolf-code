@@ -7,6 +7,9 @@ use super::{
 #[cfg(any(target_os = "macos", test))]
 const MACOS_FIRST_BUTTON_RETURN: isize = 1000;
 
+#[cfg(any(target_os = "macos", test))]
+const MACOS_KEYCODE_ESCAPE: u16 = 53;
+
 #[cfg(any(target_os = "windows", test))]
 const WINDOWS_BUTTON_BASE: i32 = 100;
 
@@ -16,6 +19,13 @@ fn macos_button_order(spec: &DialogSpec) -> Vec<DialogButton> {
     ordered.extend(spec.buttons.iter().copied().filter(|b| b.is_default));
     ordered.extend(spec.buttons.iter().copied().filter(|b| !b.is_default));
     ordered
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_plain_escape_key(key_code: u16, modifier_flags: usize) -> bool {
+    // Reject Escape with Command (1<<20), Control (1<<18), or Option (1<<19).
+    const DISALLOWED_MODIFIERS: usize = (1 << 18) | (1 << 19) | (1 << 20);
+    key_code == MACOS_KEYCODE_ESCAPE && (modifier_flags & DISALLOWED_MODIFIERS) == 0
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -49,12 +59,76 @@ fn choice_for_windows_button(
 }
 
 #[cfg(target_os = "macos")]
+fn build_macos_alert(
+    mtm: objc2_foundation::MainThreadMarker,
+    spec: &DialogSpec,
+) -> (
+    objc2::rc::Retained<objc2_app_kit::NSAlert>,
+    Vec<DialogButton>,
+    Option<objc2::rc::Retained<objc2_app_kit::NSButton>>,
+) {
+    use objc2_app_kit::{NSAlert, NSAlertStyle};
+    use objc2_foundation::NSString;
+
+    let ordered_buttons = macos_button_order(spec);
+    let alert = NSAlert::new(mtm);
+    alert.setAlertStyle(NSAlertStyle::Informational);
+    alert.setMessageText(&NSString::from_str(spec.title));
+    alert.setInformativeText(&NSString::from_str(&spec.description));
+    let mut cancel_button = None;
+    for button in &ordered_buttons {
+        let ns_button = alert.addButtonWithTitle(&NSString::from_str(button.label));
+        // Keep the first (default Cancel) button's native Return ("\r") key equivalent;
+        // Escape is routed to `cancel_button` separately so both Return and Escape keep working.
+        if button.action == DialogAction::Cancel {
+            cancel_button = Some(ns_button);
+        }
+    }
+    if let Some(label) = spec.dont_ask_again_label {
+        alert.setShowsSuppressionButton(true);
+        if let Some(checkbox) = alert.suppressionButton() {
+            checkbox.setTitle(&NSString::from_str(label));
+        }
+    }
+    (alert, ordered_buttons, cancel_button)
+}
+
+#[cfg(target_os = "macos")]
+fn install_escape_monitor(
+    mtm: objc2_foundation::MainThreadMarker,
+    alert: &objc2_app_kit::NSAlert,
+    cancel_button: Option<objc2::rc::Retained<objc2_app_kit::NSButton>>,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2_app_kit::{NSEvent, NSEventMask};
+    use std::ptr::NonNull;
+
+    let cancel_button = cancel_button?;
+    let alert_window = alert.window();
+    let block = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit passes a valid non-null `NSEvent` pointer to the local monitor handler on the main thread.
+        let event_ref = unsafe { event.as_ref() };
+        let on_alert_window = event_ref
+            .window(mtm)
+            .is_some_and(|w| &*w == &*alert_window);
+        if on_alert_window && is_plain_escape_key(event_ref.keyCode(), event_ref.modifierFlags().0)
+        {
+            // SAFETY: `cancel_button` is a live `NSButton` on the main thread.
+            unsafe { cancel_button.performClick(None) };
+            return std::ptr::null_mut();
+        }
+        event.as_ptr()
+    });
+    // SAFETY: `block` is a valid local event monitor block installed and later removed on the main thread.
+    unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) }
+}
+
+#[cfg(target_os = "macos")]
 pub(super) async fn show(
     parent: &tauri::WebviewWindow,
     prompt: &ConfirmationPrompt,
 ) -> Result<Choice, String> {
-    use objc2_app_kit::{NSAlert, NSAlertStyle, NSControlStateValueOn, NSModalResponse, NSWindow};
-    use objc2_foundation::{MainThreadMarker, NSString};
+    use objc2_app_kit::{NSControlStateValueOn, NSEvent, NSModalResponse, NSWindow};
+    use objc2_foundation::MainThreadMarker;
 
     let (send, receive) = tokio::sync::oneshot::channel();
     let owner = parent.clone();
@@ -68,32 +142,22 @@ pub(super) async fn show(
                 return;
             };
             let spec = build_dialog_spec(&prompt);
-            let ordered_buttons = macos_button_order(&spec);
-            let alert = NSAlert::new(mtm);
-            alert.setAlertStyle(NSAlertStyle::Informational);
-            alert.setMessageText(&NSString::from_str(spec.title));
-            alert.setInformativeText(&NSString::from_str(&spec.description));
-            for button in &ordered_buttons {
-                let ns_button = alert.addButtonWithTitle(&NSString::from_str(button.label));
-                if button.action == DialogAction::Cancel {
-                    ns_button.setKeyEquivalent(&NSString::from_str("\u{1b}"));
-                }
-            }
-            if let Some(label) = spec.dont_ask_again_label {
-                alert.setShowsSuppressionButton(true);
-                if let Some(checkbox) = alert.suppressionButton() {
-                    checkbox.setTitle(&NSString::from_str(label));
-                }
-            }
+            let (alert, ordered_buttons, cancel_button) = build_macos_alert(mtm, &spec);
+            let escape_monitor = install_escape_monitor(mtm, &alert, cancel_button);
             let ns_window = owner.ns_window().ok().and_then(|ptr| {
                 // SAFETY: Tauri's `ns_window()` returns the live `NSWindow *` for `owner` on the main thread.
                 unsafe { (ptr as *const NSWindow).as_ref() }
             });
             if let Some(window) = ns_window {
                 let send_slot = std::cell::RefCell::new(Some(send));
+                let monitor_slot = std::cell::RefCell::new(escape_monitor);
                 let alert_for_cb = alert.clone();
                 let prompt_for_cb = prompt.clone();
                 let handler = block2::RcBlock::new(move |response: NSModalResponse| {
+                    if let Some(monitor) = monitor_slot.borrow_mut().take() {
+                        // SAFETY: `monitor` was returned by `addLocalMonitorForEventsMatchingMask_handler`.
+                        unsafe { NSEvent::removeMonitor(&monitor) };
+                    }
                     let dont_ask_again = alert_for_cb
                         .suppressionButton()
                         .is_some_and(|b| b.state() == NSControlStateValueOn);
@@ -110,6 +174,10 @@ pub(super) async fn show(
                 alert.beginSheetModalForWindow_completionHandler(window, Some(&handler));
             } else {
                 let response = alert.runModal();
+                if let Some(monitor) = escape_monitor {
+                    // SAFETY: `monitor` was returned by `addLocalMonitorForEventsMatchingMask_handler`.
+                    unsafe { NSEvent::removeMonitor(&monitor) };
+                }
                 let dont_ask_again = alert
                     .suppressionButton()
                     .is_some_and(|b| b.state() == NSControlStateValueOn);
@@ -133,10 +201,19 @@ pub(super) async fn show(
     parent: &tauri::WebviewWindow,
     prompt: &ConfirmationPrompt,
 ) -> Result<Choice, String> {
+    use windows_sys::core::{BOOL, HRESULT};
     use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::UI::Controls::{
-        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
+        TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
     };
+
+    type TaskDialogIndirectFn = unsafe extern "system" fn(
+        *const TASKDIALOGCONFIG,
+        *mut i32,
+        *mut i32,
+        *mut BOOL,
+    ) -> HRESULT;
 
     fn to_wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -145,6 +222,25 @@ pub(super) async fn show(
     let hwnd_raw = parent.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     let prompt = prompt.clone();
     tokio::task::spawn_blocking(move || {
+        // Resolve TaskDialogIndirect dynamically so binaries without a ComCtl32 v6 manifest
+        // (such as test executables) never fail at process startup.
+        let comctl32 = to_wide("comctl32.dll");
+        // SAFETY: `comctl32` is a NUL-terminated UTF-16 string.
+        let module = unsafe { LoadLibraryW(comctl32.as_ptr()) };
+        if module.is_null() {
+            return Err("Exit confirmation could not load comctl32.dll.".to_owned());
+        }
+        // SAFETY: `module` is a valid loaded HMODULE and symbol name is NUL-terminated ASCII.
+        let proc = unsafe { GetProcAddress(module, b"TaskDialogIndirect\0".as_ptr()) };
+        let Some(proc) = proc else {
+            return Err(
+                "Exit confirmation requires Common Controls v6 (TaskDialogIndirect unavailable)."
+                    .to_owned(),
+            );
+        };
+        // SAFETY: `TaskDialogIndirect` in comctl32.dll v6 matches `TaskDialogIndirectFn`.
+        let task_dialog_indirect: TaskDialogIndirectFn = unsafe { std::mem::transmute(proc) };
+
         let spec = build_dialog_spec(&prompt);
         let title_wide = to_wide(spec.title);
         let description_wide = to_wide(&spec.description);
@@ -181,9 +277,9 @@ pub(super) async fn show(
         }
 
         let mut clicked_button: i32 = 0;
-        let mut verification_checked: i32 = 0;
+        let mut verification_checked: BOOL = 0;
         let hr = unsafe {
-            TaskDialogIndirect(
+            task_dialog_indirect(
                 &config,
                 &mut clicked_button,
                 std::ptr::null_mut(),
@@ -251,6 +347,9 @@ mod tests {
             choice_for_macos_response(&mac_buttons, MACOS_FIRST_BUTTON_RETURN + 2, false, &prompt),
             Choice::OpenRunning
         );
+        assert!(is_plain_escape_key(MACOS_KEYCODE_ESCAPE, 0));
+        assert!(!is_plain_escape_key(MACOS_KEYCODE_ESCAPE, 1 << 20));
+        assert!(!is_plain_escape_key(36, 0));
 
         // Windows TaskDialogIndirect maps button IDs and verification checkbox.
         assert_eq!(
@@ -300,5 +399,81 @@ mod tests {
             choice_for_windows_button(&spec.buttons, WINDOWS_BUTTON_BASE, true, &prompt),
             Choice::Quit { dont_ask_again: false }
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_nsalert_keeps_return_default_on_cancel_and_offers_open_running_and_checkbox() {
+        if std::env::var("PW_MACOS_NSALERT_FIXTURE").as_deref() != Ok("1") {
+            let exe = std::env::current_exe().expect("current test exe");
+            let output = std::process::Command::new(exe)
+                .args([
+                    "--exact",
+                    "app_exit::confirmation::dialog::tests::macos_nsalert_keeps_return_default_on_cancel_and_offers_open_running_and_checkbox",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env("PW_MACOS_NSALERT_FIXTURE", "1")
+                .output()
+                .expect("run macOS NSAlert main-thread fixture");
+            assert!(
+                output.status.success(),
+                "macOS NSAlert fixture failed:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let mtm = objc2_foundation::MainThreadMarker::new()
+            .expect("single-threaded fixture must run on macOS main thread");
+        let facts = WorkFacts {
+            active_work_count: 1,
+            background_processes: vec![BackgroundCommandFact {
+                project_id: "proj-1".into(),
+                command: "npm run dev".into(),
+                ..Default::default()
+            }],
+        };
+
+        let bg_prompt = plan_confirmation(Ok(&facts), false).expect("background warning");
+        let bg_spec = build_dialog_spec(&bg_prompt);
+        let (bg_alert, _, bg_cancel) = build_macos_alert(mtm, &bg_spec);
+        let bg_buttons = bg_alert.buttons();
+        let bg_titles: Vec<String> = (0..bg_buttons.count())
+            .map(|i| bg_buttons.objectAtIndex(i).title().to_string())
+            .collect();
+        assert_eq!(bg_titles, vec![CANCEL, QUIT, OPEN_RUNNING]);
+        assert_eq!(
+            bg_buttons.objectAtIndex(0).keyEquivalent().to_string(),
+            "\r",
+            "default Cancel button must retain Return key equivalent"
+        );
+        assert!(bg_cancel.is_some());
+        assert!(bg_alert.showsSuppressionButton());
+        assert_eq!(
+            bg_alert
+                .suppressionButton()
+                .expect("suppression checkbox")
+                .title()
+                .to_string(),
+            DONT_ASK_AGAIN
+        );
+
+        let fg_prompt = plan_confirmation(Ok(&facts), true).expect("foreground warning");
+        let fg_spec = build_dialog_spec(&fg_prompt);
+        let (fg_alert, _, fg_cancel) = build_macos_alert(mtm, &fg_spec);
+        let fg_buttons = fg_alert.buttons();
+        let fg_titles: Vec<String> = (0..fg_buttons.count())
+            .map(|i| fg_buttons.objectAtIndex(i).title().to_string())
+            .collect();
+        assert_eq!(fg_titles, vec![KEEP_WORKING, QUIT]);
+        assert_eq!(
+            fg_buttons.objectAtIndex(0).keyEquivalent().to_string(),
+            "\r",
+            "default Keep working button must retain Return key equivalent"
+        );
+        assert!(fg_cancel.is_some());
+        assert!(!fg_alert.showsSuppressionButton());
     }
 }

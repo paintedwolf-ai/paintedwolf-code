@@ -91,7 +91,7 @@ impl Operation {
         }
         *state = CancelState::Cancelled;
         drop(state);
-        self.cancel.notify_waiters();
+        self.cancel.notify_one();
         true
     }
 
@@ -162,10 +162,13 @@ where
         biased;
         _ = async {
             loop {
+                let notified = op.cancel.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if op.is_cancelled() {
                     return;
                 }
-                op.cancel.notified().await;
+                notified.await;
             }
         } => Ok(serde_json::json!({"cancelled": true})),
         result = &mut work => {
@@ -1034,5 +1037,33 @@ mod tests {
         assert!(!cancel_operation(&op));
         let result = run_cancellable(&op, async { Ok(serde_json::json!({"saved": true})) }).await;
         assert_eq!(result, Ok(serde_json::json!({"saved": true})));
+    }
+
+    #[tokio::test]
+    async fn cancel_in_gap_before_wait_cancels_never_ending_transfer() {
+        // Cancel issued before run_cancellable registers its waiter must still wake immediately.
+        let op_before = Arc::new(Operation::new("op-before".into(), "main".into()));
+        assert!(cancel_operation(&op_before));
+        let res_before = tokio::time::timeout(
+            Duration::from_secs(1),
+            run_cancellable(&op_before, std::future::pending()),
+        )
+        .await
+        .expect("cancel issued before wait must not hang");
+        assert_eq!(res_before, Ok(serde_json::json!({"cancelled": true})));
+
+        // Cancel issued after run_cancellable begins polling a never-ending transfer must wake immediately.
+        let op_during = Arc::new(Operation::new("op-during".into(), "main".into()));
+        let op_task = op_during.clone();
+        let handle = tokio::spawn(async move {
+            run_cancellable(&op_task, std::future::pending()).await
+        });
+        tokio::task::yield_now().await;
+        assert!(cancel_operation(&op_during));
+        let res_during = tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("cancel issued during wait must not hang")
+            .expect("task join");
+        assert_eq!(res_during, Ok(serde_json::json!({"cancelled": true})));
     }
 }

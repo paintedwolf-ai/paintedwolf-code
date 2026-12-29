@@ -610,12 +610,25 @@ mod tests {
             server.join().unwrap();
         }
 
-        // Redirect with a real, usable target must still be refused without contacting target.
-        let target_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Redirect with a live, usable target must be refused without contacting target.
+        let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let target_port = target_listener.local_addr().unwrap().port();
-        target_listener.set_nonblocking(true).unwrap();
         let target_hit = Arc::new(AtomicBool::new(false));
         let target_hit_clone = target_hit.clone();
+        let target_task = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            if let Ok((mut socket, _)) = target_listener.accept().await {
+                target_hit_clone.store(true, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let ok_body = r#"{"active_work_count":0}"#;
+                let ok_resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+                    ok_body.len()
+                );
+                let _ = socket.write_all(ok_resp.as_bytes()).await;
+            }
+        });
         let redirect_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let redirect_port = redirect_listener.local_addr().unwrap().port();
         let redirect_server = std::thread::spawn(move || {
@@ -630,9 +643,6 @@ mod tests {
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/v1/settings/power\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             let _ = connection.write_all(response.as_bytes());
-            if target_listener.accept().is_ok() {
-                target_hit_clone.store(true, Ordering::SeqCst);
-            }
         });
         let redirect_info = crate::sidecar::SidecarInfo {
             port: redirect_port,
@@ -641,6 +651,8 @@ mod tests {
         };
         assert_eq!(fetch(&redirect_info).await, Err(()));
         redirect_server.join().unwrap();
+        tokio::task::yield_now().await;
+        target_task.abort();
         assert!(!target_hit.load(Ordering::SeqCst), "redirect target must never be contacted");
     }
 
