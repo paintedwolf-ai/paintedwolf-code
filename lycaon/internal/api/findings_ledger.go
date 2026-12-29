@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectignore"
+	"github.com/lycaon/lycaon/internal/scan"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -96,34 +97,47 @@ func (s *Findings) handleExportProjectFindings(w http.ResponseWriter, r *http.Re
 		s.responses.DecodeError(w, r, err)
 		return
 	}
+	if req.Format != wire.FindingExportSARIF && req.Format != wire.FindingExportOpenVEX {
+		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
+			"field":  "format",
+			"reason": "export format is not a known value",
+		}, "export format is not a known value")
+		return
+	}
 	query := req.Query
 	query.Cursor = ""
 	query.Limit = ledgerExportLimit
-	page, err := s.findingIgnores.FindingLedger(r.Context(), root, query)
+	entries, err := s.findingIgnores.FindingLedgerExport(r.Context(), root, query, ledgerExportLimit)
 	if err != nil {
+		var limitErr *scan.LedgerExportLimitError
+		if errors.As(err, &limitErr) {
+			reason := limitErr.Error()
+			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
+				"field":       "query",
+				"reason":      reason,
+				"total_match": limitErr.TotalMatch,
+				"limit":       limitErr.Limit,
+			}, reason)
+			return
+		}
 		s.responses.InternalError(w, r, err)
 		return
 	}
 	switch req.Format {
 	case wire.FindingExportSARIF:
-		data, err := scanoutput.ExportLedgerSARIF(page.Entries)
+		data, err := scanoutput.ExportLedgerSARIF(entries)
 		if err != nil {
 			s.responses.InternalError(w, r, err)
 			return
 		}
 		writeExportDocument(w, "application/sarif+json", p.Name+"-findings.sarif", data)
 	case wire.FindingExportOpenVEX:
-		data, err := scanoutput.ExportLedgerOpenVEX(page.Entries, p.Name, time.Now().UTC())
+		data, err := scanoutput.ExportLedgerOpenVEX(entries, p.Name, time.Now().UTC())
 		if err != nil {
 			s.responses.InternalError(w, r, err)
 			return
 		}
 		writeExportDocument(w, "application/json", p.Name+"-findings.openvex.json", data)
-	default:
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
-			"field":  "format",
-			"reason": "export format is not a known value",
-		}, "export format is not a known value")
 	}
 }
 

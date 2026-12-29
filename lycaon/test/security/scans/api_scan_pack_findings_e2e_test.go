@@ -21,6 +21,7 @@ func TestAPIScanPackBundledFindingsE2E(t *testing.T) {
 		h := wiring.BuildForTest(t, wiring.WithBundledScanners())
 		h.Start(t)
 
+		project := security.CreateProjectHTTP(t, h.Server, projectDir)
 		payload := security.WaitScanPackComplete(t, h, projectDir, []any{string(wire.ScanCategorySecret)}, 60*time.Second)
 		if payload.Status != wire.CodeScanStatusComplete {
 			t.Fatalf("status = %q message=%q err=%q", payload.Status, payload.Message, payload.Error)
@@ -31,7 +32,6 @@ func TestAPIScanPackBundledFindingsE2E(t *testing.T) {
 		if payload.FindingsCount < 1 {
 			t.Fatalf("aggregated findings_count = %d, want >= 1", payload.FindingsCount)
 		}
-		project := security.CreateProjectHTTP(t, h.Server, projectDir)
 		security.AssertScanPackPerEngine(t, h.Server, project.ID, payload, map[string]security.EngineScanExpect{
 			"lycaon-secrets": {MinFindings: 1, WantFile: "secrets.env"},
 		})
@@ -48,6 +48,7 @@ func TestAPIScanPackBundledFindingsE2E(t *testing.T) {
 		skipIfOpenGrepUnavailable(t)
 		h.Start(t)
 
+		project := security.CreateProjectHTTP(t, h.Server, projectDir)
 		payload := security.WaitScanPackComplete(t, h, projectDir, []any{"all"}, security.BundledScannerWaitBudget)
 		if payload.Status != wire.CodeScanStatusComplete {
 			t.Fatalf("status = %q message=%q err=%q", payload.Status, payload.Message, payload.Error)
@@ -55,7 +56,6 @@ func TestAPIScanPackBundledFindingsE2E(t *testing.T) {
 		if payload.FindingsCount < 2 {
 			t.Fatalf("aggregated findings_count = %d, want >= 2 (secret + sca or sast)", payload.FindingsCount)
 		}
-		project := security.CreateProjectHTTP(t, h.Server, projectDir)
 		security.AssertScanPackPerEngine(t, h.Server, project.ID, payload, map[string]security.EngineScanExpect{
 			"lycaon-secrets": {MinFindings: 1, WantFile: "secrets.env"},
 			"lycaon-sca":     {MinFindings: 1, WantFile: "package-lock.json"},

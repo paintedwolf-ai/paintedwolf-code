@@ -211,7 +211,6 @@ def recovered(script, client, session, url, root_id, moved, draft, promotion):
     require(not draft.exists() and not reservation.exists() and not stage.exists(), "promotion work area retained")
     read_queue(script, client, session, "Promoted.db", "Added:check-added:1,Before:check-before:1", "")
     require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
-    return row
 
 
 def crash(client):

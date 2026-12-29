@@ -466,4 +466,45 @@ describe("project request ordering", () => {
     expect(store.byId("p2")?.name).toBe("Renamed");
     expect(getProject).toHaveBeenCalledTimes(2);
   });
+
+  it("skips refreshProject when disconnected or when the project is unknown", async () => {
+    const { bus } = createBus();
+    const host = wireProject("/a", "p1");
+    const getProject = vi.fn();
+    let client: ReturnType<typeof stubClient> | null = null;
+    const store = createProjectsStore(() => client, bus);
+    store.load([host]);
+
+    expect(await store.refreshProject("p1")).toEqual(host);
+    expect(getProject).not.toHaveBeenCalled();
+
+    client = stubClient({ getProject });
+    expect(await store.refreshProject("missing")).toBeUndefined();
+    expect(getProject).not.toHaveBeenCalled();
+  });
+
+  it("drops a stale single-project read when the backend client changes mid-flight", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const stale = { ...initial, name: "StaleOldConnection" };
+    const current = { ...initial, name: "NewConnection" };
+    let answerOld!: (project: Project) => void;
+    const oldGetProject = vi.fn(() => new Promise<Project>((resolve) => { answerOld = resolve; }));
+    const newGetProject = vi.fn().mockResolvedValue(current);
+    let client = stubClient({ getProject: oldGetProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const pending = store.refreshProject("p1");
+    client = stubClient({ getProject: newGetProject });
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("NewConnection");
+
+    answerOld(stale);
+    const settled = await pending;
+    expect(settled?.name).toBe("NewConnection");
+    expect(store.byId("p1")?.name).toBe("NewConnection");
+    expect(oldGetProject).toHaveBeenCalledTimes(1);
+    expect(newGetProject).toHaveBeenCalledTimes(1);
+  });
 });

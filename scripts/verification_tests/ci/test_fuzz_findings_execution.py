@@ -67,6 +67,26 @@ class GitFixtureMixin:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+        # Isolate Git environment before the first git invocation and for the full
+        # fixture lifetime (including production calls), stripping all GIT_* and
+        # EMAIL variables and restoring on cleanup.
+        fake_home = self.root / "home"
+        fake_xdg = self.root / "xdg"
+        fake_home.mkdir()
+        fake_xdg.mkdir()
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if not (k.startswith("GIT_") or k == "EMAIL")
+        }
+        clean_env["HOME"] = str(fake_home)
+        clean_env["XDG_CONFIG_HOME"] = str(fake_xdg)
+        clean_env["GIT_CONFIG_NOSYSTEM"] = "1"
+        clean_env["GIT_CONFIG_GLOBAL"] = os.devnull
+        env_patch = patch.dict(os.environ, clean_env, clear=True)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
         self.remote = self.root / "origin.git"
         self.remote.mkdir()
         _git(self.remote, "init", "--bare", "-b", "main")
@@ -294,6 +314,64 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
         _, stored = findings.read_branch_findings(self.repo, tip, PLAN)
         self.assertEqual({p for p, _, _ in stored}, {rel_new, rel_peer})
+
+    def test_filing_preserves_caller_git_config_on_success_failure_and_noop(self):
+        _git(self.repo, "config", "--local", "user.name", "Caller Person")
+        _git(self.repo, "config", "--local", "user.email", "caller@example.org")
+
+        def assert_caller_identity():
+            name = _git(self.repo, "config", "--local", "--get", "user.name").strip()
+            email = _git(self.repo, "config", "--local", "--get", "user.email").strip()
+            self.assertEqual(name, "Caller Person")
+            self.assertEqual(email, "caller@example.org")
+
+        # 1. Success path: intended CI author/committer retained, caller repo config untouched.
+        rel_ok = findings.finding_rel_path("./plain", "FuzzPlain", "id-ok")
+        art_ok = self.root / "art-id-ok"
+        _write_artifact(art_ok, [(rel_ok, b"payload-ok", _make_entry(finding_id="id-ok"))])
+        self.assertEqual(
+            findings.file_findings(self.repo, art_ok, main_ref="origin/main", plan=PLAN, stream=io.StringIO()),
+            0,
+        )
+        assert_caller_identity()
+        tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
+        author = _git(self.repo, "show", "-s", "--format=%an <%ae>", tip).strip()
+        committer = _git(self.repo, "show", "-s", "--format=%cn <%ce>", tip).strip()
+        self.assertEqual(author, "Painted Wolf CI <ci@paintedwolf.local>")
+        self.assertEqual(committer, "Painted Wolf CI <ci@paintedwolf.local>")
+
+        # 2. No-op path: re-filing leaves tip and caller config untouched.
+        self.assertEqual(
+            findings.file_findings(self.repo, art_ok, main_ref="origin/main", plan=PLAN, stream=io.StringIO()),
+            0,
+        )
+        self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
+        assert_caller_identity()
+
+        # 3. Failure path: rejected local bare remote push still leaves caller config untouched.
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/usr/bin/env sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        rel_fail = findings.finding_rel_path("./tagged", "FuzzTagged", "id-fail")
+        art_fail = self.root / "art-id-fail"
+        _write_artifact(
+            art_fail,
+            [(rel_fail, b"payload-fail", _make_entry(package="./tagged", target="FuzzTagged", finding_id="id-fail"))],
+        )
+        with self.assertRaises(findings.FindingsError):
+            findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO())
+        assert_caller_identity()
+        self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
+
+    def test_fixture_strips_inherited_git_template_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            template_dir = Path(td)
+            (template_dir / "sentinel").write_text("leaked-template\n", encoding="utf-8")
+            with patch.dict(os.environ, {"GIT_TEMPLATE_DIR": str(template_dir)}):
+                self.setUpRepo(with_findings_branch=False)
+                self.assertNotIn("GIT_TEMPLATE_DIR", os.environ)
+                self.assertFalse((self.remote / "sentinel").exists())
+                self.assertFalse((self.repo / ".git" / "sentinel").exists())
 
 
 class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):

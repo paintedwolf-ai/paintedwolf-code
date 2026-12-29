@@ -52,7 +52,7 @@ if (( FILE_BYTES > WRANGLER_MAX_BYTES )); then
       echo "release-r2-put: ${KEY} already contains identical bytes — ok" >&2
       exit 0
     fi
-    echo "error: immutable R2 object ${KEY} already exists with different bytes" >&2
+    python3 -c 'import json, sys; print(json.dumps({"code": "immutable_object_conflict", "key": sys.argv[1]}, sort_keys=True))' "${KEY}" >&2
     exit 65
   fi
   aws s3 cp "${FILE}" "s3://${R2_BUCKET}/${KEY}" --endpoint-url "${R2_S3_ENDPOINT}" \
@@ -80,7 +80,7 @@ if [[ -n "${existing_stat}" ]]; then
     echo "release-r2-put: ${KEY} already contains identical bytes — ok" >&2
     exit 0
   fi
-  echo "error: immutable R2 object ${KEY} already exists with different bytes" >&2
+  python3 -c 'import json, sys; print(json.dumps({"code": "immutable_object_conflict", "key": sys.argv[1]}, sort_keys=True))' "${KEY}" >&2
   exit 65
 fi
 

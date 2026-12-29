@@ -21,9 +21,9 @@ type WakeDefect struct {
 	Problem  string   `json:"problem"`
 }
 type PhaseEntryTarget struct {
-	RunID    string `json:"run_id"`
-	PhaseID  string `json:"phase_id"`
-	Revision int64  `json:"revision"`
+	RunID   string `json:"run_id"`
+	PhaseID string `json:"phase_id"`
+	EntryID int64  `json:"entry_id"`
 }
 
 type WakeRecord struct {
@@ -78,12 +78,12 @@ func (t *Ticket) Await(ctx context.Context) (WakeRecord, error) {
 	return t.history.Await(ctx, t.key)
 }
 
-func (t *Ticket) SetPhaseEntryPrompt(runID, phaseID string, revision int64) {
+func (t *Ticket) SetPhaseEntryPrompt(runID, phaseID string, entryID int64) {
 	if t == nil || runID == "" || phaseID == "" {
 		return
 	}
 	t.history.Change(t.key, func(r WakeRecord) (WakeRecord, bool) {
-		r.PhaseEntryPrompt = &PhaseEntryTarget{RunID: runID, PhaseID: phaseID, Revision: revision}
+		r.PhaseEntryPrompt = &PhaseEntryTarget{RunID: runID, PhaseID: phaseID, EntryID: entryID}
 		return r, false
 	})
 }

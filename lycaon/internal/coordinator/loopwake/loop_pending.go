@@ -39,7 +39,7 @@ type pendingLoopWake struct {
 	completingJobID        string
 	env                    anchor.Envelope
 	runID                  string
-	revision               int64
+	entryID                int64
 	leaseID                string
 	postTurnDrain          bool
 	settlementContinuation bool

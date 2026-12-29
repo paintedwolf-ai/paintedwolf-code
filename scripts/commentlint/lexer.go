@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 type lineToken struct {
 	value     string
@@ -44,11 +47,31 @@ func lexicalComments(language string, src []byte) ([]comment, bool) {
 	if language == "c" && cLogicalLineSyntax(text) {
 		return nil, false
 	}
+	lastSlashMarker := -1
+	if language == "rust" || isTemplateLanguage(language) {
+		lastSlashMarker = lastSlashCommentMarker(text)
+	}
 	var comments []comment
 	for offset, row, column := 0, 1, 1; offset < len(text); {
+		if isTemplateLanguage(language) && text[offset] == '`' {
+			next, closed := quotedEnd(text, offset, quoteToken{start: "`", end: "`", escaped: true, multiline: true})
+			span := text[offset+1 : next]
+			if closed {
+				span = text[offset+1 : next-1]
+			}
+			if (!closed || templateSpanNeedsSyntaxValidation(span)) && lastSlashMarker >= offset {
+				return nil, false
+			}
+			advancePosition(text[offset:next], &row, &column)
+			offset = next
+			continue
+		}
 		if quote, ok := matchingQuote(text, offset, syntax.quotes); ok {
 			next, closed := quotedEnd(text, offset, quote)
 			if language == "c" && (!closed || strings.ContainsAny(text[offset:next], "\r\n") || text[offset] == '\'' && offset > 0 && text[offset-1] >= '0' && text[offset-1] <= '9') {
+				return nil, false
+			}
+			if quoteNeedsSyntaxValidation(language, text, offset, next, closed, lastSlashMarker) {
 				return nil, false
 			}
 			advancePosition(text[offset:next], &row, &column)
@@ -57,7 +80,7 @@ func lexicalComments(language string, src []byte) ([]comment, bool) {
 		}
 		if block, ok := matchingBlock(text, offset, syntax.blocks); ok {
 			end, closed := blockEnd(text, offset, block)
-			if language == "c" && !closed {
+			if !closed && (language == "c" || language == "rust" || isTemplateLanguage(language)) {
 				return nil, false
 			}
 			comments = append(comments, comment{
@@ -161,6 +184,60 @@ func quotedEnd(text string, offset int, token quoteToken) (int, bool) {
 		position++
 	}
 	return len(text), false
+}
+
+func isTemplateLanguage(language string) bool {
+	return language == "javascript" || language == "typescript" || language == "tsx"
+}
+
+func hasSlashCommentMarker(text string) bool {
+	return strings.Contains(text, "//") || strings.Contains(text, "/*")
+}
+
+func lastSlashCommentMarker(text string) int {
+	return max(strings.LastIndex(text, "//"), strings.LastIndex(text, "/*"))
+}
+
+func templateSpanNeedsSyntaxValidation(span string) bool {
+	return strings.ContainsAny(span, "'\"") ||
+		strings.Contains(span, "${") ||
+		hasSlashCommentMarker(span)
+}
+
+func isSimpleRustCharLiteral(span string) bool {
+	if len(span) < 3 || span[0] != '\'' || span[len(span)-1] != '\'' {
+		return false
+	}
+	inner := span[1 : len(span)-1]
+	if inner[0] == '\\' {
+		return len(inner) == 2
+	}
+	r, size := utf8.DecodeRuneInString(inner)
+	return r != utf8.RuneError && size == len(inner) && r != '\'' && r != '\\' && r != '\n' && r != '\r'
+}
+
+func quoteNeedsSyntaxValidation(language, text string, offset, next int, closed bool, lastSlashMarker int) bool {
+	if lastSlashMarker < offset {
+		return false
+	}
+	if language == "rust" {
+		if !closed {
+			return true
+		}
+		if text[offset] == '\'' && !isSimpleRustCharLiteral(text[offset:next]) {
+			return true
+		}
+		return false
+	}
+	if isTemplateLanguage(language) {
+		if !closed {
+			return true
+		}
+		if language == "tsx" && text[offset] == '\'' && hasSlashCommentMarker(text[offset:next]) {
+			return true
+		}
+	}
+	return false
 }
 
 func cLogicalLineSyntax(text string) bool {

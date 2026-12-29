@@ -231,6 +231,7 @@ func TestOrphanRecoveryPreservesCommittedReportDelivery(t *testing.T) {
 			run, err := startRun(t.Context(), mgr, "sess-1", manifest.ID, manifest.Version)
 			testutil.FailErr(t, "start report run", err)
 			seedTopologyCompletion(t, mgr, run, true, tc.edit)
+			testutil.FailErr(t, "ack initial wake", mgr.Children.AcknowledgePhaseEntry(t.Context(), run.ID, 1, run.CurrentPhase))
 			mgr.Recovery.Before = time.Now().UTC().Add(time.Second)
 			testutil.FailErr(t, "recover after committed message", mgr.Recovery.ReconcileOrphanedRuns(t.Context(), run.SessionID))
 			after, err := mgr.Store.Runs.Get(t.Context(), run.ID)

@@ -149,9 +149,10 @@ func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*a
 		} else {
 			committedEntryID = run.Revision + 1
 			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-				EntryID: committedEntryID,
-				Kind:    runstate.PhaseWakeEntry,
-				Phase:   run.CurrentPhase,
+				EntryID:  committedEntryID,
+				Kind:     runstate.PhaseWakeEntry,
+				Phase:    run.CurrentPhase,
+				WakeOwed: true,
 			})
 		}
 		return vars, true, nil
@@ -161,14 +162,14 @@ func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*a
 
 func (m *Requests) activateResolvedRequestPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, sess *api.Session) (*api.WorkflowRun, error) {
 	if m.Settlement == nil {
-		activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, true)
+		activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, true, nil)
 		if err != nil {
 			return nil, err
 		}
 		updated, _, err := m.MarkRequestPhaseActive(ctx, activated.ID)
 		return updated, err
 	}
-	activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, false)
+	activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -296,10 +297,16 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 				}
 			}
 			vars, card = runstate.StampPendingAnnouncement(current, vars)
+			wakeOwed := true
+			if def, ok := manifest.PhaseByID(current.CurrentPhase); ok && def.InvokeWorkflow != nil &&
+				(def.InvokeTrigger == "" || def.InvokeTrigger == workflowdef.InvokeTriggerPhaseEnter) {
+				wakeOwed = false
+			}
 			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-				EntryID: current.Revision + 1,
-				Kind:    runstate.PhaseWakeEntry,
-				Phase:   current.CurrentPhase,
+				EntryID:  current.Revision + 1,
+				Kind:     runstate.PhaseWakeEntry,
+				Phase:    current.CurrentPhase,
+				WakeOwed: wakeOwed,
 			})
 		}
 		resolvedVars = vars

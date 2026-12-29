@@ -40,6 +40,7 @@ func finishPostureJourney(t *testing.T, mgr *RunManager, run *api.WorkflowRun, m
 	case "failed":
 		_, err = mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{Code: "TOPOLOGY_STAGE_FAILED", Message: "Fixture failed."})
 	case "interrupted":
+		testutil.FailErr(t, "ack initial wake", mgr.Children.AcknowledgePhaseEntry(ctx, run.ID, 1, run.CurrentPhase))
 		err = mgr.Recovery.ReconcileOrphanedRuns(ctx, run.SessionID)
 	case "canceled":
 		_, err = mgr.Controls.Cancel(ctx, run.ID, "fixture canceled")

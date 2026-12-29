@@ -66,7 +66,7 @@ func TestWorkflowPhaseEnterSelectsEachFoldersOwnScanners(t *testing.T) {
 	}
 	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
 	params := map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
-	testutil.FailErr(t, "OnPhaseEnter per-folder sast", ob.OnPhaseEnter(t.Context(), run, f.dirA, params))
+	testutil.FailErr(t, "OnPhaseEnter per-folder sast", ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params))
 
 	completeCadenceScans(t, f.svc, f.store)
 
@@ -101,7 +101,7 @@ func TestWorkflowPhaseEnterMissingCategoryOnOneFolderStaysIncomplete(t *testing.
 	}
 	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
 	params := map[string]any{"categories": []any{"sast", "secret"}, "full": true, "gate": "complete"}
-	testutil.FailErr(t, "OnPhaseEnter sast+secret", ob.OnPhaseEnter(t.Context(), run, f.dirA, params))
+	testutil.FailErr(t, "OnPhaseEnter sast+secret", ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params))
 
 	completeCadenceScans(t, f.svc, f.store)
 
@@ -161,7 +161,7 @@ func TestWorkflowPhaseEnterFolderWithNoScannerForCategoryStaysIncomplete(t *test
 	})
 	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
 	params := map[string]any{"categories": []any{"secret"}, "full": true, "gate": "results_available"}
-	testutil.FailErr(t, "OnPhaseEnter secret only", ob.OnPhaseEnter(t.Context(), run, f.dirA, params))
+	testutil.FailErr(t, "OnPhaseEnter secret only", ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params))
 
 	completeCadenceScans(t, f.svc, f.store)
 
@@ -195,7 +195,7 @@ func TestWorkflowPhaseEnterUnreadableSettingsReturnsError(t *testing.T) {
 	})
 	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
 	params := map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
-	err := ob.OnPhaseEnter(t.Context(), run, f.dirA, params)
+	err := ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params)
 	if !errors.Is(err, scanbase.ErrSelectionUnread) {
 		t.Fatalf("OnPhaseEnter err = %v, want ErrSelectionUnread", err)
 	}

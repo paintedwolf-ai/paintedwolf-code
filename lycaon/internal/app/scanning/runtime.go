@@ -76,6 +76,7 @@ type Dependencies struct {
 	Fixtures              ScannerFixtures
 	WorkflowRunsGet       func(context.Context, string) (*api.WorkflowRun, error)
 	WorkflowRunParams     func(context.Context, string, string, string) (map[string]any, error)
+	WorkflowRunEntryID    func(context.Context, string, string) (int64, bool, error)
 	OnDelta               func(context.Context, api.CodeScan, []api.SecurityFinding, []api.SecurityFinding)
 	OnScanDone            func(context.Context, api.CodeScan)
 	OnScanCloseout        func(context.Context, api.CodeScan) error
@@ -109,6 +110,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		History: store.Findings,
 		Runs:    deps.WorkflowRunsGet,
 		Params:  deps.WorkflowRunParams,
+		EntryID: deps.WorkflowRunEntryID,
 		Projects: func(c context.Context, projectID string) (string, error) {
 			p, err := deps.Projects.Get(c, projectID)
 			if err != nil {

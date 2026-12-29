@@ -1,4 +1,4 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
 import type {
   CompletionReportRequestedCheck,
   CompletionReportVerificationAttempt,
@@ -14,6 +14,7 @@ import {
 import { exploreDslField } from "../../search/search-query-model.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
+import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 
 type Props = {
   summary: CompletionReportVerificationSummary;
@@ -227,7 +228,18 @@ function AttemptRow(props: {
   revealSessionId?: string;
   onExplore?: (query: string) => void;
 }) {
+  const notices = useNoticesOptional();
   const attempt = () => props.attempt;
+  const activeRevealSessionId = () => (props.revealSessionId ?? props.sessionId)?.trim() || "";
+  let revealEpoch = 0;
+  let disposed = false;
+  createEffect(activeRevealSessionId, () => {
+    revealEpoch++;
+  });
+  onCleanup(() => {
+    disposed = true;
+    revealEpoch++;
+  });
   const tone = () => attemptStatusTone(attempt());
   const statusLabel = () => attemptStatusLabel(attempt());
   const disposition = () => dispositionLabel(attempt());
@@ -295,7 +307,28 @@ function AttemptRow(props: {
                     e.stopPropagation();
                     const stream = e.currentTarget.closest<HTMLElement>(".den-chat-stream");
                     if (!stream) return;
-                    void revealChicklet(stream, target());
+                    const reveal = target();
+                    const displayName = attempt().display_name;
+                    const seq = ++revealEpoch;
+                    const isStale = () =>
+                      disposed ||
+                      seq !== revealEpoch ||
+                      activeRevealSessionId() !== reveal.sessionId;
+                    const warnMissing = () => {
+                      if (isStale()) return;
+                      notices?.publish({
+                        severity: "warning",
+                        title: "Could not locate verification call",
+                        message: `${displayName} is not available in this chat transcript.`,
+                      });
+                    };
+                    void revealChicklet(stream, reveal, {
+                      isCurrent: () => !isStale(),
+                    }).then((revealed) => {
+                      if (!revealed) warnMissing();
+                    }, () => {
+                      warnMissing();
+                    });
                   }}
                 >
                   Show in chat

@@ -77,16 +77,21 @@ func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runI
 	return f.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
 }
 
-func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+func (f *failOnceAdvanceTopology) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
 	f.mu.Lock()
 	err := f.failNextAdvance
 	f.failNextAdvance = nil
 	f.mu.Unlock()
 	if err != nil {
 		run, _ := f.inner.Runs.Get(ctx, runID)
-		return run, err
+		var entryID int64
+		if run != nil {
+			vars, _ := f.inner.Runs.GetScaffoldVars(ctx, run.ID)
+			entryID = runstate.PhaseWakeFromVars(vars, run).EntryID
+		}
+		return run, entryID, err
 	}
-	return f.inner.TryAutoAdvance(ctx, runID)
+	return f.inner.TryAutoAdvanceWithEntry(ctx, runID)
 }
 
 type noHumanApproval struct{}

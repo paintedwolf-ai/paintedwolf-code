@@ -18,25 +18,26 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix         string
-	writes         pythonMutations
-	requirements   GoRequirements
-	goFunctions    map[goFunction][]binding
-	goDirs         map[string][]*document
-	missingModules map[namespace]bool
-	missingPaths   map[string]bool
-	missingLangs   map[string]bool
-	missingGoDirs  map[string]bool
-	incomplete     bool
-	packages       map[namespace][]binding
-	omissions      []omission
-	request        demand
-	rows           rows
-	counts         map[scope]tally
-	docs           []*document
-	byPath         map[string]*document
-	modules        map[namespace][]*document
-	moduleIndex    moduleIndex
+	prefix            string
+	writes            pythonMutations
+	requirements      GoRequirements
+	goFunctions       map[goFunction][]binding
+	goDirs            map[string][]*document
+	missingModules    map[namespace]bool
+	missingPaths      map[string]bool
+	missingLangs      map[string]bool
+	missingGoDirs     map[string]bool
+	missingGoTestDirs map[string]bool
+	incomplete        bool
+	packages          map[namespace][]binding
+	omissions         []omission
+	request           demand
+	rows              rows
+	counts            map[scope]tally
+	docs              []*document
+	byPath            map[string]*document
+	modules           map[namespace][]*document
+	moduleIndex       moduleIndex
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -85,10 +86,17 @@ func (a *analysis) exclude(f File) {
 	if a.missingGoDirs == nil {
 		a.missingGoDirs = map[string]bool{}
 	}
+	if a.missingGoTestDirs == nil {
+		a.missingGoTestDirs = map[string]bool{}
+	}
 	if f.Path != "" {
 		a.missingPaths[f.Path] = true
 		if f.Lang == "go" {
-			a.missingGoDirs[path.Dir(f.Path)] = true
+			if isGoTestFile(f.Path) {
+				a.missingGoTestDirs[path.Dir(f.Path)] = true
+			} else {
+				a.missingGoDirs[path.Dir(f.Path)] = true
+			}
 		}
 	}
 	if f.Lang != "" {

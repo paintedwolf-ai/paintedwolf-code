@@ -134,7 +134,10 @@ test("reuses bounded editor viewports through twenty-file navigation", async ({ 
   const closed = await probeSnapshot(page);
   writeFileSync(info.outputPath("navigation.json"), JSON.stringify({ samples, revisits, closed }, null, 2));
   expect(await page.getByTestId("files-tab").count()).toBe(0);
+  expect(revisits.mountedEditors).toBeGreaterThan(0);
+  expect(revisits.editorIdentities).toBeGreaterThan(0);
   expect(revisits.editorIdentities).toBeLessThanOrEqual(9);
+  expect(revisits.scrollbarIdentities).toBeGreaterThan(0);
   expect(revisits.scrollbarIdentities).toBeLessThanOrEqual(9);
   expect(closed.mountedEditors).toBe(0);
 });
