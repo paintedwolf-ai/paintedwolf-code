@@ -34,6 +34,12 @@ function parseConfigurationID(id: string): { packId: string; name: string } {
 
 export function ExtensionsConfigurationPanel(props: Props) {
   const [pending, setPending] = createSignal<Record<string, ExtensionConfigurationValue>>({});
+  const [acceptedPacks, setAcceptedPacks] = createSignal<
+    Record<string, Record<string, ExtensionConfigurationValue>>
+  >({});
+  const [acceptedRevision, setAcceptedRevision] = createSignal("");
+  const supersededRevisions = new Set<string>();
+  let saveSeq = 0;
   const [saving, setSaving] = createSignal(false);
 
   const query = createSurfaceQuery({
@@ -62,8 +68,21 @@ export function ExtensionsConfigurationPanel(props: Props) {
       .sort((a, b) => a.packId.localeCompare(b.packId));
   });
 
-  const valueOf = (property: ContributionConfigurationProperty): ExtensionConfigurationValue =>
-    (property.id in pending() ? pending()[property.id] : property.value) as ExtensionConfigurationValue;
+  const currentRevision = () => {
+    const rev = props.expectedRevision();
+    const accepted = acceptedRevision();
+    if (accepted && supersededRevisions.has(rev)) return accepted;
+    return rev;
+  };
+
+  const valueOf = (property: ContributionConfigurationProperty): ExtensionConfigurationValue => {
+    const staged = pending()[property.id];
+    if (staged !== undefined) return staged;
+    const { packId, name } = parseConfigurationID(property.id);
+    const accepted = acceptedPacks()[packId]?.[name];
+    if (accepted !== undefined) return accepted;
+    return property.value as ExtensionConfigurationValue;
+  };
 
   const dirty = createMemo(() => Object.keys(pending()).length > 0);
 
@@ -84,6 +103,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
       packs.set(packId, values);
     }
     try {
+      const accepted = acceptedPacks();
       const replacements: Record<string, Record<string, ExtensionConfigurationValue>> = {};
       for (const [packId, values] of packs) {
         const existing: Record<string, ExtensionConfigurationValue> = {};
@@ -93,15 +113,27 @@ export function ExtensionsConfigurationPanel(props: Props) {
           if (property.is_default && !(property.id in edits)) continue;
           existing[id.name] = valueOf(property);
         }
-        replacements[packId] = { ...existing, ...values };
+        replacements[packId] = { ...existing, ...accepted[packId], ...values };
       }
-      await props.client.updateExtensionConfiguration(
-        { expected_revision: props.expectedRevision(), packs: replacements },
+      const baseRevision = currentRevision();
+      const response = await props.client.updateExtensionConfiguration(
+        { expected_revision: baseRevision, packs: replacements },
       );
+      const nextRevision = response?.view?.revision?.trim() ?? "";
+      if (nextRevision && nextRevision !== baseRevision) {
+        supersededRevisions.add(baseRevision);
+        setAcceptedRevision(nextRevision);
+      }
+      const seq = ++saveSeq;
+      setAcceptedPacks((prev) => ({ ...prev, ...replacements }));
       setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
         !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
-      void refetch();
       props.onCommitted();
+      void refetch().then((refreshed) => {
+        if (refreshed !== undefined && saveSeq === seq) {
+          setAcceptedPacks({});
+        }
+      }).catch(() => undefined);
     } catch (err) {
       props.onError(err instanceof Error ? err.message : String(err));
     } finally {

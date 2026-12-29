@@ -229,4 +229,174 @@ describe("ExtensionsConfigurationPanel", () => {
     );
     expect(setConfiguration).not.toHaveBeenCalled();
   });
+
+  function createHostDouble() {
+    let revision = 1;
+    const stored: Record<string, Record<string, unknown>> = {};
+    const currentRevision = () => `rev-${revision}`;
+    const snapshotFrame = () => {
+      const pack = stored["acme/a"] ?? {};
+      return frameWith([
+        property({
+          id: "acme/a:one",
+          value: "one" in pack ? (pack.one as boolean) : false,
+          is_default: !("one" in pack),
+        }),
+        property({
+          id: "acme/a:two",
+          value: "two" in pack ? (pack.two as boolean) : false,
+          is_default: !("two" in pack),
+        }),
+      ]);
+    };
+    const updateExtensionConfiguration = vi.fn(
+      async (req: {
+        expected_revision: string;
+        packs: Record<string, Record<string, unknown>>;
+      }) => {
+        if (req.expected_revision !== currentRevision()) {
+          throw new Error(
+            `revision mismatch: got ${req.expected_revision}, want ${currentRevision()}`,
+          );
+        }
+        for (const [packId, values] of Object.entries(req.packs)) {
+          stored[packId] = { ...values };
+        }
+        revision += 1;
+        return { view: { revision: currentRevision() } };
+      },
+    );
+    return { currentRevision, snapshotFrame, stored, updateExtensionConfiguration };
+  }
+
+  it("keeps an earlier saved setting when the contributions read is held back", async () => {
+    const host = createHostDouble();
+    const [catalogRevision, setCatalogRevision] = createSignal(host.currentRevision());
+    let releaseRead: ((frame: ContributionFrameResponse) => void) | undefined;
+    let reads = 0;
+    const client = stubClient({
+      getContributions: vi.fn(async () => {
+        reads += 1;
+        if (reads === 1) return host.snapshotFrame();
+        return new Promise<ContributionFrameResponse>((resolve) => {
+          releaseRead = resolve;
+        });
+      }),
+      updateExtensionConfiguration: host.updateExtensionConfiguration,
+    });
+    const onError = vi.fn();
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => setCatalogRevision(host.currentRevision()),
+      onError,
+    });
+
+    const first = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    first.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(host.updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(catalogRevision()).toBe("rev-2"));
+    expect(releaseRead).toBeDefined();
+
+    const second = screen.getByTestId(
+      "extensions-configuration-input-acme/a:two",
+    ) as HTMLInputElement;
+    second.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(host.updateExtensionConfiguration).toHaveBeenCalledTimes(2));
+    expect(onError).not.toHaveBeenCalled();
+    expect(host.stored["acme/a"]).toEqual({ one: true, two: true });
+    releaseRead?.(host.snapshotFrame());
+  });
+
+  it("keeps an earlier saved setting when the catalog revision read is held back", async () => {
+    const host = createHostDouble();
+    const [catalogRevision] = createSignal(host.currentRevision());
+    const client = stubClient({
+      getContributions: vi.fn(async () => host.snapshotFrame()),
+      updateExtensionConfiguration: host.updateExtensionConfiguration,
+    });
+    const onError = vi.fn();
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => {},
+      onError,
+    });
+
+    const first = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    first.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(host.updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.getContributions).toHaveBeenCalledTimes(2));
+    expect(catalogRevision()).toBe("rev-1");
+
+    const second = screen.getByTestId(
+      "extensions-configuration-input-acme/a:two",
+    ) as HTMLInputElement;
+    second.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(host.updateExtensionConfiguration).toHaveBeenCalledTimes(2));
+    expect(onError).not.toHaveBeenCalled();
+    expect(host.stored["acme/a"]).toEqual({ one: true, two: true });
+  });
+
+  it("keeps an earlier saved setting when the post-save contributions read fails", async () => {
+    const host = createHostDouble();
+    const [catalogRevision, setCatalogRevision] = createSignal(host.currentRevision());
+    let reads = 0;
+    const client = stubClient({
+      getContributions: vi.fn(async () => {
+        reads += 1;
+        if (reads === 1) return host.snapshotFrame();
+        throw new Error("contributions unavailable");
+      }),
+      updateExtensionConfiguration: host.updateExtensionConfiguration,
+    });
+    const onError = vi.fn();
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => setCatalogRevision(host.currentRevision()),
+      onError,
+    });
+
+    const first = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    first.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(host.updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.getContributions).toHaveBeenCalledTimes(2));
+    await screen.findByRole("alert");
+
+    const second = screen.getByTestId(
+      "extensions-configuration-input-acme/a:two",
+    ) as HTMLInputElement;
+    second.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(host.updateExtensionConfiguration).toHaveBeenCalledTimes(2));
+    expect(onError).not.toHaveBeenCalled();
+    expect(host.stored["acme/a"]).toEqual({ one: true, two: true });
+  });
 });
