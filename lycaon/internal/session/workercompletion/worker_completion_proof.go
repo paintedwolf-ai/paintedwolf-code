@@ -200,7 +200,10 @@ func collectMutationTools(msgs []api.Message) []string {
 				pending[id] = strings.TrimSpace(tc.Name)
 			}
 		case api.MessageRoleTool:
-			id := strings.TrimSpace(msg.ToolCallID)
+			if msg.ToolResult == nil {
+				continue
+			}
+			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
 			if id == "" {
 				continue
 			}

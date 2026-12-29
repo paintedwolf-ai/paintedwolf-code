@@ -112,17 +112,15 @@ func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) 
 	okResult := func(id string) api.Message {
 		return api.Message{
 			Role:       api.MessageRoleTool,
-			ToolCallID: id,
 			Content:    `{"ok":true}`,
-			ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted},
+			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted},
 		}
 	}
 	failedResult := func(id string) api.Message {
 		return api.Message{
 			Role:       api.MessageRoleTool,
-			ToolCallID: id,
 			Content:    `{"error":"denied"}`,
-			ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeFailed},
+			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeFailed},
 		}
 	}
 
