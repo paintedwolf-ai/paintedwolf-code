@@ -156,4 +156,4 @@ assert SidecarSessionClient is not None
         finally:
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            thread.join()
