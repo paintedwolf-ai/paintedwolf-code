@@ -3,6 +3,7 @@
 package fseffect
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -153,7 +154,18 @@ func (r *ReadRoot) Close() error {
 }
 
 func openLeafReadAt(dirFD int, leaf string) (int, error) {
-	return unix.Openat(dirFD, leaf, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	return unix.Openat(dirFD, leaf, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+}
+
+func openReadChild(dir *os.File, name string) (*os.File, error) {
+	fd, err := openLeafReadAt(int(dir.Fd()), name)
+	if errors.Is(err, unix.ELOOP) {
+		return nil, ErrSymlink
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
 }
 
 // openReadContained resolves every symlink hop beneath a held root descriptor.
