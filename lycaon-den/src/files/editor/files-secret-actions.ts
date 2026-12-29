@@ -137,7 +137,7 @@ async function staleAsFailure<T>(call: Promise<T>): Promise<T> {
 }
 
 export function selectSiblingSpans(view: EditorView, span: SecretSpanMark): number {
-  const siblings = siblingSecretSpans(getSecretSpanMarks(view), span);
+  const siblings = siblingSecretSpans(getSecretSpanMarks(view), span, view.state.doc);
   if (siblings.length === 0) return 0;
   const ranges = [span, ...siblings].map((mark) =>
     EditorSelection.range(mark.from, mark.to),
