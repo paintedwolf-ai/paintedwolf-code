@@ -231,7 +231,8 @@ func TestScanQueryMergeEarliestDateBeforeFilteringBothOrdersAndViews(t *testing.
 		testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingEvents(t.Context(), claimed, introduced, nil, at))
 	}
 
-	// scanner-a first saw the advisory at t0 (before cutoff t1); scanner-b first saw the same advisory at t2 (after cutoff t1).
+	// scanner-a first saw the advisory at t0 (before cutoff t1);
+	// scanner-b first saw the same advisory at t2 (after cutoff t1).
 	insert("scan-a-1", "scanner-a", "snap-1", t0, []wire.SecurityFinding{advA}, []wire.SecurityFinding{advA})
 	insert("scan-a-2", "scanner-a", "snap-2", t2, []wire.SecurityFinding{advA}, nil)
 	insert("scan-b-2", "scanner-b", "snap-2", t2, []wire.SecurityFinding{advB, freshOnly}, []wire.SecurityFinding{advB, freshOnly})
