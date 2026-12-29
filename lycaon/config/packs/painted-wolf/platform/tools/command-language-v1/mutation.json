@@ -1375,7 +1375,7 @@
           }
         }
       },
-      "notes": "Numeric UID[:GID] only; no ambient account lookup; platform and authority capability check; unavailable on Windows is explicit. Existing lifecycle is effect_attempt; metadata journal attributes actual attempt, not a full mode/uid/gid rollback promise. Preserve actual partial/unknown outcome and source metadata evidence.",
+      "notes": "Accepts numeric UID[:GID] and user/group names; platform and authority capability check; unavailable on Windows is explicit. Existing lifecycle is effect_attempt; metadata journal attributes actual attempt, not a full mode/uid/gid rollback promise. Preserve actual partial/unknown outcome and source metadata evidence.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/chown.go",
         "tests": [

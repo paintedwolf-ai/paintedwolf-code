@@ -3,20 +3,31 @@ id: MCP_CONSENT_STATE_UNAVAILABLE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.provider, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.provider, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "MCP_CONSENT_STATE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mcp
 message: MCP consent state is unavailable
-what: The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.
-cause: The host could not persist the tool definition required for this call.
-why: The call cannot continue without durable consent state.
-fix: The host must restore durable consent storage before calling this provider. Inspect the reported host issue; retry only after storage is healthy. Chat approval cannot substitute for the missing persisted tool definition.
-instead: Report the consent-storage failure and preserve the pending action
+what: >-
+  {% if paintedwolf.rejection_reason %}The live definition of MCP tool {{ tool }} on provider {{ paintedwolf.provider }} changed since it was accepted.{% else %}The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.{% endif %}
+cause: >-
+  {% if paintedwolf.rejection_reason %}The server now advertises a different tool definition than the one previously accepted for this call.{% else %}The host could not persist the tool definition required for this call.{% endif %}
+why: >-
+  {% if paintedwolf.rejection_reason %}Ask mode will not call a connected tool whose definition changed after acceptance.{% else %}The call cannot continue without durable consent state.{% endif %}
+fix: >-
+  {% if paintedwolf.rejection_reason %}Review the updated tool definition for provider {{ paintedwolf.provider }} and accept it again before retrying this call.{% else %}The host must restore durable consent storage before calling this provider. Inspect the reported host issue; retry only after storage is healthy. Chat approval cannot substitute for the missing persisted tool definition.{% endif %}
+instead: >-
+  {% if paintedwolf.rejection_reason %}Report the changed tool definition so the user can review and accept the tool again{% else %}Report the consent-storage failure and preserve the pending action{% endif %}
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
       provider: fixture
       tool: mcp_fixture_echo
+  - id: definition_changed
+    vars:
+      profile: coordinator
+      provider: fixture
+      tool: mcp_fixture_echo
+      reason: definition_changed
