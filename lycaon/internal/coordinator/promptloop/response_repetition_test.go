@@ -120,7 +120,7 @@ func (c *scriptedToolSequenceClient) Stream(ctx context.Context, req modelcall.C
 		close(ch)
 		return ch, err
 	}
-	ch <- modelcall.StreamChunk{Delta: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
+	ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
 	close(ch)
 	return ch, nil
 }
