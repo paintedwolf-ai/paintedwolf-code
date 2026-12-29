@@ -19,6 +19,7 @@ func TestAgentEffectBatchRecordsWrittenEditDespiteLaterError(t *testing.T) {
 	plan := batchFilePlan(p, root, "written.txt", "published-bytes")
 	batch, err := service.PrepareEffects(t.Context(), testSourceOperationMemory(t), []sourceeffect.Plan{plan})
 	testutil.FailErr(t, "prepare batch", err)
+	id := batch.IDs()[0]
 
 	// Write the file, then simulate a later error after publication crossed rename
 	// (and even after a subsequent external edit changed the bytes on disk).
@@ -38,14 +39,14 @@ func TestAgentEffectBatchRecordsWrittenEditDespiteLaterError(t *testing.T) {
 	}}))
 	testutil.FailErr(t, "settle batch", service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{batch}))
 
-	row, found, err := service.Journal.load(t.Context(), batch.IDs()[0])
+	row, found, err := service.Journal.load(t.Context(), id)
 	testutil.FailErr(t, "load journal", err)
 	if !found || row.Status != SourceMutationCommitted {
 		t.Fatalf("status = %s, want %s", row.Status, SourceMutationCommitted)
 	}
 	var count int
 	testutil.FailErr(t, "count operations", service.Journal.db.QueryRowContext(t.Context(),
-		`SELECT count(*) FROM source_operations WHERE operation_key=?`, batch.IDs()[0]).Scan(&count))
+		`SELECT count(*) FROM source_operations WHERE operation_key=?`, id).Scan(&count))
 	if count != 1 {
 		t.Fatalf("attributed operations = %d, want 1", count)
 	}
@@ -58,6 +59,7 @@ func TestAgentEffectBatchCrashNeverCreditsUnwrittenMatchingFile(t *testing.T) {
 	plan := batchFilePlan(p, root, "preexisting.txt", "same")
 	batch, err := service.PrepareEffects(t.Context(), testSourceOperationMemory(t), []sourceeffect.Plan{plan})
 	testutil.FailErr(t, "prepare batch", err)
+	id := batch.IDs()[0]
 	id := batch.IDs()[0]
 	// Simulate crash before Record() runs (release in-memory locks without recording).
 	batch.Close()
@@ -92,6 +94,7 @@ func TestAgentEffectBatchRecordRefusesUncommittedMatchingWriteAndMissingDelete(t
 
 	batch, err := service.PrepareEffects(t.Context(), testSourceOperationMemory(t), []sourceeffect.Plan{writePlan, deletePlan})
 	testutil.FailErr(t, "prepare batch", err)
+	ids := batch.IDs()
 
 	testutil.FailErr(t, "record uncommitted outcomes", batch.Record(t.Context(), []sourceeffect.Completion{
 		{
@@ -107,7 +110,7 @@ func TestAgentEffectBatchRecordRefusesUncommittedMatchingWriteAndMissingDelete(t
 	}))
 	testutil.FailErr(t, "settle batch", service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{batch}))
 
-	for _, id := range batch.IDs() {
+	for _, id := range ids {
 		row, found, err := service.Journal.load(t.Context(), id)
 		testutil.FailErr(t, "load journal "+id, err)
 		if !found || row.Status != SourceMutationFailed {

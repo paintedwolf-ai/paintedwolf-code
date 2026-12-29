@@ -19,23 +19,23 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 
 	fOld := wire.SecurityFinding{
 		RuleID: "rule-old", Level: wire.FindingLevelHigh, Message: "old",
-		Fingerprints: wire.FindingFingerprints{Primary: "fp-old"},
-		Locations:    []wire.FindingLocation{{URI: "a.go", StartLine: 1}},
+		Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-old"},
+		Locations:    []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 1}},
 	}
 	fFixed := wire.SecurityFinding{
 		RuleID: "rule-fixed", Level: wire.FindingLevelMedium, Message: "fixed",
-		Fingerprints: wire.FindingFingerprints{Primary: "fp-fixed"},
-		Locations:    []wire.FindingLocation{{URI: "b.go", StartLine: 2}},
+		Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-fixed"},
+		Locations:    []wire.SecurityFindingLocation{{URI: "b.go", StartLine: 2}},
 	}
 	fNew := wire.SecurityFinding{
 		RuleID: "rule-new", Level: wire.FindingLevelHigh, Message: "new",
-		Fingerprints: wire.FindingFingerprints{Primary: "fp-new"},
-		Locations:    []wire.FindingLocation{{URI: "c.go", StartLine: 3}},
+		Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-new"},
+		Locations:    []wire.SecurityFindingLocation{{URI: "c.go", StartLine: 3}},
 	}
 	fOther := wire.SecurityFinding{
 		RuleID: "rule-other", Level: wire.FindingLevelLow, Message: "other",
-		Fingerprints: wire.FindingFingerprints{Primary: "fp-other"},
-		Locations:    []wire.FindingLocation{{URI: "d.go", StartLine: 4}},
+		Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-other"},
+		Locations:    []wire.SecurityFindingLocation{{URI: "d.go", StartLine: 4}},
 	}
 
 	insertScan := func(id, scannerID, snap string, at time.Time, findings []wire.SecurityFinding) {
@@ -47,10 +47,8 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			ScannerID:     scannerID,
 			Categories:    []wire.ScanCategory{wire.ScanCategorySAST},
 			Status:        wire.CodeScanStatusComplete,
-			SnapshotID:    snap,
 			CreatedAt:     at,
 			CompletedAt:   &completed,
-			TotalFindings: len(findings),
 		}, findings, "")
 		testutil.FailErr(t, "insert scan "+id, err)
 	}
