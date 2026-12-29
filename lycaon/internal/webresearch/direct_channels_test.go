@@ -227,6 +227,58 @@ func TestAPISnippetFallbackRejects404WithoutRobots(t *testing.T) {
 	}
 }
 
+func TestFrontierAdmitPreservesProviderEvidenceOverMemoryCandidate(t *testing.T) {
+	run := func(t *testing.T, robots string, wantHits, wantDead int) {
+		t.Helper()
+		crawler := newTestCrawler()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/robots.txt" {
+				fmt.Fprint(w, robots)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		target := srv.URL + "/docs/widget-frobnicator"
+		fr := newFrontier(5, maxHitsPerHost)
+		// Admit remembered memory candidate first, then provider seed for the same URL.
+		fr.admit(indexCandidate{
+			Title:  "Widget frobnicator",
+			URL:    target,
+			Source: sourceIndexMemory,
+		})
+		fr.admit(indexCandidate{
+			Title:         "Widget frobnicator guide",
+			URL:           target,
+			Source:        sourceProviderSeed,
+			APISnippet:    "widget frobnicator guide discussion",
+			APIProviderID: "github",
+		})
+		if len(fr.candidates) != 1 {
+			t.Fatalf("candidates = %d, want 1 merged candidate", len(fr.candidates))
+		}
+		scorer := newQueryScorer("widget frobnicator guide", nil, false, CurrentPeriod())
+		hits, _, dead := crawler.verifyHits(context.Background(), fr.candidates, scorer, 1, maxHitsPerHost)
+		if len(hits) != wantHits {
+			t.Fatalf("hits = %+v, want %d", hits, wantHits)
+		}
+		if len(dead) != wantDead {
+			t.Fatalf("dead = %v, want %d", dead, wantDead)
+		}
+		if wantHits == 1 && (hits[0].Provider != "github" || !strings.Contains(hits[0].Snippet, "widget frobnicator")) {
+			t.Fatalf("hit = %+v, want provider github and API snippet preserved", hits[0])
+		}
+	}
+
+	t.Run("robots_blocked_keeps_provider_fallback", func(t *testing.T) {
+		run(t, "User-agent: *\nDisallow: /\n", 1, 0)
+	})
+	t.Run("not_found_still_drops_page", func(t *testing.T) {
+		run(t, "User-agent: *\nAllow: /\n", 0, 1)
+	})
+}
+
 func TestProviderHitIngestedToIndex(t *testing.T) {
 	discovery := NewDiscovery(newTestCrawler())
 	discovery.slots = make(chan struct{}, 1)

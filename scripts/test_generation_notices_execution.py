@@ -28,3 +28,25 @@ class GenerationNoticesTests(unittest.TestCase):
                     self.assertIn("fixture license", result.stdout)
                 else:
                     self.assertIn("unclassifiable crate license", result.stderr)
+
+    def test_go_override_prints_every_required_license_text_once(self):
+        module = Path(__file__).with_name("licenses-assemble.ts").resolve()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            csv_path = root / "go.csv"
+            save_root = root / "go-save"
+            save_root.mkdir()
+            csv_path.write_text(
+                "github.com/alecthomas/chroma/v2,https://github.com/alecthomas/chroma/v2,Unknown\n"
+                "github.com/alecthomas/chroma/v2/formatters/svg,https://github.com/alecthomas/chroma/v2,Unknown\n"
+            )
+            program = root / "render_go.ts"
+            program.write_text(
+                "import {loadOverrides, renderGoSection} from " + json.dumps(str(module)) + ";\n"
+                "console.log(renderGoSection(process.argv[2], process.argv[3], loadOverrides()));\n"
+            )
+            result = subprocess.run(["bun", str(program), str(csv_path), str(save_root)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("OFL-1.1", result.stdout)
+            self.assertEqual(result.stdout.count("Reserved Font Arimo"), 1)
+            self.assertEqual(result.stdout.count("Copyright (C) 2017 Alec Thomas"), 1)

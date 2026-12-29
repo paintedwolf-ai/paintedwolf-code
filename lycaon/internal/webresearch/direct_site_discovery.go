@@ -41,11 +41,11 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 		var out []siteIndexLink
 		for _, child := range rankSiteLinks(children, rankPhrases) {
 			out = append(out, crawler.fetchSitemapLinks(ctx, child.URL, depth-1, rankPhrases)...)
-			if len(out) >= maxSitemapFetch {
-				return rankSiteLinks(out, rankPhrases)[:maxSitemapFetch]
+			if len(out) >= maxSitemapCached {
+				return out[:maxSitemapCached]
 			}
 		}
-		return rankSiteLinks(out, rankPhrases)
+		return out
 	}
 	var set struct {
 		URLs []struct {
@@ -76,8 +76,60 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 			date = parseWebDate(u.News.PubDate)
 		}
 		out = append(out, siteIndexLink{URL: loc, Title: title, Date: date})
+		if len(out) >= maxSitemapCached {
+			break
+		}
 	}
-	return rankSiteLinks(out, rankPhrases)[:min(len(out), maxSitemapFetch)]
+	return out
+}
+
+// rankIndexCandidates orders cached site candidates for a query without mutating
+// the cached slice, returning at most limit entries when limit > 0.
+func rankIndexCandidates(candidates []indexCandidate, rankPhrases []string, limit int) []indexCandidate {
+	if len(candidates) == 0 {
+		return nil
+	}
+	if len(rankPhrases) == 0 {
+		if limit > 0 && len(candidates) > limit {
+			return append([]indexCandidate(nil), candidates[:limit]...)
+		}
+		return append([]indexCandidate(nil), candidates...)
+	}
+	texts := make([]string, len(candidates))
+	for i, c := range candidates {
+		texts[i] = strings.ToLower(c.Title + " " + c.URL)
+	}
+	rankPhrases = keepDiscriminatingPhrases(rankPhrases, texts)
+	type scored struct {
+		cand  indexCandidate
+		score int
+	}
+	scoredCands := make([]scored, len(candidates))
+	for i, c := range candidates {
+		text := texts[i]
+		score := 0
+		for _, phrase := range rankPhrases {
+			if strings.Contains(text, phrase) {
+				score += len([]rune(phrase))
+			}
+		}
+		scoredCands[i] = scored{cand: c, score: score}
+	}
+	sort.SliceStable(scoredCands, func(i, j int) bool {
+		if scoredCands[i].score != scoredCands[j].score {
+			return scoredCands[i].score > scoredCands[j].score
+		}
+		return scoredCands[i].cand.Date.After(scoredCands[j].cand.Date)
+	})
+	n := len(scoredCands)
+	if limit > 0 && n > limit {
+		n = limit
+	}
+	out := make([]indexCandidate, n)
+	for i := range n {
+		out[i] = scoredCands[i].cand
+	}
+	return out
 }
 
 // rankSiteLinks orders index URLs so query-relevant paths surface within the
@@ -128,6 +180,7 @@ const maxSnippetLen = 320
 
 const (
 	maxSitemapFetch       = 100
+	maxSitemapCached      = 2000
 	maxSitemapIndexDepth  = 2
 	maxRobotsSitemaps     = 5
 	maxRSSItems           = 30

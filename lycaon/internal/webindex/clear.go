@@ -41,6 +41,7 @@ func clearAllTables(ctx context.Context, db *sql.DB) error {
 		"DELETE FROM anchors",
 		"DELETE FROM docs",
 		"DELETE FROM warm_activity",
+		"DELETE FROM seed_warm_reservations",
 		"DELETE FROM warm_state",
 		"DELETE FROM search_outcomes",
 		"DELETE FROM provider_quota",

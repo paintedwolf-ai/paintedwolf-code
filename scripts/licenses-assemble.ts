@@ -55,7 +55,7 @@ function readText(path: string): string {
   return readFileSync(path, "utf8");
 }
 
-function loadOverrides(): GoOverride[] {
+export function loadOverrides(): GoOverride[] {
   const path = join(LICENSING, "go-license-overrides.yaml");
   const doc = Bun.YAML.parse(readText(path)) as { overrides?: GoOverride[] };
   return doc.overrides ?? [];
@@ -136,26 +136,46 @@ function findSavedLicense(saveRoot: string, pkg: string): string | null {
   return null;
 }
 
-function overrideText(license: string, overrides: GoOverride[], pkg: string): string | null {
+function matchingOverride(pkg: string, overrides: GoOverride[]): GoOverride | null {
   for (const o of overrides) {
     if (pkg === o.path_prefix || pkg.startsWith(o.path_prefix + "/")) {
-      const rel = o.license_text_files?.[license] ?? o.license_text_file ?? `texts/${license}.txt`;
-      const p = join(LICENSING, rel);
-      if (existsSync(p)) return readText(p);
-      return null;
+      return o;
     }
   }
   return null;
 }
 
-function renderGoSection(
+function overrideTexts(license: string, override: GoOverride | null): { id: string; rel: string; text: string }[] {
+  if (!override) return [];
+  if (override.license_text_files) {
+    const out: { id: string; rel: string; text: string }[] = [];
+    for (const [id, rel] of Object.entries(override.license_text_files)) {
+      const p = join(LICENSING, rel);
+      if (existsSync(p)) out.push({ id, rel, text: readText(p) });
+    }
+    return out;
+  }
+  const rel = override.license_text_file ?? `texts/${license}.txt`;
+  const p = join(LICENSING, rel);
+  if (existsSync(p)) return [{ id: license, rel, text: readText(p) }];
+  return [];
+}
+
+export function renderGoSection(
   csvPath: string,
   saveRoot: string,
   overrides: GoOverride[],
 ): string {
   // Exact-row deduplication preserves distinct licenses for a shared module.
   const lines = [...new Set(readText(csvPath).split(/\r?\n/).filter(Boolean))];
-  const entries: { pkg: string; url: string; license: string; text: string | null }[] = [];
+  const entries: {
+    pkg: string;
+    url: string;
+    license: string;
+    savedText: string | null;
+    override: GoOverride | null;
+    extraTexts: { id: string; rel: string; text: string }[];
+  }[] = [];
   const unknown: string[] = [];
 
   for (const line of lines) {
@@ -167,16 +187,24 @@ function renderGoSection(
     const url = line.slice(firstComma + 1, lastComma);
     let license = line.slice(lastComma + 1).trim();
     if (pkg.startsWith("github.com/lycaon/lycaon")) continue;
+    const override = matchingOverride(pkg, overrides);
     license = applyOverride(pkg, license, overrides);
     if (!license || license.toLowerCase() === "unknown") {
       unknown.push(pkg);
       continue;
     }
+    const extraTexts = overrideTexts(license, override);
+    const displayLicense =
+      override?.license_text_files && Object.keys(override.license_text_files).length > 1
+        ? Object.keys(override.license_text_files).join(", ")
+        : license;
     entries.push({
       pkg,
       url,
-      license,
-      text: findSavedLicense(saveRoot, pkg) ?? overrideText(license, overrides, pkg),
+      license: displayLicense,
+      savedText: findSavedLicense(saveRoot, pkg),
+      override,
+      extraTexts,
     });
   }
 
@@ -198,6 +226,7 @@ function renderGoSection(
     "(`lycaon/cmd/lycaon`, `lycaon/cmd/pw-logs`), unioned.",
     "",
   ];
+  const emittedOverrideFiles = new Set<string>();
   for (const e of entries) {
     out.push(`### ${e.pkg}`);
     out.push("");
@@ -206,11 +235,21 @@ function renderGoSection(
       out.push(`- URL: ${e.url}`);
     }
     out.push("");
-    if (e.text && e.text.trim()) {
+    if (e.savedText && e.savedText.trim()) {
       out.push("```");
-      out.push(e.text.trimEnd());
+      out.push(e.savedText.trimEnd());
       out.push("```");
       out.push("");
+    }
+    for (const extra of e.extraTexts) {
+      if (emittedOverrideFiles.has(extra.rel)) continue;
+      emittedOverrideFiles.add(extra.rel);
+      if (extra.text.trim()) {
+        out.push("```");
+        out.push(extra.text.trimEnd());
+        out.push("```");
+        out.push("");
+      }
     }
   }
   return out.join("\n");

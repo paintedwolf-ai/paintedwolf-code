@@ -3,7 +3,12 @@ package webresearch
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -299,5 +304,71 @@ func TestFetchURLToolRefusesInvalidArgumentsWithTypedCodes(t *testing.T) {
 		if !errors.As(err, &reject) || reject.Code != tc.want {
 			t.Fatalf("fetch_url %v: err = %v want %s", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestFetchURLToolAcceptsStructuredJSONMediaTypeLiveAndCached(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/vnd.api+json; charset=utf-8")
+		_, _ = w.Write([]byte(`{"data":{"id":"42","type":"widgets"}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	args := fetchURLToolArgs{
+		Crawler: newTestCrawler(),
+		Budget:  NewFetchBudget(DefaultFetchURLLimits()),
+		URL:     srv.URL + "/items/42",
+	}
+	liveOut, _, err := fetchURLTool(context.Background(), args)
+	testutil.FailErr(t, "live fetch application/vnd.api+json", err)
+	if !strings.Contains(liveOut, `"widgets"`) {
+		t.Fatalf("live output missing JSON body: %s", liveOut)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("server hits after live fetch = %d, want 1", hits.Load())
+	}
+
+	cachedOut, _, err := fetchURLTool(context.Background(), args)
+	testutil.FailErr(t, "cached fetch application/vnd.api+json", err)
+	if !strings.Contains(cachedOut, `"widgets"`) {
+		t.Fatalf("cached output missing JSON body: %s", cachedOut)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("server hits after cached fetch = %d, want 1", hits.Load())
+	}
+}
+
+func TestFetchURLToolReportsPagingUnavailableWhenCacheWriteFails(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "create blocking file", os.WriteFile(blocker, []byte("x"), 0o600))
+	t.Setenv("HOME", blocker)
+	t.Setenv("XDG_CONFIG_HOME", blocker)
+
+	var b strings.Builder
+	b.WriteString("export function headMarker() {}\n")
+	for i := 0; i < 400; i++ {
+		b.WriteString("doThing(someArgument, anotherArgument, yetAnotherOne);\n")
+	}
+	srv := testHTTPServer(t, "text/plain", b.String())
+
+	out, _, err := fetchURLTool(context.Background(), fetchURLToolArgs{
+		Crawler: newTestCrawler(),
+		Budget:  NewFetchBudget(DefaultFetchURLLimits()),
+		URL:     srv,
+	})
+	testutil.FailErr(t, "fetch with unwritable cache", err)
+	if !strings.Contains(out, "export function headMarker()") {
+		t.Fatalf("page content was not returned when cache write failed: %s", out)
+	}
+	if strings.Contains(out, "Full body cached") {
+		t.Fatalf("output falsely promised cached paging: %s", out)
+	}
+	if !strings.Contains(out, "not available") {
+		t.Fatalf("output did not state paging is not available: %s", out)
 	}
 }

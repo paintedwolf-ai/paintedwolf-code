@@ -147,3 +147,84 @@ func TestFetchSitemapLinksReadsNewsTitles(t *testing.T) {
 		t.Fatalf("date = %v want news publication date", links[0].Date)
 	}
 }
+
+func TestSiteIndexCacheRanksUncutPagesForEachQueryInBothOrders(t *testing.T) {
+	runOrder := func(t *testing.T, firstPhrase, firstSlug, secondPhrase, secondSlug string) {
+		t.Helper()
+		discovery := NewDiscovery(newTestCrawler())
+		discovery.slots = make(chan struct{}, 2)
+
+		var (
+			mu          sync.Mutex
+			sitemapHits int
+		)
+		mux := http.NewServeMux()
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			sitemapHits++
+			mu.Unlock()
+			fmt.Fprint(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+			fmt.Fprintf(w, `<url><loc>%s/docs/alpha-widget-guide</loc></url>`, srv.URL)
+			for i := 0; i < maxSitemapFetch+40; i++ {
+				fmt.Fprintf(w, `<url><loc>%s/filler/page-%03d</loc></url>`, srv.URL, i)
+			}
+			fmt.Fprintf(w, `<url><loc>%s/docs/beta-gizmo-manual</loc></url>`, srv.URL)
+			fmt.Fprint(w, `</urlset>`)
+		})
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+
+		drainFor := func(phrase string) []indexCandidate {
+			hc := newHostCrawler(context.Background(), discovery)
+			defer hc.releaseSlot()
+			hc.launch(srv.URL, []string{phrase})
+			var pool []indexCandidate
+			for hc.pending() || hc.undrained() {
+				pool = append(pool, hc.drain()...)
+				if hc.pending() {
+					<-hc.updates
+				}
+			}
+			return pool
+		}
+		hasSlug := func(pool []indexCandidate, slug string) bool {
+			for _, c := range pool {
+				if c.URL == srv.URL+slug {
+					return true
+				}
+			}
+			return false
+		}
+
+		pool1 := drainFor(firstPhrase)
+		if len(pool1) != maxSitemapFetch {
+			t.Fatalf("first query returned %d candidates, want %d", len(pool1), maxSitemapFetch)
+		}
+		if !hasSlug(pool1, firstSlug) {
+			t.Fatalf("first query (%q) missed target %s", firstPhrase, firstSlug)
+		}
+
+		pool2 := drainFor(secondPhrase)
+		if len(pool2) != maxSitemapFetch {
+			t.Fatalf("second query returned %d candidates, want %d", len(pool2), maxSitemapFetch)
+		}
+		if !hasSlug(pool2, secondSlug) {
+			t.Fatalf("second query (%q) missed target %s from cached site index", secondPhrase, secondSlug)
+		}
+
+		mu.Lock()
+		hits := sitemapHits
+		mu.Unlock()
+		if hits != 1 {
+			t.Fatalf("sitemap fetches = %d, want 1 (cached across queries)", hits)
+		}
+	}
+
+	t.Run("alpha_then_beta", func(t *testing.T) {
+		runOrder(t, "alpha widget", "/docs/alpha-widget-guide", "beta gizmo", "/docs/beta-gizmo-manual")
+	})
+	t.Run("beta_then_alpha", func(t *testing.T) {
+		runOrder(t, "beta gizmo", "/docs/beta-gizmo-manual", "alpha widget", "/docs/alpha-widget-guide")
+	})
+}
