@@ -1,5 +1,5 @@
 import { createSignal, flush } from "solid-js";
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../../api/types.ts";
 import type { DeleteSessionCallOptions } from "../../chat/session/session-retirement.ts";
@@ -52,6 +52,7 @@ function renderView(onOpenSession = vi.fn()) {
 }
 
 afterEach(() => {
+  cleanup();
   listProjectSessions.mockReset();
   listProjectBackgroundProcesses.mockReset();
   document.querySelector(".den-dialog-backdrop")?.remove();
@@ -234,6 +235,7 @@ describe("project chats rows", () => {
 
     await screen.findByTestId("chat-list-row-chat-a");
     fireEvent.click(screen.getByTestId("chat-list-select-chat-a"));
+    flush();
     fireEvent.click(screen.getByTestId("chat-list-select-chat-b"));
     flush();
 

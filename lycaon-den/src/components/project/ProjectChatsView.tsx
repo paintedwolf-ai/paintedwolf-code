@@ -187,10 +187,12 @@ export function ProjectChatsView(props: Props) {
     setSelected(next);
   };
   const toggleSelect = (id: string, on: boolean) => {
-    const next = new Set(selected());
-    if (on) next.add(id);
-    else next.delete(id);
-    setSelected(next);
+    setSelected((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   };
   const clearSelection = () => setSelected(new Set<string>());
 
