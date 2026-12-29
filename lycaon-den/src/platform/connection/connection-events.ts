@@ -29,6 +29,7 @@ import { refreshPreflight } from "../persistence/preflight-store.ts";
 import { ensureContributionFrame, invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
 import { getBackendConnection } from "./backend.ts";
+import { incompatibleHost } from "./host-identity.ts";
 import { watchDocumentVisibilityResume } from "../visibility-resume.ts";
 import { isSidecarDisconnected } from "./sidecar-status.ts";
 import type { ConnectionHost } from "./connection-host.ts";
@@ -39,7 +40,7 @@ import { connectionSessionEvents } from "./connection-session-events.ts";
 import { PROJECT_EVENT_ACTION, SESSION_EVENT_ACTION } from "../../api/vocab.generated.ts";
 
 type EventPorts = {
-  host: Pick<ConnectionHost, "connection" | "client" | "generation" | "assertCurrent" | "getClient">;
+  host: Pick<ConnectionHost, "connection" | "client" | "generation" | "assertCurrent" | "getClient" | "handshake">;
   invalidation: Pick<ConnectionInvalidation, "bind" | "cancel" | "settingsEvent" | "invalidate" | "scheduleProgress">;
   reconcile: Pick<ReturnType<typeof createConnectionReconcile>, "reconcileActiveShellProject" | "handleSessionGone" | "reconnect">;
   projects(): ProjectsStore | null;
@@ -166,13 +167,18 @@ export function createConnectionEvents(ports: EventPorts) {
 
     let sourceResyncedBeforeOpen = false;
     const reconcileEventState = async () => {
+      const client = ports.host.client;
+      if (!client) return;
+      const generation = ports.host.generation;
+      const hostInfo = await ports.host.handshake(client, generation);
+      if (!hostInfo.compatible) {
+        reset();
+        return;
+      }
       requestSourceProjectionResync(projectId);
       resyncSourceViews(projectId);
       sourceResyncedBeforeOpen = true;
       resyncPresence();
-      const client = ports.host.client;
-      if (!client) return;
-      const generation = ports.host.generation;
       const registry = ports.projects();
       const projects = registry
         ? await registry.refresh(client)
@@ -247,30 +253,52 @@ export function createConnectionEvents(ports: EventPorts) {
       onError: () => setWalkLoadSubscription(null),
       onReconnectAttempt: () => setWalkLoadSubscription(null),
       onOpen: (reason: EventOpenReason) => {
-        setWalkLoadSubscription(projectId);
-        if (!sourceResyncedBeforeOpen) {
-          requestSourceProjectionResync(projectId);
-          resyncSourceViews(projectId);
+        const applyOpenRefresh = (isReconnect: boolean) => {
+          setWalkLoadSubscription(projectId);
+          if (!sourceResyncedBeforeOpen) {
+            requestSourceProjectionResync(projectId);
+            resyncSourceViews(projectId);
+          }
+          // Transitions before this stream opened reached no handler.
+          if (reason !== "resume") resyncSourceOperations();
+          sourceResyncedBeforeOpen = false;
+          requestWalkRefresh(projectId);
+          refreshWalkPreviews(projectId);
+          if (reason === "resume") return;
+          requestArtifactResync(projectId);
+          // Presence is held in host memory, so a fresh stream may follow a host restart.
+          resyncPresence();
+          appStore.actions.setSidecarStatus("connected");
+          requestFileBriefingResync();
+          requestBriefingResync();
+          for (const listener of attentionResyncListeners) listener();
+          void (isReconnect
+            ? invalidateContributionFrame()
+            : ensureContributionFrame());
+          if (isReconnect) void refreshPreflight();
+        };
+        if (reason === "reconnect") {
+          const client = ports.host.client;
+          if (!client) return;
+          const generation = ports.host.generation;
+          const subscription = eventSubscription;
+          void ports.reconcile.reconnect(appStore).then((compatible) => {
+            if (
+              generation !== ports.host.generation ||
+              ports.host.client !== client ||
+              eventSubscription !== subscription
+            ) {
+              return;
+            }
+            if (!compatible) {
+              if (incompatibleHost()) appStore.actions.setSidecarStatus("connected");
+              return;
+            }
+            applyOpenRefresh(true);
+          });
+          return;
         }
-        // Transitions before this stream opened reached no handler.
-        if (reason !== "resume") resyncSourceOperations();
-        sourceResyncedBeforeOpen = false;
-        requestWalkRefresh(projectId);
-        refreshWalkPreviews(projectId);
-        if (reason === "resume") return;
-        requestArtifactResync(projectId);
-        // Presence is held in host memory, so a fresh stream may follow a host restart.
-        resyncPresence();
-        appStore.actions.setSidecarStatus("connected");
-        requestFileBriefingResync();
-        requestBriefingResync();
-        for (const listener of attentionResyncListeners) listener();
-        void (reason === "reconnect"
-          ? invalidateContributionFrame()
-          : ensureContributionFrame());
-        if (reason !== "reconnect" || !ports.host.client) return;
-        void refreshPreflight();
-        void ports.reconcile.reconnect(appStore);
+        applyOpenRefresh(false);
       },
       onSettingsEvent: event => ports.invalidation.settingsEvent(appStore, event),
       onInvalidate: (keys, scope) => ports.invalidation.invalidate(appStore, keys, scope),

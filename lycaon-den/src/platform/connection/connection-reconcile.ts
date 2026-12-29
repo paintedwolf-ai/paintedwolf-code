@@ -162,9 +162,9 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
   }
 
 
-  async function reconnect(appStore: AppStore): Promise<void> {
+  async function reconnect(appStore: AppStore): Promise<boolean> {
     const client = host.client;
-    if (!client) return;
+    if (!client) return false;
     const generation = host.generation;
     const connection = getBackendConnection() ?? host.connection;
 
@@ -180,12 +180,12 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
         recovery = health.status === "recovery";
       }
       if (recovery) {
-        return;
+        return false;
       }
       const hostInfo = await host.handshake(client, generation);
       if (!hostInfo.compatible) {
         ports.resetEvents(appStore);
-        return;
+        return false;
       }
       if (revisionChanged || hostInfo.hostChanged) {
         await reconcileAfterStoreRevisionChange(appStore, client);
@@ -196,8 +196,11 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
           shouldApply: () => generation === host.generation && host.client === client,
         }).catch(() => undefined);
       }
+      host.assertCurrent(generation, client);
+      return true;
     } catch {
       /* reconnect reconcile is best-effort */
+      return false;
     }
   }
 
