@@ -61,43 +61,64 @@ webE2e.describe("boot", () => {
     await expectShellReady(page);
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(darkRgb);
 
-    // Hold the app bundle so we measure the real pre-bundle index.html bootstrap + inline boot script.
-    await page.route("**/src/index.tsx*", (route) =>
-      route.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
-    );
-
-    const readBootColors = () =>
-      page.evaluate(() => ({
-        appearance: document.documentElement.getAttribute("data-den-appearance"),
-        html: getComputedStyle(document.documentElement).backgroundColor,
-        body: getComputedStyle(document.body).backgroundColor,
-        fallback: getComputedStyle(document.getElementById("den-boot-fallback")!).backgroundColor,
-      }));
-
-    // 3. Explicit light boot-memo override while OS prefers dark.
-    await page.emulateMedia({ colorScheme: "dark" });
-    await page.evaluate(() => {
-      localStorage.setItem("paintedwolf.boot-theme", JSON.stringify({ mode: "light" }));
-    });
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect.poll(readBootColors).toEqual({
-      appearance: "light",
-      html: lightRgb,
-      body: lightRgb,
-      fallback: lightRgb,
+    // Hold the app entry bundle so we measure the real pre-bundle index.html bootstrap + inline boot script.
+    let heldBundleRequests = 0;
+    await page.route(/\/(?:src\/index\.tsx|assets\/index-[^/]+\.js)(?:\?|$)/, (route) => {
+      heldBundleRequests += 1;
+      return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
     });
 
-    // 4. Explicit dark boot-memo override while OS prefers light.
-    await page.emulateMedia({ colorScheme: "light" });
-    await page.evaluate(() => {
-      localStorage.setItem("paintedwolf.boot-theme", JSON.stringify({ mode: "dark" }));
-    });
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect.poll(readBootColors).toEqual({
-      appearance: "dark",
-      html: darkRgb,
-      body: darkRgb,
-      fallback: darkRgb,
-    });
+    const readBootState = () =>
+      page.evaluate(() => {
+        const fallback = document.getElementById("den-boot-fallback");
+        const root = document.getElementById("root");
+        return {
+          appearance: document.documentElement.getAttribute("data-den-appearance"),
+          appReady: document.body.classList.contains("den-app-ready"),
+          rootChildCount: root ? root.childElementCount : -1,
+          html: getComputedStyle(document.documentElement).backgroundColor,
+          body: getComputedStyle(document.body).backgroundColor,
+          fallback: fallback ? getComputedStyle(fallback).backgroundColor : null,
+        };
+      });
+
+    const expectPreBundlePaint = async (
+      colorScheme: "light" | "dark",
+      bootTheme: string | null,
+      expectedAppearance: "light" | "dark" | null,
+      expectedRgb: string,
+    ) => {
+      await page.emulateMedia({ colorScheme });
+      await page.evaluate((value) => {
+        if (value === null) {
+          localStorage.removeItem("paintedwolf.boot-theme");
+        } else {
+          localStorage.setItem("paintedwolf.boot-theme", value);
+        }
+      }, bootTheme);
+      heldBundleRequests = 0;
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect.poll(() => heldBundleRequests).toBeGreaterThan(0);
+      await expect.poll(readBootState).toEqual({
+        appearance: expectedAppearance,
+        appReady: false,
+        rootChildCount: 0,
+        html: expectedRgb,
+        body: expectedRgb,
+        fallback: expectedRgb,
+      });
+    };
+
+    // 3. No remembered theme under system light (unstamped root).
+    await expectPreBundlePaint("light", null, null, lightRgb);
+
+    // 4. No remembered theme under system dark (unstamped root).
+    await expectPreBundlePaint("dark", null, null, darkRgb);
+
+    // 5. Explicit light boot-memo override while OS prefers dark.
+    await expectPreBundlePaint("dark", JSON.stringify({ mode: "light" }), "light", lightRgb);
+
+    // 6. Explicit dark boot-memo override while OS prefers light.
+    await expectPreBundlePaint("light", JSON.stringify({ mode: "dark" }), "dark", darkRgb);
   });
 });
