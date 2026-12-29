@@ -158,33 +158,116 @@ def install_bundled_fonts(
     return manifest_fonts
 
 
+_BUILTIN_NOTICE_SPECS: tuple[tuple[str, str], ...] = (
+    ("zlib", "- zlib {version} (Zlib License) — built into WASI guest for PNG/DEFLATE support"),
+    ("bzip2", "- bzip2 {version} (bzip2-1.0.6 License) — built into WASI guest for bz2 compression"),
+    ("sqlite3", "- SQLite3 {version} (Public Domain) — built into WASI guest for sqlite3 stdlib"),
+    ("libjpeg", "- libjpeg (IJG) {version} (IJG License) — built into WASI guest for Pillow JPEG codec"),
+    ("pillow", "- Pillow {version} built-in PIL._imaging C extension (MIT-CMU)"),
+    ("lxml", "- lxml {version} built-in lxml.etree & lxml._elementpath Cython/C extensions (BSD-3-Clause)"),
+    ("regex", "- regex {version} built-in regex._regex C extension (Apache-2.0)"),
+    ("numpy", "- NumPy {version} built-in WASI C/C++ extensions with lapack_lite backend (BSD-3-Clause)"),
+    ("pandas", "- pandas {version} built-in WASI Cython/C/C++ extensions (BSD-3-Clause)"),
+)
+_XML_BUILTIN_KEYS = ("libxml2", "libxslt")
+_REQUIRED_BUILTIN_KEYS = frozenset(k for k, _ in _BUILTIN_NOTICE_SPECS) | frozenset(_XML_BUILTIN_KEYS)
+
+
+def _default_interpreter_metadata() -> dict[str, Any]:
+    lock_path = BUILDER_LAYOUT.script_dir / "lock.json"
+    if not lock_path.is_file():
+        raise ValueError(f"missing interpreter metadata and lock file: {lock_path}")
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    interp = lock.get("interpreter")
+    if not isinstance(interp, dict):
+        raise ValueError(f"lock file {lock_path} is missing interpreter metadata")
+    return interp
+
+
+def _require_nonempty_str(mapping: dict[str, Any], key: str, label: str) -> str:
+    val = mapping.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise ValueError(f"{label} missing non-empty string field {key!r}")
+    return val.strip()
+
+
+def _validate_notice_sources(
+    manifest_dists: list[dict[str, Any]],
+    locked: Any,
+    builtins: dict[str, str],
+) -> None:
+    seen_manifest: set[str] = set()
+    manifest_by_name: dict[str, dict[str, Any]] = {}
+    for dist in manifest_dists:
+        norm = _require_nonempty_str(dist, "normalized_name", "manifest distribution")
+        ver = _require_nonempty_str(dist, "version", f"manifest distribution {norm}")
+        if norm in seen_manifest:
+            raise ValueError(f"duplicate manifest distribution: {norm}")
+        seen_manifest.add(norm)
+        manifest_by_name[norm] = dist
+        if norm in builtins and ver != builtins[norm]:
+            raise ValueError(
+                f"manifest distribution {norm} version {ver!r} differs from interpreter builtin {builtins[norm]!r}"
+            )
+    if locked:
+        locked_by_name: dict[str, dict[str, Any]] = {}
+        for entry in locked:
+            norm = _require_nonempty_str(entry, "normalized_name", "locked distribution")
+            _require_nonempty_str(entry, "version", f"locked distribution {norm}")
+            if norm in locked_by_name:
+                raise ValueError(f"duplicate locked distribution: {norm}")
+            locked_by_name[norm] = entry
+        for norm, dist in manifest_by_name.items():
+            if norm not in locked_by_name:
+                raise ValueError(f"manifest distribution missing from lock: {norm}")
+            locked_ver = locked_by_name[norm]["version"].strip()
+            if dist["version"].strip() != locked_ver:
+                raise ValueError(
+                    f"manifest distribution {norm} version {dist['version']!r} differs from lock version {locked_ver!r}"
+                )
+
+
 def write_third_party_notices(
     image_dir: Path,
     manifest_dists: list[dict[str, Any]],
     bundled_fonts: list[dict[str, Any]],
     locked=(),
+    interpreter: dict[str, Any] | None = None,
 ) -> str:
     """Write THIRD_PARTY_NOTICES.txt listing all bundled distributions, fonts, and native libs."""
+    interp = _default_interpreter_metadata() if interpreter is None else interpreter
+    if not isinstance(interp, dict):
+        raise ValueError("interpreter metadata must be a mapping")
+    py_ver = _require_nonempty_str(interp, "version", "interpreter")
+    wasi_sdk = _require_nonempty_str(interp, "wasi_sdk", "interpreter")
+    raw_builtins = interp.get("builtin_extensions")
+    if not isinstance(raw_builtins, dict):
+        raise ValueError("interpreter metadata missing builtin_extensions mapping")
+    builtins: dict[str, str] = {}
+    for key in sorted(_REQUIRED_BUILTIN_KEYS):
+        builtins[key] = _require_nonempty_str(raw_builtins, key, "interpreter.builtin_extensions")
+    _validate_notice_sources(manifest_dists, locked, builtins)
+
     lines = [
         "Painted Wolf Portable Python — Third-Party Notices",
         "==================================================",
         "",
         "Interpreter & Built-in WASI Native Components:",
-        "- CPython 3.12.0 (PSF-2.0)",
-        "- WASI-SDK 20.0 / wasi-libc (Apache-2.0 WITH LLVM-exception / MIT)",
-        "- zlib 1.3.1 (Zlib License) — built into WASI guest for PNG/DEFLATE support",
-        "- bzip2 1.0.8 (bzip2-1.0.6 License) — built into WASI guest for bz2 compression",
-        "- SQLite3 3.45.3 (Public Domain) — built into WASI guest for sqlite3 stdlib",
-        "- libjpeg (IJG) 9f (IJG License) — built into WASI guest for Pillow JPEG codec",
-        "- libxml2 2.12.9 & libxslt 1.1.42 (MIT) — built into WASI guest for lxml.etree XPath/XML support",
-        "- Pillow 13.0.0 built-in PIL._imaging C extension (MIT-CMU)",
-        "- lxml 5.3.0 built-in lxml.etree & lxml._elementpath Cython/C extensions (BSD-3-Clause)",
-        "- regex 2024.11.6 built-in regex._regex C extension (Apache-2.0)",
-        "- NumPy 1.26.4 built-in WASI C/C++ extensions with lapack_lite backend (BSD-3-Clause)",
-        "- pandas 2.2.3 built-in WASI Cython/C/C++ extensions (BSD-3-Clause)",
+        f"- CPython {py_ver} (PSF-2.0)",
+        f"- WASI-SDK {wasi_sdk} / wasi-libc (Apache-2.0 WITH LLVM-exception / MIT)",
+    ]
+    for key, template in _BUILTIN_NOTICE_SPECS[:4]:
+        lines.append(template.format(version=builtins[key]))
+    lines.append(
+        f"- libxml2 {builtins['libxml2']} & libxslt {builtins['libxslt']} (MIT) — "
+        "built into WASI guest for lxml.etree XPath/XML support"
+    )
+    for key, template in _BUILTIN_NOTICE_SPECS[4:]:
+        lines.append(template.format(version=builtins[key]))
+    lines.extend([
         "",
         "Bundled Python Distributions:",
-    ]
+    ])
     for d in sorted(manifest_dists, key=lambda x: x["normalized_name"]):
         vis = "public" if d["public"] else "dependency"
         lines.append(f"- {d['name']} {d['version']} ({d['license']}) [{vis}] — {d['source_url']}")

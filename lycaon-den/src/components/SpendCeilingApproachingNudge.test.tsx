@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../api/http.ts";
 import type {
   CostSummary,
   SettingsLimitsResponse,
 } from "../api/types.ts";
+import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 import { formatUSD } from "../cost/cost-format.ts";
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
 import {
@@ -52,9 +54,24 @@ beforeEach(() => {
 
 describe("SpendCeilingApproachingNudge", () => {
   it.each(["read", "write"] as const)("keeps the warning actionable after a failed %s", async (stage) => {
-    const getLimitsSettings = vi.fn().mockResolvedValue(limitsDoc());
-    const updateLimitsSettings = vi.fn().mockResolvedValue(limitsDoc(10));
-    (stage === "read" ? getLimitsSettings : updateLimitsSettings).mockRejectedValueOnce(new Error("Connection interrupted"));
+    let global = limitsDoc();
+    const getLimitsSettings = vi.fn(async (pid?: string) =>
+      pid ? { ...global, scope: "project" as const } : { ...global },
+    );
+    const updateLimitsSettings = vi.fn(async (
+      body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+      pid?: string,
+    ) => {
+      if (!pid) global = { ...global, ...body };
+      return pid ? { ...global, scope: "project" as const } : { ...global };
+    });
+    if (stage === "read") {
+      getLimitsSettings.mockRejectedValueOnce(new Error("Connection interrupted"));
+    } else {
+      updateLimitsSettings.mockRejectedValueOnce(
+        new LycaonApiError("Validation rejected", 422, API_ERROR_CODE.INVALID_REQUEST),
+      );
+    }
     const onLimitsUpdated = vi.fn();
     render(() => <SpendCeilingApproachingNudge
       client={{ getLimitsSettings, updateLimitsSettings } as never}
