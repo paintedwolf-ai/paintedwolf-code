@@ -117,6 +117,46 @@ func excerptLinesMatchAtAnchor(idx map[int]string, anchor int, exLines []string)
 	return true
 }
 
+// ReanchorExcerptInHandle finds the unique positive line in handle where excerpt
+// matches. It reports ok=false when excerpt is absent, too short, or matches on
+// more than one line.
+func ReanchorExcerptInHandle(ev Ledger, handle, path, excerpt string) (int, bool) {
+	excerpt = strings.TrimSpace(excerpt)
+	if len(excerpt) < EvidenceMinMeaningfulSpan {
+		return 0, false
+	}
+	exLines := excerptLinesNormalized(excerpt)
+	if len(exLines) == 0 {
+		return 0, false
+	}
+	rec, ok := ResolveHandle(ev, handle)
+	if !ok || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
+		return 0, false
+	}
+	idx := lineContentIndex(rec, path)
+	if idx == nil {
+		return 0, false
+	}
+	anchor := 0
+	for line := range idx {
+		if line <= 0 {
+			continue
+		}
+		matches := excerptLinesMatchAtAnchor(idx, line, exLines)
+		if rec.SourceDelivery != nil {
+			matches, _ = verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
+		}
+		if !matches {
+			continue
+		}
+		if anchor != 0 && anchor != line {
+			return 0, false
+		}
+		anchor = line
+	}
+	return anchor, anchor > 0
+}
+
 func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool) {
 	excerpt = strings.TrimSpace(excerpt)
 	if len(excerpt) < EvidenceMinMeaningfulSpan || path == "" || ev.ByPath == nil {
