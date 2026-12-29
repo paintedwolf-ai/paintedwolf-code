@@ -18,7 +18,33 @@ bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage -- -coverprofile="$
 
 COVERAGE_PROFILE="$profile" bash "$ROOT/scripts/coverage-packages.sh"
 
-total="$(go tool cover -func="${profile}" | awk '/^total:/ {gsub(/%/,"",$3); print $3}')"
+total="$(python3 - "${profile}" <<'PYCOV'
+from decimal import Decimal
+import sys
+
+blocks = {}
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for index, raw in enumerate(handle):
+        line = raw.strip()
+        if not line or (index == 0 and line.startswith("mode:")):
+            continue
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        loc, stmts_raw, count_raw = parts
+        stmts = int(stmts_raw)
+        count = int(count_raw)
+        key = (loc, stmts)
+        blocks[key] = blocks.get(key, 0) + count
+
+total_stmts = sum(stmts for _, stmts in blocks)
+if total_stmts <= 0:
+    raise SystemExit(1)
+covered_stmts = sum(stmts for (_, stmts), count in blocks.items() if count > 0)
+pct = (Decimal(covered_stmts) * Decimal(100)) / Decimal(total_stmts)
+print(format(pct.normalize(), "f"))
+PYCOV
+)" || true
 if [[ -z "${total}" ]]; then
   echo "coverage-check: could not parse total coverage" >&2
   exit 1
