@@ -57,7 +57,7 @@ def check_model(application, provider, model, out, repetitions, retries, wait=ti
         final=directory/f'sample-{repetition:03}.json'
         if final.exists():
             sample=json.loads(final.read_text())
-            if sample['model']!=model or sample['provider']!=provider['id']:
+            if sample.get('model')!=model or sample.get('provider')!=provider['id'] or sample.get('repetition')!=repetition:
                 raise ValueError('provider-check sample identity changed')
             samples.append(sample)
             continue
@@ -65,6 +65,9 @@ def check_model(application, provider, model, out, repetitions, retries, wait=ti
             attempt_file=directory/f'sample-{repetition:03}-attempt-{attempt:03}.json'
             if attempt_file.exists():
                 sample=json.loads(attempt_file.read_text())
+                if (sample.get('model')!=model or sample.get('provider')!=provider['id']
+                        or sample.get('repetition')!=repetition or sample.get('attempt')!=attempt):
+                    raise ValueError('provider-check sample identity changed')
             else:
                 try:
                     result=application.request('/harness/llm/provider-tools', {'allow_live':True,'provider':provider['id'],'model':model})
