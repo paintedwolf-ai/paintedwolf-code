@@ -151,7 +151,7 @@ func TestConformanceEventCaptureDetectsOverflowBeforeDrain(t *testing.T) {
 	// Fill past SubscriberBufferSize without draining ch so the hub drops the
 	// subscriber while buffered events remain unread.
 	for i := 0; i <= events.SubscriberBufferSize+4; i++ {
-		testutil.FailErr(t, "publish", hub.Publish(t.Context(), wire.EventTopicProject, events.PublishKey{Project: "project-1"}, map[string]int{"i": i}))
+		testutil.FailErr(t, "publish", hub.Publish(t.Context(), wire.EventTopicProject, events.PublishKey{Project: "00000000-0000-4000-8000-000000000001"}, map[string]int{"i": i}))
 	}
 	if len(ch) == 0 {
 		t.Fatal("expected buffered events still unread in channel")
