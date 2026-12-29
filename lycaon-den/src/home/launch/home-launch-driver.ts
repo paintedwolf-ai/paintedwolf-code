@@ -286,7 +286,7 @@ async function runLaunch(
       }
       const bound = record();
       if (!bound || !isCurrent()) return;
-      if (firstPromptAdmitted(bound)) return handoff(bound, deps, bound.proposedText);
+      if (firstPromptAdmitted(bound)) return handoff(bound, deps);
       const chat = boundChat(bound);
       if (!chat || reserved.session_status === SESSION_STATUS.ERROR) { await block({ code: "chat_failed" }); continue; }
       if (bound.proposedText !== undefined && bound.sendAttempted) {
@@ -332,7 +332,7 @@ async function runLaunch(
         if (!isCurrent()) return;
         applyHostState(launchId, known);
         const latest = record();
-        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps, latest.proposedText);
+        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps);
       }
       const ready = record();
       if (!isCurrent() || !ready || ready.intent !== "send" || !ready.firstPrompt) continue;
@@ -460,10 +460,10 @@ async function replaceFirstPrompt(
   }
 }
 
-function handoff(record: LaunchRecord, deps: LaunchDriverDeps, followUp?: string): void {
+function handoff(record: LaunchRecord, deps: LaunchDriverDeps): void {
   const chat = boundChat(record);
   if (!chat) return;
-  deps.handoff(record.launchId, chat, followUp);
+  deps.handoff(record.launchId, chat, record.proposedText);
 }
 
 type Prepared =
@@ -494,9 +494,20 @@ async function prepareFirstPrompt(
       if (!isSameClient()) throw new ClientChanged();
       if (!bytes) { changed[chip.itemId] = { ...chip, snapshot: "missing" }; continue; }
       const file = new File([bytes], chip.name, { type: chip.mime });
-      staged.push(await fileToComposerAttachment(file, chat.projectId, client));
+      const pending = await fileToComposerAttachment(file, chat.projectId, client);
       if (!isCurrent()) throw new DriverCancelled();
       if (!isSameClient()) throw new ClientChanged();
+      if (!isSendablePendingAttachment(pending)) {
+        changed[chip.itemId] = {
+          kind: "reject",
+          itemId: chip.itemId,
+          name: chip.name,
+          reason: pending.kind === "reject" && pending.rejectMessage
+            ? pending.rejectMessage
+            : "This file could not be attached.",
+        };
+      }
+      staged.push(pending);
       continue;
     }
     if (chip.fingerprint) {

@@ -132,7 +132,7 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
     if (!consumed) {
       manifest.launches = [...manifest.launches.filter((other) => other.launchId !== launchId), unwrap(record)];
       if (manifest.composition?.id === record.compositionId &&
-        manifest.composition.revision === record.compositionRevision) {
+        manifest.composition.revision <= record.compositionRevision) {
         manifest.composition = undefined;
       }
     }
@@ -151,19 +151,28 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
   return winner;
 }
 
+function launchAdvanced(stored: LaunchRecord, expected: LaunchRecord | undefined): boolean {
+  if (!expected) return false;
+  if (stored.localRevision > expected.localRevision) return true;
+  return stored.localRevision === expected.localRevision &&
+    (stored.hostState?.revision ?? 0) > (expected.hostState?.revision ?? 0);
+}
+
 /**
  * Replaces an existing launch with a new submission in one atomic manifest
  * transaction so reused byte-backed chips stay reachable across sweeps.
- * Revalidates that oldLaunchId is still present (and not forgotten) in the
- * actual stored manifest on every CAS attempt. On rejection or supersession,
- * removes the uncommitted replacement from local state so later unrelated
- * writes cannot publish it, preserves the old durable manifest, and never
- * invokes onCommitted.
+ * Revalidates that oldLaunchId is still present, not forgotten, and not
+ * superseded by a newer revision in the stored manifest on every CAS attempt.
+ * On rejection or supersession, removes the uncommitted replacement from local
+ * state so later unrelated writes cannot publish it, preserves the old durable
+ * manifest, invokes onRejected with the launch that remains, and never invokes
+ * onCommitted.
  */
 export function replaceHomeLaunch(
   oldLaunchId: string,
   submission: HomeSubmission,
   onCommitted: (launchId: string) => void,
+  onRejected?: (remainingLaunchId: string | undefined) => void,
 ): string {
   const launchId = crypto.randomUUID();
   markLaunch(launchId, "submit");
@@ -207,12 +216,19 @@ export function replaceHomeLaunch(
       oldRuntime,
       settleSubmission,
     ).then(
-      (winner) => { if (winner) onCommitted(winner); },
-      () => undefined,
+      (result) => {
+        if (result.committed) onCommitted(result.winner);
+        else onRejected?.(result.remaining);
+      },
+      () => onRejected?.(snapshot(state.records)[oldLaunchId] ? oldLaunchId : undefined),
     );
   });
   return launchId;
 }
+
+type ReplacementOutcome =
+  | { committed: true; winner: string }
+  | { committed: false; remaining: string | undefined };
 
 async function persistReplacement(
   oldLaunchId: string,
@@ -221,85 +237,103 @@ async function persistReplacement(
   oldSnapshot: LaunchRecord | undefined,
   oldRuntime: LaunchRuntime | undefined,
   settle: () => void,
-): Promise<string | undefined> {
-  if (!snapshot(state.records)[launchId]) { settle(); return undefined; }
+): Promise<ReplacementOutcome> {
+  if (!snapshot(state.records)[launchId]) { settle(); return { committed: false, remaining: undefined }; }
   let winner: string | undefined = launchId;
   let didCommit = false;
   let aborted = false;
   let lastStored: HomeOutboxManifest | undefined;
-  await writeManifest((manifest, stored) => {
-    lastStored = stored;
-    const record = snapshot(state.records)[launchId];
-    const oldForgotten = Boolean(stored.forgotten?.includes(oldLaunchId));
-    const oldStored = stored.launches.some((other) => other.launchId === oldLaunchId);
-    if (
-      !record ||
-      stored.forgotten?.includes(launchId) ||
-      oldForgotten ||
-      (requireStoredSource && !oldStored)
-    ) {
-      winner = undefined;
-      aborted = true;
-      return false;
-    }
-    const forgotten = [
-      ...(manifest.forgotten ?? []).filter((id) => id !== oldLaunchId),
-      oldLaunchId,
-    ].slice(-FORGOTTEN_CAP);
-    manifest.forgotten = forgotten;
-    manifest.launches = [
-      ...manifest.launches.filter((other) => other.launchId !== oldLaunchId && other.launchId !== launchId),
-      unwrap(record),
-    ];
-    if (snapshot(state).foregroundLaunchId === launchId || manifest.foregroundLaunchId === oldLaunchId) {
-      manifest.foregroundLaunchId = launchId;
-    }
-  }, launchId, (committed) => {
-    didCommit = committed;
-    if (committed) {
-      removedHere.add(oldLaunchId);
-    } else {
-      // Remove the rejected/superseded replacement before clearing pendingSubmissions
-      // so a later unrelated manifest write cannot publish it.
-      setState((draft) => {
-        delete draft.records[launchId];
-        delete draft.runtime[launchId];
+  let remaining: string | undefined;
+  try {
+    await writeManifest((manifest, stored) => {
+      lastStored = stored;
+      const record = snapshot(state.records)[launchId];
+      const oldForgotten = Boolean(stored.forgotten?.includes(oldLaunchId));
+      const oldStored = stored.launches.find((other) => other.launchId === oldLaunchId);
+      if (
+        !record ||
+        stored.forgotten?.includes(launchId) ||
+        oldForgotten ||
+        (requireStoredSource && !oldStored) ||
+        (oldStored !== undefined && launchAdvanced(oldStored, oldSnapshot))
+      ) {
+        winner = undefined;
+        aborted = true;
+        return false;
+      }
+      const forgotten = [
+        ...(manifest.forgotten ?? []).filter((id) => id !== oldLaunchId),
+        oldLaunchId,
+      ].slice(-FORGOTTEN_CAP);
+      manifest.forgotten = forgotten;
+      manifest.launches = [
+        ...manifest.launches.filter((other) => other.launchId !== oldLaunchId && other.launchId !== launchId),
+        unwrap(record),
+      ];
+      if (snapshot(state).foregroundLaunchId === launchId || manifest.foregroundLaunchId === oldLaunchId) {
+        manifest.foregroundLaunchId = launchId;
+      }
+    }, launchId, (committed) => {
+      didCommit = committed;
+      if (committed) {
+        removedHere.add(oldLaunchId);
+      } else {
+        const storedOld = lastStored?.launches.find((other) => other.launchId === oldLaunchId);
+        const restoreRecord = storedOld ?? oldSnapshot;
         const restoreOld =
-          oldSnapshot &&
+          restoreRecord !== undefined &&
           !removedHere.has(oldLaunchId) &&
           !lastStored?.forgotten?.includes(oldLaunchId) &&
-          (!aborted || lastStored?.launches.some((other) => other.launchId === oldLaunchId));
+          (!aborted || storedOld !== undefined);
         if (restoreOld) {
-          draft.records[oldLaunchId] = unwrap(oldSnapshot);
-          if (oldRuntime) draft.runtime[oldLaunchId] = unwrap(oldRuntime);
-          if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = oldLaunchId;
-        } else if (draft.foregroundLaunchId === launchId) {
-          draft.foregroundLaunchId = undefined;
+          remaining = oldLaunchId;
+        } else if (lastStored) {
+          const fg = lastStored.foregroundLaunchId;
+          remaining = fg && lastStored.launches.some((other) => other.launchId === fg)
+            ? fg
+            : lastStored.launches.at(-1)?.launchId;
         }
-      });
-      if (aborted && lastStored) {
-        adoptManifest(lastStored);
+        // Remove the rejected/superseded replacement before clearing pendingSubmissions
+        // so a later unrelated manifest write cannot publish it.
+        setState((draft) => {
+          delete draft.records[launchId];
+          delete draft.runtime[launchId];
+          if (restoreOld && restoreRecord) {
+            draft.records[oldLaunchId] = unwrap(restoreRecord);
+            if (oldRuntime) draft.runtime[oldLaunchId] = unwrap(oldRuntime);
+            if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = oldLaunchId;
+          } else if (draft.foregroundLaunchId === launchId) {
+            draft.foregroundLaunchId = remaining;
+          }
+        });
+        if (aborted && lastStored) {
+          adoptManifest(lastStored);
+        }
       }
-    }
-    settle();
-  });
-  if (!didCommit || aborted || !winner) return undefined;
+      settle();
+    });
+  } catch {
+    return { committed: false, remaining };
+  }
+  if (!didCommit || aborted || !winner) return { committed: false, remaining };
   markLaunch(launchId, "local_commit");
   void outbox().sweep().catch(() => undefined);
-  return winner;
+  return { committed: true, winner };
 }
 
 /**
  * Restores a launch back to Home composition and forgets the old launch in one
  * atomic manifest transaction without staging through mutable global
- * compositionToSave. Revalidates that launchId is still present (and not
- * forgotten) in the stored manifest; returns false if another window already
- * discarded or replaced it, and rejects if durable persistence fails.
+ * compositionToSave. Revalidates that launchId is still present, not forgotten,
+ * and not superseded by a newer revision in the stored manifest; returns false
+ * if another window already edited, discarded, or replaced it, and rejects if
+ * durable persistence fails.
  */
 export function restoreLaunchToComposition(
   launchId: string,
   composition: CompositionRecord,
 ): Promise<boolean> {
+  const oldSnapshot = snapshot(state.records)[launchId];
   const requireStoredSource = !pendingSubmissions.has(launchId);
   const targetComposition = unwrap(composition);
   let aborted = false;
@@ -307,8 +341,12 @@ export function restoreLaunchToComposition(
   return writeManifest((manifest, stored) => {
     lastStored = stored;
     const oldForgotten = Boolean(stored.forgotten?.includes(launchId));
-    const oldStored = stored.launches.some((other) => other.launchId === launchId);
-    if (oldForgotten || (requireStoredSource && !oldStored)) {
+    const oldStored = stored.launches.find((other) => other.launchId === launchId);
+    if (
+      oldForgotten ||
+      (requireStoredSource && !oldStored) ||
+      (oldStored !== undefined && launchAdvanced(oldStored, oldSnapshot))
+    ) {
       aborted = true;
       return false;
     }
