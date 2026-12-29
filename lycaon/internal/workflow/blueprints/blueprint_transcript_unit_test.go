@@ -128,7 +128,8 @@ type failingRetargetTranscriptStore struct {
 
 func (failingRetargetTranscriptStore) GetMessages(context.Context, string) ([]api.Message, error) {
 	return []api.Message{{
-		ID: "msg-1",
+		ID:   "msg-1",
+		Kind: api.MessageKindBlueprint,
 		Blueprint: &api.BlueprintMeta{
 			BlueprintPath: ".paintedwolf/blueprints/old.md",
 		},
