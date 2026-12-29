@@ -7,7 +7,7 @@ import {
   createSettingsStore,
   INITIAL_SETTINGS_STATE,
 } from "../../store/settings-store.ts";
-import type { ModelPolicy, ModelPolicyPatch, ProviderMeta } from "../../api/types.ts";
+import type { ModelPolicy, ModelPolicyPatch, ProviderMeta, ReviewSettingsResponse } from "../../api/types.ts";
 import { providerModel } from "../../test/provider-fixtures.ts";
 import { wireProject } from "../../api/mocks/project-fixture.ts";
 import { MODELS_SETTINGS_COPY } from "../../settings/providers/models-settings-copy.ts";
@@ -24,9 +24,9 @@ const emptyPolicy: ModelPolicy = {
 };
 
 const mockClient = stubClient({
-  listProviders: vi.fn(async () => ({ providers: [] })),
+  listProviders: vi.fn(async (): Promise<{ providers: ProviderMeta[] }> => ({ providers: [] })),
   listModelRuleWarnings: vi.fn(async () => []),
-  getModelPolicySettings: vi.fn(async () => ({ assignments: {}, worker_pool: false })),
+  getModelPolicySettings: vi.fn(async (): Promise<ModelPolicy> => emptyPolicy),
   updateModelPolicySettings: vi.fn(async (policy) => policy),
   getProjectTrust: vi.fn(async () => ({
     project_id: "proj-1",
@@ -55,8 +55,8 @@ const mockClient = stubClient({
     },
   })),
   updateApprovalsSettings: vi.fn(async (req) => req),
-  getReviewSettings: vi.fn(async () => ({
-    scope: "project" as const,
+  getReviewSettings: vi.fn(async (): Promise<ReviewSettingsResponse> => ({
+    scope: "project",
     review_paths: [],
     owned_review_paths: [],
     inherited_review_paths: [],
