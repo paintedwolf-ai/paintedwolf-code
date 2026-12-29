@@ -238,4 +238,59 @@ describe("goto prompt-backed scenarios", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["mid-stream", "plan-awaiting"] as const)(
+    "stops before sending when llmManual fails in %s",
+    async (scenario) => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      const sendPrompt = vi.fn(async () => ({ ok: true }));
+      const deps: JumpDeps = {
+        readState: () => ({ sessionId: "session-1" }),
+        waitForSettledSession: async () => ({ ok: true }),
+        liveByTestid: () => null,
+        liveResolve: () => null,
+        waitForIdle: async () => ({ ok: true }),
+        sendPrompt,
+        llmManual: vi.fn(async () => ({ ok: false, error: "manual mode unavailable" })),
+        llmRespond: async () => ({ ok: true }),
+      };
+      const result = await goto(deps, scenario);
+      expect(result).toMatchObject({
+        ok: false,
+        scenario,
+        manual: { ok: false, error: "manual mode unavailable" },
+      });
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["mid-stream", "plan-awaiting"] as const)(
+    "carries session_id when awaiting pending completion in %s",
+    async (scenario) => {
+      const fetchSpy = vi.fn(async () =>
+        new Response(JSON.stringify({ pending: true, id: "req-1", session_id: "session-1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchSpy);
+      const deps: JumpDeps = {
+        readState: () => ({ sessionId: "session-1" }),
+        waitForSettledSession: async () => ({ ok: true }),
+        liveByTestid: () => null,
+        liveResolve: () => null,
+        waitForIdle: async () => ({ ok: true }),
+        sendPrompt: vi.fn(async () => ({ ok: true, messageId: "m-1", operationId: "op-1" })),
+        llmManual: vi.fn(async () => ({ ok: true })),
+        llmRespond: async () => ({ ok: true }),
+      };
+      const result = await goto(deps, scenario);
+      expect(result).toMatchObject({ ok: true, scenario });
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+        "/harness/llm/pending?wait=15000&session_id=session-1",
+      );
+    },
+  );
 });

@@ -830,6 +830,13 @@ export function Composer(props: Props) {
                     type="button"
                     class={["den-composer-send den-quiet-icon-btn", { "den-composer-send--armed": sendArmedByAsk() }]}
                     data-armed={sendArmedByAsk() ? "" : undefined}
+                    data-composer-action={
+                      props.askPending
+                        ? "ask-answer"
+                        : props.approvalRedirect
+                          ? "approval-reject"
+                          : "prompt"
+                    }
                     data-testid="composer-send"
                     disabled={(decisionSend() && submitPending()) || !canSubmit()}
                     onClick={() => void submit()}
