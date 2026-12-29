@@ -27,7 +27,7 @@ func respond(s *Responder) {
 	var got *errorCodes
 	probe := invariants.Invariant{
 		Name:    "api-error-code-inventory-probe",
-		Anchors: []invariants.Anchor{invariants.Package("internal/api")},
+		Anchors: []invariants.Anchor{invariants.Package("internal/api/httpio")},
 		Check: func(r *invariants.Run) {
 			got = errorCodeInventory(r)
 		},

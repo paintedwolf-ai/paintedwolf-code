@@ -261,17 +261,23 @@ func TestGitConfigArgvRule(t *testing.T) {
 
 func TestAgentDoorsCatchEveryUseShape(t *testing.T) {
 	t.Parallel()
-	effectsCheck := invariantstest.Rule(t, forbiddencalls.Family, "agent-effects-through-their-doors")
-	fsCheck := invariantstest.Rule(t, forbiddencalls.Family, "agent-adapters-reach-files-through-the-door")
+	effectsCheck := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "agent-effects-through-their-doors"))
+	fsCheck := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "agent-adapters-reach-files-through-the-door"))
 
 	effectsAnchors := map[string]string{
 		"lycaon/internal/exec/exec.go":                 "package exec\nfunc HostLaunch() {}\n",
 		"lycaon/internal/gitexec/gitexec.go":           "package gitexec\nfunc WithHostPurpose() {}\n",
 		"lycaon/internal/outboundhttp/outboundhttp.go": "package outboundhttp\n",
+		"lycaon/internal/webresearch/stub.go":          "package webresearch\n",
+		"lycaon/internal/tools/native/stub.go":         "package native\n",
+		"lycaon/internal/httpaction/stub.go":           "package httpaction\n",
+		"lycaon/internal/commandprogram/stub.go":       "package commandprogram\n",
 	}
 	fsAnchors := map[string]string{
 		"lycaon/internal/fseffect/fseffect.go":               "package fseffect\n",
 		"lycaon/internal/tools/projectpaths/projectpaths.go": "package projectpaths\n",
+		"lycaon/internal/httpaction/stub.go":                 "package httpaction\n",
+		"lycaon/internal/commandprogram/stub.go":             "package commandprogram\n",
 	}
 
 	t.Run("effects shapes", func(t *testing.T) {
@@ -302,7 +308,7 @@ func f() { _ = Command("sh") }
 `,
 		})
 		res := invariants.Evaluate(invariantstest.Fixture(t, files), effectsCheck)
-		invariantstest.Expect(t, res, invariantstest.Violates, 1)
+		invariantstest.Expect(t, res, invariantstest.Violates, 2)
 	})
 
 	t.Run("effects clean", func(t *testing.T) {
