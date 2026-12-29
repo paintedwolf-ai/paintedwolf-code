@@ -302,6 +302,7 @@ class ExecutionEvidenceTests(EvidenceCase):
 
     def test_transcript_changes_do_not_move_closeout_or_grounding(self):
         self.session['messages'].append({'id':'later-host-repair','content':'different'})
+        self.save()
         verify_execution(self.root,self.case)
         self.assertEqual(final_grounding(self.facts,'root'),{'traced':True})
 

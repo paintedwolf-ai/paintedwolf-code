@@ -438,8 +438,8 @@ def load_tool_schema_properties(path: Path) -> dict:
 
 
 def watch_capacity_code(codes: Iterable[object]) -> str:
-    """Return the first declared WATCH_* guidance code in ``codes``, or empty string."""
-    declared = guidance_codes_with_prefix("WATCH_")
+    """Return the first declared WATCH_CAPACITY_* guidance code in ``codes``, or empty string."""
+    declared = guidance_codes_with_prefix("WATCH_CAPACITY_")
     return next((c for c in codes if isinstance(c, str) and c in declared), "")
 
 

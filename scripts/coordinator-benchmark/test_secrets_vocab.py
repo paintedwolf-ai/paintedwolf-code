@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-SECRETS_DIR = pathlib.Path(__file__).resolve().parent
+SECRETS_DIR = pathlib.Path(__file__).resolve().parent / "secrets"
 if str(SECRETS_DIR) not in sys.path:
     sys.path.insert(0, str(SECRETS_DIR))
 
