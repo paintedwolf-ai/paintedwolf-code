@@ -1906,6 +1906,21 @@ func ApiErrorCodeWorktreeMissingValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeWorktreeNotFound, ApiErrorCodeWorktreeUnavailable}
 }
 
+// IsWriteRefusal reports whether the value is in the write_refusal group: The
+// host refused the write request before committing any change.
+func (v ApiErrorCode) IsWriteRefusal() bool {
+	switch v {
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeWriteRefusalValues returns the write_refusal group in vocab order.
+func ApiErrorCodeWriteRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+}
+
 // HTTPStatus returns the HTTP status declared for c. A value outside the
 // vocabulary answers 500: no handler may invent a code.
 func (c ApiErrorCode) HTTPStatus() int {

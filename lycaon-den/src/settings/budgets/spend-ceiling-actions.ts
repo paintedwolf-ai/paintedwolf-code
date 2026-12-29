@@ -1,7 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SettingsLimitsResponse } from "../../api/types.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { isApiErrorCodeWriteRefusal } from "../../api/vocab-groups.generated.ts";
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
 import { raisedSpendCeilingUsd } from "./spend-ceiling-readout.ts";
 
@@ -39,20 +39,8 @@ export type RaiseSpendCeilingOptions = {
   onGlobalRejected?: (pending: CommittedGlobalSpendCeiling) => void;
 };
 
-const DEFINITE_WRITE_REFUSAL_CODES = new Set<string>([
-  API_ERROR_CODE.INVALID_JSON,
-  API_ERROR_CODE.INVALID_REQUEST,
-  API_ERROR_CODE.UNAUTHORIZED,
-  API_ERROR_CODE.FORBIDDEN,
-  API_ERROR_CODE.METHOD_NOT_ALLOWED,
-  API_ERROR_CODE.UNSUPPORTED_MEDIA_TYPE,
-  API_ERROR_CODE.BODY_TOO_LARGE,
-  API_ERROR_CODE.PROJECT_SETTINGS_NEED_REPAIR,
-  API_ERROR_CODE.PROJECT_FIELDS_FORBIDDEN,
-]);
-
 function isDefiniteWriteRefusal(error: unknown): boolean {
-  return error instanceof LycaonApiError && DEFINITE_WRITE_REFUSAL_CODES.has(error.code);
+  return error instanceof LycaonApiError && isApiErrorCodeWriteRefusal(error.code);
 }
 
 async function reconcileProjectSpendCeiling(
