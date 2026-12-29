@@ -234,6 +234,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       const client = getLycaonClient();
       const roots = rootRefs() ?? [];
       if (client && "browseProjectSource" in client && roots.length > 0 && (roots.length > 1 || "listGitWorktrees" in client)) {
+        const navigation = beginSourceNavigation();
         void (async () => {
           try {
             const ref = await resolveLegacyLiveCandidates({
@@ -243,19 +244,19 @@ export function SourcePathLink(props: SourcePathLinkProps) {
               path: p,
               sessionId: chatDestination()?.sessionId,
             });
+            if (!navigation.current()) return;
             if (ref.status === NAVIGATION_STATUS.RESOLVED && ref.candidates?.[0]) {
               await openTargetLocation(openArgsFromNavigationTarget(ref.candidates[0]));
               return;
             }
             const resolvedAnchor = anchorEl ?? buttonEl;
             if (ref.status === NAVIGATION_STATUS.AMBIGUOUS && resolvedAnchor) {
-              beginSourceNavigation();
               setChooser({ anchor: resolvedAnchor, reference: ref, busy: false });
               return;
             }
             publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
           } catch (error) {
-            notices.reportError(error);
+            if (navigation.current()) notices.reportError(error);
           }
         })();
         return;
@@ -311,6 +312,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
       return;
     }
+    beginSourceNavigation();
     void openTargetLocation(openTarget());
   };
 
@@ -388,7 +390,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     return projectPathChatRef({
       absolutePath: abs,
       rootId: props.rootId,
-      jobId: jobId(),
+      jobId: jobId() ?? (props.worktreeId?.trim() || undefined),
       projectId: projectId(),
       entryKind: kind,
       rootRefs: rootRefs() ?? [],
@@ -427,7 +429,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
-        rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,
+        rootId: target.rootId, jobId: target.jobId ?? target.worktreeId, projectId: target.projectId,
         entryKind: kind, rootRefs: refs, chatDestination: destination,
         onOpen: () => openTargetLocation({ ...target, entryKind: kind }),
       }) });

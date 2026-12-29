@@ -142,4 +142,16 @@ describe("workspace overlays", () => {
       seams.diffRequest = { projectId: "project", path: "notes.txt" };
     }
   });
+
+  it("does not resolve a main-copy absolutePath for a worker-job or non-main worktree DiffViewerDrawer request", () => {
+    seams.resolveSourceRequest.mockClear();
+    seams.diffRequest = { projectId: "project", path: "notes.txt", jobId: "worker-job-1" } as typeof seams.diffRequest;
+    try {
+      mountOverlays();
+      expect(seams.resolveSourceRequest).not.toHaveBeenCalled();
+      expect(seams.diff.request.absolutePath).toBeUndefined();
+    } finally {
+      seams.diffRequest = { projectId: "project", path: "notes.txt" };
+    }
+  });
 });

@@ -328,11 +328,20 @@ export class ReaderEditor {
     }
   }
 
+  private compareBoundaries(document: ReaderDocument, a: ReaderBoundary, b: ReaderBoundary): number {
+    if (a.section !== b.section) {
+      return document.sections.indexOf(a.section) - document.sections.indexOf(b.section);
+    }
+    if (a.row !== b.row) return a.row - b.row;
+    return a.offset - b.offset;
+  }
+
   /** Maps the held source boundaries onto a document's positions. */
   private selectionRanges(document: ReaderDocument) {
     return this.sourceSelection.map(range => {
-      if (range.anchor.row === range.head.row && range.anchor.offset === range.head.offset) return EditorSelection.cursor(document.position(range.anchor, 1));
-      const forward = range.anchor.row < range.head.row || range.anchor.row === range.head.row && range.anchor.offset <= range.head.offset;
+      const cmp = this.compareBoundaries(document, range.anchor, range.head);
+      if (cmp === 0) return EditorSelection.cursor(document.position(range.anchor, 1));
+      const forward = cmp < 0;
       return EditorSelection.range(document.position(range.anchor, forward ? 1 : -1), document.position(range.head, forward ? -1 : 1));
     });
   }
@@ -508,7 +517,7 @@ export class ReaderEditor {
 
   private copy(event: ClipboardEvent): boolean {
     const selection = this.view.state.selection;
-    const selectedSource = this.sourceSelection.some(range => range.anchor.row !== range.head.row || range.anchor.offset !== range.head.offset);
+    const selectedSource = this.sourceSelection.some(range => this.compareBoundaries(this.document, range.anchor, range.head) !== 0);
     if (selection.main.empty && !selectedSource && !this.selectAll) return false;
     event.preventDefault();
     const sections = this.document.sections;
@@ -522,7 +531,7 @@ export class ReaderEditor {
     }
     const ranges = selection.ranges.map((range, index) => {
       const saved = this.sourceSelection[index];
-      const forward = saved && (saved.anchor.row < saved.head.row || saved.anchor.row === saved.head.row && saved.anchor.offset <= saved.head.offset);
+      const forward = saved && this.compareBoundaries(this.document, saved.anchor, saved.head) <= 0;
       const start = saved ? forward ? saved.anchor : saved.head : this.document.boundary(range.from, 1);
       const end = saved ? forward ? saved.head : saved.anchor : this.document.boundary(range.to, -1);
       if (!start || !end) return Promise.resolve("");
