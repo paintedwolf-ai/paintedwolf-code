@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -334,10 +335,10 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 		}
 	}
 
-	// 2. closeout_repair.go: render real coordinator.closeout_check refusals
-	// (with and without a phase) through the production policyfeedback.Service
-	// that fills refusal.Copy["message"] for closeoutBlockedNoticeCopy, and
-	// verify the rendered notice is non-empty and claim-sound.
+	// 2. closeout_repair.go: render each coordinator.closeout_check refusal code
+	// through the production policyfeedback.Service that fills
+	// refusal.Copy["message"] for closeoutBlockedNoticeCopy, and verify every
+	// rendered notice is non-empty and claim-sound.
 	hintCfg, err := guidance.LoadHintConfigStock()
 	if err != nil {
 		t.Fatalf("LoadHintConfigStock: %v", err)
@@ -348,41 +349,89 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 	fb := policyfeedback.New()
 	fb.SetRenderer(oar.NewRenderer(guidance.NewStaticRejectFormatter(hintCfg), noopNudgeFormatter{}))
 	auth := freezeCoord(t, coordBuild)
-	for _, tc := range []struct {
-		name   string
-		phase  string
-		leaves string
+	closeoutCases := []struct {
+		code    string
+		prepare func(*oar.GuardContext)
 	}{
-		{name: "with_phase", phase: "challenge", leaves: "evidence_passed:survey_challenged, obligation_settled:scan"},
-		{name: "without_phase", phase: "", leaves: "worker_cycle_ready"},
-	} {
+		{
+			code: policycode.WorkflowGatesOpenBeforeCloseout.String(),
+			prepare: func(gc *oar.GuardContext) {
+				gc.Workers.WorkersIdle = true
+				gc.Session.Phase = "challenge"
+				gc.Workflow.CloseoutGatesOpen = true
+				gc.Workflow.CloseoutGateOpenLeaves = "worker_cycle_ready"
+				gc.PutRejectData(policycode.WorkflowGatesOpenBeforeCloseout.String(), map[string]any{
+					"phase":                     "challenge",
+					"closeout_gate_open_leaves": "worker_cycle_ready",
+				})
+			},
+		},
+		{
+			code: policycode.OverlayDispositionRequiredBeforeCloseout.String(),
+			prepare: func(gc *oar.GuardContext) {
+				gc.Workers.PendingOverlayPromote = true
+				gc.Rejection.RejectObservation = "closeout_pending_overlays"
+				gc.PutRejectData(policycode.OverlayDispositionRequiredBeforeCloseout.String(), map[string]any{
+					"worker":     "implementer-1",
+					"overlay_id": "ov-1",
+				})
+			},
+		},
+		{
+			code: policycode.ProgressOpenBeforeCloseout.String(),
+			prepare: func(gc *oar.GuardContext) {
+				gc.Workers.WorkersIdle = true
+				gc.Progress.ProgressOpenItems = 2
+			},
+		},
+		{
+			code: policycode.CoordinatorHostTurnRequiresWait.String(),
+			prepare: func(gc *oar.GuardContext) {
+				gc.Session.IsHostCycleTurn = true
+				gc.Session.LastAssistant = "done"
+				gc.Workers.WorkersIdle = false
+			},
+		},
+		{
+			code: policycode.CoordinatorCriteriaUnmet.String(),
+			prepare: func(gc *oar.GuardContext) {
+				gc.Workers.WorkersIdle = true
+				code := policycode.CoordinatorCriteriaUnmet.String()
+				grounding.ObserveVerdict(gc, grounding.GroundingVerdict{Code: code, LegID: "leg-1"})
+				gc.PutRejectData(code, map[string]any{
+					"grounding_verdict":  code,
+					"leg_id":             "leg-1",
+					"worker":             "implementer-1",
+					"closeout_unstarted": true,
+					"workflow_work_id":   "work-1",
+				})
+			},
+		},
+	}
+	for _, tc := range closeoutCases {
 		gc := oar.NewGuardContext()
 		gc.Reach = auth.Reach
-		gc.Workers.WorkersIdle = true
-		gc.Session.Phase = tc.phase
-		gc.Workflow.CloseoutGatesOpen = true
-		gc.Workflow.CloseoutGateOpenLeaves = tc.leaves
-		gc.PutRejectData(policycode.WorkflowGatesOpenBeforeCloseout.String(), map[string]any{
-			"phase":                     tc.phase,
-			"closeout_gate_open_leaves": tc.leaves,
-		})
+		tc.prepare(gc)
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorCoordinatorCloseoutCheck, gc)
 		if err != nil {
-			t.Fatalf("EvaluateBlock(%s): %v", tc.name, err)
+			t.Fatalf("EvaluateBlock(%s): %v", tc.code, err)
 		}
 		refusal, blocked, err := fb.RenderResult(t.Context(), oar.AnchorCoordinatorCloseoutCheck, res)
 		if err != nil || !blocked || refusal == nil {
-			t.Fatalf("RenderResult(%s): blocked=%t refusal=%v err=%v", tc.name, blocked, refusal, err)
+			t.Fatalf("RenderResult(%s): blocked=%t refusal=%v err=%v", tc.code, blocked, refusal, err)
+		}
+		if refusal.Code().String() != tc.code {
+			t.Fatalf("RenderResult(%s) matched unexpected code %q", tc.code, refusal.Code().String())
 		}
 		notice := strings.TrimSpace(refusal.Copy["message"])
 		if notice == "" {
-			t.Fatalf("RenderResult(%s) produced empty refusal.Copy[\"message\"]", tc.name)
+			t.Fatalf("RenderResult(%s) produced empty refusal.Copy[\"message\"]", tc.code)
 		}
 		if err := validateReviewSurfaceText(
-			s, "rev02/closeout-blocked/"+tc.name, notice, auth, coordBuild.SessionMode, coordBuild.Posture, false,
+			s, "rev02/closeout-blocked/"+tc.code, notice, auth, coordBuild.SessionMode, coordBuild.Posture, false,
 			nil, nil,
 		); err != nil {
-			t.Fatalf("validate closeout-blocked notice (%s): %v", tc.name, err)
+			t.Fatalf("validate closeout-blocked notice (%s): %v", tc.code, err)
 		}
 	}
 }
