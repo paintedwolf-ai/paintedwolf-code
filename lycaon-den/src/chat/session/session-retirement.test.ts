@@ -53,11 +53,11 @@ describe("session retirement", () => {
   it("retires archive and delete only after the host succeeds", async () => {
     const archived = fixture();
     await expect(setSessionArchived(archived.deps, target, true)).resolves.toBe(true);
-    expect(archived.deps.retireLocally).toHaveBeenCalledWith(target);
+    expect(archived.deps.retireLocally).toHaveBeenCalledWith(target, { confirmedDeletion: false });
 
     const deleted = fixture();
     await expect(deleteSession(deleted.deps, target)).resolves.toBe(true);
-    expect(deleted.deps.retireLocally).toHaveBeenCalledWith(target);
+    expect(deleted.deps.retireLocally).toHaveBeenCalledWith(target, { confirmedDeletion: true });
   });
 
   it("pins through the sidebar row's pending edit, then refreshes", async () => {

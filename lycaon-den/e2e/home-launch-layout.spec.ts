@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
 import { bootstrapChatSession, liveChatStage, waitHarnessConnected, webE2e } from "./helpers.ts";
-import { collectFrames, expectStableWorkspace, hold, observeFrames, phase, type FrameRun } from "./frame-trace.ts";
+import { collectFrames, expectStableWorkspace, hold, observeFrames, phase, type FrameRun, type StableWorkspaceOptions } from "./frame-trace.ts";
 
 const IDEA = "Build a tic tac game with AI I can beat";
 const VIEWPORT = { width: 1500, height: 900 };
@@ -30,6 +30,8 @@ type Journey = {
   prepare?: (page: Page) => Promise<void>;
   /** Runs while the held request keeps the idea pending; returns the phase the invariant starts from. */
   during?: (page: Page) => Promise<string | undefined>;
+  /** Optional settled layout assertions evaluated after frame collection. */
+  expectLayout?: () => Pick<StableWorkspaceOptions, "split" | "chatOrder" | "chatWidth">;
   /** The request held while the pending idea is on screen. */
   held: { pattern: string; method: string; phase: string; after?: "admission" };
 };
@@ -57,7 +59,7 @@ async function launchJourney(page: Page, request: APIRequestContext, testInfo: T
   await phase(page, "released", 1);
   await settleBound(page);
   const runs = await collectFrames(page, testInfo, "home-launch-frames");
-  expectStableWorkspace(runs, { from });
+  expectStableWorkspace(runs, { from, ...journey.expectLayout?.() });
   return runs;
 }
 
@@ -90,29 +92,44 @@ const BOOTSTRAP = { pattern: "**/v1/sessions/*/bootstrap", method: "GET", phase:
 
 webE2e("a Home idea opens in the settled split frame while its reservation is held", async ({ page, request }, testInfo) => {
   const prompts = countPrompts(page);
-  await launchJourney(page, request, testInfo, { held: RESERVATION });
+  await launchJourney(page, request, testInfo, {
+    held: RESERVATION,
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
+  });
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toHaveCount(1);
   expect(prompts()).toEqual([1]);
 });
 
 webE2e("a Home idea keeps its frame while the bound transcript is held", async ({ page, request }, testInfo) => {
-  await launchJourney(page, request, testInfo, { held: BOOTSTRAP });
+  await launchJourney(page, request, testInfo, {
+    held: BOOTSTRAP,
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
+  });
 });
 
 webE2e("a Home idea opens in a swapped, mirrored split", async ({ page, request }, testInfo) => {
   await launchJourney(page, request, testInfo, {
     actions: ["layout-swap-columns", "layout-toggle-orientation"],
     held: RESERVATION,
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
   });
 });
 
 webE2e("a Home idea opens inline when the workspace is inline", async ({ page, request }, testInfo) => {
-  const runs = await launchJourney(page, request, testInfo, { layout: "inline", held: RESERVATION });
+  const runs = await launchJourney(page, request, testInfo, {
+    layout: "inline",
+    held: RESERVATION,
+    expectLayout: () => ({ split: false }),
+  });
   expect(runs.filter((run) => run.split)).toEqual([]);
 });
 
 webE2e("a Home idea opens in a narrow split window", async ({ page, request }, testInfo) => {
-  await launchJourney(page, request, testInfo, { viewport: { width: 900, height: 800 }, held: RESERVATION });
+  await launchJourney(page, request, testInfo, {
+    viewport: { width: 900, height: 800 },
+    held: RESERVATION,
+    expectLayout: () => ({ split: true }),
+  });
 });
 
 webE2e("a Home idea left for Home finishes without taking the window", async ({ page, request }, testInfo) => {
@@ -135,13 +152,17 @@ webE2e("a Home idea left for Home finishes without taking the window", async ({ 
 });
 
 webE2e("a Home idea opens at a custom divider width", async ({ page, request }, testInfo) => {
+  let customWidth = 0;
   await launchJourney(page, request, testInfo, {
     prepare: async (page) => {
       const chat = page.getByTestId("split-col-chat");
       const before = (await chat.boundingBox())?.width ?? 0;
       await page.getByTestId("split-divider").press("End");
       await expect.poll(async () => (await chat.boundingBox())?.width ?? 0).not.toBe(before);
+      customWidth = (await chat.boundingBox())?.width ?? 0;
+      expect(customWidth).toBeGreaterThan(0);
     },
+    expectLayout: () => ({ split: true, chatWidth: customWidth }),
     held: RESERVATION,
   });
 });
@@ -149,6 +170,7 @@ webE2e("a Home idea opens at a custom divider width", async ({ page, request }, 
 webE2e("a Home idea reveals a conversation column hidden in the project", async ({ page, request }, testInfo) => {
   await launchJourney(page, request, testInfo, {
     prepare: (page) => page.getByTestId("conversation-collapse-btn").click(),
+    expectLayout: () => ({ split: true }),
     held: RESERVATION,
   });
 });
@@ -164,6 +186,7 @@ webE2e("a resize and a layout change during a held launch take effect at once", 
       await phase(page, "changed", 20);
       return "changed";
     },
+    expectLayout: () => ({ split: true, chatOrder: "left-of-stage" }),
   });
 });
 

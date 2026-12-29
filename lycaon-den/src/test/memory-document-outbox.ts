@@ -53,6 +53,61 @@ export function memoryDocumentOutbox(
       records.clear();
       for (const [id, record] of next) records.set(id, record);
     },
+    retireUnchanged: async (documentId, expected) => {
+      for (const record of expected) {
+        if (record.documentId !== documentId) {
+          throw new Error("An editor transaction must belong to one document.");
+        }
+      }
+      const sameJson = (a: unknown, b: unknown): boolean => {
+        if (Object.is(a, b)) return true;
+        if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false;
+        if (Array.isArray(a) || Array.isArray(b)) {
+          return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+        }
+        const objA = a as Record<string, unknown>, objB = b as Record<string, unknown>;
+        const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+        const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+        return keysA.length === keysB.length && keysA.every((k) => Object.prototype.hasOwnProperty.call(objB, k) && sameJson(objA[k], objB[k]));
+      };
+      const expectedByKey = new Map(expected.map((record) => [key(record), record]));
+      let removedAny = false;
+      let removedFormat = false;
+      const next = new Map(records);
+      for (const [id, stored] of records) {
+        if (stored.documentId !== documentId) continue;
+        const candidate = expectedByKey.get(id);
+        if (candidate && sameJson(stored, candidate)) {
+          next.delete(id);
+          removedAny = true;
+          if (stored.kind === "format") removedFormat = true;
+        }
+      }
+      const surviving = [...next.values()].filter((r) => r.documentId === documentId);
+      if (removedAny) {
+        if (removedFormat) {
+          const hasFormat = surviving.some((r) => r.kind === "format");
+          for (const [id, record] of next) {
+            if (record.documentId !== documentId || record.kind !== "checkpoint" || !record.pendingOperations) continue;
+            if (record.pendingOperations.length === 0 && !hasFormat && !record.synchronized) {
+              next.set(id, { ...record, synchronized: true });
+            }
+          }
+        }
+        const clients = retained.get(documentId);
+        if (clients) {
+          for (const client of [...clients]) {
+            if (!surviving.some((r) => r.kind === "checkpoint" && r.clientId === client)) {
+              clients.delete(client);
+            }
+          }
+          if (clients.size === 0) retained.delete(documentId);
+        }
+        records.clear();
+        for (const [id, record] of next) records.set(id, record);
+      }
+      return surviving.length;
+    },
     put: record => outbox.commit([record]),
     remove: record => outbox.commit([], [record]),
   };

@@ -1,6 +1,6 @@
 import { createEffect, untrack } from "solid-js";
 import { clearScopePreview } from "../../components/source/editor/codemirror-theme.ts";
-import { inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
+import { finishInlineEdit, inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
 import { bindFindableView } from "../../find/use-findable-view.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -31,6 +31,18 @@ export function bindFilesEditorSurface(options: EditorSurface): void {
     }
     wasOpen = isOpen;
   });
+
+  createEffect(
+    () => activeBuffer()?.key ?? null,
+    (activeKey) => {
+      const open = untrack(inlineEditOpen);
+      if (!open || open.projectId !== projectId) return;
+      if (activeKey === open.bufferKey) return;
+      const previousView = getFilesEditorView(projectId, open.bufferKey);
+      if (previousView) clearScopePreview(previousView);
+      finishInlineEdit();
+    },
+  );
 
   bindFindableView({
     id: "files-editor",

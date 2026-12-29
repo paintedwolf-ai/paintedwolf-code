@@ -23,7 +23,7 @@ type Props = {
   appStore: AppStore;
   settingsStore: SettingsStore;
   projects: ProjectsStore;
-  projectDir?: string;
+  projectId?: string;
   alwaysProjectScope?: boolean;
 };
 
@@ -47,8 +47,9 @@ export function EditReviewSettingsPanel(props: Props) {
     save: async () => {
       const { projectId } = resolveEditorSettingsScope(
         props.alwaysProjectScope,
-        props.projectDir,
+        undefined,
         props.projects.state.projects,
+        props.projectId,
       );
       props.settingsStore.actions.setError(undefined);
       try {

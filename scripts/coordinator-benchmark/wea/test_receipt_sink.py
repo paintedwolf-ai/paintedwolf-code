@@ -344,6 +344,43 @@ class ReceiptSinkTests(unittest.TestCase):
             self.assertNotIn("local-diagnostic-only-456", buf.getvalue())
             self.assertNotIn("private_scratch_dump", json.loads(buf.getvalue()))
 
+    def test_emit_native_receipt_rejects_missing_identity_and_browser_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # 1. Missing schema/tier must never silently default to a native Linux schema.
+            with self.assertRaises(ValueError):
+                receipt_sink.emit_native_receipt(
+                    root / "missing-schema.json",
+                    {"passed": True},
+                )
+            self.assertFalse((root / "missing-schema.json").exists())
+
+            # 2. Browser-driven desktop-stack receipts must be rejected from the native sink.
+            browser_cases = [
+                {
+                    "schema": "wea-desktop-browser-den-v1",
+                    "tier": "desktop-browser",
+                    "passed": True,
+                },
+                {
+                    "schema": "wea-native-den-linux-tauri-v1",
+                    "tier": "native-den-tauri-app",
+                    "is_tauri_runtime": False,
+                    "passed": True,
+                },
+                {
+                    "schema": "wea-native-den-linux-tauri-v1",
+                    "tier": "native-den-tauri-app",
+                    "browser_name": "chromium",
+                    "passed": True,
+                },
+            ]
+            for index, payload in enumerate(browser_cases):
+                out_path = root / f"browser-{index}.json"
+                with self.assertRaises(ValueError):
+                    receipt_sink.emit_native_receipt(out_path, payload)
+                self.assertFalse(out_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

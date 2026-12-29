@@ -106,12 +106,23 @@ export function ToolPartShell(props: Props) {
   const toolName = () => props.name?.trim() || props.part.commandActivity?.fact.label || props.part.tool;
   const toolLabel = () => formatToolLabel(toolName());
   const rowTarget = () => props.rowTarget?.trim() || "";
-  // The spoken label carries the full target once; rowTarget is visual only.
+  // The spoken label carries the row target and full target once without duplicating either.
   const accessibleSummary = () => {
     const title = summary().title;
     const target = title !== toolName() && title !== toolLabel() ? title : "";
+    const visualTarget = rowTarget();
+    const distinctRowTarget =
+      visualTarget &&
+      visualTarget !== toolName() &&
+      visualTarget !== toolLabel() &&
+      visualTarget !== target &&
+      !target.includes(visualTarget)
+        ? visualTarget
+        : "";
     const status = displayStatus(summary().status);
-    return [toolLabel(), target, completion(), status === "error" ? "did not complete" : status].filter(Boolean).join(", ");
+    return [toolLabel(), distinctRowTarget, target, completion(), status === "error" ? "did not complete" : status]
+      .filter(Boolean)
+      .join(", ");
   };
   const completion = () => { processRevision(); return props.outcome ?? toolCompletionLabel(props.part, props.sessionId); };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);

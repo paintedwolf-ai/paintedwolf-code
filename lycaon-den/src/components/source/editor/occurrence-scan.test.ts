@@ -66,14 +66,20 @@ describe("occurrence scan", () => {
     ).toEqual([{ from: 15, to: 20 }]);
   });
 
-  it("collects unique lines across the whole document and caps them", () => {
-    const lines = ["alpha", ...Array.from({ length: 8 }, () => "x alpha x"), "end"];
+  it("collects unique lines across the whole document including repeated hits on one line and caps them", () => {
+    const lines = [
+      "alpha",
+      "x alpha y alpha z",
+      ...Array.from({ length: 7 }, () => "x alpha x"),
+      "end",
+    ];
     const doc = Text.of(lines);
     const target = { text: "alpha", from: 0, to: 5, wholeWord: true };
     expect(collectOccurrenceLines(doc, target)).toEqual([
       2, 3, 4, 5, 6, 7, 8, 9,
     ]);
-    expect(collectOccurrenceLines(doc, target, 3)).toHaveLength(3);
+    // Hit cap of 3 stops after two hits on line 2 plus one hit on line 3, deduplicated to [2, 3].
+    expect(collectOccurrenceLines(doc, target, 3)).toEqual([2, 3]);
   });
 
   it("stops at the mark cap", () => {

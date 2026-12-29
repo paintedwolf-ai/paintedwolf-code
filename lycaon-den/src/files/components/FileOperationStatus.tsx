@@ -91,7 +91,7 @@ export function FileOperationStatus(props: Props) {
     }
   };
   return (
-    <Show when={visible().length > 0}>
+    <Show when={visible().length > 0 || error() !== null}>
       <section class="den-file-operations" aria-label="File operations" data-testid="file-operations">
         <Show when={error()}><p role="status">{error()}</p></Show>
         <For each={visible()}>{(entry) => (

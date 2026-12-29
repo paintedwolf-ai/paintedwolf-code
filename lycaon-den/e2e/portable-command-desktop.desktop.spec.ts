@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { expect, type APIRequestContext, type Locator, type Page, type Response } from "@playwright/test";
 import type { CommandProgramReceiptPage, CommandReceiptDocumentPage, Message } from "../src/api/types.ts";
 import {
@@ -6,6 +8,7 @@ import {
   apiJson,
   apiPostPrompt,
   bootstrapChatSession,
+  e2eTempDir,
   projectE2e as test,
   expectShellReady,
   liveChatStage,
@@ -14,7 +17,7 @@ import {
   settledChatSessionId,
   waitForSessionReady,
 } from "./helpers.ts";
-import { manualHarnessTools } from "./manual-harness-tools.ts";
+import { manualHarnessTools, shellWord } from "./manual-harness-tools.ts";
 import { runRepoScript } from "./run-script.ts";
 
 type Phase = "live" | "settled" | "reload";
@@ -156,6 +159,10 @@ test.describe.serial("portable command desktop smoke", () => {
     const sessionId = await settledChatSessionId(page);
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
 
+    const gateDir = e2eTempDir(request, "portable-cmd-gate");
+    const readyFile = path.join(gateDir, "ready");
+    const releaseFile = path.join(gateDir, "release");
+
     try {
       const prompt = await apiPostPrompt(request, sessionId, {
         text: "Run a multi-step portable command in desktop Den and report the filtered line.",
@@ -163,25 +170,23 @@ test.describe.serial("portable command desktop smoke", () => {
       expect(prompt.ok(), await prompt.text()).toBe(true);
 
       const driver = manualHarnessTools(request, sessionId);
-      const commandText = "printf 'alpha\\nbeta\\n' | grep alpha && sleep 2 && ls && printf 'm10-desktop-settled\\n'";
+      const commandText = [
+        "printf 'alpha\\nbeta\\n' | grep alpha",
+        `printf 'ready\\n' > ${shellWord(readyFile)}`,
+        `while [ ! -f ${shellWord(releaseFile)} ]; do sleep 0.05; done`,
+        "ls",
+        "printf 'm10-desktop-settled\\n'",
+      ].join(" && ");
       const callId = await driver.invoke("command", { command: commandText });
 
-      const liveSpan = liveChatStage(page).getByTestId("activity-span-card").last();
-      if (await liveSpan.isVisible({ timeout: 3_000 }).catch(() => false)) {
-        const { card: liveCard } = await openFoldedCommand(page);
-        const liveReceipt = liveCard.getByTestId("action-link-receipt");
-        if (await liveReceipt.isVisible().catch(() => false)) {
-          await liveReceipt.click();
-        }
-      }
+      // Wait deterministically until the command has started and reached the in-progress gate.
+      await expect.poll(() => fs.existsSync(readyFile), { timeout: 30_000 }).toBe(true);
 
-      const toolOutput = await driver.completed(callId);
-      expect(toolOutput).toContain("alpha");
-
-      const { card: midCard } = await openFoldedCommand(page);
-      const midReceiptLink = midCard.getByTestId("action-link-receipt");
-      await expect(midReceiptLink).toBeVisible({ timeout: 15_000 });
-      await midReceiptLink.click();
+      // Unconditionally open the live receipt while the command is still in progress.
+      const { card: liveCard } = await openFoldedCommand(page);
+      const liveReceiptLink = liveCard.getByTestId("action-link-receipt");
+      await expect(liveReceiptLink).toBeVisible({ timeout: 15_000 });
+      await liveReceiptLink.click();
 
       const contentPage = page.getByTestId("chat-content-page");
       await expect(contentPage).toBeVisible({ timeout: 15_000 });
@@ -196,6 +201,7 @@ test.describe.serial("portable command desktop smoke", () => {
           (entry) =>
             entry.phase === "live" &&
             entry.status === 200 &&
+            entry.settled === false &&
             entry.rowsLength > 0 &&
             ((entry.scopes?.includes(pid) ?? false) || entry.rowText.includes(pid)),
         );
@@ -204,6 +210,11 @@ test.describe.serial("portable command desktop smoke", () => {
         (entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0 && entry.programId !== null,
       )?.programId;
       expect(liveProgramId).toBeTruthy();
+
+      // Release the held command now that the in-progress receipt and unsettled document were observed.
+      fs.writeFileSync(releaseFile, "go\n");
+      const toolOutput = await driver.completed(callId);
+      expect(toolOutput).toContain("alpha");
 
       const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);
       expect(pending.pending).toBe(true);
@@ -355,6 +366,13 @@ test.describe.serial("portable command desktop smoke", () => {
       });
       throw error;
     } finally {
+      if (!fs.existsSync(releaseFile)) {
+        try {
+          fs.writeFileSync(releaseFile, "cleanup\n");
+        } catch {
+          // Gate dir already cleaned up.
+        }
+      }
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);
       const pending = await apiJson<PendingTurn>(request, "GET", "/harness/llm/pending").catch(() => undefined);
       if (pending?.pending) {

@@ -200,9 +200,13 @@ describe("ordinary worker rows rendering", () => {
     expect(cards[3]?.textContent).toContain("Answer decision");
     expect(cards[3]?.textContent).toContain("Answered");
 
-    // Expand an individual worker row card to prove details also make zero roster or child-transcript reads.
+    // Expand an individual worker row card and verify it actually opens with details
+    // before asserting zero roster or child-transcript reads.
     const rowToggle = cards[0]?.querySelector<HTMLElement>(".den-transcript-disclosure-header");
+    expect(rowToggle).toBeTruthy();
     flush(() => rowToggle?.click());
+    expect(rowToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(cards[0]?.querySelector('[data-testid="action-card-body"]')).toBeTruthy();
 
     // Zero roster, board, checkpoint, or child-transcript reads from activity rows.
     expect(forbiddenReads).toEqual([]);

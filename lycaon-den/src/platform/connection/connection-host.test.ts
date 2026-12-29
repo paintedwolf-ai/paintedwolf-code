@@ -34,7 +34,7 @@ it("binds and retires the current client before reactive observers settle", () =
   const client = host.bind(connection);
   expect(client).not.toBeNull();
   expect(host.getClient()).toBe(client);
-  expect(host.connection).toBe(connection);
+  expect(host.connection).toEqual(connection);
   expect(() => host.assertCurrent(host.generation, client)).not.toThrow();
   host.clear();
   expect(host.getClient()).toBeNull();

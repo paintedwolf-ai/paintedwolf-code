@@ -208,7 +208,7 @@ webE2e(
       const sessionId = await openNewChatSession(page);
       expect(sessionId).toBeTruthy();
       await waitActiveWorkflowRun(request, sessionId);
-      await injectAskUser(request, {
+      const { phaseId } = await injectAskUser(request, {
         session_id: sessionId,
         prompt: "Which API should we ship?",
         response_type: "single_choice",
@@ -216,11 +216,12 @@ webE2e(
       });
 
       await expect(dock).toBeVisible({ timeout: 30_000 });
+      await expect(dock).toHaveAttribute("data-phase-id", phaseId);
       await expect(dock).toHaveAttribute("data-response-type", "single_choice", {
         timeout: 30_000,
       });
 
-      await page.getByLabel("GraphQL", { exact: true }).click();
+      await dock.getByLabel("GraphQL", { exact: true }).click();
       // Empty message field: the pick alone arms Send, and the button says so.
       await expect(composer).toHaveValue("");
       await expect(send).toHaveAttribute("data-armed", "");
@@ -228,7 +229,7 @@ webE2e(
 
       // The pick lives in the dock's local state until Send commits it; the dock
       // must not have been remounted out from under it by unrelated wire churn.
-      await expect(page.getByLabel("GraphQL", { exact: true })).toBeChecked();
+      await expect(dock.getByLabel("GraphQL", { exact: true })).toBeChecked();
       await send.click();
 
       await expectToolResultResponse(request, sessionId, "GraphQL", 30_000);
@@ -244,7 +245,7 @@ webE2e(
       for (const caption of ["variant A", "variant B"]) {
         fixtureIds.push(await createVisualFixture(request, sessionId, caption));
       }
-      await injectAskUser(request, {
+      const { phaseId } = await injectAskUser(request, {
         session_id: sessionId,
         prompt: "Which layout should we ship?",
         purpose: "compare",
@@ -252,6 +253,7 @@ webE2e(
       });
 
       await expect(dock).toBeVisible({ timeout: 30_000 });
+      await expect(dock).toHaveAttribute("data-phase-id", phaseId);
       await expect(dock).toHaveAttribute("data-purpose", "compare");
       await expect(page.getByTestId("workflow-feedback-compare-grid")).toBeVisible();
       await expect(page.getByTestId("workflow-feedback-artifact")).toHaveCount(2);
@@ -259,13 +261,13 @@ webE2e(
       await expect(composer).toBeVisible();
       await expect(page.getByTestId("workflow-feedback-other")).toHaveCount(0);
       await expect(page.getByTestId("workflow-feedback-remaining")).toHaveCount(0);
-      await expect(page.getByLabel("Neither")).toHaveCount(0);
+      await expect(dock.getByLabel("Neither")).toHaveCount(0);
 
-      const variantB = page.locator(
+      const variantB = dock.locator(
         '[data-testid="workflow-feedback-artifact"][data-compare-label="B"]',
       );
       await variantB.locator("label").click();
-      await expect(page.getByLabel("B", { exact: true })).toBeChecked();
+      await expect(dock.getByLabel("B", { exact: true })).toBeChecked();
       await send.click();
 
       await expectToolResultResponse(request, sessionId, "B", 15_000);
@@ -295,11 +297,12 @@ webE2e(
         .toBeTruthy();
 
       await expect(dock).toBeVisible({ timeout: 30_000 });
+      await expect(dock).toHaveAttribute("data-phase-id", phaseId);
       await expect(page.getByTestId("workflow-feedback-artifact")).toBeVisible({
         timeout: 15_000,
       });
       await expect(page.getByTestId("workflow-feedback-remaining")).toHaveCount(0);
-      await page.getByLabel("Approve", { exact: true }).click();
+      await dock.getByLabel("Approve", { exact: true }).click();
       await send.click();
       await expect(dock).toHaveCount(0);
 
