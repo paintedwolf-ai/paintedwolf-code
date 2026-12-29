@@ -156,7 +156,7 @@ func newRewindControlFixture(t *testing.T) (*Rewinds, *sessionstore.Repositories
 	captures := NewCapture(t.TempDir(), repository.Sessions, repository.Checkpoints, workspace)
 	ledger := sourceledger.New(database, filepath.Join(captures.dataDir, "source-content"), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(database, ledger)
-	rewinds := NewRewinds(repository.Sessions, repository.Transcript, repository.Rewind, captures, &promptstate.MutexRegistry{}, workspace, projects, &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}, nil, Runtime{WorkersInFlight: func(context.Context, *api.Session) int { return 0 }})
+	rewinds := NewRewinds(repository.Sessions, repository.Transcript, repository.Rewind, captures, &promptstate.MutexRegistry{}, workspace, projects, &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}, nil, Runtime{WorkersInFlight: func(context.Context, *api.Session) (int, bool) { return 0, false }})
 	session, err := repository.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "bind workspace", repository.Sessions.UpdateSession(t.Context(), session.ID, func(s *api.Session) { s.WorkspacePath = dir }))

@@ -234,8 +234,9 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 
 	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, ProgressClosure: m.Coordinator.ProgressClosure, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
 	rewinds := checkpointcontrol.NewRewinds(store.Sessions, store.Transcript, store.Rewind, captures, &turnExecution.Prompt, m.Workspace, nil, nil, nil, checkpointcontrol.Runtime{
-		WorkersInFlight: func(ctx context.Context, sess *api.Session) int {
-			return workerState.ForSession(ctx, sess).WorkersInFlight
+		WorkersInFlight: func(ctx context.Context, sess *api.Session) (int, bool) {
+			state := workerState.ForSession(ctx, sess)
+			return state.WorkersInFlight, state.WorkerReadUnknown
 		},
 		ResetWorkers: m.RewindRuntime.ResetWorkers, ResetCoordinator: m.RewindRuntime.ResetCoordinator, ResetTurnLedgers: m.RewindRuntime.ResetTurnLedgers, ResetProgress: m.RewindRuntime.ResetProgress, ResetQueue: m.RewindRuntime.ResetQueue,
 	})

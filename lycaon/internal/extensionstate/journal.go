@@ -122,6 +122,8 @@ func (j *SQLJournal) Recover(ctx context.Context, publisher Publisher, events Em
 	return recoveryErr
 }
 
+var ErrRecoveryConflict = errors.New("extension state file modified during interrupted operation")
+
 func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publisher, events Emitter) error {
 	op := row.Op
 	scope, err := Scope{Kind: op.Scope, ProjectID: op.ProjectID, ProjectDir: op.ProjectDir}.normalize()
@@ -138,6 +140,24 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 		return err
 	}
 	if row.Status == journalPrepared && !published {
+		// Verify both files before writing either: restore only when each file
+		// still matches either the recorded previous state or the staged bytes.
+		desiredOK, err := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
+		if err != nil {
+			return err
+		}
+		if !desiredOK {
+			return fmt.Errorf("%w: %s", ErrRecoveryConflict, op.DesiredPath)
+		}
+		if strings.TrimSpace(op.LockPath) != "" {
+			lockOK, err := fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
+			if err != nil {
+				return err
+			}
+			if !lockOK {
+				return fmt.Errorf("%w: %s", ErrRecoveryConflict, op.LockPath)
+			}
+		}
 		// Restore the recorded source state.
 		desiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
 		var lockErr error
@@ -164,31 +184,53 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	return nil
 }
 
-// filesMatch reports whether both state files hold the staged replacements.
-func filesMatch(op Operation) (bool, error) {
-	desired, err := readCommitted(op.DesiredPath)
+func fileMatchesPrevOrNext(path string, prev []byte, prevGone bool, next []byte) (bool, error) {
+	data, missing, err := readCommittedState(path)
 	if err != nil {
 		return false, err
 	}
-	lock := []byte(nil)
+	if prevGone && missing {
+		return true, nil
+	}
+	if !prevGone && !missing && bytes.Equal(data, prev) {
+		return true, nil
+	}
+	if !missing && bytes.Equal(data, next) {
+		return true, nil
+	}
+	return false, nil
+}
+
+// filesMatch reports whether both state files hold the staged replacements.
+func filesMatch(op Operation) (bool, error) {
+	desired, desiredMissing, err := readCommittedState(op.DesiredPath)
+	if err != nil {
+		return false, err
+	}
+	if desiredMissing || !bytes.Equal(desired, op.NextDesired) {
+		return false, nil
+	}
 	if strings.TrimSpace(op.LockPath) != "" {
-		lock, err = readCommitted(op.LockPath)
+		lock, lockMissing, err := readCommittedState(op.LockPath)
 		if err != nil {
 			return false, err
 		}
+		if lockMissing || !bytes.Equal(lock, op.NextLock) {
+			return false, nil
+		}
 	}
-	return bytes.Equal(desired, op.NextDesired) && bytes.Equal(lock, op.NextLock), nil
+	return true, nil
 }
 
-func readCommitted(path string) ([]byte, error) {
+func readCommittedState(path string) ([]byte, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, true, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return data, nil
+	return data, false, nil
 }
 
 //go:embed pending_operations.sql
