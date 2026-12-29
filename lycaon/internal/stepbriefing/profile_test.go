@@ -146,7 +146,7 @@ func TestCommandStepExcludesGitOwnedEffectsAndValidatesScope(t *testing.T) {
 	cmdOnly := sourceledger.Effect{ID: "e-cmd", RootID: "root", FileID: "f-cmd", Path: "a.go", AfterVersionID: "v-cmd", CommandWindowID: "c1"}
 	gitOwned := sourceledger.Effect{ID: "e-git", RootID: "root", FileID: "f-git", Path: "b.go", AfterVersionID: "v-git", CommandWindowID: "c1", GitTransitionID: "g1"}
 	ledger := fakeLedger{
-		windows: map[string]sourceledger.CommandWindow{"c1": {ID: "c1", ProjectID: "p", State: wire.SourceCommandWindowClosed, SessionID: "s", ToolCallID: "call"}},
+		windows: map[string]sourceledger.CommandWindow{"c1": {ID: "c1", ProjectID: "p", State: wire.SourceCommandWindowEnded, SessionID: "s", ToolCallID: "call"}},
 		gits:    map[string]sourceledger.GitTransition{"g1": {ID: "g1", ProjectID: "p", RootID: "root", SessionID: "s", ToolCallID: "call"}},
 		groups: map[string][]sourceledger.Effect{
 			"c1": {cmdOnly, gitOwned},
