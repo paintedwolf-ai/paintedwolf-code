@@ -85,16 +85,13 @@ printf '=== RUN   TestFixture\\n'
 if [ "$FIXTURE_MODE" = orphan ] || [ "$FIXTURE_MODE" = daemon ]; then
   python3 -c '
 import os, subprocess, sys
-subprocess.Popen([sys.executable, "-c", "import signal\nwhile True:\n    signal.pause()\n"],
+subprocess.Popen([sys.executable, "-c", "import threading; threading.Event().wait()"],
                  close_fds=os.environ["FIXTURE_MODE"] == "daemon",
                  start_new_session=True, stdin=subprocess.DEVNULL,
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '
 fi
-if [ "$FIXTURE_MODE" = holder ]; then python3 -c 'import signal
-while True:
-    signal.pause()
-' & fi
+if [ "$FIXTURE_MODE" = holder ]; then python3 -c 'import threading; threading.Event().wait()' & fi
 if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; printf 'LEAD %s\\n' "${PW_TEST_REPORT_SECONDS:-unset}"; fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
