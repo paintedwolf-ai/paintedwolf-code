@@ -279,3 +279,75 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 		t.Fatal("expected unknown worker error on DeliveredThrough")
 	}
 }
+
+func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testing.T) {
+	f := newFixture(t)
+	child := f.childActor(t, "child-cap")
+	w := f.createWorker(t, "create-cap", workerrecords.WorkerSpec{
+		Name:           "cap-runner",
+		ChildSessionID: "child-cap",
+		Charter:        api.WorkerTaskCharter{Goal: "Stay within instruction byte budget"},
+	})
+	f.insertJob(t, "job-cap", coordSession, "child-cap", "running")
+	firstBody := strings.Repeat("A", 9000)
+	secondBody := strings.Repeat("B", 9000)
+	_, err := f.store.StartRound(t.Context(), f.coord, op("start-cap"), w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-cap", ExecutionTarget: "local", Instruction: firstBody,
+	})
+	testutil.FailErr(t, "start cap round", err)
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("steer-cap"), w.WorkerID, workerrecords.MessageSpec{Body: secondBody})
+	testutil.FailErr(t, "append second 9000-byte instruction", err)
+
+	frame, ok, err := f.store.RoundFrame(t.Context(), child)
+	testutil.FailErr(t, "read capped round frame", err)
+	if !ok {
+		t.Fatal("expected running round frame")
+	}
+	totalBytes := 0
+	for _, m := range frame.Instructions {
+		totalBytes += len(m.Body) + len(m.ArtifactRef)
+	}
+	if totalBytes > workerrecords.MaxFrameInstructionBytes {
+		t.Fatalf("round frame instruction bytes = %d, exceeds limit %d", totalBytes, workerrecords.MaxFrameInstructionBytes)
+	}
+	if len(frame.Instructions) != 1 || frame.Instructions[0].Body != firstBody {
+		t.Fatalf("expected only the 9000-byte starting instruction to fit, got len=%d", len(frame.Instructions))
+	}
+	if frame.InstructionsOmitted != 1 {
+		t.Fatalf("InstructionsOmitted = %d, want 1", frame.InstructionsOmitted)
+	}
+
+	// Oversized starting instruction (> 16 KiB) must also be omitted in favor of a small follow-up.
+	childBig := f.childActor(t, "child-big")
+	wBig := f.createWorker(t, "create-big", workerrecords.WorkerSpec{
+		Name:           "big-runner",
+		ChildSessionID: "child-big",
+		Charter:        api.WorkerTaskCharter{Goal: "Omit oversized anchor"},
+	})
+	f.insertJob(t, "job-big", coordSession, "child-big", "running")
+	_, err = f.store.StartRound(t.Context(), f.coord, op("start-big"), wBig.WorkerID, workerrecords.RoundStart{
+		JobID: "job-big", ExecutionTarget: "local", Instruction: strings.Repeat("Z", workerrecords.MaxFrameInstructionBytes+100),
+	})
+	testutil.FailErr(t, "start oversized round", err)
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("steer-small"), wBig.WorkerID, workerrecords.MessageSpec{Body: "compact follow-up"})
+	testutil.FailErr(t, "append small follow-up", err)
+
+	bigFrame, ok, err := f.store.RoundFrame(t.Context(), childBig)
+	testutil.FailErr(t, "read oversized round frame", err)
+	if !ok {
+		t.Fatal("expected running oversized round frame")
+	}
+	bigBytes := 0
+	for _, m := range bigFrame.Instructions {
+		bigBytes += len(m.Body) + len(m.ArtifactRef)
+	}
+	if bigBytes > workerrecords.MaxFrameInstructionBytes {
+		t.Fatalf("oversized round frame instruction bytes = %d, exceeds limit %d", bigBytes, workerrecords.MaxFrameInstructionBytes)
+	}
+	if len(bigFrame.Instructions) != 1 || bigFrame.Instructions[0].Body != "compact follow-up" {
+		t.Fatalf("expected small follow-up only, got %+v", bigFrame.Instructions)
+	}
+	if bigFrame.InstructionsOmitted != 1 {
+		t.Fatalf("oversized InstructionsOmitted = %d, want 1", bigFrame.InstructionsOmitted)
+	}
+}

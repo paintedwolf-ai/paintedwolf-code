@@ -84,6 +84,11 @@ func TestPathsOverlap(t *testing.T) {
 		{[]string{"internal/ab/x.go"}, []string{"internal/a"}, false},
 		{nil, []string{"pkg/x.go"}, true},
 		{[]string{"**/*"}, []string{"pkg/x.go"}, true},
+		{[]string{"pkg/a?.go"}, []string{"pkg/ab*.*"}, true},
+		{[]string{"pkg/[ab]*.go"}, []string{"pkg/a?.go"}, true},
+		{[]string{"pkg/*.go"}, []string{"pkg/*.rs"}, false},
+		{[]string{"pkg/foo*"}, []string{"pkg/bar*"}, false},
+		{[]string{"internal/a/*.go"}, []string{"internal/b/*.go"}, false},
 	} {
 		if got := workerplan.PathsOverlap(tc.a, tc.b); got != tc.want {
 			t.Fatalf("PathsOverlap(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
@@ -91,5 +96,25 @@ func TestPathsOverlap(t *testing.T) {
 		if got := workerplan.PathsOverlap(tc.b, tc.a); got != tc.want {
 			t.Fatalf("PathsOverlap(%v, %v) = %v, want %v", tc.b, tc.a, got, tc.want)
 		}
+	}
+}
+
+func TestParseBlueprintLegsRefusesAmbiguousGlobOverlapAndAllowsDisjointGlobs(t *testing.T) {
+	_, err := workerplan.ParseBlueprintLegs(tasksDoc(`[
+		{"id":"a","files":["pkg/a?.go"]},
+		{"id":"b","files":["pkg/ab*.*"]}
+	]`))
+	var graph *workerplan.GraphError
+	if !errors.As(err, &graph) || graph.Reason != "write_paths_overlap" {
+		t.Fatalf("ambiguous glob overlap error = %v, want write_paths_overlap", err)
+	}
+
+	legs, err := workerplan.ParseBlueprintLegs(tasksDoc(`[
+		{"id":"a","files":["pkg/*.go"]},
+		{"id":"b","files":["pkg/*.rs"]}
+	]`))
+	testutil.FailErr(t, "disjoint globs must be admitted", err)
+	if len(legs) != 2 {
+		t.Fatalf("len(legs) = %d, want 2", len(legs))
 	}
 }

@@ -230,50 +230,75 @@ func singlePathOverlap(a, b string) bool {
 	if isUniversalGlob(a) || isUniversalGlob(b) || a == b {
 		return true
 	}
-	baseA, globA := literalPrefix(a)
-	baseB, globB := literalPrefix(b)
-	if baseA == "" || baseB == "" {
-		if matched, err := path.Match(a, b); err == nil && matched {
+	segsA := strings.Split(a, "/")
+	segsB := strings.Split(b, "/")
+	minLen := min(len(segsA), len(segsB))
+	for i := 0; i < minLen; i++ {
+		if segsA[i] == "**" || segsB[i] == "**" {
 			return true
 		}
-		if matched, err := path.Match(b, a); err == nil && matched {
-			return true
+		if segmentsDisjoint(segsA[i], segsB[i]) {
+			return false
 		}
-		return baseA == "" && baseB == ""
 	}
-	if baseA == baseB {
+	if len(segsA) == len(segsB) {
 		return true
 	}
-	if strings.HasPrefix(baseA, baseB+"/") {
-		return true
+	// A shorter literal path (e.g. "internal/a") names a directory subtree and
+	// overlaps paths beneath it; a shorter glob ending in "**" also spans deeper
+	// segments. Otherwise differing depths cannot match the same file.
+	shorter := segsA
+	if len(segsB) < len(segsA) {
+		shorter = segsB
 	}
-	if strings.HasPrefix(baseB, baseA+"/") {
-		return true
-	}
-	if globA {
-		if matched, err := path.Match(a, b); err == nil && matched {
+	last := shorter[len(shorter)-1]
+	return last == "**" || !hasGlobMeta(last)
+}
+
+func hasGlobMeta(s string) bool {
+	return strings.ContainsAny(s, "*?[")
+}
+
+// segmentsDisjoint reports whether two single-segment path patterns can be
+// proven to have an empty intersection. When in doubt, it returns false so
+// callers conservatively treat the patterns as overlapping.
+func segmentsDisjoint(a, b string) bool {
+	globA := hasGlobMeta(a)
+	globB := hasGlobMeta(b)
+	switch {
+	case !globA && !globB:
+		return a != b
+	case globA && !globB:
+		matched, err := path.Match(a, b)
+		return err == nil && !matched
+	case !globA && globB:
+		matched, err := path.Match(b, a)
+		return err == nil && !matched
+	default:
+		preA := a[:strings.IndexAny(a, "*?[")]
+		preB := b[:strings.IndexAny(b, "*?[")]
+		if n := min(len(preA), len(preB)); preA[:n] != preB[:n] {
 			return true
 		}
-	}
-	if globB {
-		if matched, err := path.Match(b, a); err == nil && matched {
+		sufA := literalGlobSuffix(a)
+		sufB := literalGlobSuffix(b)
+		if n := min(len(sufA), len(sufB)); sufA[len(sufA)-n:] != sufB[len(sufB)-n:] {
 			return true
 		}
+		return false
 	}
-	return false
+}
+
+func literalGlobSuffix(p string) string {
+	idx := strings.LastIndexAny(p, "*?[]")
+	if idx < 0 {
+		return p
+	}
+	return p[idx+1:]
 }
 
 func isUniversalGlob(p string) bool {
 	return p == "." || p == "*" || p == "**" || p == "**/*"
-}
-
-func literalPrefix(p string) (string, bool) {
-	idx := strings.IndexAny(p, "*?[")
-	if idx < 0 {
-		return strings.TrimSuffix(p, "/"), false
-	}
-	prefix := strings.TrimSuffix(p[:idx], "/")
-	return prefix, true
 }
 
 func cleanPaths(in []string) []string {

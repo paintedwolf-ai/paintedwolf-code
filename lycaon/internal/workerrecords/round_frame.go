@@ -30,9 +30,10 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
-	Ordinal      int64
-	Charter      api.WorkerTaskCharter
-	Instructions []Message
+	Ordinal             int64
+	Charter             api.WorkerTaskCharter
+	Instructions        []Message
+	InstructionsOmitted int
 	// Workspace is retained, refreshed or reset; empty on a first round.
 	Workspace string
 	// PriorChange is landed, rejected, shelved or open for the latest
@@ -209,7 +210,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
-	frame.Instructions = boundRoundInstructions(rows)
+	frame.Instructions, frame.InstructionsOmitted = boundRoundInstructions(rows)
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,
@@ -242,39 +243,53 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 
 // boundRoundInstructions keeps the round's starting instruction and the newest
 // instructions within count and byte limits so extreme instruction bursts
-// cannot overflow the frame.
-func boundRoundInstructions(rows []db.WorkerMessages) []Message {
+// cannot overflow the frame, returning the count of omitted instructions.
+func boundRoundInstructions(rows []db.WorkerMessages) ([]Message, int) {
 	if len(rows) == 0 {
-		return nil
+		return nil, 0
 	}
 	msgs := make([]Message, 0, len(rows))
 	for _, r := range rows {
 		msgs = append(msgs, messageFromRow(r))
 	}
+	total := len(msgs)
 	if len(msgs) > MaxFrameInstructions {
 		tail := msgs[len(msgs)-(MaxFrameInstructions-1):]
 		msgs = append([]Message{msgs[0]}, tail...)
 	}
-	if len(msgs) <= 1 {
-		return msgs
-	}
 	first := msgs[0]
-	budget := MaxFrameInstructionBytes - messageByteLen(first)
-	if budget <= 0 {
-		return []Message{first, msgs[len(msgs)-1]}
+	firstSize := messageByteLen(first)
+	if firstSize > MaxFrameInstructionBytes {
+		var kept []Message
+		used := 0
+		for i := len(msgs) - 1; i >= 1; i-- {
+			sz := messageByteLen(msgs[i])
+			if used+sz > MaxFrameInstructionBytes {
+				break
+			}
+			kept = append(kept, msgs[i])
+			used += sz
+		}
+		slices.Reverse(kept)
+		return kept, total - len(kept)
 	}
+	if len(msgs) == 1 {
+		return msgs, total - 1
+	}
+	budget := MaxFrameInstructionBytes - firstSize
 	var tail []Message
 	used := 0
 	for i := len(msgs) - 1; i >= 1; i-- {
 		sz := messageByteLen(msgs[i])
-		if len(tail) > 0 && used+sz > budget {
+		if used+sz > budget {
 			break
 		}
 		tail = append(tail, msgs[i])
 		used += sz
 	}
 	slices.Reverse(tail)
-	return append([]Message{first}, tail...)
+	kept := append([]Message{first}, tail...)
+	return kept, total - len(kept)
 }
 
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
