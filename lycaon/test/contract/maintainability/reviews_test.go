@@ -103,19 +103,23 @@ func TestReviewFilesRejectUnknownFieldsTrailingContentAndDuplicates(t *testing.T
 			tree, policy, inv, review := reviewFixture(t)
 			name := reviewDirectory + "/service.json"
 			putReview(t, tree, name, review)
+			valid := string(tree.bodies[name])
 			switch mode {
 			case "duplicate key":
-				tree.bodies[name] = []byte(`{"category":"source_files","category":"test_files"}`)
+				tree.bodies[name] = []byte(strings.Replace(valid, `"ceiling":20`, `"ceiling":20,"ceiling":20`, 1))
 			case "state":
-				tree.bodies[name] = []byte(`{"state":""}`)
+				tree.bodies[name] = []byte(strings.Replace(valid, `"ceiling":20`, `"ceiling":20,"state":""`, 1))
 			case "unknown":
-				tree.bodies[name] = []byte(`{"unexpected":true}`)
+				tree.bodies[name] = []byte(strings.Replace(valid, `"ceiling":20`, `"ceiling":20,"unexpected":true`, 1))
 			case "trailing":
 				tree.bodies[name] = append(tree.bodies[name], []byte(" {}")...)
 			case "duplicate":
 				putReview(t, tree, reviewDirectory+"/duplicate.json", review)
 			case "extension":
 				tree.paths = append(tree.paths, reviewDirectory+"/bad.txt")
+			}
+			if mode != "duplicate" && mode != "extension" && string(tree.bodies[name]) == valid {
+				t.Fatal("test mutation did not change valid review fixture")
 			}
 			if err := attachReviews(tree, policy, inv, trackingReport(policy, inv, func(string, string) bool { return false })); err == nil {
 				t.Fatal("invalid review files accepted")
