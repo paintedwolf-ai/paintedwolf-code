@@ -327,17 +327,21 @@ func renderStructuredCloudFixtures(provider structuredCloudProvider, rules []str
 	b.WriteString(generatedHeader)
 	b.WriteString("fixtures:\n")
 	for _, resolved := range rules {
-		variant := resolved.Mapping.Variants[0]
-		operation := variant.Operations[0]
 		b.WriteString("  - rule: " + resolved.Source.Slug + "\n")
 		b.WriteString("    positive:\n")
-		writeCloudFixture(&b, provider, operation, variant.FixtureArgs)
+		for _, variant := range resolved.Mapping.Variants {
+			writeCloudFixture(&b, provider, variant.Operations[0], variant.FixtureArgs)
+		}
 		b.WriteString("    negative:\n")
 		writeCloudFixture(&b, provider, provider.ReadOperation, nil)
-		writeCloudFixture(&b, provider, operation, mergeFixtureArgs(variant.FixtureArgs, map[string]string{"dry_run": "true"}))
-		writeCloudFixture(&b, provider, operation, mergeFixtureArgs(variant.FixtureArgs, map[string]string{"endpoint_url": "http://127.0.0.1:4566"}))
-		if len(variant.RequireAll) > 0 {
-			writeCloudFixture(&b, provider, operation, nil)
+		first := resolved.Mapping.Variants[0]
+		firstOp := first.Operations[0]
+		writeCloudFixture(&b, provider, firstOp, mergeFixtureArgs(first.FixtureArgs, map[string]string{"dry_run": "true"}))
+		writeCloudFixture(&b, provider, firstOp, mergeFixtureArgs(first.FixtureArgs, map[string]string{"endpoint_url": "http://127.0.0.1:4566"}))
+		for _, variant := range resolved.Mapping.Variants {
+			if len(variant.RequireAll) > 0 {
+				writeCloudFixture(&b, provider, variant.Operations[0], nil)
+			}
 		}
 	}
 	return b.String()
