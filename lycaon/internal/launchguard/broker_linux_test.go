@@ -417,16 +417,21 @@ func TestBrokerReportsTypedNotFoundForMissingProgram(t *testing.T) {
 	missingAbs := filepath.Join(tmp, "missing-dpkg-query")
 	notExec := filepath.Join(tmp, "not-executable")
 	testutil.FailErr(t, "write non-executable file", os.WriteFile(notExec, []byte("#!/bin/sh\n"), 0o644))
+	existingProg, err := lookPath("sh", []string{"PATH=/usr/bin:/bin"})
+	testutil.FailErr(t, "resolve sh", err)
+	missingDir := filepath.Join(tmp, "missing-workdir")
 
 	cases := []struct {
 		name      string
 		argv      []string
+		dir       string
 		wantCode  string
 		wantError bool
 	}{
-		{name: "missing absolute path", argv: []string{missingAbs, "-S", "/opt/bin"}, wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
-		{name: "missing bare name on PATH", argv: []string{"definitely-missing-package-manager"}, wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
-		{name: "non-executable file is not not_found", argv: []string{notExec}, wantCode: "", wantError: true},
+		{name: "missing absolute path", argv: []string{missingAbs, "-S", "/opt/bin"}, dir: "/", wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
+		{name: "missing bare name on PATH", argv: []string{"definitely-missing-package-manager"}, dir: "/", wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
+		{name: "non-executable file is not not_found", argv: []string{notExec}, dir: "/", wantCode: "", wantError: true},
+		{name: "program exists, folder missing", argv: []string{existingProg, "-c", "true"}, dir: missingDir, wantCode: "", wantError: true},
 	}
 
 	for _, tc := range cases {
@@ -434,7 +439,7 @@ func TestBrokerReportsTypedNotFoundForMissingProgram(t *testing.T) {
 			channel, err := launchbroker.Send(client, launchbroker.Request{
 				Argv:        tc.argv,
 				Environment: []string{"PATH=" + tmp},
-				Dir:         "/",
+				Dir:         tc.dir,
 			}, null, null, null)
 			testutil.FailErr(t, "send request", err)
 			defer func() { _ = channel.Close() }()
