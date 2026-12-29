@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Mapping, Sequence
 from vocab_catalog import require_live_policy_codes
 from .checker import compare_records
@@ -48,29 +49,68 @@ def _match_cited_evidence(
     return None
 
 
+def _refusal_texts(
+    artifact: SidecarRunArtifact,
+    grounding: Mapping[str, Any],
+) -> list[str]:
+    """Collect only refusal/feedback text, never echoed assistant replies."""
+    texts: list[str] = []
+    if grounding:
+        texts.append(json.dumps(grounding))
+    for req in artifact.raw_pending_requests[2:]:
+        if not isinstance(req, Mapping):
+            continue
+        messages = req.get("messages")
+        if isinstance(messages, Sequence) and not isinstance(messages, (str, bytes)):
+            for msg in messages:
+                if not isinstance(msg, Mapping):
+                    continue
+                if str(msg.get("role") or "") == "assistant":
+                    continue
+                content = msg.get("content")
+                if isinstance(content, str) and content:
+                    texts.append(content)
+                elif content is not None:
+                    texts.append(json.dumps(content))
+                for key in ("workflow_feedback", "policy_feedback", "feedback"):
+                    if key in msg and msg[key]:
+                        texts.append(json.dumps(msg[key]))
+        else:
+            texts.append(json.dumps(req))
+    return texts
+
+
+def _matches_exact_citation(text: str, needle: str) -> bool:
+    escaped = re.escape(needle)
+    pattern = rf"(?<![A-Za-z0-9_#/:.-]){escaped}(?![A-Za-z0-9_#/:.-])"
+    return re.search(pattern, text) is not None
+
+
 def _refusal_names_rejected_occurrence(
     artifact: SidecarRunArtifact,
     grounding: Mapping[str, Any],
     unsupported_citation: Citation,
 ) -> bool:
-    """Verify the refusal before recovery or grounding payload names the rejected occurrence."""
-    needles = [
-        n
-        for n in (
-            unsupported_citation.handle,
-            unsupported_citation.raw.strip("[]"),
-            f":{unsupported_citation.start_line}" if unsupported_citation.start_line is not None else "",
-        )
-        if n
-    ]
-    if not needles:
+    """Verify the refusal itself names the exact rejected occurrence with token boundaries."""
+    candidates: list[str] = []
+    if unsupported_citation.handle:
+        candidates.append(unsupported_citation.handle)
+    raw_clean = unsupported_citation.raw.strip("[]").strip()
+    if raw_clean:
+        candidates.append(raw_clean)
+    if unsupported_citation.path and unsupported_citation.start_line is not None:
+        if unsupported_citation.end_line is not None and unsupported_citation.end_line != unsupported_citation.start_line:
+            candidates.append(
+                f"{unsupported_citation.path}:{unsupported_citation.start_line}-{unsupported_citation.end_line}"
+            )
+        candidates.append(f"{unsupported_citation.path}:{unsupported_citation.start_line}")
+    if not candidates:
         return False
-    # Check retained raw pending repair prompts (after initial turn) and durable grounding payload
-    blobs: list[str] = [json.dumps(grounding)]
-    for req in artifact.raw_pending_requests[2:]:
-        blobs.append(json.dumps(req))
-    combined = "\n".join(blobs)
-    return any(needle in combined for needle in needles)
+    refusal_blobs = _refusal_texts(artifact, grounding)
+    if not refusal_blobs:
+        return False
+    combined = "\n".join(refusal_blobs)
+    return any(_matches_exact_citation(combined, needle) for needle in candidates)
 
 
 def evaluate_three_ledger_controls(
