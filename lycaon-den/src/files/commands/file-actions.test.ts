@@ -507,4 +507,141 @@ describe("file actions", () => {
     });
   });
 
+  it("uses the same second-checkout worktreeId across revert, hunk reject, create, delete, and undo when two checkouts hold the same path", async () => {
+    const checkouts: Record<string, { content: string; sha256: string } | null> = {
+      default: { content: "main-line-1\n", sha256: "sha-main" },
+      "wt-2": { content: "wt2-after\n", sha256: "sha-wt2-after" },
+    };
+    const keyOf = (worktreeId?: string | readonly string[]) =>
+      typeof worktreeId === "string" ? worktreeId : "default";
+
+    const getProjectSource = vi.fn(
+      async (
+        _projectId: string,
+        _path: string,
+        opts?: { rootId?: string; sessionId?: string; worktreeId?: string | readonly string[] },
+      ) => {
+        const entry = checkouts[keyOf(opts?.worktreeId)];
+        if (!entry) throw new Error("not found");
+        return { ...entry, encoding: "utf-8" as const };
+      },
+    );
+    const replaceProjectSource = vi.fn(
+      async (
+        _projectId: string,
+        req: { content: string; base_sha256: string },
+        _sessionId?: string,
+        worktreeId?: string | readonly string[],
+      ) => {
+        const k = keyOf(worktreeId);
+        const current = checkouts[k];
+        if (!current || current.sha256 !== req.base_sha256) {
+          throw new Error(`sha mismatch on ${k}: got ${req.base_sha256}, want ${current?.sha256}`);
+        }
+        const nextSha = `sha-${k}-${req.content.trim()}`;
+        checkouts[k] = { content: req.content, sha256: nextSha };
+        return { sha256: nextSha };
+      },
+    );
+    const createProjectSourceEntry = vi.fn(
+      async (
+        _projectId: string,
+        req: { content?: string },
+        _sessionId?: string,
+        worktreeId?: string | readonly string[],
+      ) => {
+        const k = keyOf(worktreeId);
+        const content = req.content ?? "";
+        const sha256 = `sha-${k}-created`;
+        checkouts[k] = { content, sha256 };
+        return { sha256 };
+      },
+    );
+    const deleteProjectSource = vi.fn(
+      async (
+        _projectId: string,
+        _path: string,
+        opts: { baseSha256?: string; worktreeId?: string | readonly string[] },
+      ) => {
+        const k = keyOf(opts.worktreeId);
+        const current = checkouts[k];
+        if (!current || current.sha256 !== opts.baseSha256) {
+          throw new Error(`delete sha mismatch on ${k}`);
+        }
+        checkouts[k] = null;
+      },
+    );
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("wt2-before\n", "wt2-after\n"),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "wt2-after\n",
+          sha256: "sha-wt2-after",
+        },
+      }),
+      getProjectSource,
+      replaceProjectSource,
+      createProjectSourceEntry,
+      deleteProjectSource,
+    });
+
+    // 1. Revert file in wt-2, then undo — wt-main must stay untouched.
+    const reverted = await revertFileToBaseline(client, "p1", {
+      fileId: "file-a",
+      rootId: "r1",
+      path: "app.ts",
+      baseline: "presentation",
+      worktreeId: "wt-2",
+    });
+    expect(reverted.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
+    if (!reverted.ok || !reverted.undo) throw new Error("expected revert undo");
+    expect(reverted.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
+
+    const undoneRevert = await applyFileUndo(client, "p1", reverted.undo);
+    expect(undoneRevert.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-after\n");
+
+    // 2. Reject hunk in wt-2 without preloaded sha256/encoding (forces getProjectSource read).
+    const rejected = await rejectHunkInFile(client, "p1", {
+      rootId: "r1",
+      path: "app.ts",
+      hunk: { kind: "change", beforeStart: 0, beforeEnd: 1, afterStart: 0, afterEnd: 1 },
+      before: "wt2-before\n",
+      after: "wt2-after\n",
+      worktreeId: "wt-2",
+    });
+    expect(rejected.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
+    if (!rejected.ok || !rejected.undo) throw new Error("expected reject undo");
+    expect(rejected.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
+
+    // 3. Delete in wt-2 without undoCreate (forces getProjectSource to prepare undo), then undo recreate.
+    const deleted = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "app.ts",
+      baseSha256: checkouts["wt-2"]!.sha256,
+      worktreeId: "wt-2",
+    });
+    expect(deleted.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]).toBeNull();
+    if (!deleted.ok || !deleted.undo) throw new Error("expected delete undo");
+    expect(deleted.undo).toMatchObject({ kind: "create", worktreeId: "wt-2", content: "wt2-before\n" });
+
+    const recreated = await applyFileUndo(client, "p1", deleted.undo);
+    expect(recreated.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
+    if (!recreated.ok || !recreated.undo) throw new Error("expected recreate undo");
+    expect(recreated.undo).toMatchObject({ kind: "delete", worktreeId: "wt-2" });
+  });
+
 });
