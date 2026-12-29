@@ -266,6 +266,63 @@ fn cancel_marks_only_an_active_startup() {
     assert!(state.cancel_start.load(Ordering::Acquire));
 }
 
+#[cfg(unix)]
+#[test]
+fn cancel_during_recv_timeout_prevents_ready_port_and_ready_blocks_late_cancel() {
+    // Order 1: cancel arrives after the loop checked cancel_start and before Ready commits.
+    let state = SidecarState::new();
+    let script = r#"
+printf '{"protocol":1,"sequence":1,"pid":%s,"kind":"ready","phase":"ready","elapsed_ms":20,"port":43124}\n' "$$"
+exec sleep 1000000
+"#;
+    let mut child = Command::new("sh")
+        .args(["-c", script])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn race fixture");
+    let pid = child.id();
+    let stdout = child.stdout.take().expect("fixture stdout");
+    *state.process.lock().unwrap() = Some(child);
+    state.starting.store(true, Ordering::Release);
+
+    let (closed, _exit_watch) = std::sync::mpsc::channel();
+    let result =
+        startup::await_child_ready_with_hook(&state, pid, stdout, closed, &|_| {}, &|| {
+            assert!(cancel_sidecar_start(&state));
+        });
+    kill_child(&mut *state.process.lock().unwrap());
+    assert!(
+        matches!(result, Err(SidecarStartError::Cancelled(_))),
+        "cancellation winning before Ready must not return a port, got {result:?}"
+    );
+
+    // Order 2: Ready wins first; a subsequent cancel_sidecar_start must return false.
+    let state2 = SidecarState::new();
+    let ready_script = r#"
+printf '{"protocol":1,"sequence":1,"pid":%s,"kind":"ready","phase":"ready","elapsed_ms":10,"port":43125}\n' "$$"
+exec sleep 1000000
+"#;
+    let mut child2 = Command::new("sh")
+        .args(["-c", ready_script])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn ready fixture");
+    let pid2 = child2.id();
+    let stdout2 = child2.stdout.take().expect("fixture stdout");
+    *state2.process.lock().unwrap() = Some(child2);
+    state2.starting.store(true, Ordering::Release);
+
+    let (closed2, _exit_watch2) = std::sync::mpsc::channel();
+    let port = await_child_ready(&state2, pid2, stdout2, closed2, &|_| {})
+        .expect("ready wins when no cancel occurred");
+    assert_eq!(port, 43125);
+    assert!(
+        !cancel_sidecar_start(&state2),
+        "cancel after Ready has won must return false"
+    );
+    kill_child(&mut *state2.process.lock().unwrap());
+}
+
 #[test]
 fn attach_only_reports_missing_daemon_instead_of_spawning() {
     let dir = TempDir::new("attach");

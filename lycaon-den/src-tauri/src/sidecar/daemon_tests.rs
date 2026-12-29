@@ -1,9 +1,38 @@
 use super::*;
 use crate::test_support::{TempDir, NO_DEADLINE};
 use std::fs;
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+#[test]
+fn poll_health_on_host_times_out_when_server_accepts_without_replying() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalling listener");
+    let port = listener.local_addr().expect("listener addr").port();
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        if let Ok((_stream, _)) = listener.accept() {
+            let _ = stop_rx.recv();
+        }
+    });
+
+    let started = Instant::now();
+    let health_result = poll_health_on_host("127.0.0.1", port);
+    let elapsed = started.elapsed();
+    let _ = stop_tx.send(());
+    let _ = server.join();
+
+    assert!(
+        health_result.is_err(),
+        "stalling server must fail health check, got {health_result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(4),
+        "health poll outlasted its deadline: {elapsed:?}"
+    );
+}
 
 #[test]
 fn token_print_command_stays_a_narrow_profile_bound_engine_command() {

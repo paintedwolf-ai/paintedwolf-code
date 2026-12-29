@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "linux"))]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(not(target_os = "linux"), test))]
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -288,11 +288,33 @@ fn snapshot_window(window: &WebviewWindow) -> Option<WindowGeometry> {
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(not(target_os = "linux"), test))]
 #[derive(Default)]
 struct SaveThrottle {
     last_saved: Option<WindowGeometry>,
-    last_write: Option<Instant>,
+    last_attempt: Option<Instant>,
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+impl SaveThrottle {
+    fn begin_attempt(&mut self, geom: WindowGeometry, force_flush: bool, now: Instant) -> bool {
+        if self.last_saved == Some(geom) {
+            return false;
+        }
+        if !force_flush
+            && self
+                .last_attempt
+                .is_some_and(|last| now.saturating_duration_since(last) < SAVE_DEBOUNCE)
+        {
+            return false;
+        }
+        self.last_attempt = Some(now);
+        true
+    }
+
+    fn record_saved(&mut self, geom: WindowGeometry) {
+        self.last_saved = Some(geom);
+    }
 }
 
 /// Subscribes to main-window resize, move, and close events to persist geometry atomically.
@@ -313,27 +335,18 @@ pub fn install(window: &WebviewWindow) {
             let Ok(mut state) = throttle.lock() else {
                 return;
             };
-            if state.last_saved == Some(geom) {
-                false
-            } else if !force_flush
-                && state
-                    .last_write
-                    .is_some_and(|last| last.elapsed() < SAVE_DEBOUNCE)
-            {
-                false
-            } else {
-                state.last_saved = Some(geom);
-                state.last_write = Some(Instant::now());
-                true
-            }
+            state.begin_attempt(geom, force_flush, Instant::now())
         };
         if !should_write {
             return;
         }
-        if let Ok(path) = geometry_path() {
-            if let Err(err) = save_to_path(&path, geom) {
-                eprintln!("window geometry save failed: {err}");
+        match geometry_path().and_then(|path| save_to_path(&path, geom)) {
+            Ok(()) => {
+                if let Ok(mut state) = throttle.lock() {
+                    state.record_saved(geom);
+                }
             }
+            Err(err) => eprintln!("window geometry save failed: {err}"),
         }
     });
 }
@@ -567,6 +580,34 @@ mod tests {
                 false,
             ),
             None
+        );
+    }
+
+    #[test]
+    fn failed_write_does_not_skip_saving_same_bounds_at_close() {
+        let geom = WindowGeometry {
+            x: 120.0,
+            y: 80.0,
+            width: 960.0,
+            height: 680.0,
+        };
+        let mut throttle = SaveThrottle::default();
+        let t0 = Instant::now();
+
+        assert!(throttle.begin_attempt(geom, false, t0));
+        // Simulate a failed write: record_saved is not called.
+        assert!(
+            !throttle.begin_attempt(geom, false, t0 + Duration::from_millis(10)),
+            "debounced resize within SAVE_DEBOUNCE still throttles"
+        );
+        assert!(
+            throttle.begin_attempt(geom, true, t0 + Duration::from_millis(10)),
+            "close flush must retry the same bounds after a failed write"
+        );
+        throttle.record_saved(geom);
+        assert!(
+            !throttle.begin_attempt(geom, true, t0 + Duration::from_millis(20)),
+            "succeeded write deduplicates identical bounds"
         );
     }
 }
