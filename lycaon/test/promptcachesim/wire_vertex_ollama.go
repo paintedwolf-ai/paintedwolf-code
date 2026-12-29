@@ -3,7 +3,6 @@ package promptcachesim
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 type vertexWireRequest struct {
