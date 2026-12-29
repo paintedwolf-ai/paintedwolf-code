@@ -351,6 +351,7 @@ function mapCase(upper: boolean): StateCommand {
       selectionIndex: number;
     };
     const targets: CaseTarget[] = [];
+    const expanded: Array<{ from: number; to: number; refIndex: number }> = [];
     const rangeRefs: Array<
       | { kind: "cursor"; pos: number }
       | { kind: "target"; target: CaseTarget; reversed: boolean }
@@ -367,28 +368,34 @@ function mapCase(upper: boolean): StateCommand {
         from = word.from;
         to = word.to;
       }
+      const refIndex = rangeRefs.length;
+      rangeRefs.push({
+        kind: "target",
+        target: null as unknown as CaseTarget,
+        reversed: range.anchor > range.head,
+      });
+      expanded.push({ from, to, refIndex });
+    }
+    expanded.sort((a, b) => a.from - b.from || a.to - b.to);
+    for (const item of expanded) {
       const last = targets[targets.length - 1];
-      if (last && from <= last.to) {
-        last.to = Math.max(last.to, to);
-        rangeRefs.push({
-          kind: "target",
-          target: last,
-          reversed: range.anchor > range.head,
-        });
+      let target: CaseTarget;
+      if (last && item.from <= last.to) {
+        last.to = Math.max(last.to, item.to);
+        target = last;
       } else {
-        const target: CaseTarget = {
-          from,
-          to,
+        target = {
+          from: item.from,
+          to: item.to,
           mappedFrom: 0,
           mappedTo: 0,
           selectionIndex: -1,
         };
         targets.push(target);
-        rangeRefs.push({
-          kind: "target",
-          target,
-          reversed: range.anchor > range.head,
-        });
+      }
+      const ref = rangeRefs[item.refIndex];
+      if (ref && ref.kind === "target") {
+        ref.target = target;
       }
     }
 
