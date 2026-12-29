@@ -19,7 +19,7 @@ import { DenRadio } from "../primitives/DenRadio.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 
 type Props = {
   command: ContributionCommand;
@@ -297,7 +297,7 @@ export function ContributionCommandFlow(props: Props) {
           <pre data-testid="contribution-command-output" tabindex="-1" aria-label="Command output">{output()}</pre>
           <div class="den-command-flow__actions">
             <button type="button" data-testid="contribution-command-result-back" onClick={props.onBack}>Back</button>
-            <button data-testid="copy" type="button" onClick={() => void copyTextToClipboard(output() ?? "")}>Copy</button>
+            <button data-testid="copy" type="button" onClick={() => void copyToClipboard(output() ?? "")}>Copy</button>
             <button type="button" class="den-command-flow__primary" onClick={props.onClose}>Close</button>
           </div>
         </Scrollport>

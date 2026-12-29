@@ -2,7 +2,7 @@ import { openSourceLocation } from "../platform/navigation/open-source.ts";
 import type { ContextActionHandler } from "./context-actions.ts";
 import type { ContextMenuItem } from "./ContextMenu.tsx";
 import { pathMenuItems } from "./path-menu-items.ts";
-import { copyTextToClipboard } from "../utils/clipboard.ts";
+import { copyToClipboard } from "../utils/clipboard.ts";
 import {
   basenameOfPath,
   longestMatchingRoot,
@@ -74,8 +74,8 @@ export function projectPathMenuItems(
     } : undefined,
     openIn: { absolutePath: abs, projectId: opts.projectId, projectRoots: rootPaths, entryKind: opts.entryKind, line: opts.line,
       unavailable: opts.jobId ? unavailable.description : undefined },
-    copyAbsolute: abs ? opts.jobId ? unavailable : () => copyTextToClipboard(abs) : null,
-    copyRelative: rel ? () => copyTextToClipboard(rel) : null,
+    copyAbsolute: abs ? opts.jobId ? unavailable : () => copyToClipboard(abs) : null,
+    copyRelative: rel ? () => copyToClipboard(rel) : null,
     absoluteTestId: "path-menu-copy-path",
     relativeTestId: "path-menu-copy-relative-path",
     addToChat: chatRef ? {
