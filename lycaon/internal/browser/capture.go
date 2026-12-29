@@ -214,12 +214,7 @@ func navigateInject(ctx context.Context, page *rod.Page, targetURL, origin strin
 	if _, err := page.EvalOnNewDocument(CaptureCoverageProbeJS); err != nil {
 		return fmt.Errorf("install coverage probe: %w", err)
 	}
-	if _, err := page.EvalOnNewDocument(`(() => {
-  const install = () => { ` + SemanticDriverJS + ` };
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", install, {once: true});
-  } else install();
-})()`); err != nil {
+	if _, err := page.EvalOnNewDocument(SemanticDriverJS); err != nil {
 		return fmt.Errorf("install navigation driver: %w", err)
 	}
 	if err := page.Navigate(targetURL); err != nil {
