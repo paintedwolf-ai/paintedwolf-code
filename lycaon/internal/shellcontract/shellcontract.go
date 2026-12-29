@@ -45,6 +45,9 @@ type Contract struct {
 	// ShutdownBudgetSeconds is the engine's worst-case ordered shutdown; the
 	// shell's graceful-stop wait must exceed it.
 	ShutdownBudgetSeconds int `json:"shutdown_budget_seconds"`
+	// APITokenMaxBytes bounds the length-prefixed API bearer token exchanged on
+	// stdin between desktop shell and engine.
+	APITokenMaxBytes int `json:"api_token_max_bytes"`
 	// StartupFailureCodes are the closed structured failure codes emitted on
 	// the startup protocol.
 	StartupFailureCodes StartupFailureCodes `json:"startup_failure_codes"`
@@ -55,6 +58,9 @@ var Values = func() Contract {
 	var value Contract
 	if err := json.Unmarshal(contractJSON, &value); err != nil {
 		panic(err)
+	}
+	if value.APITokenMaxBytes <= 0 {
+		panic(fmt.Sprintf("shellcontract: invalid api_token_max_bytes %d", value.APITokenMaxBytes))
 	}
 	seen := make(map[string]struct{}, 7)
 	for _, code := range value.StartupFailureCodes.All() {
