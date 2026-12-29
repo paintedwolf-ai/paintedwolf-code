@@ -24,7 +24,8 @@ class ReadyScopeTests(unittest.TestCase):
             stack.enter_context(patch('ci_policy.impact.go_scope', return_value=selected))
             stack.enter_context(patch('coverage_changes.go_changed_files', return_value=list(changed)))
             stack.enter_context(patch('coverage_changes.go_packages', return_value=metadata))
-            stack.enter_context(patch('coverage_changes.exempt_packages', return_value=['internal/exempt']))
+            stack.enter_context(patch('coverage_changes.exempt_packages',
+                                      return_value=frozenset({'github.com/lycaon/lycaon/internal/exempt'})))
             stack.enter_context(patch.object(ready_scope, 'catalog', return_value=data))
             return ready_scope.short_phases({'full': selected is None, 'paths': list(changed)})
 
