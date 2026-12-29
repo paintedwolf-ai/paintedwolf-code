@@ -30,6 +30,12 @@ func TestOptionsSelectionValidText(t *testing.T) {
 		"---\nstatus: approved\ncriterion: minimal surface\nwinner: package function\n---\nrationale\n",
 		"---\nwinner: package function\n---\nrationale\n",
 		"---\ncriterion: minimal surface\n---\nrationale\n",
+		"---\ncriterion: minimal surface\nwinner: null\n---\nrationale\n",
+		"---\ncriterion: null\nwinner: package function\n---\nrationale\n",
+		"---\ncriterion: minimal surface\nwinner:\n  - a\n  - b\n---\nrationale\n",
+		"---\ncriterion:\n  - a\nwinner: package function\n---\nrationale\n",
+		"---\ncriterion: \"   \"\nwinner: package function\n---\nrationale\n",
+		"---\ncriterion: minimal surface\nwinner: \"\"\n---\nrationale\n",
 	} {
 		if OptionsSelectionValidText(invalid) {
 			t.Fatalf("incomplete Options selection accepted: %q", invalid)

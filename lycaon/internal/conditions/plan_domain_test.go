@@ -192,3 +192,21 @@ func TestPlanAwaitingApprovalFollowsThePhaseDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanSectionParsingRequiresWholeHeadingsAndNonEmptyBodies(t *testing.T) {
+	if got := conditions.PlanSectionContent("### Goal\nnot an h2\n", "## Goal"); got != "" {
+		t.Fatalf("H3 heading matched H2 Goal: %q", got)
+	}
+	if got := conditions.PlanSectionContent("## Goalpost\nnot goal\n", "## Goal"); got != "" {
+		t.Fatalf("prefix heading matched Goal: %q", got)
+	}
+	if !conditions.PlanSectionMissing("## Goal\n## Assumptions\nfilled\n", "## Goal") {
+		t.Fatal("empty ## Goal followed immediately by ## Assumptions must be missing")
+	}
+	if conditions.PlanSectionMissing("## Scope\nbounded change\n", "## Plan implementation scope", "## Scope") {
+		t.Fatal("accepted alias ## Scope with body must satisfy section")
+	}
+	if !conditions.PlanSectionMissing("### Goal\nbody\n## Goalpost\nbody\n", "## Goal") {
+		t.Fatal("neither ### Goal nor ## Goalpost may satisfy ## Goal")
+	}
+}

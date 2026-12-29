@@ -30,7 +30,8 @@ func OptionsSelectionValidText(content string) bool {
 	}
 	meta, _ := blueprintfile.SplitMarkdownFrontmatter(content)
 	for _, key := range []string{"criterion", "winner"} {
-		if raw, ok := meta[key]; !ok || strings.TrimSpace(fmt.Sprint(raw)) == "" {
+		val, ok := meta[key].(string)
+		if !ok || strings.TrimSpace(val) == "" {
 			return false
 		}
 	}

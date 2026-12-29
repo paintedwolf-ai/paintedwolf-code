@@ -66,53 +66,101 @@ func PlanStubMissingRequired(text string) []string {
 	return missing
 }
 
+type planSection struct {
+	heading string
+	body    string
+}
+
+func normalizeHeading(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "## ") && !strings.HasPrefix(trimmed, "###") {
+		title := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
+		if title == "" {
+			return "", false
+		}
+		return "## " + title, true
+	}
+	if strings.HasPrefix(trimmed, "# ") && !strings.HasPrefix(trimmed, "##") {
+		title := strings.TrimSpace(strings.TrimPrefix(trimmed, "# "))
+		if title == "" {
+			return "", false
+		}
+		return "# " + title, true
+	}
+	return "", false
+}
+
+// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass.
+func parsePlanSections(text string) []planSection {
+	var sections []planSection
+	var currentHeading string
+	var bodyLines []string
+	flush := func() {
+		if currentHeading == "" {
+			return
+		}
+		sections = append(sections, planSection{
+			heading: currentHeading,
+			body:    strings.TrimSpace(strings.Join(bodyLines, "\n")),
+		})
+		bodyLines = nil
+	}
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if heading, ok := normalizeHeading(line); ok {
+			flush()
+			currentHeading = heading
+			continue
+		}
+		if currentHeading != "" {
+			bodyLines = append(bodyLines, line)
+		}
+	}
+	flush()
+	return sections
+}
+
 // MarkdownH2Headings returns non-empty ## headings present in markdown (ATX H2 only).
 func MarkdownH2Headings(text string) []string {
 	var out []string
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
-			continue
+	for _, sec := range parsePlanSections(text) {
+		if strings.HasPrefix(sec.heading, "## ") {
+			out = append(out, sec.heading)
 		}
-		h := strings.TrimSpace(strings.TrimPrefix(line, "## "))
-		if h == "" {
-			continue
-		}
-		out = append(out, "## "+h)
 	}
 	return out
 }
 
-// PlanSectionContent returns the trimmed body under a heading.
+// PlanSectionContent returns the trimmed body under an exact H1/H2 heading line.
 func PlanSectionContent(text, heading string) string {
-	idx := strings.Index(text, heading)
-	if idx < 0 {
+	want, ok := normalizeHeading(heading)
+	if !ok {
 		return ""
 	}
-	rest := text[idx+len(heading):]
-	if nl := strings.Index(rest, "\n"); nl >= 0 {
-		rest = rest[nl+1:]
-	}
-	end := len(rest)
-	for _, h := range []string{"\n## ", "\n# "} {
-		if i := strings.Index(rest, h); i >= 0 && i < end {
-			end = i
+	for _, sec := range parsePlanSections(text) {
+		if sec.heading == want {
+			return sec.body
 		}
 	}
-	return strings.TrimSpace(rest[:end])
+	return ""
 }
 
 // PlanSectionMissing reports whether every listed heading is absent or empty.
 func PlanSectionMissing(text string, headings ...string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" {
+	if strings.TrimSpace(text) == "" {
 		return true
 	}
+	accepted := make(map[string]struct{}, len(headings))
 	for _, heading := range headings {
-		if !strings.Contains(text, heading) {
-			continue
+		if norm, ok := normalizeHeading(heading); ok {
+			accepted[norm] = struct{}{}
 		}
-		if PlanSectionContent(text, heading) != "" {
+	}
+	if len(accepted) == 0 {
+		return true
+	}
+	for _, sec := range parsePlanSections(text) {
+		if _, ok := accepted[sec.heading]; ok && sec.body != "" {
 			return false
 		}
 	}
