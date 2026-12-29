@@ -45,13 +45,15 @@ def _empty_deb_receipt(receipt: dict, directory: Path) -> dict:
         gz = packages_path.with_name("Packages.gz")
         gz_bytes = gzip.compress(b"", mtime=0)
         gz.write_bytes(gz_bytes)
+        for algo in ("SHA256", "SHA512"):
+            by_hash = packages_path.parent / "by-hash" / algo
+            for stale in list(by_hash.iterdir()):
+                stale.unlink()
         for path in (packages_path, gz):
             raw = path.read_bytes()
             for algo in ("SHA256", "SHA512"):
                 digest_hex = hashlib.new(algo.lower(), raw).hexdigest()
                 by_hash = packages_path.parent / "by-hash" / algo
-                for stale in list(by_hash.iterdir()):
-                    stale.unlink()
                 (by_hash / digest_hex).write_bytes(raw)
     release_path = next(directory.glob("dists/*/Release"))
     lines = []
@@ -420,8 +422,10 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
                 patch.object(repository_remote.subprocess, "check_output", side_effect=fake_check_output),
                 patch.object(repository_remote.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
             ):
-                with self.assertRaisesRegex(ValueError, "cases|generations|scope|shape"):
+                with self.assertRaises(SystemExit) as ctx:
                     repository_remote.main()
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertFalse(receipt_out.exists())
 
 
 class LowReportedControlsTests(unittest.TestCase):
