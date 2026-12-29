@@ -1,7 +1,11 @@
+// @vitest-environment jsdom
+import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNoticeStore } from "../notices/notice-store.ts";
 import { createAttentionStore } from "../store/attention-store.ts";
 import { createRecentsStore } from "../store/recents-store.ts";
+import { createAppStore } from "../store/app-state.ts";
+import { createTranscriptViewportController } from "../chat/stream/transcript-viewport.tsx";
 import {
   clearComposerDraft,
   composerDraftForSession,
@@ -163,6 +167,68 @@ describe("entity retire", () => {
     expect(
       Object.keys(getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession ?? {}),
     ).toEqual(["other-chat"]);
+  });
+
+  it("does not re-save a mounted chat viewport when closing after project or chat retirement", async () => {
+    const notices = createNoticeStore();
+    const { bus } = attentionBus();
+    const attention = createAttentionStore(() => null, bus);
+    const recents = createRecentsStore();
+    const retire = createEntityRetire({ notices, attention, recents });
+
+    const mountOpenChat = (projectId: string, sessionId: string) => {
+      const stream = document.createElement("div");
+      document.body.appendChild(stream);
+      let unbind = () => {};
+      const dispose = createRoot((d) => {
+        const controller = createTranscriptViewportController({
+          projectId: () => projectId,
+          sessionId: () => sessionId,
+        });
+        controller.attachStream(stream);
+        controller.activateSession(sessionId);
+        unbind = controller.bindRuntime({
+          client: () => undefined,
+          appStore: createAppStore(),
+          sessionId: () => sessionId,
+          tabOpen: () => false,
+          panelRetracted: () => false,
+          panelHeightPx: () => 0,
+          onPanelRetractedChange: () => {},
+        });
+        controller.saveSession();
+        return d;
+      });
+      return () => {
+        unbind();
+        dispose();
+        stream.remove();
+      };
+    };
+
+    // 1. Delete project while one of its chats is open, then close the view.
+    const closeProjectChat = mountOpenChat("p1", "open-p1-chat");
+    const closeOtherProjectChat = mountOpenChat("p2", "open-p2-chat");
+    await Promise.resolve();
+    expect(getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession["open-p1-chat"]?.projectId).toBe("p1");
+
+    retire.project("p1");
+    closeProjectChat();
+    await Promise.resolve();
+
+    const afterProjectDelete = getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession ?? {};
+    expect(afterProjectDelete["open-p1-chat"]).toBeUndefined();
+    expect(Object.values(afterProjectDelete).some((s) => s.projectId === "p1")).toBe(false);
+    expect(afterProjectDelete["open-p2-chat"]).toBeDefined();
+
+    // 2. Delete a single chat while its view is open, then close the view.
+    retire.session({ projectId: "p2", sessionId: "open-p2-chat" });
+    closeOtherProjectChat();
+    await Promise.resolve();
+
+    expect(
+      getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession["open-p2-chat"],
+    ).toBeUndefined();
   });
 });
 

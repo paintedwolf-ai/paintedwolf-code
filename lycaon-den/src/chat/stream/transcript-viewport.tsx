@@ -29,6 +29,7 @@ import { TAB_PANEL_TRANSITION_MS } from "../../components/chatview/tabs.ts";
 import { createTranscriptPaging } from "../transcript/layout/transcript-load-more.ts";
 import type { TranscriptReadingPosition } from "../transcript/layout/transcript-virtualizer.ts";
 import {
+  onTranscriptViewportRetired,
   persistTranscriptViewportSnapshot,
   transcriptViewportOpenKeys,
   transcriptViewportSnapshot,
@@ -108,6 +109,7 @@ export function createTranscriptViewportController(opts: {
   let restoreLoading = false;
   let runtimeBound = false;
   let activeSessionId = "";
+  let retiredSessionId: string | null = null;
   let sessionGeneration = 0;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let savePendingAfterMotion = false;
@@ -138,6 +140,8 @@ export function createTranscriptViewportController(opts: {
   /** Drops older pages cut off by a gap so the live tail is presented again. */
   let closeHistoryGap = () => {};
   const scheduleSave = () => {
+    const id = (activeSessionId || opts.sessionId()).trim();
+    if (retiredSessionId && retiredSessionId === id) return;
     if (disclosureMotion) {
       savePendingAfterMotion = true;
       clearTimeout(saveTimer);
@@ -309,6 +313,7 @@ export function createTranscriptViewportController(opts: {
         restoreLoading = false;
       }
       activeSessionId = next;
+      if (retiredSessionId !== next) retiredSessionId = null;
       controller.clearNavigationDisclosures();
       if (preserveCurrent) {
         controller.saveSession(next);
@@ -333,6 +338,7 @@ export function createTranscriptViewportController(opts: {
       if (!id) return;
       clearTimeout(saveTimer);
       saveTimer = undefined;
+      if (retiredSessionId === id) return;
       const saved = following() ? null : (pendingRestore ?? position);
       const projectId = opts.projectId?.()?.trim() || undefined;
       persistTranscriptViewportSnapshot(id, {
@@ -451,6 +457,18 @@ export function createTranscriptViewportController(opts: {
         }),
         subscribeStreamScroll(target, onScroll),
         onShellLayoutSettled(settleLayout),
+        onTranscriptViewportRetired((retired) => {
+          const currentSession = (activeSessionId || opts.sessionId()).trim();
+          const currentProject = opts.projectId?.()?.trim() || "";
+          if (
+            (retired.sessionId && retired.sessionId === currentSession) ||
+            (retired.projectId && retired.projectId === currentProject)
+          ) {
+            retiredSessionId = currentSession || null;
+            clearTimeout(saveTimer);
+            saveTimer = undefined;
+          }
+        }),
         stopPresentationWatch,
       ];
       applyPendingRestore();

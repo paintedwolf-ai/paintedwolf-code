@@ -14,6 +14,21 @@ const TRANSCRIPT_VIEWPORT_WINDOW_CAP = 8;
 const TRANSCRIPT_VIEWPORT_SESSION_CAP = 24;
 const TRANSCRIPT_VIEWPORT_DISCLOSURE_CAP = 128;
 
+type TranscriptViewportRetirement = { sessionId?: string; projectId?: string };
+const retirementListeners = new Set<(target: TranscriptViewportRetirement) => void>();
+
+/** Observes session and project retirements so open views do not re-save on close. */
+export function onTranscriptViewportRetired(
+  listener: (target: TranscriptViewportRetirement) => void,
+): () => void {
+  retirementListeners.add(listener);
+  return () => retirementListeners.delete(listener);
+}
+
+function notifyViewportRetirement(target: TranscriptViewportRetirement): void {
+  for (const listener of [...retirementListeners]) listener(target);
+}
+
 let windowLabel = "main";
 
 export async function resolveTranscriptViewportWindowLabel(): Promise<void> {
@@ -186,8 +201,10 @@ function sameSnapshot(
 /** A deleted chat keeps no saved position in any window. */
 export function forgetTranscriptViewport(sessionId: string): void {
   const id = sessionId.trim();
+  if (!id) return;
+  notifyViewportRetirement({ sessionId: id });
   const current = getAppStateSnapshot().transcriptViewport;
-  if (!id || !current) return;
+  if (!current) return;
   let changed = false;
   const byWindow: DenTranscriptViewportState["byWindow"] = {};
   for (const [label, row] of Object.entries(current.byWindow)) {
@@ -210,8 +227,10 @@ export function forgetTranscriptViewport(sessionId: string): void {
 /** A deleted project keeps no saved chat scroll positions in any window. */
 export function forgetTranscriptViewportsForProject(projectId: string): void {
   const id = projectId.trim();
+  if (!id) return;
+  notifyViewportRetirement({ projectId: id });
   const current = getAppStateSnapshot().transcriptViewport;
-  if (!id || !current) return;
+  if (!current) return;
   let changed = false;
   const byWindow: DenTranscriptViewportState["byWindow"] = {};
   for (const [label, row] of Object.entries(current.byWindow)) {
