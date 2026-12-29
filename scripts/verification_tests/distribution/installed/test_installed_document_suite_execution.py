@@ -131,7 +131,7 @@ class RecoveryTests(unittest.TestCase):
                 if kind == b"IDAT":
                     idat.extend(chunk)
                 offset += 12 + length
-            self.assertGreater(len(zlib.decompress(bytes(idat))), 4097)
+            self.assertEqual(len(zlib.decompress(bytes(idat))), 1 + (4097 + 7) // 8)
             manifest.write_text('{"engine_tag":""}')
             with self.assertRaises(ValueError):
                 recovery.verify(ui,None,{"install_root":root},[])

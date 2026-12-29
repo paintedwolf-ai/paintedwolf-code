@@ -89,7 +89,8 @@ class WorkflowEvidenceTests(unittest.TestCase):
             real_submit()
 
         self.turn.submit = submit_unrelated_command
-        self.assertFalse(self.exercise()[0])
+        with self.assertRaisesRegex(ValueError, "no matching durable result"):
+            self.exercise()
 
     def test_missing_or_ambiguous_run_is_not_accepted(self):
         self.db.execute("INSERT INTO workflow_runs SELECT * FROM workflow_runs")
