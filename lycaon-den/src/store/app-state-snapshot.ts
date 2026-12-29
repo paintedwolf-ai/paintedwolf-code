@@ -2,6 +2,7 @@ import {
   EMPTY_APP_STATE_V1,
   type AppStatePatch,
   type DenAppStateV1,
+  type DenDisplayPrefs,
 } from "../../shared/app-state-types.ts";
 import { loadAppState, patchAppState } from "../platform/persistence/app-state.ts";
 
@@ -12,11 +13,30 @@ const APP_STATE_WRITE_DEBOUNCE_MS = 250;
 const APP_STATE_WRITE_MAX_DELAY_MS = 2_000;
 
 let pendingPatch: AppStatePatch | null = null;
+let inFlightPatch: AppStatePatch | null = null;
 let flushing: Promise<void> | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let firstQueuedAt = 0;
 let waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
 let retryBlocked = false;
+let queuedDuringFlush = false;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function mergePendingPatches(
+  older: AppStatePatch | null,
+  newer: AppStatePatch | null,
+): AppStatePatch | null {
+  if (!older) return newer;
+  if (!newer) return older;
+  const merged: AppStatePatch = { ...older, ...newer };
+  if (isRecord(older.display) && isRecord(newer.display)) {
+    merged.display = { ...older.display, ...newer.display } as DenDisplayPrefs;
+  }
+  return merged;
+}
 
 /** In-memory app state shared by every store. */
 export function getAppStateSnapshot(): DenAppStateV1 {
@@ -25,7 +45,34 @@ export function getAppStateSnapshot(): DenAppStateV1 {
 
 /** Whether a key's snapshot value may not have reached disk yet. */
 export function appStateUnwritten(key: keyof DenAppStateV1): boolean {
-  return flushing !== null || (pendingPatch !== null && key in pendingPatch);
+  return (
+    (inFlightPatch !== null && key in inFlightPatch) ||
+    (pendingPatch !== null && key in pendingPatch)
+  );
+}
+
+/**
+ * Merges a peer window's `display` broadcast onto the local snapshot without
+ * overwriting display fields that still have an unwritten local edit.
+ */
+export function mergePeerDisplayPatch(
+  current: DenDisplayPrefs | undefined,
+  peer: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...(current ?? {}), ...peer };
+  const inFlightDisplay = inFlightPatch && isRecord(inFlightPatch.display) ? inFlightPatch.display : null;
+  const pendingDisplay = pendingPatch && isRecord(pendingPatch.display) ? pendingPatch.display : null;
+  if (inFlightDisplay) {
+    for (const [k, v] of Object.entries(inFlightDisplay)) {
+      merged[k] = v;
+    }
+  }
+  if (pendingDisplay) {
+    for (const [k, v] of Object.entries(pendingDisplay)) {
+      merged[k] = v;
+    }
+  }
+  return merged;
 }
 
 export function setAppStateSnapshot(next: DenAppStateV1): void {
@@ -39,12 +86,14 @@ export function resetAppStateSnapshotForTests(
   snapshot = next;
   snapshotRevision = 0;
   pendingPatch = null;
+  inFlightPatch = null;
   flushing = null;
   clearTimeout(flushTimer);
   flushTimer = undefined;
   firstQueuedAt = 0;
   waiters = [];
   retryBlocked = false;
+  queuedDuringFlush = false;
 }
 
 export async function loadSharedAppState(): Promise<DenAppStateV1> {
@@ -68,6 +117,11 @@ export function persistAppState(
   for (const key of Object.keys(partial) as (keyof DenAppStateV1)[]) {
     if (key === "version") continue;
     const value = partial[key];
+    if (key === "display" && isRecord(value)) {
+      patch.display = { ...value } as DenDisplayPrefs;
+      next.display = { ...(snapshot.display ?? {}), ...value } as DenDisplayPrefs;
+      continue;
+    }
     // Undefined values become null deletions in the host patch.
     (patch as Record<string, unknown>)[key] = value === undefined ? null : value;
     if (value === undefined) delete next[key];
@@ -77,7 +131,10 @@ export function persistAppState(
   snapshot = next;
   snapshotRevision++;
 
-  pendingPatch = { ...(pendingPatch ?? {}), ...patch };
+  pendingPatch = mergePendingPatches(pendingPatch, patch);
+  if (flushing !== null) {
+    queuedDuringFlush = true;
+  }
   const persisted = new Promise<void>((resolve, reject) => {
     waiters.push({ resolve, reject });
   });
@@ -89,6 +146,8 @@ async function drainPendingPatches(): Promise<void> {
   while (pendingPatch !== null) {
     const patch = pendingPatch;
     pendingPatch = null;
+    inFlightPatch = patch;
+    queuedDuringFlush = false;
     const batchWaiters = waiters;
     waiters = [];
     const revisionAtWrite = snapshotRevision;
@@ -96,12 +155,17 @@ async function drainPendingPatches(): Promise<void> {
     try {
       merged = await patchAppState(patch, snapshot);
     } catch (error) {
-      pendingPatch = { ...patch, ...(pendingPatch ?? {}) };
-      const failed = [...batchWaiters, ...waiters];
-      waiters = [];
-      for (const waiter of failed) waiter.reject(error);
+      inFlightPatch = null;
+      pendingPatch = mergePendingPatches(patch, pendingPatch);
+      for (const waiter of batchWaiters) waiter.reject(error);
+      if (!queuedDuringFlush) {
+        const failed = waiters;
+        waiters = [];
+        for (const waiter of failed) waiter.reject(error);
+      }
       throw error;
     }
+    inFlightPatch = null;
     if (snapshotRevision === revisionAtWrite) {
       snapshot = merged;
     }
@@ -130,7 +194,9 @@ export function flushAppState(): Promise<void> {
   flushing = Promise.resolve()
     .then(() => drainPendingPatches())
     .catch((error) => {
-      retryBlocked = true;
+      if (!queuedDuringFlush) {
+        retryBlocked = true;
+      }
       throw error;
     })
     .finally(() => {

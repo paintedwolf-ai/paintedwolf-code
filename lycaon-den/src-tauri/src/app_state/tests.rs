@@ -190,3 +190,25 @@ fn patch_creates_file_when_absent() {
     assert_eq!(on_disk["recents"], serde_json::json!([]));
 }
 
+#[test]
+fn display_patch_merges_distinct_fields_and_last_write_wins_on_same_field() {
+    let dir = TempDir::new("app-state-display-merge");
+    let first = map(&[("display", serde_json::json!({"diffWordWrap": true}))]);
+    patch_app_state_at(&dir, &first).expect("first window write");
+
+    let second = map(&[("display", serde_json::json!({"diffCollapsed": false}))]);
+    let merged = patch_app_state_at(&dir, &second).expect("second window write");
+    assert_eq!(
+        merged["display"],
+        serde_json::json!({"diffWordWrap": true, "diffCollapsed": false})
+    );
+
+    // Control: updating the same field takes the last write while keeping sibling fields.
+    let third = map(&[("display", serde_json::json!({"diffWordWrap": false}))]);
+    let updated = patch_app_state_at(&dir, &third).expect("same-field overwrite");
+    assert_eq!(
+        updated["display"],
+        serde_json::json!({"diffWordWrap": false, "diffCollapsed": false})
+    );
+}
+

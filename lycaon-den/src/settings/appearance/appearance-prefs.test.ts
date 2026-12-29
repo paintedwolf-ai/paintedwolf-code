@@ -224,4 +224,53 @@ describe("syncAppearanceFromSnapshot", () => {
       document.documentElement.style.getPropertyValue("--den-background"),
     ).toBe(stockLight.tokens.background);
   });
+
+  it("active watcher publishes palette updates on contribution and OS events and respects forced mode and cleanup", async () => {
+    const { onActiveThemeChange, startAppearanceWatch } = await import("./appearance-prefs.ts");
+    const nightshade = customDarkTheme();
+    const observed: string[] = [];
+    const unsubscribe = onActiveThemeChange(() => {
+      observed.push(activeThemePaintKey());
+    });
+
+    setAppStateSnapshot({
+      ...EMPTY_APP_STATE_V1,
+      appearance: { mode: "system", darkTheme: nightshade.id },
+    });
+    syncAppearanceFromSnapshot();
+    const stopWatch = startAppearanceWatch();
+
+    try {
+      observed.length = 0;
+      applyContributionThemeFrame(frameWith(nightshade));
+      expect(observed.length).toBeGreaterThan(0);
+
+      observed.length = 0;
+      reconcileOsColorScheme(true);
+      expect(document.documentElement.dataset.denAppearance).toBe("dark");
+      expect(observed.length).toBeGreaterThan(0);
+
+      observed.length = 0;
+      reconcileOsColorScheme(false);
+      expect(document.documentElement.dataset.denAppearance).toBe("light");
+      expect(observed.length).toBeGreaterThan(0);
+
+      // Forced mode ignores OS scheme transitions while the watcher is active.
+      await setAppearanceMode("dark");
+      observed.length = 0;
+      reconcileOsColorScheme(false);
+      expect(document.documentElement.dataset.denAppearance).toBe("dark");
+      expect(observed).toEqual([]);
+
+      // Stopping the watcher removes OS listeners even in automatic mode.
+      await setAppearanceMode("system");
+      stopWatch();
+      observed.length = 0;
+      reconcileOsColorScheme(true);
+      expect(observed).toEqual([]);
+    } finally {
+      stopWatch();
+      unsubscribe();
+    }
+  });
 });
