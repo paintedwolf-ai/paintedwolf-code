@@ -25,13 +25,16 @@ ln -sfn nested/deep/leaf.txt "${DEST}/symlink-leaf.txt"
 HOSTILE_DIR="$(cd "${DEST}" && pwd -P)"
 
 payload="$(python3 -c 'import json, sys; print(json.dumps({"name": "Hostile", "roots": [{"path": sys.argv[1]}]}))' "${HOSTILE_DIR}")"
-
 resp="$(curl -sf -X POST "${LYCAON_E2E_API_URL}/v1/projects" \
   -H "Authorization: Bearer ${LYCAON_E2E_TOKEN}" \
   -H "Content-Type: application/json" \
   -d "${payload}")"
 
-id="$(printf '%s' "${resp}" | python3 -c 'import json, sys; data = json.load(sys.stdin); val = data.get("id") if isinstance(data, dict) else None; print("" if val is None else val)')"
+id="$(printf '%s' "${resp}" | python3 -c 'import json, sys
+data = json.load(sys.stdin)
+value = data.get("id") if isinstance(data, dict) else None
+if value is not None:
+    print(value)')"
 
 echo "hostile-project: id=${id} path=${HOSTILE_DIR}"
 echo "${resp}"
