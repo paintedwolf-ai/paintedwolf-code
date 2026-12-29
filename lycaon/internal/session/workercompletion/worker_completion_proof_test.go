@@ -100,3 +100,75 @@ func TestBuildWorkerCompletionProofChangedPathsRequireBaseline(t *testing.T) {
 		t.Fatalf("ChangedPaths = %v, want none without leg-start baseline", proof.ChangedPaths)
 	}
 }
+
+func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) {
+	batch := api.Message{
+		Role: api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{
+			{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}},
+			{ID: "tc2", Name: "edit", Args: map[string]any{"path": "src/b.go"}},
+		},
+	}
+	okResult := func(id string) api.Message {
+		return api.Message{
+			Role:       api.MessageRoleTool,
+			ToolCallID: id,
+			Content:    `{"ok":true}`,
+			ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted},
+		}
+	}
+	failedResult := func(id string) api.Message {
+		return api.Message{
+			Role:       api.MessageRoleTool,
+			ToolCallID: id,
+			Content:    `{"error":"denied"}`,
+			ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeFailed},
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		msgs []api.Message
+		want []string
+	}{
+		{
+			name: "success_then_failure",
+			msgs: []api.Message{batch, okResult("tc1"), failedResult("tc2")},
+			want: []string{"write"},
+		},
+		{
+			name: "failure_then_success",
+			msgs: []api.Message{batch, failedResult("tc1"), okResult("tc2")},
+			want: []string{"edit"},
+		},
+		{
+			name: "missing_result",
+			msgs: []api.Message{batch, okResult("tc2")},
+			want: []string{"edit"},
+		},
+		{
+			name: "repeated_result_after_failure",
+			msgs: []api.Message{
+				{
+					Role:      api.MessageRoleAssistant,
+					ToolCalls: []api.ToolCall{{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}}},
+				},
+				failedResult("tc1"),
+				okResult("tc1"),
+			},
+			want: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proof := workercompletion.BuildWorkerCompletionProof(tc.msgs, nil, workercompletion.SourceRevision{})
+			if len(proof.MutationTools) != len(tc.want) {
+				t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
+			}
+			for i := range tc.want {
+				if proof.MutationTools[i] != tc.want[i] {
+					t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
+				}
+			}
+		})
+	}
+}
