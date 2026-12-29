@@ -1086,4 +1086,87 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       vi.useRealTimers();
     }
   });
+
+  it("saves a trailing revert-to-initial edit made during an in-flight save for its own project across project switch and panel close", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveFirst!: (res: ReviewSettingsResponse) => void;
+      const firstSave = new Promise<ReviewSettingsResponse>((resolve) => {
+        resolveFirst = resolve;
+      });
+      const updateReviewSettings = vi
+        .fn()
+        .mockImplementationOnce(() => firstSave)
+        .mockImplementation(
+          async (req: { review_paths?: ReviewSettingsResponse["review_paths"]; expected_revision?: string }): Promise<ReviewSettingsResponse> => ({
+            scope: "project",
+            review_paths: req.review_paths ?? [],
+            owned_review_paths: req.review_paths ?? [],
+            inherited_review_paths: [],
+            revision: "rev-3",
+            merged_from: ["bundled", "project"],
+          }),
+        );
+      const client = stubClient({ updateReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/a.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-1",
+        merged_from: ["bundled", "project"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo-1", is_primary: true }] },
+        { id: "proj-2", roots: [{ id: "root-2", path: "/repo-2", is_primary: true }] },
+      ] as never);
+      const [activeProject, setActiveProject] = createSignal("proj-1");
+
+      render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId={activeProject()}
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      // Edit A -> B and start save 1 for proj-1.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+
+      // While save 1 is in flight, revert back to initial value src/a.ts AND switch to proj-2.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/a.ts" } });
+      flush();
+      setActiveProject("proj-2");
+      flush();
+
+      // Complete save 1 for proj-1 -> trailing revert to src/a.ts must save for proj-1 with rev-2.
+      resolveFirst({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/b.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/b.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-2",
+        merged_from: ["bundled", "project"],
+      });
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(2);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        2,
+        { review_paths: [{ tool: "write", path: "src/a.ts" }], expected_revision: "rev-2" },
+        "proj-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
