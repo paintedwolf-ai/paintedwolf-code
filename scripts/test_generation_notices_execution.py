@@ -94,4 +94,4 @@ class GenerationNoticesTests(unittest.TestCase):
             result = subprocess.run(["bun", str(program), str(csv_path), str(save_root)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             # Each distinct module prefix gets the license text once (2 total, not 1 or 3).
-            self.assertEqual(result.stdout.count("Apache License"), 2)
+            self.assertEqual(result.stdout.count("Version 2.0, January 2004"), 2)
