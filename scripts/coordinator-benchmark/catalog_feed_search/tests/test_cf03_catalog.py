@@ -393,7 +393,10 @@ class TestCF03Families(unittest.TestCase):
             self.assertFalse(summary["all_passed"])
             self.assertEqual(tuple(summary["families"]), expected)
             self.assertEqual(summary["incidents"], [incident])
-            self.assertEqual(manifest["summary"], {"all_passed": False, "families": list(expected)})
+            self.assertEqual(
+                manifest["summary"],
+                {"all_passed": False, "incomplete": False, "verdict": "defect", "families": list(expected)},
+            )
             self.assertEqual(manifest["launch_receipt"]["binary_sha256"], digest)
             self.assertEqual(tuple(manifest["launch_receipt"]["per_family_receipts"]), expected)
             self.assertIn(",".join(expected), manifest["replay_command"])
