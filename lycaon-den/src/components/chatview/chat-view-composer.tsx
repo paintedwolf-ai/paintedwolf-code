@@ -82,14 +82,15 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     pendingAskFeedbackEntry(
       props.appStore.state.messages,
       pendingAsk()?.phase_id,
+      activeRun()?.id,
     ),
   );
   const pendingAskRun = createMemo(() => {
-    const runId = pendingAskEntry()?.runId ?? activeRun()?.id;
-    if (!runId) return undefined;
+    const run = activeRun();
+    if (!run) return undefined;
     return (
-      props.appStore.state.workflowRuns.find((run) => run.id === runId) ??
-      (activeRun()?.id === runId ? activeRun() : undefined)
+      props.appStore.state.workflowRuns.find((candidate) => candidate.id === run.id) ??
+      run
     );
   });
   const pendingAskMeta = createMemo(() => {
@@ -119,15 +120,20 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     return client ? { client } : undefined;
   }, { equals: (previous, next) => previous?.client === next?.client });
 
-  const askDockPhaseId = createMemo(() => {
+  const askDockKey = createMemo(() => {
     const phaseId = (pendingAsk()?.phase_id ?? "").trim();
     if (!phaseId || !props.sessionId || !getLycaonClient()) return null;
-    return phaseId;
+    const runId = (activeRun()?.id ?? "").trim();
+    return `${runId}:${phaseId}`;
   });
   const retainedPendingAskMeta = createMemo<
     ReturnType<typeof pendingAskMeta>
   >((previous) =>
-    retainAskDockMeta(previous, pendingAskMeta(), askDockPhaseId()),
+    retainAskDockMeta(
+      previous,
+      pendingAskMeta(),
+      askDockKey() ? (pendingAsk()?.phase_id ?? "").trim() : null,
+    ),
   );
 
   createEffect(
@@ -362,9 +368,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
             ask={{
               present: () => Boolean(pendingAsk() && props.sessionId),
               children: () => (
-                // Phase changes reset local answer state.
-                <Show when={askDockPhaseId()} keyed>
-                  {(_phaseId) => (
+                // Run or phase changes reset local answer state.
+                <Show when={askDockKey()} keyed>
+                  {(_dockKey) => (
                     <Show when={retainedPendingAskMeta()} keyed>
                       {(dockMeta) => (
                         <AskUserDock

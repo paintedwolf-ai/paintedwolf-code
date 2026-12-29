@@ -150,6 +150,68 @@ describe("pendingAskFeedbackEntry", () => {
       runId: "run-1",
     });
   });
+
+  it("matches the active run and ignores older runs or messages without a run id", () => {
+    const oldRunMsg: Message = {
+      id: "m-run1",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "old run question",
+      workflow_run_id: "run-1",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Old run?",
+        response_type: "single_choice",
+        options: ["old-a", "old-b"],
+      },
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const noRunIdMsg: Message = {
+      id: "m-orphan",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "missing run id",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Orphan?",
+        response_type: "single_choice",
+        options: ["orphan-a"],
+      },
+      created_at: "2026-01-01T00:01:00Z",
+    };
+    const newRunMsg: Message = {
+      id: "m-run2",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "new run question",
+      workflow_run_id: "run-2",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "New run?",
+        response_type: "single_choice",
+        options: ["new-x", "new-y"],
+      },
+      created_at: "2026-01-01T00:02:00Z",
+    };
+
+    // Before run-2's message arrives, neither run-1's message nor a run-less message matches run-2.
+    expect(pendingAskFeedbackEntry([oldRunMsg, noRunIdMsg], "intake", "run-2")).toBeUndefined();
+    // Once run-2's message arrives, it matches run-2.
+    expect(pendingAskFeedbackEntry([oldRunMsg, noRunIdMsg, newRunMsg], "intake", "run-2")).toEqual({
+      meta: newRunMsg.workflow_feedback,
+      entryKey: "m-run2",
+      runId: "run-2",
+    });
+  });
 });
 
 describe("askUserDockMeta", () => {

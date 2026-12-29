@@ -764,4 +764,122 @@ describe("attachment-free workflow answer and approval redirect preservation", (
 
     unmount();
   });
+
+  it("answers the active run instead of an earlier run with the same phase before and after the new message arrives", async () => {
+    const resolveWorkflowDecision = vi.fn().mockResolvedValue({});
+    const { appStore, composer, unmount } = mountChat({
+      client: { resolveWorkflowDecision },
+    });
+
+    const oldRun: WorkflowRun = {
+      ...workflowRun({
+        phase_id: "intake",
+        prompt: "Old run question",
+        response_type: "single_choice",
+        options: ["old-a", "old-b"],
+      }),
+      id: "run-1",
+      revision: 2,
+      status: "failed",
+    };
+    const newRun: WorkflowRun = {
+      ...workflowRun({
+        phase_id: "intake",
+        prompt: "New run question",
+        response_type: "single_choice",
+        options: ["new-x", "new-y"],
+      }),
+      id: "run-2",
+      revision: 5,
+      status: "running",
+    };
+
+    // Earlier run left an unanswered workflow_feedback message for the same phase, plus a message without a run id.
+    appStore.actions.upsertMessage({
+      id: "msg-run-1",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "Old run question",
+      workflow_run_id: "run-1",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Old run question",
+        response_type: "single_choice",
+        options: ["old-a", "old-b"],
+      },
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    appStore.actions.upsertMessage({
+      id: "msg-no-run",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "Orphan question",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Orphan question",
+        response_type: "single_choice",
+        options: ["orphan-a", "orphan-b"],
+      },
+      created_at: "2026-01-01T00:00:30Z",
+    });
+
+    // 1. Before run-2's transcript message arrives: dock shows run-2's options and submits to run-2.
+    appStore.actions.setWorkflowState(SESSION, appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: newRun,
+      workflowRuns: [oldRun, newRun],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+    flush();
+    await waitFor(() => expect(screen.getByTestId("ask-user-dock")).toBeTruthy());
+    expect(screen.queryByLabelText("old-a")).toBeNull();
+    expect(screen.queryByLabelText("orphan-a")).toBeNull();
+    fireEvent.click(screen.getByLabelText("new-x"));
+    flush();
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(1));
+    expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-2", "intake", {
+      expected_revision: 5,
+      choices: ["new-x"],
+      secrets: undefined,
+    });
+
+    // 2. After run-2's transcript message arrives: dock reflects run-2's card and submits to run-2.
+    appStore.actions.upsertMessage({
+      id: "msg-run-2",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "New run card question",
+      workflow_run_id: "run-2",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "New run card question",
+        response_type: "single_choice",
+        options: ["card-x", "card-y"],
+      },
+      created_at: "2026-01-01T00:01:00Z",
+    });
+    flush();
+    await waitFor(() => expect(screen.getByLabelText("card-y")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("card-y"));
+    flush();
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(2));
+    expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-2", "intake", {
+      expected_revision: 5,
+      choices: ["card-y"],
+      secrets: undefined,
+    });
+
+    unmount();
+  });
 });

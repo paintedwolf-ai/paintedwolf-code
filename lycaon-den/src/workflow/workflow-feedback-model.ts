@@ -43,22 +43,26 @@ export function workflowFeedbackComposerPlaceholder(
   return askUserComposerPlaceholder(meta ?? { response_type: "text" });
 }
 
-/** Latest open workflow_feedback message matching the pending phase_id. */
+/** Latest open workflow_feedback message matching the pending phase_id (and runId when provided). */
 export function pendingAskFeedbackEntry(
   messages: readonly Message[] | null | undefined,
   phaseId: string | undefined,
+  runId?: string,
 ): { meta: WorkflowFeedbackMeta; entryKey: string; runId?: string } | undefined {
   const phase = (phaseId ?? "").trim();
   if (!phase || !messages?.length) return undefined;
+  const targetRunId = (runId ?? "").trim();
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     const meta = msg?.workflow_feedback;
     if (!meta || meta.phase_id !== phase) continue;
     if ((meta.answer ?? "").trim()) continue;
+    const msgRunId = (msg.workflow_run_id ?? "").trim();
+    if (targetRunId && msgRunId !== targetRunId) continue;
     return {
       meta,
       entryKey: msg.id,
-      runId: msg.workflow_run_id,
+      runId: msgRunId || undefined,
     };
   }
   return undefined;
