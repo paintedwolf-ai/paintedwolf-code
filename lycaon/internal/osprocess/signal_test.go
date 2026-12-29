@@ -130,7 +130,7 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 func TestRefusedSignalIsNeverDelivered(t *testing.T) {
 	spawnTrap := func(t *testing.T, setsid bool) (*exec.Cmd, io.WriteCloser, *bufio.Scanner, Incarnation) {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", `trap 'echo SIGNALED; exit 42' USR1; echo READY; read _`)
+		cmd := exec.Command("sh", "-c", `trap 'echo SIGNALED; exit 42' USR1; echo READY; read _; exit 0`)
 		if setsid {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		}
