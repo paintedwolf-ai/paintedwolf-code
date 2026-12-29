@@ -76,8 +76,12 @@ func narrativeContainsObserved(narrative string, cite evidence.ObservedCitation,
 			continue
 		}
 		switch cite.Kind {
-		case leakKindURL, leakKindPathLine:
+		case leakKindURL:
 			if strings.Contains(narrative, variant) {
+				return true
+			}
+		case leakKindPathLine:
+			if narrativeContainsPathLineToken(narrative, variant) {
 				return true
 			}
 		default:
@@ -104,14 +108,33 @@ func narrativeContainsPathToken(narrative, path string) bool {
 	if !observedPathEligibleForProse(path) {
 		return false
 	}
-	idx := strings.Index(narrative, path)
-	if idx < 0 {
+	return narrativeContainsBoundedToken(narrative, path, isPathTokenChar)
+}
+
+func narrativeContainsPathLineToken(narrative, token string) bool {
+	if strings.TrimSpace(token) == "" {
 		return false
 	}
-	beforeOK := idx == 0 || !isPathTokenChar(rune(narrative[idx-1]))
-	after := idx + len(path)
-	afterOK := after >= len(narrative) || !isPathTokenChar(rune(narrative[after]))
-	return beforeOK && afterOK
+	return narrativeContainsBoundedToken(narrative, token, isPathTokenChar)
+}
+
+func narrativeContainsBoundedToken(narrative, token string, isTokenChar func(rune) bool) bool {
+	offset := 0
+	for offset <= len(narrative)-len(token) {
+		idx := strings.Index(narrative[offset:], token)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(token)
+		beforeOK := start == 0 || !isTokenChar(rune(narrative[start-1]))
+		afterOK := end >= len(narrative) || !isTokenChar(rune(narrative[end]))
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
 }
 
 func isPathTokenChar(c rune) bool {

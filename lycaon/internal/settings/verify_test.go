@@ -19,7 +19,7 @@ import (
 
 func TestVerifyStoreProjectOverlay(t *testing.T) {
 	dir := t.TempDir()
-	s := &VerifyStore{projectCache: map[string]VerifyConfig{}}
+	s := &VerifyStore{}
 
 	if got := s.VerifyTestCommand(dir); got != "" {
 		t.Fatalf("undeclared = %q want empty", got)
@@ -32,12 +32,55 @@ func TestVerifyStoreProjectOverlay(t *testing.T) {
 		t.Fatalf("declared = %q want normalized ./task check", got)
 	}
 	// A fresh store reloads the persisted overlay.
-	if _, err := os.Stat(filepath.Join(dir, settingsoverlay.DirName(), "verify.yaml")); err != nil {
+	verifyPath := filepath.Join(dir, settingsoverlay.DirName(), "verify.yaml")
+	if _, err := os.Stat(verifyPath); err != nil {
 		t.Fatalf("verify.yaml not written: %v", err)
 	}
-	fresh := &VerifyStore{projectCache: map[string]VerifyConfig{}}
+	fresh := &VerifyStore{}
 	if got := fresh.Get(llm.SettingsScopeProject, dir).Test; got != "./task check" {
 		t.Fatalf("reload = %q want ./task check", got)
+	}
+
+	// Editing the file on disk updates the same store immediately.
+	if err := os.WriteFile(verifyPath, []byte("test: go test ./...\n"), 0o600); err != nil {
+		t.Fatalf("edit verify.yaml: %v", err)
+	}
+	if got := s.Get(llm.SettingsScopeProject, dir).Test; got != "go test ./..." {
+		t.Fatalf("after edit = %q want go test ./...", got)
+	}
+
+	// Deleting the file on disk clears the project override on the same store.
+	if err := os.Remove(verifyPath); err != nil {
+		t.Fatalf("delete verify.yaml: %v", err)
+	}
+	if got := s.Get(llm.SettingsScopeProject, dir).Test; got != "" {
+		t.Fatalf("after delete = %q want empty", got)
+	}
+
+	// Re-save, then break the file on disk: the same store reports the rejection
+	// and refuses to overwrite the broken bytes.
+	if err := s.PutProject(dir, VerifyConfig{Test: "./task check"}); err != nil {
+		t.Fatalf("re-save PutProject: %v", err)
+	}
+	const broken = "test: [unterminated\n"
+	if err := os.WriteFile(verifyPath, []byte(broken), 0o600); err != nil {
+		t.Fatalf("break verify.yaml: %v", err)
+	}
+	if got := s.Get(llm.SettingsScopeProject, dir).Test; got != "" {
+		t.Fatalf("after break = %q want empty", got)
+	}
+	if rej := s.ProjectRejected(dir); len(rej) == 0 {
+		t.Fatalf("expected ProjectRejected after breaking verify.yaml")
+	}
+	if err := s.PutProject(dir, VerifyConfig{Test: "npm test"}); !errors.Is(err, ErrProjectSettingsNeedRepair) {
+		t.Fatalf("PutProject on broken file err = %v want ErrProjectSettingsNeedRepair", err)
+	}
+	raw, err := os.ReadFile(verifyPath)
+	if err != nil {
+		t.Fatalf("read broken verify.yaml: %v", err)
+	}
+	if string(raw) != broken {
+		t.Fatalf("refused PutProject modified bytes: got %q want %q", string(raw), broken)
 	}
 }
 
@@ -99,10 +142,43 @@ func TestDetectVerifyCommandLLM(t *testing.T) {
 	})
 
 	t.Run("parses reply wrapped in prose", func(t *testing.T) {
-		sum := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "Sure! Here you go:\n```json\n{\"command\":\"make test\",\"source\":\"AGENTS.md\"}\n```"}
+		sum := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "Sure! Here you go:\n```json\n{\"command\":\"./task check\",\"source\":\"README.md\"}\n```"}
 		cand, outcome := DetectVerifyCommandLLM(context.Background(), sum, []string{dir})
-		if outcome != VerifyDetectFound || cand.Command != "make test" {
-			t.Fatalf("wrapped reply = (%+v,%v) want make test", cand, outcome)
+		if outcome != VerifyDetectFound || cand.Command != "./task check" || cand.Source != "README.md" {
+			t.Fatalf("wrapped reply = (%+v,%v) want ./task check from README.md", cand, outcome)
+		}
+	})
+
+	t.Run("rejects missing or null command as unavailable", func(t *testing.T) {
+		for _, reply := range []string{`{}`, `{"command":null}`, `{"source":"README.md"}`} {
+			sum := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: reply}
+			if cand, outcome := DetectVerifyCommandLLM(context.Background(), sum, []string{dir}); outcome != VerifyDetectUnavailable {
+				t.Fatalf("reply %s = (%+v,%v) want VerifyDetectUnavailable", reply, cand, outcome)
+			}
+		}
+	})
+
+	t.Run("ignores host-owned dismissed fields from model reply", func(t *testing.T) {
+		sum := llmtest.Summarizer{
+			Structured: compaction.SummaryFormatRequested,
+			Text:       `{"command":"./task check","source":"README.md","dismissed":true,"dismissed_at":"2026-01-01T00:00:00Z"}`,
+		}
+		cand, outcome := DetectVerifyCommandLLM(context.Background(), sum, []string{dir})
+		if outcome != VerifyDetectFound || cand.Dismissed || cand.DismissedAt != "" {
+			t.Fatalf("dismissed fields leaked from model: (%+v,%v)", cand, outcome)
+		}
+	})
+
+	t.Run("rejects invented command or unverified source", func(t *testing.T) {
+		for _, reply := range []string{
+			`{"command":"make test","source":"README.md"}`,
+			`{"command":"./task check","source":"AGENTS.md"}`,
+			`{"command":"make test","source":"AGENTS.md"}`,
+		} {
+			sum := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: reply}
+			if cand, outcome := DetectVerifyCommandLLM(context.Background(), sum, []string{dir}); outcome != VerifyDetectUnavailable {
+				t.Fatalf("invented reply %s = (%+v,%v) want VerifyDetectUnavailable", reply, cand, outcome)
+			}
 		}
 	})
 }
