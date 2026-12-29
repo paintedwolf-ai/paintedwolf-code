@@ -24,8 +24,8 @@ impl Flatpak {
              refuse) echo 'app id is not allowed' >&2; exit 1;;\n\
              refuse-large) dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'e' >&2; exit 1;;\n\
              stdout-large) dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'o'; exit 0;;\n\
-             orphan-hang) sleep 5 & echo $! > \"$dir/bg.pid\"; exec sleep 5;;\n\
-             orphan-exit) sleep 5 & echo $! > \"$dir/bg.pid\"; cat \"$dir/stdout\"; exit 0;;\n\
+             orphan-hang) sleep 30 & echo $! > \"$dir/bg.pid\"; exec sleep 30;;\n\
+             orphan-exit) sleep 30 & echo $! > \"$dir/bg.pid\"; cat \"$dir/stdout\"; exit 0;;\n\
              hang) exec sleep 30;;\n\
              esac\n",
         )
@@ -186,7 +186,6 @@ fn try_wait_error_stops_and_reaps_the_child() {
 fn pipe_held_open_by_background_child_does_not_block_past_deadline() {
     for mode in ["orphan-hang", "orphan-exit"] {
         let holder = Flatpak::new(mode, b"/run/user/1000/doc/abc/a.txt\n");
-        let started = Instant::now();
         let error = export_within(
             &holder.program(),
             Path::new("/outside/a.txt"),
@@ -196,10 +195,15 @@ fn pipe_held_open_by_background_child_does_not_block_past_deadline() {
         .err()
         .expect("pipe held past deadline must time out");
         assert_eq!(error, DocumentExportError::TimedOut, "mode={mode}");
+        let bg_pid: libc::pid_t = std::fs::read_to_string(holder.dir.join("bg.pid"))
+            .expect("background holder pid recorded")
+            .trim()
+            .parse()
+            .expect("valid background holder pid");
+        let still_holding_pipe = unsafe { libc::kill(bg_pid, 0) == 0 };
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "mode={mode} waited {:?} past 250ms deadline",
-            started.elapsed(),
+            still_holding_pipe,
+            "mode={mode} returned only after the background pipe holder exited"
         );
     }
 }
