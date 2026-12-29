@@ -16,6 +16,7 @@ import { cases as leakCases } from "./rules/no-show-accessor-prop-leak.js";
 import { cases as groupCases } from "./rules/no-redeclared-vocab-groups.js";
 import { cases as vocabLiteralCases } from "./rules/no-vocab-literal-comparisons.js";
 import { cases as vocabExhaustiveCases } from "./rules/require-exhaustive-vocab-defaults.js";
+import { cases as clockScopeCases } from "./rules/no-unscoped-real-time-in-tests.js";
 
 const denRoot = path.resolve(import.meta.dirname, "..");
 const failures = [];
@@ -68,6 +69,7 @@ const cases = [
     ["den/no-redeclared-vocab-groups", groupCases],
     ["den/no-vocab-literal-comparisons", vocabLiteralCases],
     ["den/require-exhaustive-vocab-defaults", vocabExhaustiveCases],
+    ["den/no-unscoped-real-time-in-tests", clockScopeCases],
   ].flatMap(([rule, ruleCases]) => ruleCases.map((entry) => ({ ...entry, label: rule, rule }))),
   ...[
     { code: `export const Seed = () => <div class="flex flex-col flex-row" />;`, some: true },
@@ -98,6 +100,26 @@ for (const entry of cases) {
   // A seed may trip its rule more than once; a rule case states its exact count.
   if (entry.some ? found === 0 : found !== entry.errors) {
     failures.push(`${entry.label}: expected ${entry.some ? "an error report" : `${entry.errors} error report(s)`} in ${entry.file}, found ${found}\n    ${entry.code.trim()}`);
+  }
+}
+
+// Verify configured ESLint routing covers every test-code.json path class under Den roots.
+const clockScopeRouteChecks = [
+  { file: "shared/__tests__/clock.ts", active: true },
+  { file: "shared/clock.spec.integration.ts", active: true },
+  { file: "src/clock.test.browser.ts", active: true },
+  { file: "src/test_clock.ts", active: true },
+  { file: "src/testcorpus/clock.ts", active: true },
+  { file: "src/verification_tests/clock.ts", active: true },
+  { file: "e2e/sidecar-cors.spec.ts", active: true },
+  { file: "src/App.tsx", active: false },
+];
+for (const route of clockScopeRouteChecks) {
+  const cfg = await eslint.calculateConfigForFile(path.join(denRoot, route.file));
+  const setting = cfg?.rules?.["den/no-unscoped-real-time-in-tests"];
+  const active = Array.isArray(setting) ? setting[0] !== 0 && setting[0] !== "off" : Boolean(setting && setting !== "off");
+  if (active !== route.active) {
+    failures.push(`den/no-unscoped-real-time-in-tests routing: expected active=${route.active} for ${route.file}, got ${active}`);
   }
 }
 
