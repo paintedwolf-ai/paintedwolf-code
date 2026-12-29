@@ -43,7 +43,7 @@ type ordinaryScanProject struct {
 
 func loadOrdinaryScanProject(t *testing.T) ordinaryScanProject {
 	t.Helper()
-	path := filepath.Join(security.ScanFixtureDir(t), "..", "opengrep-projects", "ordinary-javascript.yaml")
+	path := filepath.Join(security.TestdataDir(t), "opengrep-projects", "ordinary-javascript.yaml")
 	raw, err := os.ReadFile(path)
 	testutil.FailErr(t, "read ordinary project corpus", err)
 	var corpus struct {
