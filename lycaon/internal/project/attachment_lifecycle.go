@@ -87,14 +87,17 @@ func HasPath(projects []Project, path string) bool {
 	})
 }
 
+func hasDotDotSegment(path string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..")
+}
+
 // HasFolder reports whether one of projects has the folder at path as a root,
 // however links spell either. A path that is denied may name any folder, so
 // without a match elsewhere the answer is ErrFolderUnknown.
 func HasFolder(projects []Project, path string) (bool, error) {
-	if HasPath(projects, path) {
-		return true, nil
-	}
-	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(strings.TrimSpace(path)))
+	rawPath := strings.TrimSpace(path)
+	want, resolved := fspath.CanonicalPathOrMissing(rawPath)
+	pathHasDotDot := hasDotDotSegment(rawPath)
 	var unknown string
 	for i := range projects {
 		for _, root := range projects[i].Roots {
@@ -102,7 +105,10 @@ func HasFolder(projects []Project, path string) (bool, error) {
 			if stored == "" {
 				continue
 			}
-			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(stored))
+			if !pathHasDotDot && !hasDotDotSegment(stored) && filepath.Clean(stored) == filepath.Clean(rawPath) {
+				return true, nil
+			}
+			folder, ok := fspath.CanonicalPathOrMissing(stored)
 			switch {
 			case !ok:
 				unknown = stored

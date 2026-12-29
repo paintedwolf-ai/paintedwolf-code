@@ -1,13 +1,21 @@
 package promptsource
 
 import (
+	"crypto/sha256"
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/session/profiles"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/turnguards"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,5 +79,50 @@ func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *test
 	output, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
 	if output != "waiting for program" || !reflect.DeepEqual(got, facts) {
 		t.Fatalf("parked result changed: %q %+v", output, got)
+	}
+}
+
+func TestEnrichToolDoesNotDoubleCountPythonOutsidePathsOrRefusals(t *testing.T) {
+	results := &ToolResults{
+		Policy:   &policyfacts.Service{},
+		Enricher: guidance.NewToolOutputEnricher(&guidance.HintConfig{}, nil, nil),
+		Guards: &turnguards.Service{
+			Feedback:   &policyfeedback.Service{},
+			Profiles:   &profiles.Service{},
+			ToolPolicy: &policyfacts.Service{},
+			Workspace:  &sessionscope.Service{},
+		},
+		WorkerState: workeroutcomes.NewState(workeroutcomes.StatePorts{}),
+	}
+	outside := &guidance.PythonOutsidePaths{
+		Summary: &pythonruntime.OutsidePathSummary{
+			Attempts: 1,
+			Samples: []pythonruntime.OutsidePathSample{
+				{Path: "/etc/secret", PathID: sha256.Sum256([]byte("/etc/secret"))},
+			},
+		},
+		FolderVars: []string{"workspace"},
+	}
+	raised := guidance.ToolResultFacts{
+		Confine: confine.Observation{
+			Applied: true,
+			Refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel,
+				Refusals: []confine.SandboxRefusal{
+					{Operation: "open", Target: "/etc/secret", Count: 1},
+				},
+			},
+		},
+	}.WithPythonOutsidePaths(outside)
+
+	_, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "command output", raised, nil, 0)
+	if got.PythonOutsidePaths == nil || got.PythonOutsidePaths.Summary == nil {
+		t.Fatalf("PythonOutsidePaths lost during EnrichTool: %+v", got)
+	}
+	if got.PythonOutsidePaths.Summary.Attempts != 1 {
+		t.Fatalf("PythonOutsidePaths attempts = %d, want 1", got.PythonOutsidePaths.Summary.Attempts)
+	}
+	if len(got.Confine.Refusals.Refusals) != 1 || got.Confine.Refusals.Refusals[0].Count != 1 {
+		t.Fatalf("Confine.Refusals = %+v, want single refusal with count 1", got.Confine.Refusals)
 	}
 }
