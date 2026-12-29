@@ -51,6 +51,12 @@ def _retain_driver_failure(binding: dict, capability: str, case: str, retained: 
     return retain(binding, capability, case, retained, "failed", reason)
 
 
+def retain_case_timeout(binding: dict, capability: str, case: str, retained: Path, error: CaseTimeBudgetExceeded) -> dict:
+    """Record a case time-budget failure while preserving any partial retained files."""
+    reason = {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget}
+    return _retain_driver_failure(binding, capability, case, retained, reason)
+
+
 def within_budget(budget: int, call):
     def expire(signum, frame):
         raise CaseTimeBudgetExceeded(budget)
@@ -237,8 +243,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
                               if variant_error else execute_case(binding, row["capability"], case, retained))
                 except CaseTimeBudgetExceeded as error:
-                    result = retain(binding, row["capability"], case, retained, "failed",
-                                    {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget})
+                    result = retain_case_timeout(binding, row["capability"], case, retained, error)
                 except CaseFailed as error:
                     failed_case = case if not (retained / row["capability"] / case).exists() else case + "-product-failure"
                     result = retain(binding, row["capability"], failed_case, retained, "failed",

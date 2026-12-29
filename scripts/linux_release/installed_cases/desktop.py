@@ -301,11 +301,14 @@ def diagnostic_main(arguments: list[str]) -> int:
         status = first['status'] if first else transaction['status']
         cases = []
         if first is not None and first['status'] == 'passed':
+            from ..campaign.execution import CaseTimeBudgetExceeded, retain_case_timeout
             binding['first_launch_transaction'] = first
             for capability, case in [('vault', 'wrong-launcher-and-memory'), ('session', 'inhibitor-lifetime'),
                                      ('conversation', 'provider-onboarding'), ('files', 'edit-search-review')]:
                 try:
                     observed = execute_case(binding, capability, case, retained)
+                except CaseTimeBudgetExceeded as error:
+                    observed = retain_case_timeout(binding, capability, case, retained, error)
                 except (OSError, ValueError, TypeError) as error:
                     outcome = 'unverified' if isinstance(error, CaseUnavailable) else 'failed'
                     observed = retain(binding, capability, case, retained, outcome,
