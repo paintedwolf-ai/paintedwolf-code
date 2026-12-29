@@ -319,6 +319,7 @@ func retireTreeStoreLocked(store projectionStore) (bool, func()) {
 	}
 	_ = index.observations.CancelAll()
 	_ = index.checkpoint.Drain()
+	_ = index.compaction.Drain()
 	index.pins.drained = true
 	_ = index.navigation.Drain()
 	return true, index.detachStructuresLocked(true)

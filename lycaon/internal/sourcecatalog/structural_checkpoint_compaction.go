@@ -31,9 +31,8 @@ func structuralCompactionDue(g *structuralGeneration) bool {
 		g.compactionDebtBytes >= g.encodedBytes/structuralCompactionDebtRatio
 }
 
-// compactCheckpointPin rewrites the pinned generation into fresh segments.
-// Copying a tree outlasts the interval between publications, so the copy runs
-// unfenced and the publication gate covers only the catch-up and the install.
+// compactCheckpointPin rewrites the pinned generation into fresh segments
+// through the store's shared compaction.
 func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPin) (*GenerationPin, error) {
 	s.mu.Lock()
 	requested := s.pressureGeneration == pin.Generation && pin.Generation != 0
@@ -44,33 +43,43 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 	if pin.Generation >= headGeneration-1 {
 		return nil, pagedview.ErrBudget
 	}
+	return s.compaction.compact(ctx, s, pin, false)
+}
+
+// run executes one whole-tree compaction and installs it as head.
+// Copying a tree outlasts the interval between publications, so proactive
+// compactions copy unfenced and freeze only for catch-up and install.
+func (c *sharedCompaction) run(ctx context.Context, s *indexStore, pin *GenerationPin, freezeBeforeCopy bool) (int64, error) {
+	if pin.Generation >= headGeneration-1 {
+		return 0, pagedview.ErrBudget
+	}
 	if m := s.structuralMetrics(); m != nil {
 		m.compactionAttempts.Add(1)
 	}
 	var thaw func()
 	var err error
-	if len(pin.value.segments) >= maxPublishedSegments-1 {
+	if freezeBeforeCopy || len(pin.value.segments) >= maxPublishedSegments-1 {
 		thaw, err = s.freezeStructurePublication(ctx)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		defer thaw()
 	}
 	work, err := newStructuralCompaction(ctx, s, pin.value)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer work.close()
 	if thaw == nil {
 		thaw, err = s.freezeStructurePublication(ctx)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		defer thaw()
 	}
 	caught, err := work.catchUp(ctx)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if !caught {
 		if m := s.structuralMetrics(); m != nil {
@@ -79,21 +88,27 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 		// The root moved wider than one catch-up absorbs. The next checkpoint
 		// compacts from a newer generation rather than holding publication open.
 		slog.DebugContext(ctx, "structural compaction outrun", "root", s.root.ID, "generation", pin.Generation)
-		return nil, nil
+		return 0, nil
 	}
 	source := work.source
 	compacted, err := work.seal(ctx)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	compacted.id = source.id + 1
 	release, err := s.acquirePublicationGate(ctx)
 	if err != nil {
 		compacted.close()
-		return nil, err
+		return 0, err
 	}
 	defer release()
-	return s.installCompaction(ctx, source, compacted)
+	replacement, err := s.installCompaction(ctx, source, compacted)
+	if err != nil || replacement == nil {
+		return 0, err
+	}
+	gen := replacement.Generation
+	replacement.Release()
+	return gen, nil
 }
 
 // installCompaction publishes a compacted generation under the publication gate
