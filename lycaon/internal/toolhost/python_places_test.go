@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -79,10 +80,15 @@ func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
 	t.Run("direct_python_populates_outside_paths_and_active_first_folders", func(t *testing.T) {
 		out := &tools.ToolInvocationOut{}
 		tc := baseTC(out)
-		_, err := runner.Run(ctx, map[string]any{
+		raw, err := runner.Run(ctx, map[string]any{
 			"code": "for p in ('/etc/passwd', '/var/log/a.log'):\n    try:\n        open(p)\n    except OSError:\n        pass\n",
 		}, tc)
 		testutil.FailErr(t, "direct python run", err)
+		var resp portablepython.ToolResponse
+		testutil.FailErr(t, "decode direct python response", json.Unmarshal([]byte(raw), &resp))
+		if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stop != nil {
+			t.Fatalf("direct python did not complete cleanly: exit=%d clean=%v stop=%+v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stop, resp.Stderr)
+		}
 		got := out.Facts.PythonOutsidePaths
 		if got.Empty() || got.Summary.Attempts < 2 || len(got.Summary.Samples) != 2 {
 			t.Fatalf("direct python outside paths = %+v", got)
@@ -103,7 +109,7 @@ func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
 			"try:\n    open('/etc/hosts')\nexcept OSError:\n    pass\ntry:\n    open('/opt/extra.txt')\nexcept OSError:\n    pass\n",
 		} {
 			stageOut := &tools.ToolInvocationOut{}
-			_, err := runner.ExecuteCommand(ctx, command.PythonExecutionRequest{
+			res, err := runner.ExecuteCommand(ctx, command.PythonExecutionRequest{
 				ToolCtx:  baseTC(stageOut),
 				Mode:     pythonruntime.ModeCode,
 				Code:     code,
@@ -111,6 +117,9 @@ func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
 				ReadOnly: true,
 			})
 			testutil.FailErr(t, "managed python execute", err)
+			if res.ExitCode != 0 || res.StopCode.String() != "" {
+				t.Fatalf("managed python did not complete cleanly: exit=%d stop=%q msg=%q stderr=%q", res.ExitCode, res.StopCode.String(), res.StopMsg, res.Stderr)
+			}
 			programOut.MergeChild(ctx, stageOut, tools.MergeStageOK)
 		}
 		callOut := &tools.ToolInvocationOut{}

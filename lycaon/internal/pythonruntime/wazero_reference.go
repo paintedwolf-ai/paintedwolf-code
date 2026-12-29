@@ -269,6 +269,16 @@ func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero
 	return compiled, nil
 }
 
+// Prepare compiles and caches the shared module variant without guest time limits.
+func (r *WazeroRuntime) Prepare(ctx context.Context, metered bool) error {
+	if !r.admit() {
+		return ErrRuntimeClosed
+	}
+	defer r.drain.Done()
+	_, err := r.prepareModule(ctx, metered)
+	return err
+}
+
 // Info reports the actual instantiated wazero backend kind.
 func (r *WazeroRuntime) Info() RuntimeInfo {
 	return RuntimeInfo{Backend: r.backend}
