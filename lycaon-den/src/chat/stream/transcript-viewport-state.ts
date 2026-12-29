@@ -67,8 +67,13 @@ function parseSnapshot(value: unknown): DenTranscriptViewportSnapshot | null {
     return null;
   }
   const row = value as Record<string, unknown>;
+  const projectId =
+    typeof row.projectId === "string" && row.projectId.trim()
+      ? row.projectId.trim()
+      : undefined;
   const position = parsePosition(row.position);
   return {
+    ...(projectId ? { projectId } : {}),
     ...(position ? { position } : {}),
     openKeys: cleanOpenKeys(row.openKeys),
     touchedAt:
@@ -160,6 +165,9 @@ function sameSnapshot(
   next: Omit<DenTranscriptViewportSnapshot, "touchedAt">,
 ): boolean {
   if (!current) return false;
+  if ((current.projectId ?? "") !== (next.projectId ?? "")) {
+    return false;
+  }
   if ((current.position?.rowKey ?? "") !== (next.position?.rowKey ?? "")) {
     return false;
   }
@@ -199,6 +207,31 @@ export function forgetTranscriptViewport(sessionId: string): void {
   });
 }
 
+/** A deleted project keeps no saved chat scroll positions in any window. */
+export function forgetTranscriptViewportsForProject(projectId: string): void {
+  const id = projectId.trim();
+  const current = getAppStateSnapshot().transcriptViewport;
+  if (!id || !current) return;
+  let changed = false;
+  const byWindow: DenTranscriptViewportState["byWindow"] = {};
+  for (const [label, row] of Object.entries(current.byWindow)) {
+    const entries = Object.entries(row.bySession);
+    const kept = entries.filter(([, snapshot]) => snapshot.projectId !== id);
+    if (kept.length === entries.length) {
+      byWindow[label] = row;
+      continue;
+    }
+    changed = true;
+    if (kept.length > 0) {
+      byWindow[label] = { ...row, bySession: Object.fromEntries(kept) };
+    }
+  }
+  if (!changed) return;
+  void persistAppStateInBackground({
+    transcriptViewport: Object.keys(byWindow).length > 0 ? { byWindow } : undefined,
+  });
+}
+
 export function persistTranscriptViewportSnapshot(
   sessionId: string,
   snapshot: Omit<DenTranscriptViewportSnapshot, "touchedAt">,
@@ -206,8 +239,10 @@ export function persistTranscriptViewportSnapshot(
   const id = sessionId.trim();
   if (!id) return;
   const current = getAppStateSnapshot().transcriptViewport;
+  const projectId = snapshot.projectId?.trim() || undefined;
   const cleanedSnapshot = {
-    ...snapshot,
+    ...(projectId ? { projectId } : {}),
+    ...(snapshot.position ? { position: snapshot.position } : {}),
     openKeys: cleanOpenKeys(snapshot.openKeys),
   };
   if (

@@ -86,6 +86,7 @@ export function transcriptViewportForSession(
 /** Following pins the live tail; reading preserves a row and its virtual offset. */
 export function createTranscriptViewportController(opts: {
   sessionId: Accessor<string>;
+  projectId?: Accessor<string | undefined>;
 }): TranscriptViewportController {
   const owner = getOwner();
   let stream: HTMLElement | null = null;
@@ -333,7 +334,9 @@ export function createTranscriptViewportController(opts: {
       clearTimeout(saveTimer);
       saveTimer = undefined;
       const saved = following() ? null : (pendingRestore ?? position);
+      const projectId = opts.projectId?.()?.trim() || undefined;
       persistTranscriptViewportSnapshot(id, {
+        ...(projectId ? { projectId } : {}),
         ...(saved ? { position: saved } : {}),
         openKeys: disclosures.userOpenKeys(),
       });

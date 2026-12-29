@@ -136,6 +136,34 @@ describe("entity retire", () => {
     expect(cancelNotificationsForSessions).toHaveBeenCalledWith(["s1"]);
     clearComposerDraft("keep");
   });
+
+  it("forgets saved scroll positions for project chats no longer in recents", async () => {
+    const notices = createNoticeStore();
+    const { bus } = attentionBus();
+    const attention = createAttentionStore(() => null, bus);
+    const recents = createRecentsStore();
+    await recents.replaceRecents([
+      { projectId: "p2", sessionId: "other-chat", title: "active other project" },
+    ]);
+
+    persistTranscriptViewportSnapshot("old-p1-chat", {
+      projectId: "p1",
+      position: { rowKey: "row-42", rowOffsetPx: 120 },
+      openKeys: [],
+    });
+    persistTranscriptViewportSnapshot("other-chat", {
+      projectId: "p2",
+      position: { rowKey: "row-7", rowOffsetPx: 12 },
+      openKeys: [],
+    });
+
+    createEntityRetire({ notices, attention, recents }).project("p1");
+    await Promise.resolve();
+
+    expect(
+      Object.keys(getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession ?? {}),
+    ).toEqual(["other-chat"]);
+  });
 });
 
 function attentionBus() {
