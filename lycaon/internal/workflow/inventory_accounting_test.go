@@ -4,19 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"fmt"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workflowFakeInventory struct {
+	scanbase.ScanCoordinator
 	run []api.CodeScan
 }
 
@@ -31,6 +45,10 @@ func (f workflowFakeInventory) Scan(_ context.Context, id string) (*api.CodeScan
 		}
 	}
 	return nil, nil
+}
+
+func (f workflowFakeInventory) Get(ctx context.Context, id string) (*api.CodeScan, error) {
+	return f.Scan(ctx, id)
 }
 
 func TestInventoryPreviewChecksEveryLocation(t *testing.T) {
@@ -191,5 +209,132 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ScanInventoryStale {
 			t.Errorf("%s: stale revision err = %v", tc.name, err)
 		}
+	}
+}
+
+type testNoFullScans struct{}
+
+func (testNoFullScans) RequestFull(context.Context, string, []string, api.ScanTrigger, scanbase.FullScanContext) (scanbase.FullPass, error) {
+	return scanbase.FullPass{}, errors.New("not used")
+}
+
+// With 65 unaccounted groups, the refusal reports omitted rows and omitted ids
+// via real host next-steps, and following the advised scan_query accounting and
+// groups calls finds the 65th group id and its full row.
+func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
+	mgr, run, dir := startInventoryReview(t)
+	const total = 65
+	findings := make([]api.SecurityFinding, 0, total)
+	for i := range total {
+		findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
+			DriverID:  "sast",
+			RuleID:    fmt.Sprintf("rule-%03d", i),
+			Level:     api.FindingLevelHigh,
+			Locations: []api.SecurityFindingLocation{{URI: fmt.Sprintf("src/file_%03d.go", i), StartLine: i + 1}},
+		}))
+	}
+	scans := []api.CodeScan{{ID: "scan-65", ScannerID: "sast", Status: api.CodeScanStatusComplete, Findings: findings}}
+	ledger := workflowFakeInventory{run: scans}
+	mgr.Coverage.Inventory = ledger
+
+	groups := scanfindings.InventoryGroups(scanfindings.InventoryFindings(scans))
+	if len(groups) != total {
+		t.Fatalf("inventory groups = %d, want %d", len(groups), total)
+	}
+	issue := &runstate.InventoryIssue{
+		ReportDocumentIssue: guidance.ReportDocumentIssue{
+			Code:   policycode.SubmitVerdictInventoryUnaccounted,
+			Reason: fmt.Sprintf("%d of %d scanner groups have no assessment and no set-aside", total, total),
+			Count:  total,
+		},
+		Unaccounted: groups,
+	}
+	details := issue.Details()
+	listedIDs := details["unaccounted_group_ids"].([]string)
+	if len(listedIDs) != 64 || details["unaccounted_omitted"] != 1 || details["unaccounted_groups_omitted"] != 41 {
+		t.Fatalf("unexpected bounds: ids=%d omitted=%v rows_omitted=%v", len(listedIDs), details["unaccounted_omitted"], details["unaccounted_groups_omitted"])
+	}
+	omittedGroup := groups[64]
+
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load stock hints", err)
+	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "schemas"))
+	testutil.FailErr(t, "oar.NewLoader", err)
+	rs, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "LoadEffectivePolicy", err)
+
+	data := map[string]any{
+		"rejection_code":   policycode.SubmitVerdictInventoryUnaccounted.String(),
+		"rejection_reason": issue.Reason,
+	}
+	for k, v := range details {
+		data[k] = v
+	}
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"scan_query"}))
+	rendered := guidance.EnvelopeHintMessage(ctx, hints, tools.HintNextStepsResolver(rs), policycode.SubmitVerdictInventoryUnaccounted.String(), data)
+	if strings.Contains(rendered, "Account for exactly the listed ids") {
+		t.Fatalf("refusal must not say 'Account for exactly the listed ids' when ids are omitted:\n%s", rendered)
+	}
+	for _, want := range []string{"41 rows omitted", `view="accounting"`, `view="groups"`, "scan_ids"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("refusal missing %q:\n%s", want, rendered)
+		}
+	}
+
+	reg := tools.NewDefaultRegistry()
+	scanners := &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}
+	testutil.FailErr(t, "register scan tools", scantoolapi.RegisterScanTools(reg, ledger, scantoolapi.ResultViews{}, scanners, testNoFullScans{}, nil, nil, mgr.Inventory))
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: run.SessionID, ProjectID: run.ProjectID},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "root"},
+	}
+
+	// 1. Advised accounting call finds the 65th omitted group id as unaccounted with candidate=false.
+	accRaw, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids": []any{"scan-65"},
+		"view":     "accounting",
+		"limit":    100,
+	}, tctx)
+	testutil.FailErr(t, "scan_query accounting", err)
+	var accResp struct {
+		Groups []struct {
+			ID        string `json:"id"`
+			Status    string `json:"status"`
+			Candidate bool   `json:"candidate"`
+		} `json:"groups"`
+	}
+	testutil.FailErr(t, "decode accounting", json.Unmarshal([]byte(accRaw), &accResp))
+	foundAccounting := false
+	for _, g := range accResp.Groups {
+		if g.ID == omittedGroup.ID && g.Status == "unaccounted" && !g.Candidate {
+			foundAccounting = true
+			break
+		}
+	}
+	if !foundAccounting {
+		t.Fatalf("accounting view did not return 65th group %q as unaccounted with candidate=false", omittedGroup.ID)
+	}
+
+	// 2. Advised groups call returns the 65th group's full row (scanner, rule, locations).
+	grpRaw, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids": []any{"scan-65"},
+		"view":     "groups",
+		"limit":    100,
+	}, tctx)
+	testutil.FailErr(t, "scan_query groups", err)
+	var grpResp struct {
+		Groups []scanfindings.FindingGroup `json:"groups"`
+	}
+	testutil.FailErr(t, "decode groups", json.Unmarshal([]byte(grpRaw), &grpResp))
+	foundRow := false
+	for _, g := range grpResp.Groups {
+		if g.ID == omittedGroup.ID && g.Scanner == omittedGroup.Scanner && g.RuleID == omittedGroup.RuleID && len(g.Locations) > 0 {
+			foundRow = true
+			break
+		}
+	}
+	if !foundRow {
+		t.Fatalf("groups view did not return full row for 65th group %q", omittedGroup.ID)
 	}
 }
