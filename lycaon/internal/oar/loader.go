@@ -147,6 +147,16 @@ func (l *Loader) LoadDir(dir extpacks.Source) (*RuleSet, error) {
 	return l.LoadDirTier(dir, TierBuiltin, dir.String())
 }
 
+// LoadFile compiles and links one policy file as tier:builtin without loading
+// sibling files in its directory.
+func (l *Loader) LoadFile(file extpacks.Source) (*RuleSet, error) {
+	entries, err := hintregistry.LoadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	return l.loadEntries(entries, TierBuiltin, file.String())
+}
+
 // LoadEffectivePolicy loads policy units from every contributing extension
 // pack — stock and installed — through the process catalog (resolving
 // committed device state when none is active yet).

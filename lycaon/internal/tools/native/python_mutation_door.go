@@ -240,6 +240,15 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
+	if req.Mode.IsDir() {
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "dir:moved",
+			},
+		}, nil
+	}
 	f, err := fseffect.OpenRead(to.Location)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err

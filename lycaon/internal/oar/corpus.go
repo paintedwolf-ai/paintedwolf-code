@@ -223,6 +223,30 @@ func checkFixtureShape(raw []byte) error {
 			}
 		}
 	}
+	var expected map[string]json.RawMessage
+	if err := json.Unmarshal(top["expected"], &expected); err != nil {
+		return fmt.Errorf("[OAR-CONF-15] fixture expected: %w", err)
+	}
+	if rawCopy, ok := expected["copy"]; ok {
+		if strings.TrimSpace(string(rawCopy)) != "null" {
+			var copyObj map[string]any
+			if err := json.Unmarshal(rawCopy, &copyObj); err != nil || copyObj == nil {
+				return fmt.Errorf("[OAR-CONF-15] fixture expected.copy must be an object or null")
+			}
+		}
+	}
+	if rawCounters, ok := expected["counters"]; ok {
+		var rulesObj map[string]json.RawMessage
+		if err := json.Unmarshal(rawCounters, &rulesObj); err != nil || rulesObj == nil {
+			return fmt.Errorf("[OAR-CONF-15] fixture expected.counters must be an object")
+		}
+		for ruleName, rawRuleCounters := range rulesObj {
+			var vals map[string]any
+			if err := json.Unmarshal(rawRuleCounters, &vals); err != nil || vals == nil {
+				return fmt.Errorf("[OAR-CONF-15] fixture expected.counters.%s must be an object", ruleName)
+			}
+		}
+	}
 	return nil
 }
 
@@ -277,6 +301,10 @@ func (cr *ConformanceRunner) RunFixture(ctx context.Context, fx ConformanceFixtu
 }
 
 func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (map[string]any, error) {
+	return cr.runWithRule(ctx, fx, nil)
+}
+
+func (cr *ConformanceRunner) runWithRule(ctx context.Context, fx ConformanceFixture, override *Rule) (map[string]any, error) {
 	for key := range fx.Expected {
 		if !slices.Contains(expectedKeys, key) {
 			return nil, fmt.Errorf("[OAR-CONF-15] fixture %s asserts undefined expected key %q", fx.ID, key)
@@ -284,7 +312,7 @@ func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (ma
 	}
 	wantErr, expectsErr := expectedString(fx.Expected, "error")
 	actual := map[string]any{}
-	pipeline, store, err := cr.prepare(fx)
+	pipeline, store, err := cr.prepareWithRule(fx, override)
 	if err != nil {
 		if expectsErr {
 			if !strings.Contains(err.Error(), wantErr) {
@@ -313,6 +341,13 @@ func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (ma
 	return actual, compareExpected(fx.Expected, actual)
 }
 
+// RunFixtureWithRule evaluates fx using override in place of the fixture's
+// embedded rule when override is non-nil.
+func (cr *ConformanceRunner) RunFixtureWithRule(ctx context.Context, fx ConformanceFixture, override *Rule) error {
+	_, err := cr.runWithRule(ctx, fx, override)
+	return err
+}
+
 // evaluateOccurrence runs one occurrence of a fixture's session.
 func (cr *ConformanceRunner) evaluateOccurrence(ctx context.Context, pipeline *GuardPipeline, session string, occ FixtureOccurrence) (*PipelineResult, error) {
 	gc := factsToContext(occ.Facts)
@@ -332,6 +367,10 @@ func (cr *ConformanceRunner) evaluateOccurrence(ctx context.Context, pipeline *G
 
 // prepare builds the fixture's environment and loads its rules and hints.
 func (cr *ConformanceRunner) prepare(fx ConformanceFixture) (*GuardPipeline, *CounterStore, error) {
+	return cr.prepareWithRule(fx, nil)
+}
+
+func (cr *ConformanceRunner) prepareWithRule(fx ConformanceFixture, override *Rule) (*GuardPipeline, *CounterStore, error) {
 	decl, err := fixtureDeclaration(cr.host, fx.Input)
 	if err != nil {
 		return nil, nil, err
@@ -347,17 +386,22 @@ func (cr *ConformanceRunner) prepare(fx ConformanceFixture) (*GuardPipeline, *Co
 		}
 		hints = append(hints, hint)
 	}
-	docs, err := fixtureRuleDocuments(fx.Rule)
-	if err != nil {
-		return nil, nil, err
-	}
-	rules := make([]*Rule, 0, len(docs))
-	for _, doc := range docs {
-		r, err := cr.loader.LoadRuleJSON(doc)
+	var rules []*Rule
+	if override != nil {
+		rules = []*Rule{override}
+	} else {
+		docs, err := fixtureRuleDocuments(fx.Rule)
 		if err != nil {
 			return nil, nil, err
 		}
-		rules = append(rules, r)
+		rules = make([]*Rule, 0, len(docs))
+		for _, doc := range docs {
+			r, err := cr.loader.LoadRuleJSON(doc)
+			if err != nil {
+				return nil, nil, err
+			}
+			rules = append(rules, r)
+		}
 	}
 	rs := NewRuleSet(rules)
 	rs.setHints(hints)
@@ -587,7 +631,10 @@ func compareCopy(want, got, decision any) error {
 		}
 		return nil
 	}
-	wantMembers, _ := want.(map[string]any)
+	wantMembers, ok := want.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected copy must be an object or null, got %T", want)
+	}
 	gotMembers, _ := got.(map[string]any)
 	for member, w := range wantMembers {
 		if g := gotMembers[member]; g != w {
@@ -598,10 +645,16 @@ func compareCopy(want, got, decision any) error {
 }
 
 func compareCounters(want, got any) error {
-	wantRules, _ := want.(map[string]any)
+	wantRules, ok := want.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected counters must be an object, got %T", want)
+	}
 	gotRules, _ := got.(map[string]any)
 	for rule, values := range wantRules {
-		wantValues, _ := values.(map[string]any)
+		wantValues, ok := values.(map[string]any)
+		if !ok {
+			return fmt.Errorf("expected counters.%s must be an object, got %T", rule, values)
+		}
 		gotValues, _ := gotRules[rule].(map[string]any)
 		for name, v := range wantValues {
 			g, present := gotValues[name]

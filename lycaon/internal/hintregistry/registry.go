@@ -237,6 +237,18 @@ func List(dir extpacks.Source) ([]Entry, error) {
 	return entriesFromFiles(files)
 }
 
+// LoadFile loads one policy file on disk without scanning its sibling files.
+func LoadFile(file extpacks.Source) ([]Entry, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s: policy file path must not be a directory", file)
+	}
+	return entriesFromFiles([]extpacks.PackFile{{Path: file}})
+}
+
 func entriesFromFiles(files []extpacks.PackFile) ([]Entry, error) {
 	seen := map[string]bool{}
 	var out []Entry

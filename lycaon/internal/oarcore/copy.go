@@ -264,18 +264,18 @@ func CountCopyBranches(source, guard string) (map[string]CopyBranches, error) {
 		return nil, err
 	}
 	out := map[string]CopyBranches{}
-	countCopyBranches(nodes, guard, 0, out)
+	countCopyBranches(nodes, guard, map[string]int{}, out)
 	return out, nil
 }
 
-// state is 0 outside any guard branch, 1 under a set branch, -1 under an empty
-// one. The outermost guard branch decides; a nested contradiction is dead copy.
-func countCopyBranches(nodes []copyNode, guard string, state int, out map[string]CopyBranches) {
+// known maps each enclosing condition name to 1 (truthy) or -1 (falsy).
+// Contradictory nested branches cannot render and are skipped.
+func countCopyBranches(nodes []copyNode, guard string, known map[string]int, out map[string]CopyBranches) {
 	for _, n := range nodes {
 		switch n.kind {
 		case copyBind:
 			counts := out[n.name]
-			switch state {
+			switch known[guard] {
 			case 1:
 				counts.WhenSet++
 			case -1:
@@ -285,15 +285,24 @@ func countCopyBranches(nodes []copyNode, guard string, state int, out map[string
 			}
 			out[n.name] = counts
 		case copyIf:
-			thenState, elseState := state, state
-			if state == 0 && n.name == guard {
-				thenState, elseState = 1, -1
-				if n.negate {
-					thenState, elseState = -1, 1
-				}
+			thenVal, elseVal := 1, -1
+			if n.negate {
+				thenVal, elseVal = -1, 1
 			}
-			countCopyBranches(n.then, guard, thenState, out)
-			countCopyBranches(n.elseN, guard, elseState, out)
+			if cur, ok := known[n.name]; ok {
+				if cur == thenVal {
+					countCopyBranches(n.then, guard, known, out)
+				}
+				if cur == elseVal {
+					countCopyBranches(n.elseN, guard, known, out)
+				}
+				continue
+			}
+			known[n.name] = thenVal
+			countCopyBranches(n.then, guard, known, out)
+			known[n.name] = elseVal
+			countCopyBranches(n.elseN, guard, known, out)
+			delete(known, n.name)
 		case copyText:
 		}
 	}

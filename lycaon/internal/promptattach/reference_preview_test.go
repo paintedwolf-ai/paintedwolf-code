@@ -49,6 +49,30 @@ func TestExternalReferenceSelectionStreamsToRequestedLines(t *testing.T) {
 	}
 }
 
+func TestSelectedReferencePreviewPreservesBlankFirstLineAndExactFitTruncation(t *testing.T) {
+	t.Run("blank first line preserved", func(t *testing.T) {
+		hint := "hint"
+		got := selectedReferencePreview(strings.NewReader("before\n\nsecond\nthird"), "notes.txt", "text/plain", hint, 2, 3, 200)
+		if !strings.Contains(got, "hint\n\nsecond") {
+			t.Fatalf("blank first line lost in preview: %q", got)
+		}
+		if strings.Contains(got, `truncated="true"`) {
+			t.Fatalf("unexpected truncation on complete selection: %q", got)
+		}
+	})
+
+	t.Run("exact allowance fit with more lines marks truncated", func(t *testing.T) {
+		hint := "h"
+		// Selected lines 1-3 are "aaaa", "bbbb", "cccc".
+		// limit = allowance - len(hint) - 1 = 4 -> line 1 ("aaaa") fills limit exactly,
+		// while lines 2-3 remain in the selected range.
+		got := selectedReferencePreview(strings.NewReader("aaaa\nbbbb\ncccc"), "notes.txt", "text/plain", hint, 1, 3, len(hint)+1+4)
+		if !strings.Contains(got, `truncated="true"`) {
+			t.Fatalf("exact-fit preview with remaining lines missed truncated flag: %q", got)
+		}
+	})
+}
+
 func TestExternalReferenceRejectsSpecialFile(t *testing.T) {
 	if !filepath.IsAbs(os.DevNull) {
 		return

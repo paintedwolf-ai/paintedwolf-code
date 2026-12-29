@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/docformat"
 )
 
+const odfDrawingNS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+
 func extractODF(ctx context.Context, format docformat.Format, req boundedRequest) (Result, error) {
 	if _, err := checkZipExpansion(req.Bytes, req.Bounds); err != nil {
 		return Result{}, err
@@ -88,25 +90,25 @@ func extractODFXML(raw []byte, format docformat.Format) (text string, units int,
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			switch t.Name.Local {
-			case "draw-page":
+			switch {
+			case t.Name.Local == "page" && t.Name.Space == odfDrawingNS:
 				units++
 				if format == docformat.ODP && b.Len() > 0 {
 					b.WriteString("\n\n")
 				}
-			case "table":
+			case t.Name.Local == "table":
 				if format == docformat.ODS {
 					units++
 					if b.Len() > 0 {
 						b.WriteString("\n\n")
 					}
 				}
-			case "table-row":
+			case t.Name.Local == "table-row":
 				row = row[:0]
-			case "table-cell", "covered-table-cell":
+			case t.Name.Local == "table-cell" || t.Name.Local == "covered-table-cell":
 				inCell = true
 				cell.Reset()
-			case "p", "h", "span", "text":
+			case t.Name.Local == "p" || t.Name.Local == "h" || t.Name.Local == "span" || t.Name.Local == "text":
 				inText = true
 			}
 		case xml.EndElement:

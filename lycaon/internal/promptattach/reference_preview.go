@@ -42,20 +42,35 @@ func selectedReferencePreview(r io.Reader, name, mime, hint string, start, end, 
 	scanner := bufio.NewScanner(io.LimitReader(r, Active().Materialization.MaxBody.Int64()))
 	scanner.Buffer(make([]byte, min(limit+1, 4096)), limit+1)
 	var text strings.Builder
+	selectedLines := 0
+	moreLines := false
 	for line := 1; line <= end && scanner.Scan(); line++ {
 		if line < start {
 			continue
 		}
-		if text.Len() > 0 {
+		if selectedLines > 0 {
 			text.WriteByte('\n')
 		}
 		text.WriteString(scanner.Text())
+		selectedLines++
 		if text.Len() >= limit {
+			if line < end && scanner.Scan() {
+				moreLines = true
+			}
 			break
 		}
 	}
-	if scanner.Err() != nil || text.Len() == 0 || !utf8.ValidString(text.String()) || strings.ContainsRune(text.String(), 0) {
+	if scanner.Err() != nil || selectedLines == 0 || !utf8.ValidString(text.String()) || strings.ContainsRune(text.String(), 0) {
 		return ""
 	}
-	return frameSnippet(name, mime, hint+"\n"+text.String(), allowance)
+	body := hint + "\n" + text.String()
+	if moreLines && len(body) <= allowance {
+		preview := body
+		preview += "\n" + TruncationMarker(int64(len(body)), int64(len(body)+1))
+		return FormatFence(name, mime, preview, true,
+			fmt.Sprintf("bytes=%q", fmt.Sprint(len(body))),
+			fmt.Sprintf("lines=%q", fmt.Sprint(CountLines(body))),
+		)
+	}
+	return frameSnippet(name, mime, body, allowance)
 }

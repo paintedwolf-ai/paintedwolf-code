@@ -1,0 +1,223 @@
+package pythondocuments
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+)
+
+type failingListDirStore struct {
+	DocumentStore
+	listErrno pythonruntime.Errno
+}
+
+func (s *failingListDirStore) ListDir(_ context.Context, _ pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
+	return nil, s.listErrno
+}
+
+type dirAwareMutationDoor struct {
+	*testMutationDoor
+}
+
+func (d *dirAwareMutationDoor) RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
+	if req.Mode.IsDir() {
+		src := filepath.Join(d.rootDir, filepath.FromSlash(cleanRelPath(req.Source.RelPath)))
+		dst := filepath.Join(d.rootDir, filepath.FromSlash(cleanRelPath(req.Target.RelPath)))
+		if err := os.Rename(src, dst); err != nil {
+			return PublishResult{}, err
+		}
+		return PublishResult{CommittedRevision: DocumentRevision{
+			RootID:           req.Target.RootID,
+			Branch:           req.Target.Branch,
+			DocumentRevision: "dir:moved",
+		}}, nil
+	}
+	return d.testMutationDoor.RenamePath(ctx, req)
+}
+
+func TestOverlayRenameDirectoryMovesDescendantsInOverlayAndOnDisk(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("new folder created in overlay", func(t *testing.T) {
+		rootDir := t.TempDir()
+		store := NewHostDocumentStore([]HostRootConfig{
+			{ID: "ws", Dir: rootDir},
+		}, nil, &dirAwareMutationDoor{testMutationDoor: &testMutationDoor{rootDir: rootDir}})
+		adapter := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-new-dir",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: "/ws", Default: true}},
+		})
+
+		if errno := adapter.Mkdir(ctx, "/ws/dirA", 0o755); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Mkdir dirA: %v", errno)
+		}
+		f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+			Path:  "/ws/dirA/hello.txt",
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+			Mode:  0o644,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Open dirA/hello.txt: %v", errno)
+		}
+		if _, wErrno := f.Write([]byte("from-new-dir")); wErrno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Write dirA/hello.txt: %v", wErrno)
+		}
+		if cErrno := f.Close(); cErrno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Close dirA/hello.txt: %v", cErrno)
+		}
+
+		if errno := adapter.Rename(ctx, "/ws/dirA", "/ws/dirB"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dirA -> dirB: %v", errno)
+		}
+
+		entries, rdErrno := adapter.ReadDir(ctx, "/ws/dirB")
+		if rdErrno != pythonruntime.ErrnoSuccess || len(entries) != 1 || entries[0].Name != "hello.txt" {
+			t.Fatalf("ReadDir /ws/dirB = %+v (%v), want [hello.txt]", entries, rdErrno)
+		}
+		if _, stErrno := adapter.Stat(ctx, "/ws/dirA/hello.txt"); stErrno != pythonruntime.ErrnoENOENT {
+			t.Fatalf("Stat /ws/dirA/hello.txt = %v, want ENOENT", stErrno)
+		}
+
+		report, err := adapter.Settle(ctx, true)
+		if err != nil || len(report.Published) == 0 {
+			t.Fatalf("Settle: report=%+v err=%v", report, err)
+		}
+		got, err := os.ReadFile(filepath.Join(rootDir, "dirB", "hello.txt"))
+		if err != nil || string(got) != "from-new-dir" {
+			t.Fatalf("disk dirB/hello.txt = %q (%v), want from-new-dir", string(got), err)
+		}
+		if _, err := os.Stat(filepath.Join(rootDir, "dirA")); !os.IsNotExist(err) {
+			t.Fatalf("disk dirA still exists: %v", err)
+		}
+	})
+
+	t.Run("existing folder on disk with new and existing files", func(t *testing.T) {
+		rootDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(rootDir, "oldDir"), 0o755); err != nil {
+			t.Fatalf("mkdir oldDir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(rootDir, "oldDir", "existing.txt"), []byte("orig"), 0o600); err != nil {
+			t.Fatalf("write existing.txt: %v", err)
+		}
+		store := NewHostDocumentStore([]HostRootConfig{
+			{ID: "ws", Dir: rootDir},
+		}, nil, &dirAwareMutationDoor{testMutationDoor: &testMutationDoor{rootDir: rootDir}})
+		adapter := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-existing-dir",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: "/ws", Default: true}},
+		})
+
+		f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+			Path:  "/ws/oldDir/added.txt",
+			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+			Mode:  0o644,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Open oldDir/added.txt: %v", errno)
+		}
+		if _, wErrno := f.Write([]byte("added-before-rename")); wErrno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Write oldDir/added.txt: %v", wErrno)
+		}
+		if cErrno := f.Close(); cErrno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Close oldDir/added.txt: %v", cErrno)
+		}
+
+		if errno := adapter.Rename(ctx, "/ws/oldDir", "/ws/newDir"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename oldDir -> newDir: %v", errno)
+		}
+
+		entries, rdErrno := adapter.ReadDir(ctx, "/ws/newDir")
+		if rdErrno != pythonruntime.ErrnoSuccess || len(entries) != 2 {
+			t.Fatalf("ReadDir /ws/newDir = %+v (%v), want 2 entries (added.txt, existing.txt)", entries, rdErrno)
+		}
+		if _, stErrno := adapter.Stat(ctx, "/ws/oldDir/added.txt"); stErrno != pythonruntime.ErrnoENOENT {
+			t.Fatalf("Stat /ws/oldDir/added.txt = %v, want ENOENT", stErrno)
+		}
+
+		report, err := adapter.Settle(ctx, true)
+		if err != nil || len(report.Published) == 0 {
+			t.Fatalf("Settle: report=%+v err=%v", report, err)
+		}
+		gotAdded, err := os.ReadFile(filepath.Join(rootDir, "newDir", "added.txt"))
+		if err != nil || string(gotAdded) != "added-before-rename" {
+			t.Fatalf("disk newDir/added.txt = %q (%v), want added-before-rename", string(gotAdded), err)
+		}
+		gotExisting, err := os.ReadFile(filepath.Join(rootDir, "newDir", "existing.txt"))
+		if err != nil || string(gotExisting) != "orig" {
+			t.Fatalf("disk newDir/existing.txt = %q (%v), want orig", string(gotExisting), err)
+		}
+		if _, err := os.Stat(filepath.Join(rootDir, "oldDir")); !os.IsNotExist(err) {
+			t.Fatalf("disk oldDir still exists: %v", err)
+		}
+	})
+}
+
+func TestOverlayReadDirCaseFoldingPreservesSpellingAndBlocksRmdir(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := NewMemoryDocumentStore()
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-casefold",
+		Store:       store,
+		Roots: []RootSpec{{
+			ID:        "ws",
+			Label:     "ws",
+			GuestPath: "/ws",
+			Default:   true,
+			Folding:   layeredfs.NameFolding{Case: true, Unicode: true},
+		}},
+	})
+
+	if errno := adapter.Mkdir(ctx, "/ws/Docs", 0o755); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Mkdir Docs: %v", errno)
+	}
+	f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "/ws/Docs/Report.md",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+		Mode:  0o644,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open Docs/Report.md: %v", errno)
+	}
+	if _, wErrno := f.Write([]byte("hi")); wErrno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Write Docs/Report.md: %v", wErrno)
+	}
+	if cErrno := f.Close(); cErrno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close Docs/Report.md: %v", cErrno)
+	}
+
+	entries, rdErrno := adapter.ReadDir(ctx, "/ws/Docs")
+	if rdErrno != pythonruntime.ErrnoSuccess || len(entries) != 1 || entries[0].Name != "Report.md" {
+		t.Fatalf("ReadDir /ws/Docs = %+v (%v), want [Report.md]", entries, rdErrno)
+	}
+	if rmErrno := adapter.Rmdir(ctx, "/ws/Docs"); rmErrno != pythonruntime.ErrnoEEXIST {
+		t.Fatalf("Rmdir non-empty /ws/Docs = %v, want EEXIST", rmErrno)
+	}
+}
+
+func TestOverlayReadDirAndRmdirPropagateHostListDirError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := NewMemoryDocumentStore()
+	base.SetDir("ws", "", "locked", 0o755)
+	store := &failingListDirStore{DocumentStore: base, listErrno: pythonruntime.ErrnoEACCES}
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-listdir-err",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: "/ws", Default: true}},
+	})
+
+	if _, rdErrno := adapter.ReadDir(ctx, "/ws/locked"); rdErrno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("ReadDir /ws/locked = %v, want EACCES", rdErrno)
+	}
+	if rmErrno := adapter.Rmdir(ctx, "/ws/locked"); rmErrno != pythonruntime.ErrnoEACCES {
+		t.Fatalf("Rmdir /ws/locked = %v, want EACCES", rmErrno)
+	}
+}

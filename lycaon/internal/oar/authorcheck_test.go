@@ -380,3 +380,60 @@ func TestCheckRuleFiles_EffectiveCatalogSharesValidationAndKeepsBareTrustStrict(
 		t.Fatalf("bare on-disk CheckRuleFiles accepted host family declaration: %+v", got)
 	}
 }
+
+func TestCheckRuleFiles_SingleFileNameDiffersFromRuleIDAndIgnoresBrokenSibling(t *testing.T) {
+	root := t.TempDir()
+	policy := filepath.Join(root, "policy")
+	if err := os.MkdirAll(policy, 0o750); err != nil {
+		t.Fatalf("mkdir policy: %v", err)
+	}
+	chosen := filepath.Join(policy, "custom-filename.yaml")
+	if err := os.WriteFile(chosen, []byte(authorCheckRule), 0o600); err != nil {
+		t.Fatalf("write chosen rule: %v", err)
+	}
+	broken := strings.Replace(authorCheckRule, "id: AUTHOR_CHECK_RULE", "id: BROKEN_SIBLING", 1)
+	broken = strings.Replace(broken, `when: paintedwolf.session_posture == "spec"`, "when: no_such_fact", 1)
+	if err := os.WriteFile(filepath.Join(policy, "BROKEN_SIBLING.yaml"), []byte(broken), 0o600); err != nil {
+		t.Fatalf("write broken sibling: %v", err)
+	}
+
+	got, err := CheckRuleFiles(context.Background(), []string{chosen}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(single file): %v", err)
+	}
+	if len(got) != 1 || !got[0].OK() || got[0].RuleID != "AUTHOR_CHECK_RULE" {
+		t.Fatalf("single file check failed despite valid chosen file: %+v", got)
+	}
+
+	// Folder check must still report the broken sibling.
+	folderGot, err := CheckRuleFiles(context.Background(), []string{policy}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(folder): %v", err)
+	}
+	sawBroken := false
+	for _, r := range folderGot {
+		if !r.OK() && strings.Contains(r.Detail, "no_such_fact") {
+			sawBroken = true
+		}
+	}
+	if !sawBroken {
+		t.Fatalf("folder check did not report broken sibling: %+v", folderGot)
+	}
+}
+
+func TestCheckRuleFiles_ScenarioEvaluatesYAMLRuleCondition(t *testing.T) {
+	changedRule := strings.Replace(
+		authorCheckRule,
+		`when: paintedwolf.session_posture == "spec"`,
+		`when: paintedwolf.session_posture == "strict"`,
+		1,
+	)
+	policy := authorCheckPaths(t, changedRule, map[string]string{"fires.json": authorCheckFiringFixture})
+	got, err := CheckRuleFiles(context.Background(), []string{policy}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles: %v", err)
+	}
+	if len(got) != 1 || got[0].Code != RuleCheckScenarioMismatch {
+		t.Fatalf("changed YAML condition must fail matching scenario, got %+v", got)
+	}
+}

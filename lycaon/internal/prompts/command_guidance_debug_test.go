@@ -51,6 +51,19 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 	if without["profile_has_command"] != false {
 		t.Fatalf("profile_has_command = %#v without command", without["profile_has_command"])
 	}
+	keys := prompts.CommandGuidanceFactKeys()
+	for _, wantKey := range []string{"profile_has_task", "runner_capability_request_tools"} {
+		if !slices.Contains(keys, wantKey) {
+			t.Errorf("CommandGuidanceFactKeys() missing template fact %q", wantKey)
+		}
+	}
+	templateFacts, err := prompts.CommandGuidanceTemplateFacts()
+	testutil.FailErr(t, "derive command guidance template facts", err)
+	for _, fact := range templateFacts {
+		if _, decided := prompts.CommandGuidanceFactRecordDecision(fact); !decided {
+			t.Errorf("template fact %q has no diagnostic recording decision", fact)
+		}
+	}
 }
 
 // For every catalog agent, the snapshot lists the sandbox-confinement partial

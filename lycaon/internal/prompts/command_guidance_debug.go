@@ -16,42 +16,215 @@ import (
 // template includes when it carries sandbox-confinement guidance.
 const sandboxConfinementPartial = "partials/sandbox-confinement.md"
 
-// CommandGuidanceFactKeys lists every structured fact branched on by the
-// command schema and prompt guidance templates.
-func CommandGuidanceFactKeys() []string {
-	return []string{
+// commandGuidanceTemplates lists the command schema and prompt guidance
+// templates whose referenced facts are derived for diagnostics.
+var commandGuidanceTemplates = []string{
+	"tools/schemas/command.yaml",
+	"partials/command-surface.md",
+	"partials/temporary-storage.md",
+	"partials/sandbox-confinement.md",
+	"units/coordinator-host-runner.md",
+	"units/secure-by-default-run.md",
+	"units/runner-operating-procedure.md",
+	"partials/capability-request-grammar.md",
+}
+
+// commandGuidanceSnapshotExtraKeys lists diagnostic metadata facts recorded
+// alongside the facts derived from command guidance templates.
+var commandGuidanceSnapshotExtraKeys = []string{
+	"command_external_shown",
+	"command_on_floor",
+	"is_coordinator",
+	"platform_os",
+	"project_dir",
+	"tool_profile",
+	"workspace_roots",
+}
+
+// CommandGuidanceFactRecordDecision reports whether a fact has an explicit
+// diagnostic recording decision and whether its value may be recorded.
+func CommandGuidanceFactRecordDecision(key string) (record bool, decided bool) {
+	switch key {
+	case "can_command_verify",
+		"can_run",
 		"command_external_hidden",
 		"command_external_shown",
 		"command_on_floor",
+		"has_git",
+		"has_workspace_roots",
 		"is_coordinator",
 		"platform_os",
+		"profile_can_park_command",
+		"profile_can_request",
 		"profile_command_external_exec",
 		"profile_command_mutation",
 		"profile_command_network_egress",
 		"profile_has_capture_page",
+		"profile_has_code_rewrite",
 		"profile_has_command",
 		"profile_has_command_output",
 		"profile_has_command_stop",
+		"profile_has_summarize",
+		"profile_has_survey_repo",
+		"profile_has_task",
 		"profile_has_terminal_open",
 		"profile_has_terminal_send",
 		"profile_has_verify",
 		"profile_has_wait",
-		"profile_can_park_command",
-		"profile_mutation_capable",
+		"profile_has_write_tools",
 		"project_dir",
 		"reviews_confined_writes",
 		"root_count",
+		"runner_capability_request_tools",
 		"runner_direct_ip_tools",
 		"runner_inline_wait_seconds",
 		"runner_local_listen_tools",
 		"runner_loopback_connect_tools",
 		"runner_park_seconds",
+		"runner_secret_variable_tools",
 		"runner_socket_tools",
+		"runner_socks_proxy_tools",
 		"runner_write_root_tools",
+		"secret_process_env_admitted",
 		"session_scratch_dir",
 		"tool_profile",
-		"workspace_roots",
+		"workspace_roots":
+		return true, true
+	default:
+		return false, false
 	}
+}
+
+// CommandGuidanceTemplateFacts parses the command guidance templates from the
+// active catalog and returns the sorted list of every top-level fact they
+// reference (excluding loop and with-scoped variables).
+func CommandGuidanceTemplateFacts() ([]string, error) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	visited := map[string]bool{}
+	var visitRef func(string) error
+	visitRef = func(ref string) error {
+		if visited[ref] {
+			return nil
+		}
+		visited[ref] = true
+		var content []byte
+		if _, unit, ok := ResolveCatalogTemplateUnit(eff, ref); ok {
+			content = unit.Content
+		} else if id := extpacks.UnitIDFor("", ref); id != "" && eff.HasLoaded(id) {
+			content = eff.Loaded[id].Content
+		} else {
+			return nil
+		}
+		tree, parseErr := pongoplain.ParseTemplateTree(string(content))
+		if parseErr != nil {
+			return parseErr
+		}
+		var walk func([]*pongoplain.TemplateNode, map[string]bool) error
+		walk = func(nodes []*pongoplain.TemplateNode, bound map[string]bool) error {
+			recordExpr := func(e *pongoplain.Expr) {
+				if e == nil {
+					return
+				}
+				for _, ident := range e.Identifiers() {
+					root, _, _ := strings.Cut(ident, ".")
+					if root == "" || root == "forloop" || bound[root] {
+						continue
+					}
+					seen[root] = true
+				}
+			}
+			for _, n := range nodes {
+				recordExpr(n.Expr)
+				switch n.Kind {
+				case pongoplain.NodeInclude:
+					if err := visitRef(n.IncludeRef); err != nil {
+						return err
+					}
+				case pongoplain.NodeIf:
+					for _, br := range n.Branches {
+						recordExpr(br.Expr)
+						if err := walk(br.Body, bound); err != nil {
+							return err
+						}
+					}
+				case pongoplain.NodeFor:
+					inner := make(map[string]bool, len(bound)+len(n.LoopVars))
+					for k, v := range bound {
+						inner[k] = v
+					}
+					for _, lv := range n.LoopVars {
+						inner[lv] = true
+					}
+					if err := walk(n.Body, inner); err != nil {
+						return err
+					}
+					if err := walk(n.EmptyBody, bound); err != nil {
+						return err
+					}
+				case pongoplain.NodeWith:
+					inner := make(map[string]bool, len(bound)+len(n.Bindings))
+					for k, v := range bound {
+						inner[k] = v
+					}
+					for _, b := range n.Bindings {
+						recordExpr(b.Expr)
+						inner[b.Name] = true
+					}
+					if err := walk(n.Body, inner); err != nil {
+						return err
+					}
+				default:
+					if err := walk(n.Body, bound); err != nil {
+						return err
+					}
+					if err := walk(n.EmptyBody, bound); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		return walk(tree.Nodes, map[string]bool{})
+	}
+	for _, ref := range commandGuidanceTemplates {
+		if err := visitRef(ref); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// CommandGuidanceFactKeys lists every recordable structured fact derived from
+// the command schema and prompt guidance templates plus snapshot metadata.
+func CommandGuidanceFactKeys() []string {
+	keys := map[string]bool{}
+	if derived, err := CommandGuidanceTemplateFacts(); err == nil {
+		for _, k := range derived {
+			if record, decided := CommandGuidanceFactRecordDecision(k); decided && record {
+				keys[k] = true
+			}
+		}
+	}
+	for _, k := range commandGuidanceSnapshotExtraKeys {
+		if record, decided := CommandGuidanceFactRecordDecision(k); decided && record {
+			keys[k] = true
+		}
+	}
+	out := make([]string, 0, len(keys))
+	for k := range keys {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ExtractCommandGuidanceFacts returns a map containing the structured facts

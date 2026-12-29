@@ -132,16 +132,30 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		}
 	} else {
 		for _, dir := range ruleDirs {
-			rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
+			var (
+				rs  *RuleSet
+				err error
+			)
+			if dir.file != "" {
+				rs, err = loader.LoadFile(extpacks.OnDisk(dir.file))
+			} else {
+				rs, err = loader.LoadDir(extpacks.OnDisk(dir.dir))
+			}
 			if err != nil {
 				out = append(out, loadErrorResults(dir, err)...)
 				continue
 			}
+			added := 0
 			for _, rule := range rs.All() {
-				if len(dir.only) > 0 && !dir.only[rule.ID] {
-					continue
-				}
 				admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
+				added++
+			}
+			if dir.file != "" && added == 0 {
+				out = append(out, RuleCheckResult{
+					Path:   dir.label,
+					Code:   RuleCheckLoadError,
+					Detail: "file produced no rule",
+				})
 			}
 		}
 	}
@@ -161,7 +175,7 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		}
 		for _, fx := range fixturesByRule[rule.ID] {
 			res.Scenarios++
-			if err := runner.RunFixture(ctx, fx); err != nil {
+			if err := runner.RunFixtureWithRule(ctx, fx, rule); err != nil {
 				res.Code = RuleCheckScenarioMismatch
 				res.Detail = fmt.Sprintf("%s: %v", fixtureName(fx), err)
 				break
@@ -211,12 +225,12 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 	return out, nil
 }
 
-// ruleCheckDir is one directory of rule documents, optionally narrowed to the
-// single file the author named.
+// ruleCheckDir is one directory of rule documents, or a single rule file
+// named directly by the author.
 type ruleCheckDir struct {
 	dir   string
+	file  string
 	label string
-	only  map[string]bool
 }
 
 func classifyRulePaths(paths []string) ([]ruleCheckDir, []string, error) {
@@ -245,8 +259,7 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []string, error) {
 			fixtures = append(fixtures, path)
 		case ".yaml", ".yml":
 			dir := filepath.Dir(path)
-			code := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-			dirs = append(dirs, ruleCheckDir{dir: dir, label: path, only: map[string]bool{code: true}})
+			dirs = append(dirs, ruleCheckDir{dir: dir, file: path, label: path})
 			fixtures = append(fixtures, discoverFixtureFiles(dir)...)
 		default:
 			return nil, nil, fmt.Errorf("%s: not a rule document or conformance fixture", path)
@@ -310,7 +323,7 @@ func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
 			ruleID = fields[len(fields)-1]
 			path = strings.Join(fields[:len(fields)-1], " ")
 		}
-		if len(dir.only) > 0 && !dir.only[ruleID] && filepath.Clean(path) != filepath.Clean(dir.label) {
+		if dir.file != "" && filepath.Clean(path) != filepath.Clean(dir.file) {
 			continue
 		}
 		out = append(out, RuleCheckResult{
