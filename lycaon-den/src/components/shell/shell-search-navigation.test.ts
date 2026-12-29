@@ -8,7 +8,7 @@ const reportError = vi.fn();
 vi.mock("../../platform/connection/app-connection.ts", () => ({
   noticeReporterFor: () => ({ reportError }),
 }));
-const revealChickletMock = vi.fn(async () => true);
+const revealChickletMock = vi.fn(async (..._args: unknown[]) => true);
 vi.mock("../../chat/transcript/presentation/transcript-reveal.ts", () => ({
   revealChicklet: (...args: unknown[]) => revealChickletMock(...args),
 }));
