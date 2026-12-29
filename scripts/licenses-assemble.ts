@@ -56,6 +56,7 @@ type CatalogRulePack = {
   source_url: string;
   license_text_file: string;
   notice_text_file?: string;
+  notice_vars?: Record<string, string>;
 };
 
 type RawCatalogRulePack = {
@@ -375,6 +376,7 @@ export function loadRuleCatalog(rootDir: string = ROOT): RuleCatalog {
           source_url: resolved.source_url,
           license_text_file: pack.license_text_file,
           notice_text_file: pack.notice_text_file,
+          notice_vars: resolved.notice_vars,
         };
       }
       return {
@@ -710,8 +712,10 @@ export function renderRuleCatalog(catalog: RuleCatalog, rootDir: string = ROOT):
       if (!existsSync(textPath)) {
         throw new Error(`missing notice text for ${pack.name}: ${textPath}`);
       }
+      const rawText = readText(textPath).trimEnd();
+      const text = interpolateNoticeVars(rawText, pack.notice_vars, pack.name);
       out.push("```");
-      out.push(readText(textPath).trimEnd());
+      out.push(text);
       out.push("```");
       out.push("");
     }

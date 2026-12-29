@@ -135,12 +135,13 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MLX_SOURCE_PIN_MISMATCH", result.stderr)
 
-    def test_commented_or_other_target_git_tag_does_not_satisfy_mlx_pin(self):
+    def test_commented_git_tag_does_not_satisfy_mlx_pin(self):
         (self.source / "CMakeLists.txt").write_text("# FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
         commented = self.run_cmake()
         self.assertNotEqual(commented.returncode, 0, commented.stderr)
         self.assertIn("MLX_SOURCE_PIN_MISMATCH", commented.stderr)
 
+    def test_other_target_git_tag_does_not_satisfy_mlx_pin(self):
         (self.source / "CMakeLists.txt").write_text(
             "FetchContent_Declare(other GIT_TAG v0.32.2)\n"
             "FetchContent_Declare(mlx GIT_TAG v0.99.0)\n"
@@ -149,6 +150,7 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertNotEqual(other_target.returncode, 0, other_target.stderr)
         self.assertIn("MLX_SOURCE_PIN_MISMATCH", other_target.stderr)
 
+    def test_multiline_fetchcontent_declare_satisfies_mlx_pin(self):
         (self.source / "CMakeLists.txt").write_text(
             "FetchContent_Declare(\n"
             "  mlx\n"

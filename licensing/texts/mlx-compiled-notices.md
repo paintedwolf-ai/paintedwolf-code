@@ -4,14 +4,14 @@ crate graph above.
 
 # mlx-c {{pin:mlx_sys_crate.mlx_c_commit}} (generation engine)
 
-The C API over MLX, vendored in mlx-sys {{pin:mlx_sys_crate.version}} (`lycaon/internal/decide/native/vendor/mlx-sys`) and compiled into the generation engine (`lycaon/internal/generation/native`).
+The C API over MLX, vendored in mlx-sys {{pin:mlx_sys_crate.version}} and compiled into the generation engine.
 
 - License: MIT
 - Source: https://github.com/ml-explore/mlx-c/tree/{{pin:mlx_sys_crate.mlx_c_commit}}
 
 # mlx-c {{pin:bialy_mlx_sys_crate.mlx_c_commit}} (decision engine / bialy)
 
-The C API over MLX, vendored in mlx-sys {{pin:bialy_mlx_sys_crate.version}} (`lycaon/internal/decide/native/vendor/mlx-sys-0.7`) and compiled into bialy (`lycaon/internal/decide/native`).
+The C API over MLX, vendored in mlx-sys {{pin:bialy_mlx_sys_crate.version}} and compiled into bialy.
 
 - License: MIT
 - Source: https://github.com/ml-explore/mlx-c/tree/{{pin:bialy_mlx_sys_crate.mlx_c_commit}}
