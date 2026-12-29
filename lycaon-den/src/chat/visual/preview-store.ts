@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
+import { KeyedLatestOperation } from "../../shared/latest-operation.ts";
 import type {
   PreviewActionOverlay,
   PreviewAttachment,
@@ -33,7 +34,7 @@ export type LivePreviewSnapshot = {
 const bySession = new Map<string, Map<string, LivePreviewSnapshot>>();
 const pageInvocation = new Map<string, string>();
 const pageSeq = new Map<string, number>();
-const refreshTokens = new Map<string, symbol>();
+const refreshOps = new KeyedLatestOperation<string>();
 const listeners = new Set<() => void>();
 let revision = 0;
 
@@ -68,7 +69,7 @@ function evictSession(sessionId: string): void {
   for (const key of watchHolds.keys()) {
     if (key.startsWith(prefix)) watchHolds.delete(key);
   }
-  refreshTokens.delete(sessionId);
+  refreshOps.invalidate(sessionId);
 }
 
 function trimSessions(): void {
@@ -301,14 +302,13 @@ export async function refreshLivePreviewSnapshots(
 ): Promise<void> {
   const sid = sessionId.trim();
   if (!sid) return;
-  const token = Symbol(sid);
-  refreshTokens.set(sid, token);
+  const token = refreshOps.begin(sid);
   try {
     const attachments = await client.listSessionPreviews(sid);
-    if (refreshTokens.get(sid) !== token) return;
+    if (!token.isCurrent()) return;
     for (const attachment of attachments) applyPreviewAttachment(attachment);
   } finally {
-    if (refreshTokens.get(sid) === token) refreshTokens.delete(sid);
+    token.finish();
   }
 }
 
@@ -363,7 +363,7 @@ export function resetLivePreviewStoreForTests(): void {
   pageSeq.clear();
   listeners.clear();
   watchHolds.clear();
-  refreshTokens.clear();
+  refreshOps.invalidateAll();
   revision = 0;
 }
 
