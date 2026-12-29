@@ -475,4 +475,67 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     expect(coldBuf.checkoutUnavailable).toBe(true);
     expect(coldBuf.sourcePresent).toBe(false);
   });
+
+  it.each([
+    { label: "equal bytes", primarySha: "sha-equal", siblingSha: "sha-equal" },
+    { label: "different bytes", primarySha: "sha-primary", siblingSha: "sha-sibling" },
+  ])("targets each buffer's own checkout in makeBufferEditable with two checkouts ($label)", async ({ primarySha, siblingSha }) => {
+    const makeProjectSourceEditable = vi.fn(async () => ({
+      root_id: "root-repo",
+      path: "src/shared.ts",
+      writable: true,
+    }));
+    const client = stubClient({ makeProjectSourceEditable });
+
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(primaryWorktreeId, "", "/work/primary", "ws-primary"));
+    const primaryKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/shared.ts",
+      intent: "permanent",
+    });
+
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(siblingWorktreeId, `worktree:${siblingWorktreeId}`, "/work/sibling", "ws-sibling"));
+    const siblingKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/shared.ts",
+      intent: "permanent",
+    });
+
+    // Switch active workspace back to primary so the sibling buffer is not the active checkout.
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(primaryWorktreeId, "", "/work/primary", "ws-primary"));
+
+    const commands = createFileDocumentCommands({
+      projectId: () => projectId,
+      client: () => client,
+      sourceSessionId: () => "sess-1",
+      state: () => projectFilesState(projectId),
+      versionForBuffer: () => null,
+      refreshScopeMarks: async () => undefined,
+      setSaveError: vi.fn(),
+    });
+
+    const siblingBuf = { ...projectFilesState(projectId).byKey[siblingKey]!, baseSha256: siblingSha };
+    const primaryBuf = { ...projectFilesState(projectId).byKey[primaryKey]!, baseSha256: primarySha };
+
+    commands.makeBufferEditable(siblingBuf);
+    commands.makeBufferEditable(primaryBuf);
+    await Promise.resolve();
+
+    expect(makeProjectSourceEditable).toHaveBeenNthCalledWith(
+      1,
+      projectId,
+      { path: "src/shared.ts", root_id: "root-repo", base_sha256: siblingSha },
+      "sess-1",
+      siblingWorktreeId,
+    );
+    expect(makeProjectSourceEditable).toHaveBeenNthCalledWith(
+      2,
+      projectId,
+      { path: "src/shared.ts", root_id: "root-repo", base_sha256: primarySha },
+      "sess-1",
+      primaryWorktreeId,
+    );
+  });
 });
