@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // CleanupInterruptedTransfers runs with the exclusive store lease before serving.
@@ -25,8 +26,8 @@ func CleanupInterruptedTransfers(configDir string, dbPaths ...string) error {
 		if err != nil {
 			abs = filepath.Clean(p)
 		}
-		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-			protected[abs+suffix] = struct{}{}
+		for _, protectedPath := range enginepaths.SQLiteFiles(abs) {
+			protected[protectedPath] = struct{}{}
 		}
 	}
 

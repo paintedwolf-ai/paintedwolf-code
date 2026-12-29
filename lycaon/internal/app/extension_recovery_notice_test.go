@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/preflight"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,9 +55,8 @@ func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t
 
 	// Seed the real store with a project and an interrupted extension operation
 	// whose desired file was edited in between.
-	seedDB, err := db.Open(cfg.DBPath)
-	testutil.FailErr(t, "open seed db", err)
-	_, err = seedDB.ExecContext(t.Context(), `INSERT INTO projects(id, name, last_opened_at, created_at) VALUES('proj-1','P1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	seedDB := testdbfixture.OpenPath(t, cfg.DBPath)
+	_, err := seedDB.ExecContext(t.Context(), `INSERT INTO projects(id, name, last_opened_at, created_at) VALUES('proj-1','P1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	testutil.FailErr(t, "seed project", err)
 	seedJournal := extensionstate.NewSQLJournal(seedDB)
 	_, err = seedJournal.Begin(t.Context(), extensionstate.Operation{
