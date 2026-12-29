@@ -8,11 +8,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 )
@@ -227,5 +229,45 @@ func TestInstalledPackOverrideStaysOffWithoutOwn(t *testing.T) {
 	}
 	if got := len(cat.InspectContributions(unitID)); got != 2 {
 		t.Fatalf("expected 2 providers for %s, got %d — the fixture no longer collides with stock", unitID, got)
+	}
+}
+
+func TestExamplePackToolVoiceOverridesOperationSchema(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	scope := extstatetest.DeviceScope()
+	owner := extstatetest.Owner(t)
+	extstatetest.Apply(t, owner, scope, extensionstate.InstallOp{
+		Source: "path:" + examplePackDir(t, "tool-voice"),
+	})
+
+	cat, err := extpacks.ApplyCatalog(t.Context(), nil, nil)
+	testutil.FailErr(t, "apply catalog after tool-voice install", err)
+
+	const unitID = "tools/operation-schemas/wc"
+	if got := len(cat.InspectContributions(unitID)); got != 2 {
+		t.Fatalf("expected 2 providers for %s (stock + example/tool-voice), got %d", unitID, got)
+	}
+	if cat.HasLoaded(unitID) {
+		t.Fatalf("%s must remain unloaded until an owner is selected", unitID)
+	}
+
+	packID := "example/tool-voice"
+	extstatetest.Apply(t, owner, scope, extensionstate.SetUnitOwnOp{
+		UnitID: unitID,
+		PackID: &packID,
+	})
+	cat, err = extpacks.ApplyCatalog(t.Context(), nil, nil)
+	testutil.FailErr(t, "apply catalog after own selection", err)
+	if !cat.HasLoaded(unitID) {
+		t.Fatalf("%s was not loaded after selecting %s", unitID, packID)
+	}
+	schemas, err := extpacks.LoadEffectiveRegistrySchemas(cat)
+	testutil.FailErr(t, "load effective registry schemas", err)
+	meta, ok := schemas.ToolMeta("wc")
+	if !ok {
+		t.Fatal("effective registry schemas omitted wc")
+	}
+	if !strings.Contains(meta.Description, "Call this before read on an unfamiliar file") {
+		t.Fatalf("wc description = %q, want example/tool-voice override", meta.Description)
 	}
 }
