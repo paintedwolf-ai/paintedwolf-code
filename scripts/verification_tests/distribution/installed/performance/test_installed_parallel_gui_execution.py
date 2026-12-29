@@ -496,6 +496,36 @@ class MacReferenceTests(unittest.TestCase):
                 patch.object(parallel_workload.time, 'sleep'):
             self.assertIsNone(parallel_workload.until_shown(surface, 'Open a folder…'))
 
+    def test_atspi_surface_items_within_groups_labels_per_list_item(self):
+        class Node:
+            def __init__(self, role, name, children=(), showing=True):
+                self._role = role
+                self.name = name
+                self._children = list(children)
+                self._showing = showing
+                self.childCount = len(self._children)
+
+            def getRoleName(self):
+                return self._role
+
+            def getState(self):
+                return MagicMock(contains=lambda _state: self._showing)
+
+            def __getitem__(self, idx):
+                return self._children[idx]
+
+        row1 = Node('list item', 'File file_23.py 2d ago', [Node('static', 'module_17')])
+        header = Node('heading', 'fixture')
+        empty_item = Node('list item', '')
+        container = Node('list', 'Search results', [header, row1, empty_item])
+        window = Node('frame', 'Den', [container])
+        ui = MagicMock()
+        ui.api.STATE_SHOWING = 1
+        ui.windows.return_value = [(0, window)]
+        surface = parallel_gui.AtspiSurface(ui)
+        self.assertEqual(surface.items_within('Missing container'), [])
+        self.assertEqual(surface.items_within('Search results'), [['File file_23.py 2d ago', 'module_17']])
+
 
 if __name__ == '__main__':
     unittest.main()
