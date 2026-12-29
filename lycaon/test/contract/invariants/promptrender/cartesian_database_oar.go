@@ -167,6 +167,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 
 // listScansQuery is the read an unknown scan id recovers with.
 const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY created_at DESC LIMIT 20"
+const listPassesQuery = "SELECT pass_id, state FROM scan_passes ORDER BY created_at DESC LIMIT 20"
 
 type databaseStopCase struct {
 	kind              shell.ErrorKind
@@ -187,6 +188,7 @@ type databaseStopCase struct {
 
 func databaseStops() ([]databaseStopCase, error) {
 	missingScan := &scan.DrilldownReject{Code: policycode.ScanNotFound}
+	missingPass := &scan.DrilldownReject{Code: policycode.ScanPassNotFound}
 	unknownVersion := &sourcerelations.VersionError{Path: "src/server.go", Version: "v_unknown"}
 	versions, _ := unknownVersion.RejectData()["records_example"].(string)
 	cases := []databaseStopCase{
@@ -199,6 +201,8 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.Execution, saved: true, lostRows: true},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
+		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery},
+		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery, revoked: true},
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions},
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions, fallback: true},
 		{kind: shell.RecordsCoded, coded: &sourcerelations.VersionError{Path: "src/server.go", Version: "v_old", Lost: true}, relation: string(recordrelations.SourceChanges), command: versions, revoked: true},
