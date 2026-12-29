@@ -1,5 +1,6 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FindingLedgerQueryRequest } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { TYPING_SETTLE_MS } from "../../ui/debounced.ts";
 import { createFindingLedger } from "./create-finding-ledger.ts";
@@ -11,7 +12,7 @@ describe("createFindingLedger", () => {
 
   it("uses the shown filter text in exportQuery before debounce settles and cancels pending updates on clearFilters", async () => {
     vi.useFakeTimers();
-    const queryProjectFindings = vi.fn(async () => ({
+    const queryProjectFindings = vi.fn(async (_projectId: string, _req: FindingLedgerQueryRequest) => ({
       entries: [],
       total_match: 0,
       counts: { open: 0, ignored: 0, resolved: 0, fixed: 0, dismissed: 0 },
@@ -46,9 +47,7 @@ describe("createFindingLedger", () => {
       expect(ledger.exportQuery().text).toBeUndefined();
 
       await vi.advanceTimersByTimeAsync(TYPING_SETTLE_MS * 2);
-      const queriedTexts = queryProjectFindings.mock.calls.map(
-        (call) => (call[1] as { text?: string } | undefined)?.text,
-      );
+      const queriedTexts = queryProjectFindings.mock.calls.map(([, req]) => req.text);
       expect(queriedTexts).not.toContain("sql injection");
     } finally {
       dispose();
