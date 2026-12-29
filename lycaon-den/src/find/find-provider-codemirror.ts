@@ -1,4 +1,4 @@
-import { EditorSelection, type SelectionRange } from "@codemirror/state";
+import { EditorSelection, type SelectionRange, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import {
@@ -12,14 +12,20 @@ export type CodeMirrorFindProviderOptions = {
   getView: () => EditorView | null | undefined;
 };
 
-type FrozenScope = { from: number; to: number };
+type TrackedScope = {
+  from: number;
+  to: number;
+  doc: Text;
+  view: EditorView;
+  valid: boolean;
+};
 
 export function createCodeMirrorFindProvider(
   opts: CodeMirrorFindProviderOptions,
 ): FindProvider {
   let queryText = "";
   let caseSensitive = false;
-  let scope: FrozenScope | null = null;
+  let scope: TrackedScope | null = null;
   let activeIndex = -1;
   let lastCount: FindMatchCount = {
     total: 0,
@@ -42,8 +48,12 @@ export function createCodeMirrorFindProvider(
     });
   }
 
-  function scopeBounds(v: EditorView): { from: number; to: number } {
+  function scopeBounds(v: EditorView): { from: number; to: number } | null {
     if (scope) {
+      if (!scope.valid || scope.view !== v || scope.doc !== v.state.doc) {
+        scope.valid = false;
+        return null;
+      }
       const docLen = v.state.doc.length;
       return {
         from: Math.max(0, Math.min(scope.from, docLen)),
@@ -53,13 +63,33 @@ export function createCodeMirrorFindProvider(
     return { from: 0, to: v.state.doc.length };
   }
 
+  function mapScopeAcross(
+    v: EditorView,
+    changes: { mapPos: (pos: number, assoc?: number) => number },
+  ): void {
+    if (!scope || !scope.valid) return;
+    // Left-associate `from` (-1) and right-associate `to` (+1) so replacements
+    // touching the scope edges stay contained while exterior bytes remain excluded.
+    const nextFrom = changes.mapPos(scope.from, -1);
+    const nextTo = changes.mapPos(scope.to, 1);
+    scope = {
+      from: nextFrom,
+      to: Math.max(nextFrom, nextTo),
+      doc: v.state.doc,
+      view: v,
+      valid: true,
+    };
+  }
+
   function collectMatches(
     v: EditorView,
     cap = FIND_MATCH_COUNT_CAP,
   ): { matches: { from: number; to: number }[]; capped: boolean } {
     const q = buildQuery();
     if (!q.valid || !queryText) return { matches: [], capped: false };
-    const { from, to } = scopeBounds(v);
+    const bounds = scopeBounds(v);
+    if (!bounds) return { matches: [], capped: false };
+    const { from, to } = bounds;
     const matches: { from: number; to: number }[] = [];
     const cursor = q.getCursor(v.state, from, to);
     let capped = false;
@@ -218,11 +248,13 @@ export function createCodeMirrorFindProvider(
       if (idx < 0) return false;
       const match = matches[idx]!;
       const replacementEnd = match.from + text.length;
-      v.dispatch({
+      const tr = v.state.update({
         changes: { from: match.from, to: match.to, insert: text },
         selection: EditorSelection.cursor(match.from + text.length),
         userEvent: "input.replace",
       });
+      v.dispatch(tr);
+      mapScopeAcross(v, tr.changes);
       // Recompute and advance to the next remaining match.
       const after = collectMatches(v).matches;
       if (after.length === 0) {
@@ -254,10 +286,12 @@ export function createCodeMirrorFindProvider(
         to: m.to,
         insert: text,
       }));
-      v.dispatch({
+      const tr = v.state.update({
         changes,
         userEvent: "input.replace.all",
       });
+      v.dispatch(tr);
+      mapScopeAcross(v, tr.changes);
       activeIndex = -1;
       syncSearchState(v);
       refreshCount();
@@ -280,6 +314,9 @@ export function createCodeMirrorFindProvider(
       scope = {
         from: Math.min(main.from, main.to),
         to: Math.max(main.from, main.to),
+        doc: v.state.doc,
+        view: v,
+        valid: true,
       };
       refreshCount();
       return true;

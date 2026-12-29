@@ -14,7 +14,7 @@ import { requestWalkRefresh } from "../../files/walk/walk-store.ts";
 import { watchWindowExit } from "../windows/watch-window-exit.ts";
 import { refreshWalkPreviews } from "../../files/walk/walk-preview.ts";
 import { refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
-import { subscribeEvents, type EventOpenReason, type EventSubscription } from "../../api/events.ts";
+import { reconnectDelayMs, subscribeEvents, type EventOpenReason, type EventSubscription } from "../../api/events.ts";
 import { requestSourceProjectionResync } from "../../files/source/source-events.ts";
 import { resyncSourceOperations } from "../../store/source-operations.ts";
 import { requestFileBriefingResync } from "../../files/components/file-briefing-live.ts";
@@ -29,7 +29,6 @@ import { refreshPreflight } from "../persistence/preflight-store.ts";
 import { ensureContributionFrame, invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
 import { getBackendConnection } from "./backend.ts";
-import { incompatibleHost } from "./host-identity.ts";
 import { watchDocumentVisibilityResume } from "../visibility-resume.ts";
 import { isSidecarDisconnected } from "./sidecar-status.ts";
 import type { ConnectionHost } from "./connection-host.ts";
@@ -54,6 +53,13 @@ export function createConnectionEvents(ports: EventPorts) {
   let sseSubscribedProjectId: string | null = null;
   let stopVisibilityResume: (() => void) | undefined;
   let stopWindowExit: (() => void) | undefined;
+  let reconnectRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearReconnectRetry = () => {
+    if (reconnectRetryTimer !== null) {
+      clearTimeout(reconnectRetryTimer);
+      reconnectRetryTimer = null;
+    }
+  };
   const projectEventListeners = new Set<(ev: ProjectEvent) => void>();
   const attentionEventListeners = new Set<(view: AttentionView) => void>();
   const attentionResyncListeners = new Set<() => void>();
@@ -121,6 +127,7 @@ export function createConnectionEvents(ports: EventPorts) {
   }
 
   function reset(): void {
+    clearReconnectRetry();
     setWalkLoadSubscription(null);
     stopWindowExit?.();
     stopWindowExit = undefined;
@@ -146,6 +153,7 @@ export function createConnectionEvents(ports: EventPorts) {
     setWalkLoadSubscription(null);
 
     void eventSubscription?.close();
+    clearReconnectRetry();
     stopWindowExit?.();
     stopWindowExit = undefined;
     sseSubscribedProjectId = null;
@@ -167,6 +175,7 @@ export function createConnectionEvents(ports: EventPorts) {
 
     let sourceResyncedBeforeOpen = false;
     const reconcileEventState = async () => {
+      sourceResyncedBeforeOpen = false;
       const client = ports.host.client;
       if (!client) return;
       const generation = ports.host.generation;
@@ -177,7 +186,6 @@ export function createConnectionEvents(ports: EventPorts) {
       }
       requestSourceProjectionResync(projectId);
       resyncSourceViews(projectId);
-      sourceResyncedBeforeOpen = true;
       resyncPresence();
       const registry = ports.projects();
       const projects = registry
@@ -195,6 +203,7 @@ export function createConnectionEvents(ports: EventPorts) {
         });
       }
       ports.host.assertCurrent(generation, client);
+      sourceResyncedBeforeOpen = true;
       for (const listener of attentionResyncListeners) listener();
     };
 
@@ -227,7 +236,10 @@ export function createConnectionEvents(ports: EventPorts) {
           listener(ev);
         }
         if (ev.action === SESSION_EVENT_ACTION.DELETED) {
-          ports.reconcile.handleSessionGone({ projectId: ev.project_id, sessionId: ev.id });
+          ports.reconcile.handleSessionGone(
+            { projectId: ev.project_id, sessionId: ev.id },
+            { confirmedDeletion: true },
+          );
           return;
         }
         const title = ev.title?.trim();
@@ -250,8 +262,14 @@ export function createConnectionEvents(ports: EventPorts) {
       appStore,
       storeActions: appStore.actions,
       onReconcile: reconcileEventState,
-      onError: () => setWalkLoadSubscription(null),
-      onReconnectAttempt: () => setWalkLoadSubscription(null),
+      onError: () => {
+        clearReconnectRetry();
+        setWalkLoadSubscription(null);
+      },
+      onReconnectAttempt: () => {
+        clearReconnectRetry();
+        setWalkLoadSubscription(null);
+      },
       onOpen: (reason: EventOpenReason) => {
         const applyOpenRefresh = (isReconnect: boolean) => {
           setWalkLoadSubscription(projectId);
@@ -282,20 +300,37 @@ export function createConnectionEvents(ports: EventPorts) {
           if (!client) return;
           const generation = ports.host.generation;
           const subscription = eventSubscription;
-          void ports.reconcile.reconnect(appStore).then((compatible) => {
-            if (
-              generation !== ports.host.generation ||
-              ports.host.client !== client ||
-              eventSubscription !== subscription
-            ) {
-              return;
-            }
-            if (!compatible) {
-              if (incompatibleHost()) appStore.actions.setSidecarStatus("connected");
-              return;
-            }
-            applyOpenRefresh(true);
-          });
+          const runReconnectCheck = (attempt: number) => {
+            void ports.reconcile.reconnect(appStore).then((result) => {
+              if (
+                generation !== ports.host.generation ||
+                ports.host.client !== client ||
+                eventSubscription !== subscription
+              ) {
+                return;
+              }
+              if (result === "compatible") {
+                applyOpenRefresh(true);
+                return;
+              }
+              if (result === "unknown") {
+                clearReconnectRetry();
+                reconnectRetryTimer = setTimeout(() => {
+                  reconnectRetryTimer = null;
+                  if (
+                    generation !== ports.host.generation ||
+                    ports.host.client !== client ||
+                    eventSubscription !== subscription
+                  ) {
+                    return;
+                  }
+                  runReconnectCheck(attempt + 1);
+                }, reconnectDelayMs(attempt));
+              }
+            });
+          };
+          clearReconnectRetry();
+          runReconnectCheck(1);
           return;
         }
         applyOpenRefresh(false);

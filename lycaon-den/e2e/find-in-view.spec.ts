@@ -56,7 +56,8 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(page.getByText(NEEDLE).first()).toBeVisible({ timeout: 60_000 });
 
   await liveChatStage(page).getByTestId("chat-stream").click({ timeout: 15_000 });
-  await page.keyboard.press("ControlOrMeta+f");
+  // Non-Tauri browsers default to the macOS shortcut layout (Meta), even on Linux.
+  await page.keyboard.press("Meta+f");
 
   const findInput = page.getByTestId("find-bar-input");
   await expect(findInput).toBeVisible({ timeout: 30_000 });
@@ -64,10 +65,9 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(page.getByTestId("find-bar-host-composer")).toBeVisible();
   await expect(page.getByTestId("find-bar-host")).toHaveCount(0);
   await findInput.fill(NEEDLE);
-  await expect(page.getByTestId("find-bar-count")).toContainText(/of/, {
-    timeout: 30_000,
-  });
-  await expect(page.locator('span[data-den-find-mark="1"]').first()).toBeVisible({
+  const findCount = page.getByTestId("find-bar-count");
+  await expect(findCount).toHaveText(/^1 of 2$/, { timeout: 30_000 });
+  await expect(page.locator('span[data-den-find-mark="1"]')).toHaveCount(2, {
     timeout: 30_000,
   });
 
@@ -75,7 +75,48 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(dock).toBeVisible();
   await expect(dock.getByTestId("find-bar-host-composer")).toBeVisible();
 
-  await page.keyboard.press("ControlOrMeta+g");
+  const activeMarkContext = async () =>
+    page.locator('span[data-den-find-mark="1"].den-find-mark--active').evaluate((el) => {
+      const markRect = el.getBoundingClientRect();
+      const cx = markRect.left + markRect.width / 2;
+      const cy = markRect.top + markRect.height / 2;
+      const articles = [...document.querySelectorAll<HTMLElement>('[data-testid^="transcript-article-"]')];
+      const hostArticle = articles.find((article) => {
+        const box = article.getBoundingClientRect();
+        return cx >= box.left && cx <= box.right && cy >= box.top && cy <= box.bottom;
+      });
+      return {
+        index: el.getAttribute("data-den-find-index"),
+        articleTestId: hostArticle?.getAttribute("data-testid") ?? "",
+        articleText: hostArticle?.textContent ?? "",
+      };
+    });
+
+  // Initial hit is active over the user prompt message.
+  await expect.poll(activeMarkContext).toMatchObject({
+    index: "0",
+    articleTestId: "transcript-article-user",
+  });
+  expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
+
+  // Forward navigation advances active mark to the assistant reply message.
+  await page.keyboard.press("Meta+g");
+  await expect(findCount).toHaveText(/^2 of 2$/);
+  await expect.poll(activeMarkContext).toMatchObject({
+    index: "1",
+    articleTestId: "transcript-article-assistant",
+  });
+  expect((await activeMarkContext()).articleText).toContain(`ack ${NEEDLE}`);
+
+  // Reverse navigation returns active mark to the user prompt message.
+  await page.keyboard.press("Shift+Meta+g");
+  await expect(findCount).toHaveText(/^1 of 2$/);
+  await expect.poll(activeMarkContext).toMatchObject({
+    index: "0",
+    articleTestId: "transcript-article-user",
+  });
+  expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
+
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("find-bar")).toHaveCount(0);
   await expect(page.locator('span[data-den-find-mark="1"]')).toHaveCount(0);

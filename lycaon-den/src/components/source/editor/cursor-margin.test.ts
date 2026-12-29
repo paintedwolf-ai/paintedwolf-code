@@ -50,7 +50,7 @@ describe("cursor margin", () => {
     }
   });
 
-  it("leaves pointer selection and plain selection changes alone", async () => {
+  it("leaves pointer selection and plain selection changes alone, while keyboard moves still widen", async () => {
     const { view, dispatch } = mount();
     try {
       view.dispatch({
@@ -58,9 +58,20 @@ describe("cursor margin", () => {
         scrollIntoView: true,
         userEvent: "select.pointer",
       });
+      await Promise.resolve();
+      expect(revealTargets(dispatch)).toHaveLength(0);
+
       view.dispatch({ selection: { anchor: 4 } });
       await Promise.resolve();
       expect(revealTargets(dispatch)).toHaveLength(0);
+
+      view.dispatch({
+        selection: { anchor: 12 },
+        scrollIntoView: true,
+        userEvent: "select",
+      });
+      await Promise.resolve();
+      expect(revealTargets(dispatch)).toHaveLength(1);
     } finally {
       view.destroy();
     }

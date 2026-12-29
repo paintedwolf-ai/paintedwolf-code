@@ -17,6 +17,8 @@ import { isTauriRuntime } from "../runtime.ts";
 import { noteHealthResponse, noteStoreRevision } from "./health.ts";
 import type { ConnectionHost } from "./connection-host.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+export type ReconnectResult = "compatible" | "incompatible" | "unknown";
+
 type ReconcilePorts = {
   shell(): ShellStore | null;
   projects(): ProjectsStore | null;
@@ -33,8 +35,8 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
   }
 
   /** The host answered that a chat is gone: retire it and leave its conversation. */
-  function handleSessionGone(scope: SessionScope): void {
-    ports.retire()?.session(scope);
+  function handleSessionGone(scope: SessionScope, options?: { confirmedDeletion?: boolean }): void {
+    ports.retire()?.session(scope, options);
     ports.shell()?.evictConversation(scope.projectId, scope.sessionId);
   }
 
@@ -162,14 +164,15 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
   }
 
 
-  async function reconnect(appStore: AppStore): Promise<boolean> {
+  async function reconnect(appStore: AppStore): Promise<ReconnectResult> {
     const client = host.client;
-    if (!client) return false;
+    if (!client) return "unknown";
     const generation = host.generation;
     const connection = getBackendConnection() ?? host.connection;
 
+    let revisionChanged = false;
+    let hostChanged = false;
     try {
-      let revisionChanged = false;
       let recovery = false;
       if (connection) {
         const health = await fetchHealth(connection.baseUrl);
@@ -180,14 +183,23 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
         recovery = health.status === "recovery";
       }
       if (recovery) {
-        return false;
+        return "incompatible";
       }
       const hostInfo = await host.handshake(client, generation);
       if (!hostInfo.compatible) {
         ports.resetEvents(appStore);
-        return false;
+        return "incompatible";
       }
-      if (revisionChanged || hostInfo.hostChanged) {
+      hostChanged = hostInfo.hostChanged;
+    } catch {
+      if (generation !== host.generation || host.client !== client) {
+        return "incompatible";
+      }
+      return "unknown";
+    }
+
+    try {
+      if (revisionChanged || hostChanged) {
         await reconcileAfterStoreRevisionChange(appStore, client);
       } else if (appStore.state.currentSession?.id) {
         await reconcileActiveScope(appStore, client, projectsRegistry(), {
@@ -196,12 +208,13 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
           shouldApply: () => generation === host.generation && host.client === client,
         }).catch(() => undefined);
       }
-      host.assertCurrent(generation, client);
-      return true;
     } catch {
-      /* reconnect reconcile is best-effort */
-      return false;
+      /* reload after compatible handshake is best-effort */
     }
+    if (generation !== host.generation || host.client !== client) {
+      return "incompatible";
+    }
+    return "compatible";
   }
 
   return { projectsRegistry, handleSessionGone, reconcileActiveShellProject, syncProjectsFromBackend, reconcileAfterStoreRevisionChange, reconnect };

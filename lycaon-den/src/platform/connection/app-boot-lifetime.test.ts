@@ -200,6 +200,42 @@ it("does not request projects against a newer unverified host when attachOnly bo
   }
 });
 
+it("starts from saved offline state when an AbortError occurs while the boot attempt is still current", async () => {
+  const mod = await loadModule();
+  const { startAppBoot } = await import("./app-boot.ts");
+  const { getAppStateSnapshot, loadSharedAppState } = await import("../../store/app-state-snapshot.ts");
+  const baseServices = connectionServicesFixture();
+  const projects = createProjectsStore(mod.getLycaonClient, { onProjectEvent: () => () => {} });
+  const services = { ...baseServices, projects };
+  const binding = mod.bindAppConnection(services);
+
+  const savedSnapshot = {
+    version: 1,
+    recents: [],
+    cachedProjects: [projectToCached({ ...wireProject("/saved-abort", "abort-saved-p1"), name: "Abort Saved" })],
+  } as never;
+  vi.mocked(getAppStateSnapshot).mockReturnValue(savedSnapshot);
+  vi.mocked(loadSharedAppState).mockResolvedValueOnce(savedSnapshot);
+
+  const abortErr = new Error("request timed out");
+  abortErr.name = "AbortError";
+  discoverBackend.mockRejectedValueOnce(abortErr);
+
+  try {
+    await startAppBoot({
+      appStore: services.app,
+      projects: services.projects,
+      recents: services.recents,
+      shell: services.shell,
+    }, binding.signal);
+    expect(services.projects.state.loaded).toBe(true);
+    expect(services.projects.byId("abort-saved-p1")?.name).toBe("Abort Saved");
+  } finally {
+    vi.mocked(getAppStateSnapshot).mockReturnValue({ version: 1, recents: [] } as never);
+    binding.dispose();
+  }
+});
+
 it("stops main-window boot without project or event requests when the host contract is incompatible", async () => {
   const mod = await loadModule();
   const { startAppBoot } = await import("./app-boot.ts");

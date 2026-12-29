@@ -4,6 +4,7 @@ import {
   closeMock,
   createFixtureApp,
   createLycaonClient,
+  fetchHealth,
   installConnectionFixtureCleanup,
   lastSubscribeOptions,
   loadModule,
@@ -11,6 +12,7 @@ import {
   refreshPreflight,
   subscribeEvents,
 } from "./app-connection-test-fixture.ts";
+import { reconnectDelayMs } from "../../api/events.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { testHostInfo } from "./host-identity-test.ts";
 import { hostIdentity, incompatibleHost } from "./host-identity.ts";
@@ -343,5 +345,89 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
     reconcileActiveScope.mockClear();
     await mod.connectAppBackend(appStore);
     expect(reconcileActiveScope).not.toHaveBeenCalled();
+  });
+
+  it("retries reconnect check with reconnect delays after a failed health request and refreshes everything once when the host responds", async () => {
+    const mod = await loadModule();
+    const appStore = createFixtureApp();
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "p1", sessionId: "s1" });
+    bindFixtureServices(mod, { shell });
+    const projects = createProjectsStore(mod.getLycaonClient, { onProjectEvent: () => () => {} });
+    bindFixtureServices(mod, { projects });
+
+    const getAgentPresence = vi.fn(async () => ({ project_id: "p1", revision: 1, entries: [] }));
+    const getHost = vi.fn(async () => testHostInfo({ host_id: "host-retry", boot_id: "boot-1", contract_version: "1.0.0" }));
+    createLycaonClient.mockReturnValueOnce(stubClient({
+      getHost,
+      listProjects: vi.fn(async () => []),
+      getAgentPresence,
+    }));
+    await mod.connectAppBackend(appStore);
+
+    vi.useFakeTimers();
+    try {
+      getAgentPresence.mockClear();
+      refreshPreflight.mockClear();
+      getHost.mockClear();
+      fetchHealth.mockClear();
+      fetchHealth
+        .mockRejectedValueOnce(new Error("transient health timeout"))
+        .mockResolvedValueOnce({ status: "ok", store_revision: 1 });
+      appStore.actions.setSidecarStatus("disconnected");
+
+      lastSubscribeOptions?.onOpen?.("reconnect");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchHealth).toHaveBeenCalledTimes(1);
+      expect(getHost).not.toHaveBeenCalled();
+      expect(refreshPreflight).not.toHaveBeenCalled();
+      expect(getAgentPresence).not.toHaveBeenCalled();
+      expect(appStore.state.sidecarStatus).toBe("disconnected");
+
+      await vi.advanceTimersByTimeAsync(reconnectDelayMs(1));
+      expect(fetchHealth).toHaveBeenCalledTimes(2);
+      expect(getHost).toHaveBeenCalledTimes(1);
+      expect(refreshPreflight).toHaveBeenCalledTimes(1);
+      expect(getAgentPresence).toHaveBeenCalledTimes(1);
+      expect(appStore.state.sidecarStatus).toBe("connected");
+
+      await vi.advanceTimersByTimeAsync(reconnectDelayMs(2));
+      expect(fetchHealth).toHaveBeenCalledTimes(2);
+      expect(refreshPreflight).toHaveBeenCalledTimes(1);
+      expect(getAgentPresence).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still runs reconnect open refresh when the host is compatible but the subsequent reload throws", async () => {
+    const mod = await loadModule();
+    const appStore = createFixtureApp();
+    appStore.actions.setCurrentSession({ id: "sess-reload-throw" } as never);
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "p1", sessionId: "sess-reload-throw" });
+    bindFixtureServices(mod, { shell });
+    const projects = createProjectsStore(mod.getLycaonClient, { onProjectEvent: () => () => {} });
+    bindFixtureServices(mod, { projects });
+
+    const getAgentPresence = vi.fn(async () => ({ project_id: "p1", revision: 1, entries: [] }));
+    createLycaonClient.mockReturnValueOnce(stubClient({
+      getHost: vi.fn(async () => testHostInfo({ host_id: "host-reload", boot_id: "boot-1", contract_version: "1.0.0" })),
+      listProjects: vi.fn(async () => []),
+      getAgentPresence,
+    }));
+    await mod.connectAppBackend(appStore);
+
+    getAgentPresence.mockClear();
+    refreshPreflight.mockClear();
+    reconcileActiveScope.mockImplementationOnce(() => {
+      throw new Error("reload failed after compatible handshake");
+    });
+    appStore.actions.setSidecarStatus("disconnected");
+
+    lastSubscribeOptions?.onOpen?.("reconnect");
+    await vi.waitFor(() => expect(refreshPreflight).toHaveBeenCalledTimes(1));
+    expect(getAgentPresence).toHaveBeenCalledTimes(1);
+    expect(appStore.state.sidecarStatus).toBe("connected");
   });
 });

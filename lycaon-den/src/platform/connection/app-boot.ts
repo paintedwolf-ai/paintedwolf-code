@@ -392,13 +392,6 @@ async function discardStaleBootSnapshot(stores: AppBootStores, signal?: AbortSig
   else stores.shell.clearToHome();
 }
 
-function isConnectionSupersededError(err: unknown): boolean {
-  return (
-    (err instanceof Error && err.name === "AbortError") ||
-    (typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "AbortError")
-  );
-}
-
 async function bootstrapAppBackend(
   stores: AppBootStores,
   bootScopeApplied: boolean,
@@ -425,8 +418,8 @@ async function bootstrapAppBackend(
       attemptCurrent = captureConnectionAttempt();
       connected = !incompatibleHost();
     }
-  } catch (err) {
-    if (isConnectionSupersededError(err) || !attemptCurrent()) return;
+  } catch {
+    if (!attemptCurrent()) return;
     /* offline — shell still mounts from persisted state */
   }
 

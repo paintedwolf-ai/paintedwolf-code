@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, type Accessor } from "solid-js";
+import type { QueueDraft } from "../../api/types.ts";
 import {
   cancelQueueSend,
   fireQueueItemNow,
@@ -39,36 +40,176 @@ export type QueueController = {
   cancelSend: () => void;
 };
 
+type ArrangeCycle = {
+  sessionId: string;
+  projectId: string;
+  holdBeforeArrange: boolean;
+  holdAcquired: boolean;
+  holdFailed: boolean;
+  mutationFailed: boolean;
+};
+
+type QueueActionFn = (
+  appStore: AppStore,
+  client: NonNullable<ReturnType<typeof getLycaonClient>>,
+  sessionId: string,
+  expectedRevision?: number,
+) => Promise<QueueDraft | void>;
+
+function callWithRevision<Args extends readonly unknown[]>(
+  fn: (...args: [...Args, expectedRevision?: number]) => Promise<QueueDraft | void>,
+  rev: number | undefined,
+  ...args: Args
+): Promise<QueueDraft | void> {
+  return rev === undefined ? fn(...args) : fn(...args, rev);
+}
+
 /** Controls persistent pauses and transient arrangement holds. */
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const [arranging, setArranging] = createSignal(false);
   let arrangeDepth = 0;
-  let holdBeforeArrange = false;
+  let activeArrange: ArrangeCycle | undefined;
+  const sessionChains = new Map<string, Promise<void>>();
+  const sessionRevisions = new Map<string, number>();
+  const pendingReleases = new Map<string, number>();
+
+  const matchesActiveSession = (sid: string): boolean => {
+    const activeId = deps.appStore.state.currentSession?.id?.trim();
+    return !activeId || activeId === sid;
+  };
+
+  const rememberActiveRevision = (sid: string): void => {
+    if (!matchesActiveSession(sid)) return;
+    const rev = deps.appStore.state.queueDraft?.revision;
+    if (rev !== undefined) sessionRevisions.set(sid, rev);
+  };
+
+  const pruneSessionRevision = (sid: string): void => {
+    if (!sessionChains.has(sid) && activeArrange?.sessionId !== sid) {
+      sessionRevisions.delete(sid);
+    }
+  };
 
   const runQueueAction = (
-    action: (
-      appStore: AppStore,
-      client: NonNullable<ReturnType<typeof getLycaonClient>>,
-      sessionId: string,
-    ) => Promise<void>,
+    action: QueueActionFn,
+    opts?: {
+      sessionId?: string;
+      projectId?: string;
+      shouldRun?: () => boolean;
+      onSuccess?: () => void;
+      onFailure?: () => void;
+      onSettled?: () => void;
+    },
   ) => {
     const client = getLycaonClient();
-    if (!client) return;
-    const sessionId = deps.sessionId();
-    const projectId = deps.appStore.state.currentSession?.project_id ?? "";
-    void action(deps.appStore, client, sessionId).catch((err: unknown) => {
-      // Queue failures have no inline status surface.
-      reportSessionNoticeError(err, projectId, sessionId);
+    if (!client) {
+      opts?.onSettled?.();
+      return;
+    }
+    const sessionId = (opts?.sessionId ?? deps.sessionId()).trim();
+    if (!sessionId) {
+      opts?.onSettled?.();
+      return;
+    }
+    const projectId = opts?.projectId ?? (deps.appStore.state.currentSession?.project_id ?? "");
+    rememberActiveRevision(sessionId);
+
+    const exec = async () => {
+      if (opts?.shouldRun && !opts.shouldRun()) return;
+      try {
+        const revision = matchesActiveSession(sessionId)
+          ? undefined
+          : sessionRevisions.get(sessionId);
+        const draft = await action(deps.appStore, client, sessionId, revision);
+        if (draft) sessionRevisions.set(sessionId, draft.revision);
+        opts?.onSuccess?.();
+      } catch (err: unknown) {
+        opts?.onFailure?.();
+        // Queue failures have no inline status surface.
+        reportSessionNoticeError(err, projectId, sessionId);
+      }
+    };
+
+    const prior = sessionChains.get(sessionId);
+    const run = prior ? prior.then(exec, exec) : exec();
+    const settled = run.finally(() => {
+      opts?.onSettled?.();
+      if (sessionChains.get(sessionId) === settled) {
+        sessionChains.delete(sessionId);
+        pruneSessionRevision(sessionId);
+      }
     });
+    sessionChains.set(sessionId, settled);
+  };
+
+  const releaseArrangeCycle = (cycle: ArrangeCycle) => {
+    if (cycle.holdBeforeArrange) {
+      pruneSessionRevision(cycle.sessionId);
+      return;
+    }
+    pendingReleases.set(cycle.sessionId, (pendingReleases.get(cycle.sessionId) ?? 0) + 1);
+    runQueueAction(
+      (s, c, sid, rev) => callWithRevision(setQueueHold, rev, s, c, sid, false),
+      {
+        sessionId: cycle.sessionId,
+        projectId: cycle.projectId,
+        // Never release an intentional pause, a hold we never acquired, or after a failed edit.
+        shouldRun: () =>
+          cycle.holdAcquired &&
+          !cycle.holdBeforeArrange &&
+          !cycle.holdFailed &&
+          !cycle.mutationFailed,
+        onSettled: () => {
+          const remaining = (pendingReleases.get(cycle.sessionId) ?? 1) - 1;
+          if (remaining <= 0) pendingReleases.delete(cycle.sessionId);
+          else pendingReleases.set(cycle.sessionId, remaining);
+        },
+      },
+    );
   };
 
   const beginArrange = () => {
+    const sid = deps.sessionId().trim();
+    if (!sid) return;
+    if (arrangeDepth > 0 && activeArrange && activeArrange.sessionId !== sid) {
+      const prior = activeArrange;
+      activeArrange = undefined;
+      arrangeDepth = 0;
+      setArranging(false);
+      releaseArrangeCycle(prior);
+    }
     arrangeDepth += 1;
     if (arrangeDepth > 1) return;
-    holdBeforeArrange = deps.appStore.state.queueDraft?.hold ?? false;
+    // A pending transient release means the currently visible hold is from the prior cycle, not an intentional pause.
+    const hasPendingRelease = (pendingReleases.get(sid) ?? 0) > 0;
+    const holdBeforeArrange = !hasPendingRelease && matchesActiveSession(sid)
+      ? (deps.appStore.state.queueDraft?.hold ?? false)
+      : false;
+    const cycle: ArrangeCycle = {
+      sessionId: sid,
+      projectId: deps.appStore.state.currentSession?.project_id ?? "",
+      holdBeforeArrange,
+      holdAcquired: false,
+      holdFailed: false,
+      mutationFailed: false,
+    };
+    activeArrange = cycle;
     setArranging(true);
     if (!holdBeforeArrange) {
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, true));
+      runQueueAction(
+        (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, true),
+        {
+          sessionId: cycle.sessionId,
+          projectId: cycle.projectId,
+          onSuccess: () => {
+            cycle.holdAcquired = true;
+          },
+          onFailure: () => {
+            cycle.holdFailed = true;
+            cycle.mutationFailed = true;
+          },
+        },
+      );
     }
   };
 
@@ -77,45 +218,79 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     arrangeDepth -= 1;
     if (arrangeDepth > 0) return;
     setArranging(false);
-    if (!holdBeforeArrange) {
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false));
-    }
+    const cycle = activeArrange;
+    activeArrange = undefined;
+    if (cycle) releaseArrangeCycle(cycle);
   };
 
   // Release transient holds when the card unmounts.
   onCleanup(() => {
-    if (arrangeDepth > 0 && !holdBeforeArrange) {
+    if (arrangeDepth > 0 && activeArrange) {
+      const cycle = activeArrange;
+      activeArrange = undefined;
       arrangeDepth = 0;
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false));
+      releaseArrangeCycle(cycle);
     }
   });
+
+  const runArrangeMutation = (action: QueueActionFn) => {
+    const cycle = activeArrange;
+    const sid = deps.sessionId().trim();
+    const targetCycle = cycle && cycle.sessionId === sid ? cycle : undefined;
+    runQueueAction(action, {
+      sessionId: sid,
+      // Do not silently replay an edit against competing changes if the cycle's initial hold failed.
+      shouldRun: () => !targetCycle || !targetCycle.holdFailed,
+      onFailure: () => {
+        if (targetCycle) targetCycle.mutationFailed = true;
+      },
+    });
+  };
 
   return {
     arranging,
     beginArrange,
     endArrange,
     setPaused: (paused) => {
-      // Rebase the restored hold state during arrangement.
-      holdBeforeArrange = paused;
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, paused));
+      const sid = deps.sessionId().trim();
+      // Rebase the restored hold state during arrangement for the same session.
+      if (activeArrange && activeArrange.sessionId === sid) {
+        activeArrange.holdBeforeArrange = paused;
+      }
+      if (paused) pendingReleases.delete(sid);
+      runQueueAction(
+        (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, paused),
+        { sessionId: sid },
+      );
     },
     fireNow: (id) => {
       deps.onSend?.();
-      runQueueAction((s, c, sid) => fireQueueItemNow(s, c, sid, id));
+      runQueueAction((s, c, sid, rev) => callWithRevision(fireQueueItemNow, rev, s, c, sid, id));
     },
-    remove: (id) => runQueueAction((s, c, sid) => removeQueueItems(s, c, sid, [id])),
-    link: (ids) => runQueueAction((s, c, sid) => linkQueueItems(s, c, sid, ids)),
-    unlink: (ids) => runQueueAction((s, c, sid) => unlinkQueueItems(s, c, sid, ids)),
-    reorder: (ids) => runQueueAction((s, c, sid) => reorderQueue(s, c, sid, ids)),
-    update: (id, text) =>
-      runQueueAction((s, c, sid) => updateQueueItem(s, c, sid, id, text)),
+    remove: (id) => runArrangeMutation((s, c, sid, rev) =>
+      callWithRevision(removeQueueItems, rev, s, c, sid, [id]),
+    ),
+    link: (ids) => runArrangeMutation((s, c, sid, rev) =>
+      callWithRevision(linkQueueItems, rev, s, c, sid, ids),
+    ),
+    unlink: (ids) => runArrangeMutation((s, c, sid, rev) =>
+      callWithRevision(unlinkQueueItems, rev, s, c, sid, ids),
+    ),
+    reorder: (ids) => runArrangeMutation((s, c, sid, rev) =>
+      callWithRevision(reorderQueue, rev, s, c, sid, ids),
+    ),
+    update: (id, text) => runArrangeMutation((s, c, sid, rev) =>
+      callWithRevision(updateQueueItem, rev, s, c, sid, id, text),
+    ),
     send: () => {
       deps.onSend?.();
       arrangeDepth = 0;
-      holdBeforeArrange = false;
+      activeArrange = undefined;
       setArranging(false);
-      runQueueAction((s, c, sid) => sendQueue(s, c, sid));
+      runQueueAction((s, c, sid, rev) => callWithRevision(sendQueue, rev, s, c, sid));
     },
-    cancelSend: () => runQueueAction((s, c, sid) => cancelQueueSend(s, c, sid)),
+    cancelSend: () => runQueueAction((s, c, sid, rev) =>
+      callWithRevision(cancelQueueSend, rev, s, c, sid),
+    ),
   };
 }
