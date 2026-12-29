@@ -175,6 +175,44 @@ fn a_lost_compositor_locks_and_its_return_is_observed_again() {
 }
 
 #[test]
+fn a_lost_compositor_keeps_retrying_after_multiple_failed_ticks() {
+    let mut fixture = Fixture::new(Facts::default(), false);
+    let harness = Harness::new(&fixture);
+    harness.run(|h| {
+        h.monitor.refresh();
+        assert!(h.allowed());
+        fixture.compositor = None;
+        h.pump_until(|h| {
+            h.monitor.tick();
+            h.monitor.status().idle.error == Some(idle::IdleUnavailable::Lost)
+        });
+        assert!(!h.allowed());
+
+        // Compositor stays away across multiple ticks; confirmation remains refused.
+        for _ in 0..3 {
+            h.monitor.tick();
+            assert!(
+                !h.allowed(),
+                "confirmation must stay refused while compositor is unavailable"
+            );
+            assert_eq!(
+                h.monitor.status().idle.error,
+                Some(idle::IdleUnavailable::WaylandUnreachable)
+            );
+        }
+
+        // Once the compositor returns, a subsequent tick must reconnect and allow confirmation.
+        fixture.compositor = Some(Compositor::start(&fixture.wayland, Some(2)));
+        h.monitor.tick();
+        assert!(
+            h.allowed(),
+            "monitor must retry idle observer recovery after multiple failed ticks: {:?}",
+            h.monitor.status()
+        );
+    });
+}
+
+#[test]
 fn gnome_shell_idle_is_accepted_only_from_the_compositor_process() {
     let mut fixture = Fixture::new(
         Facts {
