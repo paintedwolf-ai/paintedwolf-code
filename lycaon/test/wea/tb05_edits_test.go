@@ -377,7 +377,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 		// Tool 1 in response 2 writes the file through the native tool; the adapter advances
 		// both the current session read basis and the response's frozen read basis automatically.
 		firstWrite := "line1_header\nline2_step1\nline3_middle\nline4_footer\n"
-		if _, err := editTool.Run(ctx, map[string]any{"path": "doc.txt", "content": firstWrite}, editCtx("call-w1")); err != nil {
+		if _, err := editTool.Apply(ctx, native.WriteInput{Path: "doc.txt", Content: firstWrite}, editCtx("call-w1")); err != nil {
 			t.Fatalf("first write via native tool failed: %v", err)
 		}
 		curBasis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil)
@@ -391,7 +391,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 
 		// Tool 2 in SAME response 2 edits the file it just wrote -> MUST succeed via the advanced frozen basis!
 		secondWrite := "line1_header\nline2_step2\nline3_middle\nline4_footer\n"
-		if _, err := editTool.Run(ctx, map[string]any{"path": "doc.txt", "content": secondWrite}, editCtx("call-w2")); err != nil {
+		if _, err := editTool.Apply(ctx, native.WriteInput{Path: "doc.txt", Content: secondWrite}, editCtx("call-w2")); err != nil {
 			t.Fatalf("second edit in same response via native tool failed: %v", err)
 		}
 		if got := h.diskSHA("doc.txt"); got != sha256Hex([]byte(secondWrite)) {
@@ -581,7 +581,7 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 		}})
 		agentProposed := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n"
 		editTool := &native.WriteTool{Boundary: boundary}
-		if _, err := editTool.Run(ctx, map[string]any{"path": "shared.txt", "content": agentProposed}, tools.ToolContext{
+		if _, err := editTool.Apply(ctx, native.WriteInput{Path: "shared.txt", Content: agentProposed}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{
 				Agent:      toolprofiles.DefaultToolProfileID,
 				ProjectID:  h.projectID,
