@@ -13,11 +13,12 @@ import (
 
 // emission is one recognized code-carrying node.
 type emission struct {
-	kind      Kind
-	target    string
-	code      ast.Expr
-	authority bool
-	forwarder *forwarder
+	kind        Kind
+	target      string
+	code        ast.Expr
+	resultIndex int
+	authority   bool
+	forwarder   *forwarder
 }
 
 // emissionsOf returns all code-carrying emissions on node n.
@@ -77,18 +78,21 @@ func (s *scan) emissionsOf(p *packages.Package, n ast.Node) []emission {
 				continue
 			}
 			var rhs ast.Expr
+			resultIndex := 0
 			if len(node.Rhs) == len(node.Lhs) {
 				rhs = node.Rhs[i]
 			} else {
-				// Multi-return assignment (e.g. r.Code, err = fn()): pass the call
-				// expression so resolution records it as unresolved instead of silent.
+				// Multi-return call assignment (e.g. out, r.Code = fn()): resolve
+				// the LHS position's return slot from the single call expression.
 				rhs = node.Rhs[0]
+				resultIndex = i
 			}
 			out = append(out, emission{
-				kind:      KindCarrierAssign,
-				target:    typeKey(namedOf(tv.Type)) + ".Code",
-				code:      rhs,
-				authority: authByBase[types.ExprString(ast.Unparen(sel.X))],
+				kind:        KindCarrierAssign,
+				target:      typeKey(namedOf(tv.Type)) + ".Code",
+				code:        rhs,
+				resultIndex: resultIndex,
+				authority:   authByBase[types.ExprString(ast.Unparen(sel.X))],
 			})
 		}
 		return out

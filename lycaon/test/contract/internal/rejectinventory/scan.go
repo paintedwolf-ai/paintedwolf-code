@@ -262,7 +262,16 @@ func (s *scan) inventory() Inventory {
 
 func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, em emission) {
 	line := d.pkg.Fset.Position(n.Pos()).Line
-	res := s.resolve(d, em.code, 0)
+	var res resolution
+	if em.resultIndex > 0 {
+		if call, ok := ast.Unparen(stripConversion(d.pkg, em.code)).(*ast.CallExpr); ok {
+			res = s.resolveCall(d, call, em.resultIndex, 0)
+		} else {
+			res = unresolved("multi-value assignment RHS is not a call expression")
+		}
+	} else {
+		res = s.resolve(d, em.code, 0)
+	}
 	if em.authority && res.outcome == OutcomeForwardedCarrier {
 		// A nested carrier belongs to a specific record field. Resolve only
 		// that field's writers, so other records cannot supply its codes.
