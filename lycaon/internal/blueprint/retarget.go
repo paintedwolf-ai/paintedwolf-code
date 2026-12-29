@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprintfile"
 )
 
+const retargetRollbackTimeout = 5 * time.Second
+
 // BeforeRetarget runs after the destination is chosen and before the file moves.
 type BeforeRetarget func(ctx context.Context, projectID, from, to string)
 
@@ -53,17 +55,21 @@ func (m *Manager) RetargetToTitle(ctx context.Context, projectID, path, title st
 	}
 	if m.Approvals != nil {
 		if err := m.Approvals.Relocate(ctx, projectID, path, to); err != nil {
-			rollbackErr := m.Store.Rename(ctx, projectID, to, path)
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retargetRollbackTimeout)
+			defer cancel()
+			rollbackErr := m.Store.Rename(rollbackCtx, projectID, to, path)
 			return "", errors.Join(err, rollbackErr)
 		}
 	}
 	if m.AfterRetarget != nil {
 		if err := m.AfterRetarget(ctx, projectID, path, to); err != nil {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retargetRollbackTimeout)
+			defer cancel()
 			var approvalRollbackErr error
 			if m.Approvals != nil {
-				approvalRollbackErr = m.Approvals.Relocate(ctx, projectID, to, path)
+				approvalRollbackErr = m.Approvals.Relocate(rollbackCtx, projectID, to, path)
 			}
-			fileRollbackErr := m.Store.Rename(ctx, projectID, to, path)
+			fileRollbackErr := m.Store.Rename(rollbackCtx, projectID, to, path)
 			return "", errors.Join(err, approvalRollbackErr, fileRollbackErr)
 		}
 	}

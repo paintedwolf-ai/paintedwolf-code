@@ -23,6 +23,11 @@ type rootToplevel struct {
 	ok        bool
 }
 
+type probingRoot struct {
+	canonical string
+	count     int
+}
+
 // toplevelProbe asks git for the repository containing a path; settled is
 // false when git could not answer, so the answer is not remembered.
 type toplevelProbe func(ctx context.Context, rootPath string) (top string, ok, settled bool)
@@ -34,20 +39,31 @@ func (c *RepoSetCache) discover(ctx context.Context, projectID string, roots []p
 	c.keepToplevels(projectID, roots)
 	return groupRepos(roots, func(root projectroot.RootRef) (string, bool) {
 		key := rootKey{projectID: projectID, path: filepath.Clean(root.Path)}
+		canonical := gitrepo.CanonicalDir(root.Path)
 		c.mu.Lock()
 		known, found := c.toplevels[key]
+		if !found {
+			p := c.probing[key]
+			p.canonical = canonical
+			p.count++
+			c.probing[key] = p
+		}
 		c.mu.Unlock()
 		if found {
 			return known.top, known.ok
 		}
 		top, ok, settled := c.probe(ctx, root.Path)
-		if settled {
-			c.mu.Lock()
-			if c.invalidations[projectID] == epoch {
-				c.toplevels[key] = rootToplevel{canonical: gitrepo.CanonicalDir(root.Path), top: top, ok: ok}
-			}
-			c.mu.Unlock()
+		c.mu.Lock()
+		if p := c.probing[key]; p.count <= 1 {
+			delete(c.probing, key)
+		} else {
+			p.count--
+			c.probing[key] = p
 		}
+		if settled && c.invalidations[projectID] == epoch {
+			c.toplevels[key] = rootToplevel{canonical: canonical, top: top, ok: ok}
+		}
+		c.mu.Unlock()
 		return top, ok
 	})
 }
@@ -116,6 +132,14 @@ func (c *RepoSetCache) forgetCovered(changed []string) {
 		for _, dir := range changed {
 			if known.canonical == dir || strings.HasPrefix(known.canonical, dir+string(filepath.Separator)) {
 				delete(c.toplevels, key)
+				projects[key.projectID] = struct{}{}
+				break
+			}
+		}
+	}
+	for key, p := range c.probing {
+		for _, dir := range changed {
+			if p.canonical == dir || strings.HasPrefix(p.canonical, dir+string(filepath.Separator)) {
 				projects[key.projectID] = struct{}{}
 				break
 			}

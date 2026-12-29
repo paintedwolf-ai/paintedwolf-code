@@ -26,6 +26,7 @@ type RepoSetCache struct {
 	entries       map[repoSetKey]*repoSetCacheEntry
 	refreshing    map[string]struct{}
 	toplevels     map[rootKey]rootToplevel
+	probing       map[rootKey]probingRoot
 	invalidations map[string]uint64
 	group         singleflight.Group
 }
@@ -68,6 +69,7 @@ func NewRepoSetCache(ttl time.Duration, opts ...RepoSetCacheOption) *RepoSetCach
 		entries:       make(map[repoSetKey]*repoSetCacheEntry),
 		refreshing:    make(map[string]struct{}),
 		toplevels:     make(map[rootKey]rootToplevel),
+		probing:       make(map[rootKey]probingRoot),
 		invalidations: make(map[string]uint64),
 	}
 	for _, opt := range opts {

@@ -178,3 +178,46 @@ func TestRetargetRollsBackFileAndApprovalWhenAfterRetargetFails(t *testing.T) {
 		t.Fatalf("approval row was not rolled back to %q", from)
 	}
 }
+
+func TestRetargetRollsBackFileAndApprovalWhenRequestContextIsCancelled(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	bp, err := mgr.Create(reqCtx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	from := bp.Path
+	_, err = sqlDB.ExecContext(reqCtx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, status, approved_at)
+		VALUES (?, ?, ?, 'approved', '2026-01-02T00:00:00Z')`,
+		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "seed provisional approval", err)
+
+	mgr.AfterRetarget = func(_ context.Context, _, _, _ string) error {
+		cancel()
+		return reqCtx.Err()
+	}
+
+	if _, err := mgr.RetargetToTitle(reqCtx, testdbseed.DefaultProjectID, from, "Ship OAuth"); err == nil {
+		t.Fatal("expected RetargetToTitle to fail when request context is cancelled")
+	}
+
+	verifyCtx := context.Background()
+	if _, err := mgr.Get(verifyCtx, testdbseed.DefaultProjectID, from); err != nil {
+		t.Fatalf("file was not rolled back to %q under cancelled request context: %v", from, err)
+	}
+	if _, err := mgr.Get(verifyCtx, testdbseed.DefaultProjectID, ConventionPath("ship-oauth.md")); err == nil {
+		t.Fatal("destination file remained after rollback under cancelled request context")
+	}
+	ok, err := approvals.Approved(verifyCtx, testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "Approved after cancelled-context rollback", err)
+	if !ok {
+		t.Fatalf("approval row was not rolled back to %q under cancelled request context", from)
+	}
+}
