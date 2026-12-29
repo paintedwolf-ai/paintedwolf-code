@@ -68,6 +68,19 @@ func attachReviews(tree *workingTree, policy sizebudget.Policy, inv *inventory, 
 	return nil
 }
 
+var reviewTopLevelKeys = map[string]bool{
+	"category":        true,
+	"artifact":        true,
+	"kind":            true,
+	"workstream":      true,
+	"disposition":     true,
+	"reason":          true,
+	"reviewed_shape":  true,
+	"reviewed_commit": true,
+	"ceiling":         true,
+	"boundaries":      true,
+}
+
 func readReview(tree *workingTree, file string) (artifactReview, error) {
 	var review artifactReview
 	if !tree.regular(file) || !strings.HasSuffix(file, ".json") {
@@ -77,15 +90,8 @@ func readReview(tree *workingTree, file string) (artifactReview, error) {
 	if err != nil {
 		return review, fmt.Errorf("read review %s: %w", file, err)
 	}
-	if err := uniqueReviewKeys(raw); err != nil {
+	if err := validateStrictJSONKeys(raw, reviewTopLevelKeys); err != nil {
 		return review, fmt.Errorf("decode review %s: %w", file, err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return review, err
-	}
-	if _, ok := fields["state"]; ok {
-		return review, fmt.Errorf("review %s authors measured state", file)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
