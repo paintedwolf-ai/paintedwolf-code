@@ -393,12 +393,39 @@ export const projectE2e = livenessE2e.extend<{ projectResources: void }>({
       } finally {
         fixtureResources.delete(request);
         fixtureResources.delete(page.request);
+        const cleanupErrors: string[] = [];
         try {
-          for (const id of [...resources.projects].reverse()) await apiRemoveProject(request, id);
+          for (const id of [...resources.projects].reverse()) {
+            try {
+              const result = await apiRemoveProject(request, id);
+              if (!result) continue;
+              const issues: string[] = [];
+              if (result.project_state !== "deleted") {
+                issues.push(`project_state=${result.project_state}`);
+              }
+              if (result.failure_code) {
+                issues.push(`failure_code=${result.failure_code}`);
+              }
+              if (result.cleanup_state !== "not_requested" && result.cleanup_state !== "removed") {
+                issues.push(`cleanup_state=${result.cleanup_state}`);
+              }
+              if (result.managed_files_state === "pending" || result.managed_files_state === "retained") {
+                issues.push(`managed_files_state=${result.managed_files_state}`);
+              }
+              if (issues.length > 0) {
+                cleanupErrors.push(`owned project ${id} removal did not settle cleanly (${issues.join(", ")})`);
+              }
+            } catch (err) {
+              cleanupErrors.push(`owned project ${id} removal threw: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          }
         } finally {
           for (const dir of [...resources.tempDirs].reverse()) {
             rmSync(dir, { recursive: true, force: true });
           }
+        }
+        if (cleanupErrors.length > 0) {
+          throw new Error(`Project fixture teardown failed:\n${cleanupErrors.join("\n")}`);
         }
       }
     },

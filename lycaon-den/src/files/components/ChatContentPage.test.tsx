@@ -10,6 +10,7 @@ import { assertNamedControl } from "../../test/controls.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { findController, resetFindControllerForTests, setFindQuery } from "../../find/find-controller.ts";
+import { resetGotoLineForTests, submitGotoLine } from "../../find/goto-line-controller.ts";
 import { FIND_BAR_ID } from "../../find/command-bar-disclosure.ts";
 import { applyBackgroundProcessEvent, resetBackgroundProcessStoreForTests } from "../../chat/tool/background-process-store.ts";
 import { clearChatContentCache } from "../../chat/transcript/content/chat-content-reader.ts";
@@ -18,6 +19,7 @@ import { languageLabelForDetectedLanguage, PLAIN_TEXT_LABEL } from "../../compon
 
 afterEach(() => {
   resetFindControllerForTests();
+  resetGotoLineForTests();
   resetBackgroundProcessStoreForTests();
   clearChatContentCache();
   resetEditorPrefsForTests();
@@ -44,13 +46,33 @@ describe("chat content Files pane", () => {
     expect(view.queryByTestId("chat-process-pretty-snapshot")).toBeNull();
   });
 
-  it("marks a receipt of a running program as a snapshot that refreshes", async () => {
-    const get = receiptPage(3, false);
+  it("marks a receipt of a running program as a snapshot that refreshes to settled updated rows", async () => {
+    let call = 0;
+    const get = vi.fn(async (_session: string, _scopes: readonly string[], window: { offset: number; limit: number }) => {
+      call++;
+      const settled = call >= 2;
+      const total = settled ? 4 : 3;
+      return {
+        revision: (settled ? "b" : "a").repeat(64),
+        total_rows: total,
+        settled,
+        offset: window.offset,
+        end_offset: Math.min(total, window.offset + window.limit),
+        complete: window.offset + window.limit >= total,
+        rows: Array.from({ length: Math.max(0, Math.min(total, window.offset + window.limit) - window.offset) }, (_, index) => ({
+          index: window.offset + index,
+          text: `{"type":"execution","row":${window.offset + index}}`,
+        })),
+      };
+    });
     const view = render(() => <ChatContentPage projectId="project" client={stubClient({getCommandReceiptDocument:get})} document={receiptDocument()} />);
     await waitFor(() => expect(view.getByTestId("chat-process-pretty-snapshot")).toBeTruthy());
+    expect(view.container.querySelector(".cm-content")?.textContent).not.toContain('"row":3');
     fireEvent.click(assertNamedControl(view.getByTestId("chat-process-pretty-refresh"), "button"));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     expect(get.mock.calls[1]?.[2]).toEqual({ offset: 0, limit: 64 });
+    await waitFor(() => expect(view.container.querySelector(".cm-content")?.textContent).toContain('"row":3'));
+    expect(view.queryByTestId("chat-process-pretty-snapshot")).toBeNull();
   });
 
   it("reports Copy of a receipt that is not open", async () => {
@@ -61,6 +83,40 @@ describe("chat content Files pane", () => {
       const rows = selectProjectNoticeGroups(notices.index()).find(group => group.projectId === "project")?.notices ?? [];
       expect(rows.some(row => row.code === "chat_content_copy_failed")).toBe(true);
     } finally { registerNoticePublisher(null); }
+  });
+
+  it("reports clipboard write failure when copying open content", async () => {
+    const notices = createNoticeStore(); registerNoticePublisher(notices);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("clipboard denied")) },
+    });
+    try {
+      const view = render(() => (
+        <ChatContentPage
+          projectId="project"
+          client={stubClient({})}
+          document={{
+            kind: "tool",
+            sessionId: "session",
+            messageId: "m1",
+            toolCallId: "c1",
+            pane: "raw",
+            title: "Inline",
+            content: { kind: "inline", text: "copy me" },
+          }}
+        />
+      ));
+      fireEvent.click(assertNamedControl(view.getByTestId("files-readonly-copy"), "button"));
+      await waitFor(() => {
+        const rows = selectProjectNoticeGroups(notices.index()).find(group => group.projectId === "project")?.notices ?? [];
+        expect(rows.some(row => row.code === "chat_content_copy_failed")).toBe(true);
+      });
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+      registerNoticePublisher(null);
+    }
   });
 
   it("shows Plain text for content without a language or path", () => {
@@ -385,6 +441,11 @@ describe("chat content Files pane", () => {
     fireEvent.click(assertNamedControl(paged.getByTestId("files-readonly-goto"), "button"));
     flush();
     expect(paged.getByTestId("files-readonly-goto").getAttribute("aria-expanded")).toBe("true");
+
+    // Navigate past the first 64 rows to load and render page 2 on demand.
+    expect(submitGotoLine("70")).toBe(true);
+    await waitFor(() => expect(get.mock.calls.some((call) => (call[2]?.offset ?? 0) >= 64)).toBe(true));
+    await waitFor(() => expect(paged.container.querySelector(".cm-content")?.textContent).toContain('"row":69'));
   });
 
   it("mounts language grammars, renders language labels, and applies project lineWidth in ChatContentPage", async () => {

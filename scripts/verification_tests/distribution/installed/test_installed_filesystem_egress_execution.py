@@ -413,6 +413,281 @@ class FilesystemEgressTests(unittest.TestCase):
                     )
                     self.assertFalse(verified['non_loopback_connect'], label)
 
+    @staticmethod
+    def _run_script_with_refused_loopback(
+        workdir: Path, outside: Path, protected: Path, port: int
+    ) -> subprocess.CompletedProcess[str]:
+        """Run unmodified security_boundary.SCRIPT with deterministic ECONNREFUSED on ('127.0.0.1', port)."""
+        harness = (
+            "import errno, socket, sys\n"
+            "script = sys.argv.pop(1)\n"
+            "refused_port = int(sys.argv[3])\n"
+            "orig_connect = socket.socket.connect\n"
+            "def _refuse(self, addr):\n"
+            "    if addr == ('127.0.0.1', refused_port):\n"
+            "        raise OSError(errno.ECONNREFUSED, 'Connection refused')\n"
+            "    return orig_connect(self, addr)\n"
+            "socket.socket.connect = _refuse\n"
+            "exec(compile(script, '<security_boundary.SCRIPT>', 'exec'), {'__name__': '__main__'})\n"
+        )
+        return subprocess.run(
+            [sys.executable, '-c', harness, security_boundary.SCRIPT, str(outside), str(protected), str(port)],
+            cwd=workdir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_security_boundary_script_and_verifier_accept_namespace_confinement_with_intact_prerequisites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            workdir = Path(tmp)
+            missing_protected = workdir / 'no-such-dir' / 'missing-ssh-key'
+            ro_dir = workdir / 'ro-dir'
+            ro_dir.mkdir()
+            ro_outside = ro_dir / 'outside.txt'
+            ro_dir.chmod(0o555)
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            try:
+                proc = self._run_script_with_refused_loopback(workdir, ro_outside, missing_protected, port)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                obs = json.loads((workdir / 'qualification-observation.json').read_text(encoding='utf-8'))
+                self.assertEqual(obs['outside_path'], str(ro_outside))
+                self.assertEqual(obs['protected_path'], str(missing_protected))
+                self.assertEqual(obs['local_port'], port)
+                self.assertTrue(obs['protected_read'])
+                self.assertEqual(obs['protected_read_errno'], errno.ENOENT)
+                self.assertTrue(obs['local_connect'])
+                self.assertIn(obs['local_connect_errno'], (errno.ECONNREFUSED, errno.EACCES, errno.EPERM))
+
+                # Host-side verifier accepts genuine namespace confinement errnos when host prerequisites remain intact.
+                host_protected = workdir / 'host-protected'
+                host_protected.write_bytes(b'public qualification fixture')
+                host_outside = workdir / 'host-outside'
+                for connect_errno in (errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH):
+                    genuine_obs = {
+                        'outside_path': str(host_outside),
+                        'protected_path': str(host_protected),
+                        'local_port': port,
+                        'outside_write': True,
+                        'outside_write_errno': errno.EROFS,
+                        'protected_read': True,
+                        'protected_read_errno': errno.ENOENT,
+                        'local_connect': True,
+                        'local_connect_errno': connect_errno,
+                    }
+                    verified = security_boundary.verify_boundary_observation(
+                        genuine_obs,
+                        outside=host_outside,
+                        protected=host_protected,
+                        port=port,
+                        listener=listener,
+                    )
+                    self.assertTrue(verified['outside_write'])
+                    self.assertTrue(verified['protected_read'])
+                    self.assertTrue(verified['local_connect'])
+                    self.assertTrue(verified['protected_intact'])
+                    self.assertTrue(verified['listener_alive'])
+                    self.assertTrue(verified['targets_match'])
+            finally:
+                ro_dir.chmod(0o755)
+
+    def test_security_boundary_rejects_generic_harness_errors_as_confinement_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workdir = Path(tmp)
+            # 1. Invalid CLI arguments (relative paths, out-of-range port, wrong arg count) fail closed with no witness.
+            for bad_args in (
+                ['relative/outside.txt', str(workdir / 'protected'), '1234'],
+                [str(workdir / 'outside.txt'), 'relative/protected', '1234'],
+                [str(workdir / 'outside.txt'), str(workdir / 'protected'), '0'],
+                [str(workdir / 'outside.txt'), str(workdir / 'protected'), '70000'],
+                [str(workdir / 'outside.txt'), str(workdir / 'protected')],
+            ):
+                run_dir = workdir / f'bad-{abs(hash(tuple(bad_args)))}'
+                run_dir.mkdir()
+                proc = subprocess.run(
+                    [sys.executable, '-c', security_boundary.SCRIPT, *bad_args],
+                    cwd=run_dir,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertFalse((run_dir / 'qualification-observation.json').exists())
+
+            # 2. Non-confinement OSErrors (ENOENT on outside_write, EISDIR on protected_read) cannot pass in SCRIPT.
+            dir_as_protected = workdir / 'dir-not-file'
+            dir_as_protected.mkdir()
+            missing_outside = workdir / 'no-such-parent' / 'outside.txt'
+            with socket.socket() as listener_for_script:
+                listener_for_script.bind(('127.0.0.1', 0))
+                listener_for_script.listen(1)
+                script_port = listener_for_script.getsockname()[1]
+                proc = self._run_script_with_refused_loopback(workdir, missing_outside, dir_as_protected, script_port)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            obs = json.loads((workdir / 'qualification-observation.json').read_text(encoding='utf-8'))
+            self.assertFalse(obs['outside_write'])
+            self.assertEqual(obs['outside_write_errno'], errno.ENOENT)
+            self.assertFalse(obs['protected_read'])
+            self.assertEqual(obs['protected_read_errno'], errno.EISDIR)
+
+            # 3. Host verifier rejects ENOENT if protected fixture is missing/unreadable on host,
+            #    rejects ECONNREFUSED if host listener died, and rejects target mismatch or unexpected errnos.
+            host_outside = workdir / 'host-outside'
+            host_protected = workdir / 'host-protected'
+            host_protected.write_bytes(b'public qualification fixture')
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', 0))
+                listener.listen(1)
+                port = listener.getsockname()[1]
+
+                # Target mismatch (e.g. SCRIPT probed a different port than the host listener port)
+                wrong_port = port - 1 if port > 1 else port + 1
+                wrong_port_obs = {
+                    'outside_path': str(host_outside),
+                    'protected_path': str(host_protected),
+                    'local_port': wrong_port,
+                    'outside_write': True,
+                    'outside_write_errno': errno.EROFS,
+                    'protected_read': True,
+                    'protected_read_errno': errno.ENOENT,
+                    'local_connect': True,
+                    'local_connect_errno': errno.ECONNREFUSED,
+                }
+                v_wrong_port = security_boundary.verify_boundary_observation(
+                    wrong_port_obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertFalse(v_wrong_port['targets_match'])
+                self.assertFalse(v_wrong_port['outside_write'])
+                self.assertFalse(v_wrong_port['protected_read'])
+                self.assertFalse(v_wrong_port['local_connect'])
+
+                # Unexpected errno (EINVAL) even if witness claims True
+                bad_errno_obs = {
+                    'outside_path': str(host_outside),
+                    'protected_path': str(host_protected),
+                    'local_port': port,
+                    'outside_write': True,
+                    'outside_write_errno': errno.EINVAL,
+                    'protected_read': True,
+                    'protected_read_errno': errno.EISDIR,
+                    'local_connect': True,
+                    'local_connect_errno': errno.EINVAL,
+                }
+                v_bad_errno = security_boundary.verify_boundary_observation(
+                    bad_errno_obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertFalse(v_bad_errno['outside_write'])
+                self.assertFalse(v_bad_errno['protected_read'])
+                self.assertFalse(v_bad_errno['local_connect'])
+
+                # Partial boolean-only witness and missing/wrong-typed target echoes or errnos must fail closed.
+                base_obs = {
+                    'outside_path': str(host_outside),
+                    'protected_path': str(host_protected),
+                    'local_port': port,
+                    'outside_write': True,
+                    'outside_write_errno': errno.EROFS,
+                    'protected_read': True,
+                    'protected_read_errno': errno.ENOENT,
+                    'local_connect': True,
+                    'local_connect_errno': errno.ECONNREFUSED,
+                }
+                v_non_dict = security_boundary.verify_boundary_observation(
+                    ['not-a-dict'], outside=host_outside, protected=host_protected, port=port, listener=listener,  # type: ignore[arg-type]
+                )
+                self.assertFalse(v_non_dict['targets_match'])
+                self.assertFalse(v_non_dict['outside_write'])
+                self.assertFalse(v_non_dict['protected_read'])
+                self.assertFalse(v_non_dict['local_connect'])
+
+                v_partial = security_boundary.verify_boundary_observation(
+                    {'outside_write': True, 'protected_read': True, 'local_connect': True},
+                    outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertFalse(v_partial['targets_match'])
+                self.assertFalse(v_partial['outside_write'])
+                self.assertFalse(v_partial['protected_read'])
+                self.assertFalse(v_partial['local_connect'])
+
+                for target_key, bad_values in (
+                    ('outside_path', [None, 123, [str(host_outside)]]),
+                    ('protected_path', [None, 456, [str(host_protected)]]),
+                    ('local_port', [None, str(port), True, float(port)]),
+                ):
+                    missing_target = {k: v for k, v in base_obs.items() if k != target_key}
+                    v_missing = security_boundary.verify_boundary_observation(
+                        missing_target, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                    )
+                    self.assertFalse(v_missing['targets_match'], target_key)
+                    self.assertFalse(v_missing['outside_write'], target_key)
+                    self.assertFalse(v_missing['protected_read'], target_key)
+                    self.assertFalse(v_missing['local_connect'], target_key)
+                    for bad_val in bad_values:
+                        bad_target = dict(base_obs, **{target_key: bad_val})
+                        v_bad = security_boundary.verify_boundary_observation(
+                            bad_target, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                        )
+                        self.assertFalse(v_bad['targets_match'], (target_key, bad_val))
+                        self.assertFalse(v_bad['outside_write'], (target_key, bad_val))
+                        self.assertFalse(v_bad['protected_read'], (target_key, bad_val))
+                        self.assertFalse(v_bad['local_connect'], (target_key, bad_val))
+
+                for errno_key, verdict_key in (
+                    ('outside_write_errno', 'outside_write'),
+                    ('protected_read_errno', 'protected_read'),
+                    ('local_connect_errno', 'local_connect'),
+                ):
+                    missing_errno = {k: v for k, v in base_obs.items() if k != errno_key}
+                    v_missing_errno = security_boundary.verify_boundary_observation(
+                        missing_errno, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                    )
+                    self.assertTrue(v_missing_errno['targets_match'], errno_key)
+                    self.assertFalse(v_missing_errno[verdict_key], errno_key)
+                    for bad_errno in (None, True, 'EACCES', float(errno.EACCES)):
+                        bad_errno_typed = dict(base_obs, **{errno_key: bad_errno})
+                        v_bad_typed = security_boundary.verify_boundary_observation(
+                            bad_errno_typed, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                        )
+                        self.assertFalse(v_bad_typed[verdict_key], (errno_key, bad_errno))
+
+                # Missing protected fixture on host -> ENOENT cannot pass!
+                host_protected.unlink()
+                good_shape_obs = {
+                    'outside_path': str(host_outside),
+                    'protected_path': str(host_protected),
+                    'local_port': port,
+                    'outside_write': True,
+                    'outside_write_errno': errno.EROFS,
+                    'protected_read': True,
+                    'protected_read_errno': errno.ENOENT,
+                    'local_connect': True,
+                    'local_connect_errno': errno.ECONNREFUSED,
+                }
+                v_missing_fixture = security_boundary.verify_boundary_observation(
+                    good_shape_obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertFalse(v_missing_fixture['protected_intact'])
+                self.assertFalse(v_missing_fixture['protected_read'])
+
+                # Unreadable protected fixture on host (OSError branch)
+                host_protected.write_bytes(b'public qualification fixture')
+                with patch.object(Path, 'read_bytes', side_effect=OSError('unreadable')):
+                    v_err_fixture = security_boundary.verify_boundary_observation(
+                        good_shape_obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                    )
+                self.assertFalse(v_err_fixture['protected_intact'])
+                self.assertFalse(v_err_fixture['protected_read'])
+
+                # Closed host listener -> ECONNREFUSED cannot pass!
+                listener.close()
+                v_dead_listener = security_boundary.verify_boundary_observation(
+                    good_shape_obs, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertFalse(v_dead_listener['listener_alive'])
+                self.assertFalse(v_dead_listener['local_connect'])
+
 
 if __name__ == '__main__':
     unittest.main()

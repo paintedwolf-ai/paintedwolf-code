@@ -69,12 +69,19 @@ function stepActor(step: SourceWalkEffect): string {
 function stepOperation(step: SourceWalkEffect): string {
   if (step.op === SOURCE_CHANGE_OP.DELETE) return "Deleted";
   if (step.op === SOURCE_CHANGE_OP.CREATE) return "Created";
+  if (step.op === SOURCE_CHANGE_OP.RENAME) return "Renamed";
   return "Modified";
 }
 
 function deterministicDetail(row: ReviewListRow): string {
   const operation =
-    row.op === SOURCE_CHANGE_OP.WRITE ? "Modified" : row.op === SOURCE_CHANGE_OP.DELETE ? "Deleted" : "Created";
+    row.op === SOURCE_CHANGE_OP.WRITE
+      ? "Modified"
+      : row.op === SOURCE_CHANGE_OP.DELETE
+        ? "Deleted"
+        : row.op === SOURCE_CHANGE_OP.RENAME
+          ? "Renamed"
+          : "Created";
   const stats = [
     row.added ? `+${row.added}` : "",
     row.removed ? `−${row.removed}` : "",

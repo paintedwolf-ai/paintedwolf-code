@@ -10,6 +10,7 @@ import type {
   WorkflowRun,
   WorkflowSummary,
 } from "../../api/types.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 import type { PendingCheckpoint } from "../checkpoint/checkpoint-model.ts";
 import { isRecord } from "../../utils/type-guards.ts";
 import { lastSeenStoreRevision } from "../../platform/connection/health.ts";
@@ -59,20 +60,33 @@ function parseSession(value: unknown): Session | null {
   return value as unknown as Session;
 }
 
+const VALID_MESSAGE_ROLES = new Set<string>(Object.values(MESSAGE_ROLE));
+
+function isPersistedMessageRow(value: unknown): value is Message {
+  if (!isRecord(value)) return false;
+  if (typeof value.id !== "string" || !value.id.trim()) return false;
+  if (typeof value.role !== "string" || !VALID_MESSAGE_ROLES.has(value.role)) return false;
+  if (typeof value.content !== "string") return false;
+  if (value.kind !== undefined && (typeof value.kind !== "string" || !value.kind.trim())) return false;
+  if (value.seq !== undefined && (typeof value.seq !== "number" || !Number.isFinite(value.seq))) return false;
+  if (value.ord !== undefined && (typeof value.ord !== "number" || !Number.isFinite(value.ord))) return false;
+  return true;
+}
+
 function parseTranscript(value: unknown): TranscriptWindow | null {
   if (!isRecord(value)) return null;
-  if (!Array.isArray(value.tail)) return null;
+  if (!Array.isArray(value.tail) || !value.tail.every(isPersistedMessageRow)) return null;
   if (!isRecord(value.pages)) return null;
   if (typeof value.hasTailGap !== "boolean") return null;
   if (typeof value.hasMoreBefore !== "boolean") return null;
   if (typeof value.hasMoreAfter !== "boolean") return null;
   const pages: Record<string, Message[]> = {};
   for (const [key, rows] of Object.entries(value.pages)) {
-    if (!Array.isArray(rows)) return null;
-    pages[key] = rows as Message[];
+    if (!Array.isArray(rows) || !rows.every(isPersistedMessageRow)) return null;
+    pages[key] = rows;
   }
   return {
-    tail: value.tail as Message[],
+    tail: value.tail,
     pages,
     hasTailGap: value.hasTailGap,
     hasMoreBefore: value.hasMoreBefore,

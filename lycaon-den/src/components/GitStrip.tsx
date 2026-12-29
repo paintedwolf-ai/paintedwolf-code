@@ -22,9 +22,11 @@ import type {
   GitFileEntry,
   GitRepoEntry,
 } from "../api/types.ts";
+import type { GitDiscardGuard, GitDiscardTarget } from "../api/http-capabilities/git.ts";
 import { GitStatusLoadingError, type GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { ResolveProjectRoot } from "../api/project-path.ts";
 import type { AppStore } from "../store/app-state-model.ts";
+import { repoWorktreeChoice } from "./git/git-worktree-inspection.ts";
 import { GitCheckout, type GitCheckoutActions } from "./GitCheckout.tsx";
 import { GitStripChangedFiles } from "./GitStripChangedFiles.tsx";
 import {
@@ -65,7 +67,7 @@ type Props = GitCheckoutActions & {
   /** Resolves to a commit subject based on the current diff. */
   onDraftMessage: () => Promise<string>;
   /** The strip confirms before discarding all changes. */
-  onDiscard: () => void;
+  onDiscard: (target?: GitDiscardTarget) => void;
   onPush: () => void;
   /** Fast-forward only. */
   onPull: () => void;
@@ -306,13 +308,60 @@ export function GitStrip(props: Props) {
     return fromStatus || undefined;
   };
 
+  const worktreeChoice = () => {
+    const store = props.appStore;
+    const pid = (props.projectId ?? "").trim();
+    const rid = worktreeRepoId();
+    if (!store || !pid || !rid) return undefined;
+    return repoWorktreeChoice(store, pid, rid);
+  };
+  const worktreeEpoch = (): number => props.appStore?.state.gitWorktreeEpoch ?? 0;
+  const canDiscard = (): boolean => {
+    if (!canMutateCheckout() || !isLoaded(props.status)) return false;
+    const current = status();
+    if (!current || current.refreshing === true) return false;
+    const shown = (current.worktree_id ?? "").trim() || undefined;
+    const choice = worktreeChoice();
+    if (choice) {
+      const expected = choice.shownWorktreeId;
+      if (expected !== undefined) {
+        if (shown !== expected && !(shown === undefined && !choice.picked)) return false;
+      } else if (shown !== undefined) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const buildDiscardTarget = (current: GitWorkspaceStatus | undefined): GitDiscardTarget => {
+    const worktreeId = (current?.worktree_id ?? "").trim() || null;
+    const expectedHead = (current?.head_sha ?? "").trim() || undefined;
+    const guard: GitDiscardGuard | undefined =
+      expectedHead !== undefined ? { expectedHead } : undefined;
+    return {
+      worktreeId,
+      ...(guard !== undefined ? { guard } : {}),
+    };
+  };
+
   let discardTargetKey = "";
+  let confirmedDiscardTarget: GitDiscardTarget | undefined;
   const currentDiscardTargetKey = () =>
-    [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId() ?? "", status()?.worktree_id ?? "", status()?.head_sha ?? ""].join("\0");
+    [
+      props.projectId ?? "",
+      props.sessionId ?? "",
+      worktreeRepoId() ?? "",
+      worktreeChoice()?.shownWorktreeId ?? "",
+      String(worktreeEpoch()),
+      status()?.worktree_id ?? "",
+      status()?.head_sha ?? "",
+    ].join("\0");
   createEffect(
-    () => ({ key: currentDiscardTargetKey(), open: confirmDiscard() }),
-    ({ key, open }) => {
-      if (open && discardTargetKey && key !== discardTargetKey) setConfirmDiscard(false);
+    () => ({ key: currentDiscardTargetKey(), allowed: canDiscard(), open: confirmDiscard() }),
+    ({ key, allowed, open }) => {
+      if (open && (!allowed || (discardTargetKey && key !== discardTargetKey))) {
+        confirmedDiscardTarget = undefined;
+        setConfirmDiscard(false);
+      }
     },
   );
 
@@ -736,10 +785,12 @@ export function GitStrip(props: Props) {
                 type="button"
                 class="git-strip__discard"
                 data-testid="git-discard"
-                disabled={!canMutateCheckout()}
+                disabled={!canDiscard()}
                 data-tip="Discard all changes (cannot be undone)"
                 onClick={() => {
+                  if (!canDiscard()) return;
                   discardTargetKey = currentDiscardTargetKey();
+                  confirmedDiscardTarget = buildDiscardTarget(status());
                   setConfirmDiscard(true);
                 }}
               >
@@ -809,11 +860,12 @@ export function GitStrip(props: Props) {
                   <DenButton
                     variant="danger"
                     data-testid="git-discard-confirm"
-                    disabled={busy()}
+                    disabled={!canDiscard()}
                     onClick={() => {
-                      if (discardTargetKey === currentDiscardTargetKey() && canMutateCheckout()) {
-                        props.onDiscard();
+                      if (discardTargetKey === currentDiscardTargetKey() && canDiscard()) {
+                        props.onDiscard(confirmedDiscardTarget);
                       }
+                      confirmedDiscardTarget = undefined;
                       setConfirmDiscard(false);
                     }}
                   >

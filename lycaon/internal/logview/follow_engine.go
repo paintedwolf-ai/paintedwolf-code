@@ -45,10 +45,13 @@ type Event struct {
 // message ID, so it stays correct even though cumulative transcripts compact and
 // re-appear across records.
 type FollowEngine struct {
-	seenSession map[string]bool
-	seenMsg     map[string]bool // tool/reject message IDs already emitted (or baselined)
-	primed      map[string]bool // a session whose backlog has been baselined
-	emitAll     bool            // BuildEventLog: emit the whole history, not just new activity
+	seenSession     map[string]bool
+	seenMsg         map[string]bool // tool/reject/say/user message IDs already emitted (or baselined)
+	primed          map[string]bool // a session whose backlog has been baselined
+	emitAll         bool            // BuildEventLog: emit the whole history, not just new activity
+	primeConfigured bool            // true once PrimeLLM establishes the attach boundary
+	primedComplete  bool            // true when pre-attach priming scanned from byte 0
+	attachTime      time.Time       // attach timestamp for bounded-cap fallback on unprimed sessions
 }
 
 // BuildEventLog produces the full chronological event stream for a capture (every
@@ -105,6 +108,60 @@ var (
 	reToolTag   = regexp.MustCompile(`^\[([a-z_]+)#\d+\]`)
 )
 
+// AttachFollow opens live tailers for llmPath and sessionsPath from a single
+// bounded open-FD snapshot at their last complete newline boundaries and primes
+// a FollowEngine from up to maxPrimeBytes of pre-attach history so historical
+// messages are not re-emitted while the first post-attach transcript record
+// emits immediately.
+func AttachFollow(llmPath, sessionsPath string, maxPrimeBytes int64) (*FollowEngine, *Tailer[LLMRecord], *Tailer[SessionRecord]) {
+	if maxPrimeBytes <= 0 {
+		maxPrimeBytes = DefaultPrimeBytes
+	}
+	attachTime := time.Now()
+	eng := NewFollowEngine()
+	sessTail, sessRecs, _, sessErr := NewPrimedTailer[SessionRecord](sessionsPath, maxPrimeBytes)
+	if sessErr == nil {
+		eng.PrimeSessions(sessRecs)
+	}
+	llmTail, llmRecs, completeScan, llmErr := NewPrimedTailer[LLMRecord](llmPath, maxPrimeBytes)
+	if llmErr != nil {
+		completeScan = false
+	}
+	eng.PrimeLLM(llmRecs, completeScan, attachTime)
+	return eng, llmTail, sessTail
+}
+
+// PrimeSessions marks pre-attach session IDs as already seen without emitting
+// session/spawn events.
+func (e *FollowEngine) PrimeSessions(recs []SessionRecord) {
+	for _, r := range recs {
+		if r.SessionID != "" {
+			e.seenSession[r.SessionID] = true
+		}
+	}
+}
+
+// PrimeLLM records pre-attach message IDs and session IDs from bounded pre-attach
+// history without emitting events. When completeScan is true, the entire pre-attach
+// LLM file was scanned, so any session appearing later is guaranteed to be new.
+// When completeScan is false (bounded cap reached on a large pre-attach file), an
+// unprimed session's first post-attach record falls back to timestamp filtering
+// against attachTime; messages without timestamps in that cap-fallback path are
+// conservatively baselined to avoid re-emitting historical backlog.
+func (e *FollowEngine) PrimeLLM(recs []LLMRecord, completeScan bool, attachTime time.Time) {
+	e.primeConfigured = true
+	e.primedComplete = completeScan
+	e.attachTime = attachTime
+	for _, rec := range recs {
+		e.primed[rec.SessionID] = true
+		for _, m := range rec.Messages {
+			if m.ID != "" {
+				e.seenMsg[m.ID] = true
+			}
+		}
+	}
+}
+
 // SessionEvents emits a session/spawn event for each newly-created session.
 func (e *FollowEngine) SessionEvents(recs []SessionRecord) []Event {
 	var out []Event
@@ -113,6 +170,9 @@ func (e *FollowEngine) SessionEvents(recs []SessionRecord) []Event {
 			continue
 		}
 		e.seenSession[r.SessionID] = true
+		if e.primeConfigured && r.SessionID != "" {
+			e.primed[r.SessionID] = true
+		}
 		if r.ParentSessionID == "" {
 			out = append(out, Event{Time: r.TS, Kind: EventSession, Agent: r.AgentType, SessionID: r.SessionID,
 				Summary: "started: " + truncate(cleanTask(r.Task), 80)})
@@ -142,8 +202,16 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 	var out []Event
 	for _, rec := range recs {
 		sid := rec.SessionID
-		baseline := !e.primed[sid] && !e.emitAll
+		wasPrimed := e.primed[sid]
 		e.primed[sid] = true
+
+		// Legacy unprimed engines baseline the first record per session.
+		// Primed engines with a complete pre-attach scan never drop the first
+		// post-attach record; under a bounded cap fallback (!primedComplete) for an
+		// unseen session, only pre-attach or untimestamped messages are baselined.
+		baselineAll := !e.emitAll && !e.primeConfigured && !wasPrimed
+		capFallback := !e.emitAll && e.primeConfigured && !e.primedComplete && !wasPrimed &&
+			!(rec.Iteration == 1 && !rec.TS.IsZero() && !rec.TS.Before(e.attachTime))
 
 		var pending []LLMToolCall // calls seen in this walk, awaiting their result
 		for _, m := range rec.Messages {
@@ -151,12 +219,13 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 			if ts.IsZero() {
 				ts = rec.TS
 			}
+			suppress := baselineAll || (capFallback && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
 			switch m.Role {
 			case "assistant":
 				pending = append(pending, m.ToolCalls...)
 				// The model's prose — its reasoning and conclusions — is a step too.
 				if text := strings.TrimSpace(messageText(m.Content)); text != "" {
-					if e.claim(m.ID) && !baseline {
+					if e.claim(m.ID) && !suppress {
 						out = append(out, Event{Time: ts, Kind: EventSay, Agent: rec.AgentType, SessionID: sid,
 							Turn: rec.Iteration, MsgID: m.ID, Summary: truncate(oneLine(text), 96)})
 					}
@@ -168,13 +237,13 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 					pending = pending[1:]
 					call = &c
 				}
-				if !e.claim(m.ID) || baseline {
+				if !e.claim(m.ID) || suppress {
 					continue
 				}
 				out = append(out, toolEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, call, messageText(m.Content)))
 			case "user":
 				if ev, ok := userEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, messageText(m.Content)); ok {
-					if e.claim(m.ID) && !baseline {
+					if e.claim(m.ID) && !suppress {
 						out = append(out, ev)
 					}
 				}

@@ -40,15 +40,36 @@ describe("TurnOutcomeMarker", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("says nothing after a normal finish", () => {
-    render(() => <TurnOutcomeMarker disposition="completed" />);
+  it("says nothing after a normal finish even when recovery callbacks are provided", () => {
+    const { container } = render(() => (
+      <TurnOutcomeMarker
+        disposition="completed"
+        hasProgress={true}
+        onRetry={vi.fn()}
+        onKeepGoing={vi.fn()}
+        onRewindAndRetry={vi.fn()}
+      />
+    ));
+    expect(container.innerHTML).toBe("");
     expect(screen.queryByTestId("turn-stopped-marker")).toBeNull();
     expect(screen.queryByTestId("turn-error-row")).toBeNull();
+    expect(screen.queryByTestId("turn-interrupted-row")).toBeNull();
   });
 
-  it("says nothing before any turn has settled", () => {
-    render(() => <TurnOutcomeMarker disposition={undefined} />);
+  it("says nothing before any turn has settled even when recovery callbacks are provided", () => {
+    const { container } = render(() => (
+      <TurnOutcomeMarker
+        disposition={undefined}
+        hasProgress={true}
+        onRetry={vi.fn()}
+        onKeepGoing={vi.fn()}
+        onRewindAndRetry={vi.fn()}
+      />
+    ));
+    expect(container.innerHTML).toBe("");
     expect(screen.queryByTestId("turn-stopped-marker")).toBeNull();
+    expect(screen.queryByTestId("turn-error-row")).toBeNull();
+    expect(screen.queryByTestId("turn-interrupted-row")).toBeNull();
   });
 
   it("renders Keep going and Rewind and retry when there is progress on turn_error", () => {

@@ -118,12 +118,21 @@ export function UserBubble(props: {
       line: target.startLine,
       endLine: target.endLine,
     }).then((result) => {
-      if (result.status !== "noop") return;
-      chipNotices?.publish({
-        severity: "warning",
-        title: "Could not open that path",
-        message: `${target.path} is not inside an attached folder of this project.`,
-      });
+      if (result.status === "noop") {
+        chipNotices?.publish({
+          severity: "warning",
+          title: "Could not open that path",
+          message: `${target.path} is not inside an attached folder of this project.`,
+        });
+        return;
+      }
+      if (result.status === "rejected") {
+        chipNotices?.publish({
+          severity: "warning",
+          title: result.kind === "worker_outside_tree" ? "Worker folder cannot be opened in Files" : "Could not open that path",
+          message: result.reason,
+        });
+      }
     });
   };
   const openChipPath = (chip: TranscriptAttachmentChip) => {

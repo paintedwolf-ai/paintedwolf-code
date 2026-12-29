@@ -1,4 +1,5 @@
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
+import { projectFilesStateIfPresent } from "../documents/files-buffer-state.ts";
 /** Session-scoped jump history by project. */
 
 import {
@@ -36,9 +37,15 @@ export function pushProjectJump(
   entry: JumpEntry,
   now = Date.now(),
 ): void {
+  const buf = projectFilesStateIfPresent(projectId)?.byKey[entry.bufferKey];
+  const enriched: JumpEntry = {
+    ...entry,
+    ...(entry.worktreeId !== undefined ? {} : buf?.worktreeId ? { worktreeId: buf.worktreeId } : {}),
+    ...(entry.branchId !== undefined ? {} : buf?.branchId !== undefined ? { branchId: buf.branchId } : {}),
+  };
   historyByProject.set(
     projectId,
-    pushJump(historyFor(projectId), entry, now),
+    pushJump(historyFor(projectId), enriched, now),
   );
 }
 

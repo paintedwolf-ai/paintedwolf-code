@@ -34,7 +34,11 @@ export const REVIEW_STATS_MAX = 200;
 /** Subscribers re-render at most this often while events stream. */
 export const REVIEW_LIVE_COALESCE_MS = 180;
 
-/** Every file an agent is about to change, at its strongest state. */
+function liveSessionKey(rootId: string, path: string, chatId: string, turn: number): string {
+  return `${reviewRowKey(rootId, path)}\0${chatId}\0${turn}`;
+}
+
+/** Every file an agent is about to change, keyed per chat/turn so concurrent chats stay distinct. */
 export function projectLiveRows(
   sessions: ReadonlyMap<string, AgentSessionPresence>,
 ): Map<string, ReviewLiveRow> {
@@ -47,7 +51,7 @@ export function projectLiveRows(
     ids: { toolCallId?: string; jobId?: string },
   ) => {
     if (!rootId.trim() || !path.trim()) return;
-    const key = reviewRowKey(rootId, path);
+    const key = liveSessionKey(rootId, path, presence.session_id, presence.turn);
     const held = out.get(key);
     const toolCallIds = [...(held?.toolCallIds ?? []), ...(ids.toolCallId ? [ids.toolCallId] : [])];
     const jobIds = [...(held?.jobIds ?? []), ...(ids.jobId ? [ids.jobId] : [])];
@@ -182,17 +186,33 @@ export function noteReviewLanding(projectId: string, change: SourceChange): void
   const path = change.path?.trim();
   if (!id || !path) return;
   const state = ensure(id);
-  const key = reviewRowKey(change.root_id?.trim() ?? "", path);
-  state.stats.delete(key);
-  state.stats.set(key, null);
+  const rootId = change.root_id?.trim() ?? "";
+  const fileKey = reviewRowKey(rootId, path);
+  state.stats.delete(fileKey);
+  state.stats.set(fileKey, null);
   while (state.stats.size > REVIEW_STATS_MAX) {
     const oldest = state.stats.keys().next().value;
     if (oldest === undefined) break;
     state.stats.delete(oldest);
   }
-  const row = state.live.get(key) ?? state.shown.get(key)?.value;
-  if (row && landingOf(row, change)) {
-    state.landed.set(key, { epoch: scopeClaimedEpoch(id), row });
+  const candidates = new Map<string, ReviewLiveRow>();
+  for (const [sessionKey, row] of state.live) {
+    if (row.rootId === rootId && row.path === path) candidates.set(sessionKey, row);
+  }
+  for (const [sessionKey, lingered] of state.shown) {
+    if (!candidates.has(sessionKey) && lingered.value.rootId === rootId && lingered.value.path === path) {
+      candidates.set(sessionKey, lingered.value);
+    }
+  }
+  let matched = false;
+  const epoch = scopeClaimedEpoch(id);
+  for (const [sessionKey, row] of candidates) {
+    if (landingOf(row, change)) {
+      state.landed.set(sessionKey, { epoch, row });
+      matched = true;
+    }
+  }
+  if (matched) {
     publish(id, state);
     return;
   }

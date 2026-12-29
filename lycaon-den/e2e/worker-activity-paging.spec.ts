@@ -46,7 +46,12 @@ function workerPage(url: URL): SessionTranscriptPage {
   };
 }
 
-type PageGate = { edge: "before" | "after"; release: () => void };
+type PageGate = {
+  edge: "before" | "after";
+  url: string;
+  cursor: string | null;
+  release: () => void;
+};
 
 async function installWorkerRoutes(page: Page): Promise<{ hold: (edge: "before" | "after") => Promise<PageGate> }> {
   let sessionId = "";
@@ -108,7 +113,8 @@ async function installWorkerRoutes(page: Page): Promise<{ hold: (edge: "before" 
     if (edge && pendingHold?.edge === edge) {
       const hold = pendingHold;
       pendingHold = undefined;
-      await new Promise<void>((release) => hold.held({ edge, release }));
+      const cursor = url.searchParams.get(`${edge}_message_id`);
+      await new Promise<void>((release) => hold.held({ edge, url: url.href, cursor, release }));
     }
     await route.fulfill({ json: workerPage(url) });
   });
@@ -156,7 +162,7 @@ async function scrollThroughActivity(page: Page, viewports: number) {
   }, viewports);
 }
 
-/** Holds the next page at `edge`, then proves the row being read stays put when it lands. */
+/** Holds the next page at `edge`, then proves that exact returned page applies and the row being read stays put. */
 async function expectReadingRowHeldAcross(page: Page, gates: { hold: (edge: "before" | "after") => Promise<PageGate> }, edge: "before" | "after", step: number) {
   let gate = undefined as PageGate | undefined;
   void gates.hold(edge).then((held) => { gate = held; });
@@ -165,10 +171,34 @@ async function expectReadingRowHeldAcross(page: Page, gates: { hold: (edge: "bef
     await scrollThroughActivity(page, step);
     await nextFrame(page);
   }
+  const heldGate = gate;
+  expect(heldGate.cursor, `${edge} held request must carry ${edge}_message_id cursor`).toBeTruthy();
+  const beforeKeys = await page.getByTestId("worker-activity").locator("[data-worker-item-key]").evaluateAll(
+    (nodes) => nodes.map((node) => node.getAttribute("data-worker-item-key") ?? "").filter(Boolean),
+  );
+  const beforeKeySet = new Set(beforeKeys);
   const before = await readingRow(page);
-  const landed = page.waitForResponse((response) => response.url().includes(`/v1/sessions/${CHILD_SESSION_ID}/messages`) && response.url().includes(`${edge}_message_id=`));
-  gate.release();
-  await landed;
+  const landed = page.waitForResponse((response) => response.url() === heldGate.url);
+  heldGate.release();
+  const response = await landed;
+  expect(response.status(), `${edge} page response must succeed`).toBe(200);
+  const payload = (await response.json()) as SessionTranscriptPage;
+  const returnedIds = (payload.messages ?? []).map((m) => m.id).filter(Boolean);
+  expect(returnedIds.length, `${edge} page must admit non-empty rows`).toBeGreaterThan(0);
+  const returnedIdSet = new Set(returnedIds);
+  expect(
+    returnedIds.every((id) => !beforeKeySet.has(id)),
+    `${edge} returned message identities must be new relative to pre-release DOM`,
+  ).toBe(true);
+
+  // Verify a returned message identity from this held response appears before checking anchor stability.
+  await expect.poll(async () => {
+    const afterKeys = await page.getByTestId("worker-activity").locator("[data-worker-item-key]").evaluateAll(
+      (nodes) => nodes.map((node) => node.getAttribute("data-worker-item-key") ?? "").filter(Boolean),
+    );
+    return afterKeys.some((key) => returnedIdSet.has(key));
+  }, { timeout: 15_000 }).toBe(true);
+
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const after = await rowTop(page, before.key);
   expect(after, `row ${before.key} stays mounted`).toBeDefined();

@@ -9,7 +9,22 @@ export function resolveGlobalSettingsScope(): ResolvedSettingsScope {
   return { scope: "global" };
 }
 
-export function resolveProjectSettingsScope(
+export function resolveProjectSettingsScopeById(
+  projectId: string | undefined,
+  projects: readonly Project[],
+): ResolvedSettingsScope {
+  const id = projectId?.trim();
+  if (!id) {
+    throw new Error("Project settings require a project.");
+  }
+  const project = projects.find((entry) => entry.id === id);
+  if (!project) {
+    throw new Error(`Project settings cannot resolve project ${id}.`);
+  }
+  return { scope: "project", projectId: project.id };
+}
+
+function resolveProjectSettingsScope(
   projectDir: string | undefined,
   projects: readonly Project[],
 ): ResolvedSettingsScope {
@@ -27,8 +42,12 @@ export function resolveEditorSettingsScope(
   alwaysProjectScope: boolean | undefined,
   projectDir: string | undefined,
   projects: readonly Project[],
+  projectId?: string,
 ): ResolvedSettingsScope {
   if (alwaysProjectScope) {
+    if (projectId !== undefined) {
+      return resolveProjectSettingsScopeById(projectId, projects);
+    }
     return resolveProjectSettingsScope(projectDir, projects);
   }
   return resolveGlobalSettingsScope();

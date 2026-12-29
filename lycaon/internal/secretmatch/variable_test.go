@@ -1,9 +1,85 @@
 package secretmatch
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+type secretVariableFixture struct {
+	Cases []secretVariableFixtureCase `json:"cases"`
+}
+
+type secretVariableFixtureCase struct {
+	Name           string                `json:"name"`
+	Label          string                `json:"label"`
+	Occupied       []string              `json:"occupied"`
+	OccupiedRanges []secretOccupiedRange `json:"occupied_ranges"`
+	Expected       string                `json:"expected"`
+	Suffixed       bool                  `json:"suffixed"`
+}
+
+type secretOccupiedRange struct {
+	Stem string `json:"stem"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
+}
+
+func expandFixtureOccupied(tc secretVariableFixtureCase) map[string]bool {
+	total := len(tc.Occupied)
+	for _, r := range tc.OccupiedRanges {
+		if r.To >= r.From {
+			total += r.To - r.From + 1
+		}
+	}
+	if total == 0 {
+		return nil
+	}
+	used := make(map[string]bool, total)
+	for _, name := range tc.Occupied {
+		used[name] = true
+	}
+	for _, r := range tc.OccupiedRanges {
+		for n := r.From; n <= r.To; n++ {
+			suffix := fmt.Sprintf("_%d", n)
+			stemLen := min(len(r.Stem), MaxSecretVariableLength-len(suffix))
+			used[r.Stem[:stemLen]+suffix] = true
+		}
+	}
+	return used
+}
+
+func TestDeriveUniqueSecretVariableNameSharedFixture(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "schemas", "fixtures", "secret-variable-names.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read shared secret variable fixture: %v", err)
+	}
+	var fixture secretVariableFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	if len(fixture.Cases) == 0 {
+		t.Fatalf("%s has no cases", path)
+	}
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			used := expandFixtureOccupied(tc)
+			var occupied func(string) bool
+			if used != nil {
+				occupied = func(s string) bool { return used[s] }
+			}
+			got, suffixed := DeriveUniqueSecretVariableName(tc.Label, occupied)
+			if got != tc.Expected || suffixed != tc.Suffixed {
+				t.Fatalf("DeriveUniqueSecretVariableName(%q) = (%q, %v), want (%q, %v)",
+					tc.Label, got, suffixed, tc.Expected, tc.Suffixed)
+			}
+		})
+	}
+}
 
 func TestDeriveSecretVariableName(t *testing.T) {
 	cases := []struct {

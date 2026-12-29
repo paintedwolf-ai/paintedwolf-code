@@ -3,7 +3,10 @@ type BackendReachabilityObserver = {
   unreachable: () => void;
 };
 
+const UNSCOPED = Symbol("unscoped-reachability");
+
 let observer: BackendReachabilityObserver | null = null;
+let activeConnection: object | null | typeof UNSCOPED = UNSCOPED;
 let revision = 0;
 
 export function setBackendReachabilityObserver(
@@ -11,14 +14,32 @@ export function setBackendReachabilityObserver(
 ): void {
   revision++;
   observer = next;
+  activeConnection = UNSCOPED;
 }
 
-export function noteBackendReachable(): void {
+export function setActiveReachabilityConnection(
+  connection: object | null,
+): void {
+  revision++;
+  activeConnection = connection;
+}
+
+function isCurrentReachabilityConnection(connection?: object): boolean {
+  return (
+    connection === undefined ||
+    activeConnection === UNSCOPED ||
+    connection === activeConnection
+  );
+}
+
+export function noteBackendReachable(connection?: object): void {
+  if (!isCurrentReachabilityConnection(connection)) return;
   revision++;
   observer?.reachable();
 }
 
-export function noteBackendUnreachable(): void {
+export function noteBackendUnreachable(connection?: object): void {
+  if (!isCurrentReachabilityConnection(connection)) return;
   revision++;
   observer?.unreachable();
 }
@@ -49,19 +70,23 @@ export function isBackendUnreachableError(
 
 export async function confirmBackendReachability(
   probe: (signal: AbortSignal) => Promise<boolean>,
+  connection?: object,
 ): Promise<BackendReachability> {
-  const startedAt = ++revision;
+  const track = isCurrentReachabilityConnection(connection);
+  const startedAt = track ? ++revision : -1;
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), 1500);
   try {
     const reachable = await probe(controller.signal);
-    if (revision === startedAt) {
-      if (reachable) noteBackendReachable();
-      else noteBackendUnreachable();
+    if (track && revision === startedAt && isCurrentReachabilityConnection(connection)) {
+      if (reachable) noteBackendReachable(connection);
+      else noteBackendUnreachable(connection);
     }
     return reachable ? "reachable" : "unreachable";
   } catch {
-    if (revision === startedAt) noteBackendUnreachable();
+    if (track && revision === startedAt && isCurrentReachabilityConnection(connection)) {
+      noteBackendUnreachable(connection);
+    }
     return "unreachable";
   } finally {
     globalThis.clearTimeout(timer);

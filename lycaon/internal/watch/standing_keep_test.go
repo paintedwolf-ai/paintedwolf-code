@@ -224,3 +224,72 @@ func TestWH05StandingWatchTimerAfterLastFolderDetach(t *testing.T) {
 		t.Fatalf("keep without a new workspace %+v %+v %v", kept, receipt, err)
 	}
 }
+
+func TestStandingKeepMinuteBoundaryAndTerminalRevision(t *testing.T) {
+	ctx := t.Context()
+	// Register a live one-shot delay at 12:00:50Z with 60s delay; reviewed instant is 12:02:00Z.
+	reviewTime := time.Date(2026, 12, 28, 12, 0, 50, 0, time.UTC)
+	h := newWW07StandingHarness(t, reviewTime)
+	source, err := h.store.Register(ctx, RegisterRequest{
+		Owner:      Owner{Kind: OwnerSession, SessionID: "chat-1", ProjectID: h.projectID},
+		Standing:   &StandingDraft{Name: "One-shot check", Prompt: "Check build status"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: time.Minute.Milliseconds()}},
+		ExpiresAt:  reviewTime.Add(5 * time.Minute),
+	})
+	testutil.FailErr(t, "register one-shot delay", err)
+	beforeKeep, err := loadAgentWatchForKeep(ctx, h.store, "chat-1", source.Handle)
+	testutil.FailErr(t, "load initial agent watch", err)
+	if beforeKeep.Lifecycle.Revision != 1 {
+		t.Fatalf("expected initial revision 1, got %d", beforeKeep.Lifecycle.Revision)
+	}
+
+	// Advance across the minute boundary to 12:01:05Z (55s before 12:02:00Z — less than one minute away).
+	h.clock.Advance(15 * time.Second)
+	reviewedAt := "2026-12-28T12:02:00Z"
+	kept, receipt, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{
+		Prompt:     "Check build status after release",
+		Conditions: []awaitstore.Condition{{Kind: "timer", At: reviewedAt}},
+		TimeZone:   "UTC",
+	}, 0)
+	testutil.FailErr(t, "keep with reviewed instant across minute boundary", err)
+	if len(kept.Conditions) != 1 || kept.Conditions[0].At != reviewedAt {
+		t.Fatalf("expected stored instant %q, got %+v", reviewedAt, kept.Conditions)
+	}
+	if receipt.State != StateTerminal || receipt.Outcome != OutcomeKept {
+		t.Fatalf("expected kept terminal receipt, got %+v", receipt)
+	}
+
+	// Verify real terminal revision on the stored agent watch.
+	storedAgent, err := loadAgentWatchForKeep(ctx, h.store, "chat-1", source.Handle)
+	testutil.FailErr(t, "load kept agent watch", err)
+	if storedAgent.Lifecycle.State != StateTerminal || storedAgent.Lifecycle.Revision != 2 {
+		t.Fatalf("expected terminal agent watch at revision 2, got state=%s rev=%d", storedAgent.Lifecycle.State, storedAgent.Lifecycle.Revision)
+	}
+
+	// Unchanged absolute standing watch edit retains stored instant without drifting.
+	edited, err := h.engine.Update(ctx, h.ownerID, h.projectID, kept.WatchID, kept.Revision, StandingWatchPatch{
+		Prompt: new("Updated prompt only"),
+	})
+	testutil.FailErr(t, "edit absolute standing watch prompt only", err)
+	if len(edited.Conditions) != 1 || edited.Conditions[0].At != reviewedAt {
+		t.Fatalf("expected unchanged absolute instant %q, got %+v", reviewedAt, edited.Conditions)
+	}
+
+	// A reviewed absolute instant that has already passed is refused rather than silently shifted.
+	source2, err := h.store.Register(ctx, RegisterRequest{
+		Owner:      Owner{Kind: OwnerSession, SessionID: "chat-1", ProjectID: h.projectID},
+		Standing:   &StandingDraft{Name: "Past check", Prompt: "Check build"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: time.Minute.Milliseconds()}},
+		ExpiresAt:  reviewTime.Add(5 * time.Minute),
+	})
+	testutil.FailErr(t, "register second one-shot delay", err)
+	h.clock.Advance(time.Minute) // now 12:02:05Z, past reviewedAt 12:02:00Z
+	_, _, err = h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source2.Handle, StandingWatchInput{
+		Conditions: []awaitstore.Condition{{Kind: "timer", At: reviewedAt}},
+		TimeZone:   "UTC",
+	}, 0)
+	var valErr *ValidationError
+	if !errors.As(err, &valErr) || valErr.Field != "conditions[0].at" {
+		t.Fatalf("expected conditions[0].at validation refusal for passed instant, got %v", err)
+	}
+}

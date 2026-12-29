@@ -179,7 +179,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   const localRetirementDeps = (): LocalRetirementDeps => ({
     activeChat: activeChatScope,
     recents: options.recents,
-    retireEntity: (scope) => getEntityRetire()?.session(scope),
+    retireEntity: (scope, retireOptions) => getEntityRetire()?.session(scope, retireOptions),
     resumeSession: async (next, opts) => { await resumeSession(next, opts); },
     evictConversation: (projectId, sessionId) => {
       options.shell.evictConversation(projectId, sessionId);
@@ -205,11 +205,11 @@ export function createSessionNavigation(options: Pick<ShellScope,
     nextPinRank: options.projectSessions.nextPinRank,
     pinnedIds: options.projectSessions.pinnedIds,
     refreshProjectRows: () => void options.projectSessions.refresh(),
-    retireLocally: async (target) => {
+    retireLocally: async (target, retireOptions) => {
       if (options.appStore.state.currentSession?.id === target.sessionId) {
         options.appStore.actions.markSessionArchived(target.sessionId, true);
       }
-      await retireSessionLocally(localRetirementDeps(), target);
+      await retireSessionLocally(localRetirementDeps(), target, retireOptions);
     },
   });
 
