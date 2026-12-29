@@ -96,6 +96,7 @@ export function WebResearchProvidersPanel(props: Props) {
   const testVersions = new Map<string, number>();
   let directTestVersion = 0;
   let statusSequence = 0;
+  let lastPublishedStatusSequence = 0;
   const [draftsRevision, publishDrafts] = createSignal(0);
   const [addBusy, setAddBusy] = createSignal(false);
   let adding = false;
@@ -246,7 +247,8 @@ export function WebResearchProvidersPanel(props: Props) {
   const refreshStatus = async (): Promise<WebResearchProvidersResponse | undefined> => {
     const seq = ++statusSequence;
     const next = await props.client.getWebResearchProviders();
-    if (seq !== statusSequence) return undefined;
+    if (seq < lastPublishedStatusSequence) return undefined;
+    lastPublishedStatusSequence = seq;
     props.onStatus(next);
     return next;
   };

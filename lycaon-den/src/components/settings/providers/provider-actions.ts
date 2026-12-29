@@ -210,6 +210,13 @@ export function createProviderActions(options: ProviderActionsOptions) {
           ...(tmpl?.requires_deployments ? { models: configuredModels } : {}),
         });
         if (!isCurrentAttempt()) {
+          if (sameClient(client(), startClient)) {
+            try {
+              await refreshProviders(startClient);
+            } catch {
+              // Keep the abandoned attempt away from the active form.
+            }
+          }
           return;
         }
         const nextPhase = apiKey ? "credential" : "reload";
@@ -232,11 +239,12 @@ export function createProviderActions(options: ProviderActionsOptions) {
           try {
             await startClient.replaceProviderCredential(id, apiKey);
           } catch (credErr) {
-            if (!isCurrentAttempt()) return;
-            try {
-              await refreshProviders(startClient);
-            } catch {
-              // Preserve primary credential failure.
+            if (sameClient(client(), startClient)) {
+              try {
+                await refreshProviders(startClient);
+              } catch {
+                // Preserve primary credential failure.
+              }
             }
             if (!isCurrentAttempt()) return;
             setForm({
@@ -245,7 +253,16 @@ export function createProviderActions(options: ProviderActionsOptions) {
             });
             return;
           }
-          if (!isCurrentAttempt()) return;
+          if (!isCurrentAttempt()) {
+            if (sameClient(client(), startClient)) {
+              try {
+                await refreshProviders(startClient);
+              } catch {
+                // Keep the abandoned attempt away from the active form.
+              }
+            }
+            return;
+          }
           pendingAdd.committedCredentialHash = hashCredentialInput(apiKey);
         }
         pendingAdd.phase = "reload";

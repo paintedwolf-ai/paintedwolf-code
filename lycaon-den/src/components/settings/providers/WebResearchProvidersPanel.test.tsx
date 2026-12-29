@@ -435,6 +435,73 @@ describe("WebResearchProvidersPanel rejected credentials", () => {
     },
   );
 
+  it("still publishes an earlier status read when a newer read fails", async () => {
+    const initial = braveMeta({
+      configured: true,
+      credential_present: true,
+      credential_source: "stored",
+      credential_rejected: REJECTION,
+    });
+    const recovered = statusWith(
+      braveMeta({
+        configured: true,
+        credential_present: true,
+        credential_source: "stored",
+      }),
+    );
+
+    let resolveEarlierRead!: (res: WebResearchProvidersResponse) => void;
+    const earlierRead = new Promise<WebResearchProvidersResponse>((resolve) => {
+      resolveEarlierRead = resolve;
+    });
+    let rejectNewerRead!: (err: Error) => void;
+    const newerRead = new Promise<WebResearchProvidersResponse>((_resolve, reject) => {
+      rejectNewerRead = reject;
+    });
+
+    const getWebResearchProviders = vi.fn()
+      .mockReturnValueOnce(earlierRead)
+      .mockReturnValueOnce(newerRead);
+    const testWebResearchProvider = vi.fn().mockResolvedValue({ ok: true, latency_ms: 9 });
+    const replaceWebResearchCredential = vi.fn().mockResolvedValue(recovered.providers[0]);
+
+    const { getByTestId, unmount } = renderPanel(
+      statusWith(initial),
+      { getWebResearchProviders, testWebResearchProvider, replaceWebResearchCredential },
+      ["brave"],
+    );
+
+    try {
+      fireEvent.click(await waitFor(() => getByTestId("web-research-row-brave")));
+      await waitFor(() => getByTestId("web-research-card-brave"));
+      expect(getByTestId("web-research-key-status-brave").textContent).toBe("Key rejected");
+
+      // Start an earlier read (via testProvider reload).
+      fireEvent.click(getByTestId("web-research-test-brave"));
+      await waitFor(() => expect(getWebResearchProviders).toHaveBeenCalledTimes(1));
+
+      // Start a newer read (via saveCredential) and make it fail.
+      fireEvent.input(getByTestId("web-research-key-brave"), {
+        target: { value: "retry-key" },
+      });
+      flush();
+      fireEvent.click(getByTestId("web-research-save-key-brave"));
+      await waitFor(() => expect(getWebResearchProviders).toHaveBeenCalledTimes(2));
+
+      rejectNewerRead(new Error("transient reload failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // The earlier read resolves and must still publish since no newer read succeeded.
+      resolveEarlierRead(recovered);
+      await waitFor(() => {
+        expect(getByTestId("web-research-key-status-brave").textContent).toBe("Key saved");
+      });
+    } finally {
+      unmount();
+    }
+  });
+
   it("invalidates Direct test results when a bundled key is saved or cleared, but not for an unrelated key", async () => {
     const seEmpty = stackexchangeMeta({
       credential_present: false,
