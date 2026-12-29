@@ -27,10 +27,10 @@ describe("files-tree-keyboard Left Arrow lookup errors", () => {
     const view = { locate } as never;
 
     const nav = document.createElement("div");
-    const row = document.createElement("div");
+    const row = document.createElement("button");
+    row.className = "den-files-tree__label";
     row.dataset.root = "r1";
     row.dataset.path = "src/app.ts";
-    row.dataset.kind = "file";
     nav.append(row);
 
     let keyboard!: ReturnType<typeof createFilesTreeKeyboard>;
