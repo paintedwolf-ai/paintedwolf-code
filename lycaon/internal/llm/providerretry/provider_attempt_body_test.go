@@ -17,11 +17,18 @@ func TestCapacityWindowExpiryPreservesCapacityFaultBodyOverLater429Body(t *testi
 		InitialBackoffMs: 1_000,
 		MaxBackoffMs:     2_000,
 	})
-	gate := NewProviderRateGate("fixture", ProviderRatePolicy{
-		RequestsPerMinute: 60,
+	gate := NewProviderRateGate(t.TempDir())
+	gate.now = clk.Now
+	gate.jitter = func(int) int { return 0 }
+	gate.sleep = clk.Sleep
+	policy.RateLimit = &ProviderRatePolicy{
 		Adaptive:          true,
-	}, clk.Now, clk.Sleep)
-	policy = policy.BindRateGate(gate)
+		Scope:             "provider",
+		InitialMs:         1000,
+		MaxBackoffMs:      8000,
+		RecoverySuccesses: 2,
+	}
+	policy = policy.BindRateGate(gate, "https://provider.example:443")
 
 	calls := 0
 	attempt := ProviderAttempt{

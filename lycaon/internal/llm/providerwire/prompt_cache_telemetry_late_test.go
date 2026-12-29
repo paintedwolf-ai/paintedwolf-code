@@ -8,7 +8,7 @@ import (
 func TestLateOlderResponseDoesNotClearPromptCacheWindowOrAlert(t *testing.T) {
 	f := newCacheFixture()
 	f.usage.CacheReadInputTokens = 0
-	for range promptCacheWindowSize {
+	for range promptCacheWindowSize + 1 {
 		f.note()
 	}
 	scope := PromptCacheScope("provider", f.req.Model, f.req.Debug)

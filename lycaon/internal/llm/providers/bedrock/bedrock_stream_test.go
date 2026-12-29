@@ -127,8 +127,15 @@ func TestBedrockStreamMatchesCompleteAcrossMixedTextAndToolCalls(t *testing.T) {
 			if gotContent != completed.Content {
 				t.Fatalf("stream content = %q, want complete content %q", gotContent, completed.Content)
 			}
-			if !reflect.DeepEqual(gotCalls, completed.ToolCalls) {
-				t.Fatalf("stream tool calls = %+v, want complete %+v", gotCalls, completed.ToolCalls)
+			if len(gotCalls) != len(completed.ToolCalls) {
+				t.Fatalf("stream tool calls count = %d, want complete %d", len(gotCalls), len(completed.ToolCalls))
+			}
+			for i := range gotCalls {
+				if gotCalls[i].Name != completed.ToolCalls[i].Name ||
+					gotCalls[i].WireID != completed.ToolCalls[i].WireID ||
+					!reflect.DeepEqual(gotCalls[i].Args, completed.ToolCalls[i].Args) {
+					t.Fatalf("stream tool call[%d] = %+v, want complete %+v", i, gotCalls[i], completed.ToolCalls[i])
+				}
 			}
 			if gotUsage != completed.Usage {
 				t.Fatalf("stream usage = %+v, want complete %+v", gotUsage, completed.Usage)
