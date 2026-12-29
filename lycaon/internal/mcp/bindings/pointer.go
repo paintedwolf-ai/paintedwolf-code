@@ -16,9 +16,6 @@ func getPointer(doc any, pointer string) (any, error) {
 	if !strings.HasPrefix(pointer, "/") {
 		return nil, fmt.Errorf("JSON Pointer must start with /: %q", pointer)
 	}
-	if pointer == "/" {
-		return doc, nil
-	}
 	cur := doc
 	for _, raw := range strings.Split(pointer[1:], "/") {
 		part := unescapePointerToken(raw)

@@ -135,8 +135,7 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 			if len(chunk.ToolArgsDiagnostics) > 0 {
 				toolArgsDiags = chunk.ToolArgsDiagnostics
 			}
-			if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 ||
-				chunk.Usage.CacheReadInputTokens > 0 || chunk.Usage.CacheCreationInputTokens > 0 {
+			if chunk.Usage.Reported() {
 				usage = observability.LLMUsageCapture{
 					PromptTokens:               chunk.Usage.PromptTokens,
 					CompletionTokens:           chunk.Usage.CompletionTokens,

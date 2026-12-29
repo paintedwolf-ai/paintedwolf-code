@@ -113,30 +113,57 @@ var compactionSummaryFields = []compactionSummaryFieldSpec{
 }
 
 func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
+	allowed := make(map[string]compactionSummaryFieldSpec, len(compactionSummaryFields))
+	for _, spec := range compactionSummaryFields {
+		allowed[spec.name] = spec
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
 		return compactionSummary{}, err
 	}
-	for _, spec := range compactionSummaryFields {
-		if _, ok := fields[spec.name]; !ok {
-			return compactionSummary{}, fmt.Errorf("missing %s", spec.name)
-		}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return compactionSummary{}, fmt.Errorf("expected JSON object")
 	}
 	var raw rawCompactionSummary
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&raw); err != nil {
-		return compactionSummary{}, err
+	seen := make(map[string]bool, len(compactionSummaryFields))
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return compactionSummary{}, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return compactionSummary{}, fmt.Errorf("expected string field name")
+		}
+		spec, ok := allowed[key]
+		if !ok {
+			return compactionSummary{}, fmt.Errorf("unknown field %q", key)
+		}
+		if seen[key] {
+			return compactionSummary{}, fmt.Errorf("duplicate field %q", key)
+		}
+		seen[key] = true
+		items, err := decodeStrictStringArray(dec, key)
+		if err != nil {
+			return compactionSummary{}, err
+		}
+		*spec.selectLines(&raw) = items
 	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+	if tok, err := dec.Token(); err != nil {
+		return compactionSummary{}, err
+	} else if delim, ok := tok.(json.Delim); !ok || delim != '}' {
+		return compactionSummary{}, fmt.Errorf("expected closing object delimiter")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		if err == nil {
 			err = fmt.Errorf("multiple JSON values")
 		}
 		return compactionSummary{}, err
 	}
 	for _, spec := range compactionSummaryFields {
-		if *spec.selectLines(&raw) == nil {
-			return compactionSummary{}, fmt.Errorf("list fields must be arrays")
+		if !seen[spec.name] {
+			return compactionSummary{}, fmt.Errorf("missing %s", spec.name)
 		}
 	}
 	for _, spec := range compactionSummaryFields {
@@ -168,6 +195,37 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		Completed: summaryItemsFromStrings(raw.Completed, 0, 0),
 		Reacquire: summaryItemsFromStrings(raw.Reacquire, 0, 0),
 	}, nil
+}
+
+func decodeStrictStringArray(dec *json.Decoder, field string) ([]string, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return nil, fmt.Errorf("list fields must be arrays")
+	}
+	items := []string{}
+	for dec.More() {
+		itemTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if itemTok == nil {
+			return nil, fmt.Errorf("%s entries must not be null", field)
+		}
+		s, ok := itemTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s entries must be strings", field)
+		}
+		items = append(items, s)
+	}
+	if tok, err := dec.Token(); err != nil {
+		return nil, err
+	} else if delim, ok := tok.(json.Delim); !ok || delim != ']' {
+		return nil, fmt.Errorf("expected closing array delimiter for %s", field)
+	}
+	return items, nil
 }
 
 func cleanSummaryLines(lines []string) []string {

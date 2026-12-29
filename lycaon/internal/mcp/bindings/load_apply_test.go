@@ -101,3 +101,86 @@ fields: []
 		t.Fatal("expected schema compile error")
 	}
 }
+
+func TestApplyLosslessNumbersFractionAndTrailingText(t *testing.T) {
+	raw := []byte(`id: num_check
+provider_id: p
+tool_name: t
+schema:
+  type: object
+  required: [n]
+  properties:
+    n: {type: number}
+fields:
+  - key: count
+    type: int
+    path: /n
+`)
+	b, err := bindings.LoadBytes("num_check", raw)
+	testutil.FailErr(t, "LoadBytes", err)
+	list := []bindings.Binding{b}
+
+	t.Run("whole number above 2^53 is decoded without rounding", func(t *testing.T) {
+		matched, fields, err := bindings.Apply(list, "p", "t", `{"n":9007199254740993}`)
+		testutil.FailErr(t, "Apply", err)
+		if !matched {
+			t.Fatal("expected match")
+		}
+		if got, ok := fields["count"].(int64); !ok || got != int64(9007199254740993) {
+			t.Fatalf("count = %v (%T), want int64(9007199254740993)", fields["count"], fields["count"])
+		}
+	})
+
+	t.Run("fraction is not coerced to int", func(t *testing.T) {
+		matched, fields, err := bindings.Apply(list, "p", "t", `{"n":3.5}`)
+		testutil.FailErr(t, "Apply", err)
+		if !matched {
+			t.Fatal("expected schema match for number")
+		}
+		if _, exists := fields["count"]; exists {
+			t.Fatalf("fraction must not coerce to int, got %v", fields["count"])
+		}
+	})
+
+	t.Run("trailing text after object is rejected", func(t *testing.T) {
+		matched, fields, err := bindings.Apply(list, "p", "t", `{"n":9007199254740993} trailing`)
+		testutil.FailErr(t, "Apply", err)
+		if matched || fields != nil {
+			t.Fatalf("trailing text must not match: matched=%v fields=%v", matched, fields)
+		}
+	})
+}
+
+func TestApplySlashPointerSelectsEmptyKey(t *testing.T) {
+	raw := []byte(`id: empty_key
+provider_id: p
+tool_name: t
+schema:
+  type: object
+fields:
+  - key: empty_val
+    type: string
+    path: /
+`)
+	b, err := bindings.LoadBytes("empty_key", raw)
+	testutil.FailErr(t, "LoadBytes", err)
+	list := []bindings.Binding{b}
+
+	matched, fields, err := bindings.Apply(list, "p", "t", `{"":"root-empty","other":"ignored"}`)
+	testutil.FailErr(t, "Apply with empty key", err)
+	if !matched {
+		t.Fatal("expected match")
+	}
+	if fields["empty_val"] != "root-empty" {
+		t.Fatalf("empty_val = %v, want root-empty", fields["empty_val"])
+	}
+
+	matched, fields, err = bindings.Apply(list, "p", "t", `{"other":"no-empty-key"}`)
+	testutil.FailErr(t, "Apply without empty key", err)
+	if !matched {
+		t.Fatal("expected schema match")
+	}
+	if _, exists := fields["empty_val"]; exists {
+		t.Fatalf("pointer / must not return whole document when empty key is absent, got %v", fields["empty_val"])
+	}
+}

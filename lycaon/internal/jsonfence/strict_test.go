@@ -23,4 +23,7 @@ func TestParseStrict(t *testing.T) {
 	if _, ok := jsonfence.ParseStrict("intro\n"+envelope, decode); ok {
 		t.Fatal("hybrid content must not parse strict")
 	}
+	if _, ok := jsonfence.ParseStrict("```json\n"+envelope+"\n```\n```json\n"+envelope+"\n```", decode); ok {
+		t.Fatal("two fenced blocks must not parse strict")
+	}
 }
