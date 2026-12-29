@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -16,7 +17,9 @@ import (
 )
 
 func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
-	catalog := mustCatalogCloneShipToLocal(t, trustTestShipYAML)
+	shipYAML, err := config.Read(config.Providers)
+	testutil.FailErr(t, "read ship providers", err)
+	catalog := mustCatalogCloneShipToLocal(t, string(shipYAML))
 	creds := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	registry, err := fixtureRegistry(t, catalog, creds, nil)
 	testutil.FailErr(t, "new registry", err)
@@ -32,26 +35,26 @@ func TestProviderSecretTrustPreservesEveryLocalProviderField(t *testing.T) {
 	}
 	want := ProviderEntry{
 		MaxConcurrentRequests:       &maxConc,
-		ID:                          "custom-openai",
-		Kind:                        "openai",
-		Label:                       "Custom OpenAI",
+		ID:                          "custom-anthropic",
+		Kind:                        "anthropic",
+		Label:                       "Custom Anthropic",
 		BaseURL:                     "https://example.invalid/v1",
 		EndpointStyle:               EndpointStyleURL,
 		ReasoningWire:               providerprofile.ReasoningWireContent,
 		AdaptiveOrchestrationEffort: "high",
-		APIKeyEnv:                   "CUSTOM_OPENAI_API_KEY",
+		APIKeyEnv:                   "CUSTOM_ANTHROPIC_API_KEY",
 		RequiresAPIKey:              &reqKey,
 		AmbientAuth:                 "none",
-		Models:                      []modelinfo.Entry{{ID: "gpt-4o"}},
+		Models:                      []modelinfo.Entry{{ID: "claude-sonnet-4-6"}},
 		LocalFree:                   true,
 		Platforms:                   []string{"darwin", "linux"},
-		HTTPRetryProfile:            "hosted",
+		HTTPRetryProfile:            "hosted-standard",
 		HTTPRetryOverride:           retryOverride,
 		RejectionReasons: []ProviderRejectionRule{
 			{Status: 400, Code: "bad_request", Reason: "invalid_request"},
 		},
-		PromptCacheProfile:       "automatic",
-		ToolCallRejectionProfile: "strict",
+		PromptCacheProfile:       "anthropic",
+		ToolCallRejectionProfile: "ollama",
 		ModelIDNamespaceOverride: "none",
 	}
 
