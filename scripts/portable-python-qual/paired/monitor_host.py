@@ -31,6 +31,9 @@ COMPETING_PATTERNS = [
     r"\bwasm-opt\b",
     r"\bwasm2c\b",
     r"\bmdworker_shared\b",
+    r"\brun-paired\.sh\b",
+    r"\bmonitor_host\.py\b",
+    r"\bTestPY10_PairedBaseline\b",
 ]
 COMPETING_RE = re.compile("|".join(COMPETING_PATTERNS))
 
@@ -159,8 +162,6 @@ def scan_competing_processes(ignore_pids: set[int]) -> list[dict]:
             pcpu = 0.0
         user = parts[2]
         args = parts[3]
-        if "monitor_host.py" in args or "run-paired.sh" in args or "TestPY10_PairedBaseline" in args:
-            continue
         # Report any matched build/qual process, or any unknown process burning >= 15% CPU
         matched_pattern = bool(COMPETING_RE.search(args))
         if (matched_pattern and pcpu >= 0.5) or pcpu >= 15.0:

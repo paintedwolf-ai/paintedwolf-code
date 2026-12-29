@@ -194,16 +194,27 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	if outCache == "" {
 		return fmt.Errorf("-cache-dir is required for stage-bundle mode")
 	}
-	// 1. Stage and verify checked-hash CPython 3.12 .pyc image (fail closed).
-	imgDir, err := pythonruntime.StageImageArtifact(ctx, m, opts.imageSource, opts.root, opts.artifactDir, nil)
-	if err != nil {
-		return err
-	}
-	// 2. Obtain, stage, and verify native AOT engine shared library (fail closed).
 	art, err := m.ArtifactForPlatform(resolvedGOOS, resolvedGOARCH)
 	if err != nil {
 		return err
 	}
+	parentDir := filepath.Join(opts.root, "portable-python")
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return fmt.Errorf("create bundle stage parent dir %s: %w", parentDir, err)
+	}
+	stagingRoot, err := os.MkdirTemp(parentDir, ".bundle-staging-*")
+	if err != nil {
+		return fmt.Errorf("create bundle staging temp dir: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(stagingRoot)
+	}()
+
+	// 1. Prepare and verify checked-hash CPython 3.12 .pyc image in stagingRoot.
+	if _, err := pythonruntime.StageImageArtifact(ctx, m, opts.imageSource, stagingRoot, opts.artifactDir, nil); err != nil {
+		return err
+	}
+	// 2. Obtain, prepare, and verify native AOT engine shared library in stagingRoot.
 	engineSrc := outCache
 	if _, statErr := os.Stat(filepath.Join(engineSrc, art.LibraryName)); statErr != nil {
 		platformDir := filepath.Join(outCache, m.Engine.Version, resolvedGOOS+"-"+resolvedGOARCH)
@@ -212,13 +223,85 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 			return err
 		}
 	}
-	libPath, err := pythonruntime.StageEngineArtifact(ctx, m, engineSrc, opts.root, resolvedGOOS, resolvedGOARCH)
+	if _, err := pythonruntime.StageEngineArtifact(ctx, m, engineSrc, stagingRoot, resolvedGOOS, resolvedGOARCH); err != nil {
+		return err
+	}
+	// 3. Commit both verified directories together so a failed fetch or verification never leaves a mixed pair.
+	if err := replaceBundlePairAtomic(
+		parentDir,
+		pythonruntime.StagedImageDir(stagingRoot), pythonruntime.StagedImageDir(opts.root),
+		pythonruntime.StagedEngineDir(stagingRoot), pythonruntime.StagedEngineDir(opts.root),
+	); err != nil {
+		return err
+	}
+	imgDir, err := pythonruntime.VerifyStagedImageArtifact(m, opts.root)
+	if err != nil {
+		return err
+	}
+	libPath, err := pythonruntime.VerifyStagedEngineArtifact(ctx, m, opts.root, resolvedGOOS, resolvedGOARCH)
 	if err != nil {
 		return err
 	}
 	fmt.Println(imgDir)
 	fmt.Println(libPath)
 	return nil
+}
+
+func replaceBundlePairAtomic(parentDir, stagedImg, dstImg, stagedEng, dstEng string) error {
+	backupRoot, err := os.MkdirTemp(parentDir, ".bundle-backup-*")
+	if err != nil {
+		return fmt.Errorf("create bundle backup dir: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(backupRoot)
+	}()
+
+	imgBackup := filepath.Join(backupRoot, "image")
+	engBackup := filepath.Join(backupRoot, "engine")
+
+	hadImg, err := moveIfPresent(dstImg, imgBackup)
+	if err != nil {
+		return fmt.Errorf("backup existing staged image %s: %w", dstImg, err)
+	}
+	if err := os.Rename(stagedImg, dstImg); err != nil {
+		if hadImg {
+			_ = os.Rename(imgBackup, dstImg)
+		}
+		return fmt.Errorf("commit staged image %s: %w", dstImg, err)
+	}
+
+	hadEng, err := moveIfPresent(dstEng, engBackup)
+	if err != nil {
+		_ = os.RemoveAll(dstImg)
+		if hadImg {
+			_ = os.Rename(imgBackup, dstImg)
+		}
+		return fmt.Errorf("backup existing staged engine %s: %w", dstEng, err)
+	}
+	if err := os.Rename(stagedEng, dstEng); err != nil {
+		if hadEng {
+			_ = os.Rename(engBackup, dstEng)
+		}
+		_ = os.RemoveAll(dstImg)
+		if hadImg {
+			_ = os.Rename(imgBackup, dstImg)
+		}
+		return fmt.Errorf("commit staged engine %s: %w", dstEng, err)
+	}
+	return nil
+}
+
+func moveIfPresent(src, dst string) (bool, error) {
+	if _, err := os.Stat(src); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := os.Rename(src, dst); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func verifyBundle(ctx context.Context, manifest, root, imageDir, engineDir, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {

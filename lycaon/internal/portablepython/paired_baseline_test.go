@@ -224,9 +224,7 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		}
 	}
 
-	if root := strings.TrimSpace(os.Getenv("PW_QUAL_ENGINE_ROOT")); root != "" && strings.TrimSpace(os.Getenv("LYCAON_ENGINE_ROOT")) == "" {
-		t.Setenv("LYCAON_ENGINE_ROOT", root)
-	}
+	applyQualEngineRootEnv(t)
 
 	samplesCount := pairedEnvInt("PW_PAIRED_SAMPLES", 5)
 	workloadsCSV := strings.TrimSpace(os.Getenv("PW_PAIRED_WORKLOADS"))
@@ -367,6 +365,22 @@ func TestPY10_PairedBaseline(t *testing.T) {
 	}
 
 	recordPairedReceipt(t, receipt)
+}
+
+func applyQualEngineRootEnv(t *testing.T) {
+	t.Helper()
+	if root := strings.TrimSpace(os.Getenv("PW_QUAL_ENGINE_ROOT")); root != "" {
+		t.Setenv("LYCAON_ENGINE_ROOT", root)
+	}
+}
+
+func TestApplyQualEngineRootEnvOverridesInheritedRoot(t *testing.T) {
+	t.Setenv("LYCAON_ENGINE_ROOT", "/inherited/stale/root")
+	t.Setenv("PW_QUAL_ENGINE_ROOT", "/explicit/candidate/root")
+	applyQualEngineRootEnv(t)
+	if got := os.Getenv("LYCAON_ENGINE_ROOT"); got != "/explicit/candidate/root" {
+		t.Fatalf("LYCAON_ENGINE_ROOT = %q, want %q", got, "/explicit/candidate/root")
+	}
 }
 
 type pairedWorkload struct {

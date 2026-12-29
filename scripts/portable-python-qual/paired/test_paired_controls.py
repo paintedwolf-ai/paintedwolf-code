@@ -2,6 +2,7 @@
 """Negative-control and identity-verification tests for run-paired.sh --mode compare."""
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -178,6 +179,58 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             )
             self.assertNotEqual(fail_inv.returncode, 0)
             self.assertIn("duplicate invocation_id", fail_inv.stderr)
+
+    def test_baseline_attempt_fails_when_test_binary_exits_nonzero_even_with_stale_receipt(self) -> None:
+        fixture = REPO_ROOT / "lycaon" / "test" / "contract" / "portablepython" / "testdata" / "py14" / "paired-baseline-receipt-sanitized.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            bin_dir = t / "bin"
+            bin_dir.mkdir()
+            engine_root = t / "engine-root"
+            make_fake_staged_root(engine_root, "pp-cpython-3.12.0-wasi-test", b"engine-bytes")
+            out_dir = t / "out"
+            attempt1 = out_dir / "attempt-1"
+            attempt1.mkdir(parents=True)
+            # Pre-seed a stale clean raw receipt in attempt-1; run-paired.sh must clear it and fail when TEST_BIN fails.
+            (attempt1 / "paired-baseline-raw.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+
+            # Stub `go` to emit a test binary that always fails (exit 1) after writing a clean receipt.
+            stub_go = bin_dir / "go"
+            stub_go.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, stat, sys\n"
+                "out = sys.argv[sys.argv.index('-o') + 1]\n"
+                "with open(out, 'w', encoding='utf-8') as f:\n"
+                "    f.write('#!/usr/bin/env bash\\n')\n"
+                f"    f.write('cp {str(fixture)!r} \"$PW_PAIRED_OUT_JSON\"\\n')\n"
+                "    f.write('exit 1\\n')\n"
+                "os.chmod(out, os.stat(out).st_mode | stat.S_IXUSR)\n",
+                encoding="utf-8",
+            )
+            stub_go.chmod(0o755)
+
+            env = dict(os.environ)
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            proc = subprocess.run(
+                [
+                    "bash", str(RUN_PAIRED),
+                    "--mode", "baseline",
+                    "--repo-root", str(REPO_ROOT),
+                    "--engine-root", str(engine_root),
+                    "--out-dir", str(out_dir),
+                    "--samples", "5",
+                    "--precheck-seconds", "1",
+                    "--min-idle", "0",
+                    "--max-attempts", "1",
+                    "--retry-wait", "0",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0, "baseline attempt must fail when test binary exits non-zero")
+            self.assertIn("paired baseline test exited with status 1", proc.stderr)
 
 
 if __name__ == "__main__":

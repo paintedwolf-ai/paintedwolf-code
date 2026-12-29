@@ -51,16 +51,16 @@ class HostSamplingTest(unittest.TestCase):
 
     def test_process_scan_tracks_children_and_flags_real_competitors(self):
         processes = """PID %CPU USER COMMAND
-100 99.0 fixture cargo build
-101 99.0 fixture rustc
-102 99.0 fixture gcc
+100 99.0 fixture bash run-paired.sh
+101 99.0 fixture python monitor_host.py
+102 99.0 fixture TestPY10_PairedBaseline
 300  0.5 fixture go test ./...
 301 15.0 fixture unrelated-cruncher
 302 14.9 fixture unrelated-cruncher
 303  0.4 fixture cargo build
 304 95.0 fixture bash run-paired.sh
 305 96.0 fixture python monitor_host.py
-306 97.0 fixture TestPY10_PairedBaseline
+306  1.0 fixture TestPY10_PairedBaseline
 307 no-sample fixture cargo build
 bad malformed row
 """
@@ -80,7 +80,7 @@ not-a-pid row
         ):
             result = monitor_host.scan_competing_processes({100})
         self.assertEqual([(entry["pid"], entry["pcpu"], entry["matched_build_or_qual"]) for entry in result], [
-            (301, 15.0, False), (300, 0.5, True),
+            (305, 96.0, True), (304, 95.0, True), (301, 15.0, False), (306, 1.0, True), (300, 0.5, True),
         ])
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ["ps", "-eo", "pid,pcpu,user,args"], ["ps", "-eo", "pid,ppid"],

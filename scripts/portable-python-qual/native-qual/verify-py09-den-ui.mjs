@@ -137,8 +137,8 @@ try {
     denText = await page.locator("body").innerText();
     if (
       denText.includes("PY09 witness completed") ||
-      denText.includes("py09_witness.py") ||
-      denText.includes("PY09_RETAINED_STDOUT_BEGIN")
+      denText.includes("PY09_RETAINED_STDOUT_BEGIN") ||
+      denText.includes(executionId)
     ) {
       break;
     }
@@ -149,7 +149,6 @@ try {
 
   const denHasActivity =
     denText.includes("PY09 witness completed") ||
-    denText.includes("py09_witness.py") ||
     denText.includes("PY09_RETAINED_STDOUT_BEGIN") ||
     denText.includes(executionId);
 

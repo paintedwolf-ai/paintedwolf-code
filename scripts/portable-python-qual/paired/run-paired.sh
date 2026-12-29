@@ -218,6 +218,7 @@ trap 'rm -f "${TEST_BIN}"' EXIT
 
 run_one_baseline_attempt() {
   local attempt_dir="$1"
+  rm -rf "${attempt_dir}"
   mkdir -p "${attempt_dir}"
 
   local pre_rc=0
@@ -236,9 +237,10 @@ run_one_baseline_attempt() {
     --out "${attempt_dir}/host-during.json" &
   local watch_pid=$!
 
+  local test_rc=0
   (
     cd "${REPO_ROOT}/lycaon/internal/portablepython"
-    env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR \
+    env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR -u LYCAON_ENGINE_ROOT \
       PW_QUAL_ENGINE_ROOT="${ENGINE_ROOT}" \
       PW_PY10_PAIRED_BASELINE=1 \
       PW_PY10_REQUIRE_INSTALLED=1 \
@@ -251,14 +253,24 @@ run_one_baseline_attempt() {
       PW_PAIRED_OUT_JSON="${attempt_dir}/paired-baseline-raw.json" \
       "${TEST_BIN}" -test.v -test.count=1 -test.timeout=300s -test.run '^TestPY10_PairedBaseline$' \
       2>&1 | tee "${attempt_dir}/paired-baseline-test.log"
-  )
+  ) || test_rc=$?
 
   touch "${stop_file}"
-  wait "${watch_pid}" || true
+  local watch_rc=0
+  wait "${watch_pid}" || watch_rc=$?
   rm -f "${stop_file}"
 
+  if [[ "${watch_rc}" -ne 0 ]]; then
+    echo "ERROR: host monitor watch exited with status ${watch_rc}" >&2
+    return 1
+  fi
+  if [[ "${test_rc}" -ne 0 ]]; then
+    echo "ERROR: paired baseline test exited with status ${test_rc}" >&2
+    return 1
+  fi
+
   # Combine raw measurements with precheck & during host telemetry into final receipt + markdown summary.
-  python3 - "${attempt_dir}" "${pre_rc}" <<'PY'
+  python3 - "${attempt_dir}" "${pre_rc}" <<'PY' || return 1
 import json, sys
 from pathlib import Path
 
@@ -367,6 +379,11 @@ if [[ "${MODE}" == "baseline" ]]; then
 fi
 
 if [[ "${MODE}" == "compare" ]]; then
+  rm -rf "${OUT_DIR}/cold-rounds" "${OUT_DIR}/warm-series" \
+    "${OUT_DIR}/host-precheck.json" "${OUT_DIR}/host-precheck.log" \
+    "${OUT_DIR}/host-during.json" "${OUT_DIR}/compare-test.log" \
+    "${OUT_DIR}/paired-compare-report.json" "${OUT_DIR}/paired-compare-report.md"
+
   PRE_RC=0
   python3 "${SCRIPT_DIR}/monitor_host.py" precheck \
     --duration "${PRECHECK_SECONDS}" \
@@ -396,7 +413,7 @@ if [[ "${MODE}" == "compare" ]]; then
     fi
     (
       cd "${REPO_ROOT}/lycaon/internal/portablepython"
-      env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR \
+      env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR -u LYCAON_ENGINE_ROOT \
         PW_QUAL_ENGINE_ROOT="${root_dir}" \
         PW_PY10_PAIRED_BASELINE=1 \
         PW_PY10_REQUIRE_INSTALLED=1 \
@@ -428,8 +445,13 @@ if [[ "${MODE}" == "compare" ]]; then
   run_side baseline "frozen_workbook" "warm" "${SAMPLES}" "${OUT_DIR}/warm-series/frozen_workbook-baseline.json" "baseline-warm-frozen_workbook"
 
   touch "${STOP_FILE}"
-  wait "${WATCH_PID}" || true
+  WATCH_RC=0
+  wait "${WATCH_PID}" || WATCH_RC=$?
   rm -f "${STOP_FILE}"
+  if [[ "${WATCH_RC}" -ne 0 ]]; then
+    echo "ERROR: host monitor watch exited with status ${WATCH_RC}" >&2
+    exit 1
+  fi
 
   python3 - "${OUT_DIR}" "${SAMPLES}" "${PRE_RC}" <<'PY'
 import json, statistics, sys

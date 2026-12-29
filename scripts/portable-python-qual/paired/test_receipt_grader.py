@@ -132,3 +132,23 @@ class ReceiptGraderTest(unittest.TestCase):
                 result = self.grade(kind, {})
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(message, result.stderr)
+
+    def test_baseline_rejects_failed_workbook_gate_and_over_budget_median(self):
+        self.baseline["workbook_gate_passed"] = False
+        for workload in self.baseline["workloads"]:
+            if workload["workload"] == "frozen_workbook":
+                workload["warm"]["median_tool_latency_ms"] = 5400.0
+        result = self.grade("baseline", self.baseline)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("workbook_gate_passed must be True", result.stderr)
+        self.assertIn("exceeds 5000.0ms gate", result.stderr)
+
+    def test_compare_rejects_priming_invocation_id_in_measured_samples(self):
+        report = compare_receipt(self.baseline)
+        warm = next(c for c in report["comparisons"] if c["mode"] == "warm")
+        wl = warm["workload"]
+        priming_id = report["priming_samples_excluded"]["candidate"][wl]["invocation_id"]
+        warm["candidate_invocation_ids"][0] = priming_id
+        result = self.grade("compare", report)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("priming invocation_id", result.stderr)

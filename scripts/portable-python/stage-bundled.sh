@@ -84,7 +84,25 @@ if [[ -n "${ARTIFACT_DIR}" ]]; then
 fi
 
 (
-  cd "${ROOT_DIR}/lycaon"
+  resolve_caller_path() {
+  local raw="$1"
+  if [[ -z "${raw}" ]]; then
+    return 0
+  fi
+  case "${raw}" in
+    *://*) printf '%s\n' "${raw}"; return 0 ;;
+    /*) printf '%s\n' "${raw}"; return 0 ;;
+  esac
+  printf '%s/%s\n' "${PWD}" "${raw}"
+}
+
+MANIFEST="$(resolve_caller_path "${MANIFEST}")"
+STAGE_ROOT="$(resolve_caller_path "${STAGE_ROOT}")"
+CACHE_DIR="$(resolve_caller_path "${CACHE_DIR}")"
+IMAGE_SOURCE="$(resolve_caller_path "${IMAGE_SOURCE}")"
+ARTIFACT_DIR="$(resolve_caller_path "${ARTIFACT_DIR}")"
+
+cd "${ROOT_DIR}/lycaon"
   go run ./cmd/portable-python-artifact "${ARGS[@]}"
 )
 

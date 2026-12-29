@@ -49,9 +49,12 @@ def json_file(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def write_workbook(path, freeze="A2"):
+def write_workbook(path, freeze="A2", repo_rows=None):
     ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+    if repo_rows is None:
+        repo_rows = load_driver("verify-build-to-tool").load_expected_repos()
 
     def sheet(rows):
         rendered = []
@@ -84,9 +87,7 @@ def write_workbook(path, freeze="A2"):
         )
         workbook.writestr(
             "xl/worksheets/1.xml",
-            sheet([["name", "language", "split", "license", "pinned_commit"]] +
-                  [[f"repo-{n}", "go", "train" if n < 13 else "holdout", "MIT", "abcdef"]
-                   for n in range(16)]),
+            sheet([["name", "language", "split", "license", "pinned_commit"]] + repo_rows),
         )
         workbook.writestr("xl/worksheets/2.xml", sheet([["split", "count"], ["train", 13], ["holdout", 3]]))
 
@@ -230,10 +231,10 @@ class InstalledScenario:
             self.write_execution_evidence()
             return 200, {}
         if path.endswith("/checkpoints?status=pending"):
-            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"decision_action": "approve", "id": "selected"}]}}]
             return 200, {"checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/bootstrap"):
-            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"decision_action": "approve", "id": "selected"}]}}]
             return 200, {"pending_checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/checkpoints/checkpoint"):
             self.approvals.append(body)
@@ -418,3 +419,21 @@ class InstalledQualificationTest(unittest.TestCase):
                     self.assertIn('"status": "ok"', client.req_text("GET", "/health"))
                     with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
                         client.req("POST", "/unknown", {})
+
+    def test_workbook_verifier_rejects_mismatched_repository_rows(self):
+        driver = load_driver("verify-build-to-tool")
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_rows = [
+                [f"repo-{n}", "go", "train" if n < 13 else "holdout", "MIT", "abcdef"]
+                for n in range(16)
+            ]
+            xlsx = Path(tmp) / "fake-repos.xlsx"
+            write_workbook(xlsx, repo_rows=bad_rows)
+            with self.assertRaisesRegex(AssertionError, "do not match repos.yaml"):
+                driver.verify_workbook_independent(xlsx)
+
+    def test_ui_reopen_checks_do_not_match_user_prompt_script_name(self):
+        den_ui = (HERE / "verify-py09-den-ui.mjs").read_text(encoding="utf-8")
+        macos_reopen = (HERE / "verify-py09-macos-tauri-reopen.py").read_text(encoding="utf-8")
+        self.assertNotIn('denText.includes("py09_witness.py")', den_ui)
+        self.assertNotIn('denDom.includes("py09_witness.py")', macos_reopen)
