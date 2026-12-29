@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from scripts.release_semver import release_channels
+import gzip
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -41,7 +42,7 @@ def check_bytes(path: Path, expected: str, size: int):
         raise ValueError("repository object differs from its selected final bytes")
 
 
-def apt(directory: Path, channel: str, catalog: Path, rehearsal: bool):
+def apt(directory: Path, channel: str, catalog: Path, rehearsal: bool, packages: list[dict] | None = None):
     distribution = directory / "dists" / channel
     release = selected_object(distribution, "Release")
     verify("release", release, distribution / "InRelease", catalog, rehearsal)
@@ -74,26 +75,53 @@ def apt(directory: Path, channel: str, catalog: Path, rehearsal: bool):
                 package_indexes.append(index)
     if not package_indexes:
         raise ValueError("signed apt generation has no package index")
+    indexed = set()
     for index in package_indexes:
         for paragraph in index.read_text().strip().split("\n\n"):
             if not paragraph:
                 continue
             fields = dict(line.split(": ", 1) for line in paragraph.splitlines() if line and not line[0].isspace())
             check_bytes(selected_object(directory, fields["Filename"]), fields["SHA256"], int(fields["Size"]))
+            indexed.add((fields["Filename"], fields["SHA256"]))
+    if packages is not None:
+        expected = {(row["file"], row["sha256"]) for row in packages}
+        if indexed != expected:
+            raise ValueError("signed apt package index differs from its selected packages")
 
 
-def rpm(directory: Path, catalog: Path, rehearsal: bool):
+def rpm(directory: Path, catalog: Path, rehearsal: bool, packages: list[dict] | None = None):
     metadata = selected_object(directory, "repodata/repomd.xml")
     verify("detached", metadata, metadata.with_suffix(".xml.asc"), catalog, rehearsal)
     namespace = {"repo": "http://linux.duke.edu/metadata/repo"}
     entries = ET.fromstring(metadata.read_bytes()).findall("repo:data", namespace)
     if not entries:
         raise ValueError("signed RPM repository has no metadata objects")
+    primary_files = []
     for item in entries:
         location, checksum, size = (item.find("repo:" + name, namespace) for name in ["location", "checksum", "size"])
         if location is None or checksum is None or size is None or checksum.get("type") != "sha256":
             raise ValueError("RPM metadata lacks a SHA256-bound object")
-        check_bytes(selected_object(directory, location.attrib["href"]), checksum.text, int(size.text))
+        target = selected_object(directory, location.attrib["href"])
+        check_bytes(target, checksum.text, int(size.text))
+        if item.get("type") == "primary":
+            primary_files.append(target)
+    if packages is not None:
+        if len(primary_files) != 1:
+            raise ValueError("signed RPM repository must have one primary metadata object")
+        raw = primary_files[0].read_bytes()
+        if primary_files[0].suffix == ".gz":
+            raw = gzip.decompress(raw)
+        common = {"common": "http://linux.duke.edu/metadata/common"}
+        indexed = set()
+        for pkg in ET.fromstring(raw).findall("common:package", common):
+            loc = pkg.find("common:location", common)
+            cs = pkg.find("common:checksum", common)
+            if loc is None or cs is None or cs.get("type") != "sha256" or not loc.get("href") or not cs.text:
+                raise ValueError("signed RPM primary metadata package lacks a SHA256-bound location")
+            indexed.add((loc.attrib["href"], cs.text.strip()))
+        expected = {(row["file"], row["sha256"]) for row in packages}
+        if indexed != expected:
+            raise ValueError("signed RPM primary metadata differs from its selected packages")
 
 
 def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
@@ -156,8 +184,8 @@ def admit(receipt: dict, directory: Path, catalog: Path, rehearsal=False):
     for row in objects:
         check_bytes(selected_object(directory, row["path"]), row["sha256"], row["size"])
     if receipt["family"] == "deb":
-        apt(directory, receipt["channel"], catalog, rehearsal)
+        apt(directory, receipt["channel"], catalog, rehearsal, receipt["packages"])
     else:
-        rpm(directory, catalog, rehearsal)
+        rpm(directory, catalog, rehearsal, receipt["packages"])
         for row in receipt["packages"]:
             verify("rpm", selected_object(directory, row["file"]), None, catalog, rehearsal)

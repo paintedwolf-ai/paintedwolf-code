@@ -104,7 +104,7 @@ class R2Transport:
         return self.prefix + "/" + relative_name(name)
 
     def listing(self, prefix: str = "") -> list[dict]:
-        rows, token, seen = [], None, set()
+        rows, token, seen, seen_tokens = [], None, set(), set()
         while True:
             arguments = ["list-objects-v2", "--prefix", self.prefix + "/" + prefix, "--max-keys", "1000", "--no-paginate"]
             if token:
@@ -121,8 +121,9 @@ class R2Transport:
             if not page.get("IsTruncated", False):
                 return rows
             next_token = page.get("NextContinuationToken")
-            if not next_token or next_token == token:
+            if not next_token or next_token == token or next_token in seen_tokens:
                 raise ValueError("cache listing did not advance")
+            seen_tokens.add(next_token)
             token = next_token
 
     def _read(self, name: str) -> tuple[bytes, str] | None:
