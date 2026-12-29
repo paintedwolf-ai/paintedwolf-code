@@ -147,3 +147,204 @@ func TestFetchSitemapLinksReadsNewsTitles(t *testing.T) {
 		t.Fatalf("date = %v want news publication date", links[0].Date)
 	}
 }
+
+func TestSiteIndexCacheRanksUncutPagesForEachQueryInBothOrders(t *testing.T) {
+	runOrder := func(t *testing.T, firstPhrase, firstSlug, secondPhrase, secondSlug string) {
+		t.Helper()
+		discovery := NewDiscovery(newTestCrawler())
+		discovery.slots = make(chan struct{}, 2)
+
+		var (
+			mu          sync.Mutex
+			sitemapHits int
+		)
+		mux := http.NewServeMux()
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			sitemapHits++
+			mu.Unlock()
+			fmt.Fprint(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+			fmt.Fprintf(w, `<url><loc>%s/docs/alpha-widget-guide</loc></url>`, srv.URL)
+			for i := 0; i < maxSitemapFetch+40; i++ {
+				fmt.Fprintf(w, `<url><loc>%s/filler/page-%03d</loc></url>`, srv.URL, i)
+			}
+			fmt.Fprintf(w, `<url><loc>%s/docs/beta-gizmo-manual</loc></url>`, srv.URL)
+			fmt.Fprint(w, `</urlset>`)
+		})
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+
+		drainFor := func(phrase string) []indexCandidate {
+			hc := newHostCrawler(context.Background(), discovery)
+			defer hc.releaseSlot()
+			hc.launch(srv.URL, []string{phrase})
+			var pool []indexCandidate
+			for hc.pending() || hc.undrained() {
+				pool = append(pool, hc.drain()...)
+				if hc.pending() {
+					<-hc.updates
+				}
+			}
+			return pool
+		}
+		hasSlug := func(pool []indexCandidate, slug string) bool {
+			for _, c := range pool {
+				if c.URL == srv.URL+slug {
+					return true
+				}
+			}
+			return false
+		}
+
+		pool1 := drainFor(firstPhrase)
+		if len(pool1) != maxSitemapFetch {
+			t.Fatalf("first query returned %d candidates, want %d", len(pool1), maxSitemapFetch)
+		}
+		if !hasSlug(pool1, firstSlug) {
+			t.Fatalf("first query (%q) missed target %s", firstPhrase, firstSlug)
+		}
+
+		pool2 := drainFor(secondPhrase)
+		if len(pool2) != maxSitemapFetch {
+			t.Fatalf("second query returned %d candidates, want %d", len(pool2), maxSitemapFetch)
+		}
+		if !hasSlug(pool2, secondSlug) {
+			t.Fatalf("second query (%q) missed target %s from cached site index", secondPhrase, secondSlug)
+		}
+
+		mu.Lock()
+		hits := sitemapHits
+		mu.Unlock()
+		if hits != 1 {
+			t.Fatalf("sitemap fetches = %d, want 1 (cached across queries)", hits)
+		}
+	}
+
+	t.Run("alpha_then_beta", func(t *testing.T) {
+		runOrder(t, "alpha widget", "/docs/alpha-widget-guide", "beta gizmo", "/docs/beta-gizmo-manual")
+	})
+	t.Run("beta_then_alpha", func(t *testing.T) {
+		runOrder(t, "beta gizmo", "/docs/beta-gizmo-manual", "alpha widget", "/docs/alpha-widget-guide")
+	})
+}
+
+func TestFetchSitemapLinksRanksBeforeCuttingPastCachedBound(t *testing.T) {
+	t.Run("single_page", func(t *testing.T) {
+		crawler := newTestCrawler()
+		mux := http.NewServeMux()
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+
+		target := srv.URL + "/docs/late-needle-target"
+		mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+			for i := 0; i < maxSitemapCached+25; i++ {
+				fmt.Fprintf(w, `<url><loc>%s/filler/page-%04d</loc></url>`, srv.URL, i)
+			}
+			fmt.Fprintf(w, `<url><loc>%s</loc></url>`, target)
+			for i := 0; i < 24; i++ {
+				fmt.Fprintf(w, `<url><loc>%s/tail/page-%04d</loc></url>`, srv.URL, i)
+			}
+			fmt.Fprint(w, `</urlset>`)
+		})
+
+		links := crawler.fetchSitemapLinks(context.Background(), srv.URL+"/sitemap.xml", 1, []string{"late needle"})
+		if len(links) != maxSitemapCached {
+			t.Fatalf("len(links) = %d, want %d", len(links), maxSitemapCached)
+		}
+		found := false
+		for _, link := range links {
+			if link.URL == target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("target %s after position %d was dropped before ranking", target, maxSitemapCached)
+		}
+	})
+
+	t.Run("across_multiple_pages", func(t *testing.T) {
+		crawler := newTestCrawler()
+		mux := http.NewServeMux()
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+
+		target := srv.URL + "/docs/second-page-needle"
+		mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `<?xml version="1.0"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>%s/part-1.xml</loc></sitemap>
+  <sitemap><loc>%s/part-2.xml</loc></sitemap>
+</sitemapindex>`, srv.URL, srv.URL)
+		})
+		mux.HandleFunc("/part-1.xml", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+			for i := 0; i < 1500; i++ {
+				fmt.Fprintf(w, `<url><loc>%s/p1/page-%04d</loc></url>`, srv.URL, i)
+			}
+			fmt.Fprint(w, `</urlset>`)
+		})
+		mux.HandleFunc("/part-2.xml", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+			for i := 0; i < 1000; i++ {
+				fmt.Fprintf(w, `<url><loc>%s/p2/page-%04d</loc></url>`, srv.URL, i)
+			}
+			fmt.Fprintf(w, `<url><loc>%s</loc></url>`, target)
+			fmt.Fprint(w, `</urlset>`)
+		})
+
+		links := crawler.fetchSitemapLinks(context.Background(), srv.URL+"/sitemap.xml", maxSitemapIndexDepth, []string{"second page needle"})
+		if len(links) != maxSitemapCached {
+			t.Fatalf("len(links) = %d, want %d", len(links), maxSitemapCached)
+		}
+		found := false
+		for _, link := range links {
+			if link.URL == target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("target %s in second sitemap page past position %d was dropped before ranking", target, maxSitemapCached)
+		}
+	})
+}
+
+func TestFetchSitemapLinksCapsLoadedChildSitemapPages(t *testing.T) {
+	crawler := newTestCrawler()
+	var (
+		mu         sync.Mutex
+		childLoads int
+	)
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	totalChildren := maxSitemapChildPages + 5
+	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
+		for i := 0; i < totalChildren; i++ {
+			fmt.Fprintf(w, `<sitemap><loc>%s/child-%02d.xml</loc></sitemap>`, srv.URL, i)
+		}
+		fmt.Fprint(w, `</sitemapindex>`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sitemap.xml" {
+			return
+		}
+		mu.Lock()
+		childLoads++
+		mu.Unlock()
+		fmt.Fprintf(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>%s/page%s</loc></url></urlset>`, srv.URL, r.URL.Path)
+	})
+
+	_ = crawler.fetchSitemapLinks(context.Background(), srv.URL+"/sitemap.xml", maxSitemapIndexDepth, nil)
+	mu.Lock()
+	got := childLoads
+	mu.Unlock()
+	if got != maxSitemapChildPages {
+		t.Fatalf("loaded child sitemap pages = %d, want cap %d", got, maxSitemapChildPages)
+	}
+}
