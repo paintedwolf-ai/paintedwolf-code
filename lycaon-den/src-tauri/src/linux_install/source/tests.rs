@@ -308,7 +308,7 @@ fn brokered_os_query_bounds_time_output_and_cancellation_and_ends_process() {
             message.msg_iovlen = 1;
             message.msg_control = control.as_mut_ptr().cast();
             message.msg_controllen = control.len() as _;
-            let read = unsafe { libc::recvmsg(server.as_raw_fd(), &mut message, 0) };
+            let read = unsafe { libc::recvmsg(server.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
             if read <= 0 {
                 break;
             }
@@ -338,6 +338,7 @@ fn brokered_os_query_bounds_time_output_and_cancellation_and_ends_process() {
                 });
             }
             let mut child = cmd.spawn().unwrap();
+            drop(cmd);
             let pid = child.id() as i32;
             let started = format!(r#"{{"started":{pid}}}"#);
             unsafe { libc::send(channel.as_raw_fd(), started.as_ptr().cast(), started.len(), libc::MSG_NOSIGNAL); }
@@ -372,7 +373,7 @@ fn brokered_os_query_bounds_time_output_and_cancellation_and_ends_process() {
     assert_eq!(reader.read("/bin/sh", &["-c", "sleep 20 & wait"]).err(), Some(QueryReason::TimedOut));
 
     // 2. Output limit stops a runaway stream while running and ends its process group.
-    let mut reader = command::OsReader::with_broker(crate::test_support::NO_DEADLINE, Arc::new(AtomicBool::new(false)), client.as_raw_fd());
+    let mut reader = command::OsReader::with_broker(Duration::from_secs(10), Arc::new(AtomicBool::new(false)), client.as_raw_fd());
     assert_eq!(reader.read("/bin/sh", &["-c", "yes x"]).err(), Some(QueryReason::OutputLimit));
 
     // 3. Cancellation stops a running brokered command and ends its process group.
@@ -387,12 +388,12 @@ fn brokered_os_query_bounds_time_output_and_cancellation_and_ends_process() {
         }
         signal.store(true, Ordering::Release);
     });
-    let mut reader = command::OsReader::with_broker(crate::test_support::NO_DEADLINE, cancelled, client.as_raw_fd());
+    let mut reader = command::OsReader::with_broker(Duration::from_secs(10), cancelled, client.as_raw_fd());
     assert_eq!(reader.read("/bin/sh", &["-c", script.as_str()]).err(), Some(QueryReason::Cancelled));
     cancel.join().unwrap();
 
     // 4. Normal bounded brokered command preserves exit status and stdout, ignoring stderr prose.
-    let mut reader = command::OsReader::with_broker(crate::test_support::NO_DEADLINE, Arc::new(AtomicBool::new(false)), client.as_raw_fd());
+    let mut reader = command::OsReader::with_broker(Duration::from_secs(10), Arc::new(AtomicBool::new(false)), client.as_raw_fd());
     let result = reader.read("/bin/sh", &["-c", "printf held; printf 'not installed' >&2; exit 7"]).unwrap();
     assert_eq!(result.code, 7);
     assert_eq!(result.stdout, "held");
@@ -419,7 +420,7 @@ fn brokered_missing_program_returns_adapter_unavailable_and_falls_through_to_rpm
             message.msg_iovlen = 1;
             message.msg_control = control.as_mut_ptr().cast();
             message.msg_controllen = control.len() as _;
-            let read = unsafe { libc::recvmsg(server.as_raw_fd(), &mut message, 0) };
+            let read = unsafe { libc::recvmsg(server.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
             if read <= 0 {
                 break;
             }
