@@ -266,13 +266,6 @@ export function projectScopeIsCurrent(query: string): boolean {
   );
 }
 
-/** Reports whether the query contains any recognized DSL filter token. */
-export function hasQueryFilter(query: string): boolean {
-  return scanSearchQuery(query, ALLOWED_FIELDS).some(
-    (current) => current.kind === "filter",
-  );
-}
-
 /** User-editable DSL with managed project scope tokens removed. */
 export function stripProjectScopeToken(query: string): string {
   return pruneQueryFilters(
