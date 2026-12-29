@@ -357,3 +357,170 @@ fn automatic_handoff_respects_durable_disable_while_preserving_explicit_and_comm
     let committed = fixture(&root);
     committed_reuse(&committed, &committed.target, None).unwrap();
 }
+
+#[tokio::test]
+async fn recheck_withdrawn_after_channel_change_leaves_new_candidate_and_staged_files_intact() {
+    use super::super::UpdateChannel;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    let service = Arc::new(UpdateService::new(
+        "1.0.0".into(),
+        Launch {
+            lease: None,
+            install_at_startup: false,
+            error: None,
+        },
+    ));
+    let mut old_candidate = super::super::tests::candidate("1.1.0");
+    old_candidate.channel = UpdateChannel::Stable;
+    old_candidate.release_id = old_candidate.identity();
+    let mut new_candidate = super::super::tests::candidate("1.2.0-rc.1");
+    new_candidate.channel = UpdateChannel::Preview;
+    new_candidate.release_id = new_candidate.identity();
+
+    let generation = {
+        let mut inner = service.inner.lock().await;
+        inner.state.channel = UpdateChannel::Stable;
+        inner.state.candidate = Some(old_candidate.clone());
+        inner.state.staged_release_id = Some(old_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(100);
+        service
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Recheck>();
+    let forgotten = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let forgotten_in_task = forgotten.clone();
+    let service_in_task = service.clone();
+    let old_for_task = old_candidate.clone();
+    let task = tokio::spawn(async move {
+        apply_recheck_with(
+            &service_in_task,
+            &old_for_task,
+            generation,
+            Some(100),
+            200,
+            true,
+            async move { rx.await.unwrap() },
+            |_, _| Ok(()),
+            move |id| {
+                forgotten_in_task.lock().unwrap().push(id.to_string());
+                Ok(())
+            },
+            |_| Ok(()),
+            |_| {},
+        )
+        .await
+    });
+
+    // While the old offer's recheck is held, the user switches channel and a new offer is staged.
+    {
+        let mut inner = service.inner.lock().await;
+        service.cancel(&mut inner.state);
+        inner.state.channel = UpdateChannel::Preview;
+        inner.state.candidate = Some(new_candidate.clone());
+        inner.state.staged_release_id = Some(new_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(150);
+    }
+
+    tx.send(Recheck::Withdrawn).unwrap();
+    let err = task.await.unwrap().unwrap_err();
+    assert_eq!(err.code, Failure::CandidateChanged);
+    assert!(forgotten.lock().unwrap().is_empty());
+
+    let inner = service.inner.lock().await;
+    assert_eq!(
+        inner.state.candidate.as_ref().map(|c| c.release_id.as_str()),
+        Some(new_candidate.release_id.as_str())
+    );
+    assert_eq!(
+        inner.state.staged_release_id.as_deref(),
+        Some(new_candidate.release_id.as_str())
+    );
+    assert_eq!(inner.state.installation, Installation::Staged);
+    assert_eq!(inner.state.offer_confirmed_at, Some(150));
+}
+
+#[tokio::test]
+async fn recheck_confirmed_after_channel_change_does_not_overwrite_new_offer_confirmation() {
+    use super::super::UpdateChannel;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    let service = Arc::new(UpdateService::new(
+        "1.0.0".into(),
+        Launch {
+            lease: None,
+            install_at_startup: false,
+            error: None,
+        },
+    ));
+    let mut old_candidate = super::super::tests::candidate("1.1.0");
+    old_candidate.channel = UpdateChannel::Stable;
+    old_candidate.release_id = old_candidate.identity();
+    let mut new_candidate = super::super::tests::candidate("1.2.0-rc.1");
+    new_candidate.channel = UpdateChannel::Preview;
+    new_candidate.release_id = new_candidate.identity();
+
+    let generation = {
+        let mut inner = service.inner.lock().await;
+        inner.state.channel = UpdateChannel::Stable;
+        inner.state.candidate = Some(old_candidate.clone());
+        inner.state.staged_release_id = Some(old_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(100);
+        service
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Recheck>();
+    let confirmed_files = Arc::new(StdMutex::new(Vec::<(String, u64)>::new()));
+    let confirmed_in_task = confirmed_files.clone();
+    let service_in_task = service.clone();
+    let old_for_task = old_candidate.clone();
+    let task = tokio::spawn(async move {
+        apply_recheck_with(
+            &service_in_task,
+            &old_for_task,
+            generation,
+            Some(100),
+            200,
+            true,
+            async move { rx.await.unwrap() },
+            move |id, at| {
+                confirmed_in_task.lock().unwrap().push((id.to_string(), at));
+                Ok(())
+            },
+            |_| Ok(()),
+            |_| Ok(()),
+            |_| {},
+        )
+        .await
+    });
+
+    // While the old offer's recheck is held, the user switches channel and a new offer is staged.
+    {
+        let mut inner = service.inner.lock().await;
+        service.cancel(&mut inner.state);
+        inner.state.channel = UpdateChannel::Preview;
+        inner.state.candidate = Some(new_candidate.clone());
+        inner.state.staged_release_id = Some(new_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(500);
+    }
+
+    tx.send(Recheck::Confirmed).unwrap();
+    let err = task.await.unwrap().unwrap_err();
+    assert_eq!(err.code, Failure::CandidateChanged);
+    assert!(confirmed_files.lock().unwrap().is_empty());
+
+    let inner = service.inner.lock().await;
+    assert_eq!(inner.state.offer_confirmed_at, Some(500));
+    assert_eq!(
+        inner.state.candidate.as_ref().map(|c| c.release_id.as_str()),
+        Some(new_candidate.release_id.as_str())
+    );
+}
