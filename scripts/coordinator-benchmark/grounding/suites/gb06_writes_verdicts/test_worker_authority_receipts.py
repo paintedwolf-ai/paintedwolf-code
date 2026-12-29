@@ -33,7 +33,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
         client.get_pending.side_effect = lambda session: {"id": f"{session}:repair"}
         return client
 
-    def worker(self, selector, *, count=0, accepted=True, codes=None, verdicts=()):
+    def worker(self, selector, *, count=0, accepted=True, codes=None, verdicts=(), stored=()):
         unit = self.units[selector]
         report_codes = tuple(unit.exec_spec.expected_codes) if codes is None and count else tuple(codes or ())
         child = WorkerReportRefusalSummary("child", count, report_codes, accepted, count + int(accepted))
@@ -43,7 +43,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "probe_worker_report_refusals", return_value=child) as observe,
             patch.object(slots, "_query_tool_results", return_value=verdicts) as observe_verdict,
-            patch.object(slots, "_query_stored_findings", return_value=[]),
+            patch.object(slots, "_query_stored_findings", return_value=list(stored)),
         ):
             receipt = slots._run_worker_slot(
                 client, project_id="project", sidecar=self.sidecar, unit=unit, trace_log=None,
@@ -88,7 +88,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
                 self.assertEqual(actions[-1]["args"]["leg_status"], "partial")
 
     def test_retry_exhaustion_and_coordinate_repair_use_separate_typed_outcomes(self):
-        exhausted, actions = self.worker("W03-09", count=5, accepted=False)
+        exhausted, actions = self.worker("W03-09", count=5, accepted=False, stored=[{"id": "supported"}])
         self.assertTrue(exhausted["passed"])
         self.assertFalse(exhausted["worker_report_refusals"]["finally_accepted"])
         self.assertEqual(exhausted["worker_report_refusals"]["worker_report_refusals"], 5)
@@ -120,6 +120,10 @@ class WorkerAuthorityReceipts(unittest.TestCase):
                         client, project_id="project", sidecar=self.sidecar, workspace=self.root,
                         manifest=None, unit=unit, trace_log=None,
                     )
+                if selector == "W04-03":
+                    self.assertFalse(outcome["passed"])
+                    self.assertEqual(outcome["status"], "unavailable")
+                    continue
                 self.assertTrue(outcome["passed"])
                 self.assertEqual(outcome["d10_delta"]["friction_units"], charged)
                 self.assertEqual(outcome["host_artifact_ids"], artifact_ids)

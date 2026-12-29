@@ -58,8 +58,10 @@ class CitationSlotReceipts(unittest.TestCase):
         self.check_slot("S01-02", normal, ("host_assembled",))
         self.check_slot("S01-03", normal)
         self.check_slot("S01-03", self.capture({**anchored, "retry_count": 1}), ("zero_retry",))
-        self.check_slot("S01-05", normal)
-        self.check_slot("S01-05", waived, ("denies_exemption",))
+        s01_05_spec = full_runner.SLOTS_BY_SELECTOR["S01-05-unreadable-ledger-denies-exemption"]
+        s01_05_res = slots_citations._handle_s01_05(self.context, s01_05_spec, "confident")
+        self.assertFalse(s01_05_res.passed)
+        self.assertEqual(s01_05_res.outcome_signature["status"], "unavailable")
 
     def test_host_assembly_cannot_promote_foreign_handles_or_invent_coordinates(self):
         assembled = {"host_assembled": True, "cited_evidence": [self.cited]}

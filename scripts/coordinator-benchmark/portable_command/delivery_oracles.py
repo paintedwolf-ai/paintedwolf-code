@@ -65,6 +65,7 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
     all_owner_refs = True
     all_ranges_exact = True
     outputs = audit.get('invocation_program_outputs') or []
+    outputs_by_id = {o['id']: o for o in outputs if isinstance(o, dict) and o.get('id')}
     truncated_oids = {o['id'] for o in outputs if o.get('stream') == 'stdout' and o.get('preview_truncated') == 1}
     max_source_end_by_path = {}
     for row in rows:
@@ -80,6 +81,9 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
             all_ranges_exact = False
             continue
         row_oid = row.get('output_id') or ''
+        out_row = outputs_by_id.get(row_oid)
+        out_preview = bytes_value(out_row['preview']) if (out_row and out_row.get('preview') is not None) else None
+        out_complete = bool(out_row and out_row.get('preview_truncated') == 0 and out_preview is not None)
         for m in mappings:
             if not isinstance(m, dict):
                 all_ranges_exact = False
@@ -91,19 +95,27 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
             o_start = m.get('OutputStartByte', m.get('output_start_byte'))
             o_end = m.get('OutputEndByte', m.get('output_end_byte'))
             if not (isinstance(s_start, int) and isinstance(s_end, int) and isinstance(o_start, int) and isinstance(o_end, int)
-                    and s_start >= 0 and s_end > s_start and (o_end - o_start) == (s_end - s_start)):
+                    and s_start >= 0 and o_start >= 0 and s_end > s_start and (o_end - o_start) == (s_end - s_start)):
                 all_ranges_exact = False
                 continue
             if not path:
                 all_ranges_exact = False
                 continue
+            raw_file = bytes_value(setup_files[path]) if path in setup_files else b''
+            if path in setup_files:
+                if s_end > len(raw_file):
+                    all_ranges_exact = False
+                elif out_preview is not None:
+                    if out_complete and o_end > len(out_preview):
+                        all_ranges_exact = False
+                    elif o_end <= len(out_preview) and out_preview[o_start:o_end] != raw_file[s_start:s_end]:
+                        all_ranges_exact = False
             if not truncated_oids or row_oid in truncated_oids:
                 max_source_end_by_path[path] = max(max_source_end_by_path.get(path, 0), s_end)
             printed = m.get('PrintedLine', m.get('printed_line', 0))
             if isinstance(printed, int) and printed > 0:
                 span = [printed, printed]
             else:
-                raw_file = bytes_value(setup_files[path]) if path in setup_files else b''
                 span = _line_span_from_bytes(raw_file, s_start, s_end)
             sha = src.get('SHA256') or src.get('ContentSHA256') or src.get('content_sha256') or ''
             rev = revisions.get(path) if (path in revisions and (not baseline_hashes or not sha or sha == baseline_hashes.get(path))) else (sha or '')

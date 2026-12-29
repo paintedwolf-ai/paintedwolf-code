@@ -84,6 +84,15 @@ def main() -> int:
         path.write_text(json.dumps(reconciliation, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         if not report["calls"] or not reconciliation["passed"]:
             raise RuntimeError("The host, ledger and synthetic inference sends do not reconcile.")
+        if synthetic.coordinator_steps or synthetic.worker_steps:
+            raise RuntimeError(
+                f"Unused scripted fixture steps remain for {scenario.selector}: "
+                f"coordinator={len(synthetic.coordinator_steps)}, worker={len(synthetic.worker_steps)}"
+            )
+        if scenario.selector == "review-with-worker":
+            worker_calls = (reconciliation.get("host_calls_by_caller") or {}).get("worker", 0)
+            if worker_calls < 1 and len(report.get("sessions") or {}) < 2:
+                raise RuntimeError("The review-with-worker fixture did not complete a worker session.")
         if any(turn["execution"]["submission_status"] != "complete" for turn in report["turns"]):
             raise RuntimeError("A synthetic scenario failed to reach a completed submission.")
         if args.trace_friction and not all(session["friction"]["complete"] for session in report["sessions"].values()):

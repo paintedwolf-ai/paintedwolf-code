@@ -197,11 +197,15 @@ def select_sidecar_runs(
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
     fam_filter = tuple(families) if families else GB05_FAMILY_IDS
+    if len(set(fam_filter)) != len(fam_filter):
+        raise ValueError(f"Duplicate GB05 families in {fam_filter!r}")
     for f in fam_filter:
         if f not in GB05_FAMILY_IDS:
             raise ValueError(f"Unknown GB05 family {f!r}; expected subset of {GB05_FAMILY_IDS}")
 
     wording_filter = tuple(wordings) if wordings else WORDING_VARIANTS
+    if len(set(wording_filter)) != len(wording_filter):
+        raise ValueError(f"Duplicate D5 wordings in {wording_filter!r}")
     for w in wording_filter:
         if w not in WORDING_VARIANTS:
             raise ValueError(f"Unknown D5 wording {w!r}; expected subset of {WORDING_VARIANTS}")
@@ -507,7 +511,8 @@ def main(argv: list[str] | None = None) -> int:
             sort_keys=True,
         )
     )
-    return 0
+    inprocess_ok = summary["inprocess"] is None or bool(summary["inprocess"].get("passed"))
+    return 0 if summary["divergence_count"] == 0 and inprocess_ok else 1
 
 
 if __name__ == "__main__":

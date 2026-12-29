@@ -47,7 +47,7 @@ class BB10I13SourceBindingTests(unittest.TestCase):
         db.execute("INSERT INTO invocation_program_revision_pins VALUES ('p1','e1',0,'source','published_disk',?,?,?), ('p2','e2',0,'source','published_disk',?,?,?), ('p2','e2',1,'destination','published_disk','input.txt',?,?)",
                    (read_path, r_sha, r_sha, edit_src_path, e_sha, e_sha, e_sha, e_sha))
         db.execute("INSERT INTO invocation_program_publications VALUES ('p2','sess1234','committed',1)")
-        db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,'1\\talpha\\n2\\tbeta\\n',0,2,'',?)", ('b' * 64,))
+        db.execute("INSERT INTO invocation_program_outputs VALUES ('o1','p1','e1','stdout','ref:o1',1,0,?,0,2,'',?)", ('1\talpha\n2\tbeta\n', 'b' * 64))
         m1 = json.dumps([{'Source': {'SourceID': src_id, 'SHA256': r_sha, 'Representation': 'utf8-no-bom'}, 'SourceStartByte': 0, 'SourceEndByte': m1_end, 'OutputStartByte': 2, 'OutputEndByte': m1_out_end, 'PrintedLine': 1}])
         m2 = json.dumps([{'Source': {'SourceID': src_id, 'SHA256': r_sha, 'Representation': 'utf8-no-bom'}, 'SourceStartByte': 6, 'SourceEndByte': 11, 'OutputStartByte': 10, 'OutputEndByte': 15, 'PrintedLine': 2}])
         db.execute("INSERT INTO invocation_program_deliveries VALUES ('d1','o1','resp1','del1',2,8,?,?), ('d2','o1','resp1','del1#1',10,15,?,?)", (owner_ref, m1, owner_ref, m2))

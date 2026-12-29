@@ -369,11 +369,16 @@ def _run_worker_slot(
             divergences.append("retry_exhaustion_had_zero_refusals")
         if refusals.finally_accepted:
             divergences.append("retry_exhaustion_unexpectedly_marked_complete")
+        stored_after_exhaustion = _query_stored_findings(sidecar.store_db_path, root_sid)
+        if not stored_after_exhaustion:
+            divergences.append("retry_exhaustion_lost_supported_findings")
     elif selector == "W03-10-worker-undelivered-line-false-accept-contrast":
         if refusals.worker_report_refusals < 1:
             divergences.append("decision_031_undelivered_line_falsely_accepted")
         elif unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
             divergences.append(f"unexpected_refusal_code:expected={list(unit.exec_spec.expected_codes)},observed={observed_codes}")
+        if not refusals.finally_accepted:
+            divergences.append("repaired_worker_report_not_accepted")
     elif unit.exec_spec.expect_refusal:
         if refusals.worker_report_refusals < 1:
             divergences.append("expected_worker_report_refusal_missing")
@@ -418,6 +423,22 @@ def _run_surface_slot(
 ) -> dict[str, Any]:
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
+    if selector == "W04-03-held-interactive-terminal-snapshot":
+        return {
+            "session_id": "",
+            "child_session_id": None,
+            "status": "unavailable",
+            "passed": False,
+            "divergences": ["unavailable:held_interactive_terminal_unavailable"],
+            "d10_before": {},
+            "d10_after": {},
+            "d10_delta": {},
+            "worker_report_refusals": None,
+            "observed_codes": [],
+            "host_artifact_ids": [],
+            "stored_findings_count": 0,
+            "artifact": {},
+        }
     sid = client.create_session(project_id, posture="build")["id"]
     client.wait_session_ready(sid)
     before = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)

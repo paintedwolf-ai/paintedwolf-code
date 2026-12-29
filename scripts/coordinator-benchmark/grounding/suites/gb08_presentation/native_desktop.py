@@ -250,7 +250,10 @@ def _run(args) -> dict:
                     details = window.observe(root / "typed-refusal", lambda nodes: any(
                         code in row["name"] or code in row["text"] for row in nodes
                     ))
+                    result["desktop_transcript"] = result["desktop"]
                     result["desktop"] = _native_linux_presentation(case.state, details["nodes"], code)
+                    if result["desktop_transcript"].get("active_links"):
+                        raise RuntimeError("Refused transcript exposed an active citation link before detail view.")
             window.drive(root / "final")
     return result
 

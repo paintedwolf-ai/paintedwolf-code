@@ -113,9 +113,11 @@ class GB03WorkItem:
 
 def parse_families_arg(raw: str) -> tuple[str, ...]:
     """Parse and validate `--families` comma-separated list."""
-    if not raw or not raw.strip():
+    if not raw:
         return GB03_FAMILY_IDS
     parts = [p.strip().upper() for p in raw.split(",") if p.strip()]
+    if not parts:
+        raise ValueError("Empty GB03 family list")
     unknown = [p for p in parts if p not in GB03_FAMILY_IDS]
     if unknown:
         raise ValueError(f"Unknown GB03 family IDs: {unknown}; valid={GB03_FAMILY_IDS}")
@@ -135,6 +137,8 @@ def select_gb03_work_items(
     shards: int = 1,
 ) -> tuple[GB03WorkItem, ...]:
     """Deterministically enumerate and shard GB03 sidecar work items."""
+    if not families:
+        raise ValueError("Empty GB03 family list")
     if shards < 1:
         raise ValueError(f"shards must be >= 1, got {shards}")
     if shard < 0 or shard >= shards:
