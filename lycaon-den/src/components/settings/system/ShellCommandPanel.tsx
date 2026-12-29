@@ -18,12 +18,14 @@ export function ShellCommandPanel(): JSX.Element {
 
   usePresentationParticipant("shell-command-state", () => status() !== null || error() !== null);
 
-  const refresh = async () => {
+  const refresh = async (options?: { preserveError?: boolean }) => {
     try {
       setStatus(await shellCommandStatus());
-      setError(null);
+      if (!options?.preserveError) setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!options?.preserveError) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     }
   };
 
@@ -34,9 +36,10 @@ export function ShellCommandPanel(): JSX.Element {
     setError(null);
     try {
       setStatus(await action());
+      setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      await refresh();
+      await refresh({ preserveError: true });
     } finally {
       setBusy(false);
     }
