@@ -290,4 +290,46 @@ describe("document replica causal batching and attribution", () => {
     ]);
     await replica.close();
   });
+
+  it("replaces the checkpoint atomically when retiring refused updates so a crash cannot resurrect refused text", async () => {
+    const host = new DocumentFixture("base");
+    const outbox = memoryDocumentOutbox();
+    let refuse = false;
+    const client = stubClient({
+      syncEditorDocument: host.sync,
+      submitEditorDocumentUpdate: vi.fn(async (p, id, req) => {
+        if (refuse) throw new LycaonApiError("too large", 413, "editor_document_too_large");
+        return host.submit(p, id, req);
+      }),
+      createEditorDocumentSnapshot: async () => host.snapshot(),
+    });
+
+    const replica = new DocumentReplica(host.snapshot(), () => client, () => {}, outbox);
+    await replica.initialize();
+    replica.replaceLocal("refused text");
+    await replica.preserve({ checkpoint: true });
+
+    let crashSnapshot: Awaited<ReturnType<typeof outbox.read>> | undefined;
+    const origCommit = outbox.commit.bind(outbox);
+    vi.spyOn(outbox, "commit").mockImplementation(async (entries, remove, retention) => {
+      await origCommit(entries, remove, retention);
+      if (refuse && (remove ?? []).some((r) => r.kind === "update") && !crashSnapshot) {
+        crashSnapshot = await outbox.read(host.wire.id);
+      }
+    });
+
+    refuse = true;
+    await replica.flush();
+    await replica.preserve();
+    expect(crashSnapshot).toBeDefined();
+
+    // Recover a new replica from the exact outbox state immediately after the refusal commit.
+    const crashOutbox = memoryDocumentOutbox();
+    await crashOutbox.commit(crashSnapshot!);
+    const recovered = new DocumentReplica(host.snapshot(), () => client, () => {}, crashOutbox);
+    await recovered.initialize();
+    expect(recovered.currentText).toBe("base");
+    await recovered.close();
+    await replica.close();
+  });
 });

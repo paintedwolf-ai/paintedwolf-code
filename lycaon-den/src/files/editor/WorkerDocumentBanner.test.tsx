@@ -29,7 +29,8 @@ import {
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 
 const copyTextToClipboard = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard }));
+const writeClipboardText = vi.hoisted(() => vi.fn(async (text: string) => copyTextToClipboard(text)));
+vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard, writeClipboardText }));
 
 const addToChat = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ addToChat }));
@@ -742,5 +743,43 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     expect(statusAfter).toContain("Not changed");
     expect(statusAfter).not.toContain("src/old.ts");
     afterRefresh.unmount();
+  });
+
+  it("does not show Copied in worker banner or editor toolbar when clipboard write fails", async () => {
+    const buf = openWorkerBuffer({
+      workerLabel: "Audit imports",
+      workerDisplayPrefix: "@R2/",
+    });
+    copyTextToClipboard.mockRejectedValueOnce(new Error("clipboard denied"));
+    const banner = render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={buf}
+        roots={ROOTS}
+      />
+    ));
+    const btn = screen.getByTestId("files-editor-worker-copy-path");
+    fireEvent.click(btn);
+    await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(btn.textContent).toBe("Copy path");
+    banner.unmount();
+
+    copyTextToClipboard.mockRejectedValueOnce(new Error("clipboard denied"));
+    await createRoot(async (dispose) => {
+      const menus = createEditorToolbarMenus({
+        setToolbarMenu: vi.fn(),
+        roots: () => ROOTS,
+        buffer: () => buf,
+        activeReaderHandle: () => undefined,
+        activeEditorView: () => undefined,
+      });
+      menus.onCopy();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(menus.copiedPath()).toBe(false);
+      dispose();
+    });
   });
 });
