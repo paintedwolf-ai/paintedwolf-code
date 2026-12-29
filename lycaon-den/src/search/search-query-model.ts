@@ -335,15 +335,53 @@ function collapseUnquotedSpaces(query: string): string {
   return out;
 }
 
+function hasTopLevelOr(query: string): boolean {
+  let depth = 0;
+  let i = 0;
+  while (i < query.length) {
+    const ch = query[i]!;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < query.length) {
+        if (query[i] === "\\" && i + 1 < query.length) {
+          i += 2;
+          continue;
+        }
+        if (query[i++] === quote) break;
+      }
+      continue;
+    }
+    if (ch === "(") {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      i++;
+      continue;
+    }
+    if (
+      depth === 0 &&
+      (i === 0 || /[\s(]/u.test(query[i - 1]!)) &&
+      /^OR(?=[\s)]|$)/u.test(query.slice(i))
+    ) {
+      return true;
+    }
+    i++;
+  }
+  return false;
+}
+
 /** Merge editable text with the scope pill's project:current token for API search. */
 export function composeQueryWithProjectScope(editable: string, scoped: boolean): string {
-  if (scoped) {
-    const base = collapseUnquotedSpaces(
-      stripPositiveProjectScopeTokens(editable).trim(),
-    );
-    return base ? `${base} project:current` : "project:current";
-  }
-  return collapseUnquotedSpaces(editable.trim());
+  const trimmed = editable.trim();
+  if (!scoped) return trimmed;
+  const stripped = stripPositiveProjectScopeTokens(editable).trim();
+  const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
+  if (!base) return "project:current";
+  return hasTopLevelOr(base) ? `(${base}) project:current` : `${base} project:current`;
 }
 
 function queryHasKindFilter(query: string): boolean {
