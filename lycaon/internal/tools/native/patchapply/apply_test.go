@@ -1,8 +1,12 @@
 package patchapply
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -246,5 +250,159 @@ func TestParseLocatesErrorsInLaterSections(t *testing.T) {
 	_, err := Parse([]byte(diff))
 	if err == nil || !strings.HasPrefix(err.Error(), "in the section starting at line 7: ") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestApplyTextShiftsExpectedLineByPriorHunkLineDelta(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		diff      string
+		want      string
+		wantLines []int
+	}{
+		{
+			name: "first hunk adds lines before repeated context",
+			src: strings.Join([]string{
+				"head",
+				"tail",
+				"pad",
+				"dup-before",
+				"target",
+				"dup-after",
+				"sep",
+				"dup-before",
+				"target",
+				"dup-after",
+				"end",
+			}, "\n") + "\n",
+			diff: "--- a/f.txt\n+++ b/f.txt\n" +
+				"@@ -1,2 +1,6 @@\n head\n+add1\n+add2\n+add3\n+add4\n tail\n" +
+				"@@ -8,3 +12,3 @@\n dup-before\n-target\n+SECOND\n dup-after\n",
+			want: strings.Join([]string{
+				"head",
+				"add1",
+				"add2",
+				"add3",
+				"add4",
+				"tail",
+				"pad",
+				"dup-before",
+				"target",
+				"dup-after",
+				"sep",
+				"dup-before",
+				"SECOND",
+				"dup-after",
+				"end",
+			}, "\n") + "\n",
+			wantLines: []int{1, 12},
+		},
+		{
+			name: "first hunk removes lines before repeated context",
+			src: strings.Join([]string{
+				"head",
+				"rm1",
+				"rm2",
+				"rm3",
+				"rm4",
+				"tail",
+				"dup-before",
+				"target",
+				"dup-after",
+				"sep",
+				"dup-before",
+				"target",
+				"dup-after",
+				"end",
+			}, "\n") + "\n",
+			diff: "--- a/f.txt\n+++ b/f.txt\n" +
+				"@@ -1,6 +1,2 @@\n head\n-rm1\n-rm2\n-rm3\n-rm4\n tail\n" +
+				"@@ -7,3 +3,3 @@\n dup-before\n-target\n+FIRST\n dup-after\n",
+			want: strings.Join([]string{
+				"head",
+				"tail",
+				"dup-before",
+				"FIRST",
+				"dup-after",
+				"sep",
+				"dup-before",
+				"target",
+				"dup-after",
+				"end",
+			}, "\n") + "\n",
+			wantLines: []int{1, 3},
+		},
+		{
+			name: "insertion without context after line-adding hunk",
+			src:  "one\ntwo\nthree\nfour\nfive\n",
+			diff: "--- a/f.txt\n+++ b/f.txt\n" +
+				"@@ -1,2 +1,4 @@\n one\n+ins1\n+ins2\n two\n" +
+				"@@ -4,0 +7,2 @@\n+mid1\n+mid2\n",
+			want:      "one\nins1\nins2\ntwo\nthree\nfour\nmid1\nmid2\nfive\n",
+			wantLines: []int{1, 7},
+		},
+	}
+
+	patchBin, patchErr := exec.LookPath("patch")
+	gitBin, gitErr := exec.LookPath("git")
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := parseOne(t, tc.diff)
+			got, err := file.Apply([]byte(tc.src), Options{Fuzz: 0})
+			testutil.FailErr(t, "apply", err)
+			if got.Failed != 0 {
+				t.Fatalf("failed=%d hunks=%+v", got.Failed, got.Hunks)
+			}
+			if !bytes.Equal(got.Content, []byte(tc.want)) {
+				t.Fatalf("content mismatch:\ngot:\n%q\nwant:\n%q\nhunks=%+v", string(got.Content), tc.want, got.Hunks)
+			}
+			for i, hunk := range got.Hunks {
+				if !hunk.Applied || hunk.Line != tc.wantLines[i] || hunk.Offset != 0 {
+					t.Fatalf("hunk %d = %+v, want line=%d offset=0", i+1, hunk, tc.wantLines[i])
+				}
+			}
+
+			t.Run("gnu_patch", func(t *testing.T) {
+				if patchErr != nil {
+					t.Skip("patch binary unavailable")
+				}
+				dir := t.TempDir()
+				target := filepath.Join(dir, "f.txt")
+				testutil.FailErr(t, "write src", os.WriteFile(target, []byte(tc.src), 0o644))
+				cmd := exec.Command(patchBin, "-p1", "-F0", "--no-backup-if-mismatch")
+				cmd.Dir = dir
+				cmd.Stdin = strings.NewReader(tc.diff)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("patch failed: %v\n%s", err, out)
+				}
+				extBytes, err := os.ReadFile(target)
+				testutil.FailErr(t, "read patched", err)
+				if !bytes.Equal(got.Content, extBytes) {
+					t.Fatalf("ApplyText differs from GNU patch:\nApplyText:\n%q\npatch:\n%q", string(got.Content), string(extBytes))
+				}
+			})
+
+			t.Run("git_apply", func(t *testing.T) {
+				if gitErr != nil {
+					t.Skip("git binary unavailable")
+				}
+				dir := t.TempDir()
+				target := filepath.Join(dir, "f.txt")
+				testutil.FailErr(t, "write src", os.WriteFile(target, []byte(tc.src), 0o644))
+				cmd := exec.Command(gitBin, "apply", "--unidiff-zero", "-")
+				cmd.Dir = dir
+				cmd.Stdin = strings.NewReader(tc.diff)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git apply failed: %v\n%s", err, out)
+				}
+				extBytes, err := os.ReadFile(target)
+				testutil.FailErr(t, "read git applied", err)
+				if !bytes.Equal(got.Content, extBytes) {
+					t.Fatalf("ApplyText differs from git apply:\nApplyText:\n%q\ngit apply:\n%q", string(got.Content), string(extBytes))
+				}
+			})
+		})
 	}
 }
