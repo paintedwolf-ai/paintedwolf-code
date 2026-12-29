@@ -8,24 +8,18 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-	projectID := testdbseed.DefaultProjectID
-	rootPath := t.TempDir()
-	rootID := "root-1"
-	testdbseed.InsertProjectRootWithID(t, sqlDB, projectID, rootID, rootPath)
-	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
+	f, ledger := newLedgerAgentFixture(t, map[string]string{"notes.txt": "initial\n"})
+	d := f.open(t, "notes.txt")
 
 	err := ledger.Record(t.Context(), sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "notes.txt"},
-		ProjectID:      projectID,
-		FileID:         "file-1",
+		RecordLocation: sourceledger.RecordLocation{RootID: f.rootID, Path: "notes.txt"},
+		ProjectID:      f.project.ID,
+		FileID:         d.FileID,
 		Op:             api.SourceChangeOpWrite,
 		Origin:         api.SourceChangeOriginAgent,
 		SessionID:      "session-other",
@@ -39,8 +33,8 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 	// Target edit's own version is absent: must return no version facts instead
 	// of attributing the unrelated edit's author.
 	missing := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
-		projectID:   projectID,
-		fileID:      "file-1",
+		projectID:   f.project.ID,
+		fileID:      d.FileID,
 		operationID: "op-missing",
 		heldVerID:   "ver-missing",
 		path:        "notes.txt",
@@ -51,8 +45,8 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 
 	// Matching version by operation ID is returned accurately.
 	found := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
-		projectID:   projectID,
-		fileID:      "file-1",
+		projectID:   f.project.ID,
+		fileID:      d.FileID,
 		operationID: "op-other",
 		path:        "notes.txt",
 	}})
