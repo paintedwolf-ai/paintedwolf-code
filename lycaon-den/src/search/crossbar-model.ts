@@ -8,8 +8,8 @@ import {
 } from "../shortcuts/command-display.ts";
 import { matchActions, matchesAllTerms, splitQueryTerms } from "../shortcuts/match-actions.ts";
 import {
-  DSL_FIELD_ALLOWLIST,
   filterToken,
+  hasQueryFilter,
   queryFilterOccurrences,
 } from "./search-query-model.ts";
 import {
@@ -280,14 +280,8 @@ export function cycleCrossbarMode(
   return CROSSBAR_MODES[next] ?? "everything";
 }
 
-/** Matches only declared query fields. */
-const DSL_FIELD_TOKEN = new RegExp(
-  `(?:^|\\s)(?:${DSL_FIELD_ALLOWLIST.join("|")}):`,
-  "i",
-);
-
 export function queryLooksLikeDsl(query: string): boolean {
-  return DSL_FIELD_TOKEN.test(query.trim());
+  return hasQueryFilter(query.trim());
 }
 
 export function isFileHit(hit: SearchHit): boolean {

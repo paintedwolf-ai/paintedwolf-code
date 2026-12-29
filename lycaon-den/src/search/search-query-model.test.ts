@@ -20,6 +20,7 @@ import {
   lintSearchQuery,
   projectScopeIsCurrent,
   projectScopedCodeQuery,
+  quoteFilterValue,
   rewriteProjectScope,
   searchQueryFreeText,
   segmentSearchQuery,
@@ -200,6 +201,30 @@ describe("search-query-model", () => {
     expect(
       stripProjectScopeToken("(project:current AND kind:code) OR kind:message"),
     ).toBe("kind:code OR kind:message");
+    expect(stripProjectScopeToken("project:demo auth")).toBe("project:demo auth");
+    expect(stripProjectScopeToken("project:demo auth project:current")).toBe(
+      "project:demo auth",
+    );
+    expect(stripProjectScopeToken("NOT project:current auth")).toBe(
+      "NOT project:current auth",
+    );
+  });
+
+  it("quotes filter values containing parentheses and preserves quoted double spaces", () => {
+    expect(quoteFilterValue("src/routes/(auth)/login.ts")).toBe(
+      '"src/routes/(auth)/login.ts"',
+    );
+    const token = filterToken("path", "src/routes/(auth)/login.ts");
+    expect(token).toBe('path:"src/routes/(auth)/login.ts"');
+    expect(queryFilterActive(token, "path", "src/routes/(auth)/login.ts")).toBe(
+      true,
+    );
+    expect(
+      composeQueryWithProjectScope('"foo  bar"   baz', true),
+    ).toBe('"foo  bar" baz project:current');
+    expect(
+      composeQueryWithProjectScope("'alpha  beta'   gamma", false),
+    ).toBe("'alpha  beta' gamma");
   });
 
   it("appends pivot filters without duplicates", () => {

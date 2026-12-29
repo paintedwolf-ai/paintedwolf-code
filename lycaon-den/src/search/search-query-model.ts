@@ -266,18 +266,66 @@ export function projectScopeIsCurrent(query: string): boolean {
   );
 }
 
+/** Reports whether the query contains any recognized DSL filter token. */
+export function hasQueryFilter(query: string): boolean {
+  return scanSearchQuery(query, ALLOWED_FIELDS).some(
+    (current) => current.kind === "filter",
+  );
+}
+
 /** User-editable DSL with managed project scope tokens removed. */
 export function stripProjectScopeToken(query: string): string {
   return pruneQueryFilters(
     query,
     ALLOWED_FIELDS,
-    (occurrence) => occurrence.field === "project",
+    (occurrence) =>
+      !occurrence.negated &&
+      occurrence.field === "project" &&
+      occurrence.value.toLowerCase() === "current",
   );
+}
+
+function collapseUnquotedSpaces(query: string): string {
+  let out = "";
+  let i = 0;
+  let pendingSpace = false;
+  while (i < query.length) {
+    const ch = query[i]!;
+    if (ch === '"' || ch === "'") {
+      if (pendingSpace && out.length > 0) out += " ";
+      pendingSpace = false;
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < query.length) {
+        const cur = query[i]!;
+        out += cur;
+        if (cur === "\\" && i + 1 < query.length) {
+          out += query[i + 1]!;
+          i += 2;
+          continue;
+        }
+        i++;
+        if (cur === quote) break;
+      }
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      pendingSpace = true;
+      i++;
+      continue;
+    }
+    if (pendingSpace && out.length > 0) out += " ";
+    pendingSpace = false;
+    out += ch;
+    i++;
+  }
+  return out;
 }
 
 /** Merge editable text with the scope pill's project:current token for API search. */
 export function composeQueryWithProjectScope(editable: string, scoped: boolean): string {
-  const base = editable.replace(/\s{2,}/g, " ").trim();
+  const base = collapseUnquotedSpaces(editable.trim());
   if (scoped) {
     return base ? `${base} project:current` : "project:current";
   }
@@ -471,7 +519,7 @@ export function rewriteProjectScope(
 
 /** Quote a filter value when needed, escaping so it survives a re-parse. */
 export function quoteFilterValue(value: string): string {
-  if (/[\s"']/.test(value)) {
+  if (/[\s"'()]/.test(value) || value === "AND" || value === "OR" || value === "NOT") {
     return `"${value.replace(/(["\\])/g, "\\$1")}"`;
   }
   return value;
