@@ -37,7 +37,7 @@ class ReplayEval(unittest.TestCase):
             "catalog_revision": "r1",
             "surfaces": [],
             "questions": {
-                "tools": {"load_at": 0.5, "options": {"command": "run"}},
+                "tools": {"question": "Which tools?", "load_at": 0.5, "options": {"command": "run"}},
                 "kind": {"confidence_floor": 0.5, "instructions": "", "options": {}},
                 "skills": {"list_at": 1.0, "preload_at": 3.0, "margin": 0.5, "roster_max": 6},
             },

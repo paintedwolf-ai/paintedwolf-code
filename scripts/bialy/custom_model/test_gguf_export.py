@@ -175,6 +175,7 @@ class Export(unittest.TestCase):
 
     def test_resumed_export_refuses_disagreeing_existing_behavior_json(self):
         import export as merge_export
+        from common import digest
         from unittest.mock import MagicMock
 
         with tempfile.TemporaryDirectory() as directory:
@@ -193,21 +194,27 @@ class Export(unittest.TestCase):
             (staged / "behavior.json").write_text(json.dumps({"prompts": [{"name": "checked"}]}))
             (staged / "parity.safetensors").write_bytes(b"stub")
             (out_dir / "behavior.json").write_text(json.dumps({"prompts": [{"name": "stale"}]}))
+            run_inputs = {
+                "model": inventory(model_dir),
+                "rendering_profile": "default",
+                "template_sha256": template_sha256(self.template),
+            }
+            (run_dir / "inputs.json").write_text(json.dumps(run_inputs))
             result = {
-                "schema": "pw-custom-run/2",
-                "base_model": {"inventory": inventory(model_dir)},
+                "inputs_sha256": digest(run_inputs),
                 "adapter": inventory(run_dir / "adapter"),
-                "rendering": {"template_sha256": template_sha256(self.template)},
             }
             (run_dir / "result.json").write_text(json.dumps(result))
             (out_dir / "inputs.json").write_text(json.dumps({
-                "model": inventory(model_dir),
-                "run": file_digest(run_dir / "result.json"),
+                "training_sha256": digest(result),
+                "model": run_inputs["model"],
                 "adapter": result["adapter"],
             }))
-            (out_dir / "stage.json").write_text(json.dumps({
+            stage_files = inventory(staged)
+            stage_files.update({"model/" + key: value for key, value in inventory(out_dir / "model").items()})
+            (out_dir / "merged.json").write_text(json.dumps({
                 "directory": staged.name,
-                "files": inventory(staged),
+                "files": stage_files,
                 "merge_logit_difference": 0.0,
             }))
             fake_torch = MagicMock()
