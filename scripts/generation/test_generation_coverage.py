@@ -205,6 +205,41 @@ class StudentLayoutTests(MLXFixture):
             with self.assertRaisesRegex(ValueError, "not in the shard"):
                 converter.convert(source, root / "d", converter.source_identity(source), profiles=TINY)
 
+    def test_sharded_index_refuses_subfolder_shard_paths_in_identity_and_tensors(self):
+        converter = self.load("convert_mlx")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            source.mkdir()
+            (source / "sub").mkdir()
+            self.write_tensors(source / "sub/model-00001-of-00001.safetensors",
+                               {"model.norm.weight": ("F32", np.ones((64,), dtype=np.float32))})
+            for bad_shard in ("sub/model-00001-of-00001.safetensors", "../escape.safetensors",
+                              "model.safetensors.index.json"):
+                with self.subTest(bad_shard=bad_shard):
+                    (source / "model.safetensors.index.json").write_text(
+                        json.dumps({"weight_map": {"model.norm.weight": bad_shard}}))
+                    with self.assertRaisesRegex(ValueError, "flat"):
+                        converter.source_identity(source)
+                    with self.assertRaisesRegex(ValueError, "flat"):
+                        converter.source_tensors(source)
+
+    def test_sharded_checkpoint_refuses_indexed_tensor_missing_from_shard(self):
+        converter = self.load("convert_mlx")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            source.mkdir()
+            shard = "model-00001-of-00001.safetensors"
+            self.write_tensors(source / shard, {"model.norm.weight": ("F32", np.ones((64,), dtype=np.float32))})
+            (source / "model.safetensors.index.json").write_text(json.dumps({
+                "weight_map": {
+                    "model.norm.weight": shard,
+                    "model.missing.weight": shard,
+                },
+            }))
+            with self.assertRaisesRegex(ValueError, "model\\.missing\\.weight"):
+                converter.source_tensors(source)
+
 
 class ConversionTests(MLXFixture):
     def test_conversion_writes_bounded_quantized_artifact(self):
