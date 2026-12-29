@@ -422,11 +422,16 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 		return RegisterReceipt{}, Registration{}, false, err
 	}
 	if sourceLostOnInit && reg.Owner.Kind != OwnerPerson {
+		onlyLostSourceMatch := len(initial) == 1 && initial[0].Outcome == awaitstore.OutcomeCoverageExceeded
 		if reg.Lifecycle.State == StateLive {
 			if err := transitionTerminalTx(ctx, tx, reg, OutcomeSourceLost, now); err != nil {
 				return RegisterReceipt{}, Registration{}, false, err
 			}
-		} else if reg.Lifecycle.Outcome != OutcomeSourceLost {
+			reg, err = loadRegistrationByIDTx(ctx, tx, watchID)
+			if err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+		} else if onlyLostSourceMatch && reg.Lifecycle.Outcome != OutcomeSourceLost {
 			nowStr := now.UTC().Format(time.RFC3339Nano)
 			if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
 				SET terminal_outcome = ?, ended_at = COALESCE(ended_at, ?), revision = revision + 1, updated_at = ?
@@ -434,10 +439,10 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 				string(OutcomeSourceLost), nowStr, nowStr, reg.WatchID); err != nil {
 				return RegisterReceipt{}, Registration{}, false, err
 			}
-		}
-		reg, err = loadRegistrationByIDTx(ctx, tx, watchID)
-		if err != nil {
-			return RegisterReceipt{}, Registration{}, false, err
+			reg, err = loadRegistrationByIDTx(ctx, tx, watchID)
+			if err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
 		}
 	}
 	pending, err := countPendingMatchesTx(ctx, tx, watchID)

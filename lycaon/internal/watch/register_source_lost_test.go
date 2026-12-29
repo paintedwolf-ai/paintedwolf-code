@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,4 +84,45 @@ func TestRegisterSourceLostAtomicSingleTransaction(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("single_real_match_keeps_completed_when_other_source_lost", func(t *testing.T) {
+		store, clock, database, owner := openTestWatchStore(t)
+		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-over", overDir)
+		auth := Authority{
+			ProjectDir: overDir,
+			Roots:      []WatchRootGrant{{Label: "over", RootID: "root-over", Path: overDir}},
+		}
+		store.SetProcessLookup(func(_ context.Context, sessionID, handle string) (ProcessCompletionFact, bool, error) {
+			if sessionID == owner.SessionID && handle == "cmd-already-done" {
+				return ProcessCompletionFact{
+					Outcome: awaitstore.OutcomeSatisfied,
+					Code:    "0",
+					Report:  "completed",
+				}, true, nil
+			}
+			return ProcessCompletionFact{}, false, nil
+		})
+
+		rcpt, err := store.Register(t.Context(), RegisterRequest{
+			Owner:     owner,
+			Authority: auth,
+			Repeat:    false,
+			Conditions: []awaitstore.Condition{
+				{Kind: ConditionProcessDone, Handles: []string{"cmd-already-done"}},
+				{Kind: "file_change", Root: "over", Path: "."},
+			},
+		})
+		testutil.FailErr(t, "register single watch with real match and lost sibling source", err)
+		if rcpt.State != "matched" {
+			t.Fatalf("receipt state = %q, want matched", rcpt.State)
+		}
+
+		reopened := NewStore(database, clock, ProjectRootAuthority(database))
+		view, err := reopened.Inspect(t.Context(), owner, rcpt.Handle)
+		testutil.FailErr(t, "inspect from reopened store", err)
+		if view.State != StateTerminal || view.Outcome != OutcomeCompleted {
+			t.Fatalf("reopened watch state/outcome = (%q, %q), want (%q, %q)",
+				view.State, view.Outcome, StateTerminal, OutcomeCompleted)
+		}
+	})
 }
