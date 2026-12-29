@@ -304,7 +304,7 @@ exit 0
 set -euo pipefail
 STATE_DIR="{state_dir}"
 kill() {{ return 0; }}
-ps() {{ echo "Mon Jan 01 00:00:00 2026"; }}
+ps() {{ if [[ "$*" == *"stat="* ]]; then echo "S"; else echo "Mon Jan 01 00:00:00 2026"; fi; }}
 sleep() {{ return 0; }}
 source "{REPO_ROOT}/scripts/e2e/sidecar-process.sh"
 e2e_stop_sidecar TERM
