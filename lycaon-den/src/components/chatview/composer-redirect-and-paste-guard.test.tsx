@@ -113,7 +113,6 @@ describe("Composer redirect attachment preservation and pending paste submit gua
       sessionId: SESSION,
       kind: "tool_approval",
       status: "pending",
-      issuedAt: "t",
       tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
     }]);
     flush();
