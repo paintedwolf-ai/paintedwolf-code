@@ -260,4 +260,49 @@ describe("surface queries", () => {
     await Promise.resolve();
     expect(load).toHaveBeenCalledTimes(1);
   });
+
+  it("retains the currently displayed record in cache while a replacement key loads", async () => {
+    const client = {};
+    const [key, setKey] = createSignal("page:0");
+    const pendingReplacement = deferred<string>();
+    let query!: ReturnType<typeof createSurfaceQuery<{ client: object; key: string }, string>>;
+    render(() => {
+      query = createSurfaceQuery({
+        name: "paged-cache-retention",
+        source: () => ({ client, key: key() }),
+        scope: () => "shared",
+        load: ({ key: k }) =>
+          k === "page:replacement" ? pendingReplacement.promise : Promise.resolve(`loaded:${k}`),
+      });
+      return null;
+    });
+
+    await waitFor(() => expect(query.value()).toBe("loaded:page:0"));
+    setKey("page:replacement");
+    flush();
+    expect(query.displayed()?.source.key).toBe("page:0");
+
+    // Fill the same domain beyond default 64-entry cache capacity while page:0 is still displayed.
+    const [fillerKey, setFillerKey] = createSignal("filler:0");
+    const filler = render(() => {
+      createSurfaceQuery({
+        name: "paged-cache-retention",
+        source: () => ({ client, key: fillerKey() }),
+        load: ({ key: k }) => Promise.resolve(k),
+      });
+      return null;
+    });
+    for (let i = 1; i <= 70; i++) {
+      setFillerKey(`filler:${i}`);
+      flush();
+    }
+    filler.unmount();
+
+    // If page:0 was evicted and disposed, captureDisplayed().publish is silently dropped.
+    const displayed = query.captureDisplayed();
+    expect(displayed.source?.key).toBe("page:0");
+    displayed.publish("loaded:page:0+more");
+    flush();
+    expect(query.value()).toBe("loaded:page:0+more");
+  });
 });

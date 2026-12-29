@@ -580,7 +580,16 @@ export async function flushEditorDocumentOperations(): Promise<void> {
   if (failure?.status === "rejected") throw failure.reason;
 }
 
-export function editorDocumentRevisionFor(projectId: string, rootId: string, path: string): number | null {
+export function editorDocumentRevisionFor(
+  projectId: string,
+  rootId: string,
+  path: string,
+  documentId?: string | null,
+): number | null {
+  if (documentId) {
+    const doc = documents.read(documentId);
+    return doc && doc.pending === 0 ? doc.revision : null;
+  }
   return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path && d.pending === 0)?.revision ?? null;
 }
 

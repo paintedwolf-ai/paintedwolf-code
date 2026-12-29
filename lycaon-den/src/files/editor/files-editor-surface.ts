@@ -1,6 +1,11 @@
 import { createEffect, untrack } from "solid-js";
 import { clearScopePreview } from "../../components/source/editor/codemirror-theme.ts";
-import { finishInlineEdit, inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
+import {
+  cancelInlineEdit,
+  finishInlineEdit,
+  inlineEditDispatched,
+  inlineEditOpen,
+} from "../../components/source/inline-edit/inline-edit-controller.ts";
 import { bindFindableView } from "../../find/use-findable-view.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -40,7 +45,11 @@ export function bindFilesEditorSurface(options: EditorSurface): void {
       if (activeKey === open.bufferKey) return;
       const previousView = getFilesEditorView(projectId, open.bufferKey);
       if (previousView) clearScopePreview(previousView);
-      finishInlineEdit();
+      if (untrack(inlineEditDispatched)) {
+        finishInlineEdit();
+      } else {
+        cancelInlineEdit();
+      }
     },
   );
 

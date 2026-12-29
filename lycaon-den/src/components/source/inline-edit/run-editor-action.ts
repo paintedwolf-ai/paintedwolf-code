@@ -63,6 +63,7 @@ export type EditorActionContext = {
   fileId?: string;
   path: string;
   bufferKey: string;
+  documentId?: string | null;
   rootLabel: string;
   multiRoot: boolean;
   view: EditorView;
@@ -142,14 +143,28 @@ export async function beginInlineEditPanel(
     const gate = await ctx.ensureCleanDisk();
     if (gate !== "proceed") return;
   }
+  const initialDoc = ctx.view.state.doc;
+  const initialRevision = editorDocumentRevisionFor(
+    ctx.projectId,
+    ctx.rootId,
+    ctx.path,
+    ctx.documentId,
+  );
   const scope = await resolveScopeForView(ctx);
   if (ctx.abortSignal?.aborted) return;
-  highlightScope(ctx.view, scope);
   const documentRevision = editorDocumentRevisionFor(
     ctx.projectId,
     ctx.rootId,
     ctx.path,
+    ctx.documentId,
   );
+  if (
+    ctx.view.state.doc !== initialDoc ||
+    (initialRevision !== null && documentRevision !== initialRevision)
+  ) {
+    return;
+  }
+  highlightScope(ctx.view, scope);
   const opened = openInlineEdit({
     projectId: ctx.projectId,
     rootId: ctx.rootId,
@@ -249,6 +264,7 @@ export async function submitInlineEditPanel(
       ctx.projectId,
       ctx.rootId,
       ctx.path,
+      ctx.documentId,
     );
     if (liveRevision !== open.documentRevision) {
       return;
@@ -348,8 +364,27 @@ export async function runSelectionVerbAction(
   let started = false;
   try {
     if (ctx.dirty && await ctx.ensureCleanDisk() !== "proceed") return;
+    const initialDoc = ctx.view.state.doc;
+    const initialRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+      ctx.documentId,
+    );
     const scope = await resolveScopeForView(ctx);
     if (ctx.abortSignal?.aborted) return;
+    const liveRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+      ctx.documentId,
+    );
+    if (
+      ctx.view.state.doc !== initialDoc ||
+      (initialRevision !== null && liveRevision !== initialRevision)
+    ) {
+      return;
+    }
     highlightScope(ctx.view, scope);
     started = true;
     setInlineEditRunning(true, args.verb.progressLabel);
@@ -358,6 +393,7 @@ export async function runSelectionVerbAction(
       scope,
       symbol: scope.symbolName,
       finding: args.finding,
+      expectedRevision: initialRevision,
     });
   } catch (error) {
     if (ctx.abortSignal?.aborted || error instanceof DOMException && error.name === "AbortError") return;
@@ -407,7 +443,7 @@ async function executeEditorAction(
   const before = beforeRead.content ?? "";
 
   // The host rejects writes against a different document revision.
-  const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path);
+  const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path, ctx.documentId);
   if (
     args.expectedRevision !== undefined &&
     args.expectedRevision !== null &&

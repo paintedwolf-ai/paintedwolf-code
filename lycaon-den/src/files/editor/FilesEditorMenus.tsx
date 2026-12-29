@@ -61,6 +61,12 @@ export function createFilesEditorMenus(
   );
   onCleanup(() => options.onInnerLayerChange(false));
   createEffect(options.version, (version) => { if (!version) setVersionComparisonMenu(null); });
+  createEffect(() => [options.projectId(), options.buffer().key] as const, () => {
+    setToolbarMenu(null);
+    setIndentMenu(null);
+    setEolMenu(null);
+    setVersionComparisonMenu(null);
+  });
 
   const toolbarMenus = createEditorToolbarMenus({
     projectId: options.projectId, setToolbarMenu, roots: options.roots, buffer: options.buffer,
