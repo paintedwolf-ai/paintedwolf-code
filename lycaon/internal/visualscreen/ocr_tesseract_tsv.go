@@ -114,7 +114,10 @@ func parseTesseractTSV(data []byte, width, height int) ([]TextSpan, error) {
 			return nil, fmt.Errorf("tesseract tsv: row has %d fields", len(fields))
 		}
 		level, err := strconv.Atoi(fields[0])
-		if err != nil || level != tsvWordLevel {
+		if err != nil {
+			return nil, fmt.Errorf("tesseract tsv: level %q", fields[0])
+		}
+		if level != tsvWordLevel {
 			continue
 		}
 		text := strings.TrimSpace(fields[11])

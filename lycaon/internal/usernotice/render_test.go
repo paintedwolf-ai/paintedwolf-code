@@ -24,6 +24,17 @@ func TestRenderNoticeCopyDefaults(t *testing.T) {
 	}
 }
 
+func TestRenderNoticeCopyTrimsAllActions(t *testing.T) {
+	copy := RenderNoticeCopy(NoticeCopy{
+		Title:   "Title",
+		Message: "Message",
+		Actions: []string{"  retry  ", "\t {{ action }} \n", "   "},
+	}, map[string]any{"action": "  open settings  "})
+	if len(copy.Actions) != 2 || copy.Actions[0] != "retry" || copy.Actions[1] != "open settings" {
+		t.Fatalf("actions = %#v, want [retry, open settings]", copy.Actions)
+	}
+}
+
 func TestRenderProviderNotConfiguredWithContext(t *testing.T) {
 	catalog := loadTestCatalog(t)
 	copy, ok := catalog.Render("provider_not_configured", map[string]any{"provider_id": "fireworks"})
