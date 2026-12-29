@@ -124,11 +124,11 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 				if !ready {
 					t.Fatalf("expected settled wait winner for %s", tc.name)
 				}
-				if winner.Winner.Kind != string(WaitTriggerNextWorkerDone) || winner.Winner.Outcome != tc.wantOutcome {
-					t.Fatalf("winner = %+v, want kind=%s outcome=%s", winner.Winner, WaitTriggerNextWorkerDone, tc.wantOutcome)
+				if winner.Condition.Kind != string(WaitTriggerNextWorkerDone) || winner.Condition.Outcome != tc.wantOutcome {
+					t.Fatalf("winner = %+v, want kind=%s outcome=%s", winner.Condition, WaitTriggerNextWorkerDone, tc.wantOutcome)
 				}
-				if len(winner.Winner.Handles) != 1 || winner.Winner.Handles[0] != "fixer" {
-					t.Fatalf("winner handles = %v, want [fixer]", winner.Winner.Handles)
+				if len(winner.Condition.Handles) != 1 || winner.Condition.Handles[0] != "fixer" {
+					t.Fatalf("winner handles = %v, want [fixer]", winner.Condition.Handles)
 				}
 			})
 		}
