@@ -12,6 +12,11 @@ from urllib.request import Request, urlopen
 from linux_release.installed_cases.git_credentials import fixture, review
 from linux_release.installed_cases.records import CaseFailed
 
+_LOCAL_PORT_SUBJECTS = json.loads(
+    (Path(__file__).resolve().parents[5] / "lycaon/internal/hitl/testdata/local_port_approval_subject.json")
+    .read_text(encoding="utf-8")
+)
+
 
 class CredentialReviewTests(unittest.TestCase):
     def test_challenge_invalid_and_valid_credentials_counted_without_values(self):
@@ -186,8 +191,9 @@ class CredentialReviewTests(unittest.TestCase):
         import sqlite3
         with sqlite3.connect(":memory:") as cn:
             cn.execute("CREATE TABLE checkpoints(id,session_id,status,kind,tool_name,payload_json,args_json)")
-            targets = [{"details": {"port": 54321, "connect": True, "listen": False}}]
-            plan = {"subject": {"kind": "local_port", "targets": targets},
+            subject = _LOCAL_PORT_SUBJECTS["connect"]
+            targets = subject["targets"]
+            plan = {"subject": subject,
                     "presentation": {"tool": "command", "command": "fixture command"}}
             payload = {"tool_call_id": "call_A", "approval_plan": plan}
             cn.execute("INSERT INTO checkpoints VALUES('cp','session','pending','tool_approval','local_port',?,?)",

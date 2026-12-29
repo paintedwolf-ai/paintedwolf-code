@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from linux_release.installed_cases import (
+    browser_network,
     conversation,
     desktop_a11y_media,
     desktop_clipboard_image,
@@ -34,6 +35,11 @@ from linux_release.installed_cases.git_credentials import review as git_review
 from linux_release.installed_cases.parallel import analogs
 from linux_release.installed_cases.providers import onboarding
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+LOCAL_PORT_SUBJECTS = json.loads(
+    (REPO_ROOT / "lycaon/internal/hitl/testdata/local_port_approval_subject.json").read_text(encoding="utf-8")
+)
 
 
 class InstalledCasesHardeningTests(unittest.TestCase):
@@ -61,8 +67,9 @@ class InstalledCasesHardeningTests(unittest.TestCase):
             )
 
     def test_a11y_media_requires_new_speech_after_focus_move_offset(self):
-        pre_speech = b"SPEECH OUTPUT: 'Send button'\nSPEECH OUTPUT: 'Settings button'\n"
-        post_speech = b"SPEECH OUTPUT: 'Settings button'\n"
+        # Include an invalid UTF-8 byte before later speech so raw byte-offset correlation is tested directly.
+        pre_speech = b"SPEECH OUTPUT: 'Send button'\n\xff\n"
+        post_speech = b"SPEECH OUTPUT: 'Chats button'\nSPEECH OUTPUT: 'Settings button'\n"
         raw = pre_speech + post_speech
         # Offset placed after pre_speech: 'Send' was only spoken BEFORE the move and must fail.
         steps = [
@@ -72,14 +79,42 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         with self.assertRaises(CaseFailed):
             desktop_a11y_media._correlate_navigation_speech(raw, steps)
 
-        # When both are spoken after their respective offsets, correlation succeeds.
+        # When spoken after offset (and following invalid UTF-8 bytes), correlation succeeds without cursor drift.
         ok_steps = [
+            {"control": "Chats", "role": "push button", "focused": True, "log_start_offset": len(pre_speech)},
             {"control": "Settings", "role": "push button", "focused": True, "log_start_offset": len(pre_speech)},
         ]
         desktop_a11y_media._correlate_navigation_speech(raw, ok_steps)
-        self.assertIn("Settings", ok_steps[0]["speech_output"])
+        self.assertIn("Chats", ok_steps[0]["speech_output"])
+        self.assertIn("Settings", ok_steps[1]["speech_output"])
 
-    def test_remove_provider_via_ui_false_fails_conversation_and_onboarding(self):
+    def test_remove_provider_via_ui_false_fails_conversation(self):
+        fake_app = mock.MagicMock()
+        fake_app.__enter__.return_value = fake_app
+        fake_app.__exit__.return_value = False
+        fake_app.observations = {"private_api_available": False, "engine_identity": {"pid": 200}}
+        fake_app.streams.return_value = {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(conversation, "InstalledApp", return_value=fake_app))
+                stack.enter_context(mock.patch.object(conversation, "ProviderFixture"))
+                stack.enter_context(mock.patch.object(conversation, "interactive_window", return_value={"visible": True}))
+                stack.enter_context(mock.patch.object(conversation, "add_keyless_provider_via_ui", return_value=("lbl", {}, {})))
+                stack.enter_context(mock.patch.object(conversation, "remove_provider_via_ui", return_value=False))
+                stack.enter_context(mock.patch.object(
+                    conversation, "first_credential_turn",
+                    return_value={"model_selection": {"default_selection_observed": True}},
+                ))
+                stack.enter_context(mock.patch.object(conversation, "reconnect_credential_turn", return_value=({}, {})))
+                stack.enter_context(mock.patch.object(
+                    conversation, "retain",
+                    side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "observations": obs},
+                ))
+                with self.assertRaises(CaseFailed):
+                    conversation.execute({}, "conversation", "provider-onboarding", Path(tmp))
+
+    def test_remove_provider_via_ui_false_fails_onboarding(self):
         fake_app = mock.MagicMock()
         fake_app.__enter__.return_value = fake_app
         fake_app.__exit__.return_value = False
@@ -90,19 +125,6 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         fake_provider.__enter__.return_value = fake_provider
         fake_provider.__exit__.return_value = False
         fake_provider.observations = []
-
-        with tempfile.TemporaryDirectory() as tmp:
-            with ExitStack() as stack:
-                stack.enter_context(mock.patch.object(conversation, "InstalledApp", return_value=fake_app))
-                stack.enter_context(mock.patch.object(conversation, "ProviderFixture"))
-                stack.enter_context(mock.patch.object(conversation, "interactive_window", return_value={"visible": True}))
-                stack.enter_context(mock.patch.object(conversation, "add_keyless_provider_via_ui", return_value=("lbl", {}, {})))
-                stack.enter_context(mock.patch.object(conversation, "remove_provider_via_ui", return_value=False))
-                stack.enter_context(mock.patch.object(conversation, "first_credential_turn", return_value={}))
-                stack.enter_context(mock.patch.object(conversation, "retain",
-                                                      side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "observations": obs}))
-                with self.assertRaises(CaseFailed):
-                    conversation.execute({}, "conversation", "provider-onboarding", Path(tmp))
 
         first = {"engine_pid": 100, "provider_id": "p1", "provider_label": "lbl",
                  "turn": {"session_id": "s1", "project_id": "proj1"}}
@@ -198,28 +220,54 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         self.assertTrue(any(f.get("analog") == "startup.bad" and f.get("sample_index") == 1 for f in facts["failures"]))
 
     def test_local_port_shared_reader_accepts_hitl_local_port_and_rejects_listen_only(self):
-        # Exact shape produced by lycaon/internal/hitl/local_port.go LocalPort.TargetDetails().
-        details = {"port": 54321, "connect": True, "listen": False}
-        targets = [{"details": details}]
+        # Loaded directly from Go hitl.LocalPort.TargetDetails() golden fixture.
+        connect_subject = LOCAL_PORT_SUBJECTS["connect"]
+        listen_subject = LOCAL_PORT_SUBJECTS["listen_only"]
+        any_port_subject = LOCAL_PORT_SUBJECTS["any_port"]
+        remote = SimpleNamespace(origin="http://127.0.0.1:54321", port=54321)
+        cmd = "git ls-remote http://127.0.0.1:54321/r.git"
+
         with sqlite3.connect(":memory:") as cn:
             cn.execute("CREATE TABLE checkpoints(id,session_id,status,kind,tool_name,payload_json,args_json)")
-            plan = {"subject": {"kind": "local_port", "targets": targets},
-                    "presentation": {"tool": "command", "command": "git ls-remote http://127.0.0.1:54321/r.git"}}
+            plan = {"subject": connect_subject, "presentation": {"tool": "command", "command": cmd}}
             payload = {"tool_call_id": "call_1", "approval_plan": plan}
             cn.execute("INSERT INTO checkpoints VALUES('cp1','sess','pending','tool_approval','local_port',?,?)",
-                       (json.dumps(payload), json.dumps({"command": plan["presentation"]["command"]})))
+                       (json.dumps(payload), json.dumps({"command": cmd})))
             with mock.patch.object(git_review, "_database", return_value=nullcontext(cn)):
                 row = git_review.pending_review(SimpleNamespace(app=None, session_id="sess"), "call_1")
-        self.assertTrue(git_review.is_local_port_subject(row[2]))
-        self.assertEqual(git_review._extract_local_connect_ports(row[6]), [54321])
-        self.assertIsNone(git_review._extract_local_connect_ports(
-            json.dumps([{"details": {"port": 54321, "connect": False, "listen": True}}])
-        ))
-        self.assertIsNone(git_review._extract_local_connect_ports(
-            json.dumps([{"details": {"any_port": True, "connect": True, "listen": False}}])
-        ))
-        self.assertFalse(git_review.is_local_port_subject("loopback_connect"))
-        # Shared reader imported into mcp_fixture too.
+
+        # Exercise functions present on both main and PR head (choose_review + browser_network.approval_selection).
+        with mock.patch.object(git_review, "DesktopUI"):
+            chosen = git_review.choose_review(None, row, remote, cmd, "allow")
+        self.assertEqual(chosen["kind"], "local_port")
+        self.assertEqual(chosen["action"], "Allow for this chat")
+
+        with mock.patch.object(git_review, "DesktopUI"):
+            for bad_subject in (listen_subject, any_port_subject):
+                bad_row = (*row[:6], json.dumps(bad_subject["targets"]))
+                with self.assertRaises(CaseFailed):
+                    git_review.choose_review(None, bad_row, remote, cmd, "allow")
+
+        args = {"url": "http://127.0.0.1:54321/qualification", "capability_request": {"loopback_connect": {"ports": [54321]}}}
+        calls = [{"id": "call_1", "name": "page_open", "args": args}]
+        cp = {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "session_id": "11111111-1111-4111-8111-111111111111",
+            "kind": "tool_approval",
+            "status": "pending",
+            "tool_approval": {
+                "tool_call_id": "call_1",
+                "plan": {
+                    "stage": "pre_spawn",
+                    "subject": connect_subject,
+                    "options": [{"id": "once-opt", "kind": "current_action", "rung": "once", "decision_action": "approve"}],
+                },
+            },
+        }
+        self.assertEqual(
+            browser_network.approval_selection(cp, "11111111-1111-4111-8111-111111111111", calls, args),
+            ("22222222-2222-4222-8222-222222222222", "once-opt"),
+        )
         self.assertIs(mcp_fixture.is_local_port_subject, git_review.is_local_port_subject)
 
     def test_portal_small_screen_rejects_second_app_incomplete_capture(self):
@@ -291,20 +339,58 @@ class InstalledCasesHardeningTests(unittest.TestCase):
             cn.close()
             self.assertEqual(analogs.index_stores(config), [])
 
-    def test_performance_read_pid_metrics_returns_none_when_vmrss_unreadable(self):
-        stat_text = "123 (app) S " + " ".join(["0"] * 20)
-        status_text = "Name:\tapp\nvoluntary_ctxt_switches:\t5\nnonvoluntary_ctxt_switches:\t1\n"
+    def test_tree_resources_counts_unreadable_live_process_and_ignores_ended_or_zombie(self):
+        live_stat = "101 (child) S " + " ".join(["0"] * 22)
+        live_no_rss_status = "Name:\tchild\nState:\tS (sleeping)\nvoluntary_ctxt_switches:\t5\nnonvoluntary_ctxt_switches:\t1\n"
+        zombie_stat = "102 (zomb) Z " + " ".join(["0"] * 22)
+        zombie_status = "Name:\tzomb\nState:\tZ (zombie)\n"
+        engine_stat = "100 (eng) S " + " ".join(["0"] * 22)
+        engine_status = "Name:\teng\nState:\tS (sleeping)\nVmRSS:\t4096 kB\nvoluntary_ctxt_switches:\t2\nnonvoluntary_ctxt_switches:\t0\n"
         original_read_text = Path.read_text
 
         def fake_read_text(self, *args, **kwargs):
-            if str(self) == "/proc/999999/stat":
-                return stat_text
-            if str(self) == "/proc/999999/status":
-                return status_text
+            p = str(self)
+            if p == "/proc/100/stat":
+                return engine_stat
+            if p == "/proc/100/status":
+                return engine_status
+            if p == "/proc/101/stat":
+                return live_stat
+            if p == "/proc/101/status":
+                return live_no_rss_status
+            if p == "/proc/102/stat":
+                return zombie_stat
+            if p == "/proc/102/status":
+                return zombie_status
+            if p.startswith("/proc/103/"):
+                raise FileNotFoundError(p)
             return original_read_text(self, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_text", fake_read_text):
-            self.assertIsNone(performance._read_pid_metrics(999999))
+        engine_res = {"rss_bytes": 4096 * 1024, "cpu_ticks": 0, "context_switches": 2}
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(performance, "resources", return_value=engine_res))
+            stack.enter_context(mock.patch.object(performance, "_descendant_pids", return_value=[100, 101, 102, 103]))
+            stack.enter_context(mock.patch.object(Path, "read_text", fake_read_text))
+            got = performance.tree_resources(100, {"pid": 100})
+        # Live pid 101 with missing VmRSS is counted as unreadable; zombie 102 and ended 103 are NOT gaps.
+        self.assertEqual(got["desktop_tree_unreadable_process_count"], 1)
+        self.assertEqual(got["desktop_tree_process_count"], 1)
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(performance, "resources", return_value=engine_res))
+            stack.enter_context(mock.patch.object(performance, "_descendant_pids", return_value=[100, 102, 103]))
+            stack.enter_context(mock.patch.object(Path, "read_text", fake_read_text))
+            clean = performance.tree_resources(100, {"pid": 100})
+        self.assertEqual(clean["desktop_tree_unreadable_process_count"], 0)
+
+        self.assertEqual(
+            performance._evaluate_status({
+                "failures": [],
+                "gpu_probe": {"graphical_session_active": True, "hardware_gpu_required": False},
+                "remaining_requirements": ["desktop-tree-process-metrics-unread"],
+            }),
+            "unverified",
+        )
 
     def test_engine_work_between_detects_disappeared_counter(self):
         before = {"sequence": 1, "counters": {"api_requests": {"search": 2}}}
@@ -312,7 +398,7 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             engine_work.between(before, after)
 
-    def test_documents_visual_roundtrip_gui_mode_rejects_failed_or_repeated_calls(self):
+    def _run_visual_gui_roundtrip(self, bad_results):
         fake_app = mock.MagicMock()
         fake_app.__enter__.return_value = fake_app
         fake_app.__exit__.return_value = False
@@ -326,22 +412,31 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         fake_provider.canary_in_text = False
         fake_provider.observations = []
 
-        for bad_results in (
-            [{"tool": "view_image", "outcome": "failed"}],
-            [{"tool": "view_image", "outcome": "completed"}, {"tool": "view_image", "outcome": "completed"}],
-        ):
-            with tempfile.TemporaryDirectory() as tmp:
-                fake_turn = mock.MagicMock()
-                fake_turn.__enter__.return_value = fake_turn
-                fake_turn.__exit__.return_value = False
-                fake_turn.workspace = Path(tmp)
-                fake_turn.wait.return_value = bad_results
-                with ExitStack() as stack:
-                    stack.enter_context(mock.patch.object(documents, "InstalledApp", return_value=fake_app))
-                    stack.enter_context(mock.patch.object(documents, "VisualProvider", return_value=fake_provider))
-                    stack.enter_context(mock.patch("linux_release.installed_cases.ui_adapter.GuiToolTurn", return_value=fake_turn))
-                    with self.assertRaises(ValueError):
-                        documents.visual_roundtrip({}, False)
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_turn = mock.MagicMock()
+            fake_turn.__enter__.return_value = fake_turn
+            fake_turn.__exit__.return_value = False
+            fake_turn.workspace = Path(tmp)
+            fake_turn.wait.return_value = bad_results
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(documents, "InstalledApp", return_value=fake_app))
+                stack.enter_context(mock.patch.object(documents, "VisualProvider", return_value=fake_provider))
+                stack.enter_context(mock.patch.object(
+                    documents, "ocr",
+                    return_value=({"public_heading_read": True, "fixture_canary_read": False}, {}),
+                ))
+                stack.enter_context(mock.patch("linux_release.installed_cases.ui_adapter.GuiToolTurn", return_value=fake_turn))
+                with self.assertRaises(ValueError):
+                    documents.visual_roundtrip({}, False)
+
+    def test_documents_visual_roundtrip_gui_mode_rejects_failed_outcome(self):
+        self._run_visual_gui_roundtrip([{"tool": "view_image", "outcome": "failed"}])
+
+    def test_documents_visual_roundtrip_gui_mode_rejects_multiple_rows(self):
+        self._run_visual_gui_roundtrip([
+            {"tool": "view_image", "outcome": "completed"},
+            {"tool": "view_image", "outcome": "completed"},
+        ])
 
     def test_kconfig_proxy_rejects_arbitrary_nonzero_exit_without_proxy_type_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -356,6 +451,8 @@ class InstalledCasesHardeningTests(unittest.TestCase):
                 {"exit_code": 0, "stdout": "http://127.0.0.1:1001", "stderr": ""},
                 # Step 5 (malformed policy): arbitrary CLI error, NOT a proxy-type refusal!
                 {"exit_code": 2, "stdout": "", "stderr": "unknown flag: --bogus"},
+                # Step 6 (inherited env precedence): succeeds so unpatched main returns wrong "passed".
+                {"exit_code": 0, "stdout": "http://127.0.0.1:1004", "stderr": ""},
             ]
             call_idx = {"i": 0}
 

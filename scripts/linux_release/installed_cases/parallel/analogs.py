@@ -22,7 +22,7 @@ SEARCH_OPERATION = 'search'
 _EXPECTED_FIXTURE_PATHS = tuple(f'module_{d}/file_0.py' for d in range(workload.DIRECTORIES))
 
 
-def index_stores(config: Path, *, exclude_stores: set[str] | None = None) -> list[dict]:
+def index_stores(config: Path) -> list[dict]:
     """Facts of every file-index store holding the fixture: one per root is expected."""
     directory = config / 'cache' / 'sourcecatalog' / 'tree-v1'
     try:
@@ -36,8 +36,6 @@ def index_stores(config: Path, *, exclude_stores: set[str] | None = None) -> lis
     )
     stores = []
     for path in paths:
-        if exclude_stores and path.name in exclude_stores:
-            continue
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != Path(config).lstat().st_uid:
             continue

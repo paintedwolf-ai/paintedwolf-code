@@ -109,27 +109,34 @@ def _descendant_pids(root_pid: int) -> list[int]:
     return seen
 
 
-def _read_pid_metrics(pid: int) -> dict | None:
+def _read_pid_metrics(pid: int) -> tuple[str, dict | None]:
     try:
-        raw_stat = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
+        raw_stat_text = Path(f'/proc/{pid}/stat').read_text()
         status = Path(f'/proc/{pid}/status').read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return 'ended', None
     except OSError:
-        return None
-    if len(raw_stat) < 22 or any(not raw_stat[i].isdecimal() for i in (11, 12)):
-        return None
+        return 'unreadable', None
+    raw_stat = raw_stat_text.rpartition(') ')[2].split()
+    if raw_stat and raw_stat[0] in {'Z', 'X', 'x'}:
+        return 'ended', None
     fields: dict[str, str] = {}
     for line in status.splitlines():
         key, sep, value = line.partition(':')
-        if sep and key in {'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
+        if sep and key in {'State', 'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
             fields[key] = value.strip()
+    if fields.get('State', '').startswith(('Z', 'X')):
+        return 'ended', None
+    if len(raw_stat) < 22 or any(not raw_stat[i].isdecimal() for i in (11, 12)):
+        return 'unreadable', None
     rss = fields.get('VmRSS', '').split()
     if len(rss) != 2 or rss[1] != 'kB' or not rss[0].isdecimal():
-        return None
+        return 'unreadable', None
     rss_bytes = int(rss[0]) * 1024
     switches = [fields.get(k, '') for k in ('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')]
     ctx = sum(int(v) for v in switches if v.isdecimal())
-    return {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
-            'context_switches': ctx}
+    return 'ok', {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
+                  'context_switches': ctx}
 
 
 def tree_resources(root_pid: int, engine_identity: dict) -> dict:
@@ -142,9 +149,13 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
     total_cpu = 0
     total_ctx = 0
     counted = 0
+    unreadable = 0
     for pid in pids:
-        row = _read_pid_metrics(pid)
-        if row is None:
+        state, row = _read_pid_metrics(pid)
+        if state == 'unreadable':
+            unreadable += 1
+            continue
+        if state != 'ok' or row is None:
             continue
         total_rss += row['rss_bytes']
         total_cpu += row['cpu_ticks']
@@ -156,6 +167,7 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
         'desktop_tree_cpu_ticks': max(total_cpu, engine['cpu_ticks']),
         'desktop_tree_context_switches': max(total_ctx, engine['context_switches']),
         'desktop_tree_process_count': max(counted, 1),
+        'desktop_tree_unreadable_process_count': unreadable,
     }
 
 
@@ -805,6 +817,8 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
     failures.extend({'metric': key, 'measured': analogs[key], 'absolute_limit': limit}
                     for key, limit in SOAK_WORK_LIMITS.items() if analogs[key] > limit)
     remaining_reqs = []
+    if any(row.get('desktop_tree_unreadable_process_count', 0) > 0 for row in every):
+        remaining_reqs.append('desktop-tree-process-metrics-unread')
     if isinstance(gpu_probe, dict) and gpu_probe.get('hardware_gpu_required') and gpu_probe.get('app_hardware_gpu_usage') != 'observed':
         remaining_reqs.append('app-hardware-gpu-usage-unverified')
     return {'samples': samples, 'scope': 'captured-installed-engine', 'desktop_tree_scope': 'captured-installed-desktop-tree',

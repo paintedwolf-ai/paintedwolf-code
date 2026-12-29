@@ -200,17 +200,17 @@ def _correlate_navigation_speech(raw_log: bytes, navigation_steps: list[dict]) -
     byte_cursor = 0
     for step in navigation_steps:
         start = max(byte_cursor, int(step.get("log_start_offset", 0)))
-        segment = raw_log[start:].decode("utf-8", errors="replace")
+        segment_bytes = raw_log[start:]
         needle = step["control"].lower()
         correlated = None
-        rel_pos = 0
-        for line in segment.splitlines(keepends=True):
-            stripped = line.strip()
+        rel_bytes = 0
+        for raw_line in segment_bytes.splitlines(keepends=True):
+            rel_bytes += len(raw_line)
+            stripped = raw_line.decode("utf-8", errors="replace").strip()
             if "SPEECH OUTPUT" in stripped and needle in stripped.lower():
                 correlated = stripped
-                byte_cursor = start + len(segment[: rel_pos + len(line)].encode("utf-8"))
+                byte_cursor = start + rel_bytes
                 break
-            rel_pos += len(line)
         if correlated is None:
             failure = CaseFailed("orca-navigation-missing-correlated-speech")
             failure.observations = {
@@ -218,7 +218,7 @@ def _correlate_navigation_speech(raw_log: bytes, navigation_steps: list[dict]) -
                 "role": step["role"],
                 "focused": step["focused"],
                 "navigation_steps": navigation_steps,
-                "speech_lines_count": len(_speech_lines_in(segment)),
+                "speech_lines_count": len(_speech_lines_in(segment_bytes.decode("utf-8", errors="replace"))),
             }
             raise failure
         step["speech_output"] = correlated[:240]
