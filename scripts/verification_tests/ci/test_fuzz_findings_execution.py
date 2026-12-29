@@ -9,7 +9,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
@@ -220,53 +219,53 @@ class ExplorationCaptureTests(unittest.TestCase):
 
     def test_interrupted_batch_with_dummy_child_preserves_completed_snapshot_and_exits_nonzero(self):
         summary_file = self.findings_dir.parent / "step-summary.md"
-        child_pids = []
-        real_popen = subprocess.Popen
-
-        def fake_go(*args, capture=True):
-            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
-                crash_dir = self.module / "plain" / "testdata" / "fuzz" / "FuzzPlain"
-                crash_dir.mkdir(parents=True, exist_ok=True)
-                (crash_dir / "crash1").write_bytes(b"go test fuzz v1\nstring(\"crash1\")\n")
-                return subprocess.CompletedProcess(args, 1, stdout="--- FAIL: FuzzPlain\npanic: crash1\n", stderr="")
-            if any("/crash1" in arg for arg in args):
-                return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
-            if any(arg.startswith("-fuzz=^FuzzTagged$") for arg in args):
-                # Controlled dummy child that pauses until terminated by SIGTERM.
-                proc = real_popen(
-                    [sys.executable, "-c", "import signal; print('ready', flush=True); signal.pause()"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                child_pids.append(proc.pid)
-                assert proc.stdout is not None
-                proc.stdout.readline()  # deterministic ready barrier before signaling
-                killer = threading.Thread(target=lambda: os.kill(os.getpid(), signal.SIGTERM), daemon=True)
-                killer.start()
-                try:
-                    stdout, stderr_out = proc.communicate()
-                except BaseException:
-                    if proc.poll() is None:
-                        proc.terminate()
-                        proc.wait()
-                    if proc.stdout is not None:
-                        proc.stdout.close()
-                    if proc.stderr is not None:
-                        proc.stderr.close()
-                    raise
-                return subprocess.CompletedProcess(args, proc.returncode, stdout=stdout, stderr=stderr_out)
-            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+        pid_file = self.findings_dir.parent / "dummy-child.pid"
+        bin_dir = self.findings_dir.parent / "fake-bin"
+        bin_dir.mkdir()
+        fake_go_py = bin_dir / "fake_go.py"
+        fake_go_py.write_text(
+            "import os, pathlib, signal, sys\n"
+            "args = sys.argv[1:]\n"
+            "cwd = pathlib.Path.cwd()\n"
+            "if any(a.startswith('-fuzz=^FuzzPlain$') for a in args):\n"
+            "    crash_dir = cwd / 'plain' / 'testdata' / 'fuzz' / 'FuzzPlain'\n"
+            "    crash_dir.mkdir(parents=True, exist_ok=True)\n"
+            "    (crash_dir / 'crash1').write_bytes(b'go test fuzz v1\\nstring(\"crash1\")\\n')\n"
+            "    sys.stdout.write('--- FAIL: FuzzPlain\\npanic: crash1\\n')\n"
+            "    sys.exit(1)\n"
+            "if any('/crash1' in a for a in args):\n"
+            "    sys.stdout.write('FAIL\\n')\n"
+            "    sys.exit(1)\n"
+            "if any(a.startswith('-fuzz=^FuzzTagged$') for a in args):\n"
+            "    pathlib.Path(os.environ['PW_TEST_CHILD_PID_FILE']).write_text(str(os.getpid()), encoding='utf-8')\n"
+            "    os.kill(os.getppid(), signal.SIGTERM)\n"
+            "    signal.pause()\n"
+            "sys.stdout.write('ok\\n')\n",
+            encoding="utf-8",
+        )
+        fake_go_sh = bin_dir / "go"
+        fake_go_sh.write_text(
+            f"#!/bin/sh\nexec '{sys.executable}' '{fake_go_py}' \"$@\"\n",
+            encoding="utf-8",
+        )
+        fake_go_sh.chmod(0o755)
 
         stderr = io.StringIO()
-        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}), \
+        env_updates = {
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+            "PW_TEST_CHILD_PID_FILE": str(pid_file),
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        }
+        with patch.dict(os.environ, env_updates), \
              patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
-             patch.object(fuzz_plan, "go", side_effect=fake_go), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             code = fuzz_plan.main(["run"])
 
         self.assertEqual(code, 128 + int(signal.SIGTERM))
-        self.assertEqual(len(child_pids), 1)
+        self.assertTrue(pid_file.is_file(), "real fuzz_plan.go() must have spawned the dummy child")
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
         # Strict artifact reader accepts the coherent committed snapshot from completed target 1.
         loaded = findings.load_artifact(self.findings_dir, PLAN)
         self.assertEqual(len(loaded), 1)
