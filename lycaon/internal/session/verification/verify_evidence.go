@@ -135,7 +135,7 @@ func (m *Service) RecordSourceRunTerminal(
 		}
 	}
 	if verifyVerdict(run.Verdict) == evidence.GateVerdictPassed {
-		autoBindPassingRun(m, ctx, sess, run.CheckID, run.SourceRevision)
+		autoBindPassingRun(m, ctx, sess, run.CheckID, run.SourceRevision, run.VerificationStart)
 	}
 	if m.onSourceRun != nil {
 		m.onSourceRun(ctx, sess, producer, run)
