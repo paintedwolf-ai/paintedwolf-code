@@ -243,3 +243,49 @@ func TestMessagePatchFlushSessionWaitsForInFlightTimerDelivery(t *testing.T) {
 		<-flushDone
 	})
 }
+
+func TestMessagePatchConcurrentFlushSessionWaitsForFirstFlushDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := NewMemoryHub()
+		hub := &blockingMessageHub{
+			EventHub: inner,
+			entered:  make(chan struct{}),
+			release:  make(chan struct{}),
+		}
+		c := newMessagePatchCoalescer(hub)
+		ctx := context.Background()
+
+		c.schedule(ctx, PublishKey{
+			Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003",
+			Session: "sess-1",
+		}, api.MessageEvent{
+			Message: api.Message{ID: "msg-1", Role: api.MessageRoleAssistant, Content: "flushed patch"},
+		})
+
+		firstDone := make(chan struct{})
+		go func() {
+			defer close(firstDone)
+			c.flushSession(ctx, "sess-1")
+		}()
+		<-hub.entered
+
+		secondDone := make(chan struct{})
+		go func() {
+			defer close(secondDone)
+			c.flushSession(ctx, "sess-1")
+		}()
+		synctest.Wait()
+
+		select {
+		case <-secondDone:
+			close(hub.release)
+			<-firstDone
+			t.Fatal("second flushSession returned while first flushSession delivery was still in flight")
+		default:
+		}
+
+		close(hub.release)
+		<-firstDone
+		<-secondDone
+	})
+}

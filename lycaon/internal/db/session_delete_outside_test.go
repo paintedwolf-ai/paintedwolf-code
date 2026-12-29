@@ -396,7 +396,7 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 		VALUES (?, ?, 'file', ?)`, fileID, projectID, now)
 	testutil.FailErr(t, "insert source file", err)
 
-	var prevVerID string
+	var prevVerID, lastEffID string
 	for i := range versionCount {
 		opID := fmt.Sprintf("mv-op-%05d", i)
 		verID := fmt.Sprintf("mv-ver-%05d", i)
@@ -422,6 +422,7 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 			effID, projectID, opID, fileID, parentArg, verID, outsideRootID, name, i+1, now)
 		testutil.FailErr(t, "insert effect", err)
 		prevVerID = verID
+		lastEffID = effID
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
@@ -429,9 +430,51 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 		projectID, fileID, prevVerID, outsideRootID, dirID, name, fmt.Sprintf("%064x", versionCount), now)
 	testutil.FailErr(t, "insert head entry", err)
 	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_presentation_watermarks (project_id, file_id, seen_after_ordinal, through_ordinal, displayed_effect_id, seen_ts)
+		VALUES (?, ?, 0, ?, ?, ?)`,
+		projectID, fileID, versionCount, lastEffID, now)
+	testutil.FailErr(t, "insert presentation watermark on last effect", err)
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO source_chat_files (session_id, file_id, changed, read, opened, first_ts, last_ts)
 		VALUES (?, ?, 1, 0, 0, ?, ?)`, delSess, fileID, now, now)
 	testutil.FailErr(t, "insert chat file", err)
+
+	// Seed a second small outside file ordered after the large file so a wedged
+	// drain on the large file would also strand this file behind it.
+	const (
+		smallFileID = "mv-file-00002"
+		smallOpID   = "mv-small-op"
+		smallVerID  = "mv-small-ver"
+		smallEffID  = "mv-small-eff"
+		smallName   = "mv-small.txt"
+	)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_operations (id, project_id, origin, cause, session_id, capture_quality, started_ts, committed_ts)
+		VALUES (?, ?, 'agent', 'seed', ?, 'exact', ?, ?)`, smallOpID, projectID, delSess, now, now)
+	testutil.FailErr(t, "insert small op", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_files (id, project_id, entry_kind, created_ts)
+		VALUES (?, ?, 'file', ?)`, smallFileID, projectID, now)
+	testutil.FailErr(t, "insert small file", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
+		VALUES (?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, 1)`,
+		smallVerID, smallFileID, projectID, smallOpID, outsideRootID, smallName, fmt.Sprintf("%064x", versionCount+1), now)
+	testutil.FailErr(t, "insert small version", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'create', 'file', 1, ?)`,
+		smallEffID, projectID, smallOpID, smallFileID, smallVerID, outsideRootID, smallName, now)
+	testutil.FailErr(t, "insert small effect", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
+		VALUES (?, '', ?, ?, ?, ?, ?, 'content', ?, 2, ?)`,
+		projectID, smallFileID, smallVerID, outsideRootID, dirID, smallName, fmt.Sprintf("%064x", versionCount+1), now)
+	testutil.FailErr(t, "insert small head entry", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_chat_files (session_id, file_id, changed, read, opened, first_ts, last_ts)
+		VALUES (?, ?, 1, 0, 0, ?, ?)`, delSess, smallFileID, now, now)
+	testutil.FailErr(t, "insert small chat file", err)
 	testutil.FailErr(t, "commit seed tx", tx.Commit())
 
 	var tally WorkTally
@@ -456,12 +499,13 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 		t.Fatalf("peak_statement_rows_returned = %d, exceeds %d", w.PeakStatementRowsReturned, stepLimit)
 	}
 
-	var remFiles, remVers, remEffs, remOps int
+	var remFiles, remVers, remEffs, remOps, remWatermarks int
 	testutil.FailErr(t, "count files", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&remFiles))
 	testutil.FailErr(t, "count versions", store.QueryRowContext(ctx, `SELECT count(*) FROM source_versions WHERE project_id = ?`, projectID).Scan(&remVers))
 	testutil.FailErr(t, "count effects", store.QueryRowContext(ctx, `SELECT count(*) FROM source_effects WHERE project_id = ?`, projectID).Scan(&remEffs))
 	testutil.FailErr(t, "count ops", store.QueryRowContext(ctx, `SELECT count(*) FROM source_operations WHERE project_id = ?`, projectID).Scan(&remOps))
-	if remFiles != 0 || remVers != 0 || remEffs != 0 || remOps != 0 {
-		t.Fatalf("remaining files=%d versions=%d effects=%d ops=%d, want 0/0/0/0", remFiles, remVers, remEffs, remOps)
+	testutil.FailErr(t, "count watermarks", store.QueryRowContext(ctx, `SELECT count(*) FROM source_presentation_watermarks WHERE project_id = ?`, projectID).Scan(&remWatermarks))
+	if remFiles != 0 || remVers != 0 || remEffs != 0 || remOps != 0 || remWatermarks != 0 {
+		t.Fatalf("remaining files=%d versions=%d effects=%d ops=%d watermarks=%d, want 0/0/0/0/0", remFiles, remVers, remEffs, remOps, remWatermarks)
 	}
 }

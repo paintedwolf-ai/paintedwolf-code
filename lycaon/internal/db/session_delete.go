@@ -320,7 +320,7 @@ func releaseOutsideFilesBatchStep(
 			}
 			// A single large file exceeds the per-transaction row budget: drain its
 			// effects and non-head versions in bounded chunks before removing the file.
-			drained, err := drainLargeOutsideFileStep(ctx, dbtx, cand.fileID, outsideFileChildBatch)
+			drained, err := drainLargeOutsideFileStep(ctx, dbtx, projectID, cand.fileID, outsideFileChildBatch)
 			if err != nil {
 				return cursor, false, err
 			}
@@ -357,7 +357,11 @@ func countOutsideFileRows(ctx context.Context, dbtx DBTX, fileID string) (int, e
 	return 1 + versions + effects, nil
 }
 
-func drainLargeOutsideFileStep(ctx context.Context, dbtx DBTX, fileID string, limit int) (bool, error) {
+// drainLargeOutsideFileStep removes one bounded chunk of history for an
+// unreferenced outside file. If the file is taken into use again between two
+// steps, it keeps its head entry and head version and loses only older history
+// that nobody held, which is acceptable.
+func drainLargeOutsideFileStep(ctx context.Context, dbtx DBTX, projectID, fileID string, limit int) (bool, error) {
 	// Step 1: drain source_effects in bounded chunks and prune their orphaned operations.
 	effectIDs, opIDs, err := queryTwoStringColumns(ctx, dbtx, `
 		SELECT id, operation_id FROM source_effects
@@ -368,6 +372,12 @@ func drainLargeOutsideFileStep(ctx context.Context, dbtx DBTX, fileID string, li
 		return false, err
 	}
 	if len(effectIDs) > 0 {
+		// source_presentation_watermarks.displayed_effect_id references
+		// source_effects(id) without ON DELETE, so remove the file's watermark
+		// in the same transaction before deleting its first effects.
+		if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_presentation_watermarks WHERE project_id = ? AND file_id = ?`, projectID, fileID); err != nil {
+			return false, err
+		}
 		placeholders := INPlaceholders(len(effectIDs))
 		// #nosec G202 -- placeholders is a generated "?,?,..." string, not interpolated input.
 		if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_effects WHERE id IN (`+placeholders+`)`, stringArgs(effectIDs)...); err != nil {

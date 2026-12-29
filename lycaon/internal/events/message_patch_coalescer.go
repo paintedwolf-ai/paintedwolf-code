@@ -17,8 +17,9 @@ type messagePatchCoalescer struct {
 	// pending is keyed by project, session, and message.
 	pending map[string]patchPending
 	timers  map[string]*time.Timer
-	// inFlight tracks timer-triggered deliveries per session so flushSession
-	// waits for them before a trailing idle event can overtake a patch.
+	// inFlight tracks active deliveries (both timer-triggered and flushSession)
+	// per session so concurrent flushSession calls wait for them before a
+	// trailing idle event can overtake a patch.
 	inFlight     map[string]int
 	inFlightCond *sync.Cond
 }
@@ -99,7 +100,7 @@ func (c *messagePatchCoalescer) flush(ctx context.Context, patchKey string) {
 }
 
 // flushSession publishes pending patches for sessionID now and waits for any
-// in-flight timer delivery for sessionID to complete before returning.
+// in-flight delivery for sessionID to complete before returning.
 func (c *messagePatchCoalescer) flushSession(ctx context.Context, sessionID string) {
 	if c == nil || sessionID == "" {
 		return
@@ -123,12 +124,31 @@ func (c *messagePatchCoalescer) flushSession(ctx context.Context, sessionID stri
 		}
 		delete(c.pending, key)
 	}
+	ownInFlight := len(entries) > 0
+	if ownInFlight {
+		c.inFlight[sessionID]++
+	}
 	c.wg.Add(1)
 	c.mu.Unlock()
 	defer c.wg.Done()
 
-	for _, entry := range entries {
-		c.deliver(ctx, entry)
+	if ownInFlight {
+		func() {
+			defer func() {
+				c.mu.Lock()
+				c.inFlight[sessionID]--
+				if c.inFlight[sessionID] <= 0 {
+					delete(c.inFlight, sessionID)
+				}
+				if c.inFlightCond != nil {
+					c.inFlightCond.Broadcast()
+				}
+				c.mu.Unlock()
+			}()
+			for _, entry := range entries {
+				c.deliver(ctx, entry)
+			}
+		}()
 	}
 
 	c.mu.Lock()
