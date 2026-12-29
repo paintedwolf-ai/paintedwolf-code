@@ -328,8 +328,10 @@ func (s *Service) discoverySnapshot(ctx context.Context, refresh bool) Snapshot 
 		Diagnostics:     append([]Diagnostic(nil), s.diagnostics...),
 		UserCatalogPath: s.userCatalogFile, CheckedAt: now, Routes: routes,
 	}
-	_, _, _, generation := cache.Read()
-	cache.Store(snapshot, generation)
+	if ctx.Err() == nil {
+		_, _, _, generation := cache.Read()
+		cache.Store(snapshot, generation)
+	}
 	return cloneSnapshot(snapshot)
 }
 
@@ -489,9 +491,12 @@ func (s *Service) ResolveAction(
 	// Declared order, not sorted: `resolved` is a map and the ids have already lost
 	// their order by the time it exists. When two requested resources ship a program
 	// of the same name, the one the caller asked for first is the one they meant.
-	resolution.PathExtra = s.execPathExtra(ids, resolved)
-	resolution.WriteRoots = s.realizationWriteRoots(ids, resolved)
-	resolution.ClientEnv = s.realizationClientEnv(ids, resolved)
+	// Capture definitions once per action so executable paths, write roots, and
+	// client environment variables come from the same catalog version.
+	byID := s.definitionsByID()
+	resolution.PathExtra = s.execPathExtra(byID, ids, resolved)
+	resolution.WriteRoots = s.realizationWriteRoots(byID, ids, resolved)
+	resolution.ClientEnv = s.realizationClientEnv(byID, ids, resolved)
 	return resolution, unmet
 }
 
@@ -547,8 +552,7 @@ func (s *Service) pointsSocketClient(def Definition) bool {
 
 // realizationClientEnv points each declared resource's client at the socket
 // the action reviews, as a whole socket reference the launch resolves.
-func (s *Service) realizationClientEnv(ids []string, resolved map[string]State) []string {
-	byID := s.definitionsByID()
+func (s *Service) realizationClientEnv(byID map[string]Definition, ids []string, resolved map[string]State) []string {
 	var env []string
 	seen := map[string]struct{}{}
 	for _, id := range ids {
@@ -583,13 +587,9 @@ func (s *Service) realizationClientEnv(ids []string, resolved map[string]State) 
 	return env
 }
 
-func (s *Service) realizationWriteRoots(ids []string, resolved map[string]State) []string {
+func (s *Service) realizationWriteRoots(byID map[string]Definition, ids []string, resolved map[string]State) []string {
 	if s == nil {
 		return nil
-	}
-	byID := make(map[string]Definition, len(s.defs))
-	for _, def := range s.defs {
-		byID[def.ID] = def
 	}
 	var roots []string
 	for _, id := range ids {

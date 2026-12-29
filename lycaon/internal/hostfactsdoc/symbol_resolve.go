@@ -6,6 +6,7 @@ package hostfactsdoc
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -87,10 +88,18 @@ func (r *SymbolResolver) packageIndex(pkgRel string) (map[string]string, error) 
 	if err != nil {
 		return nil, fmt.Errorf("read package dir %s: %w", pkgRel, err)
 	}
+	buildCtx := build.Default
 	var goFiles []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		matched, err := buildCtx.MatchFile(dir, name)
+		if err != nil {
+			return nil, fmt.Errorf("match %s/%s: %w", pkgRel, name, err)
+		}
+		if !matched {
 			continue
 		}
 		goFiles = append(goFiles, name)

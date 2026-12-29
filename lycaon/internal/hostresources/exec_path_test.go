@@ -2,9 +2,13 @@ package hostresources
 
 import (
 	"context"
+	"errors"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -232,4 +236,118 @@ func TestExecutableAlternatesSkipOtherPlatforms(t *testing.T) {
 	if got := service.ExecutableAlternates("runtime"); got != nil {
 		t.Fatalf("alternates from another platform's realization = %v", got)
 	}
+}
+
+func TestLookPathInSurfacesNonNotExistErrorsWhenNotFound(t *testing.T) {
+	root := t.TempDir()
+	goodDir := filepath.Join(root, "good")
+	badDir := filepath.Join(root, "unreadable")
+	testutil.FailErr(t, "mkdir good", os.MkdirAll(goodDir, 0o755))
+	binPath := filepath.Join(goodDir, "mytool")
+	testutil.FailErr(t, "write mytool", os.WriteFile(binPath, []byte("#!/bin/sh\n"), 0o755))
+
+	permErr := errors.New("permission denied")
+	stat := func(path string) (os.FileInfo, error) {
+		if strings.HasPrefix(path, badDir) {
+			return nil, permErr
+		}
+		return os.Stat(path)
+	}
+	look := lookPathIn([]string{badDir, goodDir}, stat)
+
+	// Found in a later directory despite an error in an earlier directory.
+	found, err := look("mytool")
+	if err != nil || found != binPath {
+		t.Fatalf("look(mytool) = %q, %v; want %q", found, err, binPath)
+	}
+
+	// Missing everywhere with a non-ENOENT error returns that error (so status becomes unknown).
+	if _, err := look("absent-tool"); !errors.Is(err, permErr) {
+		t.Fatalf("look(absent-tool) err = %v, want %v", err, permErr)
+	}
+
+	// ENOTDIR is treated as absent, returning ErrNotFound.
+	notDirLook := lookPathIn([]string{badDir}, func(string) (os.FileInfo, error) {
+		return nil, syscall.ENOTDIR
+	})
+	if _, err := notDirLook("absent-tool"); !errors.Is(err, osexec.ErrNotFound) {
+		t.Fatalf("ENOTDIR err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSnapshotDoesNotCacheCallerCanceledResult(t *testing.T) {
+	def := execDef("cli", "cli")
+	calls := 0
+	service := &Service{
+		defs: []Definition{def},
+		env: discoveryEnvironment{
+			platform: "macos",
+			stat:     os.Stat,
+			lookPath: func(name string) (string, error) {
+				calls++
+				return "/usr/bin/" + name, nil
+			},
+		},
+		ttl:          time.Minute,
+		now:          func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) },
+		routeSupport: fixtureSupportedRoutes,
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	first := service.Snapshot(canceledCtx, false)
+	if len(first.Resources) != 1 || first.Resources[0].Status != StatusUnknown {
+		t.Fatalf("canceled snapshot = %+v, want StatusUnknown", first.Resources)
+	}
+
+	// A subsequent healthy call must NOT receive the cached canceled "unknown" result.
+	second := service.Snapshot(context.Background(), false)
+	if len(second.Resources) != 1 || second.Resources[0].Status != StatusAvailable {
+		t.Fatalf("healthy snapshot after canceled call = %+v, want StatusAvailable", second.Resources)
+	}
+	if calls == 0 {
+		t.Fatal("healthy snapshot reused cached canceled result instead of discovering")
+	}
+}
+
+func TestResolveActionConcurrentWithSnapshotReload(t *testing.T) {
+	dir := t.TempDir()
+	userFile := filepath.Join(dir, "host-resources.yaml")
+	testutil.FailErr(t, "write user catalog", os.WriteFile(userFile, []byte("version: 1\nresources: []\n"), 0o600))
+
+	def := execDef("writer", "writer")
+	def.Realizations[0].WriteRoots = []string{dir}
+	service := &Service{
+		defs:            []Definition{def},
+		builtinDefs:     []Definition{def},
+		userCatalogFile: userFile,
+		env: discoveryEnvironment{
+			platform: "macos",
+			stat:     os.Stat,
+			lookPath: func(string) (string, error) { return "/usr/bin/writer", nil },
+		},
+		ttl:          time.Nanosecond,
+		now:          func() time.Time { return time.Now() },
+		routeSupport: fixtureSupportedRoutes,
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			service.Snapshot(context.Background(), true)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			res, _ := service.ResolveAction(context.Background(), []string{"writer"}, ProjectContext{}, []ExecutionSurface{SurfaceProcessExec})
+			if len(res.WriteRoots) != 1 || res.WriteRoots[0] != dir {
+				t.Errorf("WriteRoots = %v, want [%s]", res.WriteRoots, dir)
+				return
+			}
+		}
+	}()
+	wg.Wait()
 }

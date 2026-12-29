@@ -3,6 +3,7 @@ package hostfactsdoc
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,6 +47,30 @@ func TestSymbolResolverResolvesCompiledDeclarationsAndRejectsMissing(t *testing.
 	for _, sym := range bad {
 		if _, err := r.Resolve(sym); err == nil {
 			t.Fatalf("expected Resolve(%q) to fail", sym)
+		}
+	}
+}
+
+func TestSymbolResolverUsesGoBuildFileSelection(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "internal", "samplepkg")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
+	testutil.FailErr(t, "write compiled.go", os.WriteFile(filepath.Join(pkgDir, "compiled.go"), []byte("package samplepkg\nfunc CompiledSymbol() {}\n"), 0o600))
+	testutil.FailErr(t, "write _ignored.go", os.WriteFile(filepath.Join(pkgDir, "_ignored.go"), []byte("package samplepkg\nfunc UnderscoreSymbol() {}\n"), 0o600))
+	testutil.FailErr(t, "write build_ignored.go", os.WriteFile(filepath.Join(pkgDir, "build_ignored.go"), []byte("//go:build ignore\n\npackage samplepkg\nfunc BuildIgnoredSymbol() {}\n"), 0o600))
+
+	r := NewSymbolResolver(root)
+	if res, err := r.Resolve("github.com/lycaon/lycaon/internal/samplepkg.CompiledSymbol"); err != nil || res.RepoPath != "lycaon/internal/samplepkg/compiled.go" {
+		t.Fatalf("CompiledSymbol = %+v, %v", res, err)
+	}
+	for _, sym := range []string{
+		"github.com/lycaon/lycaon/internal/samplepkg.UnderscoreSymbol",
+		"github.com/lycaon/lycaon/internal/samplepkg.BuildIgnoredSymbol",
+	} {
+		if res, err := r.Resolve(sym); err == nil {
+			t.Fatalf("uncompiled symbol %s resolved to %+v", sym, res)
 		}
 	}
 }
