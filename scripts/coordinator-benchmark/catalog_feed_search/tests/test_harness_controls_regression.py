@@ -169,7 +169,12 @@ class TestCF08ReplaceControls(unittest.TestCase):
                         self.root_dir = Path(body["roots"][0]["path"])
                         return {"id": "p1", "roots": [{"id": "r1", "path": str(self.root_dir)}]}
                     if path.endswith("/source/index"):
-                        return {"state": "ready", "coverage": [{"root_id": "r1", "state": "ready", "discovery_complete": True}]}
+                        return {
+                            "revision": 1,
+                            "state": "ready",
+                            "refreshing": False,
+                            "coverage": [{"root_id": "r1", "state": "ready", "discovery_complete": True, "refreshing": False}],
+                        }
                     if path.endswith("/removal-assessment"):
                         return {"assessment_token": "tok"}
                     if path.endswith("/removals"):
@@ -221,7 +226,12 @@ class TestCF08ReplaceControls(unittest.TestCase):
                         self.orig_bytes = (self.root_dir / "a.txt").read_bytes()
                         return {"id": "p1", "roots": [{"id": "r1", "path": str(self.root_dir)}]}
                     if path.endswith("/source/index"):
-                        return {"state": "ready", "coverage": [{"root_id": "r1", "state": "ready", "discovery_complete": True}]}
+                        return {
+                            "revision": 1,
+                            "state": "ready",
+                            "refreshing": False,
+                            "coverage": [{"root_id": "r1", "state": "ready", "discovery_complete": True, "refreshing": False}],
+                        }
                     if path.endswith("/removal-assessment"):
                         return {"assessment_token": "tok"}
                     if path.endswith("/removals"):

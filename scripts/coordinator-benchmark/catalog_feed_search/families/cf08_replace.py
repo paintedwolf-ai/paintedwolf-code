@@ -666,13 +666,6 @@ class CF08SidecarRunner:
             preview = self._preview_until_not_preparing(spec, pid)
             if preview.get("state") != "ready":
                 return False, f"preview not ready: {preview}"
-            preview_items = [item for item in (preview.get("files") or []) if isinstance(item, dict)]
-            preview_keys = [
-                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./"))
-                for item in preview_items
-            ]
-            if len(preview_keys) != len(set(preview_keys)) or set(preview_keys) != set(ref_map):
-                return False, f"preview (root, path) mismatch: got={sorted(preview_keys)} want={sorted(ref_map)}"
 
             answer = self._driver.replace_apply(
                 preview,

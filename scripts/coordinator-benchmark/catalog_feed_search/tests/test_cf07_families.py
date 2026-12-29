@@ -325,7 +325,11 @@ class TestCF07G01Controls(unittest.TestCase):
                 if command.startswith("find "):
                     return _make_call(stdout="\n".join(sorted(cf07_g01._walk_visible_files(root, None))))
                 if command.startswith("rg "):
-                    return _make_call(stdout="" if project_id == "moving_repo" else "pkg_00/file_000.txt:1:alpha")
+                    return _make_call(
+                        stdout=""
+                        if project_id == "moving_repo"
+                        else "\n".join(f"{p}:1:alpha" for p in sorted(cf07_g01._walk_matching_files(root, None)))
+                    )
                 if command.startswith("wc "):
                     path = command.removeprefix("wc -l ")
                     return _make_call(stdout=f"{len((root / path).read_text().splitlines())} {path}\n")
