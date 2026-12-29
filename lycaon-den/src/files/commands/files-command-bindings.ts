@@ -20,7 +20,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import type { AppStore } from "../../store/app-state-model.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import { openEditorGotoLine } from "../../components/source/editor/codemirror-theme.ts";
-import { EDITOR_COMMAND_IMPL, EDITOR_EDITING_COMMAND_IDS } from "../../components/source/editor/editor-commands.ts";
+import { EDITOR_COMMAND_IMPL, EDITOR_EDITING_COMMAND_IDS, editorCommandMutatesDocument } from "../../components/source/editor/editor-commands.ts";
 import { goToNextFinding, goToPreviousFinding } from "../../components/source/annotations/findings-diagnostics.ts";
 import { convertIndentationCommand } from "../../components/source/editor/indent-convert.ts";
 import { tabSizeForIndent } from "../../components/source/editor/indent-detect.ts";
@@ -274,7 +274,7 @@ export function bindFilesCommands(options: CommandBindings): void {
       if (isWorkerFileBuffer(activeBuffer())) return;
       void runEditorHunkReject();
     });
-    for (const id of EDITOR_EDITING_COMMAND_IDS) on(id, withEditor((view) => EDITOR_COMMAND_IMPL[id](view), true));
+    for (const id of EDITOR_EDITING_COMMAND_IDS) on(id, withEditor((view) => EDITOR_COMMAND_IMPL[id](view), editorCommandMutatesDocument(id)));
     on("editor.convertIndentationToSpaces", convertIndent("spaces"));
     on("editor.convertIndentationToTabs", convertIndent("tabs"));
     return () => { for (const release of releases) release(); };

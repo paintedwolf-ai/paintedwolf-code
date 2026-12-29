@@ -4692,8 +4692,7 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "slot": "app_menu.window",
       "command": "painted-wolf/platform:files-toggle-pin",
       "group": "0",
-      "order": 3,
-      "label": "Pin files tab"
+      "order": 3
     },
     {
       "id": "painted-wolf/platform:app-menu-window-view-close",
