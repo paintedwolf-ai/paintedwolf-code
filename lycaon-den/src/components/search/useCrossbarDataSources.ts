@@ -54,6 +54,19 @@ export type CrossbarRevisions = {
   comparisons: SourceRevisionComparison[];
 };
 
+export function sourcePrefixForQuery(rawQuery: string): string | undefined {
+  return rawQuery
+    .trimStart()
+    .match(/^([a-z0-9]+(?:-[a-z0-9]+)*):/i)?.[1]
+    ?.toLowerCase();
+}
+
+export function sourceQueryText(rawQuery: string): string {
+  const raw = rawQuery.trimStart();
+  const separator = raw.indexOf(":");
+  return separator < 0 ? "" : raw.slice(separator + 1).trim();
+}
+
 type SourceResultsPage = {
   sourceId: string;
   query: string;
@@ -105,25 +118,21 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   const searchSources = () => contributionFrame()?.search_sources ?? [];
   const activeSource = createMemo<ContributionSearchSource | null>(() => {
     // Accept auto-capitalized source prefixes.
-    const prefix = options
-      .query()
-      .trimStart()
-      .match(/^([a-z0-9]+(?:-[a-z0-9]+)*):/i)?.[1]
-      ?.toLowerCase();
+    const prefix = sourcePrefixForQuery(options.query());
     return searchSources().find((source) => source.prefix === prefix) ?? null;
   });
 
-  const activeSourceQuery = () => {
-    const raw = options.query().trimStart();
-    const separator = raw.indexOf(":");
-    return separator < 0 ? "" : raw.slice(separator + 1).trim();
+  const activeSourceQuery = () => sourceQueryText(options.query());
+
+  const sourceResultsMatch = (sourceId: string, queryText: string): boolean => {
+    const page = sourcePage();
+    return page.sourceId === sourceId && page.query === queryText;
   };
 
   const sourceResultsCurrent = () => {
     const source = activeSource();
     if (!source) return true;
-    const page = sourcePage();
-    return page.sourceId === source.id && page.query === activeSourceQuery();
+    return sourceResultsMatch(source.id, activeSourceQuery());
   };
 
   const { runSearch, scheduleSearch, cancelWhenClosed, dispose: disposeSearchRequests } = createCrossbarRequests({
@@ -493,6 +502,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     symbolStatus,
     sourceResults,
     sourceResultsCurrent,
+    sourceResultsMatch,
     sourcePending,
     sourceError,
     searchSources,
