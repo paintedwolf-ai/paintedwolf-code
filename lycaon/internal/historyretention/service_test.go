@@ -1,10 +1,13 @@
 package historyretention
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -181,7 +184,7 @@ func TestRestoredPolicyNeedsNewReview(t *testing.T) {
 	preview, err := s.Preview(t.Context(), request, "")
 	testutil.FailErr(t, "preview", err)
 	request.PreviewToken = preview.Token
-	saved, err := s.SetPolicy(t.Context(), request, "")
+	saved, err := s.SetPolicy(t.Context(), request)
 	testutil.FailErr(t, "save reviewed policy", err)
 	testutil.FailErr(t, "suspend restored policy", SuspendRestoredPolicy(s.DataDir))
 	restored, err := readPolicy(s.DataDir)
@@ -203,9 +206,82 @@ func TestActiveProjectIsExcludedWithoutHydratingHistory(t *testing.T) {
 	}
 }
 
+func TestSetPolicyRefusesSingleProjectPreview(t *testing.T) {
+	s := newTestService(t)
+	seedReceipts(t, s, 1)
+	request := agedReceiptRequest()
+	scoped, err := s.Preview(t.Context(), request, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "preview single project", err)
+	request.PreviewToken = scoped.Token
+	policyFile := filepath.Join(s.DataDir, "history-retention-policy.json")
+	beforeBytes, beforeErr := os.ReadFile(policyFile)
+	if _, err := s.SetPolicy(t.Context(), request); !errors.Is(err, ErrPreviewChanged) {
+		t.Fatalf("SetPolicy with single-project preview: got %v, want ErrPreviewChanged", err)
+	}
+	afterBytes, afterErr := os.ReadFile(policyFile)
+	if (beforeErr == nil) != (afterErr == nil) || !bytes.Equal(beforeBytes, afterBytes) {
+		t.Fatalf("policy file changed after refused SetPolicy: beforeErr=%v afterErr=%v", beforeErr, afterErr)
+	}
+	full, err := s.Preview(t.Context(), agedReceiptRequest(), "")
+	testutil.FailErr(t, "preview all projects", err)
+	request.PreviewToken = full.Token
+	saved, err := s.SetPolicy(t.Context(), request)
+	testutil.FailErr(t, "SetPolicy with full preview", err)
+	if saved.Revision != 2 {
+		t.Fatalf("saved revision = %d, want 2", saved.Revision)
+	}
+}
+
 func TestRetentionLoopCountsHourlyWakes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestService(t)
 		workcounttest.CheckPeriodic(t, "historyretention.Service.Run", time.Hour, s.Run)
 	})
+}
+
+func TestPreviewCandidateIDsMatchOpenAPISchema(t *testing.T) {
+	s := newTestService(t)
+	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	_, err := s.Database.ExecContext(t.Context(), `INSERT INTO source_blob_objects(sha256,size,stored_size,storage_relpath,git_oid_sha1,git_oid_sha256) VALUES(?,100,10,'aa/body.zst','','')`, sha)
+	testutil.FailErr(t, "seed checkpoint blob", err)
+	_, err = s.Database.ExecContext(t.Context(), `INSERT INTO checkpoint_anchors(session_id,anchor_id,project_id,root_key,sealed_at,manifest_json) VALUES('session','anchor-001',?,'root','2020-01-01T00:00:00Z','{}')`, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed checkpoint anchor", err)
+	_, err = s.Database.ExecContext(t.Context(), `INSERT INTO checkpoint_object_refs(session_id,anchor_id,path,sha256,original_size,mode) VALUES('session','anchor-001','a.go',?,100,420)`, sha)
+	testutil.FailErr(t, "seed checkpoint object ref", err)
+
+	policy := DefaultPolicy()
+	policy.Checkpoints = api.HistoryRetentionRule{Mode: "max_age", MaxAgeDays: 30}
+	preview, err := s.Preview(t.Context(), api.HistoryRetentionRequest{Policy: policy}, "")
+	testutil.FailErr(t, "preview checkpoints", err)
+	if len(preview.Candidates) == 0 {
+		t.Fatal("expected at least one checkpoint candidate in preview")
+	}
+
+	raw, err := json.Marshal(preview)
+	testutil.FailErr(t, "marshal preview", err)
+	var decoded struct {
+		Candidates []struct {
+			ID string `json:"id"`
+		} `json:"candidates"`
+	}
+	testutil.FailErr(t, "unmarshal preview", json.Unmarshal(raw, &decoded))
+
+	schemaPath := filepath.Join("..", "..", "..", "docs", "openapi", "components", "schemas", "local-data.yaml")
+	schemaBytes, err := os.ReadFile(schemaPath)
+	testutil.FailErr(t, "read local-data.yaml", err)
+	idx := bytes.Index(schemaBytes, []byte("HistoryPruneCandidate:"))
+	if idx < 0 {
+		t.Fatal("HistoryPruneCandidate schema not found in local-data.yaml")
+	}
+	patRe := regexp.MustCompile(`pattern:\s*'([^']+)'`)
+	match := patRe.FindSubmatch(schemaBytes[idx:])
+	if len(match) < 2 {
+		t.Fatal("HistoryPruneCandidate.id pattern not found in local-data.yaml")
+	}
+	idRe := regexp.MustCompile(string(match[1]))
+	for _, cand := range decoded.Candidates {
+		if !idRe.MatchString(cand.ID) {
+			t.Fatalf("serialized candidate id %q does not match OpenAPI schema pattern %q", cand.ID, string(match[1]))
+		}
+	}
 }
