@@ -409,14 +409,25 @@ export async function releaseUnclaimedEditorDocument(projectId: string, document
   refreshFileDocumentRetention(projectId);
 }
 
-export async function observeEditorDocument(projectId: string, buffer: EditorDraft): Promise<EditorDocumentState | null> {
+export async function observeEditorDocument(
+  projectId: string,
+  buffer: EditorDraft & { payloadGeneration?: number },
+): Promise<EditorDocumentState | null> {
   const client = connectionFor(projectId)?.client();
   const replica = editorReplica(buffer.documentId);
   if (!client || !replica) return null;
+  const originDocId = replica.accepted.id;
+  const originKey = buffer.key;
+  const originPayloadGen = buffer.payloadGeneration;
   // Replica updates include the observed disk branch.
-  await client.observeEditorDocument(projectId, replica.accepted.id, { client_id: clientIdentity() });
+  await client.observeEditorDocument(projectId, originDocId, { client_id: clientIdentity() });
   await replica.synchronize();
-  return documents.read(replica.accepted.id) ?? null;
+  const current = connectionFor(projectId)?.drafts.get(originKey) as (EditorDraft & { payloadGeneration?: number }) | undefined;
+  if (!current || current.documentId !== originDocId) return null;
+  if (originPayloadGen !== undefined && current.payloadGeneration !== undefined && current.payloadGeneration !== originPayloadGen) {
+    return null;
+  }
+  return documents.read(originDocId) ?? null;
 }
 
 export async function flushEditorDocumentDraft(documentId: string | null | undefined): Promise<void> {

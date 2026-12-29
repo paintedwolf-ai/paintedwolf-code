@@ -402,7 +402,7 @@ export function Shell(props: ShellProps) {
   });
 
   const settingsProjectDir = () =>
-    projectDirForChat() ||
+    (activeChat()?.projectId === props.shell.state.activeProjectId ? projectDirForChat() : "") ||
     activeProject()?.roots.find((r) => r.is_primary)?.path ||
     activeProject()?.roots[0]?.path ||
     undefined;

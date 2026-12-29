@@ -4,6 +4,8 @@ export type JumpEntry = {
   bufferKey: string;
   rootId: string;
   path: string;
+  worktreeId?: string;
+  branchId?: string;
   jobId?: string;
   workspaceKey?: string;
   line: number;
@@ -27,8 +29,16 @@ export function createJumpHistory(): JumpHistory {
   return { back: [], forward: [], lastPushAt: 0, lastPush: null };
 }
 
+function sameScope(a: JumpEntry, b: JumpEntry): boolean {
+  return (
+    a.bufferKey === b.bufferKey &&
+    (a.worktreeId ?? "") === (b.worktreeId ?? "") &&
+    (a.branchId ?? "") === (b.branchId ?? "")
+  );
+}
+
 function sameEntry(a: JumpEntry, b: JumpEntry): boolean {
-  return a.bufferKey === b.bufferKey && a.line === b.line;
+  return sameScope(a, b) && a.line === b.line;
 }
 
 /** Push a location and coalesce rapid moves within one buffer. */
@@ -41,7 +51,7 @@ export function pushJump(
   const nextEntry: JumpEntry = { ...entry, line };
   if (
     hist.lastPush &&
-    hist.lastPush.bufferKey === nextEntry.bufferKey &&
+    sameScope(hist.lastPush, nextEntry) &&
     now - hist.lastPushAt < JUMP_COALESCE_MS
   ) {
     // Coalesce rapid moves at the history tip.

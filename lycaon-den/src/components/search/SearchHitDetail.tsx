@@ -1,11 +1,7 @@
 import { SEARCH_HIT_KIND } from "../../api/vocab.generated.ts";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { SearchHit } from "../../api/types.ts";
-import {
-  longestMatchingRoot,
-  resolveProjectFile,
-  type ResolveProjectRoot,
-} from "../../api/project-path.ts";
+import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
 import { openSearchHit } from "../../search/search-hit-open.ts";
 import { loadSearchToolContent, searchToolContentLabel } from "../../search/search-tool-content.ts";
@@ -19,7 +15,7 @@ import { SourceUrlLink } from "../source/SourceUrlLink.tsx";
 import { DetailPane } from "../list/DetailPane.tsx";
 import { SearchKindIcon } from "./SearchIcons.tsx";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
-import { chatRefForSearchHit } from "../../chat/composer/search-add-to-chat.ts";
+import { chatRefForSearchHit, resolveSearchHitPath } from "../../chat/composer/search-add-to-chat.ts";
 import { startChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
 
 export type SearchDetailPivot = { label: string; field: string; value: string };
@@ -84,6 +80,7 @@ export function SearchHitDetail(props: Props) {
     void openSourceLocation({
       intent: "permanent",
       projectId: projectId(),
+      rootId: props.hit.root_id?.trim() || undefined,
       path: path.path,
       line: path.line,
       focus: true,
@@ -103,22 +100,24 @@ export function SearchHitDetail(props: Props) {
     const hit = props.hit;
     const pathInfo = openableFile();
     const refs = props.rootRefs ?? [];
-    let rootId: string | undefined;
-    if (pathInfo && refs.length > 0) {
-      const resolved = resolveProjectFile({ roots: refs }, pathInfo.path);
-      if (!("error" in resolved)) {
-        rootId = longestMatchingRoot(resolved.absolutePath, refs)?.id;
-      }
-    }
+    const explicitRootId = hit.root_id?.trim() || undefined;
+    const resolvedPath = pathInfo
+      ? resolveSearchHitPath(pathInfo.path, explicitRootId, refs)
+      : null;
+    const invalidExplicitRoot = Boolean(explicitRootId && !resolvedPath);
     return {
       "data-project-id": projectId() || undefined,
       "data-session-id": hit.session_id?.trim() || undefined,
       "data-source-ref": hit.source_ref?.trim() || undefined,
       "data-hit-kind": (hit.hit_kind ?? "").trim() || undefined,
-      "data-den-source-path": pathInfo?.path?.trim() || undefined,
+      "data-den-source-path": invalidExplicitRoot
+        ? undefined
+        : pathInfo?.path?.trim() || undefined,
       "data-den-source-line":
-        pathInfo?.line != null ? String(pathInfo.line) : undefined,
-      "data-root-id": rootId,
+        !invalidExplicitRoot && pathInfo?.line != null
+          ? String(pathInfo.line)
+          : undefined,
+      "data-root-id": resolvedPath?.rootId,
     };
   };
 
@@ -160,6 +159,7 @@ export function SearchHitDetail(props: Props) {
             size="sm"
             truncate
             projectId={projectId()}
+            rootId={props.hit.root_id?.trim() || undefined}
             path={pathInfo.path}
             line={pathInfo.line}
             label={display().context}
@@ -186,7 +186,7 @@ export function SearchHitDetail(props: Props) {
         >
           {display().openLabel}
         </button>
-        <Show when={openableFile() && display().openLabel !== "Open"}>
+        <Show when={openableFile() && display().openIntent === "chat"}>
           <button
             type="button"
             class="den-search-backlink"

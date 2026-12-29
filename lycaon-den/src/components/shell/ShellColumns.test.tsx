@@ -1,6 +1,6 @@
 import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { focusRegion, isFocusRegionMounted } from "../../shortcuts/focus-region.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { chatSessionKey, launchSurfaceKey } from "../../ui/resident-surfaces.ts";
@@ -96,10 +96,16 @@ it("renders a foreground launch as a resident conversation surface", () => {
   expect(onOpenProviders).toHaveBeenCalledOnce();
 });
 
-it("passes chatPayloadAvailable through to a resident chat surface", () => {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it("holds resident chat surface preparing through paint until chatPayloadAvailable becomes true", () => {
+  vi.useFakeTimers();
   const idle = () => undefined;
   const key = chatSessionKey("p1", "s1");
-  const chatPayloadAvailable = vi.fn(() => false);
+  const [available, setAvailable] = createSignal(false);
+  const chatPayloadAvailable = vi.fn(() => available());
   const onReady = vi.fn();
   render(() => (
     <ShellChatColumn
@@ -118,6 +124,52 @@ it("passes chatPayloadAvailable through to a resident chat surface", () => {
     </ShellChatColumn>
   ));
   expect(chatPayloadAvailable).toHaveBeenCalledWith({ projectId: "p1", sessionId: "s1" });
+  const surface = document.querySelector(`[data-resident-key="${key}"]`);
+  expect(surface?.getAttribute("data-presentation")).toBe("preparing");
+
+  vi.advanceTimersByTime(500);
+  flush();
+  expect(surface?.getAttribute("data-presentation")).toBe("preparing");
+  expect(onReady).not.toHaveBeenCalled();
+
+  flush(() => setAvailable(true));
+  expect(surface?.getAttribute("data-presentation")).toBe("preparing");
+  expect(onReady).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(300);
+  flush();
+  expect(surface?.getAttribute("data-presentation")).toBe("published");
+  expect(onReady).toHaveBeenCalledExactlyOnceWith(key, 0);
+});
+
+it("does not publish a resident chat surface if payload withdraws before paint completes", () => {
+  vi.useFakeTimers();
+  const idle = () => undefined;
+  const key = chatSessionKey("p1", "s2");
+  const [available, setAvailable] = createSignal(false);
+  const onReady = vi.fn();
+  render(() => (
+    <ShellChatColumn
+      stack={{
+        keys: () => [key], presence: () => "pending", pending: () => key,
+        displayed: () => null, prepared: () => false, generation: () => 0, markReady: onReady, withdraw: idle,
+      }}
+      sourceBack={null}
+      stageOpening={false}
+      preparation={() => ({ register: () => idle, pending: () => [] }) as never}
+      chatPayloadAvailable={() => available()}
+      homeLaunch={{} as HomeLaunchController}
+      onOpenProviders={idle}
+    >
+      {() => <div data-testid="chat-body" />}
+    </ShellChatColumn>
+  ));
+
+  flush(() => setAvailable(true));
+  flush(() => setAvailable(false));
+  vi.advanceTimersByTime(500);
+  flush();
+
   const surface = document.querySelector(`[data-resident-key="${key}"]`);
   expect(surface?.getAttribute("data-presentation")).toBe("preparing");
   expect(onReady).not.toHaveBeenCalled();

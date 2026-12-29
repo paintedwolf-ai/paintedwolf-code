@@ -43,7 +43,7 @@ export function draftFromSeed(seed: StandingWatchEditorSeed): WatchDraft {
     workflowId: seed.targetKind === "existing_chat" ? SCHEMA_CONSTANTS.DefaultWorkflowId : seed.workflowId,
     modelId: seed.targetKind === "existing_chat" ? "" : seed.modelId,
     allowUnpriced: seed.allowUnpriced,
-    enable: seed.mode === "edit" && Boolean(seed.enableDisabledTakeover),
+    enable: false,
   };
 }
 

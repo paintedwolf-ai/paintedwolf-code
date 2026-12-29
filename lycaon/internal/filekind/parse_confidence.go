@@ -12,6 +12,9 @@ import (
 )
 
 func tryParseConfidence(ctx context.Context, sample []byte) (*grammars.LangEntry, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
 	sample = truncateHeadSample(sample)
 	if len(sample) == 0 {
 		return nil, false
@@ -26,7 +29,13 @@ func tryParseConfidence(ctx context.Context, sample []byte) (*grammars.LangEntry
 	}
 	scores := make([]scored, 0, len(candidates))
 	for _, name := range candidates {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		conf, ok := parseConfidenceScore(ctx, name, sample)
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		if !ok || conf < ParseConfidenceFloor {
 			continue
 		}
@@ -51,28 +60,36 @@ func tryParseConfidence(ctx context.Context, sample []byte) (*grammars.LangEntry
 	return entry, true
 }
 
+func confidenceFromCounts(errorCount, lines int) float64 {
+	if lines <= 0 {
+		lines = 1
+	}
+	errorRatio := float64(errorCount) / float64(lines)
+	if errorRatio > 1 {
+		errorRatio = 1
+	}
+	return 1 - errorRatio
+}
+
 func parseConfidenceScore(ctx context.Context, langName string, sample []byte) (float64, bool) {
 	entry := grammars.DetectLanguageByName(langName)
 	if entry == nil || entry.Language == nil {
-		return 0, false
-	}
-	errors, ok := countParseErrors(ctx, entry.Language(), sample)
-	if !ok {
 		return 0, false
 	}
 	lines := nonEmptyLineCount(sample)
 	if lines == 0 {
 		lines = 1
 	}
-	errorRatio := float64(errors) / float64(lines)
-	if errorRatio > 1 {
-		errorRatio = 1
+	errors, ok := countParseErrors(ctx, entry.Language(), sample, lines)
+	if !ok {
+		return 0, false
 	}
-	return 1 - errorRatio, true
+	return confidenceFromCounts(errors, lines), true
 }
 
 // Partial trees cannot establish a whole-sample error ratio.
-func countParseErrors(ctx context.Context, lang *gotreesitter.Language, src []byte) (int, bool) {
+// Stop walking only once the exact ranking score has strictly fallen below ParseConfidenceFloor.
+func countParseErrors(ctx context.Context, lang *gotreesitter.Language, src []byte, lines int) (int, bool) {
 	defer func() {
 		_ = recover()
 	}()
@@ -84,7 +101,7 @@ func countParseErrors(ctx context.Context, lang *gotreesitter.Language, src []by
 	var count int
 	var walk func(n *gotreesitter.Node)
 	walk = func(n *gotreesitter.Node) {
-		if n == nil || count >= maxParseCandidates*4 {
+		if n == nil || confidenceFromCounts(count, lines) < ParseConfidenceFloor {
 			return
 		}
 		if n.IsError() || n.IsMissing() {

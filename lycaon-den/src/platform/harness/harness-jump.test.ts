@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { openSearch, switchSession, type JumpDeps } from "./harness-jump.ts";
+import { goto, openSearch, switchSession, type JumpDeps } from "./harness-jump.ts";
 import {
   resetContributionStoreForTest,
   seedContributionFrameForTest,
@@ -211,4 +211,31 @@ describe("openSearch", () => {
       window.removeEventListener("keydown", onKeyDown);
     }
   });
+});
+
+describe("goto prompt-backed scenarios", () => {
+  it.each(["mid-stream", "plan-awaiting"] as const)(
+    "returns ok:false without awaiting pending LLM when sendPrompt fails in %s",
+    async (scenario) => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      const deps: JumpDeps = {
+        readState: () => ({ sessionId: "session-1" }),
+        waitForSettledSession: async () => ({ ok: true }),
+        liveByTestid: () => null,
+        liveResolve: () => null,
+        waitForIdle: async () => ({ ok: true }),
+        sendPrompt: vi.fn(async () => ({ ok: false, error: "prompt submission was rejected" })),
+        llmManual: vi.fn(async () => ({ ok: true })),
+        llmRespond: async () => ({ ok: true }),
+      };
+      const result = await goto(deps, scenario);
+      expect(result).toMatchObject({
+        ok: false,
+        scenario,
+        sent: { ok: false, error: "prompt submission was rejected" },
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -150,15 +150,29 @@ export async function collectFrames(page: Page, testInfo: TestInfo, name: string
 
 const near = (a: number, b: number) => Math.abs(a - b) <= TOLERANCE_PX;
 const sameEdges = (a: Box | null, b: Box | null) =>
-  a == null || b == null ? a == b : near(a.left, b.left) && near(a.right, b.right) && near(a.top, b.top);
+  a == null || b == null
+    ? a == b
+    : near(a.left, b.left) && near(a.right, b.right) && near(a.top, b.top) && near(a.bottom, b.bottom);
+
+export type StableWorkspaceOptions = {
+  from?: string;
+  coldStart?: boolean;
+  /** Expected settled split state when specified. */
+  split?: boolean;
+  /** Expected horizontal column order in split mode. */
+  chatOrder?: "left-of-stage" | "right-of-stage";
+  /** Expected settled chat column width (within tolerance). */
+  chatWidth?: number;
+};
 
 /**
  * Until the message first paints, Home keeps its frame. Every frame from the first
  * painted message, or from the first frame of `from`, must already hold the settled
  * workspace: one uncovered message, a still pane, companion and divider, no veil or
- * Home, and focus somewhere. `coldStart` allows an unfocused page before first focus.
+ * Home, monotonic pending->bound handoff, and focus somewhere. `coldStart` allows
+ * an unfocused page before first focus.
  */
-export function expectStableWorkspace(runs: FrameRun[], options: { from?: string; coldStart?: boolean } = {}): void {
+export function expectStableWorkspace(runs: FrameRun[], options: StableWorkspaceOptions = {}): FrameRun {
   const start = options.from
     ? runs.findIndex((run) => run.phase === options.from)
     : runs.findIndex((run) => run.messages.length > 0);
@@ -170,10 +184,39 @@ export function expectStableWorkspace(runs: FrameRun[], options: { from?: string
   const settledMessage = settled?.messages[0];
   if (!settled || !settledMessage) throw new Error("The journey ended without a visible message");
   expect(settled.messages.map((row) => row.kind), "the journey settles on the bound message").toEqual(["bound"]);
+  if (options.split !== undefined) {
+    expect(settled.split, "settled split mode matches expected layout").toBe(options.split);
+  }
+  if (options.chatOrder) {
+    expect(settled.chatColumn, "settled chat column is visible").not.toBeNull();
+    expect(settled.stageColumn, "settled stage column is visible").not.toBeNull();
+    expect(settled.divider, "settled split divider is visible").not.toBeNull();
+    if (settled.chatColumn && settled.stageColumn && settled.divider) {
+      if (options.chatOrder === "left-of-stage") {
+        expect(settled.chatColumn.right).toBeLessThanOrEqual(settled.divider.left + TOLERANCE_PX);
+        expect(settled.divider.right).toBeLessThanOrEqual(settled.stageColumn.left + TOLERANCE_PX);
+      } else {
+        expect(settled.stageColumn.right).toBeLessThanOrEqual(settled.divider.left + TOLERANCE_PX);
+        expect(settled.divider.right).toBeLessThanOrEqual(settled.chatColumn.left + TOLERANCE_PX);
+      }
+    }
+  }
+  if (options.chatWidth !== undefined) {
+    expect(settled.chatColumn, "settled chat column is visible for custom width check").not.toBeNull();
+    if (settled.chatColumn) {
+      const actualWidth = settled.chatColumn.right - settled.chatColumn.left;
+      expect(Math.abs(actualWidth - options.chatWidth), `settled chat width ${actualWidth} matches custom width ${options.chatWidth}`).toBeLessThanOrEqual(2);
+    }
+  }
   const focused = options.coldStart ? runs.findIndex((run, index) => index >= start && run.focus !== "body") : start;
+  let seenBound = false;
   const broken = runs.slice(start).flatMap((run, offset) => {
+    const kinds = run.messages.map((row) => row.kind);
+    const regressed = seenBound && kinds.includes("pending");
+    if (kinds.includes("bound")) seenBound = true;
     const faults = [
       run.messages.length !== 1 && `${run.messages.length} visible messages`,
+      regressed && "message regressed from bound back to pending",
       run.messages.some((row) => row.covered) && `message covered by ${run.messages.map((row) => row.covered).join()}`,
       run.messages.some((row) => !sameEdges(row.pane, settledMessage.pane)) && "conversation pane moved",
       !sameEdges(run.stageColumn, settled.stageColumn) && "companion moved",
@@ -185,4 +228,5 @@ export function expectStableWorkspace(runs: FrameRun[], options: { from?: string
     return faults.length > 0 ? [`frame ${run.firstFrame} (${run.phase}, ${run.frames} frames): ${faults.join("; ")}`] : [];
   });
   expect(broken).toEqual([]);
+  return settled;
 }

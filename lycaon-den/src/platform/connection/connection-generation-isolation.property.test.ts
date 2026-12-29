@@ -212,7 +212,8 @@ describe("connection generation isolation - system level generation fencing", ()
     const client1 = stubClient({ listProjects: async () => [wireProject("/p1", "proj-1")] });
     createLycaonClient.mockReturnValueOnce(client1);
 
-    mod.attachKnownBackend(stores.appStore, { baseUrl: "http://127.0.0.1:9001", apiToken: "tok-gen1" });
+    const attached1 = mod.attachKnownBackend(stores.appStore, { baseUrl: "http://127.0.0.1:9001", apiToken: "tok-gen1" });
+    expect(await mod.waitForKnownBackendHandshake(attached1)).toBe(true);
     expect(stores.appStore.state.sidecarStatus).toBe("connected");
     expect(mod.getLycaonClient()).toBe(client1);
 
@@ -242,7 +243,8 @@ describe("connection generation isolation - system level generation fencing", ()
     const client1 = stubClient({ listProjects: async () => [wireProject("/p1", "proj-1")] });
     createLycaonClient.mockReturnValueOnce(client1);
 
-    mod.attachKnownBackend(stores.appStore, { baseUrl: "http://127.0.0.1:9001", apiToken: "tok-gen1" });
+    const attached1 = mod.attachKnownBackend(stores.appStore, { baseUrl: "http://127.0.0.1:9001", apiToken: "tok-gen1" });
+    expect(await mod.waitForKnownBackendHandshake(attached1)).toBe(true);
     expect(stores.appStore.state.sidecarStatus).toBe("connected");
 
     noteStoreRevision.mockClear();
@@ -375,7 +377,8 @@ describe("connection generation isolation - system level generation fencing", ()
 
     const client1 = stubClient({ listProjects: async () => [] });
     createLycaonClient.mockReturnValueOnce(client1);
-    mod.attachKnownBackend(stores.appStore, { baseUrl: "http://127.0.0.1:9004", apiToken: "tok-gen1" });
+    const attached1 = mod.attachKnownBackend(stores.appStore, { baseUrl: "http://127.0.0.1:9004", apiToken: "tok-gen1" });
+    expect(await mod.waitForKnownBackendHandshake(attached1)).toBe(true);
     mod.subscribeProjectEvents(stores.appStore, "proj-gen1");
     expect(gen0Sub!.close).toHaveBeenCalled();
     expect(gen0Sub!.isClosed()).toBe(true);

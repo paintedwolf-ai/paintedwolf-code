@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { appStateStorageSliceKey } from "../shared/app-state-storage.ts";
 import {
+  apiConfig,
   bootstrapChatSession,
   seedAppState,
   webE2e,
@@ -41,18 +42,46 @@ async function whatsNewLatch(page: Page): Promise<string | null> {
 
 webE2e.describe("feedback + what's new den", () => {
   webE2e(
-    "Report a bug saves the bundle and opens GitHub Issues only after save",
+    "Report a bug saves the bundle and opens GitHub Issues only after explicit action",
     async ({ page }) => {
-      const externalPosts: string[] = [];
+      const externalRequests: string[] = [];
+      const diagnosticsExportPath = new URL("/v1/diagnostics/export", apiConfig().apiUrl).pathname;
+      let failNextBundleOnce = true;
       await page.route("**/*", async (route) => {
         const req = route.request();
         const url = req.url();
-        if (req.method() === "POST") {
-          const local =
-            url.includes("127.0.0.1") ||
-            url.includes("localhost") ||
-            url.startsWith(page.url().split("/").slice(0, 3).join("/"));
-          if (!local) externalPosts.push(url);
+        let parsed: URL | null = null;
+        try {
+          parsed = new URL(url);
+        } catch {
+          parsed = null;
+        }
+        const pageOrigin = page.url().startsWith("http") ? new URL(page.url()).origin : "";
+        const isLocal =
+          parsed != null &&
+          (parsed.hostname === "127.0.0.1" ||
+            parsed.hostname === "localhost" ||
+            parsed.hostname === "::1" ||
+            (pageOrigin !== "" && parsed.origin === pageOrigin));
+        if (!isLocal && parsed != null && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+          externalRequests.push(`${req.method()} ${url}`);
+          await route.abort();
+          return;
+        }
+        if (
+          failNextBundleOnce &&
+          req.method() === "GET" &&
+          isLocal &&
+          parsed != null &&
+          parsed.pathname === diagnosticsExportPath
+        ) {
+          failNextBundleOnce = false;
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ error: { code: "internal_error", message: "simulated export failure" } }),
+          });
+          return;
         }
         await route.continue();
       });
@@ -66,12 +95,12 @@ webE2e.describe("feedback + what's new den", () => {
           open: typeof window.open;
           __e2eNoteOpen?: (url: string) => void;
         };
-        const nativeOpen = w.open.bind(window);
+        // Non-forwarding sink prevents real external windows while recording exact open intent.
         w.open = ((url?: string | URL) => {
           if (url != null) {
             w.__e2eNoteOpen?.(String(url));
           }
-          return nativeOpen(url, "_blank", "noopener,noreferrer");
+          return null;
         }) as typeof window.open;
       });
 
@@ -86,8 +115,22 @@ webE2e.describe("feedback + what's new den", () => {
       );
 
       await expect(page.getByTestId("report-bug-open-issues")).toHaveCount(0);
+      expect(opened).toEqual([]);
+      expect(externalRequests).toEqual([]);
 
-      await page.getByTestId("report-bug-save").click();
+      // Failed local export surfaces error, re-enables save after settlement, and opens nothing.
+      const saveButton = page.getByTestId("report-bug-save");
+      await saveButton.click();
+      await expect(page.getByTestId("report-bug-error")).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(saveButton).toBeEnabled({ timeout: 15_000 });
+      await expect(page.getByTestId("report-bug-open-issues")).toHaveCount(0);
+      expect(opened).toEqual([]);
+      expect(externalRequests).toEqual([]);
+
+      // Successful local export reveals the Issues button without opening it prematurely.
+      await saveButton.click();
       await expect(page.getByTestId("report-bug-path")).toBeVisible({
         timeout: 30_000,
       });
@@ -97,13 +140,14 @@ webE2e.describe("feedback + what's new den", () => {
       await expect(page.getByTestId("report-bug-open-issues")).toContainText(
         /GitHub Issues/i,
       );
+      expect(opened).toEqual([]);
+      expect(externalRequests).toEqual([]);
 
-      // The app's own Issues page opens without a confirmation step.
+      // Only the explicit Issues click records the exact destination URL.
       await page.getByTestId("report-bug-open-issues").click();
-      await expect
-        .poll(() => opened.some((u) => u.startsWith(ISSUES_URL)))
-        .toBe(true);
-      expect(externalPosts).toEqual([]);
+      await expect.poll(() => opened.length).toBe(1);
+      expect(opened[0]).toMatch(new RegExp(`^${ISSUES_URL.replaceAll("/", "\\/")}`));
+      expect(externalRequests).toEqual([]);
     },
   );
 
@@ -157,7 +201,7 @@ webE2e.describe("feedback + what's new den", () => {
   );
 
   webE2e(
-    "unset What's New latch shows nothing on first run seed",
+    "unset What's New latch initializes durable seed and stays quiet across reload",
     async ({ page }) => {
       await seedAppState(page, {
         // An absent acknowledgement seeds the running version.
@@ -166,12 +210,18 @@ webE2e.describe("feedback + what's new den", () => {
       await expect(page.getByTestId("home-view")).toBeVisible({
         timeout: 30_000,
       });
-      // First use records the version without an announcement.
-      await expect
-        .poll(async () => page.locator('[data-notice-code="whats_new"]').count(), {
-          timeout: 10_000,
-        })
-        .toBe(0);
+      // First use persists the running version without an announcement.
+      await expect.poll(() => whatsNewLatch(page), { timeout: 15_000 }).toBeTruthy();
+      const seededVersion = await whatsNewLatch(page);
+      expect(seededVersion).toBeTruthy();
+      await expect(page.locator('[data-notice-code="whats_new"]')).toHaveCount(0);
+
+      await page.reload();
+      await expect(page.getByTestId("home-view")).toBeVisible({
+        timeout: 30_000,
+      });
+      expect(await whatsNewLatch(page)).toBe(seededVersion);
+      await expect(page.locator('[data-notice-code="whats_new"]')).toHaveCount(0);
     },
   );
 });

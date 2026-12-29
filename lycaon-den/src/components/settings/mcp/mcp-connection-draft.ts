@@ -4,7 +4,7 @@ import { applyCredentialWire, normalizeCredentialWire } from "../../../settings/
 export type ConnectionDraft = {
   transport: "stdio" | "http";
   command: string;
-  args: string;
+  args: string[];
   url: string;
   token: string;
   credentialWire: McpCredentialWire;
@@ -20,7 +20,7 @@ export function emptyConnectionDraft(): ConnectionDraft {
   return {
     transport: "http",
     command: "",
-    args: "",
+    args: [],
     url: "",
     token: "",
     credentialWire: "bearer",
@@ -38,7 +38,7 @@ export function draftFromProvider(provider: McpProvider): ConnectionDraft {
   return {
     transport: provider.transport ?? emptyConnectionDraft().transport,
     command: provider.command ?? "",
-    args: (provider.args ?? []).join(" "),
+    args: [...(provider.args ?? [])],
     url: provider.url ?? "",
     token: "",
     credentialWire: normalizeCredentialWire(provider.credential_wire),
@@ -67,10 +67,7 @@ export function connectionBodyFromDraft(
   const body: UpdateMcpProviderRequest = {};
   if (d.transport === "stdio") {
     body.command = d.command.trim();
-    body.args = d.args
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
+    body.args = [...d.args];
     if (d.envText.trim()) {
       body.env = parseEnvText(d.envText) ?? {};
     }
