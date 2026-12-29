@@ -29,8 +29,8 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 		ch <- modelcall.StreamChunk{
 			ToolCalls: []api.ToolCall{{
 				ID:   "tc-surface-1",
-				Name: "read",
-				Args: map[string]any{"path": "README.md"},
+				Name: "recall",
+				Args: map[string]any{"query": "status"},
 			}},
 			Done: true,
 		}
@@ -55,7 +55,7 @@ func (f *flippingFrameSource) BuildCoordinatorTurnFrame(_ context.Context, _ str
 	return inject.CoordinatorTurnFrame{
 		RunContext: api.CoordinatorRunContext{
 			RunID:                   "run-1",
-			PhaseCoordinatorSurface: "observe_investigate",
+			PhaseCoordinatorSurface: "plan_execute",
 			PhaseHostHeld:           held,
 		},
 	}, nil
@@ -67,14 +67,15 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		var observedToolSurface string
 		var pinnedSurfaces []string
 		reg := toolstest.NewRegistry()
-		testutil.FailErr(t, "register read", reg.Register("read", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		testutil.FailErr(t, "register recall", reg.Register("recall", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 			observedToolSurface = tctx.Turn.TurnSurfaceID
 			return `{"ok":true}`, nil
 		}))
 
 		loop := NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
-				Tools: reg,
+				Tools:  reg,
+				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}}},
 				Limits: func(context.Context, *api.Session) settings.SessionLimits {
 					return settings.DefaultSessionLimits()
 				},
@@ -128,6 +129,6 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 	})
 
 	t.Run("ordinary_user_turn_pins_manifest_surface", func(t *testing.T) {
-		runCase(t, false, "observe_investigate")
+		runCase(t, false, "plan_execute")
 	})
 }
