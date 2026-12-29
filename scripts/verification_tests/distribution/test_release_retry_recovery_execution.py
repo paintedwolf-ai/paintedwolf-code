@@ -665,6 +665,194 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
             repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
         self.assertEqual(origin.objects, before)
 
+    def _public_index_offers_version(self, family: str, origin: RehearsalOrigin, restored_gen: str, halted_gen: str):
+        if family == "deb":
+            release_bytes = origin.objects[f"{PREFIX}/channels/deb/preview/dists/preview/Release"]
+            inrelease_bytes = origin.objects[f"{PREFIX}/channels/deb/preview/dists/preview/InRelease"]
+            packages_bytes = origin.objects[f"{PREFIX}/channels/deb/preview/dists/preview/main/binary-amd64/Packages"]
+            self.assertEqual(release_bytes, origin.objects[f"{PREFIX}/generations/{restored_gen}/dists/preview/Release"])
+            self.assertEqual(inrelease_bytes, origin.objects[f"{PREFIX}/generations/{restored_gen}/dists/preview/InRelease"])
+            self.assertEqual(packages_bytes, origin.objects[f"{PREFIX}/generations/{restored_gen}/dists/preview/main/binary-amd64/Packages"])
+            self.assertNotEqual(inrelease_bytes, origin.objects[f"{PREFIX}/generations/{halted_gen}/dists/preview/InRelease"])
+        elif family == "rpm":
+            mirrorlist = origin.objects[f"{PREFIX}/channels/rpm/preview/mirrorlist"].decode()
+            self.assertIn(f"/generations/{restored_gen}", mirrorlist)
+            self.assertNotIn(f"/generations/{halted_gen}", mirrorlist)
+        else:
+            repo_name = "painted-wolf-code-preview"
+            for suffix in (".db", ".db.tar.gz", ".files", ".files.tar.gz"):
+                live = origin.objects[f"{PREFIX}/channels/pacman/preview/x86_64/{repo_name}{suffix}"]
+                gen = origin.objects[f"{PREFIX}/generations/{restored_gen}/{repo_name}{suffix}"]
+                self.assertEqual(live, gen)
+
+    def test_halt_withdraws_interrupted_publish_after_each_upload_for_apt_rpm_and_pacman(self):
+        pac_catalog = pacman_repository_fixtures.trust(self.work / "each-upload-pac-trust")
+        for family in ("deb", "rpm", "pacman"):
+            catalog = pac_catalog if family == "pacman" else self.catalog
+            v1, v2 = ("0.0.1", "0.0.2") if family == "pacman" else ("1.2.2", "1.2.3")
+            state_key = (f"{PREFIX}/channels/pacman/preview/x86_64/current.json"
+                         if family == "pacman" else f"{PREFIX}/channels/{family}/preview/current.json")
+            pending_key = state_key.removesuffix("current.json") + "pending.json"
+
+            # Record the exact upload sequence starting from pending.json on a clean publish of v2.
+            probe = RehearsalOrigin()
+            if family == "pacman":
+                r1, d1 = pacman_repository_fixtures.generation(f"pacman-{v1}-x86_64", self.work / f"eu-probe-{family}-1")
+                r2, d2 = pacman_repository_fixtures.generation(f"pacman-{v2}-x86_64", self.work / f"eu-probe-{family}-2")
+                s1 = pacman_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=probe)
+            else:
+                r1, d1 = self.assemble(family, v1, self.work / f"eu-probe-{family}-1")
+                r2, d2 = self.assemble(family, v2, self.work / f"eu-probe-{family}-2")
+                s1 = repository_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=probe)
+
+            uploads: list[str] = []
+            orig_put = probe.put
+            def record_put(key, source, mutable=False):
+                uploads.append(key)
+                return orig_put(key, source, mutable)
+            probe.put = record_put
+            if family == "pacman":
+                pacman_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, s1["generation"], True, transport=probe)
+            else:
+                repository_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, s1["generation"], True, transport=probe)
+
+            pending_idx = uploads.index(pending_key)
+            # Every upload from pending.json up to (and including) current.json (before final completed marker).
+            stop_keys = uploads[pending_idx:-1]
+            self.assertGreaterEqual(len(stop_keys), 3)
+            self.assertEqual(stop_keys[0], pending_key)
+            self.assertEqual(stop_keys[-1], state_key)
+
+            for step_index, stop_key in enumerate(stop_keys):
+                with self.subTest(family=family, step=step_index, stop_key=stop_key):
+                    origin = RehearsalOrigin()
+                    if family == "pacman":
+                        p1 = pacman_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                    else:
+                        p1 = repository_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=origin)
+
+                    # Fail immediately after the exact stop_key upload (by count, in case a key appears twice).
+                    target_occurrence = stop_keys[: step_index + 1].count(stop_key)
+                    seen = 0
+                    base_put = origin.put
+                    def fail_at_step(key, source, mutable=False):
+                        nonlocal seen
+                        base_put(key, source, mutable)
+                        if key == stop_key:
+                            seen += 1
+                            if seen == target_occurrence:
+                                raise OSError(f"stopped after {key}")
+                    origin.put = fail_at_step
+                    with self.assertRaises(OSError):
+                        if family == "pacman":
+                            pacman_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, p1["generation"], True, transport=origin)
+                        else:
+                            repository_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, p1["generation"], True, transport=origin)
+                    origin.put = base_put
+
+                    self.assertEqual(origin.current(pending_key)["state"], "pending")
+                    options = {"rehearsal": True, "catalog": catalog, "storage_prefix": PREFIX}
+                    plan = halt_distribution(v2, v1, channels=("preview",))
+                    rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                    withdraw_rows = [row for row in rows if row["action"] == "withdraw" and row["family"] == family]
+                    self.assertEqual(len(withdraw_rows), 1, f"expected withdraw (not keep) after stop at {stop_key}")
+
+                    signed = self.work / f"eu-signed-{family}-{step_index}"
+                    signed.mkdir()
+                    prepared = repository_withdrawal.resign(
+                        rows, ORIGIN, signed, self.private, fetch=origin.fetch, read=origin.read, **options
+                    )
+                    repository_withdrawal.apply(
+                        prepared, ORIGIN, signed=signed if family == "deb" else None,
+                        fetch=origin.fetch, transport=origin, **options
+                    )
+
+                    active = origin.current(state_key)
+                    self.assertEqual(active["operation"], "withdraw")
+                    self.assertEqual(active["version"], v1)
+                    self.assertEqual(origin.current(pending_key)["state"], "completed")
+                    self.assertEqual(origin.current(pending_key)["plan"]["operation"], "withdraw")
+                    self._public_index_offers_version(family, origin, active["generation"], identity(r2))
+
+                    after_rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                    self.assertTrue(all(row["action"] == "keep" for row in after_rows))
+
+    def test_halt_withdraws_after_same_version_republish_stops(self):
+        pac_catalog = pacman_repository_fixtures.trust(self.work / "repub-pac-trust")
+        for family in ("deb", "rpm", "pacman"):
+            catalog = pac_catalog if family == "pacman" else self.catalog
+            v1, v2 = ("0.0.1", "0.0.2") if family == "pacman" else ("1.2.2", "1.2.3")
+            state_key = (f"{PREFIX}/channels/pacman/preview/x86_64/current.json"
+                         if family == "pacman" else f"{PREFIX}/channels/{family}/preview/current.json")
+            pending_key = state_key.removesuffix("current.json") + "pending.json"
+            with self.subTest(family=family):
+                origin = RehearsalOrigin()
+                if family == "pacman":
+                    r1, d1 = pacman_repository_fixtures.generation(f"pacman-{v1}-x86_64", self.work / f"repub-{family}-1")
+                    r2, d2 = pacman_repository_fixtures.generation(f"pacman-{v2}-x86_64", self.work / f"repub-{family}-2")
+                    s1 = pacman_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                    s2 = pacman_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, s1["generation"], True, transport=origin)
+                else:
+                    r1, d1 = self.assemble(family, v1, self.work / f"repub-{family}-1")
+                    r2, d2 = self.assemble(family, v2, self.work / f"repub-{family}-2")
+                    s1 = repository_r2.publish_r2(r1, d1, catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                    s2 = repository_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, s1["generation"], True, transport=origin)
+
+                # Publish the same version again with expected=s2["generation"] and stop before completed.
+                origin.fail_before_put = "/current.json"
+                with self.assertRaises(OSError):
+                    if family == "pacman":
+                        pacman_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, s2["generation"], True, transport=origin)
+                    else:
+                        repository_r2.publish_r2(r2, d2, catalog, PREFIX, ORIGIN, s2["generation"], True, transport=origin)
+                origin.fail_before_put = None
+                self.assertEqual(origin.current(pending_key)["state"], "pending")
+                self.assertEqual(origin.current(pending_key)["plan"]["expected"], s2["generation"])
+
+                options = {"rehearsal": True, "catalog": catalog, "storage_prefix": PREFIX}
+                plan = halt_distribution(v2, v1, channels=("preview",))
+                rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                withdraw_rows = [row for row in rows if row["action"] == "withdraw" and row["family"] == family]
+                self.assertEqual(len(withdraw_rows), 1)
+                signed = self.work / f"repub-signed-{family}"
+                signed.mkdir()
+                prepared = repository_withdrawal.resign(
+                    rows, ORIGIN, signed, self.private, fetch=origin.fetch, read=origin.read, **options
+                )
+                repository_withdrawal.apply(
+                    prepared, ORIGIN, signed=signed if family == "deb" else None,
+                    fetch=origin.fetch, transport=origin, **options
+                )
+                active = origin.current(state_key)
+                self.assertEqual(active["operation"], "withdraw")
+                self.assertEqual(active["version"], v1)
+                self.assertEqual(origin.current(pending_key)["state"], "completed")
+                self._public_index_offers_version(family, origin, active["generation"], s2["generation"])
+
+    def test_halt_refuses_unretained_pending_mark_instead_of_answering_keep(self):
+        origin = RehearsalOrigin()
+        r1, d1 = self.assemble("deb", "1.2.2", self.work / "unretained-deb-1.2.2")
+        s1 = repository_r2.publish_r2(r1, d1, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        pending_key = f"{PREFIX}/channels/deb/preview/pending.json"
+        origin.objects[pending_key] = encoded({
+            "format_version": 1,
+            "state": "pending",
+            "plan": {
+                "format_version": 1,
+                "generation": "e" * 64,
+                "activation_sha256": "d" * 64,
+                "expected": s1["generation"],
+                "operation": "publish",
+                "storage_prefix": PREFIX,
+                "base_url": ORIGIN,
+                "phase": "activate",
+            },
+        })
+        options = {"rehearsal": True, "catalog": self.catalog, "storage_prefix": PREFIX}
+        plan = halt_distribution("1.2.3", "1.2.2", channels=("preview",))
+        with self.assertRaisesRegex(ValueError, "retained generation|pending activation"):
+            repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+
 
 if __name__ == "__main__":
     unittest.main()

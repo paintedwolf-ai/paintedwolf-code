@@ -120,11 +120,54 @@ def _active_pending_publish(plan, active, storage_prefix, base_url) -> bool:
         and plan.get("operation") == "publish"
         and plan.get("phase") == "activate"
         and plan.get("generation") == active.get("generation")
-        and plan.get("expected") == active.get("previous")
+        and plan.get("expected") in {active.get("previous"), active.get("generation")}
         and plan.get("storage_prefix") == storage_prefix
         and plan.get("base_url") == base_url
         and plan.get("activation_sha256") == hashlib.sha256(encoded(active)).hexdigest()
     )
+
+
+def _pending_publish_of_halted(selected, family, channel, architecture, active,
+                               read, directory, catalog, rehearsal, storage_prefix, base_url):
+    pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
+    if pending is None:
+        return None
+    if not isinstance(pending, dict) or pending.get("state") not in {"pending", "completed"}:
+        raise ValueError("repository pending activation has an unsupported shape")
+    if pending.get("state") != "pending":
+        return None
+    plan = pending.get("plan")
+    if (not isinstance(plan, dict)
+            or type(plan.get("format_version")) is not int
+            or plan.get("format_version") != 1
+            or plan.get("phase") != "activate"
+            or plan.get("storage_prefix") != storage_prefix
+            or plan.get("base_url") != base_url
+            or not isinstance(plan.get("generation"), str)
+            or not re.fullmatch("[0-9a-f]{64}", plan["generation"])):
+        raise ValueError("repository pending activation requires exact operation recovery")
+    pending_gen = plan["generation"]
+    pending_receipt = read(f"{storage_prefix}/generations/{pending_gen}/generation.json", directory)
+    if not isinstance(pending_receipt, dict) or hashlib.sha256(encoded(pending_receipt)).hexdigest() != pending_gen:
+        raise ValueError("retained generation manifest is unavailable")
+    validator = pacman_validation if family == "pacman" else repository_validation
+    validator.validate_manifest(pending_receipt, catalog, rehearsal)
+    if (pending_receipt.get("family") != family
+            or pending_receipt.get("channel") != channel
+            or pending_receipt.get("architecture") != architecture
+            or pending_receipt.get("rehearsal") is not rehearsal):
+        raise ValueError("repository pending activation differs from the protected origin")
+    if pending_receipt.get("version") != selected["bad"] or not pending_receipt.get("packages"):
+        return None
+    expected_prev = active["generation"] if active is not None else None
+    if plan.get("operation") not in {"publish", "rotate", "recover"} or plan.get("expected") != expected_prev:
+        raise ValueError("repository pending activation requires exact operation recovery")
+    return {
+        "operation": plan["operation"],
+        "expected": plan["expected"],
+        "generation": pending_gen,
+        "receipt": pending_receipt,
+    }
 
 
 def _pending_refusal_message(plan, read, directory, storage_prefix) -> str:
@@ -185,12 +228,25 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                     continue
                 active = read(state_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
                 if active is not None and active["version"] == selected["bad"] and active.get("packages") != []:
-                    targets.append((selected, family, channel, architecture, active))
+                    targets.append((selected, family, channel, architecture, active, None))
                 else:
                     resumed = _pending_withdrawal(selected, family, channel, architecture, active,
                                                   read, directory, catalog, rehearsal, storage_prefix)
                     if resumed is not None:
                         rows.append(resumed)
+                        continue
+                    finish_pending = _pending_publish_of_halted(
+                        selected, family, channel, architecture, active,
+                        read, directory, catalog, rehearsal, storage_prefix, base_url,
+                    )
+                    if finish_pending is not None:
+                        pending_active = {
+                            "generation": finish_pending["generation"],
+                            "version": finish_pending["receipt"]["version"],
+                            "source_commit": finish_pending["receipt"].get("source_commit"),
+                            "packages": finish_pending["receipt"]["packages"],
+                        }
+                        targets.append((selected, family, channel, architecture, pending_active, finish_pending))
                         continue
                     kept.append({"action": "keep", "storage_prefix": storage_prefix, "rehearsal": rehearsal,
                                  "family": family, "channel": channel, "architecture": architecture, "bad": selected["bad"],
@@ -198,7 +254,7 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                                  "advertised_version": active["version"] if active else None})
         retained = retained_generations(read, directory, enumerate_prefixes=enumerate_prefixes, storage_prefix=storage_prefix) if any(
             selected["last_good"] is not None and not selected["last_good_legacy"] for selected, *_ in targets) else []
-        for selected, family, channel, architecture, active in targets:
+        for selected, family, channel, architecture, active, finish_pending in targets:
             bad, good = selected["bad"], selected["last_good"]
             if good is not None and not selected["last_good_legacy"]:
                 available = [receipt for receipt in retained if receipt["family"] == family
@@ -223,11 +279,15 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
                     raise ValueError(f"Linux {family} {channel} has no retained withdrawal generation for {bad}")
             validator = pacman_validation if family == "pacman" else repository_validation
             validator.validate_manifest(receipt, catalog, rehearsal)
-            resumed_target = _resume_pending_target(
-                family, channel, architecture, active, receipt,
-                read, directory, catalog, rehearsal, storage_prefix, base_url,
-            )
-            complete_pending_publish = resumed_target == "complete_pending_publish"
+            if finish_pending is not None:
+                resumed_target = None
+                complete_pending_publish = False
+            else:
+                resumed_target = _resume_pending_target(
+                    family, channel, architecture, active, receipt,
+                    read, directory, catalog, rehearsal, storage_prefix, base_url,
+                )
+                complete_pending_publish = resumed_target == "complete_pending_publish"
             if isinstance(resumed_target, tuple):
                 receipt, replacement = resumed_target
                 needs_resign = False
@@ -238,7 +298,8 @@ def prepare(distribution: dict, *, read=current, enumerate_prefixes=None, rehear
             rows.append({"action": "withdraw", "storage_prefix": storage_prefix, "rehearsal": rehearsal, "family": family, "channel": channel, "architecture": architecture, "bad": bad,
                          "active": active["generation"], "replacement": replacement,
                          "receipt": receipt, "resign": needs_resign,
-                         **({"complete_pending_publish": True} if complete_pending_publish else {})})
+                         **({"complete_pending_publish": True} if complete_pending_publish else {}),
+                         **({"finish_pending": finish_pending} if finish_pending is not None else {})})
     return rows + kept
 
 
@@ -354,6 +415,14 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
             raise ValueError("an apt restore requires its re-signed generation")
         if row.get("resign"):
             native_repositories.same_restore(row["retained"], row["receipt"])
+        if row.get("finish_pending") is not None:
+            finish = row["finish_pending"]
+            if (not isinstance(finish, dict)
+                    or finish.get("operation") not in {"publish", "rotate", "recover"}
+                    or finish.get("generation") != row["active"]
+                    or not isinstance(finish.get("receipt"), dict)
+                    or hashlib.sha256(encoded(finish["receipt"])).hexdigest() != finish["generation"]):
+                raise ValueError("pending publication recovery differs from the prepared plan")
     upload, verify = (transport.put, transport.public_bytes) if transport is not None else (put, public_bytes)
     read = transport.current if transport is not None else read
     if publishers is None:
@@ -381,6 +450,36 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                     retain_generation(row["receipt"], directory, base_url, catalog, storage_prefix, rehearsal, upload, verify)
                 else:
                     fetch(base_url, row, directory)
+                if row.get("finish_pending") is not None:
+                    finish = row["finish_pending"]
+                    with tempfile.TemporaryDirectory(prefix="paintedwolf-linux-pending-") as pending_tmp:
+                        pending_dir = Path(pending_tmp)
+                        p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
+                        active_state = read(state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix), pending_dir)
+                        pending_state = read(p_key, pending_dir)
+                        if active_state is None or active_state.get("generation") != finish["generation"]:
+                            def authorize_pending(request, finish=finish):
+                                if (request["operation"] != finish["operation"]
+                                        or request["expected"] != finish["expected"]
+                                        or request["manifest"] != finish["receipt"]
+                                        or request["catalog"] != catalog
+                                        or request["storage_prefix"] != storage_prefix):
+                                    raise ValueError("Linux pending publication differs from its prepared plan")
+                                return True
+                            fetch(base_url, {"replacement": finish["generation"], "receipt": finish["receipt"],
+                                             "storage_prefix": storage_prefix}, pending_dir)
+                            publishers[row["family"]](
+                                finish["receipt"], pending_dir, catalog, storage_prefix, base_url,
+                                finish["expected"], rehearsal, finish["operation"], "activate",
+                                authorize=authorize_pending,
+                                **({"transport": transport} if transport is not None else {}),
+                            )
+                        elif (isinstance(pending_state, dict) and pending_state.get("state") == "pending"
+                              and _active_pending_publish(pending_state.get("plan"), active_state, storage_prefix, base_url)):
+                            completed = pending_dir / "pending-completed.json"
+                            completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
+                            upload(p_key, completed, True)
+                            verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
                 if row.get("complete_pending_publish"):
                     with tempfile.TemporaryDirectory() as scratch:
                         scratch_dir = Path(scratch)
