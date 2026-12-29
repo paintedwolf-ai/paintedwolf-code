@@ -32,7 +32,7 @@ func Constants(raw []byte) ([]Constant, error) {
 			continue
 		}
 		constant := value(schema, "const")
-		if scalar(schema, "type") != "string" || constant == nil || constant.Kind != yaml.ScalarNode {
+		if scalar(schema, "type") != "string" || constant == nil || constant.Kind != yaml.ScalarNode || constant.ShortTag() != "!!str" {
 			return nil, fmt.Errorf("%s: x-wire-constant needs a string schema with const", name)
 		}
 		goName := scalar(schema, "x-go-name")
