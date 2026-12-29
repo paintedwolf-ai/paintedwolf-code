@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { LycaonApiError } from "../../../api/http.ts";
 import type { ContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
@@ -46,6 +46,16 @@ export function EditReviewSettingsPanel(props: Props) {
   let draftBaseRevision: string | undefined;
   let baseRulesJson = "[]";
   let inFlightSaves = 0;
+  let inFlightScopeKey: string | undefined;
+  let inFlightPayloadJson: string | undefined;
+  let pendingTrailingSave:
+    | {
+        projectId: string | undefined;
+        scopeKey: string;
+        payloadRules: ContentReviewRule[];
+        savedVersion: number;
+      }
+    | undefined;
   let failedVersion: number | undefined;
   let lastScopeKey: string | undefined;
   let lastScopeProjectId: string | undefined;
@@ -122,6 +132,9 @@ export function EditReviewSettingsPanel(props: Props) {
     props.settingsStore.actions.setError(undefined);
     inFlightSaves += 1;
     const expectedRevision = draftBaseRevision ?? currentReview.revision;
+    inFlightScopeKey = saveScopeKey;
+    inFlightPayloadJson = JSON.stringify(payloadRules);
+    let nextReviewForTrailing: ReviewSettingsResponse | undefined;
     try {
       const updated = await props.client.updateReviewSettings(
         {
@@ -130,13 +143,15 @@ export function EditReviewSettingsPanel(props: Props) {
         },
         projectId,
       );
-      if (activeScopeKey() !== saveScopeKey) return;
-      baseRulesJson = JSON.stringify(ownedRulesOf(updated));
-      draftBaseRevision = updated.revision;
-      if (draftVersion === savedVersion) {
-        lastSyncedVersion = savedVersion;
+      nextReviewForTrailing = updated;
+      if (activeScopeKey() === saveScopeKey) {
+        baseRulesJson = JSON.stringify(ownedRulesOf(updated));
+        draftBaseRevision = updated.revision;
+        if (draftVersion === savedVersion) {
+          lastSyncedVersion = savedVersion;
+        }
+        props.settingsStore.actions.setReview(updated);
       }
-      props.settingsStore.actions.setReview(updated);
     } catch (err) {
       if (activeScopeKey() !== saveScopeKey) return;
       failedVersion = savedVersion;
@@ -160,6 +175,33 @@ export function EditReviewSettingsPanel(props: Props) {
       );
     } finally {
       inFlightSaves -= 1;
+      if (inFlightSaves === 0) {
+        inFlightScopeKey = undefined;
+        inFlightPayloadJson = undefined;
+      }
+    }
+    if (
+      nextReviewForTrailing &&
+      pendingTrailingSave &&
+      pendingTrailingSave.scopeKey === saveScopeKey
+    ) {
+      const trailing = pendingTrailingSave;
+      pendingTrailingSave = undefined;
+      const prevBaseRev = draftBaseRevision;
+      draftBaseRevision = nextReviewForTrailing.revision;
+      try {
+        await saveReviewForScope(
+          trailing.projectId,
+          trailing.scopeKey,
+          nextReviewForTrailing,
+          trailing.payloadRules,
+          trailing.savedVersion,
+        );
+      } finally {
+        if (activeScopeKey() !== saveScopeKey) {
+          draftBaseRevision = prevBaseRev;
+        }
+      }
     }
   };
 
@@ -171,7 +213,11 @@ export function EditReviewSettingsPanel(props: Props) {
       if (failedVersion !== undefined && draftVersion === failedVersion) return false;
       const review = props.settingsStore.state.review;
       if (!review) return false;
-      return JSON.stringify(ownedRulesOf(review)) !== JSON.stringify(rules());
+      const compareJson =
+        inFlightSaves > 0 && inFlightScopeKey === activeScopeKey() && inFlightPayloadJson !== undefined
+          ? inFlightPayloadJson
+          : JSON.stringify(ownedRulesOf(review));
+      return compareJson !== JSON.stringify(rules());
     },
     save: async () => {
       if (!reviewMatchesActiveScope() || draftRevisionDiverged()) return;
@@ -205,6 +251,10 @@ export function EditReviewSettingsPanel(props: Props) {
         const prevDiverged = Boolean(
           draftBaseRevision && prevReview?.revision && draftBaseRevision !== prevReview.revision,
         );
+        const prevCompareJson =
+          inFlightSaves > 0 && inFlightScopeKey === prevScopeKey && inFlightPayloadJson !== undefined
+            ? inFlightPayloadJson
+            : JSON.stringify(ownedRulesOf(prevReview));
         const prevValid =
           prevScopeKey !== undefined &&
           prevScopeKey !== "unresolved" &&
@@ -214,10 +264,20 @@ export function EditReviewSettingsPanel(props: Props) {
           prevReview.scope === prevExpectedScope &&
           (prevReview.rejected?.length ?? 0) === 0 &&
           (failedVersion === undefined || draftVersion !== failedVersion) &&
-          JSON.stringify(ownedRulesOf(prevReview)) !== JSON.stringify(prevRules);
-        if (autoSave.hasPending() && prevValid && prevScopeKey !== undefined) {
-          autoSave.cancel();
-          void saveReviewForScope(prevProjectId, prevScopeKey, prevReview, prevRules, draftVersion);
+          prevCompareJson !== JSON.stringify(prevRules);
+        if (prevValid && prevScopeKey !== undefined) {
+          if (inFlightSaves > 0 && inFlightScopeKey === prevScopeKey) {
+            autoSave.cancel();
+            pendingTrailingSave = {
+              projectId: prevProjectId,
+              scopeKey: prevScopeKey,
+              payloadRules: prevRules,
+              savedVersion: draftVersion,
+            };
+          } else if (autoSave.hasPending()) {
+            autoSave.cancel();
+            void saveReviewForScope(prevProjectId, prevScopeKey, prevReview, prevRules, draftVersion);
+          }
         }
         const isStaleFromPreviousScope = review != null && review === prevReview;
         setStaleReview(isStaleFromPreviousScope ? review : undefined);
@@ -254,6 +314,30 @@ export function EditReviewSettingsPanel(props: Props) {
       if (!isSaving) untrack(autoSave.schedule);
     },
   );
+  onCleanup(() => {
+    if (inFlightSaves > 0 && inFlightScopeKey !== undefined && inFlightScopeKey === activeScopeKey()) {
+      const scope = activeScope();
+      const review = props.settingsStore.state.review;
+      const currentRules = cloneRules(untrack(rules));
+      if (
+        scope &&
+        review &&
+        reviewMatchesActiveScope() &&
+        rejected().length === 0 &&
+        !draftRevisionDiverged() &&
+        inFlightPayloadJson !== undefined &&
+        inFlightPayloadJson !== JSON.stringify(currentRules)
+      ) {
+        autoSave.cancel();
+        pendingTrailingSave = {
+          projectId: scope.projectId,
+          scopeKey: inFlightScopeKey,
+          payloadRules: currentRules,
+          savedVersion: draftVersion,
+        };
+      }
+    }
+  });
 
   const indices = createMemo(() => Array.from({ length: rules().length }, (_, index) => index));
 
