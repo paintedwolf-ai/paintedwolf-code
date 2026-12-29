@@ -57,7 +57,7 @@ describe("LivePreviewPane", () => {
     expect(client.watchPreview).toHaveBeenCalledTimes(1);
   });
 
-  it("releases the host watch offscreen and disconnects observation on unmount", () => {
+  it("releases the host watch offscreen and disconnects observation on unmount", async () => {
     resetLivePreviewStoreForTests();
     const client = mockClient();
     const observe = vi.fn();
@@ -90,19 +90,25 @@ describe("LivePreviewPane", () => {
 
     reportVisibility(false);
     flush();
-    expect(client.watchPreview).toHaveBeenNthCalledWith(2, "sess", { page_id: "page-1", watching: false });
+    await vi.waitFor(() =>
+      expect(client.watchPreview).toHaveBeenNthCalledWith(2, "sess", { page_id: "page-1", watching: false }),
+    );
     expect(screen.getByAltText("Demo")).toBeTruthy();
 
     reportVisibility(true);
     flush();
-    expect(client.watchPreview).toHaveBeenNthCalledWith(3, "sess", { page_id: "page-1", watching: true });
+    await vi.waitFor(() =>
+      expect(client.watchPreview).toHaveBeenNthCalledWith(3, "sess", { page_id: "page-1", watching: true }),
+    );
     apply("action", 3);
     flush();
     expect(client.watchPreview).toHaveBeenCalledTimes(3);
 
     view.unmount();
     expect(disconnect).toHaveBeenCalledOnce();
-    expect(client.watchPreview).toHaveBeenNthCalledWith(4, "sess", { page_id: "page-1", watching: false });
+    await vi.waitFor(() =>
+      expect(client.watchPreview).toHaveBeenNthCalledWith(4, "sess", { page_id: "page-1", watching: false }),
+    );
   });
 
   it("retains the final frame at the same invocation without reacquiring a watch", () => {
