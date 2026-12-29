@@ -95,6 +95,32 @@ func TestRulesUpgradeRewritesCandidateRulesAndNamesTheRest(t *testing.T) {
 	}
 }
 
+func TestRulesUpgradeRefusesMultiDocumentFileWithoutModifyingBytes(t *testing.T) {
+	dir := t.TempDir()
+	multiPath := filepath.Join(dir, "MULTI.yaml")
+	leadingPath := filepath.Join(dir, "LEADING.yaml")
+	multiBody := "oar: '1.0'\nid: FIRST\nkind: policy\nanchor: tool.rejected\neffect: warn\n---\noar: '1.0'\nid: SECOND\nkind: policy\nanchor: tool.rejected\neffect: block\n"
+	leadingBody := "---\noar: '1.0'\nid: LEADING\nkind: policy\nanchor: tool.rejected\neffect: warn\n"
+	testutil.FailErr(t, "write MULTI.yaml", os.WriteFile(multiPath, []byte(multiBody), 0o600))
+	testutil.FailErr(t, "write LEADING.yaml", os.WriteFile(leadingPath, []byte(leadingBody), 0o600))
+
+	var out bytes.Buffer
+	err := runRulesUpgrade([]string{multiPath, leadingPath}, &out)
+	if err == nil || !strings.Contains(err.Error(), "MULTI.yaml") || !strings.Contains(err.Error(), "multiple YAML documents") {
+		t.Fatalf("err = %v, want multi-document refusal naming MULTI.yaml", err)
+	}
+	gotMulti, readErr := os.ReadFile(multiPath)
+	testutil.FailErr(t, "read MULTI.yaml", readErr)
+	if string(gotMulti) != multiBody {
+		t.Fatalf("MULTI.yaml was modified:\ngot:\n%s\nwant:\n%s", gotMulti, multiBody)
+	}
+	gotLeading, readErr := os.ReadFile(leadingPath)
+	testutil.FailErr(t, "read LEADING.yaml", readErr)
+	if !strings.Contains(string(gotLeading), `spec_version: "1.0"`) || !strings.Contains(string(gotLeading), "on: tool.rejected") {
+		t.Fatalf("LEADING.yaml was not upgraded:\n%s", gotLeading)
+	}
+}
+
 func TestWriteRulesTestTextRedactsDetailAndPreservesRuleSummaries(t *testing.T) {
 	const bearerSecret = "tok_c5_rules_bearer_3322"
 	const keySecret = "sk_c5_rules_apikey_2211"
