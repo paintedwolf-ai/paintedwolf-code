@@ -438,6 +438,99 @@ func TestFollowBacklogBoundaryWithPartialLineAndAppendWhileDraining(t *testing.T
 	})
 }
 
+type followPathSpec struct {
+	name      string
+	file      string
+	subcmd    string
+	makeLine  func(i int) string
+	countRows func(t *testing.T, raw string) int
+}
+
+func followPathSpecs() []followPathSpec {
+	return []followPathSpec{
+		{
+			name:   "llm",
+			file:   "llm-requests.jsonl",
+			subcmd: "llm",
+			makeLine: func(i int) string {
+				return fmt.Sprintf(`{"ts":"2026-12-28T10:00:%02dZ","session_id":"s%d","agent_type":"coordinator"}`+"\n", i%60, i)
+			},
+			countRows: func(t *testing.T, raw string) int {
+				return len(decodeJSONLLines[logview.LLMRecord](t, raw))
+			},
+		},
+		{
+			name:   "http",
+			file:   "http-requests.jsonl",
+			subcmd: "http",
+			makeLine: func(i int) string {
+				return fmt.Sprintf(`{"ts":"2026-12-28T10:00:%02dZ","method":"GET","path":"/rec-%d","status":200,"duration_ms":1}`+"\n", i%60, i)
+			},
+			countRows: func(t *testing.T, raw string) int {
+				return len(decodeJSONLLines[logview.HTTPRecord](t, raw))
+			},
+		},
+	}
+}
+
+func TestFollowLiveBacklogDrainsAllChunksBeforeIdleWait(t *testing.T) {
+	isolateLogsEnv(t)
+	origBytes, origRecs, origHook := followChunkBytes, followChunkRecords, followOnBacklogChunk
+	t.Cleanup(func() {
+		followChunkBytes = origBytes
+		followChunkRecords = origRecs
+		followOnBacklogChunk = origHook
+	})
+	followChunkBytes = 4096
+	followChunkRecords = 1
+	followOnBacklogChunk = nil
+
+	for _, tc := range followPathSpecs() {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, tc.file)
+			appendLine(t, p, tc.makeLine(1))
+
+			var buf bytes.Buffer
+			idleWaits := 0
+			continueChecks := 0
+			rowsAtSecondIdleWait := 0
+
+			hooks := followHooks{
+				shouldContinue: func() bool {
+					continueChecks++
+					return true
+				},
+				waitIdle: func() bool {
+					idleWaits++
+					if idleWaits == 1 {
+						// Append a 4-chunk live backlog after the initial extent is drained.
+						for i := 2; i <= 5; i++ {
+							appendLine(t, p, tc.makeLine(i))
+						}
+						return true
+					}
+					rowsAtSecondIdleWait = tc.countRows(t, buf.String())
+					return false
+				},
+			}
+
+			if err := runWithFollowHooks(&buf, hooks, "pw-logs", []string{tc.subcmd, "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
+				t.Fatalf("runWithFollowHooks %s live backlog: %v", tc.name, err)
+			}
+			if idleWaits != 2 {
+				t.Fatalf("idleWaits = %d, want 2 (1 after initial extent, 1 after full live backlog)", idleWaits)
+			}
+			if rowsAtSecondIdleWait != 5 {
+				t.Fatalf("rows emitted before first post-append idle wait = %d, want 5", rowsAtSecondIdleWait)
+			}
+			if continueChecks < 3 {
+				t.Fatalf("continueChecks = %d, want >= 3 between live chunks", continueChecks)
+			}
+		})
+	}
+}
+
 func TestFollowContinuouslyGrowingInputFlushesAndCancelsPromptly(t *testing.T) {
 	isolateLogsEnv(t)
 	origBytes, origRecs, origHook := followChunkBytes, followChunkRecords, followOnBacklogChunk
@@ -450,55 +543,101 @@ func TestFollowContinuouslyGrowingInputFlushesAndCancelsPromptly(t *testing.T) {
 	followChunkRecords = 1
 	followOnBacklogChunk = nil
 
-	for _, tc := range []struct {
-		name     string
-		file     string
-		subcmd   string
-		makeLine func(i int) string
-	}{
-		{
-			name:   "llm",
-			file:   "llm-requests.jsonl",
-			subcmd: "llm",
-			makeLine: func(i int) string {
-				return fmt.Sprintf(`{"ts":"2026-12-28T10:00:0%dZ","session_id":"s%d","agent_type":"coordinator"}`+"\n", i, i)
-			},
-		},
-		{
-			name:   "http",
-			file:   "http-requests.jsonl",
-			subcmd: "http",
-			makeLine: func(i int) string {
-				return fmt.Sprintf(`{"ts":"2026-12-28T10:00:0%dZ","method":"GET","path":"/grow-%d","status":200,"duration_ms":1}`+"\n", i, i)
-			},
-		},
-	} {
+	for _, tc := range followPathSpecs() {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			p := filepath.Join(dir, tc.file)
-			// Pre-seed 5 lines so st.More is always true on each 1-record live chunk,
-			// and keep appending another line on every wait() check.
-			for i := 1; i <= 5; i++ {
-				appendLine(t, p, tc.makeLine(i))
-			}
+			appendLine(t, p, tc.makeLine(1))
+
 			var buf bytes.Buffer
-			nextID := 6
+			nextID := 2
+			idleWaits := 0
+			initialLen := 0
 			flushedLens := make([]int, 0, 3)
-			wait := func() bool {
-				// Output must already be flushed to buf before wait() is called.
-				flushedLens = append(flushedLens, buf.Len())
-				appendLine(t, p, tc.makeLine(nextID))
-				nextID++
-				return len(flushedLens) < 3
+
+			hooks := followHooks{
+				shouldContinue: func() bool {
+					// Output must already be flushed to buf before cancellation is checked.
+					flushedLens = append(flushedLens, buf.Len())
+					appendLine(t, p, tc.makeLine(nextID))
+					nextID++
+					return len(flushedLens) < 3
+				},
+				waitIdle: func() bool {
+					idleWaits++
+					if idleWaits == 1 {
+						initialLen = buf.Len()
+						// Seed multiple live chunks so st.More stays true while draining.
+						for range 3 {
+							appendLine(t, p, tc.makeLine(nextID))
+							nextID++
+						}
+						return true
+					}
+					return false
+				},
 			}
-			if err := runWithOptions(&buf, wait, "pw-logs", []string{tc.subcmd, "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
-				t.Fatalf("runWithOptions %s continuously growing: %v", tc.name, err)
+
+			if err := runWithFollowHooks(&buf, hooks, "pw-logs", []string{tc.subcmd, "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
+				t.Fatalf("runWithFollowHooks %s continuously growing: %v", tc.name, err)
+			}
+			if idleWaits != 1 {
+				t.Fatalf("idleWaits = %d, want 1 (must not sleep between live chunks while growing)", idleWaits)
 			}
 			if len(flushedLens) != 3 {
-				t.Fatalf("wait called %d times, want 3 (cancellation must not be postponed)", len(flushedLens))
+				t.Fatalf("shouldContinue called %d times, want 3 (cancellation must be observed between chunks)", len(flushedLens))
 			}
-			if flushedLens[0] == 0 || flushedLens[1] <= flushedLens[0] || flushedLens[2] <= flushedLens[1] {
-				t.Fatalf("flushed output lengths %v did not advance on each chunk", flushedLens)
+			if flushedLens[0] <= initialLen || flushedLens[1] <= flushedLens[0] || flushedLens[2] <= flushedLens[1] {
+				t.Fatalf("flushed output lengths %v (initial %d) did not advance on each live chunk", flushedLens, initialLen)
+			}
+		})
+	}
+}
+
+func TestFollowIdleFileSleepsInsteadOfSpinning(t *testing.T) {
+	isolateLogsEnv(t)
+	origBytes, origRecs, origHook := followChunkBytes, followChunkRecords, followOnBacklogChunk
+	t.Cleanup(func() {
+		followChunkBytes = origBytes
+		followChunkRecords = origRecs
+		followOnBacklogChunk = origHook
+	})
+	followChunkBytes = 4096
+	followChunkRecords = 1
+	followOnBacklogChunk = nil
+
+	for _, tc := range followPathSpecs() {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, tc.file)
+			appendLine(t, p, tc.makeLine(1))
+
+			var buf bytes.Buffer
+			idleWaits := 0
+			continueChecks := 0
+
+			hooks := followHooks{
+				shouldContinue: func() bool {
+					continueChecks++
+					return true
+				},
+				waitIdle: func() bool {
+					idleWaits++
+					return idleWaits < 4
+				},
+			}
+
+			if err := runWithFollowHooks(&buf, hooks, "pw-logs", []string{tc.subcmd, "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
+				t.Fatalf("runWithFollowHooks %s idle file: %v", tc.name, err)
+			}
+			if idleWaits != 4 {
+				t.Fatalf("idleWaits = %d, want 4 (idle file must sleep on each poll)", idleWaits)
+			}
+			if continueChecks != 0 {
+				t.Fatalf("continueChecks = %d, want 0 while file is idle", continueChecks)
+			}
+			if got := tc.countRows(t, buf.String()); got != 1 {
+				t.Fatalf("row count = %d, want 1", got)
 			}
 		})
 	}
