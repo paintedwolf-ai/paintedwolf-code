@@ -40,7 +40,6 @@ func findPreflightProbe(report wire.PreflightReport, id string) (wire.PreflightP
 }
 
 func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t *testing.T) {
-	testutil.SkipIfShort(t, "assembles the full app graph across two startups")
 	const apiToken = "test-extension-recovery-token"
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", apiToken)
