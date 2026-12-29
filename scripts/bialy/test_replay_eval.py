@@ -31,6 +31,59 @@ class ReplayEval(unittest.TestCase):
             "a",
         )
 
+    def test_score_enforces_skill_preload_margin_and_zero_limit(self):
+        c = Corpus({
+            "schema": SCHEMA,
+            "catalog_revision": "r1",
+            "surfaces": [],
+            "questions": {
+                "tools": {"load_at": 0.5, "options": {"command": "run"}},
+                "kind": {"confidence_floor": 0.5, "instructions": "", "options": {}},
+                "skills": {"list_at": 1.0, "preload_at": 3.0, "margin": 0.5, "roster_max": 6},
+            },
+            "tools": [{"name": "command", "description": "run", "card": "run"}],
+            "skills": [
+                {"name": "alpha", "description": "a", "card": "a"},
+                {"name": "beta", "description": "b", "card": "b"},
+            ],
+        })
+        example = {
+            "host": "coordinator",
+            "session": "s1",
+            "receipt": "r1",
+            "partial": False,
+            "state": {"user": "help", "host": "coordinator"},
+            "offered": {"floor": [], "loadable": ["command"]},
+            "labels": {
+                "kind": "chat",
+                "tools": [],
+                "requested_names": [],
+                "skills": ["alpha"],
+                "skill_scores": {"alpha": 4, "beta": 0},
+            },
+        }
+
+        class FakeEngine:
+            def __init__(self, scores):
+                self._scores = scores
+
+            def call(self, req):
+                if "candidates" in req:
+                    return {"scores": self._scores}
+                return {"answers": {"tools": {"probabilities": {"command": 0.1}}, "kind": {"choice": "chat", "confidence": 0.9}}}
+
+        close = replay_eval.score([example], FakeEngine([3.5, 3.2]), c, {"command": 10}, None, "consensus", timed=False)
+        self.assertEqual(close["skills"]["top1"], 0.0)
+        self.assertEqual(close["skills"]["judged"]["preload_rate"], 0.0)
+
+        zero_limit = replay_eval.score([example], FakeEngine([3.5, 1.0]), c, {"command": 10}, 0.0, "consensus", timed=False)
+        self.assertEqual(zero_limit["skills"]["top1"], 0.0)
+        self.assertEqual(zero_limit["skills"]["judged"]["preload_rate"], 0.0)
+
+        clear = replay_eval.score([example], FakeEngine([3.5, 2.9]), c, {"command": 10}, None, "consensus", timed=False)
+        self.assertEqual(clear["skills"]["top1"], 1.0)
+        self.assertEqual(clear["skills"]["judged"]["preload_rate"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

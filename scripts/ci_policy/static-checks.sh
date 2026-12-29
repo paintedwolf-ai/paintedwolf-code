@@ -15,11 +15,14 @@ elif [[ -n "${go_files}" ]]; then
     echo 'failed to filter Go file list' >&2
     status=1
   elif [[ -n "${filtered}" ]]; then
-    if ! unformatted="$(printf '%s\n' "${filtered}" | xargs gofmt -l)"; then
-      echo 'gofmt failed' >&2
-      status=1
-    elif [[ -n "${unformatted}" ]]; then
+    gofmt_rc=0
+    unformatted="$(printf '%s\n' "${filtered}" | xargs gofmt -l)" || gofmt_rc=$?
+    if [[ -n "${unformatted}" ]]; then
       printf 'not gofmt formatted:\n%s\n' "${unformatted}" >&2
+      status=1
+    fi
+    if (( gofmt_rc != 0 )); then
+      echo 'gofmt failed' >&2
       status=1
     fi
   fi

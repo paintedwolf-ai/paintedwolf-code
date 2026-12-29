@@ -58,6 +58,18 @@ class Items(unittest.TestCase):
         self.assertEqual(items[0]["target"], [1.0, 0.0])
         self.assertEqual(items[1]["label"], ["answer", "build"].index("build"))
 
+    def test_evaluate_refuses_validation_without_usable_labels(self):
+        import contextlib
+        from unittest import mock
+
+        class DummyModel:
+            def eval(self):
+                pass
+
+        with mock.patch.object(train.torch, "no_grad", contextlib.nullcontext, create=True):
+            with self.assertRaisesRegex(ValueError, "no usable labels"):
+                train.evaluate(DummyModel(), [], "cpu", ("tools",))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,6 +98,7 @@ class StaticStages(unittest.TestCase):
             cases = [
                 ('ls-files-error', '#!/bin/sh\nif [ "$1" = ls-files ]; then exit 2; fi\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n', '#!/bin/sh\nexit 0\n'),
                 ('gofmt-error', '#!/bin/sh\nif [ "$1" = ls-files ]; then echo lycaon/a.go; exit 0; fi\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n', '#!/bin/sh\nexit 2\n'),
+                ('gofmt-error-with-unformatted', '#!/bin/sh\nif [ "$1" = ls-files ]; then echo lycaon/a.go; exit 0; fi\nif [ "$1" = grep ]; then exit 1; fi\nexit 0\n', '#!/bin/sh\necho lycaon/other.go\nexit 2\n'),
                 ('grep-error', '#!/bin/sh\nif [ "$1" = grep ]; then exit 2; fi\nexit 0\n', '#!/bin/sh\nexit 0\n'),
             ]
             for name, git_script, gofmt_script in cases:
@@ -111,3 +112,6 @@ class StaticStages(unittest.TestCase):
                     result = subprocess.run(['bash', 'scripts/ci_policy/static-checks.sh'], cwd=root, env=env, text=True, capture_output=True)
                     self.assertNotEqual(result.returncode, 0, f'{name} should fail')
                     self.assertEqual((root / 'calls').read_text().splitlines(), ['called'])
+                    if name == 'gofmt-error-with-unformatted':
+                        self.assertIn('lycaon/other.go', result.stderr)
+                        self.assertIn('gofmt failed', result.stderr)

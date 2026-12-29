@@ -161,6 +161,21 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
             sidecar.stop()
 
 
+EXPLICIT_OUTAGE_WATCH_STATES = frozenset({"faulted", "unwatched"})
+
+
+def outage_observed_in_polls(during_samples: list[dict[str, object]]) -> tuple[bool, bool, bool]:
+    """Return (valid_polls, remained_live_all_5s, outage_detected) using only explicit outage states."""
+    valid_during_polls = bool(during_samples) and all(
+        s.get("status") == 200 and s.get("watch_state") is not None for s in during_samples
+    )
+    remained_live_all_5s = valid_during_polls and all(s.get("watch_state") == "live" for s in during_samples)
+    outage_detected = valid_during_polls and any(
+        s.get("watch_state") in EXPLICIT_OUTAGE_WATCH_STATES for s in during_samples
+    )
+    return valid_during_polls, remained_live_all_5s, outage_detected
+
+
 def run_linux_mountinfo_unmount_check(engine_bin: Path, d1_worktree: Path, harness_root: Path) -> dict[str, object]:
     """Decision 026 §2: Verify /proc/<sidecar_pid>/mountinfo sees real unmount, poll watch.state for 5s, and prove post-remount SSE write."""
     inner = r"""
@@ -236,9 +251,10 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
 
         subprocess.run(["umount", "-l", str(mnt)], check=False)
 
-        valid_during_polls = all(s["status"] == 200 and s["watch_state"] is not None for s in during_samples)
+        explicit_outage_states = {"faulted", "unwatched"}
+        valid_during_polls = bool(during_samples) and all(s["status"] == 200 and s["watch_state"] is not None for s in during_samples)
         remained_live_all_5s = valid_during_polls and all(s["watch_state"] == "live" for s in during_samples)
-        outage_detected = valid_during_polls and any(s["watch_state"] != "live" for s in during_samples)
+        outage_detected = valid_during_polls and any(s["watch_state"] in explicit_outage_states for s in during_samples)
         passed = bool(mi_before and not mi_during and mi_after) and bound and outage_detected
         passed = passed and (400 <= read_during.status < 600) and (400 <= browse_during.status < 600) and read_after.status == 200
         passed = passed and sse_ready and post_remount_sse_observed
@@ -327,6 +343,10 @@ def main(argv: list[str] | None = None) -> int:
             args.d1_commit,
             "--d1-tree",
             args.d1_tree,
+            "--rg-bin",
+            args.rg_bin,
+            "--repo-root",
+            str(harness_root),
             "--out-dir",
             ".",
         ],

@@ -173,6 +173,58 @@ class Export(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unquantized"):
                 convert(self.args)
 
+    def test_resumed_export_refuses_disagreeing_existing_behavior_json(self):
+        import export as merge_export
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model_dir = root / "base"
+            run_dir = root / "run"
+            out_dir = root / "out"
+            staged = out_dir / ".stage-prev"
+            (model_dir).mkdir(parents=True)
+            (model_dir / "config.json").write_text("{}")
+            (run_dir / "adapter").mkdir(parents=True)
+            (run_dir / "adapter" / "a.bin").write_bytes(b"a")
+            (out_dir / "model").mkdir(parents=True)
+            (out_dir / "model" / "chat_template.jinja").write_text(self.template)
+            staged.mkdir(parents=True)
+            (staged / "behavior.json").write_text(json.dumps({"prompts": [{"name": "checked"}]}))
+            (staged / "parity.safetensors").write_bytes(b"stub")
+            (out_dir / "behavior.json").write_text(json.dumps({"prompts": [{"name": "stale"}]}))
+            result = {
+                "schema": "pw-custom-run/2",
+                "base_model": {"inventory": inventory(model_dir)},
+                "adapter": inventory(run_dir / "adapter"),
+                "rendering": {"template_sha256": template_sha256(self.template)},
+            }
+            (run_dir / "result.json").write_text(json.dumps(result))
+            (out_dir / "inputs.json").write_text(json.dumps({
+                "model": inventory(model_dir),
+                "run": file_digest(run_dir / "result.json"),
+                "adapter": result["adapter"],
+            }))
+            (out_dir / "stage.json").write_text(json.dumps({
+                "directory": staged.name,
+                "files": inventory(staged),
+                "merge_logit_difference": 0.0,
+            }))
+            fake_torch = MagicMock()
+            fake_torch.no_grad.return_value.__enter__.return_value = None
+            fake_torch.no_grad.return_value.__exit__.return_value = None
+            fake_transformers = MagicMock()
+            fake_safetensors = MagicMock()
+            fake_safetensors.load_file.return_value = {"logits": MagicMock(), "ids": MagicMock()}
+            with patch.dict(sys.modules, {
+                "torch": fake_torch,
+                "transformers": fake_transformers,
+                "peft": MagicMock(),
+                "safetensors.torch": fake_safetensors,
+            }):
+                with self.assertRaisesRegex(ValueError, "behavior.json"):
+                    merge_export.export(model_dir, run_dir, out_dir, resume=True)
+
 
 if __name__ == "__main__":
     unittest.main()

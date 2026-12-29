@@ -685,6 +685,10 @@ def run_k07_sidecar(
                 continue
 
             snap1 = _wait_root_snapshot(config_dir, wdir, min_count=1, max_wait_s=3.0)
+            if not snap1.get("latest_snapshot_id"):
+                report.record_blocked("pre-edit snapshot missing before edit", extra={"instance": idx})
+                shutil.rmtree(wdir, ignore_errors=True)
+                continue
             chunks1 = set(snap1["chunk_ids"])  # type: ignore[arg-type]
 
             # Small edit and re-walk
@@ -780,6 +784,9 @@ def run_k07_sidecar(
                 snap_final = snap1
                 chunks_final = chunks1
                 if emode == "small_edit":
+                    if not snap1.get("latest_snapshot_id"):
+                        report.record_edge(ename, False, {"reason": "pre-edit snapshot missing before edit"}, blocked=True)
+                        continue
                     (edir / "src/main.go").write_text("package main // v2\n", encoding="utf-8")
                     try:
                         _ = driver.list_source_walk(pid, limit=50)

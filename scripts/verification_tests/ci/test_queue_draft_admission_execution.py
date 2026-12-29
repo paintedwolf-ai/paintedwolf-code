@@ -13,7 +13,7 @@ from ci_policy.queue_batching.selection import PREFIX
 
 SHA = 'a' * 40
 OTHER = 'b' * 40
-RUN = {'id': 7, 'head_branch': 'gh-readonly-queue/main/pr-12-abc', 'html_url': 'https://example.test/run'}
+RUN = {'id': 7, 'head_branch': 'gh-readonly-queue/main/pr-12-abc', 'html_url': 'https://example.test/run', 'created_at': '2026-10-01T12:01:00Z'}
 
 
 def pull(**changes):
@@ -145,7 +145,7 @@ class QueuedDraftTests(unittest.TestCase):
 
 
 class QueueRemovalTests(unittest.TestCase):
-    def notify(self, runs, jobs):
+    def notify(self, runs, jobs, *, reason='CI_FAILURE', enqueued_at='2026-10-01T12:00:00Z'):
         posted = []
 
         def api(path, method='GET', body=None):
@@ -154,7 +154,7 @@ class QueueRemovalTests(unittest.TestCase):
                 return None
             return {'workflow_runs': runs}
         with patch.object(queue_removal, 'api', api), patch.object(queue_removal, 'pages', lambda *_: jobs):
-            return queue_removal.notify('o/r', 12), posted
+            return queue_removal.notify('o/r', 12, reason=reason, enqueued_at=enqueued_at), posted
 
     def test_failed_group_names_its_lanes_and_run(self):
         other = {**RUN, 'id': 8, 'head_branch': 'gh-readonly-queue/main/pr-123-def'}
@@ -170,36 +170,59 @@ class QueueRemovalTests(unittest.TestCase):
         self.assertEqual(self.notify([RUN], [{'name': 'lint', 'conclusion': 'success'}]), (False, []))
         self.assertEqual(self.notify([], []), (False, []))
 
-    def test_manual_withdrawal_does_not_comment_on_old_failed_stay(self):
-        posted = []
-        def api(path, method='GET', body=None):
-            if method == 'POST':
-                posted.append((path, body['body']))
-                return None
-            return {'workflow_runs': [RUN]}
-        with patch.object(queue_removal, 'api', api), \
-                patch.object(queue_removal, 'pages', lambda *_: [{'name': 'lint', 'conclusion': 'failure'}]):
-            self.assertFalse(queue_removal.notify('o/r', 12, reason='MANUAL'))
-        self.assertEqual(posted, [])
+    def test_entrypoint_uses_real_github_dequeued_schema_and_timeline(self):
+        import json
+        import tempfile
+        from pathlib import Path
 
-    def test_stale_merge_group_before_current_stay_is_ignored(self):
-        old_run = {**RUN, 'created_at': '2026-10-01T12:00:00Z'}
+        jobs = [{'name': 'lint', 'conclusion': 'failure'}, {'name': 'native', 'conclusion': 'timed_out'}]
+        old_run = {**RUN, 'id': 7, 'created_at': '2026-10-01T12:00:00Z'}
         new_run = {**RUN, 'id': 99, 'created_at': '2026-10-01T12:06:00Z'}
-        posted = []
-        def api_with(runs):
+
+        def run_entry(reason, timeline_times, runs):
+            posted = []
+
             def api(path, method='GET', body=None):
+                if path == 'graphql':
+                    return {'data': {'repository': {'pullRequest': {'timelineItems': {
+                        'nodes': [{'createdAt': ts} for ts in timeline_times],
+                    }}}}}
                 if method == 'POST':
                     posted.append((path, body['body']))
                     return None
                 return {'workflow_runs': runs}
-            return api
-        jobs = [{'name': 'lint', 'conclusion': 'failure'}]
-        with patch.object(queue_removal, 'api', api_with([old_run])), patch.object(queue_removal, 'pages', lambda *_: jobs):
-            self.assertFalse(queue_removal.notify('o/r', 12, reason='CHECKS_FAILED', enqueued_at='2026-10-01T12:05:00Z'))
-        self.assertEqual(posted, [])
-        with patch.object(queue_removal, 'api', api_with([new_run, old_run])), patch.object(queue_removal, 'pages', lambda *_: jobs):
-            self.assertTrue(queue_removal.notify('o/r', 12, reason='CHECKS_FAILED', enqueued_at='2026-10-01T12:05:00Z'))
+
+            with tempfile.TemporaryDirectory() as directory:
+                event_file = Path(directory) / 'event.json'
+                event_file.write_text(json.dumps({
+                    'action': 'dequeued',
+                    'reason': reason,
+                    'pull_request': {'number': 12, 'updated_at': '2026-10-01T12:10:00Z'},
+                }))
+                with patch.object(queue_removal, 'api', api), patch.object(queue_removal, 'pages', lambda *_: jobs):
+                    result = queue_removal.main(str(event_file), 'o/r')
+            return result, posted
+
+        # CI_FAILURE in current stay -> 1 comment.
+        ok, posted = run_entry('CI_FAILURE', ['2026-10-01T11:55:00Z', '2026-10-01T12:05:00Z'], [new_run, old_run])
+        self.assertTrue(ok)
         self.assertEqual(len(posted), 1)
+        self.assertIn('`lint` failed', posted[0][1])
+
+        # CI_TIMEOUT still names only failed jobs -> 1 comment.
+        ok_to, posted_to = run_entry('CI_TIMEOUT', ['2026-10-01T12:05:00Z'], [new_run])
+        self.assertTrue(ok_to)
+        self.assertEqual(len(posted_to), 1)
+        self.assertNotIn('native', posted_to[0][1])
+
+        # MANUAL removal -> 0 comments.
+        self.assertEqual(run_entry('MANUAL', ['2026-10-01T12:05:00Z'], [new_run]), (False, []))
+
+        # Failed merge group from an earlier stay -> 0 comments.
+        self.assertEqual(run_entry('CI_FAILURE', ['2026-10-01T12:05:00Z'], [old_run]), (False, []))
+
+        # No stay start time on timeline -> 0 comments.
+        self.assertEqual(run_entry('CI_FAILURE', [], [new_run]), (False, []))
 
 
 class MaintenancePublishTests(unittest.TestCase):

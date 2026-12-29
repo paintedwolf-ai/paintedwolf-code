@@ -97,31 +97,33 @@ class Partition(unittest.TestCase):
                 def eval(self):
                     pass
 
-            with self.assertRaisesRegex(ValueError, "no usable labels"):
-                train_rerank.evaluate(DummyModel(), [], "cpu")
+            with self.subTest("empty_validation_labels"):
+                with self.assertRaisesRegex(ValueError, "no usable labels"):
+                    train_rerank.evaluate(DummyModel(), [], "cpu")
 
-            with tempfile.TemporaryDirectory() as directory:
-                out = Path(directory) / "head.safetensors"
-                metrics = Path(directory) / "metrics.json"
-                args = argparse.Namespace(label="code-rank", model="m", metrics=str(metrics))
+            with self.subTest("model_saved_before_metrics"):
+                with tempfile.TemporaryDirectory() as directory:
+                    out = Path(directory) / "head.safetensors"
+                    metrics = Path(directory) / "metrics.json"
+                    args = argparse.Namespace(label="code-rank", model="m", metrics=str(metrics))
 
-                def fail_save(*a, **kw):
-                    raise OSError("disk full")
+                    def fail_save(*a, **kw):
+                        raise OSError("disk full")
 
-                train_rerank.headfile.save = fail_save
-                with self.assertRaises(OSError):
+                    train_rerank.headfile.save = fail_save
+                    with self.assertRaises(OSError):
+                        train_rerank.save_best(out, DummyModel(), args, 1, 512, 0.4, 0.7, 0.2, 10, 2)
+                    self.assertFalse(metrics.exists())
+
+                    order = []
+
+                    def ok_save(*a, **kw):
+                        order.append(("save", metrics.exists()))
+
+                    train_rerank.headfile.save = ok_save
                     train_rerank.save_best(out, DummyModel(), args, 1, 512, 0.4, 0.7, 0.2, 10, 2)
-                self.assertFalse(metrics.exists())
-
-                order = []
-
-                def ok_save(*a, **kw):
-                    order.append(("save", metrics.exists()))
-
-                train_rerank.headfile.save = ok_save
-                train_rerank.save_best(out, DummyModel(), args, 1, 512, 0.4, 0.7, 0.2, 10, 2)
-                self.assertEqual(order, [("save", False)])
-                self.assertTrue(metrics.exists())
+                    self.assertEqual(order, [("save", False)])
+                    self.assertTrue(metrics.exists())
 
 
 if __name__ == "__main__":
