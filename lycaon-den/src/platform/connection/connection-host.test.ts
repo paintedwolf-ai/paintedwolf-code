@@ -63,9 +63,12 @@ it("keeps a late handshake after clear from clearing a newer connection's handsh
   resolveFirst({
     host_id: "h1",
     boot_id: "b1",
-    version: "1.0.0",
+    host_public_key: "pk-1",
+    product_version: "1.0.0",
     contract_version: "1",
-  } as Awaited<ReturnType<LycaonClient["getHost"]>>);
+    caller: { id: "owner-1", role: "owner" },
+    capabilities: [],
+  });
   await expect(firstHandshake).rejects.toThrow("Backend connection changed.");
   expect(host.handshakeInFlight).toBe(true);
 });

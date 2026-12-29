@@ -213,8 +213,9 @@ export function SidebarScopePicker(props: Props) {
   const availability = createMemo(() => ({ chatSelected: selectedChat() != null, commitAvailable: commitAvailable() }));
   const offered = (scope: ReviewLensScope) => reviewScopeAvailable(scope, availability());
 
+  const activeClient = createMemo(() => props.client);
   const pinsLoadOp = new LatestOperation({
-    current: () => ({ client: props.client, projectId: props.projectId.trim() }),
+    current: () => ({ client: activeClient(), projectId: props.projectId.trim() }),
     equals: (a, b) => a.client === b.client && a.projectId === b.projectId,
   });
   onCleanup(() => pinsLoadOp.invalidate());

@@ -94,6 +94,13 @@ export class OperationScope<TTarget = void> {
     if (hadAlive) this.#onIdle?.();
   }
 
+  /** Atomically invalidates prior tokens and captures a fresh one without firing `onIdle`. */
+  replace(): OperationToken {
+    this.#epoch += 1;
+    this.#alive = 0;
+    return this.capture();
+  }
+
   inFlight(): boolean {
     return this.#alive > 0;
   }
@@ -120,8 +127,7 @@ export class LatestOperation<TTarget = void> {
   }
 
   begin(): OperationToken {
-    this.#scope.invalidate();
-    return this.#scope.capture();
+    return this.#scope.replace();
   }
 
   invalidate(): void {
@@ -157,12 +163,13 @@ export class KeyedOperationScope<TKey, TTarget = void> {
   capture(key: TKey): OperationToken {
     let scope = this.#scopes.get(key);
     if (!scope) {
-      scope = new OperationScope(this.#targetForKey?.(key), () => {
-        if (this.#scopes.get(key) === scope && !scope.inFlight()) {
+      const created = new OperationScope(this.#targetForKey?.(key), () => {
+        if (this.#scopes.get(key) === created && !created.inFlight()) {
           this.#scopes.delete(key);
         }
       });
-      this.#scopes.set(key, scope);
+      this.#scopes.set(key, created);
+      scope = created;
     }
     return scope.capture();
   }
@@ -216,12 +223,13 @@ export class KeyedLatestOperation<TKey, TTarget = void> {
   begin(key: TKey): OperationToken {
     let op = this.#operations.get(key);
     if (!op) {
-      op = new LatestOperation(this.#targetForKey?.(key), () => {
-        if (this.#operations.get(key) === op && !op.inFlight()) {
+      const created = new LatestOperation(this.#targetForKey?.(key), () => {
+        if (this.#operations.get(key) === created && !created.inFlight()) {
           this.#operations.delete(key);
         }
       });
-      this.#operations.set(key, op);
+      this.#operations.set(key, created);
+      op = created;
     }
     return op.begin();
   }

@@ -620,7 +620,7 @@ describe("the scope picker", () => {
     await Promise.resolve();
     flush();
 
-    expect(screen.getByTestId("sidebar-scope-pin-pin-new")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-scope-opt-pin-pin-new")).toBeTruthy();
     expect(screen.queryByTestId("sidebar-scope-pins-empty")).toBeNull();
   });
 });
