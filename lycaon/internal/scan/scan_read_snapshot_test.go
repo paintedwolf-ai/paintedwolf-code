@@ -49,16 +49,16 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			if got.CompletedAt != nil {
 				t.Errorf("%s: running scan has CompletedAt=%v", label, got.CompletedAt)
 			}
-			if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || got.FindingsStored > 0 || len(got.Findings) > 0 {
-				t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%d findings=%d",
+			if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || (got.FindingsStored != nil && *got.FindingsStored > 0) || len(got.Findings) > 0 {
+				t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%v findings=%d",
 					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored, len(got.Findings))
 			}
 		case api.CodeScanStatusComplete:
 			if got.CompletedAt == nil {
 				t.Errorf("%s: complete scan missing CompletedAt", label)
 			}
-			if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored != 2 {
-				t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%d",
+			if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored == nil || *got.FindingsStored != 2 {
+				t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%v",
 					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored)
 			}
 		default:
