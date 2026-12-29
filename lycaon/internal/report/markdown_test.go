@@ -88,6 +88,8 @@ type drawnText struct {
 	text   string
 	style  fontstyle.Type
 	color  *props.Color
+	x      float64
+	width  float64
 }
 
 type recordingProvider struct {
@@ -98,14 +100,19 @@ type recordingProvider struct {
 
 func (p *recordingProvider) CreateRow(float64)                                       {}
 func (p *recordingProvider) CreateCol(float64, float64, *entity.Config, *props.Cell) {}
-func (p *recordingProvider) AddText(text string, _ *entity.Cell, prop *props.Text) {
+func (p *recordingProvider) AddText(text string, cell *entity.Cell, prop *props.Text) {
 	var st fontstyle.Type
 	var col *props.Color
 	if prop != nil {
 		st = prop.Style
 		col = prop.Color
 	}
-	p.drawn = append(p.drawn, drawnText{rowIdx: p.rowIdx, text: text, style: st, color: col})
+	var x, width float64
+	if cell != nil {
+		x = cell.X
+		width = cell.Width
+	}
+	p.drawn = append(p.drawn, drawnText{rowIdx: p.rowIdx, text: text, style: st, color: col, x: x, width: width})
 }
 
 func TestMdToBlocks_QuotePreservesBlockChildrenAndProseStyle(t *testing.T) {
@@ -205,6 +212,64 @@ func TestMdToBlocks_QuotePreservesBlockChildrenAndProseStyle(t *testing.T) {
 		}
 		prevRow = rr.rowIdx
 		pos = found + 1
+	}
+}
+
+func TestMdToBlocks_DeeplyNestedQuotesStayWithinPageAndKeepMarkerClear(t *testing.T) {
+	prefix := strings.Repeat("> ", 60)
+	md := strings.Join([]string{
+		prefix + "Deeply nested paragraph inside sixty quotes.",
+		strings.TrimSpace(prefix),
+		prefix + "- Deeply nested list item",
+	}, "\n")
+
+	blocks := mdToBlocks(testMeasurer(t), md)
+	if len(blocks) == 0 {
+		t.Fatal("want blocks from deeply nested quotes")
+	}
+
+	cfg := &entity.Config{MaxGridSize: gridSize}
+	sawParagraph := false
+	sawListRow := false
+	rowIdx := 0
+	for _, blk := range blocks {
+		for _, r := range blk.rows {
+			rowIdx++
+			rec := &recordingProvider{rowIdx: rowIdx}
+			r.row.SetConfig(cfg)
+			r.row.Render(rec, entity.Cell{Width: contentWidth, Height: r.height})
+
+			var markerEnd float64
+			hasMarker := false
+			firstItemStart := -1.0
+			for _, frag := range rec.drawn {
+				if frag.x < 0 || frag.x+frag.width > contentWidth+fragmentSlack+0.01 {
+					t.Fatalf("fragment %q drawn outside page width [0, %.2f]: x=%.2f end=%.2f",
+						frag.text, contentWidth, frag.x, frag.x+frag.width)
+				}
+				if strings.Contains(frag.text, "Deeply") && !hasMarker {
+					sawParagraph = true
+				}
+				if frag.text == "•" {
+					hasMarker = true
+					markerEnd = frag.x + frag.width - fragmentSlack
+				} else if hasMarker && firstItemStart < 0 {
+					firstItemStart = frag.x
+				}
+			}
+			if hasMarker {
+				sawListRow = true
+				if firstItemStart < 0 {
+					t.Fatal("list row had marker without item text")
+				}
+				if markerEnd >= firstItemStart {
+					t.Fatalf("list marker end %.2f overlaps item text start %.2f", markerEnd, firstItemStart)
+				}
+			}
+		}
+	}
+	if !sawParagraph || !sawListRow {
+		t.Fatalf("expected both paragraph (saw=%v) and list row (saw=%v) in deeply nested quote", sawParagraph, sawListRow)
 	}
 }
 

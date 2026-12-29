@@ -37,7 +37,7 @@ type mdRenderer struct {
 }
 
 func (r *mdRenderer) quoteOffset() float64 {
-	return float64(r.quoteDepth) * quoteIndent
+	return float64(min(r.quoteDepth, maxListDepth)) * quoteIndent
 }
 
 func (r *mdRenderer) children(parent ast.Node, depth int) []block {
