@@ -20,6 +20,7 @@ import { SETTINGS_SECTION, type ContextNavItemId } from "../../../shared/shell-v
 import { type SettingsStore } from "../../store/settings-store.ts";
 
 type SearchNavigationDependencies = Pick<ShellScope, "shell" | "recents" | "showProjects" | "projects" | "activeProject" | "setNav">
+  & Partial<Pick<ShellScope, "activeChat">>
   & Pick<ShellSearchState, "closeSearch"> & Pick<SessionNavigation, "openProject" | "resumeSession"> & {
   closeLauncher: () => void;
   settingsStore?: SettingsStore;
@@ -38,9 +39,18 @@ type SearchNavigationDependencies = Pick<ShellScope, "shell" | "recents" | "show
 export type ShellSearchNavigation = ReturnType<typeof createShellSearchNavigation>;
 
 export function createShellSearchNavigation({ shell, recents, closeSearch, closeLauncher, settingsStore,
-  showProjects, openProject, resumeSession, openWorkers, openWorklog, projects, activeProject, setNav,
+  showProjects, openProject, resumeSession, openWorkers, openWorklog, projects, activeProject, activeChat, setNav,
   attentionIndex, securityScannersFeatureOn, routeToStage, selectSettingsSection, openSettings,
   openStageWithPlacement, openConfiguration, goHome }: SearchNavigationDependencies) {
+  let navigationVisit = 0;
+  const isChatCurrent = (projectId: string, sessionId: string) => {
+    if (!activeChat) return true;
+    const chat = activeChat();
+    return chat?.projectId === projectId && chat?.sessionId === sessionId;
+  };
+  const isVisitCurrent = (visit: number, projectId: string, sessionId: string) =>
+    visit === navigationVisit && isChatCurrent(projectId, sessionId);
+
   const crossbarGotoTargets = createMemo(() => shellSearchTargets(
     projects.state.projects, recents.state.recents,
     attentionIndex(), activeProject(), securityScannersFeatureOn,
@@ -70,18 +80,22 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
       return;
     }
     if (target.kind === "project") {
+      navigationVisit += 1;
       openProject(target.projectId);
       return;
     }
     if (target.kind === "setting") {
+      navigationVisit += 1;
       openSettingFromGoto(target.settingId);
       return;
     }
     // Go-to jumps retain their routed return target.
     if (isContextNavItemId(target.surface)) {
+      navigationVisit += 1;
       openStageWithPlacement(target.surface, "routed");
       return;
     }
+    navigationVisit += 1;
     switch (target.surface) {
       case "context":
         routeToStage("context", openConfiguration);
@@ -102,6 +116,7 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
   };
 
   const navigateFromSearch = async (target: SearchNavTarget) => {
+    const visit = ++navigationVisit;
     closeSearch();
     if (!target.sessionId) {
       openProject(target.projectId);
@@ -130,13 +145,20 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
         { kind, stageSwitchDone: true },
       );
     }
+    const revealSessionId = target.sessionId;
+    if (!isVisitCurrent(visit, target.projectId, revealSessionId)) return;
     if (target.openWorklog) openWorklog();
     const reveal = target.reveal;
-    const revealSessionId = target.sessionId;
     if (reveal && revealSessionId) {
-      queueMicrotask(() =>
-        revealFromSearch(reveal, target.projectId, revealSessionId),
-      );
+      queueMicrotask(() => {
+        if (!isVisitCurrent(visit, target.projectId, revealSessionId)) return;
+        revealFromSearch(
+          reveal,
+          target.projectId,
+          revealSessionId,
+          () => isVisitCurrent(visit, target.projectId, revealSessionId),
+        );
+      });
     }
   };
 
@@ -144,7 +166,10 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
     reveal: NonNullable<SearchNavTarget["reveal"]>,
     projectId: string,
     sessionId: string,
+    isCurrent?: () => boolean,
   ) => {
+    const stillCurrent = isCurrent ?? (() => isChatCurrent(projectId, sessionId));
+    if (!stillCurrent()) return;
     if (reveal.worker) {
       openWorkers(reveal.worker.workerId, { scrollTo: "evidence" });
       return;
@@ -152,10 +177,10 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
     void revealChicklet(
       () => document.querySelector<HTMLElement>(".den-chat-stream"),
       { sessionId, anchor: reveal },
-      { timeoutMs: 6000 },
+      { timeoutMs: 6000, isCurrent: stillCurrent },
     ).then((revealed) => {
       // The chat is open either way; only the row is missing.
-      if (revealed) return;
+      if (revealed || !stillCurrent()) return;
       noticeReporterFor(sessionScope(projectId, sessionId)).reportError(
         clientNoticeError("transcript_row_gone"),
       );

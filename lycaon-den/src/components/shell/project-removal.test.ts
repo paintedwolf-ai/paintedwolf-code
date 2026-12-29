@@ -148,6 +148,76 @@ describe("project removal controller",()=>{
       expect.objectContaining({ force: true }),
     );
   });
+
+  it("completes deletion after failed assessment with a stable running command and shows it on re-review", async () => {
+    const f = setup();
+    const bg1: ProjectBackgroundProcess = {
+      process_id: "bg_1",
+      project_id: "p",
+      session_id: "s-1",
+      session_title: "Chat 1",
+      session_archived: false,
+      command: "python3 -m http.server 8000",
+      working_dir: ".",
+      started_at: "2026-10-30T12:00:00Z",
+      running: true,
+      ports: ["127.0.0.1:8000"],
+    };
+    f.client.assessProjectRemoval.mockRejectedValueOnce(new Error("assessment failed"));
+    f.client.listProjectBackgroundProcesses.mockResolvedValue({ processes: [bg1], revision: 1 });
+    let reviewCalls = 0;
+    f.review.mockImplementation(async () => {
+      reviewCalls += 1;
+      if (reviewCalls > 5) return null;
+      return [];
+    });
+    await f.remove("p");
+    expect(f.review).toHaveBeenCalledTimes(2);
+    expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
+    expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
+    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.retire).toHaveBeenCalledWith("p");
+  });
+
+  it("re-reviews updated running commands after failed assessment when the running set changes", async () => {
+    const f = setup();
+    const bg1: ProjectBackgroundProcess = {
+      process_id: "bg_1",
+      project_id: "p",
+      session_id: "s-1",
+      session_title: "Chat 1",
+      session_archived: false,
+      command: "python3 -m http.server 8000",
+      working_dir: ".",
+      started_at: "2026-10-30T12:00:00Z",
+      running: true,
+      ports: ["127.0.0.1:8000"],
+    };
+    const bg2: ProjectBackgroundProcess = {
+      ...bg1,
+      process_id: "bg_2",
+      command: "npm run dev",
+      ports: ["127.0.0.1:5173"],
+    };
+    f.client.assessProjectRemoval.mockRejectedValueOnce(new Error("assessment failed"));
+    f.client.listProjectBackgroundProcesses
+      .mockResolvedValueOnce({ processes: [bg1], revision: 1 })
+      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 })
+      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 });
+    let reviewCalls = 0;
+    f.review.mockImplementation(async () => {
+      reviewCalls += 1;
+      if (reviewCalls > 5) return null;
+      return [];
+    });
+    await f.remove("p");
+    expect(f.review).toHaveBeenCalledTimes(3);
+    expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
+    expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
+    expect(f.review).toHaveBeenNthCalledWith(3, null, "p", [bg1, bg2]);
+    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.retire).toHaveBeenCalledWith("p");
+  });
 });
 
 it("polls an accepted operation until settlement without retiring early", async () => {
