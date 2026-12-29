@@ -90,6 +90,10 @@ describe("GlobalSearchView requests", () => {
 
   it("stops automatic symbol_pending retries after 20 attempts and lets Continue searching resume", async () => {
     vi.useFakeTimers();
+    renderView("proj-a");
+    await vi.advanceTimersByTimeAsync(30_000);
+    searchMock.mockClear();
+
     searchMock.mockImplementation(async () => ({
       hits: [
         {
@@ -112,7 +116,6 @@ describe("GlobalSearchView requests", () => {
       issues: [{ executor: "code", reason: "symbol_pending", count: 1 }],
     }));
 
-    renderView("proj-a");
     paste("kind:symbol render");
     await vi.advanceTimersByTimeAsync(120_000);
 
