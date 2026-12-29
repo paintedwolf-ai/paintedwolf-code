@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,29 +31,20 @@ func TestValidateThinkingRequestUsesBoundCatalogRulesAcrossRuleChange(t *testing
 		Effort:     "high",
 	}
 
-	allowingRules := providerprofile.NewCatalogRules(
-		nil,
-		[]modelinfo.ThinkingRule{{
-			Models: []string{"bound-model"},
-			Style:  string(modelinfo.ThinkStyleEffortLevels),
-		}},
-		nil,
-		nil,
-	)
-	forbiddingRules := providerprofile.NewCatalogRules(
-		nil,
-		[]modelinfo.ThinkingRule{{
-			Models: []string{"bound-model"},
-			Style:  string(modelinfo.ThinkStyleNone),
-		}},
-		nil,
-		nil,
-	)
+	allowingThinking := []modelinfo.ThinkingRule{{
+		Models: []string{"bound-model"},
+		Style:  string(modelinfo.ThinkStyleEffortLevels),
+	}}
+	forbiddingThinking := []modelinfo.ThinkingRule{{
+		Models: []string{"bound-model"},
+		Style:  string(modelinfo.ThinkStyleNone),
+	}}
+
+	allowingRules := providerprofile.NewCatalogRules(nil, allowingThinking, nil, nil)
+	forbiddingRules := providerprofile.NewCatalogRules(nil, forbiddingThinking, nil, nil)
 
 	// Direction 1: bound rules allow effort; active rules later forbid it.
-	prev := providerprofile.ActiveCatalogRules()
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prev) })
-	providerprofile.PublishCatalogSnapshot(forbiddingRules)
+	providerprofiletest.Publish(t, nil, forbiddingThinking, nil, nil)
 
 	reqAllowed := modelcall.CompletionRequest{Model: "bound-model", CatalogRules: allowingRules}
 	if err := validateThinkingRequest(profile, entry, override, reqAllowed); err != nil {
@@ -60,7 +52,7 @@ func TestValidateThinkingRequestUsesBoundCatalogRulesAcrossRuleChange(t *testing
 	}
 
 	// Direction 2: bound rules forbid effort; active rules later allow it.
-	providerprofile.PublishCatalogSnapshot(allowingRules)
+	providerprofiletest.Publish(t, nil, allowingThinking, nil, nil)
 	reqForbidden := modelcall.CompletionRequest{Model: "bound-model", CatalogRules: forbiddingRules}
 	if err := validateThinkingRequest(profile, entry, override, reqForbidden); err == nil {
 		t.Fatal("bound forbidding rules accepted after active rules enabled thinking")

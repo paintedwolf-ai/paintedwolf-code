@@ -6,33 +6,24 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestOllamaRequestBudgetAdmissionUsesBoundCatalogRules(t *testing.T) {
-	thinkingRules := providerprofile.NewCatalogRules(
-		nil,
-		[]modelinfo.ThinkingRule{{
-			Models:   []string{"qwen-test"},
-			Style:    string(modelinfo.ThinkStyleBooleanThink),
-			AlwaysOn: true,
-		}},
-		nil,
-		nil,
-	)
-	plainRules := providerprofile.NewCatalogRules(
-		nil,
-		[]modelinfo.ThinkingRule{{
-			Models: []string{"qwen-test"},
-			Style:  string(modelinfo.ThinkStyleNone),
-		}},
-		nil,
-		nil,
-	)
+	thinkingDefs := []modelinfo.ThinkingRule{{
+		Models:   []string{"qwen-test"},
+		Style:    string(modelinfo.ThinkStyleBooleanThink),
+		AlwaysOn: true,
+	}}
+	plainDefs := []modelinfo.ThinkingRule{{
+		Models: []string{"qwen-test"},
+		Style:  string(modelinfo.ThinkStyleNone),
+	}}
 
-	prev := providerprofile.ActiveCatalogRules()
-	t.Cleanup(func() { providerprofile.PublishCatalogSnapshot(prev) })
+	thinkingRules := providerprofile.NewCatalogRules(nil, thinkingDefs, nil, nil)
+	plainRules := providerprofile.NewCatalogRules(nil, plainDefs, nil, nil)
 
 	p := New("ollama-test", "http://127.0.0.1:11434", "", []modelinfo.Entry{{
 		ID:        "qwen-test",
@@ -47,14 +38,14 @@ func TestOllamaRequestBudgetAdmissionUsesBoundCatalogRules(t *testing.T) {
 	}
 
 	// Compute budget under thinking rules as baseline.
-	providerprofile.PublishCatalogSnapshot(thinkingRules)
+	providerprofiletest.Publish(t, nil, thinkingDefs, nil, nil)
 	reqBoundThinking := baseReq
 	reqBoundThinking.CatalogRules = thinkingRules
 	wantThinkingBudget := p.RequestBudget(t.Context(), reqBoundThinking)
 
 	// Switch active rules to plain (no thinking) and verify bound request still
 	// admits identically to its bound rules.
-	providerprofile.PublishCatalogSnapshot(plainRules)
+	providerprofiletest.Publish(t, nil, plainDefs, nil, nil)
 	gotBoundThinking := p.RequestBudget(t.Context(), reqBoundThinking)
 	if gotBoundThinking.Output != wantThinkingBudget.Output {
 		t.Fatalf("bound thinking request output reserve = %d, want %d (active plain rules leaked into budget)", gotBoundThinking.Output, wantThinkingBudget.Output)
@@ -62,7 +53,7 @@ func TestOllamaRequestBudgetAdmissionUsesBoundCatalogRules(t *testing.T) {
 
 	reqBoundPlain := baseReq
 	reqBoundPlain.CatalogRules = plainRules
-	providerprofile.PublishCatalogSnapshot(thinkingRules)
+	providerprofiletest.Publish(t, nil, thinkingDefs, nil, nil)
 	gotBoundPlain := p.RequestBudget(t.Context(), reqBoundPlain)
 	if gotBoundPlain.Output == wantThinkingBudget.Output {
 		t.Fatalf("bound plain request output reserve = %d matched thinking reserve %d (active thinking rules leaked into budget)", gotBoundPlain.Output, wantThinkingBudget.Output)
