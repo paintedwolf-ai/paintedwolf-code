@@ -1,15 +1,14 @@
 package sizebudget
 
 import (
-	"os/exec"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func TestBasePolicyErrorsOnInvalidBaseCommit(t *testing.T) {
 	dir := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	gittest.Init(t, dir)
 	_, ok, _, err := BasePolicy(dir, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "policy.json", func([]byte) (Policy, error) {
 		return Policy{}, nil
 	})
