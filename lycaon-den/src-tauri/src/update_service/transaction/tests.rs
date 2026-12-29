@@ -555,7 +555,7 @@ fn automatic_exit_checks_capability_before_candidate_and_channel() {
     assert_eq!(empty.installation, before_installation);
     assert_eq!(empty.last_error, before_error);
 
-    // 2. Waiting staged update on matching channel still installs automatically.
+    // 2. Waiting staged update on matching channel with confirmation still installs automatically.
     let mut staged = fresh_state();
     let mut stable = super::super::tests::candidate("1.1.0");
     stable.channel = UpdateChannel::Stable;
@@ -564,12 +564,26 @@ fn automatic_exit_checks_capability_before_candidate_and_channel() {
     staged.installation = Installation::Staged;
     staged.staged_release_id = Some(stable.release_id.clone());
     staged.candidate = Some(stable.clone());
+    staged.offer_confirmed_at = Some(1_700_000_000);
     let selected = select_exit_candidate(&mut staged, false, true, Some(&dir))
         .unwrap()
         .expect("matching staged candidate should proceed");
     assert_eq!(selected.release_id, stable.release_id);
 
-    // 3. Staged update for a changed channel is still refused automatically.
+    // 3. Staged update on matching channel without confirmation is refused automatically.
+    let mut unconfirmed_staged = fresh_state();
+    unconfirmed_staged.automatic_updates_enabled = true;
+    unconfirmed_staged.installation = Installation::Staged;
+    unconfirmed_staged.staged_release_id = Some(stable.release_id.clone());
+    unconfirmed_staged.candidate = Some(stable);
+    unconfirmed_staged.offer_confirmed_at = None;
+    assert!(
+        select_exit_candidate(&mut unconfirmed_staged, false, true, Some(&dir))
+            .unwrap()
+            .is_none()
+    );
+
+    // 4. Staged update for a changed channel (even when confirmed) is still refused automatically.
     let mut preview_staged = fresh_state();
     let mut preview = super::super::tests::candidate("1.2.0-rc.1");
     preview.channel = UpdateChannel::Preview;
@@ -578,6 +592,7 @@ fn automatic_exit_checks_capability_before_candidate_and_channel() {
     preview_staged.installation = Installation::Staged;
     preview_staged.staged_release_id = Some(preview.release_id.clone());
     preview_staged.candidate = Some(preview);
+    preview_staged.offer_confirmed_at = Some(1_700_000_000);
     assert!(
         select_exit_candidate(&mut preview_staged, false, true, Some(&dir))
             .unwrap()
