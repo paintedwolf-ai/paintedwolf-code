@@ -576,6 +576,11 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 		PrincipalID: sessionID,
 	}
 	var accounted []string
+	defer func() {
+		if s.Accounted != nil && len(accounted) > 0 {
+			s.Accounted(sessionID, accounted)
+		}
+	}()
 	for _, jobID := range jobIDs {
 		jobID = strings.TrimSpace(jobID)
 		if jobID == "" {
@@ -593,9 +598,6 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 			return err
 		}
 		accounted = append(accounted, jobID)
-	}
-	if s.Accounted != nil {
-		s.Accounted(sessionID, accounted)
 	}
 	return nil
 }
