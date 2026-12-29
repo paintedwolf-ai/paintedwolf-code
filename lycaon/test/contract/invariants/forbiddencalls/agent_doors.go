@@ -327,7 +327,7 @@ var promptReader = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/coordinator", "internal/session", "internal/app/sessions", "internal/toolexecution") {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, "calls DeclaredReader")
 			}, target)
 		}
@@ -347,7 +347,7 @@ var promptReader = []invariants.Invariant{{
 			if invariants.Under(f, "internal/toolcontract", "internal/prompts") {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, "references toolcontract.ReachMarks")
 			}, reachMarksTarget)
 			if f.IsTest {

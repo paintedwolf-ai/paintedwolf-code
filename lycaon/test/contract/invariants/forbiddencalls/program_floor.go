@@ -239,7 +239,7 @@ var templates = []invariants.Invariant{{
 				r.Report("%s dot-imports pongoplain", f.Rel)
 			}
 			if !inside {
-				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 					if ref.Use != invariants.RefCall {
 						r.ReportAt(ref.Pos, "pongoplain.Compile used as a value; its arguments cannot be checked")
 						return

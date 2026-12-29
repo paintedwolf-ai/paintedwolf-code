@@ -260,7 +260,7 @@ var confineHelper = []invariants.Invariant{{
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "EnableAutoConfine"}
 		production := 0
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 				if f.IsTest {
 					r.ReportAt(ref.Pos, "a test enables automatic confinement")
 				} else {

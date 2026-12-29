@@ -241,6 +241,9 @@ func (p *handlerErrorProgram) resolveKeyReturns(out *keySet, common *ssa.CallCom
 		return
 	}
 	for _, target := range targets {
+		if len(target.Blocks) == 0 && target.Pkg != nil {
+			target.Pkg.Build()
+		}
 		if len(target.Blocks) == 0 {
 			out.unresolved[fmt.Sprintf("%s (returned by %s, which has no body)", p.position(common.Pos()), target)] = true
 			continue

@@ -8,18 +8,20 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
 func TestMain(m *testing.M) {
 	// Production readers consult the process's active catalog. The invariants judge
 	// the stock catalog, so it is active before any rule runs.
-	stock, err := promptrender.LoadStock(context.Background())
+	content, err := extpacks.DiscoverStockContent()
 	if err != nil {
 		println("invariants: load the stock catalog:", err.Error())
 		os.Exit(1)
 	}
-	extpacks.SetActive(stock.Catalog)
+	extpacks.SetActive(extpacks.Resolve(context.Background(), extpacks.ResolveInput{
+		Packs:   content,
+		Desired: extpacks.EmptyDesired(),
+	}))
 	code := m.Run()
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
@@ -61,6 +63,7 @@ func TestInvariants(t *testing.T) {
 		})
 	}
 	typedFamilies := map[string]bool{
+		"classification":     true,
 		"closure":            true,
 		"enum-closure":       true,
 		"error-text":         true,
@@ -76,13 +79,21 @@ func TestInvariants(t *testing.T) {
 		"vocab-sets":         true,
 		"vocab-type":         true,
 	}
+	// Run non-typed families first, then spec-sync (which builds a temporary
+	// SSA graph) before other typed families accumulate test AST and
+	// tree-sitter caches.
 	for _, family := range families {
-		if typedFamilies[family.Name] {
+		if !typedFamilies[family.Name] {
 			runFamily(family)
 		}
 	}
 	for _, family := range families {
-		if !typedFamilies[family.Name] {
+		if family.Name == "spec-sync" {
+			runFamily(family)
+		}
+	}
+	for _, family := range families {
+		if typedFamilies[family.Name] && family.Name != "spec-sync" {
 			runFamily(family)
 		}
 	}

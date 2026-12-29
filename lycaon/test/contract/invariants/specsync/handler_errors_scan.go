@@ -208,11 +208,11 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 		}
 	}
 
-	hasErrorType := func(pkg *invariants.TypedPackage) bool {
+	isErrorPkg := func(pkg *invariants.TypedPackage) bool {
 		if pkg == nil || pkg.Types == nil || !tree.inScope(pkg.Path) || !reachable[pkg.Path] {
 			return false
 		}
-		if strings.HasPrefix(pkg.Path, tree.httpLayer) || detailsHelperPkgs[pkg.Path] {
+		if strings.HasPrefix(pkg.Path, tree.httpLayer) {
 			return true
 		}
 		if tree.codeType == "" && tree.errorBody == "" {
@@ -222,6 +222,12 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 			return false
 		}
 		return packageMentionsType(pkg, tree.codeType, tree.errorBody)
+	}
+	hasErrorType := func(pkg *invariants.TypedPackage) bool {
+		if pkg == nil || pkg.Types == nil || !tree.inScope(pkg.Path) || !reachable[pkg.Path] {
+			return false
+		}
+		return isErrorPkg(pkg) || detailsHelperPkgs[pkg.Path]
 	}
 
 	prog := ssa.NewProgram(typed.Fset, ssa.InstantiateGenerics)
@@ -243,13 +249,18 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 		prog.CreatePackage(tp, nil, nil, true)
 	}
 	var ssaPkgs []*ssa.Package
+	var eagerBuild []*ssa.Package
 	for _, path := range typed.Order {
 		pkg := typed.Packages[path]
 		if !hasErrorType(pkg) {
 			continue
 		}
 		create(pkg.Types)
-		ssaPkgs = append(ssaPkgs, prog.Package(pkg.Types))
+		sp := prog.Package(pkg.Types)
+		ssaPkgs = append(ssaPkgs, sp)
+		if isErrorPkg(pkg) {
+			eagerBuild = append(eagerBuild, sp)
+		}
 		// Export data reaches packages no import lists, such as the package
 		// of a method called on a value another package returns.
 		for _, obj := range pkg.Info.Uses {
@@ -263,7 +274,14 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 			}
 		}
 	}
-	prog.Build()
+	// Build SSA eagerly only for packages that can emit error codes or belong
+	// to the HTTP layer; details-only helper packages are built on demand if
+	// resolveKeyReturns actually reaches them.
+	for _, sp := range eagerBuild {
+		if sp != nil {
+			sp.Build()
+		}
+	}
 	p := &handlerErrorProgram{
 		tree: tree, moduleDir: moduleDir, prog: prog, funcs: ssautil.AllFunctions(prog),
 		fieldStores: map[string][]storedValue{}, mapStores: map[string][]storedValue{},
@@ -438,7 +456,7 @@ func (p *handlerErrorProgram) indexStores() {
 			for _, instr := range block.Instrs {
 				switch in := instr.(type) {
 				case ssa.CallInstruction:
-					if callee := in.Common().StaticCallee(); callee != nil {
+					if callee := in.Common().StaticCallee(); callee != nil && len(callee.Blocks) > 0 {
 						p.callSites[callee] = append(p.callSites[callee], callSite{in.Common(), fn})
 					}
 				case *ssa.Store:

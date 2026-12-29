@@ -38,10 +38,7 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 	}
 	return RunPart(r, "guidance emission", func(r *Run) (*GuidanceEmission, error) {
 		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}}
-		for _, f := range g.Files() {
-			if f.IsTest {
-				continue
-			}
+		for _, f := range r.GoFiles(Production, Source...) {
 			site := func(pos token.Pos) string { return fmt.Sprintf("%s:%d", f.Rel, g.Line(pos)) }
 			r.RefsTo(f, f.Syntax(), func(ref Reference) {
 				out.QueuePendingTextSites = append(out.QueuePendingTextSites, site(ref.Pos))
