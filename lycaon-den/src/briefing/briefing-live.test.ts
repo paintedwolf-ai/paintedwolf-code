@@ -468,4 +468,71 @@ describe("briefing live store", () => {
     expect(calls.map((c) => c.trigger)).toEqual(["automatic", "automatic", "manual", "manual"]);
     dispose();
   });
+
+  it("stops waiting on both views of one target when both reconcile timers expire still pending, and delivers a later complete answer to both", async () => {
+    const clock = fakeClock();
+    setBriefingClockForTests(clock);
+    const targetA: BriefingTarget = { profileId: "source_step", ref: { kind: "effect", effect_id: "e1", alias: "a" } };
+    const targetB: BriefingTarget = { profileId: "source_step", ref: { kind: "effect", effect_id: "e1", alias: "b" } };
+    const pending = snapshot({
+      profile_id: "source_step",
+      target_key: "shared-target",
+      status: "pending",
+      revision: "1",
+      pending_sections: ["purpose"],
+      reconcile_after_at: new Date(5000).toISOString(),
+    });
+    const complete = snapshot({
+      profile_id: "source_step",
+      target_key: "shared-target",
+      status: "complete",
+      revision: "2",
+    });
+    const resolvers: Array<(snap: BriefingSnapshot) => void> = [];
+    setBriefingClient(() => ({
+      requestBriefing: () => new Promise<BriefingSnapshot>((resolve) => {
+        resolvers.push(resolve);
+      }),
+      getBriefingRecord: async () => {
+        throw new Error("unused");
+      },
+    }));
+
+    const viewA = watch("p", targetA);
+    const viewB = watch("p", targetB);
+    clock.advance(BRIEFING_DEBOUNCE_MS);
+    await settle();
+    expect(resolvers).toHaveLength(2);
+    resolvers.shift()!(pending);
+    resolvers.shift()!(pending);
+    await settle();
+    expect(viewA.view().stalled).toBe(false);
+    expect(viewB.view().stalled).toBe(false);
+
+    // Both reconcile timers expire while still pending.
+    clock.advance(5000);
+    await settle();
+    while (resolvers.length > 0) {
+      resolvers.shift()!(pending);
+      await settle();
+    }
+    expect(viewA.view().snapshot?.status).toBe("pending");
+    expect(viewB.view().snapshot?.status).toBe("pending");
+    expect(viewA.view().stalled).toBe(true);
+    expect(viewB.view().stalled).toBe(true);
+    expect(clock.pending()).toBe(0);
+
+    // A later complete answer reaches both views.
+    retryBriefing("p", targetA);
+    await settle();
+    resolvers.shift()!(complete);
+    await settle();
+    expect(viewA.view().snapshot?.status).toBe("complete");
+    expect(viewB.view().snapshot?.status).toBe("complete");
+    expect(viewA.view().stalled).toBe(false);
+    expect(viewB.view().stalled).toBe(false);
+
+    viewA.dispose();
+    viewB.dispose();
+  });
 });
