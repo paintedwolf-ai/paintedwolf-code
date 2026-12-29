@@ -112,7 +112,7 @@ func SetDecisionPending(vars map[string]any, phaseID, prompt string, options []s
 		"pending":      true,
 		"requested_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	nextFeedbackAnnouncementSeq(vars, phaseID)
+	bumpFeedbackAnnouncementSeq(vars, phaseID)
 	delete(vars, "feedback_announced:"+phaseID)
 	return vars
 }
