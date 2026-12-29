@@ -182,6 +182,37 @@ fn automatic_handoff_allowed(
             )
         })
 }
+fn select_exit_candidate(
+    state: &mut super::NativeUpdateState,
+    explicit: bool,
+    supported: bool,
+    preferences_dir: Option<&Path>,
+) -> Result<Option<Candidate>, UpdateError> {
+    state.refresh_capabilities(supported);
+    let capability_ok = if explicit {
+        state.capabilities.can_restart_to_update
+    } else {
+        state.capabilities.can_install_automatically
+    };
+    if !capability_ok {
+        return Ok(None);
+    }
+    let candidate = state
+        .candidate
+        .clone()
+        .ok_or(Failure::CandidateMissing)?;
+    if !explicit
+        && !automatic_handoff_allowed(
+            false,
+            state.automatic_updates_enabled,
+            candidate.channel,
+            preferences_dir,
+        )
+    {
+        return Ok(None);
+    }
+    Ok(Some(candidate))
+}
 pub async fn prepare_exit(
     app: &AppHandle,
     expected: Option<&str>,
@@ -202,25 +233,15 @@ pub async fn prepare_exit(
     let explicit = expected.is_some();
     let (candidate, running, confirmed_at, generation) = {
         let mut inner = service.inner.lock().await;
-        inner.state.refresh_capabilities(installer::supported());
-        let candidate = inner
-            .state
-            .candidate
-            .clone()
-            .ok_or(Failure::CandidateMissing)?;
-        if !(if explicit {
-            inner.state.capabilities.can_restart_to_update
-        } else {
-            inner.state.capabilities.can_install_automatically
-                && automatic_handoff_allowed(
-                    false,
-                    inner.state.automatic_updates_enabled,
-                    candidate.channel,
-                    persistence::preferences_dir().ok().as_deref(),
-                )
-        }) {
+        let Some(candidate) = select_exit_candidate(
+            &mut inner.state,
+            explicit,
+            installer::supported(),
+            persistence::preferences_dir().ok().as_deref(),
+        )?
+        else {
             return Ok(None);
-        }
+        };
         (
             candidate,
             inner.state.running_version.clone(),
