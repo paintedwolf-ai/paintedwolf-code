@@ -322,6 +322,7 @@ var (
 	operationRequestBriefing                    = generatedOperation{ID: "requestBriefing", Method: "POST", Path: "/v1/projects/{id}/briefings", Params: []string{"id"}}
 	operationRequestFileBriefing                = generatedOperation{ID: "requestFileBriefing", Method: "POST", Path: "/v1/projects/{id}/source/file-briefings", Params: []string{"id"}}
 	operationReserveHomeStart                   = generatedOperation{ID: "reserveHomeStart", Method: "PUT", Path: "/v1/home-starts/{launch_id}", Params: []string{"launch_id"}, RecordsPersonAction: true}
+	operationResetProjectScanners               = generatedOperation{ID: "resetProjectScanners", Method: "DELETE", Path: "/v1/projects/{id}/scanners", Params: []string{"id"}, RecordsPersonAction: true}
 	operationResetStore                         = generatedOperation{ID: "resetStore", Method: "POST", Path: "/v1/store/reset", RecordsPersonAction: true}
 	operationResolveCheckpoint                  = generatedOperation{ID: "resolveCheckpoint", Method: "POST", Path: "/v1/sessions/{id}/checkpoints/{checkpoint_id}", Params: []string{"id", "checkpoint_id"}, RecordsPersonAction: true}
 	operationResolveContributionChoices         = generatedOperation{ID: "resolveContributionChoices", Method: "POST", Path: "/v1/projects/{id}/commands/{command_id}/choices/{step_id}", Params: []string{"id", "command_id", "step_id"}}
@@ -698,6 +699,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationRequestBriefing,
 	operationRequestFileBriefing,
 	operationReserveHomeStart,
+	operationResetProjectScanners,
 	operationResetStore,
 	operationResolveCheckpoint,
 	operationResolveContributionChoices,
