@@ -396,7 +396,7 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             rc = desktop.diagnostic_main(args)
         return rc, output
 
-    def test_contrast_mixed_failure_and_unmeasured_stays_failed_and_readback_mismatch_fails(self):
+    def test_contrast_mixed_failure_and_unmeasured_stays_failed(self):
         # 1 failing pair + 1 unmeasured text must stay failed (NOT unverified) with unmeasured_count beside it.
         mixed = {
             "text_samples": [
@@ -409,6 +409,7 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
         self.assertEqual(summary["aa_fail_count"], 1)
         self.assertEqual(summary["unmeasured_count"], 1)
 
+    def test_contrast_restore_readback_mismatch_fails(self):
         # Restore call succeeds without raising, but read-back still differs -> CaseFailed.
         hc = {"val": "false"}
         set_calls = []
@@ -440,8 +441,8 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
         self.assertEqual(restore_obs["expected"], "false")
         self.assertEqual(restore_obs["observed"], "true")
 
-    def test_partial_files_preserved_on_case_unavailable_and_diagnostic_general_failure(self):
-        # 1. execution.execute CaseUnavailable after partial files preserves partial files and status=unverified.
+    def test_partial_files_preserved_on_case_unavailable(self):
+        # execution.execute CaseUnavailable after partial files preserves partial files and status=unverified.
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "campaign-out"
             partial_path = out / "evidence" / "files" / "edit-search-review" / "partial.txt"
@@ -499,7 +500,8 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             self.assertEqual(report["results"][0]["status"], "unverified")
             self.assertEqual(partial_path.read_text(encoding="utf-8"), "partial-unavail\n")
 
-        # 2. desktop.diagnostic_main general handler after partial files writes diagnostic.json with status=unverified.
+    def test_diagnostic_main_preserves_partial_files_on_general_error(self):
+        # desktop.diagnostic_main general handler after partial files writes diagnostic.json with status=unverified.
         with tempfile.TemporaryDirectory() as tmp:
             def fake_diag_unavail(_binding, capability, case, retained):
                 if capability == "vault":
@@ -518,6 +520,38 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             diag = json.loads((output / "diagnostic.json").read_text(encoding="utf-8"))
             self.assertEqual(diag["status"], "unverified")
             self.assertEqual(diag["cases"][0]["status"], "unverified")
+
+    def test_retain_preserving_partial_writes_streams_without_overwriting_existing_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            retained = Path(tmp) / "evidence"
+            case_dir = retained / "files" / "edit-search-review"
+            case_dir.mkdir(parents=True)
+            (case_dir / "partial.txt").write_text("partial-before\n", encoding="utf-8")
+            (case_dir / "stdout.bin").write_bytes(b"existing-stdout\n")
+
+            res = execution.retain_preserving_partial(
+                BINDING,
+                "files",
+                "edit-search-review",
+                retained,
+                "unverified",
+                {"reason": "observer-missing"},
+                streams={"stderr": b"stream-stderr\n", "stdout": b"new-stdout\n"},
+            )
+            self.assertEqual(res["status"], "unverified")
+            self.assertEqual((case_dir / "partial.txt").read_text(encoding="utf-8"), "partial-before\n")
+            self.assertEqual((case_dir / "stdout.bin").read_bytes(), b"existing-stdout\n")
+            self.assertEqual((case_dir / "stderr.bin").read_bytes(), b"stream-stderr\n")
+            self.assertEqual((case_dir / "stdout-unverified.bin").read_bytes(), b"new-stdout\n")
+            evidence_by_path = {entry["path"]: entry["sha256"] for entry in res["evidence"]}
+            self.assertEqual(
+                evidence_by_path.get("files/edit-search-review/stderr.bin"),
+                hashlib.sha256(b"stream-stderr\n").hexdigest(),
+            )
+            self.assertEqual(
+                evidence_by_path.get("files/edit-search-review/stdout-unverified.bin"),
+                hashlib.sha256(b"new-stdout\n").hexdigest(),
+            )
 
     def test_diagnostic_main_records_timeout_after_partial_files(self):
         with tempfile.TemporaryDirectory() as tmp:

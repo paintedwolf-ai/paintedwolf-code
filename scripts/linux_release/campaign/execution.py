@@ -44,19 +44,47 @@ def retain_preserving_partial(
     retained: Path,
     status: str,
     reason: dict,
-    streams: dict | None = None,
+    streams: dict[str, bytes] | None = None,
 ) -> dict:
     """Retain a case outcome while preserving any partial files already written to its folder."""
     existing = retained / capability / case
     if existing.exists():
+        from ..installed_cases.records import (
+            IDENTIFIER,
+            MAX_CASE_BYTES,
+            MAX_OBSERVATION_BYTES,
+            MAX_STREAMS,
+            MAX_STREAM_BYTES,
+        )
+        streams = streams or {}
+        if (len(streams) > MAX_STREAMS or any(
+                not IDENTIFIER.fullmatch(name) or not isinstance(stream_raw, bytes) or len(stream_raw) > MAX_STREAM_BYTES
+                for name, stream_raw in streams.items())
+                or sum(map(len, streams.values())) > MAX_CASE_BYTES):
+            raise ValueError("installed case evidence stream exceeds its contract")
+        raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
+        if len(raw) > MAX_OBSERVATION_BYTES or len(raw) + sum(map(len, streams.values())) > MAX_CASE_BYTES:
+            raise ValueError("installed case observations exceed the aggregate evidence contract")
+        records = []
+        for name, stream_raw in streams.items():
+            stream_path = existing / (name + ".bin")
+            if stream_path.exists():
+                stream_path = existing / f"{name}-{status}.bin"
+            with stream_path.open("xb") as handle:
+                handle.write(stream_raw)
+            records.append({
+                "path": stream_path.relative_to(retained).as_posix(),
+                "sha256": hashlib.sha256(stream_raw).hexdigest(),
+            })
         filename = "driver-failure.json" if status == "failed" else f"driver-{status}.json"
         path = existing / filename
-        raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
         with path.open("xb") as stream:
             stream.write(raw)
-        return evidence.CaseResult(id=case, status=status, evidence=[{
-            "path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest(),
-        }])
+        records.append({
+            "path": path.relative_to(retained).as_posix(),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        })
+        return evidence.CaseResult(id=case, status=status, evidence=records)
     return retain(binding, capability, case, retained, status, reason, streams)
 
 
