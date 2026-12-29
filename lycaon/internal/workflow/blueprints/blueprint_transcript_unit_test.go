@@ -1,12 +1,14 @@
 package blueprints
 
 import (
-	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -108,5 +110,52 @@ func TestBlueprintCardFollowsDeclaredPhase(t *testing.T) {
 				t.Fatalf("%s phase %s: meta = %+v, want card phase %q", key, def.ID, meta, want)
 			}
 		}
+	}
+}
+
+type failingRetargetBindings struct {
+	runstate.BlueprintsRepository
+	sessions []string
+}
+
+func (f failingRetargetBindings) RelocateBlueprintPath(context.Context, string, string, string) ([]string, error) {
+	return f.sessions, nil
+}
+
+type failingRetargetTranscriptStore struct {
+	updateErr error
+}
+
+func (failingRetargetTranscriptStore) GetMessages(context.Context, string) ([]api.Message, error) {
+	return []api.Message{{
+		ID: "msg-1",
+		Blueprint: &api.BlueprintMeta{
+			BlueprintPath: ".paintedwolf/blueprints/old.md",
+		},
+	}}, nil
+}
+
+func (f failingRetargetTranscriptStore) UpdateMessage(context.Context, string, string, api.Message) (api.Message, error) {
+	return api.Message{}, f.updateErr
+}
+
+type noopRetargetRuns struct {
+	runstate.RunsRepository
+}
+
+func (noopRetargetRuns) ActiveByProjectForBlueprint(context.Context, string, string) (*api.WorkflowRun, error) {
+	return nil, nil
+}
+
+func TestRebindBlueprintPathPropagatesTranscriptUpdateError(t *testing.T) {
+	wantErr := errors.New("transcript update failed")
+	svc := &Service{
+		Runs:            noopRetargetRuns{},
+		Bindings:        failingRetargetBindings{sessions: []string{"sess-1"}},
+		TranscriptStore: failingRetargetTranscriptStore{updateErr: wantErr},
+	}
+	err := svc.RebindBlueprintPath(context.Background(), "proj-1", ".paintedwolf/blueprints/old.md", ".paintedwolf/blueprints/new.md")
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("RebindBlueprintPath error = %v, want %v", err, wantErr)
 	}
 }

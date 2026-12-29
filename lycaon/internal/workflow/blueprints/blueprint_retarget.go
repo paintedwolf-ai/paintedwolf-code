@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -59,8 +60,11 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 	if err != nil {
 		return err
 	}
+	var retargetErrs []error
 	for _, sessionID := range sessions {
-		_ = m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to)
+		if err := m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to); err != nil {
+			retargetErrs = append(retargetErrs, err)
+		}
 		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
 	}
 	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {
@@ -72,7 +76,7 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 		}
 		m.Publication.Publish(ctx, nil, run)
 	}
-	return nil
+	return errors.Join(retargetErrs...)
 }
 
 func (m *Service) retargetBlueprintTranscriptPath(ctx context.Context, sessionID, from, to string) error {
