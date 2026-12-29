@@ -424,7 +424,11 @@ async function readSeenPages(
       files.push(file);
     }
     nextCursor = page.next_cursor;
-    if (!nextCursor || page.files.length < pageLimit || seenCursors.has(nextCursor)) break;
+    if (!nextCursor) break;
+    if (seenCursors.has(nextCursor)) {
+      nextCursor = undefined;
+      break;
+    }
     seenCursors.add(nextCursor);
     cursor = nextCursor;
   }
