@@ -206,14 +206,12 @@ func wildmatch(pattern, name string) bool {
 				ni++
 				continue
 			case '[':
-				if matched, nextP, ok := matchByteClass(pattern, pi+1, name[ni]); ok {
-					if matched {
-						pi = nextP
-						ni++
-						continue
-					}
-				} else if name[ni] == '[' {
-					pi++
+				matched, nextP, ok := matchByteClass(pattern, pi+1, name[ni])
+				if !ok {
+					return false
+				}
+				if matched {
+					pi = nextP
 					ni++
 					continue
 				}
@@ -265,6 +263,17 @@ func matchByteClass(pattern string, start int, b byte) (matched bool, next int, 
 			return matched, i + 1, true
 		}
 		first = false
+		if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
+			if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
+				if classMatch, valid := matchPOSIXClass(pattern[i+2:i+2+end], b); valid {
+					if classMatch {
+						matched = true
+					}
+					i = i + 2 + end + 2
+					continue
+				}
+			}
+		}
 		if c == '\\' && i+1 < len(pattern) {
 			i++
 			c = pattern[i]
@@ -288,4 +297,39 @@ func matchByteClass(pattern string, start int, b byte) (matched bool, next int, 
 		i++
 	}
 	return false, start, false
+}
+
+func matchPOSIXClass(name string, b byte) (bool, bool) {
+	isLower := b >= 'a' && b <= 'z'
+	isUpper := b >= 'A' && b <= 'Z'
+	isDigit := b >= '0' && b <= '9'
+	isAlpha := isLower || isUpper
+	switch name {
+	case "alnum":
+		return isAlpha || isDigit, true
+	case "alpha":
+		return isAlpha, true
+	case "blank":
+		return b == ' ' || b == '\t', true
+	case "cntrl":
+		return b < 0x20 || b == 0x7f, true
+	case "digit":
+		return isDigit, true
+	case "graph":
+		return b > 0x20 && b < 0x7f, true
+	case "lower":
+		return isLower, true
+	case "print":
+		return b >= 0x20 && b < 0x7f, true
+	case "punct":
+		return b > 0x20 && b < 0x7f && !isAlpha && !isDigit, true
+	case "space":
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f', true
+	case "upper":
+		return isUpper, true
+	case "xdigit":
+		return isDigit || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F'), true
+	default:
+		return false, false
+	}
 }

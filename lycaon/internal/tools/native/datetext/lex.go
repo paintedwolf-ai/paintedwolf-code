@@ -4,6 +4,7 @@
 package datetext
 
 import (
+	"math"
 	"strings"
 )
 
@@ -19,12 +20,13 @@ const (
 // reads 4-digit and 8-digit numbers differently; signed marks a number
 // written with + or -, and frac holds digits after a decimal point.
 type token struct {
-	kind   tokenKind
-	text   string
-	value  int64
-	digits int
-	signed bool
-	frac   string
+	kind     tokenKind
+	text     string
+	value    int64
+	digits   int
+	signed   bool
+	overflow bool
+	frac     string
 }
 
 func (t token) isPunct(p string) bool { return t.kind == tokPunct && t.text == p }
@@ -92,8 +94,11 @@ func lexNumber(s string, i int) (token, int) {
 	}
 	t := token{kind: tokNumber, text: s[i:j], digits: j - i}
 	for _, c := range s[i:j] {
-		if t.value < 1e15 {
-			t.value = t.value*10 + int64(c-'0')
+		d := int64(c - '0')
+		if t.value > (math.MaxInt64-d)/10 {
+			t.overflow = true
+		} else {
+			t.value = t.value*10 + d
 		}
 	}
 	if j+1 < len(s) && (s[j] == '.' || s[j] == ',') && isDigit(s[j+1]) {

@@ -33,4 +33,13 @@ func TestParseLargeSecondOffsetDoesNotOverflow(t *testing.T) {
 	if !got.Equal(want) {
 		t.Fatalf("10000000000 seconds = %s, want %s", got.Format(time.RFC3339), want.Format(time.RFC3339))
 	}
+	for _, expr := range []string{
+		"3000000000000000 hours",
+		"2000000000000000000 weeks",
+		"5000000000000000000 seconds 5000000000000000000 seconds",
+	} {
+		if _, err := Parse(expr, now, time.UTC); err == nil {
+			t.Fatalf("Parse(%q) unexpectedly succeeded; want overflow refusal", expr)
+		}
+	}
 }
