@@ -14,10 +14,15 @@ type pinSet struct {
 	mu        sync.Mutex
 	manifests map[string]int
 	chunks    map[string]int
+	builds    map[string]int
 }
 
 func newPinSet() *pinSet {
-	return &pinSet{manifests: make(map[string]int), chunks: make(map[string]int)}
+	return &pinSet{
+		manifests: make(map[string]int),
+		chunks:    make(map[string]int),
+		builds:    make(map[string]int),
+	}
 }
 
 // pin is a release handle for one set of held ids.
@@ -25,6 +30,7 @@ type pin struct {
 	set       *pinSet
 	manifests []string
 	chunks    []string
+	builds    []string
 }
 
 func (p *pinSet) holdManifests(ids ...string) *pin {
@@ -61,6 +67,25 @@ func (p *pin) addManifest(id string) {
 	p.manifests = append(p.manifests, id)
 }
 
+func (p *pin) addBuild(id string) {
+	if p == nil || id == "" {
+		return
+	}
+	p.set.mu.Lock()
+	p.set.builds[id]++
+	p.set.mu.Unlock()
+	p.builds = append(p.builds, id)
+}
+
+func (p *pinSet) buildActive(id string) bool {
+	if p == nil || id == "" {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.builds[id] > 0
+}
+
 func (p *pin) release() {
 	if p == nil || p.set == nil {
 		return
@@ -73,7 +98,10 @@ func (p *pin) release() {
 	for _, id := range p.chunks {
 		release(p.set.chunks, id)
 	}
-	p.manifests, p.chunks = nil, nil
+	for _, id := range p.builds {
+		release(p.set.builds, id)
+	}
+	p.manifests, p.chunks, p.builds = nil, nil, nil
 }
 
 func release(counts map[string]int, id string) {

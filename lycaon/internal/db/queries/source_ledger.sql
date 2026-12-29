@@ -642,7 +642,8 @@ VALUES (?, ?, ?, ?, 'queued', ?)
 ON CONFLICT(project_id, branch_id) DO UPDATE SET
     requested_generation = MAX(requested_generation, excluded.requested_generation),
     requested_epoch = excluded.requested_epoch, phase = 'queued',
-    requested_ts = excluded.requested_ts, last_error = '';
+    requested_ts = excluded.requested_ts, last_error = ''
+WHERE excluded.requested_generation >= source_inventory_state.requested_generation;
 
 -- name: MarkSourceInventoryScanning :execrows
 UPDATE source_inventory_state SET phase = 'scanning', started_ts = ?, last_error = ''

@@ -142,6 +142,16 @@ func (q *Queries) DeleteSourceManifestStagingPath(ctx context.Context, arg Delet
 	return err
 }
 
+const deleteSourceSnapshotBoundaries = `-- name: DeleteSourceSnapshotBoundaries :exec
+DELETE FROM source_snapshot_boundaries
+WHERE snapshot_id = ?
+`
+
+func (q *Queries) DeleteSourceSnapshotBoundaries(ctx context.Context, snapshotID string) error {
+	_, err := q.db.ExecContext(ctx, deleteSourceSnapshotBoundaries, snapshotID)
+	return err
+}
+
 const deleteSourceSnapshotHeadForRootsKey = `-- name: DeleteSourceSnapshotHeadForRootsKey :execrows
 DELETE FROM source_snapshot_heads WHERE roots_key = ?
 `
