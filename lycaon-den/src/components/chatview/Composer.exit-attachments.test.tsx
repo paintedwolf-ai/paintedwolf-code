@@ -4,11 +4,11 @@ import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "../../test/composer-view-fixture.tsx";
 import { stubClient } from "../../test/client-fixture.ts";
-import { createAppStore } from "../../store/app-state-model.ts";
+import { createAppStore } from "../../store/app-state.ts";
 import { createShellChatActions } from "../shell/shell-chat-actions.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
-import { clearPendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
+import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
 import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
 import type { WorkflowRun } from "../../api/types.ts";
 
@@ -18,13 +18,13 @@ describe("Composer /exit with staged attachments", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    clearPendingAttachmentsForSession(sessionId);
+    resetComposerAttachmentsForTests();
     resetComposerDraftsForTests();
   });
 
   afterEach(() => {
     setLycaonClientForTest(null);
-    clearPendingAttachmentsForSession(sessionId);
+    resetComposerAttachmentsForTests();
     resetComposerDraftsForTests();
   });
 
@@ -34,15 +34,16 @@ describe("Composer /exit with staged attachments", () => {
       id: "run-1",
       session_id: sessionId,
       workflow_id: "plan",
-      workflow_name: "Plan",
-      status: "active",
+      workflow_version: "1",
+      current_phase: "plan",
+      status: "running",
       revision: 3,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
-    } as WorkflowRun;
+    };
     appStore.actions.setWorkflowRuns([activeRun], activeRun);
 
-    const exitedRun: WorkflowRun = { ...activeRun, status: "cancelled", revision: 4 };
+    const exitedRun: WorkflowRun = { ...activeRun, status: "canceled", revision: 4 };
     const exitWorkflowRun = vi.fn(async () => exitedRun);
     const sendPrompt = vi.fn(async () => ({
       status: "queued" as const,
@@ -53,7 +54,6 @@ describe("Composer /exit with staged attachments", () => {
     const client = stubClient({
       exitWorkflowRun,
       sendPrompt,
-      listWorkflowRuns: vi.fn(async () => [exitedRun]),
       getSession: vi.fn(async () => ({
         id: sessionId,
         project_id: projectId,

@@ -143,7 +143,7 @@ describe("startAppBoot persisted session validation", () => {
       vi.mocked(getAppStateSnapshot).mockReturnValue(appState);
 
       const restoreSessionChatSnapshot = vi.fn();
-      const shell = createShellStore();
+      const shell = createShellStore("offline");
       const project = { id: "p1", name: "Project One", roots: [] };
       const stores = {
         appStore: {
@@ -161,13 +161,15 @@ describe("startAppBoot persisted session validation", () => {
           },
         },
         projects: {
-          state: { projects: [project], load: loaded([project]) },
+          state: { projects: [project], registry: loaded(null), load: loaded([project]) },
           byId: (id: string) => (id === "p1" ? project : undefined),
+          hydrate: vi.fn().mockResolvedValue(undefined),
           seedFromCache: vi.fn(),
           refresh: vi.fn().mockResolvedValue(undefined),
         },
         recents: {
-          state: { entries: [], load: unloaded() },
+          state: { recents: [], entries: [], load: unloaded() },
+          load: vi.fn().mockResolvedValue(undefined),
           loadFromAppState: vi.fn(),
           hydrateFromAppState: vi.fn(),
           refresh: vi.fn().mockResolvedValue(undefined),
