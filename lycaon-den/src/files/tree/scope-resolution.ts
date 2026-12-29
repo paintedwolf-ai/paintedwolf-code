@@ -132,15 +132,23 @@ function emptyRecord(): ResolvedScope {
   };
 }
 
+function excludeNewFromSeen(
+  files: readonly SourceSeenFile[],
+  newFiles: readonly SourceWalkFile[],
+): readonly SourceSeenFile[] {
+  if (files.length === 0 || newFiles.length === 0) return files;
+  const fresh = new Set(newFiles.map((f) => f.file_id));
+  const filtered = files.filter((f) => !fresh.has(f.file_id));
+  return filtered.length === files.length ? files : filtered;
+}
+
 /** A file listed as new is not also seen, whichever request answered first. */
 function seenOf(
   list: SourceSeenList,
   newFiles: readonly SourceWalkFile[],
 ): Pick<ResolvedScope, "seen" | "seenMore"> {
-  const fresh = new Set(newFiles.map((f) => f.file_id));
-  const seen = list.files.filter((f) => !fresh.has(f.file_id));
   return {
-    seen,
+    seen: excludeNewFromSeen(list.files, newFiles),
     seenMore: Boolean(list.next_cursor),
   };
 }
@@ -459,7 +467,7 @@ export async function resolveScope(
     const seen = seenList
       ? seenOf(seenList, mergedFiles)
       : seenPage && held.request === request
-        ? { seen: held.seen, seenMore: held.seenMore }
+        ? { seen: excludeNewFromSeen(held.seen, mergedFiles), seenMore: held.seenMore }
         : NO_SEEN;
     if (rootError) reportSurfaceFailure(SCOPE_UNAVAILABLE, rootError, id);
     const stored = commit(id, {
