@@ -46,7 +46,7 @@ func RedactReference(ref string) string {
 		return DigestReference(trimmed)
 	}
 	redacted := observability.RedactCaptureText(trimmed)
-	return runeclamp.ClampBytes(redacted, DefaultMaxFieldBytes)
+	return runeclamp.FitBytes(redacted, DefaultMaxFieldBytes)
 }
 
 func sanitizeSessionID(raw string) string {

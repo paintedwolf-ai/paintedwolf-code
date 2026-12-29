@@ -248,7 +248,7 @@ func truncate(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	return runeclamp.ClampBytes(s, max)
+	return runeclamp.FitBytes(s, max)
 }
 
 // RenderHTTP prints colored request rows, optionally errors-only.

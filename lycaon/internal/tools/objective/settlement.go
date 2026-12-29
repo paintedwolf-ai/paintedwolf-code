@@ -60,7 +60,7 @@ func ScreenDisplayText(ctx context.Context, text string) string {
 		return "[REDACTED]"
 	}
 	out, _ = matcher.ProjectLabeledWhere(ctx, "", out, nil)
-	return runeclamp.ClampBytes(strings.TrimSpace(out), 240)
+	return runeclamp.FitBytes(strings.TrimSpace(out), 240)
 }
 
 // TerminalOccurrenceKey returns the canonical idempotency key for a program's

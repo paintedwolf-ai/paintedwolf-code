@@ -30,8 +30,7 @@ func PrepareOutput(fields []contribution.OutputField, raw string) (string, error
 	if len(raw) <= maxArgumentBytes {
 		return raw, nil
 	}
-	budget := maxArgumentBytes - len(runeclamp.TruncatedSuffix)
-	return runeclamp.CutBytes(raw, budget) + runeclamp.TruncatedSuffix, nil
+	return runeclamp.FitBytesWithMarker(raw, maxArgumentBytes, runeclamp.TruncatedSuffix), nil
 }
 
 // ProjectPathResolver resolves a path against attached project roots.
