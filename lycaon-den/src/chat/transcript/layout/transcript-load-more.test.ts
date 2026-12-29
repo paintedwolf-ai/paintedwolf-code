@@ -1152,5 +1152,61 @@ describe("createTranscriptPaging", () => {
       el.remove();
     }
   });
+
+  it("clears prepared landing once on dispose and does not clear again when a late failure settles", async () => {
+    const appStore = createAppStore();
+    const prepareLanding = vi.fn();
+    const clearLanding = vi.fn();
+    const { el } = mockStreamHost({
+      scrollTop: 5_000,
+      clientHeight: 500,
+      scrollHeight: () => 50_000,
+    });
+    appStore.actions.installTranscriptBaseline(
+      "s-seek-dispose",
+      Array.from({ length: 100 }, (_, i) => older(400 + i)),
+      500,
+      {
+        hasMoreBefore: true,
+        hasMoreAfter: false,
+        bounds: { firstOrd: 1, lastOrd: 500 },
+      },
+    );
+    let rejectLoad!: (err: Error) => void;
+    const listSessionMessages = vi.fn(
+      () => new Promise<never>((_resolve, reject) => { rejectLoad = reject; }),
+    );
+    const client = stubClient({ listSessionMessages });
+
+    const stop = createTranscriptPaging(el, {
+      client: () => client,
+      appStore,
+      sessionId: () => "s-seek-dispose",
+      geometry: () => ({
+        residentStartPx: 40_000,
+        residentEndPx: 50_000,
+        residentSpan: { firstOrd: 401, lastOrd: 500 },
+        unloaded: { before: 400, after: 0 },
+        prepareLanding,
+        clearLanding,
+      }),
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(prepareLanding).toHaveBeenCalledWith(5_000);
+      });
+      expect(clearLanding).not.toHaveBeenCalled();
+
+      stop.dispose();
+      expect(clearLanding).toHaveBeenCalledTimes(1);
+
+      // A late failure arriving after dispose must not clear a subsequent paging's landing.
+      rejectLoad(new Error("late failure"));
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      expect(clearLanding).toHaveBeenCalledTimes(1);
+    } finally {
+      el.remove();
+    }
+  });
 });
 

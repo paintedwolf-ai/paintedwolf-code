@@ -406,16 +406,13 @@ export function createTranscriptPaging(
     void fetchTranscriptRequest(client, opts.appStore, sessionId, request)
       .then((added) => {
         if (!added) {
-          if (preparedLanding) opts.geometry?.()?.clearLanding?.();
+          if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
           intent.failed(key, performance.now());
           return;
         }
         advanced = true;
         intent.advanced();
-        if (stopped) {
-          if (preparedLanding) opts.geometry?.()?.clearLanding?.();
-          return;
-        }
+        if (stopped) return;
         // Continue after the reading anchor settles.
         settleFrame = requestAnimationFrame(() => {
           maybeLoad();
@@ -423,7 +420,7 @@ export function createTranscriptPaging(
         });
       })
       .catch(() => {
-        if (preparedLanding) opts.geometry?.()?.clearLanding?.();
+        if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
         intent.failed(key, performance.now());
       })
       .finally(() => {
