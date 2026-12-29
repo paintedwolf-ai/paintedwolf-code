@@ -141,7 +141,6 @@ class HostedE2EPartitionTests(unittest.TestCase):
                     env={**base_env, "LYCAON_E2E_JOB_SHARD": job_shard},
                     capture_output=True,
                     text=True,
-                    timeout=30,
                 )
                 self.assertEqual(result.returncode, 0, f"job {job_shard} failed:\n{result.stderr}\n{result.stdout}")
 

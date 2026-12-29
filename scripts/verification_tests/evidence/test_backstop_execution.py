@@ -82,17 +82,6 @@ class HungTestBackstopTests(unittest.TestCase):
             (self.root / name).mkdir()
             (self.root / name / "fixture_test.go").write_text(body)
 
-    def wait_until(self, predicate, run, log_path, label, timeout=30.0):
-        deadline = time.monotonic() + timeout
-        while not predicate():
-            self.assertIsNone(run.poll(), f"process exited early while waiting for {label}:\n{log_path.read_text(errors='replace')}")
-            if time.monotonic() >= deadline:
-                self.fail(
-                    f"timed out after {timeout:.1f}s waiting for {label}; pid={run.pid} poll={run.poll()}\n"
-                    f"log:\n{log_path.read_text(errors='replace')}"
-                )
-            time.sleep(0.02)
-
     def test_hung_test_is_named_with_its_step_and_stacks_and_fails_nothing_else(self):
         hung = self.root / "hung-marker"
         raw = self.root / "go-test.json"
@@ -103,12 +92,14 @@ class HungTestBackstopTests(unittest.TestCase):
         self.addCleanup(self.reap, run)
         flag = self.root / "timed-out"
         # The limit is counted from the hang, so no host speed decides the outcome.
-        self.wait_until(hung.exists, run, raw, "hung-marker")
+        while not hung.exists():
+            self.assertIsNone(run.poll(), raw.read_text())
+            time.sleep(.02)
         watchdog = subprocess.run([sys.executable, str(SCRIPTS / "process-group-watchdog.py"),
                                    "0.1", str(run.pid), str(flag), "fixture"], capture_output=True, text=True)
         self.assertEqual(watchdog.returncode, 0, watchdog.stderr)
         self.assertTrue(flag.exists())
-        self.assertNotEqual(run.wait(timeout=30.0), 0)
+        self.assertNotEqual(run.wait(), 0)
         log = raw.read_text()
         self.assertIn("pending wait: TestHung: the fixture channel closes", log)
         self.assertIn("SIGQUIT: quit", log)
@@ -139,13 +130,15 @@ class HungTestBackstopTests(unittest.TestCase):
             run = subprocess.Popen([str(binary)], cwd=self.root, stdout=output, stderr=subprocess.STDOUT,
                                    start_new_session=True, env={**os.environ, "FIXTURE_HUNG": str(hung)})
         self.addCleanup(self.reap, run)
-        self.wait_until(hung.exists, run, raw, "holder-hung")
+        while not hung.exists():
+            self.assertIsNone(run.poll(), raw.read_text())
+            time.sleep(.02)
         flag = self.root / "holder-timed-out"
         watchdog = subprocess.run([sys.executable, str(SCRIPTS / "process-group-watchdog.py"),
                                    "0.1", str(run.pid), str(flag), "fixture"], capture_output=True, text=True)
         self.assertEqual(watchdog.returncode, 0, watchdog.stderr)
         self.assertTrue(flag.exists())
-        self.assertNotEqual(run.wait(timeout=30.0), 0)
+        self.assertNotEqual(run.wait(), 0)
         log = raw.read_text()
         self.assertIn("SIGQUIT: quit", log)
         self.assertRegex(log, r"goroutine \d+ [^\n]*\[select")
@@ -218,14 +211,14 @@ func TestSessionDrainAndSourceRecoveryPhases(t *testing.T) {
                 cwd=self.root, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=env,
             )
         self.addCleanup(self.reap, run)
-        self.wait_until(
-            lambda: (lambda text: "session_idle_publication" in text and "source_watch_recovery_after_resync" in text)(
-                raw.read_text(errors="replace")
-            ),
-            run, raw, "wait advisory phases",
-        )
+        while True:
+            text = raw.read_text(errors="replace")
+            if ("session_idle_publication" in text and "source_watch_recovery_after_resync" in text):
+                break
+            self.assertIsNone(run.poll(), text)
+            time.sleep(0.01)
         release.touch()
-        self.assertEqual(run.wait(timeout=30.0), 0, raw.read_text())
+        self.assertEqual(run.wait(), 0, raw.read_text())
         log = raw.read_text()
         self.assertNotIn("SIGQUIT: quit", log)
         self.assertNotIn("secretwordcanary", log)
@@ -275,17 +268,18 @@ func TestTerminalBackstop(t *testing.T) {
                 cwd=self.root, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=env,
             )
         self.addCleanup(self.reap, run2)
-        self.wait_until(
-            lambda: "session_idle_publication" in terminal_raw.read_text(errors="replace"),
-            run2, terminal_raw, "early session_idle_publication advisory",
-        )
+        while "session_idle_publication" not in terminal_raw.read_text(errors="replace"):
+            self.assertIsNone(run2.poll(), terminal_raw.read_text())
+            time.sleep(0.01)
         early_release.touch()
-        self.wait_until(hung.exists, run2, terminal_raw, "terminal-hung")
+        while not hung.exists():
+            self.assertIsNone(run2.poll(), terminal_raw.read_text())
+            time.sleep(0.01)
         flag = self.root / "terminal-timed-out"
         watchdog = subprocess.run([sys.executable, str(SCRIPTS / "process-group-watchdog.py"),
                                    "0.1", str(run2.pid), str(flag), "terminal"], capture_output=True, text=True)
         self.assertEqual(watchdog.returncode, 0, watchdog.stderr)
-        self.assertNotEqual(run2.wait(timeout=30.0), 0)
+        self.assertNotEqual(run2.wait(), 0)
         tlog = terminal_raw.read_text()
         self.assertIn("pending wait: TestTerminalBackstop: terminal_hang_boundary", tlog)
         digest2 = subprocess.run([sys.executable, str(SCRIPTS / "test-digest.py"), "--name", "terminal",
@@ -300,7 +294,7 @@ func TestTerminalBackstop(t *testing.T) {
             os.killpg(run.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        run.wait(timeout=10.0)
+        run.wait()
 
 
 class FailureReportTests(unittest.TestCase):

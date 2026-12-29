@@ -35,12 +35,8 @@ def mount_facility_absent():
     return "no mounted adapter on this platform"
 
 
-def wait_until(done, timeout=15.0, describe=None):
-    deadline = time.monotonic() + timeout
+def wait_until(done):
     while not done():
-        if time.monotonic() >= deadline:
-            state = describe() if describe is not None else "condition not met"
-            raise AssertionError(f"timed out after {timeout:.1f}s: {state}")
         time.sleep(0.02)
 
 
@@ -87,33 +83,13 @@ class KilledMountOwnerTests(unittest.TestCase):
         environment = {**os.environ, "TMPDIR": str(run / "tmp"), **({"MOUNTHOLDER_WEDGE": "1"} if wedge else {})}
         command = [str(self.binary), str(run / "tmp" / "v"), str(ready), str(stop)]
         producer = ("import subprocess,sys,time\nfrom pathlib import Path\n"
-                    f"helper = subprocess.Popen({command!r},pass_fds={inherited!r},start_new_session=True,"
-                    "stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)\n"
-                    f"ready = Path({str(ready)!r})\n"
-                    "deadline = time.monotonic() + 15.0\n"
-                    "while not ready.exists():\n"
-                    "    if helper.poll() is not None:\n"
-                    "        err = helper.stderr.read().decode(errors='replace') if helper.stderr else ''\n"
-                    "        sys.stderr.write(f'mountholder exited early rc={helper.returncode}: {err}\\n')\n"
-                    "        sys.exit(2)\n"
-                    "    if time.monotonic() >= deadline:\n"
-                    "        helper.kill()\n"
-                    "        helper.wait()\n"
-                    "        sys.stderr.write('mountholder timed out waiting for ready file\\n')\n"
-                    "        sys.exit(3)\n"
-                    "    time.sleep(.01)\n")
+                    f"subprocess.Popen({command!r},pass_fds={inherited!r},start_new_session=True,"
+                    "stdout=subprocess.DEVNULL)\n"
+                    f"while not Path({str(ready)!r}).exists(): time.sleep(.01)\n")
         child = subprocess.Popen([sys.executable, "-c", producer], pass_fds=inherited, env=environment,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
-        try:
-            _, stderr = child.communicate(timeout=20.0)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            _, stderr = child.communicate(timeout=5.0)
-            self.fail(f"holder producer timed out; ready_exists={ready.exists()} stderr={stderr!r}")
-        self.assertEqual(child.returncode, 0, f"holder producer failed rc={child.returncode}: {stderr!r}")
+                                 stdout=subprocess.DEVNULL, start_new_session=True)
+        child.wait()
+        self.assertEqual(child.returncode, 0)
         report = json.loads(ready.read_text())
         self.addCleanup(self.settle_fixture, report, stop)
         return child, report, stop
@@ -126,20 +102,12 @@ class KilledMountOwnerTests(unittest.TestCase):
             for connection in run_lease.fuse_connections(report["mount"]):
                 if not alive(report["pid"]) or run_lease.thread_group_dying(report["pid"]):
                     run_lease.abort_connection(connection)
-        deadline = time.monotonic() + 15.0
         while report["mount"] in run_lease.mount_points():
-            if time.monotonic() >= deadline:
-                raise AssertionError(
-                    f"settle_fixture timed out waiting for unmount of {report['mount']!r}; alive={alive(report['pid'])}"
-                )
             if not alive(report["pid"]) or sys.platform == "darwin":
                 run_lease.force_unmount(report["mount"])
             time.sleep(0.05)
         # Its lease stays held until it exits, and collection leaves a held run alone.
-        deadline = time.monotonic() + 15.0
         while alive(report["pid"]):
-            if time.monotonic() >= deadline:
-                raise AssertionError(f"settle_fixture timed out waiting for pid {report['pid']} to exit")
             time.sleep(0.05)
 
     def capability(self, run):

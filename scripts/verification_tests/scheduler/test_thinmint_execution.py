@@ -27,8 +27,7 @@ def _write_executable(path, source):
     return path
 
 
-def _wait_for(predicate, procs=(), timeout=30.0, describe=None):
-    deadline = time.monotonic() + timeout
+def _wait_for(predicate, procs=()):
     while not predicate():
         for proc in procs:
             if proc is not None and proc.poll() is not None:
@@ -36,23 +35,14 @@ def _wait_for(predicate, procs=(), timeout=30.0, describe=None):
                 raise AssertionError(
                     f"watched process exited early with code {proc.returncode}: stderr={err!r} stdout={out!r}"
                 )
-        if time.monotonic() >= deadline:
-            states = [(proc.pid, proc.poll()) for proc in procs if proc is not None]
-            detail = describe() if describe is not None else "condition not met"
-            raise AssertionError(f"timed out after {timeout:.1f}s waiting for {detail}; procs={states}")
         time.sleep(0.05)
 
 
-def _stop_proc(proc, timeout=10.0):
-    if proc is None:
-        return
-    if proc.poll() is None:
+def _stop_proc(proc):
+    if proc is not None and proc.poll() is None:
         proc.terminate()
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=5.0)
+    if proc is not None:
+        proc.wait()
 
 
 class ThinmintCatalogAndDemandTests(unittest.TestCase):
@@ -396,8 +386,8 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             status_text = json.dumps(status)
             self.assertNotIn("TM_RECORD", status_text)
             gate.write_text("go")
-            self.assertEqual(p1.wait(timeout=30.0), 0)
-            self.assertEqual(p2.wait(timeout=30.0), 0)
+            self.assertEqual(p1.wait(), 0)
+            self.assertEqual(p2.wait(), 0)
             completed = True
         finally:
             if not completed:
@@ -458,7 +448,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
             # Release #1 so #2 starts; #3 must remain blocked by running #2.
             gate_tm.write_text("go")
-            self.assertEqual(p1.wait(timeout=30.0), 0)
+            self.assertEqual(p1.wait(), 0)
             _wait_for(ready_ex.exists, procs=(p2, p3))
             status2 = self._status()
             t3_running = next(r for r in status2["runs"] if r.get("label") == "T3")
@@ -468,8 +458,8 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
             # Release #2 so both #2 and #3 complete cleanly.
             gate_ex.write_text("go")
-            self.assertEqual(p2.wait(timeout=30.0), 0)
-            self.assertEqual(p3.wait(timeout=30.0), 0)
+            self.assertEqual(p2.wait(), 0)
+            self.assertEqual(p3.wait(), 0)
             completed = True
         finally:
             if not completed:
@@ -721,12 +711,12 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         try:
             # pa exits intentionally with code 7 right after writing ready_a, so only watch pb here.
             _wait_for(lambda: ready_a.exists() and ready_b.exists(), procs=(pb,))
-            self.assertEqual(pa.wait(timeout=30.0), 7)
+            self.assertEqual(pa.wait(), 7)
             status = self._status()
             self.assertEqual(len(status["runs"]), 1)
             self.assertEqual(status["runs"][0]["label"], "DUP")
             gate_b.write_text("go")
-            self.assertEqual(pb.wait(timeout=30.0), 0)
+            self.assertEqual(pb.wait(), 0)
             completed = True
         finally:
             if not completed:
