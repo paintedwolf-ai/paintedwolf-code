@@ -16,6 +16,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import type { Session, SessionBootstrap } from "../../api/types.ts";
 import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
+import type { ContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 
 type SessionChromeHydration = {
   epoch: number;
@@ -61,8 +62,6 @@ function hydrationFor(appStore: AppStore, sessionId: string): SessionChromeHydra
 function reportAuxiliaryChromeError(session: Session, err: unknown): void {
   noticeReporterFor(sessionScope(session.project_id, session.id)).reportError(err);
 }
-
-import type { ContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 
 /** Install store-backed bootstrap slices and return the resulting view epoch. */
 export function installSessionBootstrapChrome(
