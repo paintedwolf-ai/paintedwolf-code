@@ -239,6 +239,7 @@ export async function dropRefusedPicks(carried: {
   projectId: string;
   worktreeIds: CarriedWorktrees;
   chatId?: string;
+  originVersions?: ReadonlyMap<string, number>;
 }): Promise<ReadonlySet<string> | undefined> {
   const scope = worktreeChoiceScope();
   const ids = carriedList(carried.worktreeIds);
@@ -256,7 +257,11 @@ export async function dropRefusedPicks(carried: {
         id: id.trim(),
         version: gitWorktreeTargetVersion(appStore.state, pid, chatId, repoId),
       };
-    });
+    })
+    .filter((pick) =>
+      carried.originVersions === undefined ||
+      carried.originVersions.get(pick.repoId) === pick.version,
+    );
   if (carriedPicks.length === 0) return undefined;
   const client = scope.client();
   if (client) {
@@ -288,6 +293,20 @@ export async function recoverPickRefusal<T, W extends string | readonly string[]
   const originChatId = carried.chatId !== undefined
     ? carried.chatId.trim()
     : (scope ? currentChatId(scope.appStore.state, pid) : undefined);
+  const originVersions = new Map<string, number>();
+  if (scope && originChatId !== undefined) {
+    const ids = carriedList(carried.worktreeIds);
+    const prefix = gitWorktreeTargetKey(pid, originChatId, "");
+    for (const [key, id] of Object.entries(scope.appStore.state.gitWorktreeTargets ?? {})) {
+      if (key.startsWith(prefix) && ids.includes(id.trim())) {
+        const repoId = key.slice(prefix.length);
+        originVersions.set(
+          repoId,
+          gitWorktreeTargetVersion(scope.appStore.state, pid, originChatId, repoId),
+        );
+      }
+    }
+  }
   try {
     return await run(carried.worktreeIds);
   } catch (error) {
@@ -295,6 +314,7 @@ export async function recoverPickRefusal<T, W extends string | readonly string[]
     const dropped = await dropRefusedPicks({
       ...carried,
       chatId: originChatId,
+      originVersions,
     });
     if (!dropped || dropped.size === 0 || kind === "write") throw error;
     const remaining = carriedList(carried.worktreeIds).filter((id) => !dropped.has(id));
