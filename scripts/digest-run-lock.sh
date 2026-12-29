@@ -46,7 +46,7 @@ except OSError:
     pass
 PYLOCK
   then
-    exec 9>&- 2>/dev/null || true
+    exec 9>&-
     return 1
   fi
   mkdir -p "${lockdir}"
@@ -61,7 +61,7 @@ digest_release_lock() {
     # Unlock explicitly on the shared open file description so a surviving child
     # that inherited descriptor 9 cannot keep the lock held after release.
     python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' 2>/dev/null || true
-    exec 9>&- 2>/dev/null || true
+    exec 9>&-
     unset DIGEST_LOCK_DIR
   fi
 }
