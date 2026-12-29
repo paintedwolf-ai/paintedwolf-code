@@ -6,7 +6,7 @@ import type { StoreSetter } from "solid-js";
 import type { BoardView } from "../api/types.ts";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
-function boardMatchesCurrentSession(
+export function boardMatchesCurrentSession(
   currentSessionId: string | undefined,
   board: BoardView | undefined,
 ): boolean {

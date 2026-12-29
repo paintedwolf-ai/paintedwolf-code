@@ -1,5 +1,6 @@
 import type { BoardEvent, BoardView } from "../api/types.ts";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
+import { boardMatchesCurrentSession } from "./session-coordination-actions.ts";
 
 /** Matches EventHub server debounce. */
 export const BOARD_COALESCE_MS = 200;
@@ -11,6 +12,8 @@ export type BoardCoalescer = {
 };
 
 type BoardCoalescerOptions = {
+  /** Returns whether the incoming board belongs in the waiting slot. */
+  accepts?: (snapshot: BoardView) => boolean;
   /** Returns the current accepted board epoch; if it advances while waiting, the event is dropped. */
   acceptedEpoch?: () => string | number;
   /** Called when an event arrives, before recording the waiting epoch. */
@@ -41,6 +44,7 @@ export function createBoardCoalescer(
 
   return {
     schedule(event: BoardEvent) {
+      if (options?.accepts && !options.accepts(event.snapshot)) return;
       pending = event.snapshot;
       options?.onSchedule?.(event.snapshot);
       scheduledEpoch = options?.acceptedEpoch?.();
@@ -61,12 +65,14 @@ export function createBoardCoalescer(
 
 export function createStoreBoardCoalescer(
   actions: AppStoreActions,
-  state?: Pick<AppState, "boardEventEpoch" | "sessionViewEpoch">,
+  state?: Pick<AppState, "boardEventEpoch" | "sessionViewEpoch" | "currentSession">,
 ): BoardCoalescer {
   return createBoardCoalescer(
     (snapshot) => actions.setBoard(snapshot),
     state
       ? {
+          accepts: (snapshot) =>
+            boardMatchesCurrentSession(state.currentSession?.id, snapshot),
           acceptedEpoch: () =>
             `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
           onSchedule: (snapshot) => actions.markBoardEventScheduled(snapshot),
