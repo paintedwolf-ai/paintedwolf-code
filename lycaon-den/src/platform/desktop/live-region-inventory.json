@@ -26,6 +26,7 @@
   "components/NoProviderCard.tsx": 1,
   "components/NoticeRail.tsx": 2,
   "components/onboarding/ModelSetupConnection.tsx": 1,
+  "components/onboarding/OnboardingGate.tsx": 1,
   "components/primitives/DenField.tsx": 1,
   "components/primitives/PreparedSurface.tsx": 1,
   "components/ProgressStrip.tsx": 1,
