@@ -766,7 +766,19 @@ it("holds interest across unattached search so an expired view is reopened inste
     state: "ready",
     extent: { rows: 2, complete: true },
     expires_at: LEASE_EXPIRY,
-    comparison: { summary: { rows: 2, hunks: 1, additions: 1, deletions: 0, files: 1 } },
+    comparison: {
+      in_range: true,
+      location_changed: false,
+      summary: {
+        before: { path: "a.ts", lines: 2, sha256: "a", availability: "available" },
+        after: { path: "a.ts", lines: 2, sha256: "b", availability: "available" },
+        rows: 2,
+        added: 1,
+        removed: 0,
+        change_areas: [],
+        change_area_count: 1,
+      },
+    },
     intent: { mode: "changes" },
   };
   const client = createSourceViewsClient(async <T>(path: string, init?: RequestInit): Promise<T> => {
@@ -796,13 +808,11 @@ it("holds interest across unattached search so an expired view is reopened inste
     return current as T;
   });
 
-  const session = new SourceComparisonSession(client, "project", {
-    kind: "comparison",
-    client_id: "window:main",
-    operation_id: "create-cmp-search",
-    source: { kind: "text", path: "a.ts", before: "a\n", after: "needle\n" },
-    intent: { mode: "changes" },
-  });
+  const session = new SourceComparisonSession(
+    client,
+    "project",
+    { kind: "text", path: "a.ts", before: "a\n", after: "needle\n" },
+  );
   try {
     // No attach() held by caller: search must still hold interest so an expired view reopens.
     const page = await session.search("needle", undefined, false);
