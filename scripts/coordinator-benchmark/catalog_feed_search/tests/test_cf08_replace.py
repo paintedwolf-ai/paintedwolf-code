@@ -87,6 +87,8 @@ class _FakeSidecarTransport:
                         continue
                     rel = p.relative_to(root_dir).as_posix()
                     try:
+                        if (p.stat().st_mode & 0o444) == 0:
+                            raise PermissionError(f"simulated unreadable file: {rel}")
                         raw = p.read_bytes()
                     except PermissionError:
                         issues.append({"executor": "code", "reason": "files_skipped", "count": 1})
@@ -136,6 +138,8 @@ class _FakeSidecarTransport:
                         continue
                     rel = p.relative_to(root_dir).as_posix()
                     try:
+                        if (p.stat().st_mode & 0o444) == 0:
+                            raise PermissionError(f"simulated unreadable file: {rel}")
                         raw = p.read_bytes()
                     except PermissionError:
                         continue
@@ -279,6 +283,37 @@ class TestCF08CorpusAndRunner(unittest.TestCase):
             self.assertEqual(s3.failed, 1)
             self.assertEqual(len(s3.shrunk_failures), 1)
             self.assertLessEqual(s3.shrunk_failures[0]["shrunk_entry_count"], s3.shrunk_failures[0]["original_entry_count"])
+
+    def test_fake_transport_simulates_unreadable_file_refusal_even_when_read_bytes_succeeds(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            secret = root / "locked.txt"
+            secret.write_bytes(b"Alpha_12\n")
+            secret.chmod(0o000)
+            try:
+                transport = _FakeSidecarTransport()
+                proj = transport.request("POST", "/v1/projects", {"roots": [{"path": str(root)}]})
+                with patch.object(Path, "read_bytes", return_value=b"Alpha_12\n"):
+                    preview = transport.request(
+                        "POST",
+                        "/v1/search/replace/preview",
+                        {
+                            "origin_project_id": proj["id"],
+                            "query": "Alpha_12",
+                            "replacement": "Beta_12",
+                            "regex": False,
+                            "case_sensitive": True,
+                            "whole_word": False,
+                        },
+                    )
+                self.assertEqual(preview["state"], "limited")
+                self.assertEqual(preview["files"], [])
+                self.assertEqual(preview["issues"], [{"executor": "code", "reason": "files_skipped", "count": 1}])
+            finally:
+                secret.chmod(0o644)
 
 
 if __name__ == "__main__":
