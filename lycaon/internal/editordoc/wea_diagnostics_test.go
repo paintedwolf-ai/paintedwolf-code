@@ -23,7 +23,7 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 
 	err := ledger.Record(t.Context(), sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: rootID, RootPath: rootPath, Path: "notes.txt"},
+		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "notes.txt"},
 		ProjectID:      projectID,
 		FileID:         "file-1",
 		Op:             api.SourceChangeOpWrite,
