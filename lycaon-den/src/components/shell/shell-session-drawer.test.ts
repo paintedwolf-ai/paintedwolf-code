@@ -7,6 +7,7 @@ import { createShellSessionDrawer } from "./shell-session-drawer.ts";
 
 const connectionMocks = vi.hoisted(() => ({
   getSession: vi.fn(),
+  listWorkers: vi.fn(),
   publishNotice: vi.fn(),
   reportError: vi.fn(),
   connected: true,
@@ -14,7 +15,9 @@ const connectionMocks = vi.hoisted(() => ({
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({
   getLycaonClient: () =>
-    connectionMocks.connected ? { getSession: connectionMocks.getSession } : null,
+    connectionMocks.connected
+      ? { getSession: connectionMocks.getSession, listWorkers: connectionMocks.listWorkers }
+      : null,
   noticeReporterFor: () => ({
     publish: connectionMocks.publishNotice,
     reportError: connectionMocks.reportError,
@@ -23,6 +26,8 @@ vi.mock("../../platform/connection/app-connection.ts", () => ({
 
 beforeEach(() => {
   connectionMocks.getSession.mockReset();
+  connectionMocks.listWorkers.mockReset();
+  connectionMocks.listWorkers.mockResolvedValue([]);
   connectionMocks.publishNotice.mockReset();
   connectionMocks.reportError.mockReset();
   connectionMocks.connected = true;
@@ -430,6 +435,77 @@ describe("session drawer", () => {
         }),
       );
       await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(value.drawerContent()).toBeNull();
+      expect(value.selectedWorkerId()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("loads workers via listWorkers when store is empty, and aborts if the user moves on during listWorkers", async () => {
+    connectionMocks.getSession.mockResolvedValueOnce({
+      id: "child-from-server",
+      project_id: "p-old",
+      parent_session_id: "s-parent-fetch",
+      title: "Worker child",
+    });
+    connectionMocks.listWorkers.mockResolvedValueOnce([
+      {
+        label: "implementer",
+        id: "job-from-server",
+        child_session_id: "child-from-server",
+        parent_session_id: "s-parent-fetch",
+        project_id: "p-old",
+        agent_type: "implementer",
+        status: "complete",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const { value, setChat, resumeSession, dispose } = drawer(
+      { projectId: "p", sessionId: "s1" },
+      [],
+    );
+    try {
+      value.openNotificationSession("child-from-server");
+      await vi.waitFor(() => expect(value.drawerContent()).toBe("worker"));
+      expect(connectionMocks.listWorkers).toHaveBeenCalledWith("s-parent-fetch");
+      expect(value.selectedWorkerId()).toBe("job-from-server");
+
+      // Moving on while listWorkers is in flight must not open the drawer.
+      let resolveWorkers!: (workers: Array<Record<string, unknown>>) => void;
+      connectionMocks.getSession.mockResolvedValueOnce({
+        id: "child-slow-workers",
+        project_id: "p-old",
+        parent_session_id: "s-parent-slow-workers",
+        title: "Worker child",
+      });
+      connectionMocks.listWorkers.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveWorkers = resolve; }),
+      );
+      value.openNotificationSession("child-slow-workers");
+      await vi.waitFor(() =>
+        expect(connectionMocks.listWorkers).toHaveBeenCalledWith("s-parent-slow-workers"),
+      );
+      expect(resumeSession).toHaveBeenCalledWith({
+        projectId: "p-old",
+        sessionId: "s-parent-slow-workers",
+        title: "",
+      });
+      flush(() => setChat({ projectId: "p", sessionId: "s-left-during-list" }));
+      resolveWorkers([
+        {
+          label: "implementer",
+          id: "job-slow-workers",
+          child_session_id: "child-slow-workers",
+          parent_session_id: "s-parent-slow-workers",
+          project_id: "p-old",
+          agent_type: "implementer",
+          status: "complete",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
       await Promise.resolve();
       await Promise.resolve();
       expect(value.drawerContent()).toBeNull();

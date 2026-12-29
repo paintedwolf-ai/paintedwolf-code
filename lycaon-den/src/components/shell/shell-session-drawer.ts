@@ -206,7 +206,6 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
               openWorkers(loadedWorker.id);
               return;
             }
-            if (typeof client.listWorkers !== "function") return;
             void client.listWorkers(resolvedParentId).then((workers) => {
               if (!isParentVisitCurrent()) return;
               const fetchedWorker =
