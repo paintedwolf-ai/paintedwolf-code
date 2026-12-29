@@ -188,6 +188,7 @@ type waitMatchInput struct {
 	// Worker names the worker whose job the wake is about; waits on workers
 	// match it, so a wait follows a worker into its later rounds.
 	Worker         string
+	Conditions     []awaitstore.Condition
 	ProcessHandles []string
 	// RefusalHandles are commands watched through a watch, whose refusal
 	// alone ends the wait.
@@ -239,12 +240,11 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 		_, ok := set[WaitTriggerScanDone]
 		return ok
 	case anchor.ProcessFinished:
-		_, ok := set[WaitTriggerProcessDone]
-		return ok && handleMatches(in.ProcessHandles, in.Subject)
+		return in.matchesProcess(set, in.Subject)
 	case anchor.ProcessRefused:
 		return refusalEndsWait(set, in)
 	case anchor.WorkerRoundNotice, anchor.WorkerMessageReceived, anchor.WorkerPrerequisiteBlocked:
-		_, ok := runningWorkerCondition(set, in.WorkerHandles, in.workerHandle(in.Subject))
+		_, ok := runningWorkerCondition(set, in, in.workerHandle(in.Subject))
 		return ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
 		if in.CompletionNotOwed {
@@ -267,10 +267,8 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 				return true
 			}
 		}
-		if strings.TrimSpace(in.CompletingJobID) != "" && handleMatches(in.WorkerHandles, in.workerHandle(in.CompletingJobID)) {
-			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
-				return true
-			}
+		if strings.TrimSpace(in.CompletingJobID) != "" && in.matchesNextWorker(set, in.workerHandle(in.CompletingJobID)) {
+			return true
 		}
 		if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
 			if in.wholeSetUnknown() {
@@ -292,7 +290,7 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 // refusalEndsWait reports a refusal by a process the wait names directly or
 // watches. The watch itself stays armed for the process's exit.
 func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
-	if _, ok := set[WaitTriggerProcessDone]; ok && handleMatches(in.ProcessHandles, in.Subject) {
+	if in.matchesProcess(set, in.Subject) {
 		return true
 	}
 	return slices.Contains(in.RefusalHandles, strings.TrimSpace(in.Subject))
@@ -300,8 +298,8 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 
 // runningWorkerCondition finds the worker subscription a wake about running
 // job jobID resumes: a wait on that worker, or on all workers.
-func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, jobID string) (WaitTrigger, bool) {
-	if _, ok := set[WaitTriggerNextWorkerDone]; ok && handleMatches(handles, jobID) {
+func runningWorkerCondition(set map[WaitTrigger]struct{}, in waitMatchInput, jobID string) (WaitTrigger, bool) {
+	if in.matchesNextWorker(set, jobID) {
 		return WaitTriggerNextWorkerDone, true
 	}
 	if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
@@ -317,8 +315,7 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		_, ok := set[WaitTriggerScanDone]
 		return awaitstore.Condition{Kind: string(WaitTriggerScanDone), Outcome: awaitstore.OutcomeSatisfied}, ok
 	case anchor.ProcessFinished:
-		_, ok := set[WaitTriggerProcessDone]
-		ok = ok && handleMatches(in.ProcessHandles, in.Subject)
+		ok := in.matchesProcess(set, in.Subject)
 		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeSatisfied}, ok
 	case anchor.ProcessRefused:
 		// A refusal wakes the waiter while the job continues running.
@@ -330,7 +327,7 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 			outcome = awaitstore.OutcomeMessage
 		}
 		handle := in.workerHandle(in.Subject)
-		trigger, ok := runningWorkerCondition(set, in.WorkerHandles, handle)
+		trigger, ok := runningWorkerCondition(set, in, handle)
 		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
 		if in.CompletionNotOwed {
@@ -353,10 +350,8 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 				}, true
 			}
 		}
-		if strings.TrimSpace(in.CompletingJobID) != "" && handleMatches(in.WorkerHandles, in.workerHandle(in.CompletingJobID)) {
-			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
-				return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}, Outcome: awaitstore.OutcomeSatisfied}, true
-			}
+		if strings.TrimSpace(in.CompletingJobID) != "" && in.matchesNextWorker(set, in.workerHandle(in.CompletingJobID)) {
+			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}, Outcome: awaitstore.OutcomeSatisfied}, true
 		}
 		if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
 			if in.wholeSetUnknown() {
@@ -408,6 +403,31 @@ func (in waitMatchInput) workerHandle(job string) string {
 		return name
 	}
 	return strings.TrimSpace(job)
+}
+
+func (in waitMatchInput) matchesProcess(set map[WaitTrigger]struct{}, subject string) bool {
+	if len(in.Conditions) > 0 {
+		return conditionsMatchHandle(in.Conditions, WaitTriggerProcessDone, subject)
+	}
+	_, ok := set[WaitTriggerProcessDone]
+	return ok && handleMatches(in.ProcessHandles, subject)
+}
+
+func (in waitMatchInput) matchesNextWorker(set map[WaitTrigger]struct{}, handle string) bool {
+	if len(in.Conditions) > 0 {
+		return conditionsMatchHandle(in.Conditions, WaitTriggerNextWorkerDone, handle)
+	}
+	_, ok := set[WaitTriggerNextWorkerDone]
+	return ok && handleMatches(in.WorkerHandles, handle)
+}
+
+func conditionsMatchHandle(conditions []awaitstore.Condition, trigger WaitTrigger, completed string) bool {
+	for _, c := range conditions {
+		if WaitTrigger(c.Kind) == trigger && handleMatches(c.Handles, completed) {
+			return true
+		}
+	}
+	return false
 }
 
 func handleMatches(wanted []string, completed string) bool {

@@ -112,7 +112,17 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 			tctx.SetDisplaySubject(subject)
 		}
 		if len(request.WatchHandles) > 0 {
-			return executeWatchWait(ctx, loop, deps, args, tctx, request)
+			out, meta, err := executeWatchWait(ctx, loop, deps, args, tctx, request)
+			if meta.status != "" {
+				retStatus = meta.status
+			}
+			if meta.leaseID != "" {
+				retLeaseID = meta.leaseID
+			}
+			if meta.handle != "" {
+				retHandle = meta.handle
+			}
+			return out, err
 		}
 		if len(request.ProcessHandles) > 0 {
 			winner, ready := loop.processConditionOutcome(ctx, tctx.Identity.SessionID, awaitstore.Condition{
@@ -153,7 +163,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				triggerNames,
 			)
 		}
-		if len(processHandles) == 0 && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(tctx.Identity.SessionID, processHandles) {
+		if (len(processHandles) == 0 || hasUnscopedProcessCondition(conditions)) && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(tctx.Identity.SessionID, nil) {
 			retStatus = "process_done"
 			return waitAlreadySatisfied(
 				"process_done",
