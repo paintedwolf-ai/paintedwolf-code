@@ -148,6 +148,7 @@ function mountChatViewAskSlot(resolveWorkflowDecision: () => Promise<unknown>) {
   const c = stubClient({
     resolveWorkflowDecision: vi.fn(resolveWorkflowDecision),
     resolveWorkflowFeedback: vi.fn().mockResolvedValue({}),
+    getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
   });
   let submit: AskUserDockSubmitFn | undefined;
 

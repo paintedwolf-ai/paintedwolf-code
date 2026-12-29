@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
+import { COMPOSER_DRAFTS_SESSION_CAP, EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import { loadAppState } from "../../platform/persistence/app-state.ts";
 import {
   getAppStateSnapshot,
@@ -111,5 +111,18 @@ describe("composer-drafts", () => {
       spy.mockRestore();
       resetAppStateSnapshotForTests({ ...EMPTY_APP_STATE_V1 });
     }
+  });
+
+  it("refreshes recency on edit so eviction drops the least-recently-edited session within the cap", () => {
+    for (let i = 0; i < COMPOSER_DRAFTS_SESSION_CAP; i += 1) {
+      setComposerDraft(`sess-${i}`, `initial-${i}`);
+    }
+    // Re-editing sess-0 moves it to most-recent; sess-1 is now the least-recently-edited.
+    setComposerDraft("sess-0", "freshly edited");
+    setComposerDraft(`sess-${COMPOSER_DRAFTS_SESSION_CAP}`, "newest");
+
+    expect(composerDraftForSession("sess-0")).toBe("freshly edited");
+    expect(composerDraftForSession("sess-1")).toBe("");
+    expect(composerDraftForSession(`sess-${COMPOSER_DRAFTS_SESSION_CAP}`)).toBe("newest");
   });
 });

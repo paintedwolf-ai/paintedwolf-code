@@ -119,7 +119,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
       .fn()
       .mockResolvedValue(workflowRun(4, pending));
 
-    const { composer, setWorkflow } = mountChat({
+    const { appStore, composer, setWorkflow } = mountChat({
       resolveWorkflowDecision,
       getActiveWorkflowRun,
     });
@@ -131,6 +131,8 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
 
     // First attempt used revision 3 and kept the draft; refresh moved activeWorkflowRun to revision 4.
     await waitFor(() => expect(getActiveWorkflowRun).toHaveBeenCalledWith(SESSION));
+    await waitFor(() => expect(appStore.state.activeWorkflowRun?.revision).toBe(4));
+    await waitFor(() => expect(screen.getByTestId("workflow-feedback-error")).toBeTruthy());
     expect(composer().value).toBe("safe");
     expect(resolveWorkflowDecision).toHaveBeenNthCalledWith(1, "run-1", "decide-1", {
       expected_revision: 3,

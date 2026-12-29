@@ -53,7 +53,13 @@ export function QueuePopover(props: Props) {
     if (target?.isConnected) focusWithoutScroll(target);
     else focusRegion("composer");
   });
-  onCleanup(() => { if (rootEl?.contains(document.activeElement)) queueMicrotask(() => focusRegion("composer")); });
+  onCleanup(() => {
+    if (editingId() != null) {
+      setEditingId(null);
+      props.onEndArrange();
+    }
+    if (rootEl?.contains(document.activeElement)) queueMicrotask(() => focusRegion("composer"));
+  });
   let editEl: HTMLTextAreaElement | undefined;
 
   // An empty queue reopens when its first item arrives.
