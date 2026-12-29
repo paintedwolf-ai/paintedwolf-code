@@ -288,11 +288,6 @@ func findingShape(finding api.SecurityFinding) string {
 	return strings.Join([]string{strings.TrimSpace(finding.RuleID), file, strings.TrimSpace(finding.Message)}, "\x00")
 }
 
-// recordFindingHistory records ledger transitions for completed scans.
-func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan) {
-	r.recordFindingHistoryWithBase(ctx, job, nil)
-}
-
 func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, baseDelta *findingDelta) {
 	if job == nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" {
 		return
