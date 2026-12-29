@@ -146,7 +146,7 @@ export async function planFileRevert(
     live = await client.getProjectSource(projectId, target.path, {
       rootId: target.rootId || undefined,
       sessionId: target.sessionId,
-      ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+      worktreeId: target.worktreeId,
     });
   } catch (err) {
     return fileMutationError(err, "Could not read the file.");
@@ -165,7 +165,7 @@ export async function planFileRevert(
       content: endpoints.before.content,
       encoding: live.encoding,
       baseSha256: baseSha,
-      ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+      worktreeId: target.worktreeId,
     },
     undoContent: live.content ?? endpoints.after.content,
     label: `Reverted ${name}`,
@@ -299,7 +299,7 @@ export async function rejectHunkInFile(
       content: next,
       encoding,
       baseSha256: baseSha,
-      ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+      worktreeId: target.worktreeId,
     },
     target.sessionId,
     { undoContent: disk, label: `Rejected hunk in ${name}` },
