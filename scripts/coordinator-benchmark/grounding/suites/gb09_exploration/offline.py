@@ -46,6 +46,44 @@ def reconcile_calls(report: dict, synthetic: SyntheticFireworks) -> dict:
     }
 
 
+def _validate_offline_scenario(
+    selector: str,
+    report: dict,
+    reconciliation: dict,
+    synthetic: SyntheticFireworks,
+    *,
+    trace_friction: bool = False,
+) -> None:
+    """Validate that a synthetic offline scenario completed every scripted step and worker."""
+    if not report.get("calls") or not reconciliation.get("passed"):
+        raise RuntimeError("The host, ledger and synthetic inference sends do not reconcile.")
+    if synthetic.coordinator_steps or synthetic.worker_steps:
+        raise RuntimeError(
+            f"Unused scripted fixture steps remain for {selector}: "
+            f"coordinator={len(synthetic.coordinator_steps)}, worker={len(synthetic.worker_steps)}"
+        )
+    if selector == "review-with-worker":
+        root_sid = report.get("session_id")
+        worker_sessions = [
+            sess for sid, sess in (report.get("sessions") or {}).items()
+            if sid != root_sid
+        ]
+        worker_accepted = any(
+            bool((sess.get("worker_report") or {}).get("finally_accepted"))
+            for sess in worker_sessions
+        )
+        if not worker_sessions or not worker_accepted:
+            raise RuntimeError("The review-with-worker fixture did not record an accepted worker completion.")
+    if any(turn["execution"]["submission_status"] != "complete" for turn in report.get("turns") or ()):
+        raise RuntimeError("A synthetic scenario failed to reach a completed submission.")
+    if trace_friction and not all(session["friction"]["complete"] for session in (report.get("sessions") or {}).values()):
+        raise RuntimeError("The traced fixture has an unobserved friction counter.")
+    if (report.get("spend") or {}).get("transport_faults"):
+        raise RuntimeError("The fixture failed spend reconciliation.")
+    if selector == "answer-after-compaction" and not (report.get("compaction") or {}).get("passed"):
+        raise RuntimeError("The compaction fixture did not prove its transport projection.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine-bin", required=True, type=Path)
@@ -82,16 +120,9 @@ def main() -> int:
         all_receipts[scenario.selector] = reconciliation
         path = args.out_dir / scenario.selector / "admission-reconciliation.json"
         path.write_text(json.dumps(reconciliation, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        if not report["calls"] or not reconciliation["passed"]:
-            raise RuntimeError("The host, ledger and synthetic inference sends do not reconcile.")
-        if any(turn["execution"]["submission_status"] != "complete" for turn in report["turns"]):
-            raise RuntimeError("A synthetic scenario failed to reach a completed submission.")
-        if args.trace_friction and not all(session["friction"]["complete"] for session in report["sessions"].values()):
-            raise RuntimeError("The traced fixture has an unobserved friction counter.")
-        if report["spend"]["transport_faults"]:
-            raise RuntimeError("The fixture failed spend reconciliation.")
-        if scenario.selector == "answer-after-compaction" and not report["compaction"]["passed"]:
-            raise RuntimeError("The compaction fixture did not prove its transport projection.")
+        _validate_offline_scenario(
+            scenario.selector, report, reconciliation, synthetic, trace_friction=args.trace_friction,
+        )
     (args.out_dir / "campaign-summary.json").write_text(
         json.dumps({"lane": "synthetic_offline", "scenarios": all_receipts, "spend": ledger.summary()},
                    indent=2, sort_keys=True) + "\n",
