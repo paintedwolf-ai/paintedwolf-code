@@ -1118,7 +1118,7 @@ describe("source lane keyboard", () => {
     seedContributionFrameForTest(frame);
 
     let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
-    const executeContributionCommand = vi.fn(async () => ({ ok: true }));
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source" }));
     const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
       if (body.query === "aa") {
         return Promise.resolve({
@@ -1133,7 +1133,7 @@ describe("source lane keyboard", () => {
     vi.mocked(getLycaonClient).mockReturnValue(stubClient({
       search: vi.fn(async () => ({ hits: [] })),
       searchContributionSource,
-      executeContributionCommand,
+      invokeProjectCommand,
       resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
     }));
 
@@ -1158,7 +1158,7 @@ describe("source lane keyboard", () => {
     invokeCommand("list.confirm");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
-    expect(executeContributionCommand).not.toHaveBeenCalled();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
 
     // 3. B arrives: Enter's pending activation runs with B's result, never A's.
     await waitFor(() => expect(resolveB).toBeDefined());
@@ -1168,8 +1168,9 @@ describe("source lane keyboard", () => {
       provider: "tracker",
       results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
     });
-    await waitFor(() => expect(executeContributionCommand).toHaveBeenCalled());
-    expect(executeContributionCommand).toHaveBeenCalledWith(
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
       "acme/issues:open",
       expect.objectContaining({ arguments: { "issue-id": "I-B" } }),
     );
