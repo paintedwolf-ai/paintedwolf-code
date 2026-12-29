@@ -40,6 +40,10 @@ func TestCargoMatches(t *testing.T) {
 		{"1.*", "2.0.0", false},
 		{"1.2.*", "1.2.9", true},
 		{"1.2.*", "1.3.0", false},
+		{"1", "1.2.1+spec-1.1.0", true},
+		{">=1.0, <2", "2.1.2+zstd.1.5.7", false},
+		{"*", "0.11.1+wasi-snapshot-preview1", true},
+		{"1", "1.0.0-rc.1+build", false},
 	}
 	for _, c := range cases {
 		got, err := cargoMatches(c.req, c.version)
@@ -210,5 +214,20 @@ func TestCargoRowsRespectsFullVersionRange(t *testing.T) {
 	}
 	if _, err := cargoRows(newPinReader(badDir), &manifestConfig{Kind: "cargo", Path: "Cargo.toml", Lock: "Cargo.lock"}); err == nil {
 		t.Fatal("cargoRows accepted unsupported requirement !=1.0")
+	}
+
+	buildMetaDir := t.TempDir()
+	for name, body := range map[string]string{
+		"Cargo.toml": "[dependencies]\ntoml = \"1\"\nzstd = \">=1.0, <2\"\n",
+		"Cargo.lock": "[[package]]\nname = \"toml\"\nversion = \"1.2.1+spec-1.1.0\"\n\n[[package]]\nname = \"zstd\"\nversion = \"1.4.0+zstd.1.5.6\"\n\n[[package]]\nname = \"zstd\"\nversion = \"2.1.2+zstd.1.5.7\"\n",
+	} {
+		testutil.FailErr(t, "write build-metadata fixture", os.WriteFile(filepath.Join(buildMetaDir, name), []byte(body), 0o600))
+	}
+	metaRows, err := cargoRows(newPinReader(buildMetaDir), &manifestConfig{Kind: "cargo", Path: "Cargo.toml", Lock: "Cargo.lock"})
+	testutil.FailErr(t, "collect cargo rows with build metadata", err)
+	if len(metaRows) != 2 ||
+		metaRows[0].dependency != "toml" || metaRows[0].pins[0].text != "1.2.1+spec-1.1.0" ||
+		metaRows[1].dependency != "zstd" || metaRows[1].pins[0].text != "1.4.0+zstd.1.5.6" {
+		t.Fatalf("metaRows = %+v, want toml 1.2.1+spec-1.1.0 and zstd 1.4.0+zstd.1.5.6", metaRows)
 	}
 }

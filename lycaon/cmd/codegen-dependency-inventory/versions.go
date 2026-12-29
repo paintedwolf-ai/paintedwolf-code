@@ -59,12 +59,13 @@ func display(s string) string {
 // cargoMatches evaluates every comma-separated comparator of a Cargo version
 // requirement and returns an error for any comparator it cannot parse.
 func cargoMatches(req, version string) (bool, error) {
+	baseVersion, _, _ := strings.Cut(version, "+")
+	isPrerelease := strings.Contains(baseVersion, "-")
 	trimmed := strings.TrimSpace(req)
 	if trimmed == "" {
-		return !strings.Contains(version, "-"), nil
+		return !isPrerelease, nil
 	}
-	v, vParts, ok := parseTriple(version)
-	isPrerelease := strings.Contains(version, "-")
+	v, vParts, ok := parseTriple(baseVersion)
 	parts := strings.Split(trimmed, ",")
 	matched := !isPrerelease && ok && vParts > 0
 	for _, raw := range parts {
