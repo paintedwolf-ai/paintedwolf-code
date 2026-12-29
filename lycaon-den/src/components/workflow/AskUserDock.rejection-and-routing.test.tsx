@@ -215,7 +215,7 @@ describe("AskUserDock decision routing and rejection handling", () => {
           phase_id: "secret-1",
           prompt: "Enter API key",
           response_type: "secret",
-          secret: { name: "API_KEY", scope: "session" },
+          secret: { name: "API_KEY", scope: "chat" },
         }}
         client={c}
         {...base}
@@ -236,10 +236,56 @@ describe("AskUserDock decision routing and rejection handling", () => {
     await expect(submit!("")).resolves.toBe(false);
     expect(input.value).toBe("");
     expect(onResolved).not.toHaveBeenCalled();
-    expect(getByTestId("workflow-feedback-error").textContent).toMatch(/already answered|no longer/i);
+    expect(getByTestId("workflow-feedback-error").textContent).toMatch(/already answered/i);
+    expect(getByTestId("workflow-feedback-error").textContent).not.toMatch(/draft was kept/i);
     await waitFor(() => {
       expect(c.getActiveWorkflowRun).toHaveBeenCalledWith("sess-1");
       expect(store.state.activeWorkflowRun?.revision).toBe(11);
     });
+  });
+
+  it("omits 'Your draft was kept' when a choice-only submission (empty composer) gets feedback_not_pending", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      id: "sess-1",
+      project_id: "proj-1",
+      title: "Test",
+      status: "idle",
+      created_at: "2026-12-29T00:00:00Z",
+      updated_at: "2026-12-29T00:00:00Z",
+    } as never);
+    const c = makeClient({
+      resolveWorkflowDecision: vi.fn().mockRejectedValue(
+        new LycaonApiError("feedback is not pending", 409, "feedback_not_pending"),
+      ),
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(makeRun({ revision: 12 })),
+    });
+    const onAnsweredElsewhere = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+
+    const { getByLabelText, getByTestId } = render(() => (
+      <AskUserDock
+        meta={{
+          phase_id: "decide-empty-draft",
+          prompt: "Pick one",
+          response_type: "single_choice",
+          options: ["alpha", "beta"],
+        }}
+        client={c}
+        {...base}
+        appStore={store}
+        onAnsweredElsewhere={onAnsweredElsewhere}
+        registerSubmit={(fn) => {
+          submit = fn;
+        }}
+      />
+    ));
+
+    fireEvent.click(getByLabelText("alpha"));
+    await expect(submit!("")).resolves.toBe(false);
+    const text = getByTestId("workflow-feedback-error").textContent ?? "";
+    expect(text).toMatch(/already answered/i);
+    expect(text).not.toMatch(/draft was kept/i);
+    expect(onAnsweredElsewhere).toHaveBeenCalledWith(text);
   });
 });
