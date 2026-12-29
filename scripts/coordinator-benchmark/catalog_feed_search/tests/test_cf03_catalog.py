@@ -664,12 +664,15 @@ class TestCF03Families(unittest.TestCase):
             out = Path(tmp) / "out"
             fake_bin = Path(tmp) / "lycaon-dev"
             fake_bin.write_bytes(b"bin")
+            fake_rg = Path(tmp) / "rg"
+            fake_rg.write_text("#!/bin/sh\necho 'ripgrep 14.0.0'\n", encoding="utf-8")
+            fake_rg.chmod(0o755)
             args = cf03_cli.build_parser().parse_args([
                 "--engine-bin", str(fake_bin),
                 "--out-dir", str(out),
                 "--families", "K07",
                 "--k07-count", "3",
-                "--rg-bin", "/usr/bin/rg",
+                "--rg-bin", str(fake_rg),
             ])
             with patch.object(cf03_cli, "ManagedSidecar", _FakeSidecar), \
                     patch.object(cf03_cli, "run_k07_sidecar", return_value=blocked):
