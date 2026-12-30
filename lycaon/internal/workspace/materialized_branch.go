@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -43,11 +42,19 @@ func BranchUsesCheckpoints(branchRoot string) (bool, error) {
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
-	ids := make([]string, len(grants))
-	for i, g := range grants {
-		ids[i] = g.RootID
+	targets := make(map[string]string, len(grants))
+	for _, g := range grants {
+		if len(grants) == 1 {
+			targets[g.RootID] = branchRoot
+			continue
+		}
+		dir, err := projectroot.BranchDirForID(g.RootID)
+		if err != nil {
+			return nil, err
+		}
+		targets[g.RootID] = filepath.Join(branchRoot, dir)
 	}
-	return projectroot.BranchTargetDirs(branchRoot, ids)
+	return targets, nil
 }
 
 func primarySourcePath(sources []projectroot.RootRef) string {
@@ -381,13 +388,6 @@ func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta J
 			return discardErr
 		}
 	}
-	if !slices.Contains(meta.ReplacedCheckpointIDs, meta.LastPublishedCheckpointID) {
-		meta.ReplacedCheckpointIDs = append(meta.ReplacedCheckpointIDs, meta.LastPublishedCheckpointID)
-		if err := WriteJobMeta(metaDir, meta); err != nil {
-			return err
-		}
-	}
-	_, err = PublishBranchCheckpoint(ctx, m.stateRoot, branchRoot)
 	return err
 }
 

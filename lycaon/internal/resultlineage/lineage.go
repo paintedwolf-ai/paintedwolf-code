@@ -77,14 +77,16 @@ type Line struct {
 
 // Lineage answers for the results of one session, read at one moment.
 type Lineage struct {
-	read     Read
-	byJob    map[string]Result
-	byPoint  map[string]string
-	order    []string
-	recorded map[string]Checkpoint
+	read      Read
+	byJob     map[string]Result
+	byPoint   map[string]string
+	ambiguous map[string]bool
+	order     []string
+	recorded  map[string]Checkpoint
 }
 
-// New indexes results by job and by checkpoint.
+// New indexes results by job and by checkpoint. A checkpoint claimed by more
+// than one result is treated as unaccounted rather than silently overwritten.
 func New(results []Result, read Read) *Lineage {
 	l := &Lineage{
 		read: read, recorded: map[string]Checkpoint{},
@@ -93,9 +95,21 @@ func New(results []Result, read Read) *Lineage {
 	for _, r := range results {
 		l.byJob[r.JobID] = r
 		l.order = append(l.order, r.JobID)
-		if r.CheckpointID != "" {
-			l.byPoint[r.CheckpointID] = r.JobID
+		if r.CheckpointID == "" {
+			continue
 		}
+		if l.ambiguous[r.CheckpointID] {
+			continue
+		}
+		if prev, exists := l.byPoint[r.CheckpointID]; exists && prev != r.JobID {
+			if l.ambiguous == nil {
+				l.ambiguous = make(map[string]bool)
+			}
+			l.ambiguous[r.CheckpointID] = true
+			delete(l.byPoint, r.CheckpointID)
+			continue
+		}
+		l.byPoint[r.CheckpointID] = r.JobID
 	}
 	return l
 }
@@ -263,14 +277,23 @@ func (l *Lineage) result(jobID string) (Result, error) {
 }
 
 // ResultAt names the result a checkpoint belongs to: the one that settled on
-// it, or the job whose own branch published it.
+// it, or the job whose own branch published it. A checkpoint claimed by more
+// than one result, or contradicted by a job publisher, is unaccounted.
 func (l *Lineage) ResultAt(checkpointID string) (Result, bool, error) {
-	if jobID, ok := l.byPoint[checkpointID]; ok {
-		return l.byJob[jobID], true, nil
+	if l.ambiguous[checkpointID] {
+		return Result{}, false, nil
 	}
 	recorded, err := l.checkpoint(checkpointID)
 	if err != nil {
 		return Result{}, false, err
+	}
+	if jobID, ok := l.byPoint[checkpointID]; ok {
+		if recorded.Publisher != "" && recorded.Publisher != jobID {
+			if _, namesAnotherJob := l.byJob[recorded.Publisher]; namesAnotherJob {
+				return Result{}, false, nil
+			}
+		}
+		return l.byJob[jobID], true, nil
 	}
 	r, ok := l.byJob[recorded.Publisher]
 	return r, ok, nil
@@ -325,17 +348,30 @@ func (l *Lineage) holds(r Result, wanted func(Result) bool) (bool, error) {
 		return false, err
 	}
 	found := false
-	err = l.visit(starts, func(_ string, carried Result, known bool) (step, error) {
-		if known && wanted(carried) {
+	var unknown error
+	err = l.visit(starts, func(checkpointID string, carried Result, known bool) (step, error) {
+		if !known {
+			if unknown == nil {
+				unknown = fmt.Errorf("%w: %s", ErrUnaccounted, checkpointID)
+			}
+			return toParents, nil
+		}
+		if wanted(carried) {
 			found = true
 			return finish, nil
 		}
-		if known && carried.Status == api.WorkerMergeStatusMerged {
+		if carried.Status == api.WorkerMergeStatusMerged {
 			return skipParents, nil
 		}
 		return toParents, nil
 	})
-	return found, err
+	if err != nil {
+		return false, err
+	}
+	if found {
+		return true, nil
+	}
+	return false, unknown
 }
 
 // step is where a walk goes after a checkpoint.

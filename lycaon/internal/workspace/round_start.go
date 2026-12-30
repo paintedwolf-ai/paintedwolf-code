@@ -4,11 +4,93 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
+
+// SettledCheckpoint reports whether a checkpoint is held by a settled result.
+type SettledCheckpoint func(checkpointID string) bool
+
+// ErrCheckpointGone reports a recorded checkpoint that no store has, so what a
+// branch holds cannot be checked.
+var ErrCheckpointGone = errors.New("a recorded checkpoint is gone")
+
+// BranchStartsFrom returns the checkpoints a branch's next publication will
+// build on: the last checkpoint a result holds, else what the branch was
+// prepared from.
+func BranchStartsFrom(branchRoot string, settled SettledCheckpoint) ([]string, error) {
+	origin, err := ReadBranchOrigin(branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	last, err := lastHeldCheckpoint(branchRoot, settled)
+	if err != nil {
+		return nil, fmt.Errorf("read what the workspace holds: %w", err)
+	}
+	if last == "" {
+		return origin.Chain, nil
+	}
+	return []string{last}, nil
+}
+
+// lastHeldCheckpoint walks back from the last checkpoint published on
+// branchRoot to the first one that settled accepts; a nil settled accepts
+// every one. A checkpoint is asked for by its ID first, because its result
+// stays known when its content is gone.
+func lastHeldCheckpoint(branchRoot string, settled SettledCheckpoint) (string, error) {
+	clean := strings.TrimSpace(branchRoot)
+	if clean == "" {
+		return "", nil
+	}
+	clean = filepath.Clean(clean)
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	accepts := func(id string) bool { return settled == nil || settled(id) }
+	id, laneID := strings.TrimSpace(meta.LastPublishedCheckpointID), ""
+	for id != "" && !slices.Contains(meta.ReplacedCheckpointIDs, id) {
+		if laneID == "" && accepts(id) {
+			return id, nil
+		}
+		_, manifest, err := meta.OpenPublication("", id)
+		if err != nil {
+			if errors.Is(err, checkpoint.ErrCheckpointNotFound) || errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("%w: %s", ErrCheckpointGone, id)
+			}
+			return "", err
+		}
+		if laneID == "" {
+			laneID = manifest.WorkerID
+		}
+		if manifest.WorkerID != laneID {
+			break
+		}
+		if accepts(id) {
+			return id, nil
+		}
+		if len(manifest.ParentCheckpoints) != 1 {
+			break
+		}
+		id = manifest.ParentCheckpoints[0]
+	}
+	for _, replaced := range slices.Backward(meta.ReplacedCheckpointIDs) {
+		if accepts(replaced) {
+			return replaced, nil
+		}
+	}
+	return "", nil
+}
 
 // RoundStart names the bytes the next job inherits. A publication can
 // predate surviving edits, so seal those before binding a new round.

@@ -178,7 +178,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayRejectWorkerWorking, map[string]any{"job_id": overlayID})
 		}
 	}
-	chat, err := s.settledResults(ctx, task)
+	chat, err := s.readResults(ctx, task)
 	if err != nil {
 		return api.OverlayRejectOutcome{}, err
 	}
@@ -191,6 +191,8 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	if len(unread) > 0 {
 		// None of them can land either: a landing reads the same lineage first.
 		slog.WarnContext(ctx, "results left open by a rejection have no readable lineage", "overlay_id", overlayID, "job_ids", unread)
+		sort.Strings(unread)
+		out.Unchecked = unread
 	}
 	rejected, _ := chat.Result(overlayID)
 	for _, carrier := range carriers {
@@ -236,42 +238,6 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		s.Accounted(sessionID, []string{overlayID})
 	}
 	return out, nil
-}
-
-// RebaseChildren assesses the open results that carry a landed one against the project.
-func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, error) {
-	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	if s == nil || s.Queue == nil {
-		return nil, fmt.Errorf("merge service not configured")
-	}
-	parent, ok := s.Queue.Get(parentOverlayID)
-	if !ok || parent == nil {
-		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
-	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(parent))
-	if err != nil {
-		return nil, fmt.Errorf("acquire promote lock: %w", err)
-	}
-	defer lock.release()
-	parent, ok = s.Queue.Get(parentOverlayID)
-	if !ok || parent == nil {
-		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
-	}
-	if strings.TrimSpace(parent.ParentSessionID) != strings.TrimSpace(sessionID) {
-		return nil, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": parentOverlayID})
-	}
-	chat, err := s.settledResults(ctx, parent)
-	if err != nil {
-		return nil, err
-	}
-	outs, updates, err := s.assessChildRebases(ctx, chat, []string{parentOverlayID})
-	if err != nil || len(updates) == 0 || s.Store == nil {
-		return outs, err
-	}
-	if err := s.Store.SetMergeStatuses(ctx, updates); err != nil {
-		return nil, fmt.Errorf("persist child rebase statuses: %w", err)
-	}
-	return outs, nil
 }
 
 // assessChildRebases re-reads every open result that carries one of the landed
