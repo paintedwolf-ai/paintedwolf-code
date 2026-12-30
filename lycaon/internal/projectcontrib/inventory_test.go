@@ -69,6 +69,32 @@ func TestInventoryFindsEveryChangeOnDisk(t *testing.T) {
 	testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(root, "AGENTS.md")))
 	writeGuidance(t, root, "AGENTS.md", "restored")
 	expect("a file replaced a folder", "AGENTS.md")
+
+	// Editing an existing guidance file without changing path membership must
+	// expose the updated bytes on the same Inventory instance.
+	beforeManifest, err := i.Scan(t.Context(), []string{root})
+	testutil.FailErr(t, "scan before in-place edit", err)
+	beforeSurf, _ := beforeManifest.Surface(SurfaceAgentsMD)
+	if len(beforeSurf.Files) != 1 || string(beforeSurf.Files[0].Content) != "restored" {
+		t.Fatalf("before in-place edit files = %+v, want [restored]", beforeSurf.Files)
+	}
+	beforeHash := beforeSurf.Files[0].SHA256
+
+	const updatedText = "restored\nupdated bytes\n"
+	writeGuidance(t, root, "AGENTS.md", updatedText)
+	afterManifest, err := i.Scan(t.Context(), []string{root})
+	testutil.FailErr(t, "scan after in-place edit", err)
+	if got := guidancePaths(afterManifest); !slices.Equal(got, []string{"AGENTS.md"}) {
+		t.Fatalf("instruction files after in-place edit = %v, want [AGENTS.md]", got)
+	}
+	afterSurf, _ := afterManifest.Surface(SurfaceAgentsMD)
+	if len(afterSurf.Files) != 1 || string(afterSurf.Files[0].Content) != updatedText || afterSurf.Files[0].SHA256 == beforeHash {
+		t.Fatalf("in-place edit bytes not refreshed: got content=%q sha=%q (before %q)",
+			string(afterSurf.Files[0].Content), afterSurf.Files[0].SHA256, beforeHash)
+	}
+	if len(afterSurf.Items) != 1 || afterSurf.Items[0].Lines != 2 {
+		t.Fatalf("in-place edit line count = %+v, want 2 lines", afterSurf.Items)
+	}
 }
 
 // Once the folders have settled, a scan lists none of them, and a change makes
