@@ -229,6 +229,9 @@ func checkFixtureShape(raw []byte) error {
 func fixtureNumbers(v any) any {
 	switch t := v.(type) {
 	case json.Number:
+		if n, err := strconv.ParseInt(t.String(), 10, 64); err == nil {
+			return n
+		}
 		f, err := strconv.ParseFloat(t.String(), 64)
 		if err != nil && !errors.Is(err, strconv.ErrRange) {
 			return t.String()
@@ -281,6 +284,9 @@ func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (ma
 		if !slices.Contains(expectedKeys, key) {
 			return nil, fmt.Errorf("[OAR-CONF-15] fixture %s asserts undefined expected key %q", fx.ID, key)
 		}
+	}
+	if err := validateExpectedShapes(fx.Expected); err != nil {
+		return nil, fmt.Errorf("fixture %s: %w", fx.ID, err)
 	}
 	wantErr, expectsErr := expectedString(fx.Expected, "error")
 	actual := map[string]any{}
@@ -527,6 +533,45 @@ func traceOutcome(o TraceOutcome) string {
 	}
 }
 
+func validateExpectedShapes(expected map[string]json.RawMessage) error {
+	if raw, ok := expected["error"]; ok {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("expected error: %w", err)
+		}
+		if _, isStr := v.(string); !isStr {
+			return fmt.Errorf("expected error must be a string, got %T", v)
+		}
+	}
+	if raw, ok := expected["copy"]; ok {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("expected copy: %w", err)
+		}
+		if v != nil {
+			if _, isMap := v.(map[string]any); !isMap {
+				return fmt.Errorf("expected copy must be an object or null, got %T", v)
+			}
+		}
+	}
+	if raw, ok := expected["counters"]; ok {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("expected counters: %w", err)
+		}
+		rules, isMap := v.(map[string]any)
+		if !isMap {
+			return fmt.Errorf("expected counters must be an object, got %T", v)
+		}
+		for rule, vals := range rules {
+			if _, ok := vals.(map[string]any); !ok {
+				return fmt.Errorf("expected counters.%s must be an object, got %T", rule, vals)
+			}
+		}
+	}
+	return nil
+}
+
 func expectedString(expected map[string]json.RawMessage, key string) (string, bool) {
 	raw, present := expected[key]
 	if !present {
@@ -587,7 +632,10 @@ func compareCopy(want, got, decision any) error {
 		}
 		return nil
 	}
-	wantMembers, _ := want.(map[string]any)
+	wantMembers, ok := want.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected copy must be an object or null, got %T", want)
+	}
 	gotMembers, _ := got.(map[string]any)
 	for member, w := range wantMembers {
 		if g := gotMembers[member]; g != w {
@@ -598,10 +646,16 @@ func compareCopy(want, got, decision any) error {
 }
 
 func compareCounters(want, got any) error {
-	wantRules, _ := want.(map[string]any)
+	wantRules, ok := want.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected counters must be an object, got %T", want)
+	}
 	gotRules, _ := got.(map[string]any)
 	for rule, values := range wantRules {
-		wantValues, _ := values.(map[string]any)
+		wantValues, ok := values.(map[string]any)
+		if !ok {
+			return fmt.Errorf("expected counters.%s must be an object, got %T", rule, values)
+		}
 		gotValues, _ := gotRules[rule].(map[string]any)
 		for name, v := range wantValues {
 			g, present := gotValues[name]

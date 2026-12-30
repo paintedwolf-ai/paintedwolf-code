@@ -379,8 +379,15 @@ func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *Engi
 func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
 	switch typ {
 	case oarcore.TypeInt:
-		if f, ok := raw.(float64); ok && f >= -0x1p63 && f < 0x1p63 && math.Trunc(f) == f {
-			return int64(f)
+		switch n := raw.(type) {
+		case int64:
+			return n
+		case int:
+			return int64(n)
+		case float64:
+			if n >= -0x1p63 && n < 0x1p63 && math.Trunc(n) == n {
+				return int64(n)
+			}
 		}
 	case oarcore.TypeDouble:
 		switch n := raw.(type) {
