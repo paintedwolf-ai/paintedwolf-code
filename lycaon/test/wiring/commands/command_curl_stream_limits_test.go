@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -63,5 +64,28 @@ func TestCommandCurlCodedEmptyAndStreamLimit(t *testing.T) {
 				t.Fatalf("curl exited %d with %d output bytes, expected exit %d and %q", r.Status, len(r.Stdout), tc.status, tc.want)
 			}
 		})
+	}
+}
+
+// A reader that stops early ends curl without an error, and the request that
+// was answered still counts.
+func TestCommandCurlReaderStopsEarly(t *testing.T) {
+	line := strings.Repeat("x", 1023) + "\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat(line, 1<<10))
+	}))
+	defer server.Close()
+	target, err := url.Parse(server.URL)
+	testutil.FailErr(t, "parse receiver", err)
+	port, err := strconv.ParseUint(target.Port(), 10, 16)
+	testutil.FailErr(t, "parse port", err)
+	s := newProgramHost(t).program(t, "curl -sS -X DELETE '"+server.URL+"/item' | head -n 1", "")
+	if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-reader") {
+		t.Fatal("listener grant failed")
+	}
+	testutil.FailErr(t, "run curl", s.prompt(t.Context()))
+	r := s.outcome(t, "program-1")
+	if r.Status != 0 || r.Stdout != line || r.CompletedEffects != 1 || r.UncertainEffects != 0 {
+		t.Fatalf("status %d, %d bytes, completed %d, uncertain %d: %s", r.Status, len(r.Stdout), r.CompletedEffects, r.UncertainEffects, r.Stderr)
 	}
 }

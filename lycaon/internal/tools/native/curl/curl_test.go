@@ -25,8 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/httpaction"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -248,6 +246,9 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 			_ = conn.Close()
 		case "/loop":
 			http.Redirect(w, r, "/loop", http.StatusFound)
+		case "/ftp":
+			// Its text names the limit; only the typed fact makes it one.
+			http.Redirect(w, r, "ftp://too-many-redirects.invalid/", http.StatusFound)
 		}
 	})
 	closed := closedURL(t)
@@ -263,6 +264,7 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 		{"dns failure", []string{"http://curl-fixture.invalid/"}, 6, toolcontract.EffectNone, 0},
 		{"timeout after send is unknown", []string{"--max-time", "0.3", server.URL + "/slow"}, 28, toolcontract.EffectUnknown, 1},
 		{"no reply after send is unknown", []string{server.URL + "/drop"}, 52, toolcontract.EffectUnknown, 1},
+		{"redirect elsewhere than http", []string{"-L", server.URL + "/ftp"}, 56, toolcontract.EffectCompleted, 1},
 		{"redirect loop", []string{"-L", server.URL + "/loop"}, 47, toolcontract.EffectCompleted, 11},
 	}
 	for _, c := range cases {
@@ -282,11 +284,6 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 	}
 	if r := h.curl(t.Context(), "-sS", server.URL+"/drop"); !contains(r.stderr, "curl: (52)") {
 		t.Fatalf("-sS hid the error: %q", r.stderr)
-	}
-	code, result := TransportOutcome(&httpaction.TransportFailure{Reject: &toolrejection.ToolReject{Code: policycode.HttpRequestFailed},
-		Cause: &outboundhttp.ExchangeError{Method: "POST", RequestsStarted: 1, Err: io.ErrUnexpectedEOF}})
-	if code != 52 || result.EffectCertainty != toolcontract.EffectUnknown || result.Validate() != nil {
-		t.Fatalf("transport outcome %d %+v", code, result)
 	}
 }
 

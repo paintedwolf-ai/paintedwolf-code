@@ -1,11 +1,13 @@
 package pythonruntime
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -274,6 +276,8 @@ func osErrToSysErrno(err error) experimentalsys.Errno {
 		return experimentalsys.EEXIST
 	case os.IsPermission(err):
 		return experimentalsys.EACCES
+	case errors.Is(err, syscall.EISDIR):
+		return experimentalsys.EISDIR
 	default:
 		return experimentalsys.EIO
 	}

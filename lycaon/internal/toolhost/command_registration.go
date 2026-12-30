@@ -306,6 +306,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.CopyRelations = resp.CopyRefused.Relations
 		out.CopyTarget = resp.CopyRefused.Target
 	}
+	out.CompletedEffects, out.UncertainEffects = pythonEffects(resp)
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
 		out.Port = resp.Stop.Port

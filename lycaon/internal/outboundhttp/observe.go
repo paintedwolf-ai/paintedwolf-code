@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,8 @@ type HopObservation struct {
 	RequestTarget string
 	// Sent holds the header fields in the order the transport wrote them.
 	Sent []Header
+	// SentBody counts the body bytes this hop sent.
+	SentBody int64
 	// Remote is the connected peer; it is invalid for a unix socket.
 	Remote netip.AddrPort
 	TLS    *TLSInfo
@@ -35,7 +38,6 @@ type hopTracer struct {
 	tcpStart, tcpDone time.Time
 	tlsStart, tlsDone time.Time
 	reqSent           time.Time
-	wroteComplete     bool
 	ttfbTime          time.Time
 	remote            netip.AddrPort
 	sent              []Header
@@ -55,12 +57,7 @@ func newHopTracer(onConn func(local, remote netip.AddrPort), onGotConn func()) (
 		ConnectDone:       func(string, string, error) { first(&t.tcpDone) },
 		TLSHandshakeStart: func() { first(&t.tlsStart) },
 		TLSHandshakeDone:  func(tls.ConnectionState, error) { first(&t.tlsDone) },
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			first(&t.reqSent)
-			t.mu.Lock()
-			t.wroteComplete = info.Err == nil
-			t.mu.Unlock()
-		},
+		WroteRequest:      func(httptrace.WroteRequestInfo) { first(&t.reqSent) },
 		GotFirstResponseByte: func() {
 			first(&t.ttfbTime)
 		},
@@ -95,13 +92,40 @@ func newHopTracer(onConn func(local, remote netip.AddrPort), onGotConn func()) (
 	return t, trace
 }
 
-func (t *hopTracer) sentBodyBytes(size int) int64 {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.wroteComplete {
-		return 0
+// observeBody counts what the transport takes of the request body and tells
+// dispatch when it takes the first of it. The transport may report a finished
+// write only after the answer has arrived, so the bytes are counted as they
+// leave.
+func observeBody(req *http.Request, dispatch *dispatchObserver) *atomic.Int64 {
+	sent := &atomic.Int64{}
+	if req.Body == nil || req.Body == http.NoBody {
+		return sent
 	}
-	return int64(size)
+	req.Body = &countedBody{req.Body, sent}
+	if again := req.GetBody; again != nil {
+		req.GetBody = func() (io.ReadCloser, error) {
+			body, err := again()
+			if err != nil {
+				return nil, err
+			}
+			return &countedBody{body, sent}, nil
+		}
+	}
+	if dispatch != nil {
+		req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
+	}
+	return sent
+}
+
+type countedBody struct {
+	io.ReadCloser
+	sent *atomic.Int64
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.sent.Add(int64(n))
+	return n, err
 }
 
 func (t *hopTracer) timing(ioStarted time.Time, dnsElapsed int64) *HopTiming {
