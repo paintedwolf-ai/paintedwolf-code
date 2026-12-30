@@ -54,7 +54,12 @@ func fixture(t *testing.T) (*Owner, *registry, string) {
 	id := uuid.NewString()
 	reg := &registry{rows: map[string]*project.Project{id: {ID: id, Name: "Remove me"}}}
 	owner := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(context.WithoutCancel(ctx)) }, Projects: reg, Extensions: extstatetest.Owner(t), Store: NewStore(testdbfixture.Open(t, "removals.db")), SuggestionsApply: func(project.Project) bool { return true }}
-	owner.Delete = func(_ context.Context, id string, _ bool, _ func(wire.ProjectRemovalProgress)) error {
+	owner.Delete = func(ctx context.Context, id string, req wire.ProjectRemovalRequest, _ func(wire.ProjectRemovalProgress)) error {
+		if owner.Managed != nil {
+			if err := owner.Managed.Prepare(ctx, reg.rows[id], req.OperationID); err != nil {
+				return err
+			}
+		}
 		delete(reg.rows, id)
 		return nil
 	}
@@ -155,7 +160,7 @@ func TestAssessmentRetainsDeclaredReferences(t *testing.T) {
 func TestFailedDeletionKeepsExtensions(t *testing.T) {
 	o, _, id := fixture(t)
 	install(t, o, id, "acme/one")
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error {
 		return &Failure{Code: "root_busy", Message: "busy", Documents: 2}
 	}
 	req := review(t, o, id, "acme/one")
@@ -178,7 +183,7 @@ func TestRemovalBatchAndExactRetry(t *testing.T) {
 	}
 	assertInstalled(t, o, "acme/one", false)
 	assertInstalled(t, o, "acme/two", false)
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error {
 		t.Fatal("retry repeated deletion")
 		return nil
 	}
@@ -204,7 +209,7 @@ func TestEvidenceChangesBeforeAndDuringDeletion(t *testing.T) {
 				suggestion(t, p, "format: 1\nsuggest:\n  - id: acme/one\n    source: https://example.com/one.git\n")
 			}
 			if during {
-				o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+				o.Delete = func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error {
 					delete(reg.rows, id)
 					change()
 					return nil
@@ -273,7 +278,7 @@ func TestDeviceMutationAfterDeleteRetainsExtensions(t *testing.T) {
 	o, reg, id := fixture(t)
 	install(t, o, id, "acme/one")
 	req := review(t, o, id, "acme/one")
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error {
 		delete(reg.rows, id)
 		extstatetest.Apply(t, o.Extensions, extstatetest.DeviceScope(), extensionstate.SetPackEnabledOp{PackID: "acme/one", Enabled: false})
 		return nil
@@ -291,7 +296,7 @@ func TestDuplicateConcurrentRequestExecutesOnce(t *testing.T) {
 	req := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
 	entered, release := make(chan struct{}), make(chan struct{})
 	calls := 0
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error {
 		calls++
 		close(entered)
 		<-release
@@ -325,7 +330,7 @@ func TestSecondOperationWhileRunningIsRefused(t *testing.T) {
 	o.Run = func(ctx context.Context, work func(context.Context)) {
 		go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
 	}
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error {
 		close(entered)
 		<-release
 		delete(reg.rows, id)

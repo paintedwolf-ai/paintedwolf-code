@@ -6,42 +6,91 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/keylock"
 )
 
-var attachmentLifecycle keylock.Group
+type attachmentClaim struct {
+	paths []string
+	trees []fspath.RootMatcher
+	done  chan struct{}
+}
 
-// LockAttachmentPaths serializes new durable bindings and the final
-// ownership check/removal of their physical resources at the same path.
+var attachmentLifecycle = struct {
+	sync.Mutex
+	held map[*attachmentClaim]bool
+}{held: make(map[*attachmentClaim]bool)}
+
+// LockAttachmentPaths serializes registration and release of the same roots.
 func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
-	keys := make([]string, 0, len(paths))
-	for _, path := range paths {
-		key, err := attachmentKey(path)
+	return lockAttachments(ctx, false, paths)
+}
+
+// LockAttachmentTrees also excludes registration anywhere inside a tree
+// between the last registry read and removal of the tree.
+func LockAttachmentTrees(ctx context.Context, paths ...string) (func(), error) {
+	return lockAttachments(ctx, true, paths)
+}
+
+func (c *attachmentClaim) covers(paths []string) bool {
+	for _, name := range c.paths {
+		if slices.Contains(paths, name) {
+			return true
+		}
+	}
+	for _, tree := range c.trees {
+		if tree.Contains(paths...) {
+			return true
+		}
+	}
+	return false
+}
+
+func lockAttachments(ctx context.Context, trees bool, paths []string) (func(), error) {
+	claim := &attachmentClaim{done: make(chan struct{})}
+	for _, name := range paths {
+		key, err := attachmentKey(name)
 		if err != nil {
 			return nil, err
 		}
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	var releases []func()
-	release := func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+		claim.paths = append(claim.paths, key)
+		if trees {
+			claim.trees = append(claim.trees, fspath.NewRootMatcher(key))
 		}
 	}
-	for _, key := range slices.Compact(keys) {
-		unlock, err := attachmentLifecycle.Acquire(ctx, key)
-		if err != nil {
-			release()
+	for {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		releases = append(releases, unlock)
+		attachmentLifecycle.Lock()
+		var wait chan struct{}
+		for held := range attachmentLifecycle.held {
+			if held.covers(claim.paths) || claim.covers(held.paths) {
+				wait = held.done
+				break
+			}
+		}
+		if wait == nil {
+			attachmentLifecycle.held[claim] = true
+		}
+		attachmentLifecycle.Unlock()
+		if wait == nil {
+			return func() {
+				attachmentLifecycle.Lock()
+				delete(attachmentLifecycle.held, claim)
+				close(claim.done)
+				attachmentLifecycle.Unlock()
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait:
+		}
 	}
-	return release, nil
 }
 
 // attachmentKey names the folder at path for a lock, however a link spells it.
@@ -140,4 +189,53 @@ func lockCreationRoots(ctx context.Context, id string, params CreateParams) (fun
 		paths = append(paths, enginepaths.DraftWorkspaceUnder(base, id))
 	}
 	return LockAttachmentPaths(ctx, paths...)
+}
+
+// TreeAttached checks all stored roots, including projects that cannot be
+// loaded for display while deletion or recovery is incomplete.
+func TreeAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
+	type pathReader interface {
+		RootPaths(context.Context) ([]string, error)
+	}
+	if reader, ok := projects.(pathReader); ok {
+		paths, err := reader.RootPaths(ctx)
+		if err != nil {
+			return false, err
+		}
+		return treeContainsRoot(path, paths)
+	}
+	list, err := projects.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	return TreeHasRoot(path, list...)
+}
+
+func TreeHasRoot(path string, projects ...Project) (bool, error) {
+	var paths []string
+	for _, p := range projects {
+		for _, root := range p.Roots {
+			if root.Path != "" {
+				paths = append(paths, root.Path)
+			}
+		}
+	}
+	return treeContainsRoot(path, paths)
+}
+
+func treeContainsRoot(path string, paths []string) (bool, error) {
+	tree := fspath.NewRootMatcher(path)
+	for _, name := range paths {
+		if tree.Contains(name) {
+			return true, nil
+		}
+		canonical, ok := fspath.CanonicalPathOrMissing(name)
+		if !ok {
+			return false, fmt.Errorf("a project root cannot be resolved: %s", name)
+		}
+		if tree.Contains(canonical) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

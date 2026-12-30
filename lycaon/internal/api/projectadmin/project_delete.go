@@ -11,7 +11,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Removal) deleteProject(ctx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) error {
+func (s *Removal) deleteProject(ctx context.Context, id string, req wire.ProjectRemovalRequest, report func(wire.ProjectRemovalProgress)) error {
+	force := req.Force
 	release, waitForDrain, err := s.acquireProjectDeletion(ctx, id)
 	if err != nil {
 		return err
@@ -69,6 +70,9 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}
 	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := s.Owner.Managed.Prepare(ctx, p, req.OperationID); err != nil {
 		return err
 	}
 	// Retiring a chat takes its lock, which a turn waiting for this project holds.

@@ -55,10 +55,23 @@ func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operati
 	lock := bloblifecycle.ForDevice(base)
 	lock.Lock()
 	defer lock.Unlock()
-	proof := removalProof{ProjectID: row.ID, Data: managedIdentity(original)}
+	proof := removalProof{ProjectID: row.ID}
+	saved, err := project.TreeHasRoot(original, *row)
+	if err != nil {
+		return err
+	}
+	if !saved {
+		proof.Data, err = managedIdentity(original)
+		if err != nil {
+			return err
+		}
+	}
 	expected := enginepaths.DraftWorkspaceUnder(base, row.ID)
 	if draft, err := project.DraftPromotionRoot(row); err == nil && project.SamePath(draft.Path, expected) {
-		proof.Draft = managedIdentity(expected)
+		proof.Draft, err = managedIdentity(expected)
+		if err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(proof)
 	if err != nil {
@@ -73,16 +86,19 @@ func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operati
 	return err
 }
 
-func managedIdentity(name string) string {
+func managedIdentity(name string) (string, error) {
 	info, err := os.Lstat(name)
-	if err != nil || !info.IsDir() {
-		return ""
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	id, err := fspath.EntryIdentity(name)
 	if err != nil || !fspath.HasEntryGeneration(id) {
-		return ""
+		return "", err
 	}
-	return id
+	return id, nil
 }
 
 func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string, projectDeleted bool) (wire.ManagedFilesState, error) {
@@ -100,7 +116,7 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 	}
 	defer func() { _ = root.Close() }()
 	draft := enginepaths.DraftWorkspaceUnder(base, projectID)
-	unlock, err := project.LockAttachmentPaths(ctx, original, staged, draft, staged+"-draft")
+	unlock, err := project.LockAttachmentTrees(ctx, original, staged, draft, staged+"-draft")
 	if err != nil {
 		return wire.ManagedFilesStatePending, err
 	}
@@ -169,14 +185,15 @@ func (m ManagedFiles) removeManagedTree(ctx context.Context, base, original, sta
 		return false, err
 	}
 	for _, name := range []string{original, staged} {
-		attached, err := project.RootAttached(ctx, m.Projects, name)
+		attached, err := project.TreeAttached(ctx, m.Projects, name)
 		if err != nil || attached {
 			return false, err
 		}
 	}
 	if move {
-		if !fspath.SameEntryAcrossRestart(id, managedIdentity(original)) {
-			return false, nil
+		current, err := managedIdentity(original)
+		if err != nil || !fspath.SameEntryAcrossRestart(id, current) {
+			return false, err
 		}
 		from, err := filepath.Rel(base, original)
 		if err != nil {
@@ -186,8 +203,9 @@ func (m ManagedFiles) removeManagedTree(ctx context.Context, base, original, sta
 			return false, err
 		}
 	}
-	if !fspath.SameEntryAcrossRestart(id, managedIdentity(staged)) {
-		return false, nil
+	current, err := managedIdentity(staged)
+	if err != nil || !fspath.SameEntryAcrossRestart(id, current) {
+		return false, err
 	}
 	if err := fseffect.RemoveTreeGuarded(fseffect.Location{Root: base, Rel: to}, id); err != nil {
 		return false, err

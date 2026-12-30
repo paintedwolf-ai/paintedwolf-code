@@ -53,12 +53,12 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, file), nil, 0600))
 	}
 	del := o.Delete
-	o.Delete = func(ctx context.Context, id string, force bool, progress func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(ctx context.Context, id string, request wire.ProjectRemovalRequest, progress func(wire.ProjectRemovalProgress)) error {
 		r, found, err := o.Store.read(ctx, req.OperationID)
 		if err != nil || !found || r.Result.ManagedFilesState != "pending" {
 			t.Fatalf("missing durable cleanup before delete: %+v %v", r, err)
 		}
-		return del(ctx, id, force, progress)
+		return del(ctx, id, request, progress)
 	}
 	result, err := o.Remove(t.Context(), id, req)
 	testutil.FailErr(t, "remove", err)
@@ -96,6 +96,8 @@ func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 	if state != "retained" {
 		t.Fatalf("replacement state: %s", state)
 	}
+	req.OperationID = uuid.NewString()
+	testutil.FailErr(t, "prepare before alias", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
 	testutil.FailErr(t, "remove empty replacement", os.Remove(original))
 	outside := t.TempDir()
 	testutil.FailErr(t, "symlink replacement", os.Symlink(outside, original))

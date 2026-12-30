@@ -50,7 +50,7 @@ type Owner struct {
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
-	Delete           func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error
+	Delete           func(context.Context, string, wire.ProjectRemovalRequest, func(wire.ProjectRemovalProgress)) error
 	Run              func(context.Context, func(context.Context))
 	Store            *Store
 	mu               sync.Mutex
@@ -153,19 +153,8 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, result wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
 	// Receipts outlive runner cancellation: a run stopped by shutdown still records the observed state.
 	receiptCtx := context.WithoutCancel(ctx)
-	if o.Managed != nil {
-		row, err := project.GetForRemoval(ctx, o.Projects, projectID)
-		if err == nil {
-			err = o.Managed.Prepare(ctx, row, req.OperationID)
-		}
-		if err != nil {
-			result = o.deletionFailure(receiptCtx, result, err)
-			result.ManagedFilesState = wire.ManagedFilesStateRetained
-			return result, o.Store.save(receiptCtx, result, true)
-		}
-	}
 	var work db.WorkTally
-	if err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) }); err != nil {
+	if err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) }); err != nil {
 		slog.WarnContext(ctx, "project removal did not complete", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		result = o.deletionFailure(receiptCtx, result, err)
 		o.settleManagedFiles(receiptCtx, &result)
