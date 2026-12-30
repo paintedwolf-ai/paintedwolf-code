@@ -137,6 +137,70 @@ it("offers Cancel deletion during preparing, hides it once chats begin, and repo
   await done;
 });
 
+it("hides Cancel deletion and shows Cancelling after accepted cancel, and shows canceled result as info", async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  onTestFinished(() => { registerNoticePublisher(null); vi.useRealTimers(); });
+  seams.notify.mockImplementation((notice) => notices.publish(notice, APP_SCOPE));
+  seams.cancel.mockResolvedValueOnce({
+    operation_id: "op-cancel-ok",
+    project_state: "unknown",
+    progress: { phase: "preparing", completed: 0, total: 0 },
+  });
+  seams.assess.mockResolvedValue({ assessment_token: "assessment", extensions: [] });
+  seams.remove.mockResolvedValue({
+    operation_id: "op-cancel-ok",
+    project_state: "unknown",
+    progress: { phase: "preparing", completed: 0, total: 0 },
+  });
+  seams.lookup
+    .mockResolvedValueOnce({
+      operation_id: "op-cancel-ok",
+      project_state: "unknown",
+      progress: { phase: "preparing", completed: 0, total: 0 },
+    })
+    .mockResolvedValueOnce({
+      operation_id: "op-cancel-ok",
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "project_removal_canceled",
+      reason: "Project deletion was canceled. In-flight work may already have been stopped.",
+    });
+
+  const controller = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createWorkspaceProjectRemoval({
+      shell: createShellStore("connected"),
+      projects: { byId: () => ({ roots: [] }), summary: () => ({ displayName: "Garden" }), drop: vi.fn() } as never,
+      recents: { removeRecentsForProject: vi.fn(async () => undefined) } as never,
+    });
+  });
+  const done = controller.deleteProject("project", { confirmed: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  const preparingRows = selectAppNotices(notices.index());
+  const cancelAction = preparingRows[0]?.interaction?.actions?.find((a) => a.label === "Cancel deletion");
+  expect(cancelAction).toBeDefined();
+  cancelAction?.run?.();
+  await vi.advanceTimersByTimeAsync(0);
+
+  const cancelingRows = selectAppNotices(notices.index());
+  expect(cancelingRows).toHaveLength(1);
+  expect(cancelingRows[0]?.interaction).toBeUndefined();
+  expect(cancelingRows[0]?.message).toContain("Cancelling");
+
+  await vi.advanceTimersByTimeAsync(2000);
+  await done;
+
+  const finalRows = selectAppNotices(notices.index());
+  expect(finalRows).toHaveLength(1);
+  expect(finalRows[0]?.code).toBe("project_removal_canceled");
+  expect(finalRows[0]?.severity).toBe("info");
+  expect(finalRows[0]?.message).toContain("may already have been stopped");
+});
+
 describe("workspace root detach running commands", () => {
   it("lists exact affected dependents across categories and binds confirmation to the reviewed digest", async () => {
     vi.clearAllMocks();

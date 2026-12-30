@@ -69,12 +69,21 @@ func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResu
 	default:
 		row.Result.ProjectState = "retained"
 	}
+	passedPoint := passedPointOfNoReturn(row.Result)
 	o.settleManagedFiles(ctx, &row.Result)
 	row.Result.Progress = nil
 	row.Result.CleanupState = "interrupted"
 	row.Result.FailureCode = "removal_interrupted"
-	row.Result.Reason = "Removal was interrupted. Review the project and extension settings before starting another operation."
+	if passedPoint && row.Result.ProjectState == "retained" {
+		row.Result.Reason = PartialDeletionInterruptedReason
+	} else {
+		row.Result.Reason = "Removal was interrupted. Review the project and extension settings before starting another operation."
+	}
 	return row.Result, o.Store.save(ctx, row.Result, true)
+}
+
+func passedPointOfNoReturn(result wire.ProjectRemovalResult) bool {
+	return result.Progress != nil && result.Progress.Phase != "" && result.Progress.Phase != "preparing"
 }
 
 func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {

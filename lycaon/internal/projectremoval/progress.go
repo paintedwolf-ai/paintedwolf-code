@@ -2,6 +2,7 @@ package projectremoval
 
 import (
 	"context"
+	"fmt"
 
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -46,21 +47,32 @@ func (o *Owner) setCancel(operationID string, cancel context.CancelCauseFunc) {
 	}
 	o.cancels[operationID] = cancel
 	if o.canceled[operationID] && cancel != nil {
-		cancel(errUserCanceled)
+		cancel(ErrUserCanceled)
 	}
 }
 
 func (o *Owner) commitOperation(operationID string, commitCtx context.Context) (context.Context, error) {
 	o.activeMu.Lock()
-	defer o.activeMu.Unlock()
 	if o.canceled[operationID] {
-		return nil, errUserCanceled
+		o.activeMu.Unlock()
+		return nil, ErrUserCanceled
 	}
 	if o.committed == nil {
 		o.committed = make(map[string]bool)
 	}
 	o.committed[operationID] = true
 	delete(o.cancels, operationID)
+	persisted, hasActive := o.active[operationID]
+	if hasActive {
+		persisted.Progress = &wire.ProjectRemovalProgress{Phase: "chats"}
+		o.active[operationID] = persisted
+	}
+	o.activeMu.Unlock()
+	if o.Store != nil && hasActive {
+		if err := o.Store.save(context.WithoutCancel(commitCtx), persisted, false); err != nil {
+			return nil, fmt.Errorf("record deletion point of no return: %w", err)
+		}
+	}
 	return commitCtx, nil
 }
 

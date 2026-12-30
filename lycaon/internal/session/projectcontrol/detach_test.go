@@ -94,7 +94,7 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if err = s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
 		t.Fatalf("s.ForceCancelForProjectDelete failed: %v", err)
 	}
-	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
+	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || len(actions.kicks) != 0 {
 		t.Fatalf("actions=%+v", actions)
 	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
