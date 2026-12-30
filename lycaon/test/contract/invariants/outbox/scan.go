@@ -261,20 +261,33 @@ func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*out
 			}
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range scan.funcs {
-			if !reaches[fn] && !covered[fn] {
+	// A helper is covered only if it has at least one in-scope caller AND every
+	// in-scope caller reaches a door or is itself covered (greatest fixed point).
+	inScopeCallers := map[*outboxFunc][]*outboxFunc{}
+	for _, fn := range scan.funcs {
+		for _, target := range fn.targets {
+			callee := scan.byObj[target]
+			if callee == nil || callee == fn {
 				continue
 			}
-			for _, target := range fn.targets {
-				callee := scan.byObj[target]
-				if callee == nil || covered[callee] {
-					continue
-				}
-				if callee.txScoped || reaches[fn] && callee.pkg == fn.pkg {
-					covered[callee] = true
+			if callee.txScoped || callee.pkg == fn.pkg {
+				inScopeCallers[callee] = append(inScopeCallers[callee], fn)
+			}
+		}
+	}
+	for callee, callers := range inScopeCallers {
+		if len(callers) > 0 && !reaches[callee] {
+			covered[callee] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for callee := range covered {
+			for _, caller := range inScopeCallers[callee] {
+				if !reaches[caller] && !covered[caller] {
+					delete(covered, callee)
 					changed = true
+					break
 				}
 			}
 		}
