@@ -61,6 +61,7 @@ function mountPlan(wireContent: string) {
   const plan: Blueprint = {
     id: "plan-1", project_id: project.id, path, title: "Plan", content: initial,
     status: "draft", version: 1, updated_at: project.created_at,
+    tasks: [{ id: "task-1", title: "Task 1", files: ["**/*"], default: true }],
   };
   const load = deferred<Blueprint>();
   const getBlueprint = vi.fn(async () => ({ ...plan })).mockReturnValueOnce(load.promise);
