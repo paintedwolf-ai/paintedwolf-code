@@ -69,6 +69,18 @@ func (s SQLReceipts) Load(ctx context.Context, operationID string) (Receipt, boo
 
 // Save implements Receipts.
 func (s SQLReceipts) Save(ctx context.Context, receipt Receipt) error {
+	if receipt.ResponseJSON != "" {
+		res, err := s.DB.ExecContext(ctx,
+			`UPDATE command_invocations SET response_json = ?
+			 WHERE operation_id = ? AND input_digest = ? AND response_json = ''`,
+			receipt.ResponseJSON, receipt.OperationID, receipt.InputDigest)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err == nil && n == 1 {
+			return nil
+		}
+	}
 	_, err := s.DB.ExecContext(ctx,
 		`INSERT INTO command_invocations (operation_id, input_digest, response_json, created_at)
 		 VALUES (?, ?, ?, ?)`,
