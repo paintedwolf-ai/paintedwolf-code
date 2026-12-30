@@ -80,6 +80,8 @@ type Children struct {
 	HostObligationHeld func(ctx context.Context, sessionID string) (bool, error)
 	ScreenRequest      func(context.Context, string, string) string
 	woken              runEntryGate
+	deferredRecoveryMu sync.Mutex
+	deferredRecovery   []deferredChildRecovery
 }
 
 const maxReconcileSteps = 16
