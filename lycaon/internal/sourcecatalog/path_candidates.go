@@ -604,7 +604,7 @@ func (it *PathCandidateIterator) recordExamined(n int64) {
 	}
 	it.stats.QueryRowsExamined += n
 	if it.reader != nil {
-		it.reader.rowsRead.Add(n)
+		it.reader.RowsRead += int(n)
 		if it.reader.store != nil {
 			it.reader.store.work.rowsRead.Add(n)
 			it.reader.store.work.queryRowsExamined.Add(n)
