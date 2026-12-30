@@ -1,7 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -304,8 +307,10 @@ func TestSessionSummaryTitlePagingAndSearchWithAccentedTitles(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{query: "É", want: []string{"s-e-upper"}},
+		{query: "É", want: []string{"s-e-lower", "s-e-upper"}},
+		{query: "é", want: []string{"s-e-lower", "s-e-upper"}},
 		{query: "Ö", want: []string{"s-o-upper"}},
+		{query: "ö", want: []string{"s-o-upper"}},
 		{query: "alpha", want: []string{"s-alpha"}},
 		{query: "BETA", want: []string{"s-beta"}},
 	} {
@@ -321,5 +326,42 @@ func TestSessionSummaryTitlePagingAndSearchWithAccentedTitles(t *testing.T) {
 		if !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("TitleQuery=%q got %v, want %v", tc.query, got, tc.want)
 		}
+	}
+}
+
+func TestPlainSQLiteDriverExecutesSchemaAndWritesSessionsWithoutUnicodeLower(t *testing.T) {
+	schemaBytes, err := os.ReadFile(filepath.Join("..", "..", "db", "schema.sql"))
+	testutil.FailErr(t, "read schema.sql", err)
+
+	plainDB, err := sql.Open("sqlite", "file:plain-schema-check?mode=memory&cache=private")
+	testutil.FailErr(t, "open plain sqlite", err)
+	defer func() { _ = plainDB.Close() }()
+	plainDB.SetMaxOpenConns(1)
+
+	_, err = plainDB.ExecContext(t.Context(), string(schemaBytes))
+	testutil.FailErr(t, "exec schema.sql on plain sqlite driver", err)
+
+	// Plain driver must NOT know the app-scoped unicode_lower function.
+	var folded string
+	if err := plainDB.QueryRowContext(t.Context(), `SELECT unicode_lower('É')`).Scan(&folded); err == nil {
+		t.Fatalf("plain sqlite driver unexpectedly registered unicode_lower (returned %q)", folded)
+	}
+
+	// Plain driver must be able to insert and rename a session cleanly.
+	now := "2026-06-01T12:00:00Z"
+	_, err = plainDB.ExecContext(t.Context(), `INSERT INTO people(id, role, created_at) VALUES ('owner-1', 'owner', ?)`, now)
+	testutil.FailErr(t, "insert owner", err)
+	_, err = plainDB.ExecContext(t.Context(), `INSERT INTO projects(id, last_opened_at, created_at) VALUES ('proj-1', ?, ?)`, now, now)
+	testutil.FailErr(t, "insert project", err)
+	_, err = plainDB.ExecContext(t.Context(), `INSERT INTO sessions(id, project_id, owner_person_id, title, posture, status, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('sess-1', 'proj-1', 'owner-1', 'Éclair', 'build', 'idle', ?, ?, ?, 'sess-1', 'agent')`, now, now, now)
+	testutil.FailErr(t, "insert session on plain sqlite driver", err)
+	_, err = plainDB.ExecContext(t.Context(), `UPDATE sessions SET title = 'éclair renamed', updated_at = ? WHERE id = 'sess-1'`, now)
+	testutil.FailErr(t, "rename session on plain sqlite driver", err)
+
+	var gotTitle string
+	testutil.FailErr(t, "read renamed title", plainDB.QueryRowContext(t.Context(), `SELECT title FROM sessions WHERE id = 'sess-1'`).Scan(&gotTitle))
+	if gotTitle != "éclair renamed" {
+		t.Fatalf("renamed title = %q, want %q", gotTitle, "éclair renamed")
 	}
 }
