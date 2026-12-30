@@ -765,7 +765,9 @@ describe("inline edit and rename ownership and cancellation", () => {
       await submitInlineEditPanel(actions.buildEditorActionContext()!, "edit the selected file");
       expect(invoke).toHaveBeenCalledOnce();
       expect(invoke.mock.calls[0]?.[2]?.context).toMatchObject({ root_id: rootId, path, document_revision: revision });
-      const target = { rootId, sessionId: "sess-1", ...(worktreeId ? { worktreeId } : {}) };
+      const checkoutTarget = worktreeId ? { worktreeId } : { checkoutTarget: "project" };
+      expect(invoke.mock.calls[0]?.slice(3)).toEqual([checkoutTarget]);
+      const target = { rootId, sessionId: "sess-1", ...checkoutTarget };
       expect(read).toHaveBeenCalledTimes(2);
       expect(read).toHaveBeenNthCalledWith(1, projectId, path, target);
       expect(read).toHaveBeenNthCalledWith(2, projectId, path, target);

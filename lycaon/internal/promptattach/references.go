@@ -29,6 +29,8 @@ const (
 type ReferenceDeps struct {
 	// SessionProjectID scopes every reference.
 	SessionProjectID string
+	// CheckoutName labels cross-checkout selections inside the untrusted fence.
+	CheckoutName string
 	// WorkspaceRootID is the session's active folder; display paths qualify
 	// against it.
 	WorkspaceRootID string
@@ -193,6 +195,9 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		} else {
 			display = fmt.Sprintf("%s:%d-%d", rel, start, end)
 		}
+	}
+	if deps.CheckoutName != "" {
+		display += fmt.Sprintf(" from checkout %q", deps.CheckoutName)
 	}
 	hint := PathFileHintPrefix + display + "]"
 	name := path.Base(rel)

@@ -60,6 +60,7 @@ export type EditorActionContext = {
   sessionId: string;
   rootId: string;
   worktreeId?: string | readonly string[];
+  checkoutTarget?: "project";
   isOutside?: boolean;
   fileId?: string;
   path: string;
@@ -438,10 +439,13 @@ async function executeEditorAction(
     ctx.onError("This editor action is no longer available.");
     return;
   }
+  const checkout = ctx.worktreeId !== undefined
+    ? { worktreeId: ctx.worktreeId }
+    : ctx.checkoutTarget ? { checkoutTarget: ctx.checkoutTarget } : undefined;
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
-    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
+    ...checkout,
   });
   throwIfAborted(ctx.abortSignal);
   const before = beforeRead.content ?? "";
@@ -463,6 +467,7 @@ async function executeEditorAction(
     signal: ctx.abortSignal,
     onDispatched: args.onDispatched,
     context: {
+      ...(checkout ? { checkout } : {}),
       root_id: ctx.rootId,
       path: ctx.path,
       start_line: args.scope.startLine,
@@ -516,7 +521,7 @@ async function executeEditorAction(
   const afterRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
-    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
+    ...checkout,
   });
   throwIfAborted(ctx.abortSignal);
   const after = afterRead.content ?? "";

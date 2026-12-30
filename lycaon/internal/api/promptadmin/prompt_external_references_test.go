@@ -305,7 +305,7 @@ func TestReadReferenceImageValidatesProjectRootFile(t *testing.T) {
 	testutil.FailErr(t, "write text", os.WriteFile(filepath.Join(rootDir, "notes.txt"), []byte("hello"), 0o644))
 
 	refs := &References{Caps: promptattach.Active(), Projects: deps.Projects}
-	refDeps := refs.ReferenceDeps(t.Context(), &wire.Session{ID: "sess-1", ProjectID: p.ID})
+	refDeps := refs.ReferenceDepsForProject(t.Context(), &wire.Session{ID: "sess-1", ProjectID: p.ID}, p)
 	raw, mime, err := refDeps.ReadImage(p.ID, rootID, "pic.png")
 	testutil.FailErr(t, "read reference image", err)
 	if mime != "image/png" || len(raw) == 0 {

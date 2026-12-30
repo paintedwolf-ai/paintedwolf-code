@@ -102,6 +102,9 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 	scopeKey := scope.projectID
 	if scope.sess != nil {
 		scopeKey = scope.sess.ID
+		if query := editorCheckoutQuery(r); query != "" {
+			scopeKey += "?" + query
+		}
 	}
 	digest, err := commandinvoke.RequestDigest(string(scope.route), scopeKey, commandID.String(), req)
 	if err != nil {
@@ -167,6 +170,23 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.Fail(w, wire.ApiErrorCodeCommandDisabled, "the command's enablement condition does not hold")
 		return
 	}
+	in := commandinvoke.Input{
+		Frame:     frame,
+		CommandID: commandID,
+		Command:   command,
+		Resolved:  resolved,
+		ProjectID: scope.projectID,
+		Context:   invokeCtx,
+	}
+	if scope.sess != nil {
+		in.SessionID = scope.sess.ID
+	}
+	if resolved.Action.Kind == wire.ContributionActionEditorAction {
+		if !s.resolveEditorCheckout(w, r, scope, &in) {
+			return
+		}
+		scope.project = in.Checkout
+	}
 	inputFields := resolved.Input
 	if command.Interaction != nil {
 		inputFields = contribution.InteractionFieldsForAnswers(command.Interaction, req.Args)
@@ -182,22 +202,11 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 	}
 	if resolved.Action.Kind == wire.ContributionActionEditorAction {
 		if instruction, ok := validatedArgs["instruction"].(string); ok {
-			invokeCtx.Instruction = instruction
+			in.Context.Instruction = instruction
 		}
 	}
 
-	in := commandinvoke.Input{
-		Frame:     frame,
-		CommandID: commandID,
-		Command:   command,
-		Resolved:  resolved,
-		ProjectID: scope.projectID,
-		Context:   invokeCtx,
-		Args:      validatedArgs,
-	}
-	if scope.sess != nil {
-		in.SessionID = scope.sess.ID
-	}
+	in.Args = validatedArgs
 	if err := s.Runtime.Authority.Authorize(r.Context(), in); err != nil {
 		var denial *commandinvoke.Denial
 		if errors.As(err, &denial) {
@@ -382,7 +391,11 @@ func (s *Execution) ExecuteEditorAction(
 			EndLine:   in.Context.EndLine,
 		}}
 		previewBudget := promptattach.NewTurnPreviewBudget(s.PromptSubmission.Caps)
-		refResult, err := promptattach.IngestReferences(s.PromptReferences.ReferenceDeps(r.Context(), sess), previewBudget, []wire.PromptReferencePart{refPart})
+		deps := s.PromptReferences.ReferenceDepsForProject(r.Context(), sess, proj)
+		if in.CrossCheckout != nil {
+			deps.CheckoutName = in.CrossCheckout.Selected
+		}
+		refResult, err := promptattach.IngestReferences(deps, previewBudget, []wire.PromptReferencePart{refPart})
 		if err != nil {
 			s.PromptSubmission.WriteAttachmentError(w, r, err)
 			return 0, wire.CommandInvokeResponse{}, false
@@ -396,7 +409,11 @@ func (s *Execution) ExecuteEditorAction(
 		}
 	}
 
-	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), in.SessionID, req.OperationID, req, input)
+	identity := struct {
+		wire.CommandInvokeRequest
+		Checkout string `json:"checkout,omitempty"`
+	}{req, editorCheckoutQuery(r)}
+	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), in.SessionID, req.OperationID, identity, input)
 	if err != nil {
 		if errors.Is(err, spendguard.ErrCeiling) {
 			s.responses.FailDetails(w, wire.ApiErrorCodeSessionSpendCeilingReached, usernotice.SpendCeilingContext(err), "chat spend ceiling reached")

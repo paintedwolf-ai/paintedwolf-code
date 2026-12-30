@@ -5336,6 +5336,10 @@ export interface paths {
          *     caller's frame_revision with subgraph equality, resolves the command
          *     from the captured frame, revalidates observables and authority, and
          *     executes against that same frame.
+         *     Editor actions use the session's checkout by default. To inspect
+         *     a selection from another checkout of the same project, supply
+         *     worktree_id or checkout_target=project. Edits require the
+         *     selection to match the session's checkout.
          */
         post: operations["invokeSessionCommand"];
         delete?: never;
@@ -33263,7 +33267,12 @@ export interface operations {
     };
     invokeSessionCommand: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
+            };
             header?: never;
             path: {
                 id: string;

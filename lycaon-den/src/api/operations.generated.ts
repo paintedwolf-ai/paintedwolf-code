@@ -439,7 +439,10 @@ export const API_OPERATIONS = {
   installExtensionMetaPack: { method: "POST", path: "/v1/extensions/meta-packs" },
   installExtensionPack: { method: "POST", path: "/v1/extensions/packs" },
   invokeProjectCommand: { method: "POST", path: "/v1/projects/{id}/commands/{command_id}/invoke" },
-  invokeSessionCommand: { method: "POST", path: "/v1/sessions/{id}/commands/{command_id}/invoke" },
+  invokeSessionCommand: { method: "POST", path: "/v1/sessions/{id}/commands/{command_id}/invoke", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
+  ] },
   keepWatch: { method: "POST", path: "/v1/sessions/{id}/watches/{watch_handle}/keep" },
   landGitWorktree: { method: "POST", path: "/v1/sessions/{id}/git-worktree/land" },
   launchBlueprint: { method: "POST", path: "/v1/projects/{id}/blueprints/{blueprint_id}/launch" },

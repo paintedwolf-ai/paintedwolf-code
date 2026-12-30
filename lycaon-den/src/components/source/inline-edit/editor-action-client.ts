@@ -1,12 +1,9 @@
 /** Editor actions invoked through contributions. */
 
 import type { LycaonClient } from "../../../api/client.ts";
-import type {
-  CommandInvokeContext,
-  SessionStatus,
-} from "../../../api/types.ts";
+import type { SessionStatus } from "../../../api/types.ts";
 import { contributionFrame } from "../../../contributions/contribution-store.ts";
-import { dispatchContributionCommand } from "../../../contributions/dispatch.ts";
+import { type CommandSelection, dispatchContributionCommand } from "../../../contributions/dispatch.ts";
 import { SESSION_STATUS } from "../../../api/vocab.generated.ts";
 
 /** Action result destination. */
@@ -42,7 +39,7 @@ export async function runEditorAction(args: {
   projectId: string;
   sessionId: string;
   commandId: string;
-  context: CommandInvokeContext;
+  context: CommandSelection;
   /** Poll timeout in milliseconds. */
   timeoutMs?: number;
   signal?: AbortSignal;

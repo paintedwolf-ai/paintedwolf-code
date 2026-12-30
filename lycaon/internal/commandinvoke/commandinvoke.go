@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contribframe"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,6 +28,16 @@ type Input struct {
 	SessionID string
 	Context   api.CommandInvokeContext
 	Args      map[string]any
+
+	// Checkout is the admitted project for the editor selection. CrossCheckout
+	// names the two workspaces only when the selected root differs from the chat's.
+	Checkout      *project.Project
+	CrossCheckout *CheckoutDifference
+}
+
+type CheckoutDifference struct {
+	Selected string
+	Chat     string
 }
 
 // Authority validates one invocation against machine state.
