@@ -29,6 +29,7 @@ import (
 // The prompt-render family runs in its own package's binary; see
 // promptrender.TestPromptRenderInvariants.
 var coreFamilies = []invariants.Family{
+	publicationFamily,
 	forbiddencalls.Family,
 	catalogload.Family,
 	specsync.Family,
