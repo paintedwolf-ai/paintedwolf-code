@@ -136,6 +136,7 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 	testutil.FailErr(t, "store workflow", err)
 	runs := &policyRuns{RunsRepository: mgr.Store.Runs, manifest: stored}
 	policy.Runs, ambient.Runs, mgr.Obligations.Runs, mgr.Resolver.Runs = runs, runs, runs, runs
+	mgr.Phases.Runs = runs
 
 	unread := errors.New("store cannot be read")
 	for name, reader := range readers {
@@ -211,7 +212,10 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 		"advance": func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
 		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, "", "expected-digest"); return err },
 		"awaits approval": func() error {
-			_, err := mgr.Approvals.AwaitsHumanApproval(ctx, run, nil)
+			approval := *run
+			approval.BlueprintPath = "plan.md"
+			vars := map[string]any{"human_approval": map[string]any{"active": true}}
+			_, err := mgr.Approvals.AwaitsHumanApproval(ctx, &approval, vars)
 			return err
 		},
 		"planned work": func() error { _, _, err := mgr.Fanout.WorkflowWork(ctx, "sess-1", "leg-1"); return err },

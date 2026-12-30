@@ -299,8 +299,11 @@ func (m *Service) ObligationChecks(ctx context.Context, run *api.WorkflowRun) ([
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || !def.MayHostHold() {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if !def.MayHostHold() {
 		return nil, nil
 	}
 	var leaves []string
