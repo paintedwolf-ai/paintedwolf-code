@@ -173,6 +173,15 @@ func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID 
 			return false, readErr
 		}
 		if !active {
+			if !timerUntil.IsZero() {
+				settled, settledErr := store.HasSettledWithDeadline(ctx, sessionID, timerUntil)
+				if settledErr != nil {
+					return false, settledErr
+				}
+				if settled {
+					return false, nil
+				}
+			}
 			return true, nil
 		}
 		if timerUntil.IsZero() || !lease.Deadline.Equal(timerUntil) {
@@ -184,12 +193,15 @@ func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID 
 		}
 	}
 	// Only interrupt a parked program or settle a durable lease owned by this timer.
-	interrupted, intErr := l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, armedLeaseID, true, true)
+	res, intErr := l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, armedLeaseID, true, true)
 	if intErr != nil {
 		return false, intErr
 	}
-	if interrupted {
+	if res == parkAcceptSettled {
 		return true, nil
+	}
+	if res == parkAcceptDeferred {
+		return false, nil
 	}
 	if store == nil {
 		return true, nil

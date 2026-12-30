@@ -150,7 +150,10 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		}
 	}
 
-	loop.interruptParkedProgram(ctx, sessionID, true)
+	if _, err := loop.interruptParkedProgram(ctx, sessionID, true); err != nil {
+		loop.deferParkedProgramSettleRetry(ctx, sessionID, err)
+		return "", waitReturnMeta{}, err
+	}
 	owner := watch.ScopeOwner(tctx.Identity.ProjectID, sessionID, tctx.Identity.WorkerJobID)
 	var selResult watch.SelectResult
 	for attempt := range maxGenerationCommitAttempts {

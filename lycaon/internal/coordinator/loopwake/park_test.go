@@ -369,8 +369,8 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 				<-entered
 				switch event {
 				case "interrupt":
-					if !f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true) {
-						t.Fatal("interruption did not recognize the parked program")
+					if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); err != nil || !accepted {
+						t.Fatalf("interruption did not recognize the parked program: accepted=%v err=%v", accepted, err)
 					}
 				case "end":
 					call.parked.Settle(t.Context(), "complete result", nil)
@@ -578,8 +578,8 @@ func TestParkedInterruptDoesNotClaimWinWhenAlreadySettled(t *testing.T) {
 	if !won {
 		t.Fatal("external settle did not win")
 	}
-	if f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true) {
-		t.Fatal("interruptParkedProgram claimed win even though another end already settled the lease")
+	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); err != nil || accepted {
+		t.Fatalf("interruptParkedProgram claimed win even though another end already settled the lease: accepted=%v err=%v", accepted, err)
 	}
 	if ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), parkSession); len(ended) != 0 {
 		t.Fatalf("ended waits = %+v, want empty when another end won", ended)

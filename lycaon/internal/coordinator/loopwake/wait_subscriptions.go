@@ -197,14 +197,18 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						return true, true
 					}
 				}
-				interrupted, err := l.interruptParkedProgramResult(ctx, sessionID, true, true)
+				res, err := l.interruptParkedProgramResult(ctx, sessionID, true, true)
 				if err != nil {
 					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 					return true, true
 				}
-				if interrupted {
+				if res == parkAcceptSettled {
 					// The wake proceeds; its turn receives the interrupted program's result.
 					return false, false
+				}
+				if res == parkAcceptDeferred {
+					pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+					return true, true
 				}
 			}
 			// An unrelated wake may be non-actionable, deferred or refused. Keep
