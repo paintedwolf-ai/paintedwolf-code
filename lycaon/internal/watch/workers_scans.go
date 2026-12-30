@@ -363,7 +363,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 				},
 			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, &PresentationDecision{})
 			if rErr != nil {
-				s.scheduleWatchReplay(ctx, reg.WatchID, rErr)
+				(watchRetry{store: s}).scheduleWatchReplay(ctx, reg.WatchID, rErr)
 				errs = append(errs, rErr)
 				break
 			}
@@ -465,11 +465,11 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if rErr != nil {
 						claimed = true
 						if ev.Kind == watchkind.WorkerEventNotice || ev.Kind == watchkind.WorkerEventMessage {
-							s.scheduleWorkerNoticeRetry(ctx, reg.WatchID, input, rErr)
+							(watchRetry{store: s}).scheduleWorkerNoticeRetry(ctx, reg.WatchID, input, rErr)
 							errs = append(errs, rErr)
 						} else {
 							if ev.Kind == watchkind.WorkerEventTerminal {
-								s.recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
+								(watchRetry{store: s}).recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
 									parentSessionID: parentSessionID,
 									jobID:           ev.JobID,
 									status:          ev.Status,
@@ -503,7 +503,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if rErr != nil {
 						claimed = true
 						if ev.Kind == watchkind.WorkerEventTerminal {
-							s.recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
+							(watchRetry{store: s}).recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
 								parentSessionID: parentSessionID,
 								jobID:           ev.JobID,
 								status:          ev.Status,
@@ -536,16 +536,17 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			}
 		}
 		if regErr != nil {
-			s.scheduleWatchReplay(ctx, reg.WatchID, regErr)
+			(watchRetry{store: s}).scheduleWatchReplay(ctx, reg.WatchID, regErr)
 			errs = append(errs, regErr)
 		}
 	}
 	return claimed, errors.Join(errs...)
 }
 
-func (s *Store) scheduleWorkerNoticeRetry(ctx context.Context, watchID string, input MatchInput, err error) {
+func (r watchRetry) scheduleWorkerNoticeRetry(ctx context.Context, watchID string, input MatchInput, err error) {
+	s := r.store
 	key := "worker_notice:" + watchID + ":" + input.OccurrenceID
-	s.scheduleEventRetry(ctx, key, err, func(retryCtx context.Context) error {
+	(watchRetry{store: s}).scheduleEventRetry(ctx, key, err, func(retryCtx context.Context) error {
 		var state string
 		qErr := s.db.QueryRowContext(retryCtx, `SELECT state FROM watch_registrations WHERE watch_id = ?`, watchID).Scan(&state)
 		if errors.Is(qErr, sql.ErrNoRows) || (qErr == nil && state != string(StateLive)) {
@@ -644,7 +645,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 			},
 		})
 		if rErr != nil {
-			s.scheduleWatchReplay(ctx, reg.WatchID, rErr)
+			(watchRetry{store: s}).scheduleWatchReplay(ctx, reg.WatchID, rErr)
 			errs = append(errs, rErr)
 			continue
 		}

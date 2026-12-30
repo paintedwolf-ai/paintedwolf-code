@@ -10,6 +10,11 @@ import (
 )
 
 // AdvanceDue processes one bounded pass. Failures belong to individual keys.
+// watchRetry coordinates deferred deadline, event, and worker-wake retries for a Store.
+type watchRetry struct {
+	store *Store
+}
+
 func (s *Store) AdvanceDue(ctx context.Context) error {
 	if !s.Configured() {
 		return nil
@@ -22,12 +27,12 @@ func (s *Store) AdvanceDue(ctx context.Context) error {
 			probes = append(probes, entry)
 			continue
 		}
-		if err := s.advanceDeadline(ctx, entry.Key, now); err != nil {
+		if err := (watchRetry{store: s}).advanceDeadline(ctx, entry.Key, now); err != nil {
 			var dispatch *dispatchDeferred
 			if errors.As(err, &dispatch) && entry.Key.Kind != KindEventRetry {
 				failures = append(failures, dispatch)
 			} else {
-				failures = append(failures, s.retryDeadline(ctx, entry, err))
+				failures = append(failures, (watchRetry{store: s}).retryDeadline(ctx, entry, err))
 			}
 		}
 	}
@@ -39,7 +44,8 @@ func (s *Store) AdvanceDue(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.Time) error {
+func (r watchRetry) advanceDeadline(ctx context.Context, key DeadlineKey, now time.Time) error {
+	s := r.store
 	switch key.Kind {
 	case KindSamplerProbe:
 		return errors.New("sampler probes require round-robin dispatch")
@@ -50,7 +56,7 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 	case KindSessionReplay:
 		return retrySessionProducerFacts(ctx, s, key.ID)
 	case KindEventRetry:
-		return s.runEventRetry(ctx, key.ID)
+		return (watchRetry{store: s}).runEventRetry(ctx, key.ID)
 	case KindWaitDeadline:
 		return settleDueLease(ctx, s, key.ID, now)
 	case KindWakeRetry:
@@ -68,7 +74,8 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 	return nil
 }
 
-func (s *Store) scheduleDeadlineRetry(ctx context.Context, entry DeadlineEntry, err error) {
+func (r watchRetry) scheduleDeadlineRetry(ctx context.Context, entry DeadlineEntry, err error) {
+	s := r.store
 	delay := min(time.Second<<entry.failures, time.Minute)
 	entry.failures = min(entry.failures+1, 6)
 	entry.DueAt = s.clock.Now().UTC().Add(delay)
@@ -86,8 +93,9 @@ func (s *Store) scheduleDeadlineRetry(ctx context.Context, entry DeadlineEntry, 
 	slog.Log(ctx, level, "Watch deadline failed", "kind", entry.Key.Kind, "id", entry.Key.ID, "cause", cause, "retry_after", delay)
 }
 
-func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err error) error {
-	s.scheduleDeadlineRetry(ctx, entry, err)
+func (r watchRetry) retryDeadline(ctx context.Context, entry DeadlineEntry, err error) error {
+	s := r.store
+	(watchRetry{store: s}).scheduleDeadlineRetry(ctx, entry, err)
 	return fmt.Errorf("deadline %d %s: %w", entry.Key.Kind, entry.Key.ID, err)
 }
 
@@ -100,7 +108,7 @@ func (err *dispatchDeferred) Unwrap() error { return err.error }
 func dispatchStandingOrRetry(ctx context.Context, e *StandingEngine, projectID string) error {
 	if err := e.DispatchProjectRuns(ctx, projectID); err != nil {
 		entry := DeadlineEntry{Key: DeadlineKey{KindStandingRetry, projectID}}
-		return &dispatchDeferred{e.store.retryDeadline(ctx, entry, err)}
+		return &dispatchDeferred{(watchRetry{store: e.store}).retryDeadline(ctx, entry, err)}
 	}
 	return nil
 }
@@ -163,10 +171,11 @@ func (s *Store) DeliverOrRetry(ctx context.Context, key string, fn func(context.
 	if err == nil {
 		return
 	}
-	s.scheduleEventRetry(ctx, key, err, fn)
+	(watchRetry{store: s}).scheduleEventRetry(ctx, key, err, fn)
 }
 
-func (s *Store) scheduleEventRetry(ctx context.Context, key string, err error, fn func(context.Context) error) {
+func (r watchRetry) scheduleEventRetry(ctx context.Context, key string, err error, fn func(context.Context) error) {
+	s := r.store
 	if !s.Configured() || fn == nil || err == nil {
 		return
 	}
@@ -189,10 +198,11 @@ func (s *Store) scheduleEventRetry(ctx context.Context, key string, err error, f
 		fn:       fn,
 	}
 	s.retryEventsMu.Unlock()
-	s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindEventRetry, ID: key}}, err)
+	(watchRetry{store: s}).scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindEventRetry, ID: key}}, err)
 }
 
-func (s *Store) runEventRetry(ctx context.Context, key string) error {
+func (r watchRetry) runEventRetry(ctx context.Context, key string) error {
+	s := r.store
 	s.retryEventsMu.Lock()
 	entry, ok := s.retryEvents[key]
 	s.retryEventsMu.Unlock()
@@ -201,22 +211,23 @@ func (s *Store) runEventRetry(ctx context.Context, key string) error {
 	}
 	if !entry.deadline.IsZero() && s.clock.Now().After(entry.deadline) {
 		slog.WarnContext(ctx, "dropping expired watch retry", "key", key)
-		s.clearEventRetry(key, entry.id)
+		(watchRetry{store: s}).clearEventRetry(key, entry.id)
 		return nil
 	}
 	if err := entry.fn(ctx); err != nil {
 		if isNonRetryableError(err) {
 			slog.WarnContext(ctx, "watch retry stopped on non-retryable error", "key", key, "error", err)
-			s.clearEventRetry(key, entry.id)
+			(watchRetry{store: s}).clearEventRetry(key, entry.id)
 			return nil
 		}
 		return err
 	}
-	s.clearEventRetry(key, entry.id)
+	(watchRetry{store: s}).clearEventRetry(key, entry.id)
 	return nil
 }
 
-func (s *Store) clearEventRetry(key string, id uint64) {
+func (r watchRetry) clearEventRetry(key string, id uint64) {
+	s := r.store
 	if strings.TrimSpace(key) == "" {
 		return
 	}

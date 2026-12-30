@@ -25,7 +25,7 @@ func (s *Store) SetMatchReceiptMint(fn MatchReceiptMint) {
 	s.mu.Unlock()
 }
 
-func (s *Store) receiptMinter() MatchReceiptMint {
+func receiptMinter(s *Store) MatchReceiptMint {
 	if s == nil {
 		return nil
 	}
@@ -45,7 +45,7 @@ func FormatDeliveredMatch(m RecordedMatch) string {
 // watch_matches. Matches that already carry a receipt_handle are never minted
 // again, preserving one receipt per match across release, retry and replay.
 func mintMatchReceiptsTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID, projectID string, matches []RecordedMatch) error {
-	mint := s.receiptMinter()
+	mint := receiptMinter(s)
 	if mint == nil || len(matches) == 0 {
 		return nil
 	}
