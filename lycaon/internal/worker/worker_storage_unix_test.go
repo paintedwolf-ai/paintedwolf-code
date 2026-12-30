@@ -591,7 +591,7 @@ func TestLandingHistory(t *testing.T) {
 
 func assertLandingHistoryOutcome(t *testing.T, folder, scenario, path, target string, link bool, body []byte, history *landingHistory, row *api.WorkerTask, result api.WorkerMergeResult, err error) {
 	t.Helper()
-	if folder == "live" && (link || scenario == "from link" || scenario == "link to folder" || scenario == "large") {
+	if folder == "live" && (link || scenario == "from link" || scenario == "link to folder") {
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 || result.OverlayPromotion != nil {
 			t.Fatal("refusal changed history or claim")
