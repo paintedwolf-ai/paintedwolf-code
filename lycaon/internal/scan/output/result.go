@@ -101,6 +101,9 @@ func normalizeResultPath(root, raw string) string {
 		if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
 			return raw
 		}
+		if parsed.RawQuery != "" || parsed.Fragment != "" {
+			return raw
+		}
 		raw = parsed.Path
 	}
 	clean := filepath.Clean(raw)
