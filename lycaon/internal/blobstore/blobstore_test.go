@@ -781,6 +781,38 @@ func TestRetainReleasesAcquiredClaimsOnAllErrorPaths(t *testing.T) {
 	})
 }
 
+func TestPutStreamRetainedReleasesMarkerWhenMarkerBlocked(t *testing.T) {
+	store := newStore(t)
+	const (
+		opID    = "op-put-retained-blocked"
+		name    = "blocked.txt"
+		payload = "payload"
+	)
+	contentSum := sha256.Sum256([]byte(payload))
+	idSum := sha256.Sum256([]byte(hex.EncodeToString(contentSum[:]) + "\x00" + name))
+	digest := hex.EncodeToString(idSum[:])
+	claimSum := sha256.Sum256([]byte(opID))
+	claimID := hex.EncodeToString(claimSum[:])
+
+	// An empty directory at the marker path causes touchRetentionMarker to fail,
+	// and releaseRetentionMarker removes it so the blob is not left retained.
+	markerPath := filepath.Join(store.Root, store.Dir, ".retentions", digest, claimID)
+	testutil.FailErr(t, "seed blocking marker directory", os.MkdirAll(markerPath, 0o700))
+
+	_, err := store.PutStreamRetained(t.Context(), opID, name, strings.NewReader(payload), bytebound.Materialization(1<<20), noopStreamMemory{})
+	if err == nil {
+		t.Fatal("PutStreamRetained succeeded despite blocked retention marker")
+	}
+	if _, statErr := os.Stat(markerPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("blocked marker path %s still exists after failed PutStreamRetained: %v", markerPath, statErr)
+	}
+	discarded, err := store.DiscardStagedBefore(digest, time.Time{})
+	testutil.FailErr(t, "discard unretained blob after failed PutStreamRetained", err)
+	if !discarded {
+		t.Fatal("blob remained retained after touchRetentionMarker failure")
+	}
+}
+
 type noopStreamMemory struct{}
 
 func (noopStreamMemory) Reserve(context.Context, int64) (func(), error) { return func() {}, nil }
