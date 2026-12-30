@@ -204,11 +204,11 @@ func (d hostDirFS) Lstat(name string) (fs.FileInfo, error) {
 
 func (d hostDirFS) ReadLink(name string) (string, error) {
 	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrInvalid}
+		return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrInvalid}
 	}
 	root, err := os.OpenRoot(string(d))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer func() { _ = root.Close() }()
 	return root.Readlink(name)
