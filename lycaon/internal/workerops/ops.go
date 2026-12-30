@@ -442,14 +442,13 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 }
 
 func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: reason})
+	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{
+		State:              workerrecords.ChangeShelved,
+		ShelveReason:       reason,
+		AccountOperationID: op.ID + ":account",
+	})
 	if err != nil {
 		return workerrecords.Disposition{}, err
-	}
-	if d.AccountedAt == "" {
-		if d, err = s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, resultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-			return workerrecords.Disposition{}, err
-		}
 	}
 	s.accounted(actor.SessionID, jobID)
 	return d, nil
@@ -702,16 +701,6 @@ func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name st
 	}
 	latest, _ := snap.Latest()
 	return latest.JobID, unlock, nil
-}
-
-// ReviewStarted accounts for the reviewed result: starting its review is how
-// the coordinator dealt with it. A replay finds it accounted already.
-func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
-	if _, err := s.Reader.Records.AccountResult(ctx, actor, op, subject.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-		return err
-	}
-	s.accounted(actor.SessionID, subject.JobID)
-	return nil
 }
 
 // Publish the whole accepted set to the progress latch after all receipts are durable.

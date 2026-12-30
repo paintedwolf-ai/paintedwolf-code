@@ -52,7 +52,6 @@ type TaskToolDeps struct {
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	NoteReviewAccounted(sessionID, jobID string)
-	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
 	stoppedWorkerReader
 }
 
