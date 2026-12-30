@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // realLane wires a lane service to a workspace manager over a one-file project.
@@ -136,13 +137,13 @@ func TestCommittedLaneOnReturningDisk(t *testing.T) {
 		testutil.FailErr(t, "commit lane", err)
 		check := func(present bool) {
 			t.Helper()
-			_, err := s.FactsFor(ctx, fakeState{}, nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
+			_, err := s.FactsFor(ctx, workerlane.NewM14State(jobLookup{}), f.lineage(api.WorkerMergeStatusMerged, api.WorkerMergeStatusMerged), nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
 			if present && err != nil || !present && !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 				t.Errorf("%s readiness: present=%v err=%v", name, present, err)
 			}
 			for _, facts := range []workerlane.Facts{
 				{Write: true, HasLane: true},
-				{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded, LastResultID: "result-1"},
+				{Write: true, HasLane: true, LaneLanded: true, Generation: 1, LastResultID: "result-1"},
 			} {
 				b, err := s.Admit(ctx, workerlane.Request{Actor: f.actor, WorkerID: f.workerID, Facts: facts})
 				if present && (err != nil || b.Root != root || b.Generation != 2) ||

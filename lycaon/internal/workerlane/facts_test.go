@@ -31,7 +31,10 @@ func (s fakeState) Readiness(context.Context, string) (bool, error) {
 }
 
 func (s fakeState) Origin(context.Context, string) (workspace.BranchOrigin, error) {
-	return workspace.BranchOrigin{Lost: s.lost}, nil
+	if s.lost {
+		return workspace.BranchLost, nil
+	}
+	return workspace.BranchPresent, nil
 }
 
 func (s fakeState) Holds(context.Context, string, workspace.SettledCheckpoint) ([]string, error) {
@@ -218,6 +221,40 @@ func TestMigratedLandingHoldsTheLaneUntilItSettles(t *testing.T) {
 				status == api.WorkerMergeStatusPending && choice.Action != workerlane.ActionKeep {
 				t.Fatalf("migrated %s, newer=%t: %+v from %+v", status, newer, choice, facts)
 			}
+		}
+	}
+}
+
+func TestFailedLaneReadCannotBeUsedToKeepOrReplaceAFolder(t *testing.T) {
+	f := newRoundFixture(t)
+	state := workerlane.NewM14State(jobLookup{})
+	lineage := f.lineage(api.WorkerMergeStatusPending, api.WorkerMergeStatusPending)
+	ctx := t.Context()
+	read := func() (workerlane.Facts, error) {
+		return f.lanes.FactsFor(ctx, state, lineage, nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
+	}
+	unread := errors.New("folder unavailable")
+	state.BranchOrigin = func(string) (workspace.BranchOrigin, error) { return workspace.BranchLost, unread }
+	if facts, err := read(); !errors.Is(err, unread) || facts.LaneLost {
+		t.Fatalf("failed origin read: %+v, %v", facts, err)
+	}
+	state.BranchOrigin = func(string) (workspace.BranchOrigin, error) { return workspace.BranchUnknown, nil }
+	if facts, err := read(); err == nil || facts.LaneLost {
+		t.Fatalf("unknown origin: %+v, %v", facts, err)
+	}
+
+	f.ws.failRead = unread
+	if facts, err := read(); !errors.Is(err, unread) || facts.LaneLost {
+		t.Fatalf("failed volume check: %+v, %v", facts, err)
+	}
+	for _, facts := range []workerlane.Facts{
+		{Write: true, HasLane: true},
+		{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
+		{Write: true},
+	} {
+		binding, err := f.lanes.Admit(ctx, workerlane.Request{Actor: f.actor, WorkerID: f.workerID, Facts: facts})
+		if !errors.Is(err, unread) || binding.Root != "" || len(f.ws.created) != 1 {
+			t.Fatalf("admission %+v after failed read: %+v, %v, created %v", facts, binding, err, f.ws.created)
 		}
 	}
 }

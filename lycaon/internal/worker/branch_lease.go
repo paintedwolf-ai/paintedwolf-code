@@ -252,7 +252,7 @@ func (b *BranchService) openPreparedTree(ctx context.Context, root string, resto
 	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
 		return false, ErrWorkerBranchUnread
 	}
-	if origin.Present {
+	if origin == workspace.BranchPresent {
 		if _, err := workspace.LoadBranchLayout(root); err != nil {
 			return false, errors.Join(ErrWorkerBranchUnread, err)
 		}

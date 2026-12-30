@@ -27,6 +27,7 @@ type fakeWorkspaces struct {
 	base     string
 	created  []createCall
 	evicted  []string
+	failRead error
 	failNext error
 	onCreate func()
 	inFlight atomic.Int32
@@ -34,6 +35,9 @@ type fakeWorkspaces struct {
 }
 
 func (f *fakeWorkspaces) CheckFolder(ctx context.Context, _ string) error {
+	if f.failRead != nil {
+		return f.failRead
+	}
 	return ctx.Err()
 }
 
@@ -287,7 +291,7 @@ func TestSwitchProtectsAJobThatStillNamesTheOldGeneration(t *testing.T) {
 		VALUES ('prior', ?, 'implementer', 'failed', 'p', 'b', '2026-01-01T00:00:00Z', ?)`,
 		testdbseed.DefaultProjectID, "worker-branches/project/"+filepath.Base(first.Root))
 	testutil.FailErr(t, "retain earlier result", err)
-	next, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	next, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	testutil.FailErr(t, "land a subsequent result", err)
 	if first.Root == next.Root || len(f.ws.evicted) != 0 {
 		t.Fatalf("kept=%s current=%s evicted=%v", first.Root, next.Root, f.ws.evicted)

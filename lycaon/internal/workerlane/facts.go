@@ -50,7 +50,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
+	prep, hasLane, err := s.current(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
 	}
@@ -63,7 +63,13 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		if err != nil {
 			return Facts{}, err
 		}
-		f.LaneLost = origin.Lost
+		switch origin {
+		case workspace.BranchPresent, workspace.BranchRecoverable:
+		case workspace.BranchLost:
+			f.LaneLost = true
+		default:
+			return Facts{}, fmt.Errorf("unknown worker folder state %d", origin)
+		}
 	}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {

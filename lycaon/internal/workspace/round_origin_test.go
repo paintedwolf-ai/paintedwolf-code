@@ -30,15 +30,15 @@ func recordedLane(t *testing.T) (string, workspace.JobMeta) {
 
 func TestLaneLossRequiresAMissingTreeAndNoPublication(t *testing.T) {
 	root, meta := recordedLane(t)
-	check := func(present, lost bool) {
+	check := func(want workspace.BranchOrigin) {
 		t.Helper()
 		origin, err := workspace.ReadBranchOrigin(root)
 		testutil.FailErr(t, "read lane origin", err)
-		if origin.Lost != lost || origin.Present != present {
-			t.Fatalf("origin %+v, want present %v lost %v", origin, present, lost)
+		if origin != want {
+			t.Fatalf("origin %+v, want %v", origin, want)
 		}
 	}
-	check(false, true)
+	check(workspace.BranchLost)
 	start, err := workspace.BranchStartsFrom(root, nil)
 	if err != nil || !slices.Equal(start, []string{"base"}) {
 		t.Fatalf("lost branch inherited %v, %v", start, err)
@@ -46,18 +46,18 @@ func TestLaneLossRequiresAMissingTreeAndNoPublication(t *testing.T) {
 	dir := enginepaths.MetaDirForBranchRoot(root)
 	meta.LastPublishedCheckpointID = "first"
 	testutil.FailErr(t, "record publication", workspace.WriteJobMeta(dir, meta))
-	check(false, false)
+	check(workspace.BranchRecoverable)
 	testutil.FailErr(t, "restore tree", os.Mkdir(root, 0o700))
-	check(true, false)
+	check(workspace.BranchPresent)
 	meta.LastPublishedCheckpointID = ""
 	meta.SnapshotComplete = false
 	testutil.FailErr(t, "record interrupted preparation", workspace.WriteJobMeta(dir, meta))
-	if origin, err := workspace.ReadBranchOrigin(root); !errors.Is(err, workspace.ErrBranchRetained) || origin.Lost {
+	if origin, err := workspace.ReadBranchOrigin(root); !errors.Is(err, workspace.ErrBranchRetained) || origin != workspace.BranchUnknown {
 		t.Fatalf("interrupted preparation read as %+v, %v", origin, err)
 	}
 	root, _ = recordedLane(t)
 	testutil.FailErr(t, "replace tree", os.WriteFile(root, []byte("retained"), 0o600))
-	if origin, err := workspace.ReadBranchOrigin(root); !errors.Is(err, workspace.ErrBranchRetained) || origin.Lost {
+	if origin, err := workspace.ReadBranchOrigin(root); !errors.Is(err, workspace.ErrBranchRetained) || origin != workspace.BranchUnknown {
 		t.Fatalf("replaced folder read as %+v, %v", origin, err)
 	}
 }
