@@ -47,7 +47,7 @@ type WriteRefusalReason string
 
 const (
 	ReasonReadOnlyRelation   WriteRefusalReason = "read_only_relation"
-	ReasonWithheldKind       WriteRefusalReason = "withheld_kind"
+	ReasonWriteKindWithheld       WriteRefusalReason = "withheld_kind"
 	ReasonOperationDenied    WriteRefusalReason = "operation_denied"
 	ReasonUnknownOperation   WriteRefusalReason = "unknown_operation"
 	ReasonOperationAmbiguous WriteRefusalReason = "operation_ambiguous"
@@ -205,7 +205,7 @@ func (w *WriteSpec) ResolveOperation(
 // operationRefusal says why this actor may not use op at all, or nothing.
 func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalReason {
 	if !r.AllowedKind(rel.Kind) {
-		return ReasonWithheldKind
+		return ReasonWriteKindWithheld
 	}
 	if !r.WriteOperations[op.ID] {
 		return ReasonOperationDenied
