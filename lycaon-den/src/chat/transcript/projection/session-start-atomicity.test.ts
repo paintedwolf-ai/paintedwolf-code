@@ -129,10 +129,10 @@ describe("session start is atomic across the event stream", () => {
   it("installs the run before the rows that name it", async () => {
     const appStore = storeForSession();
     const observedRunsOnAppend: string[][] = [];
-    const originalAppend = appStore.actions.appendMessage.bind(appStore.actions);
-    vi.spyOn(appStore.actions, "appendMessage").mockImplementation((...args) => {
+    const originalUpsert = appStore.actions.upsertMessage.bind(appStore.actions);
+    vi.spyOn(appStore.actions, "upsertMessage").mockImplementation((...args) => {
       observedRunsOnAppend.push(appStore.state.workflowRuns.map((r) => r.id));
-      return originalAppend(...args);
+      return originalUpsert(...args);
     });
 
     await replay(appStore, [
