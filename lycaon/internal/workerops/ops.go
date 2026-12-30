@@ -33,6 +33,7 @@ type Refusal struct {
 	ResultScoped bool
 	ResultOps    []workerstate.Operation
 	ResultFacts  workerstate.ResultFacts
+	Recovery     workerstate.RecoveryCause
 }
 
 func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, ops []workerstate.Operation, op workerstate.Operation) *Refusal {
@@ -47,7 +48,7 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 }
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
-	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
+	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID, Recovery: snap.Facts.Recovery}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
 		change := snap.RoundChange(round)

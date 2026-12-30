@@ -41,9 +41,9 @@ func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, e
 		return false, err
 	}
 	switch task.MergeStatus {
-	case api.WorkerMergeStatusApplying:
+	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		return true, nil
-	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
 		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, "":
 		return false, nil
 	default:

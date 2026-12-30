@@ -2,10 +2,14 @@ package workerops
 
 import (
 	"context"
+	"errors"
+	"os"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,11 +33,12 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, lan
 			if err != nil || !ok {
 				return workerstate.NoRecovery, err
 			}
-			recovery, err := lanes.Readiness(ctx, prep.PreparationRef)
-			if err != nil {
-				return workerstate.NoRecovery, err
-			}
-			if recovery {
+			snap, ok := workspace.BranchWorkspaceState(prep.PreparationRef)
+			if !ok {
+				if _, statErr := os.Lstat(prep.PreparationRef); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
+					return workerstate.RecordUnavailable, nil
+				}
+			} else if snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
 				return workerstate.RecoveryNeeded, nil
 			}
 			round, _, hasResult, err := records.LatestSettledResult(ctx, actor, workerID)
