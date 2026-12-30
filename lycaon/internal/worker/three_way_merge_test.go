@@ -248,3 +248,11 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 		t.Fatalf("DeletedPaths=%v want [main.go]", got.DeletedPaths)
 	}
 }
+
+func TestBranchDeltaBoundsSingleLongAddedLine(t *testing.T) {
+	t.Parallel()
+	delta := worker.BranchDelta("base\n", "base\n"+strings.Repeat("x", 6000)+"\n")
+	if len(delta) > 4096 {
+		t.Fatalf("BranchDelta len=%d exceeds 4096 byte limit", len(delta))
+	}
+}

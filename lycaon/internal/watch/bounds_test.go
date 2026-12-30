@@ -247,3 +247,21 @@ func TestBoundInlineEvidencePreservesReasonAndShortensAddress(t *testing.T) {
 		t.Fatalf("over-cap url was not shortened cleanly: got %q (full len %d)", shortURL, len(fullURL))
 	}
 }
+
+func TestBoundInlineEvidenceHonorsEncodedCapWithHTMLEscaping(t *testing.T) {
+	// '<' encodes as \u003c (6 bytes) in encoding/json; finished JSON must stay <= MaxInlineMatchBytes.
+	input := MatchInput{
+		OccurrenceID: "occ-html-escape",
+		SourceKind:   "command",
+		Outcome:      "matched",
+		Evidence: map[string]any{
+			"report": strings.Repeat("<", 1500),
+			"reason": strings.Repeat("<", 300),
+		},
+	}
+	encoded, _, err := boundInlineEvidence(input)
+	testutil.FailErr(t, "boundInlineEvidence", err)
+	if len(encoded) > MaxInlineMatchBytes {
+		t.Fatalf("encoded inline evidence len=%d exceeds MaxInlineMatchBytes=%d", len(encoded), MaxInlineMatchBytes)
+	}
+}

@@ -471,3 +471,10 @@ func TestDatabaseReadPreservesFixedLimitAndCallerCancel(t *testing.T) {
 		}
 	})
 }
+
+func TestSummaryUTF8PrefixDoesNotExceedLimit(t *testing.T) {
+	// 4-byte rune '🐺' with limit=2 must not return 4 (exceeding limit by 2 bytes).
+	if got := summaryUTF8Prefix([]byte("🐺abc"), 2); got > 2 {
+		t.Fatalf("summaryUTF8Prefix(\"🐺abc\", 2) = %d, exceeds limit 2", got)
+	}
+}
