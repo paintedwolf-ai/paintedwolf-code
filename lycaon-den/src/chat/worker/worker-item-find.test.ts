@@ -60,7 +60,8 @@ describe("searchWorkerItem", () => {
     ];
 
     for (const { item, query, wantMatches } of items) {
-      const matches = await searchWorkerItem(item, "sess-1", query, false, signal);
+      const { matches, incomplete } = await searchWorkerItem(item, "sess-1", query, false, signal);
+      expect(incomplete).toBe(false);
       expect(matches).toHaveLength(wantMatches);
     }
     expect(workerItemHasExternalFind({ kind: "worker_file_edit", key: "wfe1" } as DisplayTranscriptItem)).toBe(true);

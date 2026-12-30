@@ -2,26 +2,32 @@ import { workerTranscriptMarkdownSource } from "../markdown/markdown-output.ts";
 import type { DisplayTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import type { VirtualListMatch } from "../../find/virtual-list-find.ts";
 import { findLiteralOffsets } from "../../find/find-match.ts";
-import { searchToolPart } from "../tool/tool-part-find.ts";
+import { searchToolPart, type ToolPartSearchResult } from "../tool/tool-part-find.ts";
 
 /** Comparison readers keep their existing search and reveal contract. */
 export function workerItemHasExternalFind(item: DisplayTranscriptItem): boolean {
   return item.kind === "worker_file_edit";
 }
 
-export async function searchWorkerItem(item: DisplayTranscriptItem, sessionId: string | undefined, query: string, sensitive: boolean, signal: AbortSignal): Promise<VirtualListMatch[]> {
-  if (workerItemHasExternalFind(item)) return [];
+export async function searchWorkerItem(item: DisplayTranscriptItem, sessionId: string | undefined, query: string, sensitive: boolean, signal: AbortSignal): Promise<ToolPartSearchResult> {
+  if (workerItemHasExternalFind(item)) return { matches: [], incomplete: false };
   const parts = item.kind === "tool" ? [item.part] :
     item.kind === "activity_group" ? item.entries.flatMap(entry => entry.kind === "tool" ? [entry.part] : []) : [];
   if (parts.length) {
     const found: VirtualListMatch[] = [];
+    let incomplete = false;
     for (const part of parts) {
-      if (signal.aborted || found.length>=10000) break;
-      found.push(...(await searchToolPart(part,sessionId,query,sensitive,signal)).map(match => ({ ...match,toolCallId:part.toolCallId })));
+      if (signal.aborted || found.length >= 10000) break;
+      const result = await searchToolPart(part, sessionId, query, sensitive, signal);
+      if (result.incomplete) incomplete = true;
+      found.push(...result.matches.map(match => ({ ...match, toolCallId: part.toolCallId })));
     }
-    return found.slice(0,10000);
+    return { matches: found.slice(0, 10000), incomplete };
   }
-  return findLiteralOffsets(workerItemSearchText(item),query,sensitive).map(match=>({ from:match.start,to:match.start+match.length }));
+  return {
+    matches: findLiteralOffsets(workerItemSearchText(item), query, sensitive).map(match => ({ from: match.start, to: match.start + match.length })),
+    incomplete: false,
+  };
 }
 
 /** The text each row kind shows, so find matches what the reader sees. */
