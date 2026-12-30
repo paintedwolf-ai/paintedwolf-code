@@ -120,25 +120,21 @@ func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
 	go func() {
 		closeDone <- c.Close(t.Context())
 	}()
-	select {
-	case <-canceled:
-	case <-time.After(2 * time.Second):
-		close(release)
-		t.Fatal("Close did not cancel in-flight refresh")
-	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	testutil.Receive(t, "Close cancels in-flight refresh", canceled)
 	select {
 	case err := <-closeDone:
-		close(release)
 		t.Fatalf("Close returned (%v) before in-flight refresh ended", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(release)
-	select {
-	case err := <-closeDone:
-		testutil.FailErr(t, "stop discovery refresh", err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("Close did not return after in-flight refresh ended")
-	}
+	testutil.FailErr(t, "stop discovery refresh", testutil.Receive(t, "Close waits until refresh ends", closeDone))
 	_, err := c.Load(t.Context(), "provider", func(context.Context) ([]modelinfo.Entry, error) {
 		t.Error("discovery restarted after shutdown")
 		return nil, nil
