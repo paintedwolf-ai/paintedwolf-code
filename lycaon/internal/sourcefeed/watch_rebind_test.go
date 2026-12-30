@@ -239,3 +239,117 @@ func TestWatchLifetimeWaitDoesNotReturnEarlyAcrossReplacement(t *testing.T) {
 	releaseOnce()
 	testutil.FailErr(t, "Wait after release", <-waitDone)
 }
+
+func TestEnsureProjectWatchPreservesLateEventDuringReplacement(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var blocked atomic.Bool
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	unbindBlocker := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(rootA) || ev.Kind != repochange.WorktreeChanged {
+			return
+		}
+		hasLate := false
+		for _, ch := range ev.Changes {
+			if filepath.Base(ch.Path) == "late.txt" {
+				hasLate = true
+				break
+			}
+		}
+		if hasLate && blocked.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	})
+	t.Cleanup(unbindBlocker)
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(context.Context, string, ExternalBatch) {})
+	testutil.WaitFor(t, "old root covered", func() bool { return repochange.Coverage(rootA).Complete })
+
+	testutil.FailErr(t, "write file in rootA", os.WriteFile(filepath.Join(rootA, "late.txt"), []byte("late\n"), 0o600))
+	testutil.AwaitClosed(t, "earlier subscriber entered", entered)
+
+	gotCh := make(chan ExternalBatch, 4)
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, batch ExternalBatch) {
+		for _, ch := range batch.Changes {
+			if ch.Path == "late.txt" {
+				gotCh <- batch
+			}
+		}
+	})
+	releaseOnce()
+
+	batch := testutil.Receive(t, "late event during folder replacement", gotCh)
+	found := false
+	for _, ch := range batch.Changes {
+		if ch.Path == "late.txt" && ch.RootID == "rA-new" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("late event delivered with stale root IDs: %+v", batch.Changes)
+	}
+}
+
+func TestEnsureProjectWatchRemapsAndTracksTakenBatch(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(rootA, "a.txt"), []byte("v1\n"), 0o600))
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(context.Context, string, ExternalBatch) {})
+	watchRegMu.Lock()
+	oldWatch := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+
+	// Simulate a batch already taken by fire() before publish() runs.
+	oldWatch.changes.mu.Lock()
+	oldWatch.changes.idle = make(chan struct{})
+	oldWatch.changes.active = 1
+	oldWatch.changes.mu.Unlock()
+	taken := pendingExternalBatch{
+		changes: []pendingExternalChange{{root: oldRoots[0], rel: "a.txt"}},
+	}
+
+	gotCh := make(chan ExternalBatch, 2)
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, batch ExternalBatch) {
+		gotCh <- batch
+	})
+
+	if !lifetime.Busy() {
+		t.Fatal("lifetime Busy returned false while a taken batch was still unpublished")
+	}
+
+	go func() {
+		defer oldWatch.changes.finish()
+		oldWatch.changes.publish(t.Context(), taken)
+	}()
+
+	batch := testutil.Receive(t, "taken batch published to replacement observer", gotCh)
+	if len(batch.Changes) != 1 || batch.Changes[0].RootID != "rA-new" || batch.Changes[0].Path != "a.txt" {
+		t.Fatalf("taken batch published with wrong root/path: %+v, want rA-new/a.txt", batch.Changes)
+	}
+	testutil.FailErr(t, "wait lifetime", lifetime.Wait(t.Context()))
+}

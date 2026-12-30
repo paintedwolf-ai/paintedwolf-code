@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -55,6 +56,7 @@ type projectWatch struct {
 	external     ExternalObserver
 	changes      *changeConverger
 	unbind       func()
+	replacedBy   atomic.Pointer[projectWatch]
 }
 
 type watchKey struct{ projectID, scopeID string }
@@ -153,18 +155,48 @@ func (w *projectWatch) gitBusy() bool {
 	return false
 }
 
+func observeProjectWatch(key watchKey, ctx context.Context, event repochange.Event) {
+	watchRegMu.Lock()
+	w := watchers[key]
+	watchRegMu.Unlock()
+	if w != nil {
+		w.observe(ctx, event)
+	}
+}
+
+func (w *projectWatch) latestWatch() *projectWatch {
+	cur := w
+	for cur != nil {
+		next := cur.replacedBy.Load()
+		if next == nil {
+			return cur
+		}
+		cur = next
+	}
+	return w
+}
+
 func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
+	w = w.latestWatch()
 	root, ok := w.rootFor(event.ProjectDir)
 	if !ok {
 		return
 	}
 	// Ref movement triggers reconciliation without adding file changes.
 	if event.Kind == repochange.HeadMoved {
-		w.changes.queueHeadMoved(ctx)
+		if !w.changes.queueHeadMoved(ctx) {
+			if next := w.replacedBy.Load(); next != nil {
+				next.observe(ctx, event)
+			}
+		}
 		return
 	}
 	if event.Kind == repochange.IndexChanged {
-		w.changes.queueResync(ctx)
+		if !w.changes.queueResync(ctx) {
+			if next := w.replacedBy.Load(); next != nil {
+				next.observe(ctx, event)
+			}
+		}
 		return
 	}
 	if event.Kind != repochange.WorktreeChanged {
@@ -176,7 +208,12 @@ func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
 		}
 		rel := filepath.ToSlash(filepath.Clean(change.Path))
 		if rel == "." {
-			w.changes.queueResync(ctx)
+			if !w.changes.queueResync(ctx) {
+				if next := w.replacedBy.Load(); next != nil {
+					next.observe(ctx, event)
+					return
+				}
+			}
 			continue
 		}
 		if rel == "" || strings.HasPrefix(rel, "../") {
@@ -185,7 +222,12 @@ func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
 		if slices.Contains(strings.Split(rel, "/"), ".git") {
 			continue
 		}
-		w.changes.queue(ctx, root, rel)
+		if !w.changes.queue(ctx, root, rel) {
+			if next := w.replacedBy.Load(); next != nil {
+				next.observe(ctx, event)
+				return
+			}
+		}
 	}
 }
 
@@ -200,8 +242,15 @@ func (w *projectWatch) flushExternalChanges(ctx context.Context, pending pending
 	defer finishCallback()
 	ctx = activeCtx
 	watchRegMu.Lock()
-	lifetime, external := w.lifetime, w.external
+	target := w.latestWatch()
+	lifetime, external, roots := target.lifetime, target.external, target.roots
 	watchRegMu.Unlock()
+	if target != w {
+		pending = remapPendingBatch(pending, roots)
+		if len(pending.changes) == 0 && !pending.resync && !pending.headMoved {
+			return
+		}
+	}
 	if lifetime != nil {
 		activeCtx, finish, err := lifetime.work.Begin(ctx)
 		if err != nil {
@@ -213,26 +262,26 @@ func (w *projectWatch) flushExternalChanges(ctx context.Context, pending pending
 	batch := ExternalBatch{Resync: pending.resync, HeadMoved: pending.headMoved}
 	// A window the watcher could not fully name publishes as one invalidation.
 	if !pending.resync {
-		batch.Changes = w.externalChanges(pending.changes)
+		batch.Changes = target.externalChanges(pending.changes)
 	}
 	if len(batch.Changes) == 0 && !batch.Resync && !batch.HeadMoved {
 		return
 	}
 	// Head-only batches reconcile even when no working file changed.
 	if external != nil {
-		external(ctx, w.projectID, batch)
+		external(ctx, target.projectID, batch)
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	if len(batch.Changes) == 0 {
-		err = emitProjectSignal(ctx, w.projectID, w.roots[0].WorkspaceID, batch.Resync, batch.HeadMoved)
+		err = emitProjectSignal(ctx, target.projectID, roots[0].WorkspaceID, batch.Resync, batch.HeadMoved)
 	} else {
 		err = emitBatch(ctx, batch.Changes, false, batch.HeadMoved)
 	}
 	if err != nil {
 		// Watcher delivery errors have no synchronous caller.
-		slog.WarnContext(ctx, "source changes enqueue", "project_id", w.projectID, "count", len(batch.Changes), "err", err)
+		slog.WarnContext(ctx, "source changes enqueue", "project_id", target.projectID, "count", len(batch.Changes), "err", err)
 	}
 }
 
