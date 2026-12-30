@@ -255,20 +255,16 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 }
 
 type flakyTaskReadStore struct {
-	queue     *SQLQueue
+	*TaskReads
 	failReads atomic.Int32
 	readErr   error
-}
-
-func (s *flakyTaskReadStore) Get(jobID string) (*api.WorkerTask, bool) {
-	return s.queue.reads.Get(jobID)
 }
 
 func (s *flakyTaskReadStore) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	if s.failReads.Add(-1) >= 0 {
 		return nil, false, s.readErr
 	}
-	return s.queue.reads.ReadTask(ctx, jobID)
+	return s.TaskReads.ReadTask(ctx, jobID)
 }
 
 type recordingSummaryProjection struct {
@@ -398,7 +394,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			task := seedTerminalWorkerTask(t, q, status)
 
 			readErr := errors.New("transient sqlite busy")
-			flaky := &flakyTaskReadStore{queue: q, readErr: readErr}
+			flaky := &flakyTaskReadStore{TaskReads: q.reads, readErr: readErr}
 			flaky.failReads.Store(1)
 
 			summaries := &recordingSummaryProjection{}
