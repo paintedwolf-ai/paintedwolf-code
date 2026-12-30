@@ -1146,6 +1146,42 @@ describe("subscribeEvents", () => {
     expect(after).toEqual(["", "recovery-boundary"]);
     void sub.close();
   });
+
+  it("preserves reconciled cursor when event_replay_unavailable omits a boundary cursor", async () => {
+    const after: string[] = [];
+    const recover = vi.fn(async () => "reconciled-cursor");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      if (pass === 1) {
+        throw new LycaonApiError(
+          "event replay is no longer available",
+          409,
+          "event_replay_unavailable",
+        );
+      }
+      yield { comment: "connected" };
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      {},
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: recover,
+      },
+    );
+
+    await vi.waitFor(() => expect(after).toHaveLength(2));
+    expect(recover).toHaveBeenCalledOnce();
+    expect(recover).toHaveBeenCalledWith("replay_unavailable");
+    expect(after).toEqual(["", "reconciled-cursor"]);
+    await sub.close();
+  });
 });
 
 describe("subscribeEvents topic dispatch", () => {

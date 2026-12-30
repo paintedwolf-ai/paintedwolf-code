@@ -693,7 +693,7 @@ export function subscribeEvents(
             snapshotReads.clear();
             seenEventIds.clear();
             seenEventOrder.length = 0;
-            afterCursor = boundary;
+            if (boundary) afterCursor = boundary;
             applyFailurePending = false;
             applyFailureWithoutCursor = false;
             applyRecoveryOpenAttempted = false;
