@@ -484,3 +484,49 @@ func TestFormatScansDetailLinesIncludesLatestAttemptWithoutFindingsByKind(t *tes
 		t.Fatalf("latest attempt line = %q, want Latest scan attempt with error", lines[1])
 	}
 }
+
+func TestPulseFingerprintReflectsMergeCountsAndLandingOrder(t *testing.T) {
+	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
+	baseTasks := []api.WorkerTask{
+		{ID: "job-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "job-2", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+	}
+	basePlan := &api.OverlayMergePlan{
+		PendingCount:    2,
+		PromoteSequence: []string{"ov-a", "ov-b"},
+		Entries: []api.OverlayMergePlanEntry{
+			{OverlayID: "ov-a", Worker: "alpha"},
+			{OverlayID: "ov-b", Worker: "beta"},
+		},
+	}
+	makeSnap := func(tasks []api.WorkerTask, plan *api.OverlayMergePlan) api.BoardSnapshot {
+		return api.BoardSnapshot{
+			Workers: &api.BoardWorkersSlice{
+				"tasks":              tasks,
+				"overlay_merge_plan": plan,
+			},
+		}
+	}
+
+	fp1 := packboard.PulseFingerprint(makeSnap(baseTasks, basePlan), now)
+	if fpRepeat := packboard.PulseFingerprint(makeSnap(baseTasks, basePlan), now); fpRepeat != fp1 {
+		t.Fatalf("unchanged board changed fingerprint: %s vs %s", fp1, fpRepeat)
+	}
+
+	mergedTasks := []api.WorkerTask{
+		{ID: "job-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged},
+		{ID: "job-2", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+	}
+	if fpMerged := packboard.PulseFingerprint(makeSnap(mergedTasks, basePlan), now); fpMerged == fp1 {
+		t.Fatalf("changing ended worker merge counts did not change PulseFingerprint: %s", fp1)
+	}
+
+	reorderedPlan := &api.OverlayMergePlan{
+		PendingCount:    2,
+		PromoteSequence: []string{"ov-b", "ov-a"},
+		Entries:         basePlan.Entries,
+	}
+	if fpReordered := packboard.PulseFingerprint(makeSnap(baseTasks, reorderedPlan), now); fpReordered == fp1 {
+		t.Fatalf("changing overlay landing order did not change PulseFingerprint: %s", fp1)
+	}
+}
