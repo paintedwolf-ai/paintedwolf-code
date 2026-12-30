@@ -25,7 +25,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
-		StartedAt: proc.startedAt,
+		StartedAt: proc.startedAt, Backgrounded: !proc.silent,
 	})
 	if err != nil {
 		return err
@@ -108,6 +108,8 @@ type jobExit struct {
 	at       time.Time
 	// observation is what a program's own stages say about its boundary.
 	observation *confine.Observation
+	// returned marks a program whose starting call returned its end.
+	returned bool
 	// publish sets the facts that only this kind of job has.
 	publish func()
 }
@@ -138,7 +140,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	} else if !proc.stopped || reason == "" {
 		reason = TerminationExited
 	}
-	confinement := proc.confinementLocked()
+	confinement, refusalsShown := proc.confinementLocked(), proc.refusals.count()
 	r.jobs.mu.Unlock()
 	r.finishOutput(ctx, proc)
 
@@ -153,7 +155,10 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 		end.ExitCode = &exit.code
 	}
 	end.Signal, end.At = exit.signal, exit.at
-	end.Refusals = confinement.SettledRefusals(ctx).Counted()
+	end.Returned = exit.returned
+	refusals := confinement.SettledRefusals(ctx)
+	end.Refusals = refusals.Counted()
+	end.UnshownRefusals = max(0, len(refusals.Refusals)-refusalsShown)
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}

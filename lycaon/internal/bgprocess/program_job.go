@@ -66,6 +66,7 @@ type ProgramJobResult struct {
 	Observation         *confine.Observation
 	FinishedAt          time.Time
 	ExitAlreadyObserved bool
+	EndReturned         bool
 	// PersonWait includes any waits before the registry took over the job.
 	PersonWait     *time.Duration
 	ReleaseNotices func()
@@ -134,7 +135,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settleCtx := context.WithoutCancel(ctx)
 		r.Output.settle(settleCtx, proc, jobExit{
 			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
-			observation: settled.Observation,
+			observation: settled.Observation, returned: settled.EndReturned,
 			publish: func() {
 				r.jobs.noteStopLocked(proc, err)
 				proc.activityState = settled.ActivityState

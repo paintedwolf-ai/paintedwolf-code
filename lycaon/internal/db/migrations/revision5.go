@@ -19,9 +19,6 @@ type Part struct {
 	Writes func(ctx context.Context, store DBTX, storeBytes uint64) (uint64, error)
 }
 
-//go:embed worker_presentations.sql
-var workerPresentationsSQL []byte
-
 //go:embed worker_round_changes.sql
 var workerRoundChangesSQL []byte
 

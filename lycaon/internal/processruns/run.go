@@ -58,7 +58,9 @@ const (
 type Start struct {
 	Handle                              string
 	SessionID, RootSessionID, ProjectID string
-	Mode                                string
+	Mode string
+	// Backgrounded marks a run whose starting call can return before its end.
+	Backgrounded bool
 	// Command is screened by the recorder before it is stored.
 	Command   string
 	StartedAt time.Time
@@ -83,7 +85,10 @@ type End struct {
 	// Signal names the signal that ended the process.
 	Signal string
 	// Refusals is nil when reports of them were lost.
-	Refusals *int
+	Refusals        *int
+	UnshownRefusals int
+	// Returned marks a run whose starting call returned its end.
+	Returned bool
 	At       time.Time
 }
 

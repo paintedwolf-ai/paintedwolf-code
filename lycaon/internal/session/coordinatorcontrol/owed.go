@@ -1,9 +1,11 @@
 package coordinatorcontrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -12,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,6 +31,8 @@ type Owed struct {
 	// Task reads the settled job.
 	Task func(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
+	// Command describes one ended attempt of a command.
+	Command func(ctx context.Context, sessionID, handle string, attempt int) (processcontrol.EndedCommand, error)
 }
 
 // Bind installs the presenters of the kinds this service describes.
@@ -34,6 +40,7 @@ func (o *Owed) Bind() {
 	o.Guidance.PresentOwed(owedresults.KindWorkerResult, o.presentWorker)
 	o.Guidance.PresentOwed(owedresults.KindWorkerQuestion, o.presentWorker)
 	o.Guidance.PresentOwed(owedresults.KindScan, o.presentScan)
+	o.Guidance.PresentOwed(owedresults.KindProcess, o.presentCommands)
 }
 
 // Ask starts a turn for a session that is owed one.
@@ -66,6 +73,7 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case owedresults.KindScan:
 			result, err = o.scanStands(ctx, row)
 		case owedresults.KindProcess:
+			// Its end wakes only a wait that names it, and starts no turn.
 			continue
 		}
 		switch {
@@ -188,6 +196,63 @@ func (o *Owed) presentScan(ctx context.Context, _ string, entry guidancedelivery
 		return guidancedelivery.OwedNotice{}, err
 	}
 	return guidancedelivery.OwedNotice{Anchor: anchor.ScanFinished, Envelope: scanFinishedEnvelope(*scan)}, nil
+}
+
+// presentCommands describes the ended commands the entry covers, oldest first.
+func (o *Owed) presentCommands(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	if o.Command == nil {
+		return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: commands unavailable", entry.SourceID)
+	}
+	commands := make([]processcontrol.EndedCommand, 0, len(entry.Covers))
+	for _, ended := range entry.Covers {
+		command, err := o.Command(ctx, sessionID, ended.SourceID, int(ended.Attempt))
+		if err != nil {
+			return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: %w", ended.SourceID, err)
+		}
+		commands = append(commands, command)
+	}
+	shortened := func(cut int) (anchor.Envelope, []owedresults.Occurrence) {
+		reports := commandReports(commands, cut)
+		shown, omitted := commands[:len(reports)], commands[len(reports):]
+		interrupted := 0
+		for _, command := range shown {
+			if command.Interrupted {
+				interrupted++
+			}
+		}
+		vars := map[string]any{"commands_interrupted": interrupted > 0, "commands_finished": interrupted < len(shown)}
+		if len(omitted) > 0 {
+			vars["commands_omitted"] = len(omitted)
+			vars["commands_omitted_since"] = timelayout.Format(omitted[0].EndedAt)
+		}
+		return anchor.Envelope{Subject: entry.SourceID, CommandCompletionDigest: strings.Join(reports, "\n\n"), Vars: vars}, entry.Covers[:len(shown)]
+	}
+	envelope, _ := shortened(0)
+	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: envelope, Shortened: shortened}, nil
+}
+
+// commandReports gives each command its report, with cut bytes less than all
+// have together: first the longest reports become a line, then the newest
+// commands are left out. One command always stays.
+func commandReports(commands []processcontrol.EndedCommand, cut int) []string {
+	saved := func(i int) int { return len(commands[i].Report) - len(commands[i].Line) }
+	reports, longest := make([]string, len(commands)), make([]int, len(commands))
+	for i := range commands {
+		reports[i], longest[i] = commands[i].Report, i
+	}
+	slices.SortStableFunc(longest, func(a, b int) int { return cmp.Compare(saved(b), saved(a)) })
+	for _, i := range longest {
+		if cut <= 0 || saved(i) <= 0 {
+			break
+		}
+		reports[i] = commands[i].Line
+		cut -= saved(i)
+	}
+	for cut > 0 && len(reports) > 1 {
+		cut -= len(reports[len(reports)-1])
+		reports = reports[:len(reports)-1]
+	}
+	return reports
 }
 
 func (o *Owed) task(ctx context.Context, jobID string) (*api.WorkerTask, error) {

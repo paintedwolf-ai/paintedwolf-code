@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -142,6 +143,12 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 				return duplicateMessageID(msg.ID)
 			}
 			return err
+		}
+		if len(msg.ShownEnds) > 0 {
+			shown := map[owedresults.Kind][]string{owedresults.KindProcess: msg.ShownEnds}
+			if _, err := owedresults.CloseSourcesTx(ctx, tx, id, owedresults.ClosedByRead, msg.ID, shown); err != nil {
+				return err
+			}
 		}
 		if msg.ID == AgentEnabledMessageID(id) {
 			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {

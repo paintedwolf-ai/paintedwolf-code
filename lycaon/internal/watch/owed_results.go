@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -39,6 +40,25 @@ func closeOwedByDeliveryTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryI
 	}
 	_, err = owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedBySubscription, deliveryID, shown)
 	return err
+}
+
+// WinnerCommands names the ended commands whose report a wait's watch winner
+// carries. Its worker and scan matches carry only the fact of the finish.
+func WinnerCommands(report string) []string {
+	var parsed watchWinnerReport
+	if json.Unmarshal([]byte(report), &parsed) != nil {
+		return nil
+	}
+	var commands []string
+	for _, m := range parsed.Matches {
+		if m.SourceKind != ConditionProcessDone {
+			continue
+		}
+		if _, handle := finishedSource(m.SourceKind, m.Outcome, string(m.Evidence)); handle != "" && !slices.Contains(commands, handle) {
+			commands = append(commands, handle)
+		}
+	}
+	return commands
 }
 
 // shownTx reports whether the owner was already told of the finish m is evidence

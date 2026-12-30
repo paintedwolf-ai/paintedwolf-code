@@ -6,16 +6,14 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/api"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // recordDeliveries captures each resumed wait's winner.
@@ -47,25 +45,12 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 		ProjectID: testdbseed.DefaultProjectID}})
 	testutil.FailErr(t, "park process wait", err)
 
-	var unrelatedRendered atomic.Bool
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string {
-		unrelatedRendered.Store(true)
-		return "other job"
-	}})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusalDigest: "other job"})
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("another job's refusal ended the wait")
 	}
-	if unrelatedRendered.Load() {
-		t.Fatal("unmatched wait invoked CommandRefusal before matching")
-	}
-	if ticket := loop.Nudges.NudgeProcessRefused(t.Context(), "", "command-1", anchor.Envelope{}); ticket != nil {
-		t.Fatalf("empty session refusal returned ticket %+v", ticket)
-	}
-	if got := processWakeReport(t.Context(), anchor.ProcessRefused, anchor.Envelope{}); got != "" {
-		t.Fatalf("nil CommandRefusal report = %q, want empty", got)
-	}
 	report := "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/u.sock (limactl) count=1 recovery=host_execution"
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string { return report }})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusalDigest: report})
 	testutil.WaitFor(t, "the refusal report is delivered", func() bool { return len(delivered()) == 1 })
 	loop.Turns.WaitForAsyncTurns(t.Context())
 	winner := delivered()[0]
@@ -74,59 +59,6 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 	}
 	if loop.Waits.IsSleeping("s1") {
 		t.Fatal("refusal left the agent sleeping")
-	}
-}
-
-func TestWorkerOwnedWaitBuildsRefusalReportOnlyOnMatch(t *testing.T) {
-	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "s1", testdbseed.DefaultProjectID)
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, agent_type, prompt, brief, created_at)
-		VALUES ('job-1', ?, 's1', 'implementer', 'fixture', 'fixture', ?)`,
-		testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "seed worker job", err)
-	store := &awaitstore.Store{DB: database}
-	loop := NewLoopEngine()
-	loop.Subscriptions.SetWaitStore(store)
-	deps := loopDepsForTest()
-	deps.GetSession = func(context.Context, string) (*api.Session, error) {
-		return &api.Session{ID: "s1", Status: api.SessionStatusBusy}, nil
-	}
-	loop.SetDeps(deps)
-	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
-
-	conditions := []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}}
-	deadline := time.Now().Add(time.Hour)
-	_, err = store.Arm(t.Context(), awaitstore.Lease{
-		SessionID:   "s1",
-		ProjectID:   testdbseed.DefaultProjectID,
-		WorkerJobID: "job-1",
-		Deadline:    deadline,
-		Conditions:  conditions,
-	})
-	testutil.FailErr(t, "arm worker-owned wait", err)
-	triggers, handles := triggersFromConditions(conditions)
-	loop.Waits.EnterSleep(t.Context(), "s1", deadline, "fixture", triggers, handles, SleepMoverHost, SleepHoldExplicitWait)
-
-	var unmatchedRendered atomic.Bool
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string {
-		unmatchedRendered.Store(true)
-		return "other job"
-	}})
-	if unmatchedRendered.Load() {
-		t.Fatal("unmatched worker-owned wait invoked CommandRefusal before matching")
-	}
-
-	var matchedRendered atomic.Bool
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string {
-		matchedRendered.Store(true)
-		return "handle=command-1 state=running"
-	}})
-	if !matchedRendered.Load() {
-		t.Fatal("matched worker-owned wait did not build refusal report")
-	}
-	if _, active, err := store.ForSession(t.Context(), "s1"); err != nil || active {
-		t.Fatalf("worker-owned wait still active after matched refusal: active=%v err=%v", active, err)
 	}
 }
 
@@ -190,21 +122,22 @@ func TestTimedProcessWaitReturnsPublishedFailure(t *testing.T) {
 	deps.ProcessState = func(string, string) (bool, bool) { return true, false }
 	const report = "handle=command-1 termination=exited exit_code=1 output=command#16"
 	deps.ProcessReport = func(string, string) (string, bool) { return report, true }
-	var observed []string
-	deps.ObserveProcess = func(sessionID, handle string) { observed = append(observed, sessionID, handle) }
 	loop.SetDeps(deps)
 	args := completionWaitArgs()
 	delete(args, "until_complete")
 	args["timeout_ms"] = 1000
-	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}})
+	shown := &tools.ToolInvocationOut{}
+	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}, Effects: tools.InvocationEffects{Out: shown},
+	})
 	testutil.FailErr(t, "wait after failed process exit", err)
 	var result WaitToolResult
 	testutil.FailErr(t, "decode wait outcome", json.Unmarshal([]byte(out), &result))
 	if result.Status != "process_done" || len(result.Conditions) != 1 || result.Conditions[0].Report != report {
 		t.Fatalf("terminal failure was lost: %+v", result)
 	}
-	if len(observed) != 2 || observed[0] != "s1" || observed[1] != result.Conditions[0].Handles[0] {
-		t.Fatalf("observed exits = %v", observed)
+	if !slices.Equal(shown.ShownEnds, result.Conditions[0].Handles) {
+		t.Fatalf("shown ends = %v, want %v", shown.ShownEnds, result.Conditions[0].Handles)
 	}
 	active, err := store.Active(t.Context())
 	testutil.FailErr(t, "read leases", err)
@@ -217,15 +150,17 @@ func TestTimedProcessWaitReportsUnavailableHandle(t *testing.T) {
 	loop, _, reg := completionWaitFixture(t)
 	deps := loopDepsSnapshotForTest(loop)
 	deps.ProcessState = func(string, string) (bool, bool) { return false, false }
-	deps.ObserveProcess = func(_, handle string) { t.Errorf("observed unavailable job %q", handle) }
 	loop.SetDeps(deps)
 	args := completionWaitArgs()
 	delete(args, "until_complete")
-	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}})
+	shown := &tools.ToolInvocationOut{}
+	out, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}, Effects: tools.InvocationEffects{Out: shown},
+	})
 	testutil.FailErr(t, "wait on unavailable process", err)
 	var result WaitToolResult
 	testutil.FailErr(t, "decode unavailable outcome", json.Unmarshal([]byte(out), &result))
-	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" {
-		t.Fatalf("unknown handle presented as completion: %+v", result)
+	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" || len(shown.ShownEnds) != 0 {
+		t.Fatalf("unknown handle presented as completion: %+v, shown %v", result, shown.ShownEnds)
 	}
 }

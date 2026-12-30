@@ -2,6 +2,7 @@ package guidancedelivery
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -51,6 +52,19 @@ type stubFrameSource struct {
 
 func (s stubFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api.Session) (inject.CoordinatorTurnFrame, error) {
 	return s.frame, s.err
+}
+
+type recordedSignals []string
+
+func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
+	for _, msg := range messages {
+		*r = append(*r, msg.HostSignalID)
+	}
+	return nil
+}
+
+func (r *recordedSignals) AppendWith(ctx context.Context, session string, _ func(*sql.Tx) error, messages ...api.Message) error {
+	return r.Append(ctx, session, messages...)
 }
 
 func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *recordedSignals) {

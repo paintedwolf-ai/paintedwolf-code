@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -22,6 +23,9 @@ import (
 type OwedNotice struct {
 	Anchor   anchor.ID
 	Envelope anchor.Envelope
+	// Shortened is the envelope with about cut bytes less text, and the rows it
+	// still accounts for; nil for a notice that can leave nothing out.
+	Shortened func(cut int) (anchor.Envelope, []owedresults.Occurrence)
 	// WorkerJob, Result, Worker and DecisionPending are the round's live state.
 	WorkerJob       string
 	Result          map[string]any
@@ -41,6 +45,8 @@ type OwedEntry struct {
 	Standing workerstate.ResultStanding
 	// EarlierRounds are the worker's rounds the same notice accounts for.
 	EarlierRounds []int
+	// Covers lists every row the message accounts for, this one included.
+	Covers []owedresults.Occurrence
 }
 
 // OwedPresenter describes an owed result from the source's own record.
@@ -112,28 +118,30 @@ func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) 
 	return shown, nil
 }
 
-// owedEntry is one message of an opening: the row it describes and every row
-// it accounts for.
-type owedEntry struct {
-	OwedEntry
-	covers []owedresults.Occurrence
-}
-
-// owedEntries gives each worker one entry, for its latest round.
-func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []owedEntry {
-	entries := make([]owedEntry, 0, len(rows))
+// owedEntries gives each worker one entry, for its latest round, and all ended
+// commands one entry together.
+func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []OwedEntry {
+	entries := make([]OwedEntry, 0, len(rows))
 	byWorker := map[string]int{}
+	commands := -1
 	for _, row := range rows {
+		if row.Kind == owedresults.KindProcess && commands >= 0 {
+			entries[commands].Covers = append(entries[commands].Covers, row.Occurrence)
+			continue
+		}
+		if row.Kind == owedresults.KindProcess {
+			commands = len(entries)
+		}
 		at, seen := byWorker[row.WorkerID]
 		if row.WorkerID == "" || !seen {
 			if row.WorkerID != "" {
 				byWorker[row.WorkerID] = len(entries)
 			}
-			entries = append(entries, owedEntry{OwedEntry: OwedEntry{Row: row}, covers: []owedresults.Occurrence{row.Occurrence}})
+			entries = append(entries, OwedEntry{Row: row, Covers: []owedresults.Occurrence{row.Occurrence}})
 			continue
 		}
 		entry := &entries[at]
-		entry.covers = append(entry.covers, row.Occurrence)
+		entry.Covers = append(entry.Covers, row.Occurrence)
 		earlier := row.Round
 		if row.Round >= entry.Round {
 			earlier, entry.Row = entry.Round, row
@@ -182,6 +190,13 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 // appendOwed records the messages of the entries. A result that could not be
 // read stays owed and is reported once the others are recorded.
 func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []owedEntry, live kick.CoordinatorKickRenderContext) error {
+	limit := 0
+	if m.messageLimit != nil {
+		var err error
+		if limit, err = m.messageLimit(ctx, sessionID); err != nil {
+			return fmt.Errorf("read message limit: %w", err)
+		}
+	}
 	msgs := make([]api.Message, 0, len(entries))
 	described := make([]owedEntry, 0, len(entries))
 	var shown []func()
@@ -204,12 +219,13 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
 		view.SuppressGroupAction = asked[notice.ActionGroup]
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
-		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
+		msg, shows, err := m.owedMessage(ctx, sessionID, notice, view, limit)
 		if err != nil {
 			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
-		msg := hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
-		msg.WorkerID = notice.WorkerJob
+		if shows != nil {
+			entry.covers = shows
+		}
 		msgs, described = append(msgs, msg), append(described, entry)
 		if notice.Shown != nil {
 			shown = append(shown, notice.Shown)
@@ -237,6 +253,36 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 		done()
 	}
 	return unread
+}
+
+// owedMessage renders the notice within limit, when the notice can leave
+// something out. shows names the rows a shortened message still accounts for.
+func (m *Service) owedMessage(ctx context.Context, sessionID string, notice OwedNotice, view kick.CoordinatorKickRenderContext, limit int) (msg api.Message, shows []owedresults.Occurrence, err error) {
+	render := func(envelope anchor.Envelope) error {
+		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, envelope, view)
+		if err != nil {
+			return err
+		}
+		msg = hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
+		msg.WorkerID = notice.WorkerJob
+		return nil
+	}
+	if err := render(notice.Envelope); err != nil || limit <= 0 || notice.Shortened == nil {
+		return msg, nil, err
+	}
+	for cut := 0; !transcript.ProjectsWithin(msg, limit); {
+		size := transcript.ProjectedBytes(msg)
+		cut += size - limit
+		var envelope anchor.Envelope
+		envelope, shows = notice.Shortened(cut)
+		if err := render(envelope); err != nil {
+			return msg, nil, err
+		}
+		if len(shows) == 1 && transcript.ProjectedBytes(msg) >= size {
+			break
+		}
+	}
+	return msg, shows, nil
 }
 
 func withoutSources(rows []owedresults.Row, sources map[owedresults.Kind][]string) []owedresults.Row {

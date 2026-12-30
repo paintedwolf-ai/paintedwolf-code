@@ -10,6 +10,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -62,23 +63,27 @@ func processWakeReport(ctx context.Context, wake anchor.ID, env anchor.Envelope)
 	}
 }
 
-// ObserveProcessWait records exits delivered by a satisfied process wait.
-func ObserveProcessWait(sessionID string, winner awaitstore.Condition, observe func(string, string)) {
-	if observe == nil || winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
-		return
-	}
-	for _, handle := range winner.Handles {
-		observe(sessionID, handle)
-	}
-}
-
 // WaitShows names the finished sources whose report the wait's end carries. An
 // end that names only its condition shows nothing: the opening does.
 func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
-	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != "satisfied" || winner.Report == "" {
+	if winner.Kind == watch.ConditionWatchMatch {
+		if commands := watch.WinnerCommands(winner.Report); len(commands) > 0 {
+			return map[owedresults.Kind][]string{owedresults.KindProcess: commands}
+		}
+		return nil
+	}
+	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
 		return nil
 	}
 	return map[owedresults.Kind][]string{owedresults.KindProcess: winner.Handles}
+}
+
+// showCommandEnds records the ended commands whose report the wait's result
+// carries.
+func showCommandEnds(tctx tools.ToolContext, winner awaitstore.Condition) {
+	for _, handle := range WaitShows(winner)[owedresults.KindProcess] {
+		tctx.Effects.Out.AddShownEnd(handle)
+	}
 }
 
 // WaitEndedText is how a wait's end reaches the turn that follows it: the

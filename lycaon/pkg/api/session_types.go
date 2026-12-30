@@ -459,6 +459,9 @@ type Message struct {
 	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
+	// ShownEnds lists the commands whose end this message shows, by handle.
+	// Storing the message closes what the session is owed for them.
+	ShownEnds []string `json:"-"`
 }
 
 // ShownEnd names one piece of finished work by its kind and its own id.
