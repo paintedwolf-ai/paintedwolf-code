@@ -1,8 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { expect } from "@playwright/test";
-import { apiSeedSessionTranscript, bootstrapChatSession, liveChatStage, modelIndependentWebE2e as test, settledChatSessionId, transcriptMessages } from "./helpers.ts";
-import { scrollSettled } from "./fixtures/settle.ts";
+import { apiSeedSessionTranscript, bootstrapChatSession, liveChatStage, modelIndependentWebE2e as test, settledChatSessionId, transcriptMessages } from "../helpers.ts";
+import { scrollSettled } from "../fixtures/settle.ts";
 
 test("transcript geometry keeps measurement work bounded during scrolling and resizing", async ({ page, request }, info) => {
   await bootstrapChatSession(page, request);

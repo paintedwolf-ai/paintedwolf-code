@@ -1,8 +1,8 @@
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
-import { setTranscriptSpacingForTest as setSpacing } from "./transcript-spacing-helpers.ts";
-import { apiConfig, apiSeedSessionTranscript, bootstrapChatSession, liveChatStage, modelIndependentWebE2e as test, settledChatSessionId, transcriptMessages } from "./helpers.ts";
-import { animationsFinished, scrollSettled } from "./fixtures/settle.ts";
+import { setTranscriptSpacingForTest as setSpacing } from "./spacing-helpers.ts";
+import { apiConfig, apiSeedSessionTranscript, bootstrapChatSession, liveChatStage, modelIndependentWebE2e as test, settledChatSessionId, transcriptMessages } from "../helpers.ts";
+import { animationsFinished, scrollSettled } from "../fixtures/settle.ts";
 
 test.afterEach(async ({ page }, info) => {
   if (info.status === info.expectedStatus) return;
@@ -100,7 +100,7 @@ async function seed(page: Page, request: APIRequestContext) {
   await bootstrapChatSession(page, request);
   const revision = await page.evaluate(async () => {
     const path = "/src/chat/transcript/layout/transcript-layout-revision.ts";
-    const layout = await import(/* @vite-ignore */ path) as typeof import("../src/chat/transcript/layout/transcript-layout-revision.ts");
+    const layout = await import(/* @vite-ignore */ path) as typeof import("../../src/chat/transcript/layout/transcript-layout-revision.ts");
     return layout.transcriptLayoutRevision();
   });
   expect(revision).toMatch(/^[a-f0-9]{64}$/);

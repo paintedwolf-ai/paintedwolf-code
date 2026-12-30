@@ -1,14 +1,14 @@
 import { expect } from "@playwright/test";
-import { setTranscriptSpacingForTest } from "./transcript-spacing-helpers.ts";
-import { LIVE_CHAT_STAGE_SELECTOR } from "../shared/stage-selectors.ts";
+import { setTranscriptSpacingForTest } from "./spacing-helpers.ts";
+import { LIVE_CHAT_STAGE_SELECTOR } from "../../shared/stage-selectors.ts";
 import {
   apiSeedSessionTranscript,
   bootstrapChatSession,
   settledChatSessionId,
   transcriptMessages,
   webE2e,
-} from "./helpers.ts";
-import { directInputSettled, scrollSettled, settleTranscriptLayout } from "./fixtures/settle.ts";
+} from "../helpers.ts";
+import { directInputSettled, scrollSettled, settleTranscriptLayout } from "../fixtures/settle.ts";
 import {
   disclosureViewportState,
   disclosureCornerState,
@@ -19,13 +19,13 @@ import {
   expectNonOscillatingScrollTrace,
   positionDisclosure,
   toggleAndExpectControlled,
-} from "./transcript/disclosure-motion-helpers.ts";
+} from "./disclosure-motion-helpers.ts";
 import {
   startTailBoundaryTrace,
   stopTailBoundaryTrace,
   transcriptTailGap,
   expectTranscriptTailBounded,
-} from "./transcript/tail-helpers.ts";
+} from "./tail-helpers.ts";
 
 for (const expandedSpacing of [false, true]) {
 webE2e(`transcript disclosures animate without moving the viewport${expandedSpacing ? " with expanded spacing" : ""}`, async ({

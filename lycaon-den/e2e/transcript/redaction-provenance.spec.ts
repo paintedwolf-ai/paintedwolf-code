@@ -3,7 +3,7 @@ import {
   apiCreateProjectWithRoot, apiJson, apiSeedSessionTranscript, E2E_FIXTURE_PROJECT,
   e2eUniqueLabel, gotoShell, seedAppState, settledChatSessionId,
   transcriptMessages, modelIndependentWebE2e,
-} from "./helpers.ts";
+} from "../helpers.ts";
 
 const mask = "[REDACTED]";
 const prefix = "Public 雪 on the left ";
