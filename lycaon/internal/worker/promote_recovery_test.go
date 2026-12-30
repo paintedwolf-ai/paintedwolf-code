@@ -249,7 +249,7 @@ func TestInspectionNamesWhatRecoveryCannotRestore(t *testing.T) {
 				root, dataDir := filepath.Join(t.TempDir(), "project"), t.TempDir()
 				task := &api.WorkerTask{ID: "job-left", WorkspacePath: root, WorkspaceRoot: filepath.Join(t.TempDir(), "branch")}
 				testutil.FailErr(t, "create the folder", os.Mkdir(root, 0o755))
-				primary := filepath.Join(root, "a.txt")
+				primary := filepath.Join(root, "a.txt ")
 				testutil.FailErr(t, "seed", os.WriteFile(primary, []byte("old\n"), 0o644))
 				testutil.FailErr(t, "set the mode", os.Chmod(primary, 0o644))
 				promote := PromoteRootsForTask(task, nil)
@@ -257,12 +257,12 @@ func TestInspectionNamesWhatRecoveryCannotRestore(t *testing.T) {
 					path := shippedPromoteJournalPath(dataDir, task.ID)
 					testutil.FailErr(t, "create journals", os.MkdirAll(filepath.Dir(path), 0o700))
 					testutil.FailErr(t, "write the journal", os.WriteFile(path, fmt.Appendf(nil,
-						`{"version":1,"job_id":%q,"mutations":[{"path":"a.txt","original":"b2xkCg==","original_exists":true,"original_mode":420,"target_sha256":%q,"target_exists":true,"target_mode":420}]}`,
+						`{"version":1,"job_id":%q,"mutations":[{"path":"a.txt ","original":"b2xkCg==","original_exists":true,"original_mode":420,"target_sha256":%q,"target_exists":true,"target_mode":420}]}`,
 						task.ID, contentSHA256([]byte("new\n"))), 0o600))
 					testutil.FailErr(t, "merge", os.WriteFile(primary, []byte("new\n"), 0o644))
 				} else {
 					tx, err := beginPromoteTransaction(dataDir, task.ID, []promoteMutation{{
-						path: "a.txt", original: []byte("old\n"), originalExists: true, originalMode: 0o644,
+						path: "a.txt ", original: []byte("old\n"), originalExists: true, originalMode: 0o644,
 						target: []byte("new\n"), targetExists: true,
 					}})
 					testutil.FailErr(t, "begin", err)

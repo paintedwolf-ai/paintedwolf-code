@@ -107,7 +107,7 @@ func TestLeftFilesAreRecordedBeforeAChangeCloses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := &removalWorld{abortStops: true, orphaned: []string{"child"}, recordErr: tc.recordErr, rejectErr: tc.rejectErr,
-				merged: map[string][]string{"base": {"a.txt"}, "child": {"b.txt"}},
+				merged: map[string][]string{"base": {"a.txt"}, "child": {"a.txt "}},
 				tasks: []api.WorkerTask{
 					{ID: "base", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying},
 					{ID: "child", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying},
@@ -115,6 +115,9 @@ func TestLeftFilesAreRecordedBeforeAChangeCloses(t *testing.T) {
 			s := w.service(t)
 			before, err := s.RootDependents(t.Context(), "project", "root")
 			testutil.FailErr(t, "list the work", err)
+			if got := before.MergedFiles(); !slices.Equal(got, []string{"a.txt", "a.txt "}) {
+				t.Fatalf("review merged two distinct filenames: %q", got)
+			}
 			_, err = s.ForceCancelForRootDetach(t.Context(), "project", "root", before, func(files []string) error {
 				if len(w.rejected) > 0 && len(w.recorded) < 2 {
 					t.Error("a change closed before its files were recorded")
@@ -124,7 +127,7 @@ func TestLeftFilesAreRecordedBeforeAChangeCloses(t *testing.T) {
 			if want := cmp.Or(tc.recordErr, tc.rejectErr); !errors.Is(err, want) {
 				t.Fatalf("removal = %v; want %v", err, want)
 			}
-			for _, file := range []string{"a.txt", "b.txt"} {
+			for _, file := range []string{"a.txt", "a.txt "} {
 				if !slices.Contains(w.recorded, file) {
 					t.Errorf("recorded = %q; want %s", w.recorded, file)
 				}
@@ -132,7 +135,7 @@ func TestLeftFilesAreRecordedBeforeAChangeCloses(t *testing.T) {
 			if tc.recordErr != nil && len(w.rejected) > 0 {
 				t.Errorf("closed = %q without a record", w.rejected)
 			}
-			if left, inUse := errors.AsType[*StillInUseError](err); inUse && !slices.Equal(left.MergedFiles(), []string{"a.txt", "b.txt"}) {
+			if left, inUse := errors.AsType[*StillInUseError](err); inUse && !slices.Equal(left.MergedFiles(), []string{"a.txt", "a.txt "}) {
 				t.Errorf("files of what is left = %q; want both", left.MergedFiles())
 			}
 		})

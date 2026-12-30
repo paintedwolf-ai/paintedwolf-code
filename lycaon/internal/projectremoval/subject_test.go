@@ -185,7 +185,7 @@ func TestFailedFolderRemovalReportsTheObservedFolder(t *testing.T) {
 			rootID := uuid.NewString()
 			reg.rows[id].Roots = []project.Root{{ID: rootID}}
 			o.Delete = func(_ context.Context, removal Removal) error {
-				testutil.FailErr(t, "record the files", removal.LeavesChanged([]string{"note.txt"}))
+				testutil.FailErr(t, "record the files", removal.LeavesChanged([]string{"note.txt ", "note.txt", "note.txt "}))
 				switch state {
 				case "removed":
 					reg.remove(removal)
@@ -196,7 +196,7 @@ func TestFailedFolderRemovalReportsTheObservedFolder(t *testing.T) {
 			}
 			result, err := o.Remove(t.Context(), id, wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: rootID})
 			testutil.FailErr(t, "remove", err)
-			if result.RootState != state || result.CleanupState != "not_requested" || !slices.Equal(result.MergedFiles, []string{"note.txt"}) {
+			if result.RootState != state || result.CleanupState != "not_requested" || !slices.Equal(result.MergedFiles, []string{"note.txt", "note.txt "}) {
 				t.Fatalf("result = %+v; want folder %s", result, state)
 			}
 			if kept := state == "retained"; kept != (result.FailureCode == string(wire.ApiErrorCodeProjectBusy)) {
