@@ -16,6 +16,13 @@ import (
 )
 
 func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
+	testBlueprintTaskFieldNames(t)
+	testBlueprintTaskDefaultsAndScope(t)
+	testBlueprintTaskBlockParsing(t)
+	testBlueprintTaskValidation(t)
+}
+
+func testBlueprintTaskFieldNames(t *testing.T) {
 	t.Run("other case in field names", func(t *testing.T) {
 		bp := &api.Blueprint{
 			Title: "Case plan",
@@ -56,7 +63,9 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 			t.Fatalf("files = %v, want [b.go] (matching Go json.Unmarshal)", bp.Tasks[0].Files)
 		}
 	})
+}
 
+func testBlueprintTaskDefaultsAndScope(t *testing.T) {
 	t.Run("four empty forms produce default task", func(t *testing.T) {
 		cases := map[string]string{
 			"no_block":    "# Plan\n\n## Goal\n\nShip it.\n",
@@ -98,7 +107,9 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 			t.Fatal("expected empty files list to be unrestricted in PathsOverlap")
 		}
 	})
+}
 
+func testBlueprintTaskBlockParsing(t *testing.T) {
 	t.Run("line break and HTML comment opener in title path and verify", func(t *testing.T) {
 		rawTask := []map[string]any{{
 			"id":     "t1",
@@ -164,7 +175,9 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 			t.Fatalf("tasks = %+v, want fenced-1 matching ParseBlueprintLegs", bp.Tasks)
 		}
 	})
+}
 
+func testBlueprintTaskValidation(t *testing.T) {
 	t.Run("refused graph returns tasks_error and omits tasks", func(t *testing.T) {
 		bp := &api.Blueprint{
 			Title: "Cycle",
