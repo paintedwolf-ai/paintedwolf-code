@@ -82,7 +82,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		context.Background(), renderer, workerReader, processDoneWait, "sess-inject-test", jobs, nil, now, "worker",
 	)
 	for name, block := range map[string]string{"coordinator": coordinator, "worker": worker} {
-		if !strings.Contains(block, "handle=command-1") || !strings.Contains(block, "command_output(handle=") || !strings.Contains(block, "kill <handle>") {
+		reader := map[string]prompts.Reader{"coordinator": fullCoord, "worker": workerReader}[name]
+		if !strings.Contains(block, "handle=command-1") || !strings.Contains(block, "command_output(handle=") || strings.Contains(block, "kill <handle>") != reader.CanReachProgram("kill") {
 			t.Fatalf("%s ledger missing job controls: %q", name, block)
 		}
 		if !strings.Contains(block, `wait(until_complete=true,conditions=[{"kind":"process_done","handles":["<handle>"]}])`) {
@@ -114,7 +115,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	promotedBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, floorCoord, processDoneWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if !strings.Contains(promotedBlock, "command_output(handle=") || !strings.Contains(promotedBlock, "kill <handle>") || strings.Contains(promotedBlock, "request_tools") {
+	if !strings.Contains(promotedBlock, "command_output(handle=") || strings.Contains(promotedBlock, "kill <handle>") != floorCoord.CanReachProgram("kill") || strings.Contains(promotedBlock, "request_tools") {
 		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
 	}
 
@@ -133,7 +134,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	parkBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, parkCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if !strings.Contains(parkBlock, "handle=command-1") || !strings.Contains(parkBlock, "command_output(handle=") || !strings.Contains(parkBlock, "kill <handle>") {
+	if !strings.Contains(parkBlock, "handle=command-1") || !strings.Contains(parkBlock, "command_output(handle=") || strings.Contains(parkBlock, "kill <handle>") != parkCoord.CanReachProgram("kill") {
 		t.Fatalf("park ledger missing offered job controls:\n%s", parkBlock)
 	}
 	if strings.Contains(parkBlock, "request_tools") || strings.Contains(parkBlock, "process_done") {

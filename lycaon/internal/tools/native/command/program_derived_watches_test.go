@@ -354,3 +354,56 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 	}
 	_, _, _ = f.Background.Lifecycle.Wait(t.Context(), f.Session, promotedRes.Handle)
 }
+
+// A call continued past its budget is a job of the session like any other: a
+// later program waits for it by handle and gets its exit status, and a bare
+// wait still joins only the jobs its own programs started.
+func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
+	f, store, _, env, _ := newDerivedWatchProgramHarness(t)
+	clock := programtest.NewManualClock()
+	f.Runtime.Clock = clock
+	started := make(chan callResult, 1)
+	go func() {
+		content, err := f.Call(t, t.Context(), "sleep 300; exit 7")
+		started <- callResult{content, err}
+	}()
+	testutil.WaitFor(t, "program sleeping", func() bool { return len(clock.TimersDue()) >= 2 })
+	clock.Advance(toolcontract.ProgramInlineWait)
+	got := testutil.Receive(t, "continued call", started)
+	testutil.FailErr(t, "continue call", got.err)
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "decode continuation", json.Unmarshal([]byte(got.content), &running))
+
+	listed, err := f.Call(t, t.Context(), "jobs "+running.Handle)
+	testutil.FailErr(t, "list continued call", err)
+	if fields := strings.Fields(decodeOutcome(t, listed).Stdout); len(fields) == 0 || fields[0] != running.Handle {
+		t.Errorf("continued job missing its usable handle: %s", listed)
+	}
+	raw, err := f.Call(t, t.Context(), "wait; echo bare=$?")
+	testutil.FailErr(t, "bare wait", err)
+	if out := decodeOutcome(t, raw); out.Stdout != "bare=0\n" {
+		t.Fatalf("bare wait outcome = %+v", out)
+	}
+	if !f.Background.HasRunning(f.Session) {
+		t.Fatal("the continued call ended before it was joined")
+	}
+
+	joined := make(chan callResult, 1)
+	go func() {
+		content, err := f.Call(t, t.Context(), "wait "+running.Handle+"; echo joined=$?")
+		joined <- callResult{content, err}
+	}()
+	testutil.WaitFor(t, "sleep timer armed", func() bool { return len(clock.TimersDue()) >= 1 })
+	clock.Advance(300 * time.Second)
+	got = testutil.Receive(t, "joined call", joined)
+	testutil.FailErr(t, "join continued call", got.err)
+	if !strings.Contains(got.content, "joined=7") {
+		t.Fatalf("join lost the exit status: %s", got.content)
+	}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	_, has, err := watch.ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:joined:1"})
+	testutil.FailErr(t, "collect after explicit join", err)
+	if has || len(env.activeKicks()) != 0 {
+		t.Fatalf("joined call delivered again: batch=%v kicks=%v", has, env.activeKicks())
+	}
+}

@@ -20,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -58,6 +56,42 @@ func assertRefusalDigest(t *testing.T, digest string) {
 	}
 }
 
+type refusalPolicy struct {
+	processcontrol.ToolPolicy
+	result guidance.ToolResultFacts
+}
+
+func (p *refusalPolicy) AfterTool(ctx context.Context, sess *api.Session, tool string, args map[string]any, digest string, n int, facts guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
+	out, result := p.ToolPolicy.AfterTool(ctx, sess, tool, args, digest, n, facts)
+	p.result = result
+	return out, result
+}
+
+func assertJobControls(t *testing.T, facts guidance.ToolResultFacts, read, stop bool) {
+	t.Helper()
+	var reads, stops bool
+	for _, item := range facts.Feedback {
+		calls, _ := item.Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+		for _, call := range calls {
+			switch {
+			case call.Tool == "command_output":
+				reads = true
+				if call.Partial || call.Args["handle"] != "command-1" || call.Args["cursor"] != 0 {
+					t.Errorf("invalid read: %+v", call)
+				}
+			case call.Program == "kill":
+				stops = true
+				if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", "command-1").Args["command"] {
+					t.Errorf("invalid stop: %+v", call)
+				}
+			}
+		}
+	}
+	if reads != read || stops != stop {
+		t.Errorf("want read=%v stop=%v, got %+v", read, stop, facts.Feedback)
+	}
+}
+
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
 	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command"}, {"command_output", "command"}} {
 		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
@@ -69,7 +103,8 @@ func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
 func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
+	policy := &refusalPolicy{ToolPolicy: newPostToolGuidanceManager(t).ToolPolicy}
+	mgr.Processes.ToolPolicy = policy
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create waiting session", err)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
@@ -98,39 +133,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	select {
 	case env := <-reports:
 		assertRefusalDigest(t, env.CommandRefusalDigest)
-		profiles, err := sandbox.LoadToolProfiles()
-		testutil.FailErr(t, "LoadToolProfiles", err)
-		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			WebSearch: true,
-		}, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID,
-			Declared:  true,
-		})
-		testutil.FailErr(t, "NewReader coordinator", err)
-		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
-		testutil.FailErr(t, "render process refusal wake", err)
-		for control, call := range map[string]string{"command_output": "command_output", "command": "kill HANDLE"} {
-			if strings.Contains(text, call) != tools.ToolOffered(ctx, control) {
-				t.Errorf("wake recommends unavailable control %s: %s", call, text)
-			}
-		}
-		for _, required := range []string{"Do not start replacement work while this job is running"} {
-			if !strings.Contains(text, required) {
-				t.Errorf("wake lost %q: %s", required, text)
-			}
-		}
-		if tools.ToolOffered(ctx, "command") && !strings.Contains(text, "observe its exit") {
-			t.Errorf("stop guidance omitted observed exit: %s", text)
-		}
-		if strings.Contains(text, "capability_request.host_execution") || strings.Contains(text, "capability_request.write_root") {
-			t.Errorf("wake invented a retry recipe without invocation arguments: %s", text)
-		}
-		if strings.Contains(text, "and rerun it") {
-			t.Errorf("wake bypassed observed exit: %s", text)
-		}
+		assertJobControls(t, policy.result, tools.ToolOffered(ctx, "command_output"), tools.ToolOffered(ctx, "command"))
 		if !strings.Contains(env.CommandRefusalDigest, "state=running") || !strings.Contains(env.CommandRefusalDigest, "unshown_refusals=2") {
 			t.Fatalf("refusal lost running state: %s", env.CommandRefusalDigest)
 		}
@@ -198,7 +201,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 					obs.FailedStages = []string{"fixture"}
 				}
 				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" }))
-				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
 				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
 				}
@@ -210,11 +213,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if strings.Count(text, "/host/control") != 1 {
 					t.Errorf("terminal path repeated in recovery copy: %s", text)
 				}
-				for i, control := range []string{"`command_output(", "kill HANDLE"} {
-					if strings.Contains(text, control) != (running && offered&(1<<i) != 0) {
-						t.Errorf("control %s running=%v offered=%v: %s", control, running, names, text)
-					}
-				}
+				assertJobControls(t, facts, running && offered&1 != 0, running && offered&2 != 0)
 			}
 		}
 	}

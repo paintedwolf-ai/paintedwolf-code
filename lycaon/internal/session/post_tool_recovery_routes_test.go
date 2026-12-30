@@ -136,16 +136,11 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
 			}}
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return stops && name == "kill" }))
-			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
-				t.Fatalf("running refusal lost its dependency: %s", out)
+			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
+			if !facts.HasCode(policycode.SandboxTryReadPath) {
+				t.Fatalf("missing read refusal: %s", out)
 			}
-			if strings.Contains(out, "command_output") != tools.ToolOffered(ctx, "command_output") {
-				t.Errorf("command_output contradicts frozen offered schemas: %s", out)
-			}
-			if strings.Contains(out, "kill HANDLE") != stops {
-				t.Errorf("stop call contradicts the request's programs: %s", out)
-			}
+			assertJobControls(t, facts, tools.ToolOffered(ctx, "command_output"), stops)
 		})
 	}
 }

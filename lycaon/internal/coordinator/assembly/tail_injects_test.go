@@ -325,7 +325,7 @@ func assertCommandJobsInjectMatchesTarget(
 	msgs []api.Message,
 	targetOffered []string,
 	targetWaitSchema map[string]any,
-	wantPromoted bool,
+	wantPromoted, canStop bool,
 ) {
 	t.Helper()
 	var liveBlock string
@@ -342,7 +342,7 @@ func assertCommandJobsInjectMatchesTarget(
 		strings.Contains(liveBlock, "command_output(handle=") != wantPromoted {
 		t.Fatalf("rendered command_output mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
 	}
-	if strings.Contains(liveBlock, "kill <handle>") != slices.Contains(targetOffered, "command") {
+	if strings.Contains(liveBlock, "kill <handle>") != canStop {
 		t.Fatalf("rendered stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
 	}
 	wantWaitLine := slices.Contains(targetOffered, "wait") && inject.WaitSchemaAllowsProcessDone(targetWaitSchema)
@@ -621,7 +621,7 @@ func runCommandJobsAxisCase(
 	eng.BeginPromptTurn(sess.ID, "")
 	msgs, err := eng.BuildCompletionMessages(t.Context(), sess, history, nil)
 	testutil.FailErr(t, "BuildCompletionMessages", err)
-	assertCommandJobsInjectMatchesTarget(t, msgs, targetOffered, targetWaitSchema, tc.wantPromoted)
+	assertCommandJobsInjectMatchesTarget(t, msgs, targetOffered, targetWaitSchema, tc.wantPromoted, gotReader.CanReachProgram("kill"))
 }
 
 type fixtureToolLister struct {

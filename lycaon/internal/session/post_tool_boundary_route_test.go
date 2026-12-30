@@ -84,8 +84,9 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	}).Observation
 	mgr := newPostToolGuidanceManager(t)
 	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "kill" })), &api.Session{ID: "sess-host"}, "command",
-		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
-	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "kill HANDLE", "capability_request.host_execution"} {
+		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
+	assertJobControls(t, facts, false, true)
+	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "capability_request.host_execution"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("guidance lacks %q:\n%s", want, out)
 		}

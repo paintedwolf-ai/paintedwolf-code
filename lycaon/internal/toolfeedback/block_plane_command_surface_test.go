@@ -5,10 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
@@ -42,14 +44,14 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 		{
 			tool: "command",
 			reject: &toolrejection.ToolReject{Code: policycode.CommandInFlight, Data: map[string]any{
-				"handles": []string{"command-1"}, "handles_text": "command-1",
+				"live_command_handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
 			want: []string{"command-1", "command_output"},
 		},
 		{
 			tool: "command",
 			reject: &toolrejection.ToolReject{Code: policycode.CommandDuplicateRunning, Data: map[string]any{
-				"handles": []string{"command-1"}, "handles_text": "command-1",
+				"live_command_handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
 			want: []string{"command-1", "does not establish exit"},
 		},
@@ -170,34 +172,45 @@ func TestSandboxCapabilityRejectsRenderGuidance(t *testing.T) {
 	}
 }
 
-func TestDuplicateCommandRecoveryRequiresOfferedControlsAndObservedExit(t *testing.T) {
+func TestDuplicateCommandRecoveryTargetsOnlyKnownJobs(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, tool := range []string{"command", "verify"} {
-		for offered := 0; offered < 4; offered++ {
-			names := []string{}
-			if offered&1 != 0 {
+	for _, code := range []policycode.Code{policycode.CommandDuplicateRunning, policycode.CommandInFlight} {
+		for mask := 0; mask < 16; mask++ {
+			var names []string
+			if mask&1 != 0 {
 				names = append(names, "command_output")
 			}
-			if offered&2 != 0 {
+			if mask&2 != 0 {
 				names = append(names, "command")
 			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" }))
-			err := bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{
-				Code: policycode.CommandDuplicateRunning, Data: map[string]any{"handles_text": "command-1", "can_command_output": true},
-			})
-			if err == nil {
-				t.Fatal("duplicate command was not rejected")
+			data := map[string]any{"handles_text": "command-1"}
+			if mask&4 != 0 {
+				data["live_command_handles"] = []string{"command-1"}
 			}
-			text := err.Error()
-			for i, name := range []string{"`command_output(", "kill HANDLE"} {
-				if strings.Contains(text, name) != (offered&(1<<i) != 0) {
-					t.Errorf("%s offered=%v: %s", name, names, text)
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" && mask&8 != 0 }))
+			err := bp.RejectObservation(ctx, "command", "implement", nil, &toolrejection.ToolReject{Code: code, Data: data})
+			ref, ok := guidance.RefusalFromError(err)
+			if !ok || ref.Code() != code {
+				t.Fatalf("missing refusal %s: %v", code, err)
+			}
+			calls, _ := ref.Facts.FeedbackFor(code).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+			var reads, stops bool
+			for _, call := range calls {
+				switch call.Tool {
+				case "command_output":
+					reads = true
+					if call.Partial || call.Args["handle"] != "command-1" || call.Args["cursor"] != 0 {
+						t.Errorf("invalid read: %+v", call)
+					}
+				case "command":
+					stops = true
+					if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", "command-1").Args["command"] {
+						t.Errorf("invalid stop: %+v", call)
+					}
 				}
 			}
-			for _, required := range []string{"command-1"} {
-				if !strings.Contains(text, required) {
-					t.Errorf("missing %q: %s", required, text)
-				}
+			if reads != (mask&5 == 5) || stops != (mask&14 == 14) {
+				t.Errorf("%s offered=%v mask=%d: %+v", code, names, mask, calls)
 			}
 		}
 	}
