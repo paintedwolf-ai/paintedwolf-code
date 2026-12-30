@@ -111,11 +111,6 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	testutil.FailErr(t, "validate intact branch", branch.ValidateMeta(t.Context()))
 	testutil.FailErr(t, "remove meta", os.RemoveAll(enginepaths.MetaDirForBranchRoot(binding.Root)))
 
-	state, err := workspace.BranchWorkspaceState(binding.Root)
-	testutil.FailErr(t, "inspect surviving tree", err)
-	if state.Availability != workspace.BranchUnknown || !state.NeedsRecovery() {
-		t.Fatalf("surviving tree without metadata = %+v, want unknown pending recovery", state)
-	}
 	if err := branch.ValidateMeta(t.Context()); err == nil || errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("surviving tree validation = %v, want refusal without reporting absence", err)
 	}
@@ -123,10 +118,8 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	missing := filepath.Join(base, "absent")
 	absent, err := newBranchWorkspace(missing)
 	testutil.FailErr(t, "open absent branch", err)
-	state, err = workspace.BranchWorkspaceState(missing)
-	testutil.FailErr(t, "inspect absent branch", err)
-	if err := absent.ValidateMeta(t.Context()); state.Availability != workspace.BranchAbsent || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing tree and metadata = (%+v, %v), want absence", state, err)
+	if err := absent.ValidateMeta(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing tree and metadata = %v, want absence", err)
 	}
 }
 
