@@ -161,7 +161,7 @@ func (txn *Transaction) resolveRootGitDirs(rootID, dir string) (string, string, 
 	return ResolveGitDirs(dir, txn.cfg.AuthorizedGitDirs...)
 }
 
-func recordRootGitDirIdentity(journal *PromotionJournalRecord, rootID, gitDir, common string) error {
+func recordRootGitDirIdentity(journal *transactionJournal, rootID, gitDir, common string) error {
 	ident, err := captureGitDirIdentity(gitDir, common)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnauthorizedGitDir, err)
