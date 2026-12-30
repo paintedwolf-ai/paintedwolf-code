@@ -68,6 +68,88 @@ const Duplicate = Configured
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 }
 
+func TestDiscoveryDispatchExhaustiveness(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Rule(t, enumclosure.Family, "provider-discovery-strategies-are-dispatched")
+	const profileGo = `package providerprofile
+type DiscoveryStrategy string
+const (
+	DiscoveryConfigured DiscoveryStrategy = "configured"
+	DiscoveryAnthropic  DiscoveryStrategy = "anthropic"
+	DiscoveryNone       DiscoveryStrategy = "none"
+)
+type Profile struct { Discovery DiscoveryStrategy }
+`
+	eval := func(llmGo string) invariants.Result {
+		return invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			"lycaon/internal/llm/providerprofile/profile.go": profileGo,
+			"lycaon/internal/llm/registry_discovery.go":      llmGo,
+		}), check)
+	}
+
+	clean := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryAnthropic:
+	case providerprofile.DiscoveryConfigured:
+	default:
+	}
+}
+`
+	invariantstest.Expect(t, eval(clean), invariantstest.Passes, 0)
+
+	missingArm := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryConfigured:
+	default:
+	}
+}
+`
+	res := eval(missingArm)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/llm/providerprofile/profile.go", 5, "anthropic")
+
+	hiddenInClosure := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	_ = func() {
+		switch p.Discovery {
+		case providerprofile.DiscoveryAnthropic:
+		}
+	}
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryConfigured:
+	default:
+	}
+}
+`
+	res = eval(hiddenInClosure)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/llm/providerprofile/profile.go", 5, "anthropic")
+
+	duplicateSwitch := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryConfigured:
+	}
+	switch p.Discovery {
+	case providerprofile.DiscoveryAnthropic:
+	}
+}
+`
+	res = eval(duplicateSwitch)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/llm/registry_discovery.go", 3, "fetchDiscoveredModels")
+}
+
 func TestSourceFeedDoorRule(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Rule(t, enumclosure.Family, "source-feed-doors-have-emit-sites")
