@@ -174,3 +174,41 @@ func TestGlobFilesOutsideReadableAndRefused(t *testing.T) {
 		t.Fatalf("readable outside glob = %q, want %q", got, want)
 	}
 }
+
+func TestGlobFilesOnlyReportRefusedAlternativesWithoutAMatch(t *testing.T) {
+	tc, _ := readSessionContext(t)
+	parent := fspath.CanonicalPath(t.TempDir())
+	grant := func(path string) {
+		tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, pathgrant.Path{Path: path, Access: pathgrant.AccessRead})
+	}
+	grant(parent)
+	for _, name := range []string{"a", "b"} {
+		dir := filepath.Join(parent, name)
+		config := filepath.Join(dir, "config")
+		testutil.FailErr(t, "create directory", os.MkdirAll(config, 0o755))
+		testutil.FailErr(t, "create operand", os.WriteFile(filepath.Join(config, "x"), nil, 0o600))
+		grant(dir)
+	}
+	grant(filepath.Join(parent, "b", "config"))
+	want := filepath.Join(parent, "b", "config", "x")
+	grant(want)
+	paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "bind reviewed paths", err)
+	for _, suffix := range []string{"*/config/x", "*/config/*", "**/x", "a/config/*", "*/config/y"} {
+		t.Run(suffix, func(t *testing.T) {
+			budget := commandsurface.GlobBudget{Matches: 100, Visits: 100}
+			got, err := commandsurface.MatchGlob(t.Context(), projectpaths.GlobFiles{Paths: paths}, parent+"/"+suffix, &budget)
+			if suffix == "a/config/*" || suffix == "*/config/y" {
+				var reject *toolrejection.ToolReject
+				if !errors.As(err, &reject) || len(got) != 0 {
+					t.Fatalf("expected a path refusal without matches, got %q, %v", got, err)
+				}
+				return
+			}
+			testutil.FailErr(t, "expand reviewed path", err)
+			if !reflect.DeepEqual(got, []string{want}) {
+				t.Fatalf("matched %q, want only %q", got, want)
+			}
+		})
+	}
+}
