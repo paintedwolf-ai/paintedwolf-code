@@ -184,7 +184,7 @@ func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState
 }
 
 func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
-	_, msgs, err := d.Workers.WorkerRounds(ctx, workerID)
+	_, msgs, err := d.roundHistory(ctx, workerID)
 	if err != nil {
 		return 0, err
 	}

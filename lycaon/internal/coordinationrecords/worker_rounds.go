@@ -12,6 +12,22 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
+// A stopped job cannot read instructions intended for its successor.
+func (d Deps) roundHistory(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
+	rounds, messages, err := d.Workers.WorkerRounds(ctx, workerID)
+	if err != nil || !d.IsWorker || d.WorkerJobID == "" || workerID != strings.TrimSpace(d.WorkerID) {
+		return rounds, messages, err
+	}
+	stop, err := d.Workers.JobStop(ctx, d.WorkerJobID)
+	if err != nil || stop == nil {
+		return rounds, messages, err
+	}
+	messages = slices.DeleteFunc(slices.Clone(messages), func(m workerrecords.Message) bool {
+		return m.RecipientRole == workerrecords.RoleWorker && m.Seq > stop.MessageSeq
+	})
+	return rounds, messages, nil
+}
+
 // A round without messages and a message between rounds each have their own row.
 func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
@@ -28,7 +44,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if (filterID != "" && w.ID != filterID) || (d.IsWorker && w.ID != workerID) {
 			continue
 		}
-		rounds, messages, err := d.Workers.WorkerRounds(ctx, w.ID)
+		rounds, messages, err := d.roundHistory(ctx, w.ID)
 		if err != nil {
 			return nil, nil, err
 		}

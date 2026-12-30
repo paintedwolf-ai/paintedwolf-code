@@ -20,6 +20,7 @@ import (
 )
 
 type stubWorkerSource struct {
+	stops        map[string]*workerrecords.JobStop
 	workers      []api.BoardWorker
 	tasks        []api.WorkerTask
 	records      []workerrecords.Worker
@@ -37,7 +38,7 @@ func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.Worke
 	return s.tasks, nil
 }
 func (s *stubWorkerSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
-	return nil, nil
+	return s.stops[jobID], nil
 }
 
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
@@ -681,4 +682,29 @@ func TestWorkerAssignmentUsesTheLastRound(t *testing.T) {
 	check(`[]`)
 	src.tasks[0].Files = nil
 	check(`[]`)
+}
+
+func TestStoppedJobCannotReadSuccessorInstructions(t *testing.T) {
+	src := build45WorkerFixture()
+	const wid = "w-01"
+	src.stops = map[string]*workerrecords.JobStop{"old": {MessageSeq: 1}}
+	src.rounds[wid] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages[wid] = []workerrecords.Message{
+		{Seq: 1, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "first"},
+		{Seq: 2, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "second"},
+	}
+	src.states = map[string]map[int64]workerrecords.MessageState{wid: {1: {Read: workerrecords.ReadStateUnread}, 2: {Read: workerrecords.ReadStateUnread}}}
+	for _, tc := range []struct {
+		job  string
+		want int
+	}{{"old", 1}, {"new", 2}} {
+		d := Deps{SessionID: "child", RootSessionID: "root", Workers: src, IsWorker: true, WorkerID: wid, WorkerJobID: tc.job}
+		rows, _, err := d.readWorkerRounds(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "rounds", err)
+		count, err := d.unreadForReader(t.Context(), wid)
+		testutil.FailErr(t, "unread", err)
+		if count != int64(tc.want) || len(rows) != tc.want || rows[tc.want-1].Seq != int64(tc.want) {
+			t.Fatalf("%s saw unread=%d rows=%+v", tc.job, count, rows)
+		}
+	}
 }
