@@ -427,9 +427,12 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 	if strings.Contains(newOpOption, "read_path_chat") || !strings.Contains(newOpOption, `"access":"read"`) {
 		t.Fatalf("approval_operation option_json not rewritten: %s", newOpOption)
 	}
+	if strings.Contains(newOpBody, "write_root_chat") || !strings.Contains(newOpBody, `"access"`) {
+		t.Fatalf("approval_operation authority_body not rewritten: %s", newOpBody)
+	}
 	wantOpSum := sha256.Sum256([]byte(newOpBody))
-	if newOpDigest != hex.EncodeToString(wantOpSum[:]) {
-		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x", newOpDigest, wantOpSum)
+	if newOpDigest != hex.EncodeToString(wantOpSum[:]) || newOpDigest == oldDigest {
+		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x (changed from %s)", newOpDigest, wantOpSum, oldDigest)
 	}
 
 	testutil.FailErr(t, "read display-only approval operation", db.QueryRow(`SELECT option_json, authority_digest, authority_body FROM approval_operations WHERE checkpoint_id = 'cp-display-only'`).Scan(&newOpOption, &newOpDigest, &newOpBody))

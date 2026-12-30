@@ -402,8 +402,13 @@ func TestAuthorityKindsRewritesStoredPlansAndNativeAuthority(t *testing.T) {
 		t.Fatalf("approval_operation option_json not rewritten: %s", gotOp)
 	}
 	opSum := sha256.Sum256([]byte(gotOpBody))
-	if gotOpDigest != hex.EncodeToString(opSum[:]) {
-		t.Fatalf("approval_operation authority_digest mismatch: got %s want %x", gotOpDigest, opSum)
+	if gotOpDigest != hex.EncodeToString(opSum[:]) || gotOpDigest == origDigest {
+		t.Fatalf("approval_operation authority_digest = %s, want %x (changed from %s)", gotOpDigest, opSum, origDigest)
+	}
+	for _, retiredField := range []string{"action_digest", "sockets", "write_roots", "granted_path", "listen_ports"} {
+		if strings.Contains(gotOpBody, retiredField) {
+			t.Fatalf("approval_operation native authority_body still contains retired field %q: %s", retiredField, gotOpBody)
+		}
 	}
 
 	requireAuthorityVocabularyCoverage(t, map[hitl.AuthorityDeltaKind]bool{
