@@ -774,10 +774,14 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	if errors.As(runErr, &exitErr) {
 		code := exitErr.ExitCode()
 		if code == sys.ExitCodeDeadlineExceeded || code == sys.ExitCodeContextCanceled {
-			latch.Trigger(TerminalStop{
-				Code:   policycode.PythonCancelled,
-				Reason: runErr.Error(),
-			})
+			if code == sys.ExitCodeDeadlineExceeded {
+				latch.Trigger(TerminalStop{
+					Code:   policycode.PythonCancelled,
+					Reason: "execution timed out",
+				})
+			} else {
+				latch.Trigger(contextEndedStop(execCtx))
+			}
 			res.ExitCode = int(code)
 			res.Stop = latch.Stop()
 			res.CleanCompletion = false
@@ -794,10 +798,14 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	}
 
 	if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) || execCtx.Err() != nil {
-		latch.Trigger(TerminalStop{
-			Code:   policycode.PythonCancelled,
-			Reason: runErr.Error(),
-		})
+		if errors.Is(runErr, context.DeadlineExceeded) {
+			latch.Trigger(TerminalStop{
+				Code:   policycode.PythonCancelled,
+				Reason: "execution timed out",
+			})
+		} else {
+			latch.Trigger(contextEndedStop(execCtx))
+		}
 		res.ExitCode = 1
 		res.Stop = latch.Stop()
 		res.CleanCompletion = false
