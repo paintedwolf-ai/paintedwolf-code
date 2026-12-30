@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { AppNotice } from "../notices/notice-model.ts";
-import { noticeActions } from "../notices/notice-actions.ts";
+import { resolvedNoticeActions } from "../notices/notice-actions.ts";
 import { NOTICE_LIST_CAP, andNMore } from "../notices/notice-rollup.ts";
 import { SystemNudge } from "./SystemNudge.tsx";
 
@@ -53,9 +53,7 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
         <div class="den-project-notices__cards">
           <For each={shown()}>
             {(notice) => {
-              const actions =
-                notice.interaction?.actions ??
-                noticeActions(notice).map((action) => ({ ...action, dismiss: true }));
+              const actions = resolvedNoticeActions(notice);
               const primary = actions[0];
               const secondary = actions[1];
               const tertiary = actions[2];
