@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -102,8 +103,8 @@ func testBlueprintTaskDefaultsAndScope(t *testing.T) {
 		if len(bp.Tasks) != 1 || len(bp.Tasks[0].Files) != 0 {
 			t.Fatalf("tasks = %+v, want 1 task with empty files", bp.Tasks)
 		}
-		// Confirm validate.go treats empty files as overlapping everything (unrestricted).
-		if !workerplan.PathsOverlap(bp.Tasks[0].Files, []string{"any/file.go"}) {
+		// An empty files list is unrestricted and overlaps every path.
+		if !plantasks.PathsOverlap(bp.Tasks[0].Files, []string{"any/file.go"}) {
 			t.Fatal("expected empty files list to be unrestricted in PathsOverlap")
 		}
 	})

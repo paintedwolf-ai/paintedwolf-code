@@ -95,12 +95,6 @@ func ParseBlueprintLegsApproved(plan *api.Blueprint, stripTitle func(string) str
 	return legs, err
 }
 
-// ParseBlueprintLegsWithRange parses blueprint tasks and also returns the byte
-// range [blockStart, blockEnd) of the closed tasks block read by the parser.
-func ParseBlueprintLegsWithRange(plan *api.Blueprint, stripTitle func(string) string) ([]LegSpec, int, int, error) {
-	return ParseBlueprintLegsWithOptions(plan, stripTitle, ParseOptions{})
-}
-
 // ParseBlueprintLegsWithOptions parses blueprint tasks with explicit options
 // and returns the byte range [blockStart, blockEnd) of the read tasks block.
 func ParseBlueprintLegsWithOptions(plan *api.Blueprint, stripTitle func(string) string, opts ParseOptions) ([]LegSpec, int, int, error) {
@@ -175,7 +169,7 @@ func ParseBlueprintLegsWithOptions(plan *api.Blueprint, stripTitle func(string) 
 }
 
 // PopulateBlueprintTasks fills ContentDigest, DisplayContent, and either Tasks
-// or TasksError on bp using ParseBlueprintLegsWithRange over bp.Content.
+// or TasksError on bp using ParseBlueprintLegsWithOptions over bp.Content.
 func PopulateBlueprintTasks(bp *api.Blueprint, stripTitle func(string) string) {
 	if bp == nil {
 		return

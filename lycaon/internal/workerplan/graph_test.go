@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -47,11 +48,11 @@ func TestMalformedTaskGraphIsRefusedByReason(t *testing.T) {
 		{doc: tasksDoc(`[{"id":"a","files":["pkg/x.go"]},{"id":"b","files":["pkg/*"]}]`), reason: "write_paths_overlap", task: "a", other: "b"},
 	} {
 		_, err := workerplan.ParseBlueprintLegs(tc.doc)
-		var graph *workerplan.GraphError
+		var graph *plantasks.GraphError
 		if !errors.As(err, &graph) {
 			t.Fatalf("%s: error = %v, want a GraphError", tc.reason, err)
 		}
-		if got := (workerplan.GraphError{Reason: tc.reason, Task: tc.task, Other: tc.other}); *graph != got {
+		if got := (plantasks.GraphError{Reason: tc.reason, Task: tc.task, Other: tc.other}); *graph != got {
 			t.Fatalf("graph error = %+v, want %+v", *graph, got)
 		}
 	}
@@ -91,10 +92,10 @@ func TestPathsOverlap(t *testing.T) {
 		{[]string{"pkg/foo*"}, []string{"pkg/bar*"}, false},
 		{[]string{"internal/a/*.go"}, []string{"internal/b/*.go"}, false},
 	} {
-		if got := workerplan.PathsOverlap(tc.a, tc.b); got != tc.want {
+		if got := plantasks.PathsOverlap(tc.a, tc.b); got != tc.want {
 			t.Fatalf("PathsOverlap(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
-		if got := workerplan.PathsOverlap(tc.b, tc.a); got != tc.want {
+		if got := plantasks.PathsOverlap(tc.b, tc.a); got != tc.want {
 			t.Fatalf("PathsOverlap(%v, %v) = %v, want %v", tc.b, tc.a, got, tc.want)
 		}
 	}
@@ -105,7 +106,7 @@ func TestParseBlueprintLegsRefusesAmbiguousGlobOverlapAndAllowsDisjointGlobs(t *
 		{"id":"a","files":["pkg/a?.go"]},
 		{"id":"b","files":["pkg/ab*.*"]}
 	]`))
-	var graph *workerplan.GraphError
+	var graph *plantasks.GraphError
 	if !errors.As(err, &graph) || graph.Reason != "write_paths_overlap" {
 		t.Fatalf("ambiguous glob overlap error = %v, want write_paths_overlap", err)
 	}
@@ -133,7 +134,7 @@ func TestParseBlueprintLegsDetectsNegatedCharClassOverlap(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := workerplan.ParseBlueprintLegs(doc)
-			var graph *workerplan.GraphError
+			var graph *plantasks.GraphError
 			if !errors.As(err, &graph) || graph.Reason != "write_paths_overlap" {
 				t.Fatalf("%s: error = %v, want write_paths_overlap", name, err)
 			}
@@ -175,7 +176,7 @@ func TestPathsOverlapConsistentWithPathglobCovers(t *testing.T) {
 		for _, b := range patterns {
 			for _, p := range paths {
 				if pathglob.Covers(a, p) && pathglob.Covers(b, p) {
-					if !workerplan.PathsOverlap([]string{a}, []string{b}) {
+					if !plantasks.PathsOverlap([]string{a}, []string{b}) {
 						t.Fatalf("Covers(%q, %q) and Covers(%q, %q) both hold, but PathsOverlap returned false", a, p, b, p)
 					}
 				}
