@@ -18,10 +18,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RecoveryConflictNotice reports that interrupted extension recovery kept
+// a modified file rather than overwriting it and closed the journal entry.
+type RecoveryConflictNotice struct {
+	OperationID string
+	Scope       Scope
+	Path        string
+}
+
 // SQLJournal persists extension operations in extension_operations.
 type SQLJournal struct {
-	db db.Handle
-	mu sync.Mutex
+	db         db.Handle
+	mu         sync.Mutex
+	OnConflict func(ctx context.Context, notice RecoveryConflictNotice)
+}
+
+func (j *SQLJournal) notifyConflict(ctx context.Context, notice RecoveryConflictNotice) {
+	j.mu.Lock()
+	handler := j.OnConflict
+	j.mu.Unlock()
+	if handler != nil {
+		handler(ctx, notice)
+	}
 }
 
 // NewSQLJournal wraps the store handle.
@@ -138,6 +156,42 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 		return err
 	}
 	if row.Status == journalPrepared && !published {
+		// Verify both files before writing either: restore only when each file
+		// still matches either the recorded previous state or the staged bytes.
+		// On conflict, keep both files untouched, close the conflicting journal
+		// row so startup and later changes proceed, and emit a typed notice once.
+		desiredOK, err := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
+		if err != nil {
+			return err
+		}
+		if !desiredOK {
+			if err := j.Finish(ctx, row.ID); err != nil {
+				return err
+			}
+			j.notifyConflict(ctx, RecoveryConflictNotice{
+				OperationID: row.ID,
+				Scope:       scope,
+				Path:        op.DesiredPath,
+			})
+			return nil
+		}
+		if strings.TrimSpace(op.LockPath) != "" {
+			lockOK, err := fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
+			if err != nil {
+				return err
+			}
+			if !lockOK {
+				if err := j.Finish(ctx, row.ID); err != nil {
+					return err
+				}
+				j.notifyConflict(ctx, RecoveryConflictNotice{
+					OperationID: row.ID,
+					Scope:       scope,
+					Path:        op.LockPath,
+				})
+				return nil
+			}
+		}
 		// Restore the recorded source state.
 		desiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
 		var lockErr error
@@ -164,31 +218,53 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	return nil
 }
 
-// filesMatch reports whether both state files hold the staged replacements.
-func filesMatch(op Operation) (bool, error) {
-	desired, err := readCommitted(op.DesiredPath)
+func fileMatchesPrevOrNext(path string, prev []byte, prevGone bool, next []byte) (bool, error) {
+	data, missing, err := readCommittedState(path)
 	if err != nil {
 		return false, err
 	}
-	lock := []byte(nil)
+	if prevGone && missing {
+		return true, nil
+	}
+	if !prevGone && !missing && bytes.Equal(data, prev) {
+		return true, nil
+	}
+	if !missing && bytes.Equal(data, next) {
+		return true, nil
+	}
+	return false, nil
+}
+
+// filesMatch reports whether both state files hold the staged replacements.
+func filesMatch(op Operation) (bool, error) {
+	desired, desiredMissing, err := readCommittedState(op.DesiredPath)
+	if err != nil {
+		return false, err
+	}
+	if desiredMissing || !bytes.Equal(desired, op.NextDesired) {
+		return false, nil
+	}
 	if strings.TrimSpace(op.LockPath) != "" {
-		lock, err = readCommitted(op.LockPath)
+		lock, lockMissing, err := readCommittedState(op.LockPath)
 		if err != nil {
 			return false, err
 		}
+		if lockMissing || !bytes.Equal(lock, op.NextLock) {
+			return false, nil
+		}
 	}
-	return bytes.Equal(desired, op.NextDesired) && bytes.Equal(lock, op.NextLock), nil
+	return true, nil
 }
 
-func readCommitted(path string) ([]byte, error) {
+func readCommittedState(path string) ([]byte, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, true, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return data, nil
+	return data, false, nil
 }
 
 //go:embed pending_operations.sql

@@ -174,19 +174,22 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		}
 	})
 
-	t.Run("linked worktree resolves common packed-refs and clears common bisect refs", func(t *testing.T) {
+	t.Run("linked worktree resolves common packed-refs and clears only its own bisect refs", func(t *testing.T) {
 		_, commonGitDir := initMinimalGitRepo(t)
 		testutil.FailErr(t, "write common packed-refs", os.WriteFile(
 			filepath.Join(commonGitDir, "packed-refs"),
 			[]byte(oid+" refs/heads/shared\n"), 0o600,
 		))
-		bisectDir := filepath.Join(commonGitDir, "refs", "bisect")
-		testutil.FailErr(t, "mkdir common refs/bisect", os.MkdirAll(bisectDir, 0o755))
-		bisectRef := filepath.Join(bisectDir, "bad")
-		testutil.FailErr(t, "write common bisect ref", os.WriteFile(bisectRef, []byte(oid+"\n"), 0o600))
+		commonBisectDir := filepath.Join(commonGitDir, "refs", "bisect")
+		testutil.FailErr(t, "mkdir common refs/bisect", os.MkdirAll(commonBisectDir, 0o755))
+		commonBisectRef := filepath.Join(commonBisectDir, "bad")
+		testutil.FailErr(t, "write common bisect ref", os.WriteFile(commonBisectRef, []byte(oid+"\n"), 0o600))
 
 		wtGitDir := filepath.Join(commonGitDir, "worktrees", "wt1")
-		testutil.FailErr(t, "mkdir worktree gitdir", os.MkdirAll(wtGitDir, 0o755))
+		wtBisectDir := filepath.Join(wtGitDir, "refs", "bisect")
+		testutil.FailErr(t, "mkdir worktree refs/bisect", os.MkdirAll(wtBisectDir, 0o755))
+		wtBisectRef := filepath.Join(wtBisectDir, "bad")
+		testutil.FailErr(t, "write wt bisect ref", os.WriteFile(wtBisectRef, []byte(oid+"\n"), 0o600))
 		testutil.FailErr(t, "write commondir", os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o600))
 		testutil.FailErr(t, "write wt HEAD", os.WriteFile(filepath.Join(wtGitDir, "HEAD"), []byte("ref: refs/heads/shared\n"), 0o600))
 
@@ -201,8 +204,11 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		if !clearBisectRefsFast(wtDir) {
 			t.Fatal("clearBisectRefsFast failed in linked worktree")
 		}
-		if _, err := os.Stat(bisectRef); !os.IsNotExist(err) {
-			t.Fatalf("expected common bisect ref removed from linked worktree, stat err = %v", err)
+		if _, err := os.Stat(wtBisectRef); !os.IsNotExist(err) {
+			t.Fatalf("expected linked worktree bisect ref removed, stat err = %v", err)
+		}
+		if _, err := os.Stat(commonBisectRef); err != nil {
+			t.Fatalf("expected main/common bisect ref preserved when clearing linked worktree, stat err = %v", err)
 		}
 	})
 }
