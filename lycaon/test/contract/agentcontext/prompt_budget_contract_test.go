@@ -344,9 +344,7 @@ func promptStacks(t *testing.T, am *prompts.AbsoluteMaximums, m promptMeasuremen
 	}
 	for persona, system := range m.sizes["worker_personas"] {
 		profile, err := prompts.ToolProfileForAgent(persona)
-		if err != nil {
-			profile = persona
-		}
+		contractcheck.FailErr(t, "ToolProfileForAgent "+persona, err)
 		schemas, ok := m.surfaces.Workers[profile]
 		if !ok {
 			t.Fatalf("worker persona %s uses tool profile %q, which was not measured", persona, profile)
