@@ -87,17 +87,17 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     pendingAskFeedbackEntry(
       props.appStore.state.messages,
       pendingAsk()?.phase_id,
+      activeRun()?.id,
     ),
   );
   const pendingAskRun = createMemo(() => {
-    const runId = pendingAskEntry()?.runId ?? activeRun()?.id;
-    if (!runId) return undefined;
-    const fromHistory = props.appStore.state.workflowRuns.find((run) => run.id === runId);
-    const fromActive = activeRun()?.id === runId ? activeRun() : undefined;
-    if (fromHistory && fromActive) {
-      return fromActive.revision >= fromHistory.revision ? fromActive : fromHistory;
+    const run = activeRun();
+    if (!run) return undefined;
+    const fromHistory = props.appStore.state.workflowRuns.find((candidate) => candidate.id === run.id);
+    if (fromHistory) {
+      return run.revision >= fromHistory.revision ? run : fromHistory;
     }
-    return fromActive ?? fromHistory;
+    return run;
   });
   const pendingAskMeta = createMemo(() => {
     const pending = pendingAsk();
@@ -126,15 +126,28 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     return client ? { client } : undefined;
   }, { equals: (previous, next) => previous?.client === next?.client });
 
-  const askDockPhaseId = createMemo(() => {
+  const askDockKey = createMemo(() => {
     const phaseId = (pendingAsk()?.phase_id ?? "").trim();
     if (!phaseId || !props.sessionId || !getLycaonClient()) return null;
-    return phaseId;
+    const runId = (activeRun()?.id ?? "").trim();
+    return `${runId}:${phaseId}`;
   });
-  const retainedPendingAskMeta = createMemo<
-    ReturnType<typeof pendingAskMeta>
+  const retainedPendingAsk = createMemo<
+    ReturnType<typeof retainAskDockMeta>
   >((previous) =>
-    retainAskDockMeta(previous, pendingAskMeta(), askDockPhaseId()),
+    retainAskDockMeta(
+      previous,
+      pendingAskMeta(),
+      askDockKey() ? (pendingAsk()?.phase_id ?? "").trim() : null,
+      activeRun()?.id ?? null,
+    ),
+  );
+  const retainedPendingAskMeta = () => retainedPendingAsk()?.meta;
+  createEffect(
+    () => Boolean(retainedPendingAskMeta()),
+    (mounted) => {
+      if (!mounted) setAskAnswerReady(false);
+    },
   );
 
   createEffect(
@@ -195,11 +208,18 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   ): Promise<import("./Composer.tsx").ComposerSendResult> => {
     setAskNotice(null);
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
+    const hasUnsupportedAttachments = Boolean(
+      (payload.attachments?.length ?? 0) > 0 || (payload.references?.length ?? 0) > 0,
+    );
     const pending = pendingAsk();
     if (pending) {
       // The draft survives while the question dock mounts.
       if (!askDockSubmit) return { consumed: "none" };
-      const result = await askDockSubmit(payload.text ?? "", payload.secrets);
+      const result = await askDockSubmit(
+        payload.text ?? "",
+        payload.secrets,
+        hasUnsupportedAttachments,
+      );
       if (!result) return { consumed: "none" };
       viewport.resumeFollowing();
       if (result === "keep-draft") return { consumed: "none" };
@@ -209,6 +229,12 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     // Composer direction rejects the active approval without consuming staged non-secret attachments.
     const approval = approvalRedirectCheckpoint();
     if (approval) {
+      if (hasUnsupportedAttachments) {
+        chatNotices().reportError(
+          "Approval guidance cannot include staged files or pasted attachments. Remove them from the composer before sending.",
+        );
+        return false;
+      }
       const direction = payload.text?.trim() ?? "";
       if (!direction && !payload.secrets?.length) return { consumed: "none" };
       const client = getLycaonClient();
@@ -374,37 +400,45 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
             ask={{
               present: () => Boolean(pendingAsk() && props.sessionId),
               children: () => (
-                // Phase changes reset local answer state.
-                <Show when={askDockPhaseId()} keyed>
-                  {(_phaseId) => (
+                // Run or phase changes reset local answer state.
+                <Show when={askDockKey()} keyed>
+                  {(_dockKey) => (
                     <Show when={retainedPendingAskMeta()} keyed>
-                      {(dockMeta) => (
-                        <AskUserDock
-                          meta={dockMeta}
-                          client={clientOrThrow()}
-                          sessionId={props.sessionId}
-                          runId={pendingAskRun()?.id ?? ""}
-                          runRevision={pendingAskRun()?.revision ?? 0}
-                          entryKey={pendingAskEntry()?.entryKey}
-                          appStore={props.appStore}
-                          registerSubmit={(fn) => {
-                            askDockSubmit = fn;
-                          }}
-                          onResolved={() => {
-                            setAskNotice(null);
-                            viewport.resumeFollowing();
-                          }}
-                          onAnsweredElsewhere={(message) => {
-                            setAskNotice(message);
-                          }}
-                          onAnswerReadyChange={setAskAnswerReady}
-                          onChoiceEnterTargetChange={(fn) =>
-                            setAskChoiceEnterTarget(() => fn)
-                          }
-                          minimized={askMinimized()}
-                          onMinimizedChange={setAskMinimized}
-                        />
-                      )}
+                      {(dockMeta) => {
+                        let ownedSubmit: AskUserDockSubmitFn | undefined;
+                        return (
+                          <AskUserDock
+                            meta={dockMeta}
+                            client={clientOrThrow()}
+                            sessionId={props.sessionId}
+                            runId={pendingAskRun()?.id ?? ""}
+                            runRevision={pendingAskRun()?.revision ?? 0}
+                            entryKey={pendingAskEntry()?.entryKey}
+                            appStore={props.appStore}
+                            registerSubmit={(fn) => {
+                              if (fn) {
+                                ownedSubmit = fn;
+                                askDockSubmit = fn;
+                              } else if (askDockSubmit === ownedSubmit) {
+                                askDockSubmit = undefined;
+                              }
+                            }}
+                            onResolved={() => {
+                              setAskNotice(null);
+                              viewport.resumeFollowing();
+                            }}
+                            onAnsweredElsewhere={(message) => {
+                              setAskNotice(message);
+                            }}
+                            onAnswerReadyChange={setAskAnswerReady}
+                            onChoiceEnterTargetChange={(fn) =>
+                              setAskChoiceEnterTarget(() => fn)
+                            }
+                            minimized={askMinimized()}
+                            onMinimizedChange={setAskMinimized}
+                          />
+                        );
+                      }}
                     </Show>
                   )}
                 </Show>
