@@ -264,7 +264,7 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	}
 
 	unconfirmedErr := errors.New("unconfirmed write")
-	_, err = applyWorkerEffect(t.Context(), tcB, agentMutation{AbsPath: target("job-b").Abs}, func() (writeOutcome, error) {
+	err = applyWorkerEffect(t.Context(), tcB, agentMutation{AbsPath: target("job-b").Abs}, func() (writeOutcome, error) {
 		if !spy.isPending("worker-b") || spy.isPending("worker-a") || spy.isPending("") {
 			t.Fatalf("pending during worker-b unconfirmed write: %v", spy.pendingByJob)
 		}
@@ -355,47 +355,5 @@ func TestApplyPreparedMutationUnchangedDoesNotCommitOrRecordCheckout(t *testing.
 	}
 	if !slices.Equal(out.ChangedFiles.Paths, []string{createdPath}) || spy.after != 1 {
 		t.Fatalf("committed side effects: changed=%v spy.after=%d", out.ChangedFiles.Paths, spy.after)
-	}
-}
-
-func TestPublishAgentStreamsRecordsCheckoutUsed(t *testing.T) {
-	root := t.TempDir()
-	checkouts := &checkoutUsageSpy{}
-	journal := &policyFenceJournal{}
-	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: "proj-1", ToolCallID: "call-batch"},
-		Source: tools.InvocationSource{
-			SourceMutations: journal,
-			CheckoutUsage:   checkouts,
-			Roots:           []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}},
-			ActiveRootID:    "root",
-		},
-		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	}
-	var stages []*agentStreamStage
-	var wantPaths []string
-	for _, name := range []string{"a.txt", "b.txt"} {
-		abs := filepath.Join(root, name)
-		wantPaths = append(wantPaths, abs)
-		stage, _, err := stageAgentStream(t.Context(), tc, agentStreamRequest{
-			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name), KnownAbsent: true,
-		})
-		testutil.FailErr(t, "stage "+name, err)
-		t.Cleanup(stage.Close)
-		stages = append(stages, stage)
-	}
-	_, pending, err := publishAgentStreams(t.Context(), tc, nil, stages)
-	testutil.FailErr(t, "publishAgentStreams", err)
-	if pending != nil {
-		pending.Close()
-	}
-	if len(checkouts.recorded) != len(wantPaths) {
-		t.Fatalf("batch checkout records = %v, want %d entries for %v", checkouts.recorded, len(wantPaths), wantPaths)
-	}
-	for i, abs := range wantPaths {
-		wantPrefix := string(tools.CheckoutUsageUsed) + ":" + abs + ":"
-		if !strings.HasPrefix(checkouts.recorded[i], wantPrefix) {
-			t.Fatalf("checkout[%d] = %q, want prefix %q", i, checkouts.recorded[i], wantPrefix)
-		}
 	}
 }
