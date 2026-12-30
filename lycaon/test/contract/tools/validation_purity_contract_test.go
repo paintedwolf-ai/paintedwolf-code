@@ -39,7 +39,7 @@ func TestPreInvokePipelineNeverMutatesCallerArguments(t *testing.T) {
 
 	root := t.TempDir()
 	seedCommandTree(t, root)
-	var mutated, unstable []string
+	var mutated, unstable, panics []string
 	for _, def := range defs {
 		name := def.Meta.Name
 		samples := schemaSamples(def.Meta.ArgsSchema)
@@ -59,16 +59,32 @@ func TestPreInvokePipelineNeverMutatesCallerArguments(t *testing.T) {
 		}
 		for _, sample := range samples {
 			args := cloneArgs(sample).(map[string]any)
-			_, firstErr := invokeQuietly(t.Context(), executor, name, args, ctx)
-			if !argsUnchanged(sample, args) {
-				mutated = append(mutated, fmt.Sprintf("%s: %v became %v", name, sample, args))
+			_, firstPanic, firstErr := invokeQuietly(t.Context(), executor, name, args, ctx)
+			if firstPanic != nil {
+				panics = append(panics, fmt.Sprintf("%s %v (call 1): panic: %v", name, sample, firstPanic))
 				continue
 			}
-			_, secondErr := invokeQuietly(t.Context(), executor, name, args, ctx)
+			if !argsUnchanged(sample, args) {
+				mutated = append(mutated, fmt.Sprintf("%s (call 1): %v became %v", name, sample, args))
+				continue
+			}
+			_, secondPanic, secondErr := invokeQuietly(t.Context(), executor, name, args, ctx)
+			if secondPanic != nil {
+				panics = append(panics, fmt.Sprintf("%s %v (call 2): panic: %v", name, sample, secondPanic))
+				continue
+			}
+			if !argsUnchanged(sample, args) {
+				mutated = append(mutated, fmt.Sprintf("%s (call 2): %v became %v", name, sample, args))
+				continue
+			}
 			if outcomeCode(firstErr) != outcomeCode(secondErr) {
 				unstable = append(unstable, fmt.Sprintf("%s %v: first %s, second %s", name, sample, outcomeCode(firstErr), outcomeCode(secondErr)))
 			}
 		}
+	}
+	if len(panics) > 0 {
+		sort.Strings(panics)
+		t.Errorf("the pre-invoke pipeline panicked instead of returning a structured outcome:\n  %s", strings.Join(panics, "\n  "))
 	}
 	if len(mutated) > 0 {
 		sort.Strings(mutated)
@@ -122,14 +138,16 @@ func noopHandler(context.Context, map[string]any, tools.ToolContext) (string, er
 	return `{"ok":true}`, nil
 }
 
-// invokeQuietly reports a handler-free invocation's outcome; a panic is an outcome too.
-func invokeQuietly(ctx context.Context, executor *toolexecution.Executor, name string, args map[string]any, tc tools.ToolContext) (out string, err error) {
+// invokeQuietly reports a handler-free invocation's outcome, separating panics
+// from structured errors so a repeated panic is never treated as stable.
+func invokeQuietly(ctx context.Context, executor *toolexecution.Executor, name string, args map[string]any, tc tools.ToolContext) (out string, panicked any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic: %v", r)
+			panicked = r
 		}
 	}()
-	return executor.Invoke(ctx, name, args, tc)
+	out, err = executor.Invoke(ctx, name, args, tc)
+	return out, nil, err
 }
 
 // outcomeCode is the structured identity of an outcome: ok, a reject code, or
