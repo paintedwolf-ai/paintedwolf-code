@@ -68,7 +68,7 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 		}
 		return m.retargetDraft(ctx, projectID, blueprintPath, title)
 	}
-	if pending := m.Scaffold.TakePendingBlueprintLaunchPath(ctx, sessionID); pending != "" {
+	if pending := m.Scaffold.PendingBlueprintLaunchPath(ctx, sessionID); pending != "" {
 		if err := m.Creator.ResolveDraft(ctx, projectID, pending); err != nil {
 			if errors.Is(err, blueprint.ErrNotFound) {
 				return "", runstate.ErrPlanNotFound
@@ -78,7 +78,14 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 			}
 			return "", err
 		}
-		return m.retargetDraft(ctx, projectID, pending, title)
+		moved, err := m.retargetDraft(ctx, projectID, pending, title)
+		if err != nil {
+			return "", err
+		}
+		if moved != pending {
+			m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, pending, moved)
+		}
+		return moved, nil
 	}
 	createPath := strings.TrimSpace(fixedPath) // options keeps a fixed shared file; plan omits → mint
 	path, err := m.Creator.CreateBlueprint(ctx, projectID, title, createPath, sourceWorkflowID)
@@ -86,6 +93,14 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 		return "", err
 	}
 	return m.retargetDraft(ctx, projectID, path, title)
+}
+
+// ConsumePendingPlanForStart clears a deferred launch seed path after the run commits.
+func (m *Service) ConsumePendingPlanForStart(ctx context.Context, sessionID, path string) {
+	if m == nil || m.Scaffold == nil {
+		return
+	}
+	m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, path)
 }
 
 func (m *Service) retargetDraft(ctx context.Context, projectID, path, title string) (string, error) {

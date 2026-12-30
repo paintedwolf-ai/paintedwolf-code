@@ -143,5 +143,8 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 	if err != nil {
 		return nil, err
 	}
+	if m.Plans != nil && run.BlueprintPath != "" {
+		m.Plans.ConsumePendingPlanForStart(ctx, sessionID, run.BlueprintPath)
+	}
 	return &committedWorkflowStart{Session: sess, Manifest: manifest, Run: run, Vars: initialized.Vars, Replaced: replaced}, nil
 }
