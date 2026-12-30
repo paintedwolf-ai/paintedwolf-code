@@ -471,6 +471,7 @@ func TestSharedInputClosesSourceOnlyAfterAllReadsFinish(t *testing.T) {
 		}
 		close(src.releaseRead)
 		testutil.FailErr(t, "closeScope", <-closeDone)
+		<-in.copierDone
 
 		if !src.closed.Load() || src.closeCount.Load() != 1 {
 			t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
@@ -636,4 +637,43 @@ func TestSharedInputCloseScopeDoesNotHangWithSurvivingDescendant(t *testing.T) {
 	if src.readDuringOrAfterClose.Load() {
 		t.Fatal("detected read during or after source Close with surviving descendant")
 	}
+}
+
+type silentPlainReader struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	release   chan struct{}
+}
+
+func (r *silentPlainReader) Read(_ []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.release
+	return 0, io.EOF
+}
+
+func TestSharedInputCloseScopeDoesNotWaitOnSilentPlainReader(t *testing.T) {
+	src := &silentPlainReader{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(src.release) })
+
+	in := newSharedInput(src, nil)
+	_, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize silent plain reader", err)
+	<-src.entered
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- in.closeScope() }()
+
+	var closeErr error
+	testutil.WaitFor(t, "closeScope returns without waiting on silent plain reader", func() bool {
+		select {
+		case closeErr = <-closeDone:
+			return true
+		default:
+			return false
+		}
+	})
+	testutil.FailErr(t, "closeScope on silent plain reader", closeErr)
 }
