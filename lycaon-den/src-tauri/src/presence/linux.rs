@@ -498,9 +498,37 @@ mod tests {
         let identifier = conf["identifier"].as_str().unwrap();
         let policy_path = root.join(format!("../../packaging/linux/polkit/{identifier}.policy"));
         let policy = std::fs::read_to_string(&policy_path).unwrap();
-        assert!(policy.contains(&format!(r#"<action id="{}">"#, action_id(identifier))));
+        // Strip XML comments before parsing so commented-out actions or defaults cannot satisfy the check.
+        let mut stripped = String::with_capacity(policy.len());
+        let mut rest = policy.as_str();
+        while let Some(start) = rest.find("<!--") {
+            stripped.push_str(&rest[..start]);
+            let end = rest[start + 4..]
+                .find("-->")
+                .expect("unterminated XML comment in polkit policy");
+            rest = &rest[start + 4 + end + 3..];
+        }
+        stripped.push_str(rest);
+
+        let expected_id = action_id(identifier);
+        let action_tag = format!(r#"<action id="{expected_id}">"#);
+        let action_start = stripped
+            .find(&action_tag)
+            .expect("packaged polkit policy must declare active <action id=...>");
+        let action_block = &stripped[action_start..];
+        let action_end = action_block
+            .find("</action>")
+            .expect("polkit <action> must close");
+        let action_xml = &action_block[..action_end];
+        for tag in ["allow_any", "allow_inactive", "allow_active"] {
+            let expected = format!("<{tag}>auth_self</{tag}>");
+            assert!(
+                action_xml.contains(&expected),
+                "polkit action {expected_id} must require {expected}"
+            );
+        }
         // The shell passes no details, so nothing in the message can be substituted.
-        assert!(!policy.contains("$("));
+        assert!(!action_xml.contains("$("));
     }
 
     #[test]
