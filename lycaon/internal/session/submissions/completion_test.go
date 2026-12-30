@@ -84,4 +84,9 @@ func TestCompletionPreservesUnconfirmedFailure(t *testing.T) {
 	if err := service.finishSubmission(t.Context(), &store.PromptSubmission{ID: "id", ClaimToken: "claim"}, nil, nil); !errors.Is(err, failure) {
 		t.Fatalf("unreadable receipt masked completion failure: %v", err)
 	}
+	lostClaimSt := completionFailureStore{finishErr: store.ErrPromptSubmissionClaimLost, readErr: errors.New("read failed"), row: &store.PromptSubmission{Status: store.PromptSubmissionComplete, ClaimToken: "other-claim"}}
+	lostClaimSvc := &Service{submissionStore: lostClaimSt, SubmissionState: &submissionstate.Service{}}
+	if err := lostClaimSvc.finishSubmission(t.Context(), &store.PromptSubmission{ID: "id", ClaimToken: "claim"}, nil, nil); !errors.Is(err, store.ErrPromptSubmissionClaimLost) {
+		t.Fatalf("lost claim with failed read returned %v, want %v", err, store.ErrPromptSubmissionClaimLost)
+	}
 }

@@ -450,6 +450,14 @@ func TestSQLCompactionViewCannotRepublishDeletedBoundary(t *testing.T) {
 	if err := s.Compaction.PutCompactionView(t.Context(), sess.ID, view); err == nil {
 		t.Fatal("stale compaction view republished after its boundary was deleted")
 	}
+	reloaded, err := s.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload after rewind", err)
+	if len(reloaded) != 1 || reloaded[0].ID != "before" {
+		t.Fatalf("messages after rewind = %+v, want only [before]", reloaded)
+	}
+	if _, ok, err := s.Compaction.GetCompactionView(t.Context(), sess.ID); err != nil || ok {
+		t.Fatalf("compaction view after deleted boundary = (ok=%v, err=%v), want absent", ok, err)
+	}
 }
 
 func TestSQLEvidenceHandlesSurviveTranscriptReload(t *testing.T) {
