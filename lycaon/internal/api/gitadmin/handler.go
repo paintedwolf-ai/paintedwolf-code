@@ -50,6 +50,7 @@ type Handler struct {
 	// git is the board's Git manager; worktree verbs need the concrete manager.
 	git       *git.Manager
 	stashOps  stashOperator
+	landOps   worktreeLander
 	responses *httpio.Responder
 }
 
