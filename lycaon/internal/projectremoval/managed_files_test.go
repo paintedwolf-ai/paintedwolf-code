@@ -42,7 +42,7 @@ func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, proje
 	return m.ManagedFiles.Remove(ctx, id, operation, projectDeleted)
 }
 func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
-	o, _, id := fixture(t)
+	o, reg, id := fixture(t)
 	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir(), Projects: o.Projects}, failed: true}
 	o.Managed = m
 	req := review(t, o, id)
@@ -67,6 +67,18 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 	}
 	testutil.FailErr(t, "verify remaining leaf", func() error { _, err := os.Stat(filepath.Join(staged, "second")); return err }())
 	m.failed = false
+	reg.listError = syscall.EMFILE
+	testutil.FailErr(t, "recover with unreadable registry", o.Recover(t.Context()))
+	pending, found, err := o.Store.read(t.Context(), req.OperationID)
+	if err != nil || !found || pending.Result.ManagedFilesState != wire.ManagedFilesStatePending {
+		t.Fatalf("transient failure lost pending cleanup: %+v, %v", pending, err)
+	}
+	for _, name := range []string{staged + ".json", filepath.Join(staged, "second")} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatalf("lost %q during failed recovery: %v", name, err)
+		}
+	}
+	reg.listError = nil
 	testutil.FailErr(t, "recover cleanup", o.Recover(t.Context()))
 	after := m.attempts
 	testutil.FailErr(t, "repeat recovery", o.Recover(t.Context()))

@@ -1,9 +1,11 @@
 package projectremoval
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -78,5 +80,67 @@ func TestSavedProjectUnderItsOwnDataSurvivesRemoval(t *testing.T) {
 	body, err := os.ReadFile(file)
 	if err != nil || string(body) != "saved" || result.ManagedFilesState != wire.ManagedFilesStateRetained {
 		t.Fatalf("work %q (%v), receipt %+v", body, err, result)
+	}
+}
+
+type registrationWait struct {
+	context.Context
+	waiting func()
+}
+
+func (c registrationWait) Done() <-chan struct{} {
+	c.waiting()
+	return c.Context.Done()
+}
+
+func TestRegistrationRejectsAliasRetargetedWhileWaiting(t *testing.T) {
+	for _, create := range []bool{true, false} {
+		t.Run(map[bool]string{true: "create", false: "attach"}[create], func(t *testing.T) {
+			reg := projecttest.NewRegistry(t)
+			ctx := t.Context()
+			row, err := projecttest.CreateWithRoot(ctx, reg, t.TempDir())
+			testutil.FailErr(t, "seed project", err)
+			base := t.TempDir()
+			target := filepath.Join(base, "nested")
+			testutil.FailErr(t, "create nested workspace", os.Mkdir(target, 0700))
+			alias := filepath.Join(t.TempDir(), "alias")
+			sibling := t.TempDir()
+			testutil.FailErr(t, "link sibling", os.Symlink(sibling, alias))
+			releaseTree, err := project.LockAttachmentTrees(ctx, base)
+			testutil.FailErr(t, "begin removal", err)
+			defer releaseTree()
+			release, err := project.LockAttachmentPaths(ctx, sibling)
+			testutil.FailErr(t, "hold sibling", err)
+			release = sync.OnceFunc(release)
+			defer release()
+
+			waiting := make(chan struct{})
+			waitCtx := registrationWait{ctx, sync.OnceFunc(func() { close(waiting) })}
+			done := make(chan error, 1)
+			go func() {
+				if create {
+					_, err := projecttest.CreateWithRoot(waitCtx, reg, alias)
+					done <- err
+				} else {
+					_, err := reg.AttachRoot(waitCtx, row.ID, project.AttachRootParams{Path: alias})
+					done <- err
+				}
+			}()
+			select {
+			case err := <-done:
+				t.Fatalf("registration bypassed held sibling: %v", err)
+			case <-waiting:
+			}
+			testutil.FailErr(t, "unlink", os.Remove(alias))
+			testutil.FailErr(t, "retarget", os.Symlink(target, alias))
+			release()
+			if err := <-done; !errors.Is(err, project.ErrInvalidPath) {
+				t.Fatalf("retargeted alias was not refused: %v", err)
+			}
+			attached, err := project.TreeAttached(ctx, reg, base)
+			if err != nil || attached {
+				t.Fatalf("registration crossed the retiring tree: attached=%v, %v", attached, err)
+			}
+		})
 	}
 }
