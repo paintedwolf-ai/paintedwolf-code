@@ -126,21 +126,46 @@ class AuthorityReceipts(unittest.TestCase):
                 self.assertEqual(value["d10_delta"]["friction_units"], int(not clean))
 
     def test_friction_breaker_uses_counter_and_advisory_receipts_for_each_turn_schedule(self):
-        for selector, count in (("G04-01", 1), ("G04-02", 2), ("G04-03", 5), ("G04-04", 2), ("G04-05", 3)):
+        def snap(units: int, advisories: int):
+            return replace(
+                self.clean,
+                friction_units=replace(self.clean.friction_units, value=units),
+                breaker_advisories=replace(self.clean.breaker_advisories, value=advisories),
+            )
+
+        for selector, count in (("G04-01", 1), ("G04-02", 2)):
             unit = self.units[selector]
             for units, advisory in ((2, 1), (0, 0)):
-                after = replace(
-                    self.clean, friction_units=replace(self.clean.friction_units, value=units),
-                    breaker_advisories=replace(self.clean.breaker_advisories, value=advisory),
-                )
                 with (
-                    patch.object(authority, "probe_store_db", side_effect=[self.clean, after]),
+                    patch.object(authority, "probe_store_db", side_effect=[self.clean, snap(units, advisory)]),
                     patch.object(authority, "run_scripted_session") as run,
                 ):
                     result = self.execute(authority._run_friction_breaker_slot, self.client(), unit)
                 self.assertEqual(run.call_count, count)
                 self.assertEqual(result["passed"], units == 2)
                 self.assertEqual(result["d10_delta"]["breaker_advisories"], advisory)
+
+        schedules = (
+            ("G04-03", [(1, 0), (1, 0), (2, 0), (2, 0), (3, 1)], True),
+            ("G04-03", [(1, 0), (1, 0), (2, 1), (2, 1), (3, 1)], False),  # tripped too early on turn 3
+            ("G04-04", [(1, 0), (2, 1)], True),
+            ("G04-04", [(1, 1), (2, 1)], False),  # tripped too early on turn 1
+            ("G04-05", [(1, 0), (2, 1), (2, 2)], True),
+            ("G04-05", [(1, 1), (2, 1), (2, 2)], False),  # tripped too early on turn 1
+            ("G04-05", [(1, 0), (2, 1), (2, 1)], False),  # lost after clean turn 3
+        )
+        for selector, per_turn, expected_pass in schedules:
+            with self.subTest(selector=selector, per_turn=per_turn):
+                unit = self.units[selector]
+                probes = [self.clean, *(snap(u, a) for u, a in per_turn)]
+                with (
+                    patch.object(authority, "probe_store_db", side_effect=probes) as probe_mock,
+                    patch.object(authority, "run_scripted_session") as run,
+                ):
+                    result = self.execute(authority._run_friction_breaker_slot, self.client(), unit)
+                self.assertEqual(run.call_count, len(per_turn))
+                self.assertEqual(probe_mock.call_count, len(per_turn) + 1)
+                self.assertEqual(result["passed"], expected_pass, result["divergences"])
 
     def test_search_projection_cannot_supply_read_proof_and_keeps_saved_digests(self):
         client = self.client()
