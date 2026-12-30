@@ -535,13 +535,36 @@ func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
 
 func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *testing.T) {
 	dir := t.TempDir()
-	dupPath := filepath.Join(dir, "dup.json")
-	dupBody := `{"vocabularies":{"tools":{"delegate_dispatch":["read"],"\u0064elegate_dispatch":["task"]}}}`
-	if err := os.WriteFile(dupPath, []byte(dupBody), 0o600); err != nil {
-		t.Fatalf("write dup retirements: %v", err)
-	}
-	if _, err := loadToolRetirements(dupPath); err == nil || !strings.Contains(err.Error(), "delegate_dispatch") {
-		t.Fatalf("expected duplicate key error, got %v", err)
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantKey string
+	}{
+		{
+			name:    "duplicate_tool_key",
+			body:    `{"vocabularies":{"tools":{"delegate_dispatch":["read"],"\u0064elegate_dispatch":["task"]}}}`,
+			wantKey: "delegate_dispatch",
+		},
+		{
+			name:    "duplicate_vocabularies_key",
+			body:    `{"vocabularies":{"tools":{"delegate_dispatch":["read"]}},"vocabularies":{"tools":{"delegate_status":["pack_board"]}}}`,
+			wantKey: "vocabularies",
+		},
+		{
+			name:    "duplicate_tools_key",
+			body:    `{"vocabularies":{"tools":{"delegate_dispatch":["read"]},"tools":{"delegate_status":["pack_board"]}}}`,
+			wantKey: "tools",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dupPath := filepath.Join(dir, tc.name+".json")
+			if err := os.WriteFile(dupPath, []byte(tc.body), 0o600); err != nil {
+				t.Fatalf("write dup retirements: %v", err)
+			}
+			if _, err := loadToolRetirements(dupPath); err == nil || !strings.Contains(err.Error(), tc.wantKey) {
+				t.Fatalf("expected duplicate key error mentioning %q, got %v", tc.wantKey, err)
+			}
+		})
 	}
 
 	okPath := filepath.Join(dir, "ok.json")
