@@ -91,7 +91,7 @@ func TestTabulaZipBombRejectedBeforeWorker(t *testing.T) {
 	}
 }
 
-func TestBuiltInWorkerTimeoutIsKillableAndCleansStaging(t *testing.T) {
+func TestBuiltInWorkerCancellationIsKillableAndCleansStaging(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("TMP", tmp)
