@@ -35,14 +35,18 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 	testutil.FailErr(t, "canonical folder", err)
 	var rootIDs []string
 	rootAt := map[string]string{}
+	var betaDir string
 	for _, root := range project.Roots {
 		dir, err := scan.CanonicalPath(root.Path)
 		testutil.FailErr(t, "canonical root folder", err)
 		rootIDs = append(rootIDs, root.ID)
 		rootAt[dir] = root.ID
+		if dir != alphaDir {
+			betaDir = dir
+		}
 	}
-	if len(rootIDs) != 2 {
-		t.Fatalf("project roots = %v, want alpha and beta", rootIDs)
+	if len(rootIDs) != 2 || betaDir == "" {
+		t.Fatalf("project roots = %v (alpha=%q beta=%q), want alpha and beta", rootIDs, alphaDir, betaDir)
 	}
 
 	// Every query runs in both roots and once for the session.
@@ -82,6 +86,9 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 				joinsWant(t, what+" passes", sorted(got[db+" pass"]), sorted(want.passes)...)
 				joinsWant(t, what+" current", got[db+" current"], want.current...)
 				joinsWant(t, what+" latest", got[db+" latest"], want.latest...)
+				if len(got[db+" roots"]) != len(want.passes) {
+					t.Errorf("%s required_roots rows = %d, want %d", what, len(got[db+" roots"]), len(want.passes))
+				}
 				for _, raw := range got[db+" roots"] {
 					var required []struct {
 						RootID      string `json:"root_id"`
@@ -114,14 +121,15 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 		passes: []string{first + "|running|0"}, latest: []string{first + "|0"}, session: []string{first + "|running|0|0|1"},
 	})
 	scanned = append(scanned, r.run.h.SettleNextScan(t, first, wiring.FoundIn).CanonicalPath)
+	if !slices.Equal(sorted(scanned), sorted([]string{alphaDir, betaDir})) {
+		t.Fatalf("settled scan roots = %v, want [%s %s]", scanned, alphaDir, betaDir)
+	}
 	for _, got := range read("both roots settled", standing{
 		passes: []string{first + "|settled|1"}, current: []string{first}, latest: []string{first + "|1"}, session: []string{first + "|settled|1|1|1"},
 	}) {
 		alpha, beta := got["main found"], got["db1 found"]
-		if len(alpha) != 1 || len(beta) != 1 || !slices.Equal(sorted(slices.Concat(alpha, beta)), sorted([]string{"in " + scanned[0], "in " + scanned[1]})) {
-			t.Errorf("findings by root = %q and %q, want one from each of %q", alpha, beta, scanned)
-		}
 		joinsWant(t, "alpha's finding", alpha, "in "+alphaDir)
+		joinsWant(t, "beta's finding", beta, "in "+betaDir)
 	}
 
 	// An unchanged folder has nothing new to scan.
