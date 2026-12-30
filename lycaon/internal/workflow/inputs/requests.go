@@ -264,6 +264,14 @@ type Requests struct {
 func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, manifest workflowdef.Manifest, response string) (*api.WorkflowRun, error) {
 	storedResponse := m.ScreenRequest(ctx, sessionID, response)
 	phaseWasActive := false
+	beforeVars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	expectedSeq := 0
+	if beforeState, ok := runstate.RequestStateFromVars(beforeVars); ok && beforeState.Sequence > 0 {
+		expectedSeq = beforeState.Sequence
+	}
 	target := answerTarget{phase: run.CurrentPhase, key: runstate.WorkflowRequestFeedbackID}
 	var messageID string
 	var card *api.Message
@@ -274,11 +282,17 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 		if err := target.check(ctx, current, vars); err != nil {
 			return nil, false, err
 		}
+		if current.Revision != run.Revision {
+			return nil, false, fmt.Errorf("%w: workflow run %s changed from revision %d to %d", runstate.ErrRevisionConflict, current.ID, run.Revision, current.Revision)
+		}
 		if !runstate.RequestPending(vars) {
 			return nil, false, runstate.ErrFeedbackNotPending
 		}
 		messageID = runstate.FeedbackMessageID(vars, target.key)
 		state, _ := runstate.RequestStateFromVars(vars)
+		if expectedSeq > 0 && (state == nil || state.Sequence != expectedSeq) {
+			return nil, false, runstate.ErrFeedbackNotPending
+		}
 		sequence := 1
 		if state != nil && state.Sequence > 0 {
 			sequence = state.Sequence

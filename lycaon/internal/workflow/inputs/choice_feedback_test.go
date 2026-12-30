@@ -318,3 +318,62 @@ func TestChatAnswerWithoutRevisionStillResolves(t *testing.T) {
 		t.Fatalf("phase = %q, want done", after.CurrentPhase)
 	}
 }
+
+func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "request-race-flow",
+		Version: "1.0.0",
+		Request: &workflowdef.ManifestRequest{
+			Cadence:  workflowdef.RequestCadenceEachTurn,
+			Question: "What should we work on next?",
+		},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", CompleteWhen: "orchestration_complete"},
+		},
+	})
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"request-race-flow@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	// Open request sequence 1.
+	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
+	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+
+	// Between reading the run and locking Vars.Stamp, request 1 is answered and request 2 opens.
+	origRuns := mgr.Feedback.Runs
+	advanced := false
+	mgr.Feedback.Runs = &interceptRunsRepo{
+		RunsRepository: origRuns,
+		afterGet: func() {
+			if advanced {
+				return
+			}
+			advanced = true
+			_, stampErr := mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+				vars = runstate.SetFeedbackResponse(vars, runstate.WorkflowRequestFeedbackID, "first answer")
+				vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "first answer", "answer", 1, true)
+				vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusPending, "", "", 2, true)
+				vars = runstate.SetFeedbackPending(vars, runstate.WorkflowRequestFeedbackID, manifest.Request.Question)
+				return vars, true, nil
+			})
+			testutil.FailErr(t, "advance request to sequence 2", stampErr)
+		},
+	}
+
+	// An answer to request 1 (without expected revision) must not be stored onto request 2.
+	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "stale answer for seq 1")
+	if !errors.Is(err, runstate.ErrRevisionConflict) && !errors.Is(err, runstate.ErrFeedbackNotPending) {
+		t.Fatalf("ResolveUserFeedback for superseded request err = %v, want ErrRevisionConflict or ErrFeedbackNotPending", err)
+	}
+	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars after stale request answer", err)
+	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
+	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusPending {
+		t.Fatalf("request state after refused stale answer = %+v (ok=%v), want pending sequence 2", stateAfter, ok)
+	}
+}
