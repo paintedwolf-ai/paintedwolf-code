@@ -34,9 +34,20 @@ function mockClient(
 function grant(
   overrides: Partial<ApprovalGrant> & { id: string },
 ): ApprovalGrant {
+  const scope = overrides.scope ?? "project";
+  const reach: ApprovalGrant["reach"] =
+    overrides.reach ??
+    (scope === "chat"
+      ? "chat"
+      : scope === "project"
+        ? "project"
+        : overrides.project_id
+          ? "project"
+          : "all_projects");
   return {
     title: overrides.title ?? "Allow read for this project",
-    scope: overrides.scope ?? "project",
+    scope,
+    reach,
     category: overrides.category ?? "tool",
     subject: overrides.subject ?? subjectOf("read"),
     coverage: overrides.coverage ?? "the read tool",
