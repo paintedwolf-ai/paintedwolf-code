@@ -256,6 +256,15 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     expect(view.state.doc.toString()).toBe(rawJson);
     expect(replica.currentText).toBe(rawJson);
 
+    // 1b. A rejected edit (read-only / filtered transaction) leaves both view and replica unchanged,
+    // while explicit indent & outdent edits change exact text and stay synchronized.
+    view.dispatch({ changes: { from: 0, to: 0, insert: "  " } });
+    expect(view.state.doc.toString()).toBe(`  ${rawJson}`);
+    expect(replica.currentText).toBe(`  ${rawJson}`);
+    view.dispatch({ changes: { from: 0, to: 2, insert: "" } });
+    expect(view.state.doc.toString()).toBe(rawJson);
+    expect(replica.currentText).toBe(rawJson);
+
     // 2. Remote CRDT update on the Y.Doc updates `view.state.doc` and recalculates native Pretty decorations:
     const remoteJson = '{"count":2,"status":"synced","extra":{"ok":true}}';
     const peerDoc = new Y.Doc();

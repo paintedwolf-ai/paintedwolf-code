@@ -224,54 +224,59 @@ describe("checkout scope and stale completion guards", () => {
     expect(projectFilesState("proj-b").order).toEqual([]);
   });
 
-  it("aborts saveToActiveCheckout when session, client, or live destination checkout switches during lookup", async () => {
-    let activeSession = "sess-a";
-    let saveError: string | null = null;
-    const lookup = deferred<{ sha256: string; encoding: "utf-8" }>();
-    const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
-    let activeClient: ReturnType<typeof stubClient> = stubClient({
-      getProjectSource: vi.fn(() => lookup.promise),
-      createProjectSourceEntry: vi.fn(),
-      replaceProjectSource,
-    });
+  it.each(["session", "client", "checkout"] as const)(
+    "aborts saveToActiveCheckout when %s switches alone during lookup",
+    async (changed) => {
+      let activeSession = "sess-a";
+      let saveError: string | null = null;
+      const lookup = deferred<{ sha256: string; encoding: "utf-8" }>();
+      const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
+      let activeClient: ReturnType<typeof stubClient> = stubClient({
+        getProjectSource: vi.fn(() => lookup.promise),
+        createProjectSourceEntry: vi.fn(),
+        replaceProjectSource,
+      });
 
-    const key = openFilesBuffer("proj-a", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/a.ts",
-      worktreeId: "wt-old",
-      intent: "permanent",
-    });
-    setFilesStore("proj-a", (state) => {
-      state.rootCheckouts.r1 = { path: "/repo-wt-1", worktreeId: "wt-1", branchId: "worktree:wt-1" };
-    });
-    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "draft-v1"));
-    applyFilesBufferDraft("proj-a", key, "draft-v1");
+      const key = openFilesBuffer("proj-a", {
+        rootId: "r1",
+        rootLabel: "repo",
+        path: "src/a.ts",
+        worktreeId: "wt-old",
+        intent: "permanent",
+      });
+      setFilesStore("proj-a", (state) => {
+        state.rootCheckouts.r1 = { path: "/repo-wt-1", worktreeId: "wt-1", branchId: "worktree:wt-1" };
+      });
+      applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "draft-v1"));
+      applyFilesBufferDraft("proj-a", key, "draft-v1");
 
-    const commands = createFileDocumentCommands({
-      projectId: () => "proj-a",
-      client: () => activeClient,
-      sourceSessionId: () => activeSession,
-      state: () => projectFilesState("proj-a"),
-      versionForBuffer: () => null,
-      refreshScopeMarks: async () => undefined,
-      setSaveError: (msg) => {
-        saveError = msg;
-      },
-    });
+      const commands = createFileDocumentCommands({
+        projectId: () => "proj-a",
+        client: () => activeClient,
+        sourceSessionId: () => activeSession,
+        state: () => projectFilesState("proj-a"),
+        versionForBuffer: () => null,
+        refreshScopeMarks: async () => undefined,
+        setSaveError: (msg) => {
+          saveError = msg;
+        },
+      });
 
-    const pending = commands.saveToActiveCheckout(key);
-    activeSession = "sess-b";
-    activeClient = stubClient();
-    setFilesStore("proj-a", (state) => {
-      state.rootCheckouts.r1 = { path: "/repo-wt-2", worktreeId: "wt-2", branchId: "worktree:wt-2" };
-    });
-    lookup.resolve({ sha256: "s1", encoding: "utf-8" });
+      const pending = commands.saveToActiveCheckout(key);
+      if (changed === "session") activeSession = "sess-b";
+      if (changed === "client") activeClient = stubClient();
+      if (changed === "checkout") {
+        setFilesStore("proj-a", (state) => {
+          state.rootCheckouts.r1 = { path: "/repo-wt-2", worktreeId: "wt-2", branchId: "worktree:wt-2" };
+        });
+      }
+      lookup.resolve({ sha256: "s1", encoding: "utf-8" });
 
-    expect(await pending).toBeNull();
-    expect(replaceProjectSource).not.toHaveBeenCalled();
-    expect(saveError).toBeNull();
-  });
+      expect(await pending).toBeNull();
+      expect(replaceProjectSource).not.toHaveBeenCalled();
+      expect(saveError).toBeNull();
+    },
+  );
 
   it("scopes renameSourcePath retargeting to the root checkout, leaves siblings untouched on primary rename, and never relocates siblings on unknown-checkout retry", async () => {
     openFilesBuffer("p1", {
@@ -476,11 +481,13 @@ describe("checkout scope and stale completion guards", () => {
   });
 
   it("drops late observeEditorDocument result when same key was closed and reopened", async () => {
+    const observe = deferred<{ id: string; revision: number; base_sha256: string; diverged: boolean }>();
+    const observeSpy = vi.fn(() => observe.promise);
     const cleanup = configureEditorDocuments(
       "p1",
       () =>
         stubClient({
-          observeEditorDocument: vi.fn(async () => undefined),
+          observeEditorDocument: observeSpy as never,
         }),
       () => undefined,
       {
@@ -498,6 +505,7 @@ describe("checkout scope and stale completion guards", () => {
         intent: "permanent",
       });
       const firstOpening = { ...projectFilesState("p1").byKey[key]! };
+      const pending = observeEditorDocument("p1", firstOpening);
       void closeFilesBuffer("p1", key);
       openFilesBuffer("p1", {
         rootId: "r1",
@@ -506,7 +514,9 @@ describe("checkout scope and stale completion guards", () => {
         documentId: "doc-2",
         intent: "permanent",
       });
-      expect(await observeEditorDocument("p1", firstOpening)).toBeNull();
+      observe.resolve({ id: "doc-1", revision: 2, base_sha256: "sha-2", diverged: true });
+      expect(await pending).toBeNull();
+      expect(projectFilesState("p1").byKey[key]?.documentId).toBe("doc-2");
     } finally {
       cleanup();
     }

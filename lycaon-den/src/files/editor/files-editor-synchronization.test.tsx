@@ -104,6 +104,13 @@ describe("collaborative editor synchronization", () => {
     expect(fixture.buffer).not.toHaveProperty("draft");
     expect(fixture.buffer.dirty).toBe(true);
     expect(updated).toHaveBeenCalledOnce();
+
+    // A later peer update arrives with a higher revision while local unsent typing remains dirty.
+    fixture.live = "peer update + local typing";
+    fixture.listener({ ...snapshot(), revision: 3, localGeneration: 3, dirty: true });
+    expect(fixture.buffer.content).toEqual({ state: "document", generation: 3 });
+    expect(fixture.buffer.dirty).toBe(true);
+    expect(updated).toHaveBeenCalledTimes(2);
     rendered.unmount();
   });
 
