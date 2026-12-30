@@ -39,6 +39,7 @@ describe("chat content navigation", () => {
     const entry = f.editor.reader.document.at(position);
     expect(entry?.slot.index).toBe(100);
     expect(position-entry!.from).toBe(4);
+    expect(f.editor.reader.view.scrollDOM.scrollLeft).toBe(0);
     expect(f.error).not.toHaveBeenCalled();
   });
 

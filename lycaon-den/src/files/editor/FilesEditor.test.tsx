@@ -134,6 +134,11 @@ describe("FilesEditor", () => {
     setBuffer({ ...loaded, editorSynchronization: "pending" });
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
     setBuffer({ ...loaded, editorSynchronization: "error", editorEditingBlock: "storage" });
+    flush();
+    expect(screen.getByTestId("files-editor-mode").getAttribute("data-editor-identity")).toBe("editing-paused");
+    setBuffer({ ...loaded, editorSynchronization: "accepted", editorEditingBlock: undefined });
+    flush();
+    expect(document.querySelector(".den-files-editor__status")?.getAttribute("data-editor-identity")).toBe("editing");
   });
 
   it("can start the same markdown editor in preview mode", async () => {

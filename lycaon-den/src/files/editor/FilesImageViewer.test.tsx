@@ -58,13 +58,19 @@ describe("FilesImageViewer workspace binding", () => {
 
   it("keeps the decoded image painted until refreshed bytes are decoded", async () => {
     const pending: Decode[] = [];
+    let releaseSecondDecode!: () => void;
+    let decodeCall = 0;
     class Decode {
       onload?: () => void;
       onerror?: () => void;
       naturalWidth = 100;
       naturalHeight = 50;
       set src(_value: string) { pending.push(this); }
-      decode() { return Promise.resolve(); }
+      decode() {
+        decodeCall++;
+        if (decodeCall === 1) return Promise.resolve();
+        return new Promise<void>((resolve) => { releaseSecondDecode = resolve; });
+      }
     }
     let serial = 0;
     vi.stubGlobal("Image", Decode);
@@ -87,7 +93,12 @@ describe("FilesImageViewer workspace binding", () => {
       size_bytes: 100, mime: "image/png",
     });
     await waitFor(() => expect(pending).toHaveLength(2));
-    expect(screen.getByTestId("files-image-img")).toBe(image);
+    pending[1]!.onload?.();
+    await Promise.resolve();
+    // While second decode is still pending, the first decoded image stays painted.
+    expect(screen.getByTestId("files-image-img").getAttribute("src")).toBe("blob:image-1");
+    releaseSecondDecode();
+    await waitFor(() => expect(screen.getByTestId("files-image-img").getAttribute("src")).toBe("blob:image-2"));
     expect(image.getAttribute("src")).toBe("blob:image-1");
     expect(screen.queryByTestId("files-image-loading")).toBeNull();
     pending[1]!.onload?.();

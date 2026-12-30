@@ -579,6 +579,32 @@ it("keeps select-all copy and handle.content aligned with the still-painted dele
   expect(secondContent).toHaveBeenLastCalledWith("after");
 });
 
+it("reports a refused clipboard copy as a notice without poisoning the reader comparison error", async () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  const f = fixture("line one\nline two\n", "line one\nline two\n");
+  render(() => <SourceReader projectId="project" access={f.access} path="example.ts" />);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("line one"));
+
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+  const writeText = vi.fn(async () => { throw new Error("clipboard denied"); });
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    editor.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent);
+    await waitFor(() => {
+      const notices = [...store.index().values()].flat();
+      expect(notices.some((n) => n.code === "clipboard_write_failed")).toBe(true);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("source-reader").textContent).toContain("line one");
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    registerNoticePublisher(null);
+  }
+});
+
 it("clears painted source on failed replacement after a real selection and positive copy control", async () => {
   const store = createNoticeStore();
   registerNoticePublisher(store);

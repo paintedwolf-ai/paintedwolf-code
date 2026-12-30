@@ -87,11 +87,11 @@ describe("runSelectionVerbAction revision refusal", () => {
     const fakeView = { state, dispatch: vi.fn() } as unknown as EditorView;
     const onHunkReview = vi.fn();
     const onError = vi.fn();
-    const invokeCommand = vi.fn(async (_commandId: string, body: { context?: { document_revision?: number } }) => {
+    const invokeSessionCommand = vi.fn(async (_sessionId: string, _commandId: string, body: { context?: { document_revision?: number } }) => {
       if (body.context?.document_revision === undefined) {
-        throw new Error("Document revision is required to edit this file.");
+        return { status: "failed" as const, error: { message: "Document revision is required to edit this file." } };
       }
-      return { ok: true, message_id: "msg-1" };
+      return { status: "succeeded" as const, message_id: "msg-1" };
     });
     const client = stubClient({
       listProjectSourceSymbols: vi.fn(async () => ({ sha256: "sha-1", symbols: [] })),
@@ -110,7 +110,7 @@ describe("runSelectionVerbAction revision refusal", () => {
         binary: false,
         size_bytes: 17,
       })),
-      invokeCommand: invokeCommand as never,
+      invokeSessionCommand: invokeSessionCommand as never,
     });
 
     const ctx: EditorActionContext = {
@@ -134,8 +134,8 @@ describe("runSelectionVerbAction revision refusal", () => {
 
     await runSelectionVerbAction(ctx, { verb: selectionVerbById("document") });
 
-    expect(invokeCommand).toHaveBeenCalledTimes(1);
-    expect(invokeCommand.mock.calls[0]?.[1]?.context?.document_revision).toBeUndefined();
+    expect(invokeSessionCommand).toHaveBeenCalledTimes(1);
+    expect(invokeSessionCommand.mock.calls[0]?.[2]?.context?.document_revision).toBeUndefined();
     expect(onHunkReview).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalledWith("Document revision is required to edit this file.");
   });
