@@ -13,11 +13,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type recordedByteRead struct {
+	project string
+	session string
+	docID   string
+	source  documentcore.ReadSource
+	start   int64
+	end     int64
+}
+
 type commandDraftReader struct {
 	EditorDocuments
-	doc   EditorDocumentText
-	whole int
-	spans []documentcore.LineSpan
+	doc       EditorDocumentText
+	whole     int
+	byteReads []recordedByteRead
+	spans     []documentcore.LineSpan
 }
 
 func (r *commandDraftReader) ReadPinnedDocument(_ context.Context, project, document string, revision int64) (EditorDocumentText, error) {
@@ -29,7 +39,15 @@ func (r *commandDraftReader) ReadPinnedDocument(_ context.Context, project, docu
 
 func (r *commandDraftReader) RememberAgentRead(string, string, EditorDocumentText) { r.whole++ }
 
-func (*commandDraftReader) RememberAgentReadBytes(string, string, EditorDocumentText, documentcore.ReadSource, int64, int64) {
+func (r *commandDraftReader) RememberAgentReadBytes(project, session string, doc EditorDocumentText, source documentcore.ReadSource, start, end int64) {
+	r.byteReads = append(r.byteReads, recordedByteRead{
+		project: project,
+		session: session,
+		docID:   doc.ID,
+		source:  source,
+		start:   start,
+		end:     end,
+	})
 }
 
 func (r *commandDraftReader) RememberAgentReadSpans(_ string, _ string, _ EditorDocumentText, spans []documentcore.LineSpan) {
@@ -44,13 +62,14 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 		delivered  []byte
 		diskDigest string
 		wantWhole  int
+		wantBytes  int
 		wantSpans  int
 	}{
-		{"whole draft", "7", draft, textfile.SHA256(draft), 1, 0},
-		{"complete prefix line", "7", []byte("first line\n"), textfile.SHA256(draft), 0, 1},
-		{"screened output", "7", []byte("first line\n***********"), textfile.SHA256(draft), 0, 0},
-		{"different revision", "5", draft, textfile.SHA256(draft), 0, 0},
-		{"different content digest", "7", draft, textfile.SHA256([]byte("other")), 0, 0},
+		{"whole draft", "7", draft, textfile.SHA256(draft), 1, 0, 0},
+		{"complete prefix line", "7", []byte("first line\n"), textfile.SHA256(draft), 0, 1, 1},
+		{"screened output", "7", []byte("first line\n***********"), textfile.SHA256(draft), 0, 0, 0},
+		{"different revision", "5", draft, textfile.SHA256(draft), 0, 0, 0},
+		{"different content digest", "7", draft, textfile.SHA256([]byte("other")), 0, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := &commandDraftReader{doc: EditorDocumentText{
@@ -70,9 +89,27 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 				SourceEndByte: int64(len(tc.delivered)), OutputEndByte: int64(len(tc.delivered)),
 			}
 			RememberCommandSourceDelivery(t.Context(), tcCtx, memory, mapping, tc.delivered)
-			if reader.whole != tc.wantWhole || len(reader.spans) != tc.wantSpans {
-				t.Fatalf("delivery credited %d whole reads and %v spans, want %d whole and %d spans",
-					reader.whole, reader.spans, tc.wantWhole, tc.wantSpans)
+			if reader.whole != tc.wantWhole || len(reader.byteReads) != tc.wantBytes || len(reader.spans) != tc.wantSpans {
+				t.Fatalf("delivery credited %d whole reads, %d byte reads, and %v spans, want %d whole, %d byte reads, and %d spans",
+					reader.whole, len(reader.byteReads), reader.spans, tc.wantWhole, tc.wantBytes, tc.wantSpans)
+			}
+			if len(reader.byteReads) > 0 {
+				wantRead := recordedByteRead{
+					project: "fixture-project",
+					session: "fixture-session",
+					docID:   "fixture-document",
+					source: documentcore.ReadSource{
+						ID:             "document:fixture-document",
+						SHA256:         textfile.SHA256(draft),
+						Representation: string(toolcontract.OriginalEncodedBytes),
+						Bytes:          int64(len(draft)),
+					},
+					start: 0,
+					end:   int64(len(tc.delivered)),
+				}
+				if reader.byteReads[0] != wantRead {
+					t.Fatalf("credited byte read = %+v, want %+v", reader.byteReads[0], wantRead)
+				}
 			}
 			if len(reader.spans) > 0 && reader.spans[0] != (documentcore.LineSpan{StartLine: 1, EndLine: 1}) {
 				t.Fatalf("credited prefix span = %+v, want line 1", reader.spans[0])
