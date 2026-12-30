@@ -580,11 +580,17 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	inputs := d.run.nativeArguments(review.Arguments(), operationDef.Facts().Contract, autoLoopback)
 	expectedMode := prepared.Mode
 	var disclosed *NativePrepared
+	var ownedReleases []func()
 	defer func() {
-		if disclosed != nil && disclosed.Release != nil {
-			disclosed.Release()
+		for i := len(ownedReleases) - 1; i >= 0; i-- {
+			ownedReleases[i]()
 		}
 	}()
+	ownRelease := func(rel func()) {
+		if rel != nil {
+			ownedReleases = append(ownedReleases, sync.OnceFunc(rel))
+		}
+	}
 	stage := toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values(), DatabaseBatch: prepared.DatabaseBatch}
 	if spec.SessionDatabases {
 		stage.CommandLine = (lycexec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:]}).CommandLine()
@@ -613,10 +619,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err != nil {
 					return toolexecution.PreparedNativeEffect{}, err
 				}
+				ownRelease(actual.Release)
 				if err := checkPhysicalTargets(frame, actual.Review.PathTargets); err != nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
@@ -627,52 +631,31 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				actualMode = mode
 			}
 			if err := d.checkPreparedPolicy(ctx, admitted, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
-				if disclosed == nil && actual.Release != nil {
-					actual.Release()
-				}
 				return toolexecution.PreparedNativeEffect{}, err
 			}
 			if actual.DatabaseBatch != prepared.DatabaseBatch {
-				if disclosed == nil && actual.Release != nil {
-					actual.Release()
-				}
 				return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native database batch changed after approval")
 			}
 			if prepared.DeferredSource && disclosed == nil && !reflect.DeepEqual(actual.Review.PathTargets, review.PathTargets) {
 				prior := actual.Review
 				prior.PathTargets = review.PathTargets
 				if !reflect.DeepEqual(prior, review) || !slices.Equal(actual.LoopbackPorts, prepared.LoopbackPorts) || actual.Tool != prepared.Tool || actual.Command != prepared.Command {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native source binding changed after approval")
 				}
 				for _, target := range review.PathTargets {
 					if !slices.Contains(actual.Review.PathTargets, target) {
-						if actual.Release != nil {
-							actual.Release()
-						}
 						return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native source removed an approved path target")
 					}
 				}
 				newMode := selectEffectMode(spec, actual.Mode)
 				newBound, bindErr := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, newMode, d.effects.effectSet(ctx, spec, newMode, request))
 				if bindErr != nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, bindErr
 				}
 				if actual.RecordSourceRead == nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, fmt.Errorf("deferred native source has no revision recorder")
 				}
 				if err := actual.RecordSourceRead(ctx); err != nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				disclosed = &actual
@@ -685,9 +668,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native binding changed after approval")
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, CheckAdmission: actual.CheckAdmission, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				if disclosed == nil && actual.Release != nil {
-					defer actual.Release()
-				}
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}

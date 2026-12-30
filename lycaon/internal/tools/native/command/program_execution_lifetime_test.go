@@ -100,12 +100,17 @@ func TestRecordedProgramSetupFailureReleasesPlanOnce(t *testing.T) {
 }
 
 // failingWaits refuses to record a wait once the program has written file.
-type failingWaits struct{ file string }
+type failingWaits struct {
+	file     string
+	sentinel error
+	injected *atomic.Bool
+}
 
 func (w failingWaits) Block(ctx context.Context, _ commandprogram.WaitState) (func(), error) {
 	for {
 		if _, err := os.Stat(w.file); err == nil {
-			return nil, errors.New("wait not recorded")
+			w.injected.Store(true)
+			return nil, w.sentinel
 		}
 		select {
 		case <-ctx.Done():
@@ -125,14 +130,28 @@ func TestAStageTheHostCannotWaitForStillReports(t *testing.T) {
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "find home", err)
 	outside := filepath.Join(home, ".paintedwolf-refused-"+filepath.Base(t.TempDir()))
+	t.Cleanup(func() { _ = os.Remove(outside) })
+	sentinel := errors.New("wait not recorded")
+	var injected atomic.Bool
 	evaluate := f.Runtime.Evaluate
 	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
-		ports.Waits = failingWaits{file: marker}
+		ports.Waits = failingWaits{file: marker, sentinel: sentinel, injected: &injected}
 		return evaluate(ctx, plan, ports)
 	}
 	var effects tools.ToolInvocationOut
 	f.Configure = func(tc *tools.ToolContext) { effects = tools.ToolInvocationOut{}; tc.Effects.Out = &effects }
-	_, _ = f.call(t, t.Context(), "timeout 60 external -- /bin/sh -c 'printf no > \"$1\"; printf x > \"$2\"; sleep 60' sh "+outside+" "+marker)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	_, callErr := f.call(t, ctx, "timeout 60 external -- /bin/sh -c 'printf no > \"$1\"; printf x > \"$2\"; sleep 60' sh "+outside+" "+marker)
+	if callErr == nil {
+		t.Fatal("expected failed outcome when host wait registration fails")
+	}
+	if !injected.Load() {
+		t.Fatal("wait refusal fault was never injected")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("stage never reached marker before wait refusal: %v", err)
+	}
 	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
 		t.Fatalf("the boundary let the write through: %v", err)
 	}
@@ -140,8 +159,88 @@ func TestAStageTheHostCannotWaitForStillReports(t *testing.T) {
 	if !seen.Applied || seen.Refusals.Witness == "" {
 		t.Fatalf("the stopped stage reported nothing: %+v", seen)
 	}
-	if seen.Refusals.Witness == confine.WitnessKernel && len(seen.Refusals.Refusals) == 0 {
-		t.Fatalf("a complete report misses the refused write: %+v", seen.Refusals)
+	if seen.Refusals.Witness == confine.WitnessKernel {
+		if reports := countStageReports(outside, seen.Refusals, seen.GitTransports); reports.refusals == 0 {
+			t.Fatalf("a complete report misses the refused write to %s: %+v", outside, seen.Refusals)
+		}
+	}
+}
+
+func TestInvokeNativeReleasesPreparationOnBindingChangeAndAdmissionRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{"binding changed after approval", "binding_change"},
+		{"admission refusal after prepare", "admission_refusal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prepared, released atomic.Int32
+			var memory *toolcontract.ProgramMemory
+			f := &programFixture{programtest.New(t, programtest.Options{
+				Natives: func(string) map[string]command.NativeOperation {
+					return map[string]command.NativeOperation{
+						"head": {
+							Tool: "read",
+							Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+								callNum := prepared.Add(1)
+								var releaseMem func()
+								if memory != nil {
+									var err error
+									releaseMem, err = memory.Reserve(ctx, 1024)
+									if err != nil {
+										return command.NativePrepared{}, err
+									}
+								}
+								cmdName := "head"
+								if tc.mode == "binding_change" && callNum > 1 {
+									cmdName = "head-changed"
+								}
+								var checkAdmission func(context.Context) error
+								if tc.mode == "admission_refusal" {
+									checkAdmission = func(context.Context) error { return errors.New("admission refused") }
+								}
+								return command.NativePrepared{
+									Tool:           "read",
+									Command:        cmdName,
+									Review:         commandprogram.ArgvReview{Command: cmdName},
+									CheckAdmission: checkAdmission,
+									Release: func() {
+										released.Add(1)
+										if releaseMem != nil {
+											releaseMem()
+										}
+									},
+									Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+										return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+									},
+								}, nil
+							},
+						},
+					}
+				},
+			})}
+			owners := f.Runtime.Owners
+			f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				memory = mem
+				return owners(tc, paths, mem, admission)
+			}
+			_, err := f.call(t, t.Context(), "printf 'x\\n' | head -n 1")
+			if err == nil {
+				t.Fatalf("%s: expected error", tc.name)
+			}
+			if prepared.Load() < 2 {
+				t.Fatalf("%s: prepared=%d, want at least 2 (preflight + reviewed)", tc.name, prepared.Load())
+			}
+			if released.Load() != prepared.Load() {
+				t.Fatalf("%s: released=%d != prepared=%d (preparation leaked)", tc.name, released.Load(), prepared.Load())
+			}
+			if memory != nil {
+				if used := memory.InUse(); used.Working != 0 || used.State != 0 {
+					t.Fatalf("%s: memory in use after failure = %+v, want 0", tc.name, used)
+				}
+			}
+		})
 	}
 }
 
