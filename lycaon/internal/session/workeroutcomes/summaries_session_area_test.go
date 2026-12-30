@@ -16,10 +16,6 @@ import (
 
 type stubSummaryLimits struct{}
 
-func (stubSummaryLimits) Compaction(context.Context, *api.Session) compaction.CompactionConfig {
-	return compaction.DefaultCompactionConfig()
-}
-
 func (stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) (int, error) {
 	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars, nil
 }
