@@ -246,7 +246,7 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 		return nil
 	}
 	if reason == "" {
-		reason = TerminationReasonFromContext(ctx, TerminationStoppedByUser)
+		reason = TerminationReasonFromContext(ctx, TerminationStopped)
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()

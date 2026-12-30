@@ -410,8 +410,10 @@ func TestSealedCaptureTimeoutDependsOnWhichEventWon(t *testing.T) {
 			synctest.Wait()
 			go func() {
 				// Hold the final read across both the budget and the pre-stop screen.
-				time.Sleep(3 * DefaultPTYIdle)
-				if !timeout {
+				if timeout {
+					time.Sleep(3 * DefaultPTYIdle)
+				} else {
+					time.Sleep(3 * time.Second)
 					proc.screen.Write([]byte("final output\r\n"))
 				}
 				close(proc.ptyOutputDone)
