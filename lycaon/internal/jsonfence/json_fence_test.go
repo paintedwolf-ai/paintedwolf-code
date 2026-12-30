@@ -70,11 +70,15 @@ func TestEnvelopeOnly(t *testing.T) {
 	t.Run("two fenced blocks rejected while tolerant reader keeps both", func(t *testing.T) {
 		t.Parallel()
 		const second = `{"synthesis":"Other.","cited_evidence":[],"cited_urls":[]}`
-		content := "```json\n" + envelope + "\n```\n\n```json\n" + second + "\n```"
-		if jsonfence.EnvelopeOnly(content, valid) {
-			t.Fatal("multiple fenced blocks must not be envelope-only")
+		twoDifferent := "```json\n" + envelope + "\n```\n\n```json\n" + second + "\n```"
+		if jsonfence.EnvelopeOnly(twoDifferent, valid) {
+			t.Fatal("two different fenced blocks must not be envelope-only")
 		}
-		candidates := jsonfence.Candidates(content)
+		twoEqual := "```json\n" + envelope + "\n```\n\n```json\n" + envelope + "\n```"
+		if jsonfence.EnvelopeOnly(twoEqual, valid) {
+			t.Fatal("two equal fenced blocks must not be envelope-only")
+		}
+		candidates := jsonfence.Candidates(twoDifferent)
 		foundFirst, foundSecond := false, false
 		for _, c := range candidates {
 			if c == envelope {
@@ -86,6 +90,14 @@ func TestEnvelopeOnly(t *testing.T) {
 		}
 		if !foundFirst || !foundSecond {
 			t.Fatalf("tolerant reader candidates = %v, want both fenced blocks", candidates)
+		}
+	})
+
+	t.Run("two bare json objects rejected", func(t *testing.T) {
+		t.Parallel()
+		content := envelope + "\n" + envelope
+		if jsonfence.EnvelopeOnly(content, valid) {
+			t.Fatal("two bare JSON objects must not be envelope-only")
 		}
 	})
 }

@@ -13,7 +13,7 @@ import (
 )
 
 // AgentsMDBodyTruncatedMarker is appended when an AGENTS.md body exceeds the inject cap.
-const AgentsMDBodyTruncatedMarker = "\n…[agents_md_truncated]"
+const AgentsMDBodyTruncatedMarker = prompts.AgentsMDBodyTruncatedMarker
 
 // DefaultAgentsMDInjectMaxBodyBytes matches prompt-budgets.yaml agents_md_inject.max_body_bytes.
 const DefaultAgentsMDInjectMaxBodyBytes = 65536
