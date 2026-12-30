@@ -335,11 +335,11 @@ func TestPipelineDrainInvariant_ForegroundCancellation_DetachedDrainCeiling(t *t
 	if maxElapsed := PipelineWaitDelay + 3*time.Second; elapsed > maxElapsed {
 		t.Fatalf("cancelled pipeline with detached holder took %v, want <= %v", elapsed, maxElapsed)
 	}
-	if !errors.Is(runErr, context.Canceled) {
-		t.Fatalf("cancelled pipeline err = %v, want context.Canceled", runErr)
+	if runErr != nil {
+		t.Fatalf("cancelled pipeline err = %v, want nil", runErr)
 	}
-	if res == nil || !res.TimedOut || res.ExitCode == 0 {
-		t.Fatalf("cancelled pipeline res = %+v, want canceled non-zero result", res)
+	if res == nil || res.TimedOut || res.ExitCode == 0 || res.Signal == "" {
+		t.Fatalf("cancelled pipeline res = %+v, want non-timed-out signaled non-zero result", res)
 	}
 
 	// Invariant: Leader reaped.
