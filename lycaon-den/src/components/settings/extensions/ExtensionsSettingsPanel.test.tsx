@@ -646,21 +646,22 @@ describe("ExtensionsSettingsPanel", () => {
 
   it("refetches the open unit detail after Own resolves a conflict", async () => {
     const client = mockClient();
+    const refetchedUnit = vi.fn().mockResolvedValue({
+      id: "workflows/plan",
+      project_disable_allowed: true,
+      kind: "workflows",
+      title: "Plan recipe",
+      status: "owned",
+      winner_pack_id: "acme/extras",
+      content: "from acme/extras",
+      contributions: [
+        { pack_id: "painted-wolf/plan", path: "p", content: "from painted-wolf/plan" },
+        { pack_id: "acme/extras", path: "p", content: "from acme/extras" },
+      ],
+    });
     // Selection resolves the unit to the chosen provider.
     client.updateExtensionUnit = vi.fn().mockImplementation(() => {
-      client.getExtensionUnit = vi.fn().mockResolvedValue({
-        id: "workflows/plan",
-        project_disable_allowed: true,
-    kind: "workflows",
-        title: "Plan recipe",
-        status: "owned",
-        winner_pack_id: "acme/extras",
-        content: "from acme/extras",
-        contributions: [
-          { pack_id: "painted-wolf/plan", path: "p", content: "from painted-wolf/plan" },
-          { pack_id: "acme/extras", path: "p", content: "from acme/extras" },
-        ],
-      });
+      client.getExtensionUnit = refetchedUnit;
       return Promise.resolve({
         view: catalogView({
           units: units.map((u) =>
@@ -689,6 +690,11 @@ describe("ExtensionsSettingsPanel", () => {
     flush();
 
     await waitFor(() => {
+      expect(client.updateExtensionUnit).toHaveBeenCalledWith(
+        "workflows/plan",
+        expect.objectContaining({ owned_by: "acme/extras" }),
+      );
+      expect(refetchedUnit).toHaveBeenCalledWith("workflows/plan", undefined);
       expect(getByTestId("extensions-unit-effective-body").textContent).toContain(
         "from acme/extras",
       );
@@ -1003,6 +1009,7 @@ describe("ExtensionsSettingsPanel", () => {
     // A superseded read settles without replacing the mutation result.
     resolveReload(catalogView({ revision: "rev-3" }));
     await waitFor(() => expect(addFolder.disabled).toBe(false));
+    expect(getByTestId(box.dataset.testid!)).toHaveProperty("checked", false);
   });
 
   it("does not trigger Disk changed reload while another extension mutation is in flight", async () => {
