@@ -178,6 +178,18 @@ func (t *Tracker) RegisterInvalidationSink(sink InvalidationSink) {
 	t.invalidationSinks = append(t.invalidationSinks, sink)
 }
 
+// WatchEpochForRoot implements layeredfs.WatchEpochSnapshotting so readers can
+// capture the root's watch epoch when a read begins, before it finishes.
+func (t *Tracker) WatchEpochForRoot(rootID string) (string, uint64) {
+	if t == nil {
+		return "", 0
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	ep := watchEpochLocked(t, rootID)
+	return ep.BootID, ep.Value
+}
+
 // RecordObservation implements layeredfs.ObservationSink for server/core filesystem requests.
 func (t *Tracker) RecordObservation(ev layeredfs.ObservationEvent) {
 	_ = t.RecordServerFSObservation(ev)

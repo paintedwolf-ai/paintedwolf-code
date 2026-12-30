@@ -164,21 +164,29 @@ const (
 )
 
 type ObservationEvent struct {
-	ViewID     string
-	Path       QualifiedPath
-	Layer      LayerSource
-	NodeID     NodeID
-	Generation Generation
-	Kind       ObservationKind
-	Size       int64
-	ModTimeNS  int64
-	SHA256     string
-	Ino        uint64
-	Dev        uint64
+	ViewID           string
+	Path             QualifiedPath
+	Layer            LayerSource
+	NodeID           NodeID
+	Generation       Generation
+	Kind             ObservationKind
+	Size             int64
+	ModTimeNS        int64
+	SHA256           string
+	Ino              uint64
+	Dev              uint64
+	WatchEpochBootID string
+	WatchEpochValue  uint64
 }
 
 type ObservationSink interface {
 	RecordObservation(ev ObservationEvent)
+}
+
+// WatchEpochSnapshotting is optionally implemented by an ObservationSink to
+// capture a root's watch epoch when a read begins, before the read finishes.
+type WatchEpochSnapshotting interface {
+	WatchEpochForRoot(rootID string) (bootID string, value uint64)
 }
 
 // FaultHooks provides deterministic test hooks for concurrency barriers and fault injection.

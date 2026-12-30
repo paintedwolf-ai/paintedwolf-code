@@ -62,8 +62,7 @@ func (v *VerificationTracker) BindVerificationReceiptAt(
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
-	observed := make([]SourceObservation, len(t.store.observations))
-	copy(observed, t.store.observations)
+	observed := presentObservationsLocked(t)
 
 	completeness := t.facts.AttributionCompleteness
 	if completeness == "" {
@@ -281,6 +280,46 @@ func bindingRootGen(binding VerificationBinding, rID string) uint64 {
 		return g
 	}
 	return binding.ScopeSourceGeneration
+}
+
+// presentObservationsLocked returns the current (latest) observation per path and
+// kind in chronological order. A newer complete read on a path supersedes earlier
+// non-read observations on that path, while unrepeated reads on other paths stay
+// included and earlier checks keep their own copied slices untouched.
+func presentObservationsLocked(t *Tracker) []SourceObservation {
+	if len(t.store.observations) == 0 {
+		return nil
+	}
+	type pathKind struct {
+		path layeredfs.QualifiedPath
+		kind layeredfs.ObservationKind
+	}
+	latestByPathKind := make(map[pathKind]int, len(t.store.observations))
+	latestCompleteReadByPath := make(map[layeredfs.QualifiedPath]int)
+	for idx, obs := range t.store.observations {
+		qpath := normalizeQPath(obs.Path)
+		latestByPathKind[pathKind{path: qpath, kind: obs.Kind}] = idx
+		if obs.Kind == layeredfs.ObserveRead && !obs.Uncertain && obs.Completeness == CompletenessComplete {
+			if _, stale := t.coherence.staleObsIDs[obs.ObservationID]; !stale {
+				latestCompleteReadByPath[qpath] = idx
+			}
+		}
+	}
+	keep := make([]int, 0, len(latestByPathKind))
+	for pk, idx := range latestByPathKind {
+		if pk.kind != layeredfs.ObserveRead {
+			if readIdx, ok := latestCompleteReadByPath[pk.path]; ok && readIdx > idx {
+				continue
+			}
+		}
+		keep = append(keep, idx)
+	}
+	sort.Ints(keep)
+	out := make([]SourceObservation, len(keep))
+	for i, idx := range keep {
+		out[i] = t.store.observations[idx]
+	}
+	return out
 }
 
 func scopeGenerationAdvancedLocked(t *Tracker, binding VerificationBinding) bool {
