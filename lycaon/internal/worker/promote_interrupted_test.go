@@ -14,11 +14,11 @@ import (
 )
 
 func TestPromoteOverlayUnfinishedTransactionKeepsResultAndLandsAfterRecovery(t *testing.T) {
-	t.Run("pending with an unsettled journal", func(t *testing.T) { checkInterruptedLanding(t, false) })
-	t.Run("interrupted with a damaged journal", func(t *testing.T) { checkInterruptedLanding(t, true) })
+	t.Run("pending with an unsettled journal", func(t *testing.T) { checkUnsettledJournalRecovery(t, false) })
+	t.Run("interrupted with a damaged journal", func(t *testing.T) { checkUnsettledJournalRecovery(t, true) })
 }
 
-func checkInterruptedLanding(t *testing.T, damaged bool) {
+func checkUnsettledJournalRecovery(t *testing.T, damaged bool) {
 	ctx := t.Context()
 	fixture := newPublishedCheckpointWorker(t)
 	q, primary, jobID := fixture.queue, fixture.primary, fixture.jobID
