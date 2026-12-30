@@ -41,23 +41,27 @@ func TestReloadHistoryReassemblesDiet(t *testing.T) {
 
 	var msgs []api.Message
 	big := strings.Repeat("tool-output-line\n", 800)
+	wantToolBody := make(map[string]string, 24)
 	for i := 0; i < 24; i++ {
+		toolID := fmt.Sprintf("t%d", i)
+		body := fmt.Sprintf("exchange-%02d\n%s", i, big)
+		wantToolBody[toolID] = body
 		msgs = append(msgs,
-			api.Message{ID: fmt.Sprintf("u%d", i), Role: api.MessageRoleUser, Content: "go"},
+			api.Message{ID: fmt.Sprintf("u%d", i), Role: api.MessageRoleUser, Content: fmt.Sprintf("go %d", i)},
 			api.Message{
 				ID:        fmt.Sprintf("a%d", i),
 				Role:      api.MessageRoleAssistant,
-				Content:   "working",
-				ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("tc%d", i), Name: "read", Args: map[string]any{"path": "x.go"}}},
+				Content:   fmt.Sprintf("working %d", i),
+				ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("tc%d", i), Name: "read", Args: map[string]any{"path": fmt.Sprintf("x%d.go", i)}}},
 			},
 			api.Message{
-				ID:      fmt.Sprintf("t%d", i),
+				ID:      toolID,
 				Role:    api.MessageRoleTool,
-				Content: big,
+				Content: body,
 				ToolResult: &api.ToolResult{
 					ToolCallID: fmt.Sprintf("tc%d", i),
 					Tool:       "read",
-					Content:    big,
+					Content:    body,
 				},
 			},
 		)
@@ -69,12 +73,28 @@ func TestReloadHistoryReassemblesDiet(t *testing.T) {
 	if len(assembled) == 0 {
 		t.Fatal("expected assembled projection")
 	}
+	toolCount := 0
+	seenIDs := make(map[string]bool, len(assembled))
 	for _, msg := range assembled {
+		seenIDs[msg.ID] = true
 		if msg.Role != api.MessageRoleTool {
 			continue
 		}
-		if msg.Content != big {
-			t.Fatalf("tool %s rewritten: %d bytes want %d", msg.ID, len(msg.Content), len(big))
+		toolCount++
+		want, ok := wantToolBody[msg.ID]
+		if !ok {
+			t.Fatalf("unexpected tool message %q in reloaded history", msg.ID)
+		}
+		if msg.Content != want {
+			t.Fatalf("tool %s rewritten or mismatched: len=%d want %d", msg.ID, len(msg.Content), len(want))
+		}
+	}
+	if toolCount == 0 {
+		t.Fatal("reloaded history dropped all tool results")
+	}
+	for _, id := range []string{"u23", "a23", "t23"} {
+		if !seenIDs[id] {
+			t.Fatalf("reloaded history missing newest exchange row %q", id)
 		}
 	}
 }

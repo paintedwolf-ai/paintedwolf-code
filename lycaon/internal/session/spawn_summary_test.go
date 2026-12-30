@@ -527,6 +527,26 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 			continue
 		}
 		summaries++
+		if summary.Status != api.WorkerSummaryStatus(result.Status) {
+			t.Fatalf("recovered summary status = %q, want %q", summary.Status, result.Status)
+		}
+		if result.PolicyFeedback != nil {
+			if summary.PolicyFeedback == nil {
+				t.Fatalf("recovered summary lost stored policy feedback: %+v", summary)
+			}
+			if summary.PolicyFeedback.Code != result.PolicyFeedback.Code ||
+				summary.PolicyFeedback.Effect != result.PolicyFeedback.Effect ||
+				summary.PolicyFeedback.Copy["what"] != result.PolicyFeedback.Copy["what"] {
+				t.Fatalf("recovered policy feedback = %+v, want %+v", summary.PolicyFeedback, result.PolicyFeedback)
+			}
+			if !strings.Contains(msg.Content, result.PolicyFeedback.Copy["what"]) && !strings.Contains(summary.Envelope, result.PolicyFeedback.Copy["what"]) {
+				t.Fatalf("recovered feedback text missing %q: content=%q envelope=%q", result.PolicyFeedback.Copy["what"], msg.Content, summary.Envelope)
+			}
+		} else if result.Status == "complete" {
+			if !strings.Contains(msg.Content, result.Summary) && !strings.Contains(summary.Envelope, result.Summary) {
+				t.Fatalf("recovered summary missing saved text %q: content=%q envelope=%q", result.Summary, msg.Content, summary.Envelope)
+			}
+		}
 		if wantBudgetReads == 0 {
 			continue
 		}
