@@ -611,6 +611,9 @@ export async function sendChatPrompt(
       });
       return;
     }
+    if (accepted.operation_id !== operationId) {
+      throw new Error("Prompt receipt operation_id does not match the submitted operation.");
+    }
     // A replayed terminal submission remains a failure.
     const retryHint = {
       queued: null,
