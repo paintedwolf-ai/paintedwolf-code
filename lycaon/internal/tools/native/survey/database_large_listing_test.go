@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -139,6 +140,17 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 	})
 	v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
 		n := calls.Add(1)
+		if n == 1 {
+			// Leave the first capture unsettled so verifyPinned exercises the re-read path.
+			outer := fspath.DiskReadObserverFromContext(ctx)
+			ctx = fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
+				if outer != nil {
+					p.Settled = false
+					outer(p)
+				}
+			})
+			return origCapture(ctx, abs)
+		}
 		if n == 2 {
 			// Fill remaining state memory right before verifyPinned re-reads a.go.
 			free, err := mem.ReserveProgramState(ctx, stateLimit-2048)
@@ -228,7 +240,19 @@ func TestDatabaseViewPlainReadErrorReportsUnreadableNotChange(t *testing.T) {
 			origCapture := v.Capture
 			var calls atomic.Int32
 			v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
-				if calls.Add(1) == 2 {
+				n := calls.Add(1)
+				if n == 1 {
+					// Leave the first capture unsettled so verifyPinned exercises the re-read path.
+					outer := fspath.DiskReadObserverFromContext(ctx)
+					ctx = fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
+						if outer != nil {
+							p.Settled = false
+							outer(p)
+						}
+					})
+					return origCapture(ctx, abs)
+				}
+				if n == 2 {
 					return "", nil, tc.ioErr
 				}
 				return origCapture(ctx, abs)
@@ -340,9 +364,9 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	testutil.FailErr(t, "mkdir small", os.MkdirAll(filepath.Join(root, "small"), 0o700))
 	testutil.FailErr(t, "mkdir bulk", os.MkdirAll(filepath.Join(root, "bulk"), 0o700))
 	testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "small", "a.go"), []byte("package small\n\nfunc KeepMe() {}\n"), 0o600))
-	for i := range 60 {
-		name := fmt.Sprintf("m%02d.py", i)
-		body := fmt.Sprintf("def fn_%02d():\n    return %d\n", i, i)
+	for i := range 400 {
+		name := fmt.Sprintf("m%03d.py", i)
+		body := fmt.Sprintf("def fn_%03d():\n    return %d\n", i, i)
 		testutil.FailErr(t, "write py", os.WriteFile(filepath.Join(root, "bulk", name), []byte(body), 0o600))
 	}
 
@@ -360,9 +384,9 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
 	testutil.FailErr(t, "scope", err)
-	// Tight Working budget: enough for listing 61 files (~38 KiB) + one small
-	// folder, but smaller than moduleInventory's charge over 60 Python files (~61 KiB).
-	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 80 << 10, State: 64 << 20})
+	// Tight Working budget: enough for listing 401 files, LoadLimited, and one
+	// small folder, but smaller than moduleInventory's charge over 400 Python files (~400 KiB).
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 350 << 10, State: 64 << 20})
 	testutil.FailErr(t, "program memory", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
 	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)

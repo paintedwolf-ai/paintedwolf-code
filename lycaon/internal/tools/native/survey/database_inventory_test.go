@@ -110,12 +110,12 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				}
 				if pass == 0 {
 					slices.Sort(docs.opened)
-					wantDisk := []string{"current.py", "current.py"}
-					if state == "indexed" && repochange.PlatformBarrierOrdered {
-						wantDisk = []string{"current.py"}
-					}
-					if !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, wantDisk) {
-						t.Fatalf("pass 0 listing: editor=%v disk=%v wantDisk=%v", docs.opened, disk, wantDisk)
+					// Settled disk files are confirmed by observation without a second open;
+					// unsettled ones are read a second time during confirmRead.
+					if !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) ||
+						len(disk) < 1 || len(disk) > 2 ||
+						slices.ContainsFunc(disk, func(name string) bool { return name != "current.py" }) {
+						t.Fatalf("pass 0 listing: editor=%v disk=%v wantDisk=1..2x[current.py]", docs.opened, disk)
 					}
 				} else if len(disk) != diskBefore || len(docs.opened) != editorBefore {
 					t.Fatalf("repeat Files opened extra sources: disk=%v editor=%v", disk[diskBefore:], docs.opened[editorBefore:])
