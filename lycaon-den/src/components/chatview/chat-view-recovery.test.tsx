@@ -1103,4 +1103,306 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       dispose();
     }
   });
+
+  it("cancel clears a draft, but only closes pending_host and committed_local until explicitly discarded", async () => {
+    const sessionDraft = "sess-cancel-draft";
+    const sessionPending = "sess-cancel-pending";
+    const sessionCommitted = "sess-cancel-committed";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionDraft, [userMsg("m-d", "Draft ask")], 0);
+    appStore.actions.installTranscriptBaseline(sessionPending, [userMsg("m-p", "Pending ask")], 0);
+    appStore.actions.installTranscriptBaseline(sessionCommitted, [userMsg("m-c", "Committed ask")], 0);
+    flush();
+
+    const client = stubClient({
+      previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-cancel", files: [], issues: [], truncated_message_count: 1 } as never)),
+      rewindSession: vi.fn(async (sid: string) => {
+        if (sid === sessionPending) throw new TypeError("Failed to fetch");
+        return rewindResponse([], "Committed ask");
+      }),
+      listSessionMessages: vi.fn(async () => { throw new Error("transcript unavailable"); }),
+    });
+    setLycaonClientForTest(client);
+
+    const [activeSession, setActiveSession] = createSignal(sessionDraft);
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          get sessionId() { return activeSession(); },
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      const api = recoveryApi;
+
+      // 1. Draft phase: cancel deletes the record.
+      api.recovery.onRewind("m-d", "Draft ask");
+      await vi.waitFor(() => expect(api.recoverPreview()?.plan_digest).toBe("digest-cancel"));
+      api.cancelRecovery();
+      flush();
+      expect(api.recoverTarget()).toBeNull();
+      expect(api.hasUnfinishedRewind()).toBe(false);
+
+      // 2. pending_host phase: cancel only closes the dialog; record stays until explicit discard.
+      setActiveSession(sessionPending);
+      flush();
+      api.recovery.onRewind("m-p", "Pending ask");
+      await vi.waitFor(() => expect(api.recoverPreview()?.plan_digest).toBe("digest-cancel"));
+      const pendingOpId = api.recoverTarget()!.operationId;
+      await api.confirmRecovery();
+      flush();
+      expect(api.canReplayRecovery()).toBe(true);
+
+      api.cancelRecovery();
+      flush();
+      expect(api.recoverTarget()).toBeNull();
+      expect(api.hasUnfinishedRewind()).toBe(true);
+      expect(api.canReplayRecovery()).toBe(true);
+
+      api.reopenRecovery();
+      flush();
+      expect(api.recoverTarget()?.operationId).toBe(pendingOpId);
+
+      api.discardRecovery();
+      flush();
+      expect(api.recoverTarget()).toBeNull();
+      expect(api.hasUnfinishedRewind()).toBe(false);
+      expect(api.canReplayRecovery()).toBe(false);
+
+      // 3. committed_local phase: cancel only closes the dialog; record stays until explicit discard.
+      setActiveSession(sessionCommitted);
+      flush();
+      api.recovery.onRewind("m-c", "Committed ask");
+      await vi.waitFor(() => expect(api.recoverPreview()?.plan_digest).toBe("digest-cancel"));
+      await api.confirmRecovery();
+      flush();
+      expect(api.committedRecovery()).not.toBeNull();
+
+      api.cancelRecovery();
+      flush();
+      expect(api.recoverTarget()).toBeNull();
+      expect(api.hasUnfinishedRewind()).toBe(true);
+      expect(api.committedRecovery()).not.toBeNull();
+
+      api.reopenRecovery();
+      flush();
+      expect(api.recoverTarget()?.messageId).toBe("m-c");
+
+      api.discardRecovery();
+      flush();
+      expect(api.recoverTarget()).toBeNull();
+      expect(api.hasUnfinishedRewind()).toBe(false);
+      expect(api.committedRecovery()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("blocks a second automatic click or row rewind after a lost answer when the transcript is already cut, sending only one operation_id", async () => {
+    const sessionId = "sess-second-auto-cut";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      userMsg("m-ask-1", "Earlier ask"),
+      userMsg("m-ask-2", "Latest ask"),
+    ], 0);
+    flush();
+
+    const rewindCalls: Array<{ operation_id: string; message_id: string }> = [];
+    const previewSessionRewind = vi.fn(async () => ({
+      plan_digest: "digest-cut",
+      files: [],
+      issues: [],
+      truncated_message_count: 1,
+    } as never));
+    const rewindSession = vi.fn(async (_sid: string, req: { operation_id: string; message_id: string }) => {
+      rewindCalls.push(req);
+      if (rewindCalls.length === 1) throw new TypeError("Failed to fetch");
+      return rewindResponse([], "Latest ask");
+    });
+    setLycaonClientForTest(stubClient({ previewSessionRewind, rewindSession, listSessionMessages: vi.fn(async () => []) }));
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      expect(rewindCalls).toHaveLength(1);
+      const originalOpId = rewindCalls[0]!.operation_id;
+
+      // Host already cut m-ask-2 from the transcript, and the user closed the dialog.
+      appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-ask-1", "Earlier ask")], 0);
+      recoveryApi.cancelRecovery();
+      flush();
+      expect(recoveryApi.recoverTarget()).toBeNull();
+
+      // Second automatic click must reopen the unfinished rewind, not rewind m-ask-1.
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      expect(previewSessionRewind).toHaveBeenCalledTimes(1);
+      expect(rewindCalls).toHaveLength(1);
+      expect(recoveryApi.recoverTarget()?.operationId).toBe(originalOpId);
+      expect(recoveryApi.recoverTarget()?.messageId).toBe("m-ask-2");
+
+      // Row action on m-ask-1 must also stay gated on the unfinished rewind.
+      recoveryApi.cancelRecovery();
+      recoveryApi.recovery.onRewind("m-ask-1", "Earlier ask");
+      expect(recoveryApi.recoverTarget()?.operationId).toBe(originalOpId);
+      expect(recoveryApi.recoverTarget()?.messageId).toBe("m-ask-2");
+
+      // Confirming replays the one original operation_id.
+      await recoveryApi.confirmRecovery();
+      expect(new Set(rewindCalls.map((c) => c.operation_id)).size).toBe(1);
+      expect(rewindCalls[1]).toMatchObject({ operation_id: originalOpId, message_id: "m-ask-2" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps a pre-commit refusal received while viewing another chat and shows it on return", async () => {
+    const sessionA = "sess-refuse-a";
+    const sessionB = "sess-refuse-b";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionA, [userMsg("m-ask-ra", "Ask A")], 0);
+    flush();
+
+    let rejectRewind!: (err: unknown) => void;
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-ra", files: [], issues: [], truncated_message_count: 1 } as never)),
+        rewindSession: vi.fn(() => new Promise<RewindSessionResponse>((_resolve, reject) => { rejectRewind = reject; })),
+      }),
+    );
+
+    const [activeSession, setActiveSession] = createSignal(sessionA);
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          get sessionId() { return activeSession(); },
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      recoveryApi.recovery.onRewind("m-ask-ra", "Ask A");
+      await vi.waitFor(() => expect(recoveryApi.recoverPreview()?.plan_digest).toBe("digest-ra"));
+
+      const confirmPromise = recoveryApi.confirmRecovery();
+      await vi.waitFor(() => expect(rejectRewind).toBeDefined());
+
+      setActiveSession(sessionB);
+      flush();
+
+      rejectRewind(new LycaonApiError("the rewind plan changed; preview it again", 409, "rewind_plan_changed"));
+      await confirmPromise;
+      flush();
+
+      // Nothing opens in chat B.
+      expect(recoveryApi.recoverTarget()).toBeNull();
+      expect(recoveryApi.recoverError()).toBeNull();
+
+      // Returning to chat A shows the refusal dialog and reason.
+      setActiveSession(sessionA);
+      flush();
+      expect(recoveryApi.recoverTarget()?.messageId).toBe("m-ask-ra");
+      expect(recoveryApi.recoverError()).toContain("rewind plan changed");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("confirms and sends the restored ask when rewind-and-retry opened the dialog due to unsent composer text", async () => {
+    const sessionId = "sess-unsent-confirm-send";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-ask-ucs", "Earlier ask")], 0);
+    flush();
+
+    updateComposerDocumentDraft({ projectId: PROJECT.id, sessionId }, "Unsent text");
+
+    const sendWithStreamFollow = vi.fn(async () => true);
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-ucs", files: [], issues: [], truncated_message_count: 1 } as never)),
+        rewindSession: vi.fn(async () => rewindResponse([], "Earlier ask")),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      await vi.waitFor(() => expect(recoveryApi.recoverPreview()?.plan_digest).toBe("digest-ucs"));
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+
+      await recoveryApi.confirmRecovery();
+      expect(sendWithStreamFollow).toHaveBeenCalledTimes(1);
+      expect(sendWithStreamFollow).toHaveBeenCalledWith(expect.objectContaining({ text: "Earlier ask" }));
+      expect(recoveryApi.recoverTarget()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
 });

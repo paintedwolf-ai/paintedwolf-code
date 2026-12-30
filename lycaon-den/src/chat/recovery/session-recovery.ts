@@ -134,22 +134,42 @@ export function hasRetryableRewindWork(
   );
 }
 
-/** Per-chat state for a rewind that has been sent or committed but not yet finished locally. */
+/** Per-chat state for a rewind from draft confirmation through host commit and local restore. */
 export type UnfinishedRewind =
   | {
+      phase: "draft";
+      projectId: string;
+      sessionId: string;
+      target: RecoveryTarget;
+      autoSendAfterRewind?: boolean;
+      dialogOpen: boolean;
+      error: string | null;
+    }
+  | {
       phase: "pending_host";
+      projectId: string;
       sessionId: string;
       target: RecoveryTarget;
       planDigest: string;
+      autoSendAfterRewind?: boolean;
+      dialogOpen: boolean;
       error: string | null;
     }
   | {
       phase: "committed_local";
+      projectId: string;
       sessionId: string;
       target: RecoveryTarget;
       state: RewindRestorationState;
+      dialogOpen: boolean;
       error: string | null;
     };
+
+export function isSentOrCommittedRewind(
+  record: UnfinishedRewind | null | undefined,
+): record is Extract<UnfinishedRewind, { phase: "pending_host" | "committed_local" }> {
+  return record?.phase === "pending_host" || record?.phase === "committed_local";
+}
 
 const [unfinishedTick, setUnfinishedTick] = createSignal(0);
 const unfinishedBySession = new Map<string, UnfinishedRewind>();
@@ -166,9 +186,33 @@ export function setUnfinishedRewind(record: UnfinishedRewind): void {
   setUnfinishedTick((n) => n + 1);
 }
 
+/** Reopens an unfinished sent/committed rewind for this chat and returns true when blocked. */
+export function reopenUnfinishedRewindIfActive(sessionId: string): boolean {
+  const existing = unfinishedBySession.get(sessionId);
+  if (!isSentOrCommittedRewind(existing)) return false;
+  if (!existing.dialogOpen) {
+    unfinishedBySession.set(sessionId, { ...existing, dialogOpen: true });
+    setUnfinishedTick((n) => n + 1);
+  }
+  return true;
+}
+
 export function clearUnfinishedRewind(sessionId: string): void {
   if (!unfinishedBySession.delete(sessionId)) return;
   setUnfinishedTick((n) => n + 1);
+}
+
+export function clearUnfinishedRewindsForProject(projectId: string): void {
+  const id = projectId.trim();
+  if (!id) return;
+  let changed = false;
+  for (const [sessionId, record] of unfinishedBySession) {
+    if (record.projectId === id) {
+      unfinishedBySession.delete(sessionId);
+      changed = true;
+    }
+  }
+  if (changed) setUnfinishedTick((n) => n + 1);
 }
 
 export function resetUnfinishedRewindsForTests(): void {

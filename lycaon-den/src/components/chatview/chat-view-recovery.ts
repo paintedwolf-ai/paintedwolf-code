@@ -10,7 +10,9 @@ import {
   hasIntendedAttachmentSet,
   hasRetryableRewindWork,
   isRewindRestorationComplete,
+  isSentOrCommittedRewind,
   lastRewindAnchorId,
+  reopenUnfinishedRewindIfActive,
   rewindIncompleteMessage,
   runRewind,
   setUnfinishedRewind,
@@ -74,14 +76,6 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     setComposerRehydrate,
     setComposerRefocus,
   } = options;
-  const [draftTarget, setDraftTarget] = createSignal<{
-    sessionId: string;
-    target: RecoveryTarget;
-  } | null>(null);
-  const [draftError, setDraftError] = createSignal<{
-    sessionId: string;
-    message: string;
-  } | null>(null);
   const [recoverBusy, setRecoverBusy] = createSignal(false);
   const [recoverPreview, setRecoverPreview] = createSignal<RewindPreviewResponse | null>(null);
   const [recoverPreviewLoading, setRecoverPreviewLoading] = createSignal(false);
@@ -95,16 +89,9 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   const unfinished = createMemo(() => unfinishedRewindForSession(props.sessionId));
   const recoverTarget = createMemo((): RecoveryTarget | null => {
     const active = unfinished();
-    if (active) return active.target;
-    const draft = draftTarget();
-    return draft && draft.sessionId === props.sessionId ? draft.target : null;
+    return active?.dialogOpen ? active.target : null;
   });
-  const recoverError = createMemo((): string | null => {
-    const active = unfinished();
-    if (active) return active.error;
-    const err = draftError();
-    return err && err.sessionId === props.sessionId ? err.message : null;
-  });
+  const recoverError = createMemo((): string | null => unfinished()?.error ?? null);
   const committedRecovery = createMemo((): RewindRestorationState | null => {
     const active = unfinished();
     return active?.phase === "committed_local" ? active.state : null;
@@ -112,9 +99,24 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   const canReplayRecovery = createMemo(
     () => unfinished()?.phase === "pending_host",
   );
+  const hasUnfinishedRewind = createMemo(() =>
+    isSentOrCommittedRewind(unfinished()),
+  );
+  const showUnfinishedBanner = createMemo(() => {
+    const active = unfinished();
+    return isSentOrCommittedRewind(active) && !active.dialogOpen;
+  });
   const committedContinueOnly = createMemo(() => {
     const committed = committedRecovery();
     return committed !== null && !hasRetryableRewindWork(committed);
+  });
+  const confirmWillSend = createMemo(() => {
+    const active = unfinished();
+    return (
+      active !== null &&
+      active.phase !== "committed_local" &&
+      active.autoSendAfterRewind === true
+    );
   });
   const replacesUnsentComposer = createMemo(
     () =>
@@ -125,17 +127,24 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
 
   const setRecoverTarget = (next: RecoveryTarget | null) => {
     if (next === null) {
-      if (draftTarget()?.sessionId === props.sessionId) setDraftTarget(null);
+      const active = unfinishedRewindForSession(props.sessionId);
+      if (active?.phase === "draft") clearUnfinishedRewind(props.sessionId);
       return;
     }
-    setDraftTarget({ sessionId: props.sessionId, target: next });
+    if (reopenUnfinishedRewindIfActive(props.sessionId)) return;
+    setUnfinishedRewind({
+      phase: "draft",
+      projectId: props.projectId,
+      sessionId: props.sessionId,
+      target: next,
+      dialogOpen: true,
+      error: null,
+    });
   };
   const setRecoverError = (next: string | null) => {
-    if (next === null) {
-      if (draftError()?.sessionId === props.sessionId) setDraftError(null);
-      return;
-    }
-    setDraftError({ sessionId: props.sessionId, message: next });
+    const active = unfinishedRewindForSession(props.sessionId);
+    if (!active) return;
+    setUnfinishedRewind({ ...active, error: next });
   };
 
   createEffect(() => {
@@ -143,18 +152,23 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     return {
       rev,
       active: unfinished(),
-      draft: draftTarget(),
       sessionId: props.sessionId,
     };
-  }, ({ rev, active, draft, sessionId }) => untrack(() => {
-    if (active?.phase === "committed_local") {
+  }, ({ rev, active, sessionId }) => untrack(() => {
+    if (!active || !active.dialogOpen) {
+      lastPreviewRevision = rev;
+      setRecoverPreview(null);
+      setRecoverPreviewLoading(false);
+      return;
+    }
+    if (active.phase === "committed_local") {
       // Never re-preview an anchor that has already been rewound on the host.
       lastPreviewRevision = rev;
       setRecoverPreview(null);
       setRecoverPreviewLoading(false);
       return;
     }
-    if (active?.phase === "pending_host") {
+    if (active.phase === "pending_host") {
       // Do not auto-preview a pending replay unless the user explicitly refreshes.
       if (rev === lastPreviewRevision) {
         setRecoverPreviewLoading(false);
@@ -175,29 +189,28 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         .finally(() => { if (live) setRecoverPreviewLoading(false); });
       return () => { live = false; };
     }
+    // Draft phase: fetch a fresh preview while keeping any prior refusal message visible.
     lastPreviewRevision = rev;
     setRecoverPreview(null);
-    if (draftError()?.sessionId === sessionId) setDraftError(null);
-    if (!draft || draft.sessionId !== sessionId) {
-      setRecoverPreviewLoading(false);
-      return;
-    }
     const client = getLycaonClient();
     if (!client) {
       setRecoverPreviewLoading(false);
-      setDraftError({ sessionId, message: "The host is unavailable." });
+      setUnfinishedRewind({ ...active, error: "The host is unavailable." });
       return;
     }
     let live = true;
     setRecoverPreviewLoading(true);
-    void client.previewSessionRewind(sessionId, { message_id: draft.target.messageId })
+    void client.previewSessionRewind(sessionId, { message_id: active.target.messageId })
       .then((preview) => { if (live) setRecoverPreview(preview); })
       .catch((error: unknown) => {
         if (live) {
-          setDraftError({
-            sessionId,
-            message: error instanceof Error ? error.message : "Could not preview this rewind.",
-          });
+          const current = unfinishedRewindForSession(sessionId);
+          if (current?.phase === "draft" && current.target.operationId === active.target.operationId) {
+            setUnfinishedRewind({
+              ...current,
+              error: error instanceof Error ? error.message : "Could not preview this rewind.",
+            });
+          }
         }
       })
       .finally(() => { if (live) setRecoverPreviewLoading(false); });
@@ -226,19 +239,25 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   const recovery: MessageRecoveryHandlers = {
     held: chatLive,
     onEdit: (messageId, text) => {
-      clearUnfinishedRewind(props.sessionId);
-      setDraftError(null);
-      setDraftTarget({
+      if (reopenUnfinishedRewindIfActive(props.sessionId)) return;
+      setUnfinishedRewind({
+        phase: "draft",
+        projectId: props.projectId,
         sessionId: props.sessionId,
         target: { action: "edit", messageId, text, operationId: crypto.randomUUID() },
+        dialogOpen: true,
+        error: null,
       });
     },
     onRewind: (messageId, text) => {
-      clearUnfinishedRewind(props.sessionId);
-      setDraftError(null);
-      setDraftTarget({
+      if (reopenUnfinishedRewindIfActive(props.sessionId)) return;
+      setUnfinishedRewind({
+        phase: "draft",
+        projectId: props.projectId,
         sessionId: props.sessionId,
         target: { action: "rewind", messageId, text, operationId: crypto.randomUUID() },
+        dialogOpen: true,
+        error: null,
       });
     },
     onCopy: (text) => void copyToClipboard(text),
@@ -348,9 +367,11 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           };
           setUnfinishedRewind({
             phase: "committed_local",
+            projectId: destination.projectId,
             sessionId: destination.sessionId,
             target: { ...target, text: outcome.restoredPrompt ?? target.text },
             state: failed,
+            dialogOpen: true,
             error: rewindIncompleteMessage(failed),
           });
         }
@@ -399,24 +420,24 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     }
   };
 
-  /** Sends a host rewind and records per-chat unfinished state on lost answer or incomplete local restore. */
+  /** Sends a host rewind and records per-chat unfinished state on refusal, lost answer, or incomplete restore. */
   const executeHostRewind = async (
     client: LycaonClient,
     destination: { projectId: string; sessionId: string },
     target: RecoveryTarget,
     planDigest: string,
+    autoSendAfterRewind = false,
   ): Promise<RewindRestorationState | null> => {
     setUnfinishedRewind({
       phase: "pending_host",
+      projectId: destination.projectId,
       sessionId: destination.sessionId,
       target,
       planDigest,
+      autoSendAfterRewind,
+      dialogOpen: true,
       error: null,
     });
-    if (draftTarget()?.sessionId === destination.sessionId) {
-      setDraftTarget(null);
-      setDraftError(null);
-    }
     try {
       const outcome = await runRewind(
         {
@@ -435,9 +456,11 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
       } else {
         setUnfinishedRewind({
           phase: "committed_local",
+          projectId: destination.projectId,
           sessionId: destination.sessionId,
           target: { ...target, text: outcome.restoredPrompt ?? target.text },
           state: outcome,
+          dialogOpen: true,
           error: rewindIncompleteMessage(outcome),
         });
       }
@@ -445,23 +468,32 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not complete that.";
       if (isDefinitivePreCommitRewindError(err)) {
-        clearUnfinishedRewind(destination.sessionId);
-        if (!disposed && props.sessionId === destination.sessionId) {
-          setDraftTarget({ sessionId: destination.sessionId, target });
-          setDraftError({ sessionId: destination.sessionId, message });
-          if (
-            err.code === API_ERROR_CODE.REWIND_PLAN_CHANGED ||
-            err.code === API_ERROR_CODE.REWIND_BLOCKED
-          ) {
-            setRecoverPreviewRevision((n) => n + 1);
-          }
+        setUnfinishedRewind({
+          phase: "draft",
+          projectId: destination.projectId,
+          sessionId: destination.sessionId,
+          target,
+          autoSendAfterRewind,
+          dialogOpen: true,
+          error: message,
+        });
+        if (
+          !disposed &&
+          props.sessionId === destination.sessionId &&
+          (err.code === API_ERROR_CODE.REWIND_PLAN_CHANGED ||
+            err.code === API_ERROR_CODE.REWIND_BLOCKED)
+        ) {
+          setRecoverPreviewRevision((n) => n + 1);
         }
       } else {
         setUnfinishedRewind({
           phase: "pending_host",
+          projectId: destination.projectId,
           sessionId: destination.sessionId,
           target,
           planDigest,
+          autoSendAfterRewind,
+          dialogOpen: true,
           error: message,
         });
       }
@@ -469,7 +501,42 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     }
   };
 
+  const maybeSubmitAfterRewind = async (
+    destination: { projectId: string; sessionId: string },
+    outcome: RewindRestorationState,
+    target: RecoveryTarget,
+  ): Promise<void> => {
+    if (!isRewindRestorationComplete(outcome) || outcome.userEditedDuringRestore) return;
+    const capabilities = composerAttachmentCapabilities();
+    const pendingBytes = attachmentTurnBytes(outcome.pending);
+    if (
+      pendingBytes > 0 &&
+      capabilities &&
+      (capabilities.max_turn_bytes <= 0 || pendingBytes > capabilities.max_turn_bytes)
+    ) {
+      setUnfinishedRewind({
+        phase: "committed_local",
+        projectId: destination.projectId,
+        sessionId: destination.sessionId,
+        target: { ...target, text: outcome.restoredPrompt ?? target.text },
+        state: outcome,
+        dialogOpen: true,
+        error: rejectMessageForCode("attachment_too_large"),
+      });
+      return;
+    }
+    await submitRestoredAsk(outcome, target);
+  };
+
   const rewindAndRetryLastAsk = () => {
+    const existing = unfinishedRewindForSession(props.sessionId);
+    if (isSentOrCommittedRewind(existing)) {
+      const sessionId = props.sessionId;
+      return async () => {
+        reopenUnfinishedRewindIfActive(sessionId);
+      };
+    }
+
     const messages = props.appStore.state.messages;
     const id = lastAskId();
     const ask = id ? messages.find((m) => m.id === id) : undefined;
@@ -480,11 +547,13 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     if (!id || (!text && !hasStructuredParts) || !client || chatLive()) return undefined;
 
     return async () => {
-      const operationId = crypto.randomUUID();
       const destination = {
         projectId: props.projectId,
         sessionId: props.sessionId,
       };
+      if (reopenUnfinishedRewindIfActive(destination.sessionId)) return;
+
+      const operationId = crypto.randomUUID();
       const target: RecoveryTarget = {
         action: "rewind",
         messageId: id,
@@ -494,27 +563,43 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
 
       // When the composer already holds unsent text or files, ask before replacing them.
       if (hasUnsentComposerContent(destination.sessionId)) {
-        clearUnfinishedRewind(destination.sessionId);
-        if (!disposed && props.sessionId === destination.sessionId) {
-          setDraftError(null);
-          setDraftTarget({ sessionId: destination.sessionId, target });
-        }
+        setUnfinishedRewind({
+          phase: "draft",
+          projectId: destination.projectId,
+          sessionId: destination.sessionId,
+          target,
+          autoSendAfterRewind: true,
+          dialogOpen: true,
+          error: null,
+        });
         return;
       }
 
       let preview: RewindPreviewResponse;
       try {
         preview = await client.previewSessionRewind(destination.sessionId, { message_id: id });
-      } catch {
-        if (!disposed && props.sessionId === destination.sessionId) {
-          setDraftTarget({ sessionId: destination.sessionId, target });
-        }
+      } catch (err) {
+        setUnfinishedRewind({
+          phase: "draft",
+          projectId: destination.projectId,
+          sessionId: destination.sessionId,
+          target,
+          autoSendAfterRewind: true,
+          dialogOpen: true,
+          error: err instanceof Error ? err.message : "Could not preview this rewind.",
+        });
         return;
       }
       if (!preview.plan_digest || preview.issues.length > 0) {
-        if (!disposed && props.sessionId === destination.sessionId) {
-          setDraftTarget({ sessionId: destination.sessionId, target });
-        }
+        setUnfinishedRewind({
+          phase: "draft",
+          projectId: destination.projectId,
+          sessionId: destination.sessionId,
+          target,
+          autoSendAfterRewind: true,
+          dialogOpen: true,
+          error: null,
+        });
         return;
       }
 
@@ -523,6 +608,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         destination,
         target,
         preview.plan_digest,
+        false,
       );
       if (!outcome || disposed) return;
 
@@ -530,25 +616,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         setComposerRehydrate((n) => n + 1);
         setComposerRefocus((n) => n + 1);
       }
-      if (!isRewindRestorationComplete(outcome)) return;
-      if (outcome.userEditedDuringRestore) return;
-      const capabilities = composerAttachmentCapabilities();
-      const pendingBytes = attachmentTurnBytes(outcome.pending);
-      if (
-        pendingBytes > 0 &&
-        capabilities &&
-        (capabilities.max_turn_bytes <= 0 || pendingBytes > capabilities.max_turn_bytes)
-      ) {
-        setUnfinishedRewind({
-          phase: "committed_local",
-          sessionId: destination.sessionId,
-          target: { ...target, text: outcome.restoredPrompt ?? target.text },
-          state: outcome,
-          error: rejectMessageForCode("attachment_too_large"),
-        });
-        return;
-      }
-      await submitRestoredAsk(outcome, target);
+      await maybeSubmitAfterRewind(destination, outcome, target);
     };
   };
 
@@ -604,9 +672,11 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         } else {
           setUnfinishedRewind({
             phase: "committed_local",
+            projectId: active.state.destination.projectId,
             sessionId: active.state.destination.sessionId,
             target: active.target,
             state: next,
+            dialogOpen: true,
             error: rewindIncompleteMessage(next),
           });
         }
@@ -622,17 +692,22 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     if (active?.phase === "pending_host") {
       setRecoverBusy(true);
       try {
+        const destination = { projectId, sessionId };
         const outcome = await executeHostRewind(
           client,
-          { projectId, sessionId },
+          destination,
           active.target,
           active.planDigest,
+          active.autoSendAfterRewind === true,
         );
         if (outcome && !disposed && props.sessionId === sessionId) {
           setComposerRehydrate((n) => n + 1);
           if (isRewindRestorationComplete(outcome)) {
             setComposerRefocus((n) => n + 1);
           }
+        }
+        if (outcome && !disposed && active.autoSendAfterRewind) {
+          await maybeSubmitAfterRewind(destination, outcome, active.target);
         }
       } finally {
         setRecoverBusy(false);
@@ -641,11 +716,10 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     }
 
     // 3. Fresh confirmation: requires a clean preview.
-    const draft = draftTarget();
     const preview = recoverPreview();
     if (
-      !draft ||
-      draft.sessionId !== sessionId ||
+      !active ||
+      active.phase !== "draft" ||
       !preview?.plan_digest ||
       preview.issues.length > 0
     ) {
@@ -653,11 +727,13 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     }
     setRecoverBusy(true);
     try {
+      const destination = { projectId, sessionId };
       const outcome = await executeHostRewind(
         client,
-        { projectId, sessionId },
-        draft.target,
+        destination,
+        active.target,
         preview.plan_digest,
+        active.autoSendAfterRewind === true,
       );
       if (outcome && !disposed && props.sessionId === sessionId) {
         setComposerRehydrate((n) => n + 1);
@@ -665,15 +741,30 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           setComposerRefocus((n) => n + 1);
         }
       }
+      if (outcome && !disposed && active.autoSendAfterRewind) {
+        await maybeSubmitAfterRewind(destination, outcome, active.target);
+      }
     } finally {
       setRecoverBusy(false);
     }
   };
 
   const cancelRecovery = () => {
+    const active = unfinishedRewindForSession(props.sessionId);
+    if (!active) return;
+    if (active.phase === "draft") {
+      clearUnfinishedRewind(props.sessionId);
+      return;
+    }
+    setUnfinishedRewind({ ...active, dialogOpen: false });
+  };
+
+  const discardRecovery = () => {
     clearUnfinishedRewind(props.sessionId);
-    if (draftTarget()?.sessionId === props.sessionId) setDraftTarget(null);
-    if (draftError()?.sessionId === props.sessionId) setDraftError(null);
+  };
+
+  const reopenRecovery = () => {
+    reopenUnfinishedRewindIfActive(props.sessionId);
   };
 
   return {
@@ -686,11 +777,16 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     canReplayRecovery,
     committedContinueOnly,
     replacesUnsentComposer,
+    confirmWillSend,
+    hasUnfinishedRewind,
+    showUnfinishedBanner,
     recoverError,
     setRecoverError,
     committedRecovery,
     confirmRecovery,
     cancelRecovery,
+    discardRecovery,
+    reopenRecovery,
     recovery,
     turnHasProgress,
     retryLastAsk,

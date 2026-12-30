@@ -132,7 +132,7 @@ export function ChatView(props: ChatViewProps) {
   const { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner } = composer;
 
   const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, setComposerRehydrate, setComposerRefocus });
-  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, committedContinueOnly, replacesUnsentComposer, recoverError, committedRecovery, confirmRecovery, cancelRecovery } = recoveryState;
+  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
 
   const gitBinding = createChatGitBinding({
     appStore: () => props.appStore,
@@ -224,6 +224,19 @@ export function ChatView(props: ChatViewProps) {
             runtime={transcript} workflow={workflow} blueprint={blueprint}
             recoveryState={recoveryState} sendWithStreamFollow={sendWithStreamFollow}
             connectedClient={connectedClient} chatNotices={chatNotices} surfaceActive={surfaceActive} />
+          <Show when={showUnfinishedBanner()}>
+            <div class="den-chat-unfinished-rewind" data-testid="chat-unfinished-rewind-banner">
+              <span>A rewind in this chat is unfinished.</span>
+              <button
+                type="button"
+                class="den-link-btn"
+                data-testid="chat-reopen-unfinished-rewind"
+                onClick={reopenRecovery}
+              >
+                Open rewind
+              </button>
+            </div>
+          </Show>
           {composer.render()}
         </div>
 
@@ -235,6 +248,8 @@ export function ChatView(props: ChatViewProps) {
           continueOnly={committedContinueOnly()}
           canReplay={canReplayRecovery()}
           replacesUnsentComposer={replacesUnsentComposer()}
+          confirmWillSend={confirmWillSend()}
+          canDiscard={hasUnfinishedRewind()}
           preview={recoverPreview()}
           roots={currentProject()?.roots}
           previewLoading={recoverPreviewLoading()}
@@ -242,6 +257,7 @@ export function ChatView(props: ChatViewProps) {
           error={recoverError()}
           onConfirm={() => void confirmRecovery()}
           onCancel={cancelRecovery}
+          onDiscard={discardRecovery}
         />
 
         <BlueprintReviewModal
