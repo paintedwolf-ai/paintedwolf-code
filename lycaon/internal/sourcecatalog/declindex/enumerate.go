@@ -29,7 +29,7 @@ func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (Declarat
 		return DeclarationResult{}, false
 	}
 	// A scan that only tries failed files again leaves the covered rows in use.
-	if store.isWarming() && !store.hasCoverage(parserVersion) {
+	if store.currentFill() != nil && !store.hasCoverage(parserVersion) {
 		return leftUnscanned(ReasonWarming, parserVersion), true
 	}
 	if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
@@ -131,7 +131,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		}
 		return res, nil
 	}
-	if req.WarmOnly && store.isWarming() {
+	if req.WarmOnly && store.currentFill() != nil {
 		return leftUnscanned(ReasonWarming, parserVersion), nil
 	}
 	// A warm-only caller asked for what the store already proves, without

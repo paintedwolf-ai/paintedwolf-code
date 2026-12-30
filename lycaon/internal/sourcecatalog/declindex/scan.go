@@ -148,8 +148,12 @@ func scanBatches(
 			}
 		}
 
+		readers := workers
+		if backgroundWarm {
+			readers = store.fillWorkers()
+		}
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, stored, chunk, currentFiles, parserVersion, scanGen, extractor, workers,
+			ctx, stored, chunk, currentFiles, parserVersion, scanGen, extractor, readers,
 		)
 		scanned += chunkScanned
 

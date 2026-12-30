@@ -3,15 +3,18 @@ package declindex
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Fill is the background read of a root. Only the store can stop it.
 type Fill struct {
-	done   chan struct{}
-	cancel context.CancelFunc
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters atomic.Int64
 
 	mu        sync.Mutex
 	published []string
@@ -20,6 +23,8 @@ type Fill struct {
 // Wait counts only files from the question that were committed before it
 // stopped. An answer still has to verify the rows against the files again.
 func (f *Fill) Wait(ctx context.Context, unread *filefacts.Unread) (int, error) {
+	f.waiters.Add(1)
+	defer f.waiters.Add(-1)
 	select {
 	case <-f.done:
 	case <-ctx.Done():
@@ -38,11 +43,18 @@ func (f *Fill) Wait(ctx context.Context, unread *filefacts.Unread) (int, error) 
 	return read, ctx.Err()
 }
 
+// A question waiting on the root makes its next batch foreground work.
+// The parser's memory bound still applies, and the worker yields between
+// batches even while somebody waits.
+func (s *Store) fillWorkers() int {
+	if fill := s.currentFill(); fill != nil && fill.waiters.Load() > 0 {
+		return min(boundedWorkers(false), tsparse.MaxAnalysisFiles)
+	}
+	return boundedWorkers(true)
+}
+
 func (s *Store) recordFill(paths []string) {
-	s.mu.Lock()
-	fill := s.fill
-	s.mu.Unlock()
-	if fill != nil {
+	if fill := s.currentFill(); fill != nil {
 		fill.mu.Lock()
 		fill.published = append(fill.published, paths...)
 		fill.mu.Unlock()

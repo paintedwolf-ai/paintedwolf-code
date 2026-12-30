@@ -8,10 +8,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -412,4 +414,40 @@ func TestQuestionLeavesSharedRead(t *testing.T) {
 	if got.FilesScanned != 0 || got.FilesReused != 3 {
 		t.Fatalf("unchanged files: %+v", got)
 	}
+}
+
+// A timed-out question leaves both the other question and the worker
+// running. Only the last departure returns the worker to background width.
+func TestFillTracksQuestionsWhileTheyWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fill := &Fill{done: make(chan struct{})}
+		store := &Store{fill: fill}
+		missing := filefacts.NewUnread(3, []string{"a", "b", "c"})
+		first, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		second, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		wait := func(ctx context.Context, want int, why error) {
+			n, err := fill.Wait(ctx, missing)
+			if n != want || err != why {
+				t.Errorf("got %d, %v, want %d, %v", n, err, want, why)
+			}
+		}
+		go wait(first, 1, context.DeadlineExceeded)
+		go wait(second, 2, context.Canceled)
+		synctest.Wait()
+		store.recordFill([]string{"a", "other"})
+		<-first.Done()
+		synctest.Wait()
+		if n := store.fillWorkers(); n != min(boundedWorkers(false), tsparse.MaxAnalysisFiles) {
+			t.Errorf("one question left but the other gets %d readers", n)
+		}
+		store.recordFill([]string{"b"})
+		cancel()
+		synctest.Wait()
+		if n := store.fillWorkers(); n != boundedWorkers(true) {
+			t.Errorf("no questions left but still %d readers", n)
+		}
+		close(fill.done)
+	})
 }

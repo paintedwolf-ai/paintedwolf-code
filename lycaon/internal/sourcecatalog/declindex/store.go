@@ -592,11 +592,10 @@ func (s *Store) IsRetired() bool {
 	return retired
 }
 
-func (s *Store) isWarming() bool {
+func (s *Store) currentFill() *Fill {
 	s.mu.Lock()
-	warming := s.fill != nil
-	s.mu.Unlock()
-	return warming
+	defer s.mu.Unlock()
+	return s.fill
 }
 
 func (s *Store) nextGeneration() uint64 {
