@@ -3,12 +3,16 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 )
+
+//go:embed stopped_session_runs.sql
+var stoppedSessionRunsSQL string
 
 // ErrSessionStopped reports an operation fenced by an active or durable session stop.
 var ErrSessionStopped = errors.New("session is stopped")
@@ -156,9 +160,7 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 }
 
 func (e *StandingEngine) settleStoppedSessionBefore(ctx context.Context, sessionID string, stoppedAt time.Time) error {
-	rows, err := e.store.db.QueryContext(ctx,
-		`SELECT run_id, COALESCE(started_at, ''), created_at FROM watch_runs WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')`,
-		sessionID)
+	rows, err := e.store.db.QueryContext(ctx, stoppedSessionRunsSQL, sessionID)
 	if err != nil {
 		return err
 	}
