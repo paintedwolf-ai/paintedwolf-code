@@ -17,7 +17,7 @@ title: >-
   {% if reason == "ignored_files_in_the_way" -%}
   Could not stash changes
   {%- elif observation == "rehearsal" -%}
-  Stash check failed
+  Could not check the stash
   {%- elif observation == "unobserved" -%}
   Stash outcome unknown
   {%- elif status == "conflicts" -%}
@@ -43,7 +43,7 @@ message: >-
   {% if reason == "ignored_files_in_the_way" -%}
   This would replace files that Git ignores: {{ path }}. Nothing was changed.
   {%- elif observation == "rehearsal" -%}
-  Git could not complete the rehearsal. Nothing changed in your checkout.
+  Git could not check the change first. Nothing changed in your checkout.
   {%- elif observation == "unobserved" -%}
   Git attempted the operation but could not read the final state of the repository.
   {%- elif status == "conflicts" -%}
