@@ -145,11 +145,12 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 
 type unreadableJobs struct {
 	worker.WorkerTasks
-	err error
+	err  error
+	gone bool
 }
 
 func (j *unreadableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
-	if j.err != nil {
+	if j.err != nil || j.gone {
 		return nil, false, j.err
 	}
 	return j.WorkerTasks.ReadTask(ctx, jobID)
