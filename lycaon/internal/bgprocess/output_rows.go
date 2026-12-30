@@ -71,6 +71,7 @@ func (b *RingBuffer) forget(handle string) {
 	defer b.sequence.mu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.forgottenHandle = handle
 	last := b.evicted
 	if len(b.chunks) > 0 {
 		last = b.chunks[len(b.chunks)-1].Seq

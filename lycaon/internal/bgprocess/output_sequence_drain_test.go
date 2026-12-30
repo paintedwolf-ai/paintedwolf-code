@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,5 +35,64 @@ func TestHiddenJobReportsGapBeforeSiblingDrainEnds(t *testing.T) {
 		t.Errorf("chat position during physical drain = %d, want %d", got, last)
 	}
 	blocked.release()
+	testutil.FailErr(t, "complete drain", <-done)
+}
+
+func TestForgottenJobRaisesNumberWhileStillWriting(t *testing.T) {
+	reg := NewRegistry(DefaultConfig(), Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+	const session = "draining-late-write"
+
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	writeLate := make(chan struct{})
+	wroteLate := make(chan struct{})
+	release := make(chan struct{})
+	handle, err := reg.StartProgram(t.Context(), ProgramJobSpec{
+		SessionID:   session,
+		ProjectID:   "project",
+		CommandLine: "late writer",
+		Run: func(ctx context.Context, stdout, _ io.Writer) (ProgramJobResult, error) {
+			_, _ = io.WriteString(stdout, "first\n")
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			<-writeLate
+			_, _ = io.WriteString(stdout, "second\n")
+			close(wroteLate)
+			<-release
+			return ProgramJobResult{ExitCode: 130}, ctx.Err()
+		},
+	})
+	testutil.FailErr(t, "start job", err)
+	testutil.AwaitClosed(t, "job started", started)
+	firstSeq := reg.Output.LastNumber(session)
+	if firstSeq == 0 {
+		t.Fatal("first write had no sequence number")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- reg.Lifecycle.DisposeProject(t.Context(), "project", TerminationProjectDeleted)
+	}()
+	testutil.AwaitClosed(t, "job canceled during drain", canceled)
+
+	if got := reg.Output.Forgotten(session)[handle]; got != firstSeq {
+		t.Fatalf("Forgotten(%q)[%q] after cancel = %d, want %d", session, handle, got, firstSeq)
+	}
+
+	// While still draining, the stopped job writes another chunk.
+	close(writeLate)
+	testutil.AwaitClosed(t, "late chunk written", wroteLate)
+
+	secondSeq := reg.Output.LastNumber(session)
+	if secondSeq <= firstSeq {
+		t.Fatalf("LastNumber(%q) after late write = %d, want > %d", session, secondSeq, firstSeq)
+	}
+	if got := reg.Output.Forgotten(session)[handle]; got != secondSeq {
+		t.Fatalf("Forgotten(%q)[%q] while stopped job still writes = %d, want %d", session, handle, got, secondSeq)
+	}
+
+	close(release)
 	testutil.FailErr(t, "complete drain", <-done)
 }
