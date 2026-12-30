@@ -57,8 +57,9 @@ class Adoption(unittest.TestCase):
         self.assertEqual(release["source"]["heads"]["revision"], "a" * 40)
         self.assertEqual(release["heads"]["unit-rank"], {"sha256": self.policy["heads"]["unit-rank"]["sha256"], "label": "p0-unit-rank"})
         after = (self.host / "decisions.yaml").read_text()
-        self.assertIn("    load_at: 0.55", after)
-        self.assertIn("  max_loads: 3", after)
+        adopted_scalars = adopt_heads.scalars(after)
+        for name, value in THRESHOLDS.items():
+            self.assertEqual(adopted_scalars.get(name), value, f"threshold {name} must land exactly")
         self.assertEqual([line for line in before.split("\n") if line.lstrip().startswith("#")],
                          [line for line in after.split("\n") if line.lstrip().startswith("#")])
 
@@ -96,6 +97,9 @@ class Adoption(unittest.TestCase):
             adopt_heads.adopt(dict(self.policy, decision_contract=2), self.heads, arguments(), self.host)
         with self.assertRaises(adopt_heads.AdoptionError):
             adopt_heads.adopt(dict(self.policy, thresholds={**THRESHOLDS, "turn.tools.unload_at": 1}), self.heads, arguments(), self.host)
+        omitted = {k: v for k, v in THRESHOLDS.items() if k != "lookup.margin"}
+        with self.assertRaises(adopt_heads.AdoptionError):
+            adopt_heads.adopt(dict(self.policy, thresholds=omitted), self.heads, arguments(), self.host)
         with self.assertRaises(adopt_heads.AdoptionError):
             adopt_heads.adopt(self.policy, self.heads, arguments(heads_revision="main"), self.host)
 
