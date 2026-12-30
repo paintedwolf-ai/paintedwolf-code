@@ -47,6 +47,9 @@ type RoundFrame struct {
 	// PriorChange is landed, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
 	PriorChange string
+	// StartRejected reports that the workspace was prepared without the result
+	// the worker was started on, because a rejection took it out.
+	StartRejected bool
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
 	EarlierResults []string
@@ -207,6 +210,14 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
 	}
+	prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
+	if prepErr != nil && !db.IsNoRows(prepErr) {
+		return RoundFrame{}, false, prepErr
+	}
+	if prepErr == nil {
+		rev.PrepGeneration = prep.Generation
+		rev.PrepCreatedAt = prep.CreatedAt
+	}
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal,
@@ -219,14 +230,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			rev.PriorSettledAt = prior.SettledAt
 			rev.PriorChange = prior.ChangeState
 		}
-		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
-		if prepErr != nil && !db.IsNoRows(prepErr) {
-			return RoundFrame{}, false, prepErr
-		}
-		if prepErr == nil {
-			rev.PrepGeneration = prep.Generation
-			rev.PrepCreatedAt = prep.CreatedAt
-		}
 	}
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
@@ -238,6 +241,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		StartedBy:        api.WorkerRoundStartedBy(current.StartedBy),
 		Charter:          w.Charter,
 		PriorChange:      rev.PriorChange,
+		StartRejected:    prepErr == nil && prep.StartLeftOut != 0,
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
 	}
