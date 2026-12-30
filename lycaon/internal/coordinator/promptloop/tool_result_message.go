@@ -410,7 +410,7 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		// Never byte-cut known structured JSON; signal caller to emit explicit refusal.
 		return "", ""
 	}
-	cut := runeclamp.CutBytes(preview, bodyBudget)
+	cut := runeclamp.FitMarkedBytes(preview, bodyBudget, runeclamp.TruncatedSuffix)
 	if strings.TrimSpace(cut) == "" {
 		return "", ""
 	}
