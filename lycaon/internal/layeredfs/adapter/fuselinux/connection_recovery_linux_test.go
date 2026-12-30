@@ -247,3 +247,73 @@ sys.exit(1)
 		}
 	}
 }
+
+func TestRollbackKeepsConnectionRecordWhenExternalMountFailsToDetach(t *testing.T) {
+	tmp := t.TempDir()
+	trunk1, trunk2 := filepath.Join(tmp, "trunk1"), filepath.Join(tmp, "trunk2")
+	ext1, ext2 := filepath.Join(tmp, "ext-first"), filepath.Join(tmp, "ext-second")
+	for _, d := range []string{trunk1, trunk2, ext1, ext2} {
+		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
+	}
+	fusermount, err := exec.LookPath("fusermount3")
+	testutil.FailErr(t, "find fusermount3", err)
+	t.Cleanup(func() {
+		_ = exec.Command(fusermount, "-u", "-z", "--", ext1).Run()
+		_ = exec.Command(fusermount, "-u", "-z", "--", ext2).Run()
+	})
+	helper := filepath.Join(tmp, "fusermount-refuse-detach")
+	script := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  case \"$arg\" in\n" +
+		"    -u) exit 1 ;;\n" +
+		"  esac\n" +
+		"done\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"" + ext2 + "\" ]; then\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"exec \"" + fusermount + "\" \"$@\"\n"
+	testutil.FailErr(t, "write helper", os.WriteFile(helper, []byte(script), 0o755))
+
+	runtimeDir := filepath.Join(tmp, "runtime")
+	const viewID = "view-ext-rollback"
+	_, err = fuselinux.New(fuselinux.Config{FusermountBin: helper}).Prepare(t.Context(), adapter.PrepareRequest{
+		ViewID: viewID, BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: runtimeDir,
+		Grants: []adapter.RootGrant{
+			{RootID: "first", Label: "first", SourcePath: trunk1, IsPrimary: true},
+			{RootID: "second", Label: "second", SourcePath: trunk2},
+		},
+		TargetRootDirs: map[string]string{"first": ext1, "second": ext2},
+	})
+	if err == nil {
+		t.Fatal("expected Prepare to fail when second external root fails to mount")
+	}
+
+	runtimeViewDir := filepath.Join(runtimeDir, viewID)
+	recorded, loadErr := adapter.LoadRecordedConnections(runtimeViewDir)
+	testutil.FailErr(t, "load retained connection records", loadErr)
+	var firstRec *adapter.RecordedConnection
+	for i := range recorded {
+		if recorded[i].RootID == "first" {
+			firstRec = &recorded[i]
+			break
+		}
+	}
+	if firstRec == nil {
+		t.Fatalf("expected connection record for still-mounted external root 'first' to remain after failed detach, got %+v", recorded)
+	}
+
+	settled, settleErr := fuselinux.New(fuselinux.Config{}).SettleRecordedConnection(t.Context(), *firstRec)
+	testutil.FailErr(t, "settle orphaned external mount", settleErr)
+	if settled.Disposition != adapter.ConnectionDetached {
+		t.Fatalf("expected recovery to detach orphaned external mount %+v, got %+v", *firstRec, settled)
+	}
+	table, err := os.ReadFile("/proc/self/mountinfo")
+	testutil.FailErr(t, "read mountinfo", err)
+	for line := range strings.Lines(string(table)) {
+		if fields := strings.Fields(line); len(fields) > 4 && fields[4] == ext1 {
+			t.Fatalf("external mount still active after recovery: %s", line)
+		}
+	}
+}
