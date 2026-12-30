@@ -185,6 +185,7 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			UNION
 			SELECT wj.parent_session_id
 			FROM worker_results wr
+			JOIN worker_rounds round ON round.job_id = wr.worker_job_id
 			JOIN worker_jobs wj ON wj.id = wr.worker_job_id
 			LEFT JOIN worker_result_dispositions wrd ON wrd.result_id = wr.id
 			WHERE COALESCE(wj.parent_session_id, '') != ''

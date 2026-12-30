@@ -4,12 +4,13 @@ import (
 	"context"
 	"testing"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCollectInitialCoordinatorMatchesGuardsDecisionWatchWithGeneration(t *testing.T) {
 	store := &Store{
-		CoordinatorStateLookup: func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+		coordinatorLookup: func(context.Context, string) (WorkerWatchStateSnapshot, error) {
 			return WorkerWatchStateSnapshot{
 				HasParentGeneration: true,
 				ParentGeneration:    42,
@@ -27,7 +28,7 @@ func TestCollectInitialCoordinatorMatchesGuardsDecisionWatchWithGeneration(t *te
 	}
 	req := RegisterRequest{
 		Owner: Owner{Kind: OwnerSession, SessionID: "parent-1"},
-		Conditions: []ConditionSpec{
+		Conditions: []awaitstore.Condition{
 			{Kind: "worker_decision_needed"},
 		},
 	}
