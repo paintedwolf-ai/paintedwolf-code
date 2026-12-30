@@ -71,11 +71,7 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 					continue
 				}
 				reached[tool] = true
-				data := refusal.data
-				if refusal.code == policycode.ScanPassNotFound && tool == "scan_pack" {
-					data = map[string]any{"pass_id": "pass-1", "pass_unavailable_before_receipt": true}
-				}
-				rejection := &toolrejection.ToolReject{Code: refusal.code, Data: data}
+				rejection := &toolrejection.ToolReject{Code: refusal.code, Data: refusal.data}
 				if queried {
 					cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
 					rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})

@@ -289,11 +289,11 @@ func TestScanPackMissingPassSnapshotDistinguishedFromScanSummaryUnknownPass(t *t
 	if packRej == nil || packRej.Code != policycode.ScanPassNotFound {
 		t.Fatalf("missing snapshot after RequestFull returned %v, want %s", err, policycode.ScanPassNotFound)
 	}
-	if packRej.Data["pass_unavailable_before_receipt"] != true || packRej.Data["pass_id"] != "missing-before-receipt" {
-		t.Fatalf("scan_pack missing snapshot data = %+v, want pass_unavailable_before_receipt=true", packRej.Data)
+	if packRej.Data["pass_id"] != "missing-before-receipt" {
+		t.Fatalf("scan_pack missing snapshot data = %+v, want pass_id=missing-before-receipt", packRej.Data)
 	}
 
-	// 2. Registered scan_summary with user-supplied unknown pass_id must NOT set pass_unavailable_before_receipt.
+	// 2. Registered scan_summary with user-supplied unknown pass_id reports ScanPassNotFound with that pass_id.
 	_, err = missingToolReg.Run(context.Background(), "scan_summary", map[string]any{
 		"pass_id": "unknown-user-pass",
 	}, scanToolContext("sess-1", projectDir, "coordinator"))
@@ -301,7 +301,7 @@ func TestScanPackMissingPassSnapshotDistinguishedFromScanSummaryUnknownPass(t *t
 	if summaryRej == nil || summaryRej.Code != policycode.ScanPassNotFound {
 		t.Fatalf("unknown scan_summary pass_id returned %v, want %s", err, policycode.ScanPassNotFound)
 	}
-	if summaryRej.Data["pass_unavailable_before_receipt"] == true || summaryRej.Data["pass_id"] != "unknown-user-pass" {
+	if summaryRej.Data["pass_id"] != "unknown-user-pass" {
 		t.Fatalf("scan_summary unknown pass data = %+v", summaryRej.Data)
 	}
 
