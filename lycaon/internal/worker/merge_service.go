@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/checkpointerrors"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -129,7 +130,16 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
 	err = s.refuseUnreadableResult(ctx, jobID, err)
-	return out, s.translateCheckpointError(ctx, jobID, err)
+	return out, translateCheckpointError(ctx, s, jobID, err)
+}
+
+func translateCheckpointError(ctx context.Context, s *MergeService, overlayID string, err error) error {
+	var formatter *guidance.StaticRejectFormatter
+	var refs JobNamer
+	if s != nil {
+		formatter, refs = s.Reject, s.Names
+	}
+	return checkpointerrors.Translate(err, withResultRef(ctx, refs, map[string]any{"job_id": overlayID}), formatter)
 }
 
 // refuseUnreadableResult says what is left of a result whose saved copy is gone.

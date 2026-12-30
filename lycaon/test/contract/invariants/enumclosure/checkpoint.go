@@ -11,15 +11,15 @@ import (
 const checkpointDir = "internal/layeredfs/checkpoint"
 
 // Every exported Err* sentinel in internal/layeredfs/checkpoint has type
-// checkpoint.Error and is explicitly handled in classifyCheckpointError rather
+// checkpoint.Error and is explicitly handled in checkpointerrors.Classify rather
 // than falling through to default or escaping as bare text.
 var checkpointErrorsRule = invariants.Invariant{
 	Name:  "checkpoint-sentinel-errors-are-typed-and-classified",
-	Claim: "Every exported Err* sentinel in internal/layeredfs/checkpoint has type checkpoint.Error and is explicitly handled in classifyCheckpointError.",
+	Claim: "Every exported Err* sentinel in internal/layeredfs/checkpoint has type checkpoint.Error and is explicitly handled in checkpointerrors.Classify.",
 	Anchors: []invariants.Anchor{
 		invariants.Package(checkpointDir),
 		invariants.Decl(checkpointDir, "Error"),
-		invariants.Func("internal/worker", "classifyCheckpointError"),
+		invariants.Func("internal/worker/checkpointerrors", "Classify"),
 	},
 	Check: checkCheckpointSentinelErrors,
 }
@@ -55,10 +55,10 @@ func checkCheckpointSentinelErrors(r *invariants.Run) {
 		}
 	}
 
-	decl := r.Declaration("internal/worker", "classifyCheckpointError")
+	decl := r.Declaration("internal/worker/checkpointerrors", "Classify")
 	fn, ok := decl.Node.(*ast.FuncDecl)
 	if !ok || fn.Body == nil {
-		r.Fatalf("internal/worker.classifyCheckpointError has no function body")
+		r.Fatalf("internal/worker/checkpointerrors.Classify has no function body")
 	}
 
 	handled := map[string]bool{}
@@ -74,11 +74,11 @@ func checkCheckpointSentinelErrors(r *invariants.Run) {
 		}
 		return true
 	})
-	r.Expect(len(handled), "checkpoint.Error cases in classifyCheckpointError")
+	r.Expect(len(handled), "checkpoint.Error cases in checkpointerrors.Classify")
 
 	for _, name := range sortedKeys(declared) {
 		if !handled[name] {
-			r.Report("checkpoint.%s is not explicitly handled in internal/worker.classifyCheckpointError", name)
+			r.Report("checkpoint.%s is not explicitly handled in internal/worker/checkpointerrors.Classify", name)
 		}
 	}
 }

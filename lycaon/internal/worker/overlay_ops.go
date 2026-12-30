@@ -20,7 +20,7 @@ import (
 func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
-	return out, s.translateCheckpointError(ctx, overlayID, err)
+	return out, translateCheckpointError(ctx, s, overlayID, err)
 }
 
 func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {

@@ -1,7 +1,8 @@
-package worker
+// Package checkpointerrors maps layeredfs/checkpoint sentinel errors to
+// structured policy rejections at promotion and preview boundaries.
+package checkpointerrors
 
 import (
-	"context"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -10,9 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// classifyCheckpointError maps every layeredfs/checkpoint sentinel error to a
-// structured policycode rejection and optional machine reason token.
-func classifyCheckpointError(err error) (code policycode.Code, reason string, ok bool) {
+// Classify maps every layeredfs/checkpoint sentinel error to a structured
+// policycode rejection and optional machine reason token.
+func Classify(err error) (code policycode.Code, reason string, ok bool) {
 	var cpErr checkpoint.Error
 	if !errors.As(err, &cpErr) {
 		return policycode.Code{}, "", false
@@ -61,7 +62,9 @@ func classifyCheckpointError(err error) (code policycode.Code, reason string, ok
 	}
 }
 
-func (s *MergeService) translateCheckpointError(ctx context.Context, overlayID string, err error) error {
+// Translate wraps a checkpoint sentinel error into a structured rejection while
+// preserving the underlying sentinel for errors.Is callers.
+func Translate(err error, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
 	if err == nil {
 		return nil
 	}
@@ -71,18 +74,15 @@ func (s *MergeService) translateCheckpointError(ctx context.Context, overlayID s
 	if _, ok := guidance.RefusalFromError(err); ok {
 		return err
 	}
-	code, reason, ok := classifyCheckpointError(err)
+	code, reason, ok := Classify(err)
 	if !ok {
 		return err
 	}
-	data := map[string]any{"job_id": overlayID}
 	if reason != "" {
+		if data == nil {
+			data = map[string]any{}
+		}
 		data["reason"] = reason
 	}
-	var formatter *guidance.StaticRejectFormatter
-	var refs JobNamer
-	if s != nil {
-		formatter, refs = s.Reject, s.Names
-	}
-	return toolrejection.FormatDecisionRejectWithCause(code, withResultRef(ctx, refs, data), err, formatter)
+	return toolrejection.FormatDecisionRejectWithCause(code, data, err, formatter)
 }

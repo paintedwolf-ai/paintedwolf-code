@@ -1,4 +1,4 @@
-package wiring
+package workflows
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // The first request after a person answered a question of the workflow carries
@@ -50,10 +51,10 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			recorder := llmtest.NewRecordingClient(llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
 				Fallback: func(context.Context, llmtest.Snapshot) modelcall.Completion {
-					return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Noted.", "")}
+					return modelcall.Completion{Content: wiring.MockCoordinatorCloseoutMarkdown("Noted.", "")}
 				},
 			}))
-			h := BuildForTest(t, WithLLMClient(recorder))
+			h := wiring.BuildForTest(t, wiring.WithLLMClient(recorder))
 			h.Start(t)
 			phase := cell.phase
 			phase.ID, phase.ActivityLabel, phase.Next, phase.AdvanceWhenGateMet = "ask", "Asking", "work", api.AdvanceWhenGateMetAuto
@@ -76,7 +77,7 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 			}
 			run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, startReq)
 			testutil.FailErr(t, "start workflow", err)
-			WaitForSessionIdleGate(t, h, ctx, sess.ID)
+			wiring.WaitForSessionIdleGate(t, h, ctx, sess.ID)
 			run, err = h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 			testutil.FailErr(t, "load run", err)
 			ui, err := h.Workflows.Manager.Presentation.ComputeRunUI(ctx, run)
@@ -109,7 +110,7 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 				wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 				t.Fatalf("await next model request: %v; wakes=%+v", err, wakes)
 			}
-			WaitForSessionIdleGate(t, h, waitCtx, sess.ID)
+			wiring.WaitForSessionIdleGate(t, h, waitCtx, sess.ID)
 			parts := append([]string{comment}, cell.answer...)
 			if cell.question != "" {
 				parts = append([]string{cell.question}, parts...)
