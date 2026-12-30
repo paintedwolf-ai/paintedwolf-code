@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -98,13 +99,9 @@ func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *w
 }
 
 type mutableLaneState struct {
-	inner   workerlane.LaneState
+	workerlane.LaneState
 	mu      sync.Mutex
 	recover bool
-}
-
-func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
-	return s.inner.PromotionUnsettled(ctx, jobID)
 }
 
 func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, error) {
@@ -114,7 +111,7 @@ func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, er
 	if held {
 		return true, nil
 	}
-	return s.inner.Readiness(ctx, root)
+	return s.LaneState.Readiness(ctx, root)
 }
 
 type raceQualificationEnv struct {
@@ -161,7 +158,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{inner: mgr}
 	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
+	ls := &mutableLaneState{LaneState: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
@@ -169,12 +166,16 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue.reads, Decisions: decisions,
-			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
-					return false, err
+					return workerstate.NoRecovery, err
 				}
-				return ls.Readiness(ctx, prep.PreparationRef)
+				recovery, err := ls.Readiness(ctx, prep.PreparationRef)
+				if recovery {
+					return workerstate.RecoveryNeeded, err
+				}
+				return workerstate.NoRecovery, err
 			},
 		},
 		Agents:     prompts.AgentMutationCapable,
