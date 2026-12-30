@@ -134,6 +134,9 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 
 func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, started StartedWorker) (string, error) {
 	task, worker, reviewed := started.Task, started.Worker, started.Reviewed
+	if task.Status == api.WorkerStatusCanceled {
+		return "", roundCanceledReject("task", worker)
+	}
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID

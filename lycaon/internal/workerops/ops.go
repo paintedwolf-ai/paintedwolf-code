@@ -123,6 +123,8 @@ type AgentLane func(agentType string) (write, ok bool)
 
 // Receipt says what an instruction did.
 type Receipt struct {
+	WorkerID       string                    `json:"-"`
+	ChildSessionID string                    `json:"-"`
 	Worker         string                    `json:"worker"`
 	Outcome        api.WorkerInstructOutcome `json:"outcome"`
 	State          workerstate.State         `json:"state"`
@@ -135,6 +137,8 @@ type Receipt struct {
 }
 
 var (
+	// ErrRoundCanceled denotes a previously admitted round whose job was canceled.
+	ErrRoundCanceled = errors.New("worker round canceled")
 	// ErrUnknownAgent reports an agent change to an agent that does not exist.
 	ErrUnknownAgent = errors.New("unknown agent type")
 	// ErrNoChanges reports a result whose round changed nothing.
@@ -326,8 +330,7 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 	}
 }
 
-// replay returns what an instruction already did under this operation
-// identity: the worker's state has moved on since, so it is not re-derived.
+// Replay preserves the instruction and profile, but reports the current worker state.
 func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot) (Receipt, bool, error) {
 	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
 	if err != nil || !ok {
@@ -342,7 +345,19 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if start.WorkerID != "" && start.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		return s.started(actor, snap.Worker, start), true, nil
+		job, found, err := s.Reader.Jobs.ReadTask(ctx, start.JobID)
+		if err != nil {
+			return Receipt{}, false, err
+		}
+		if !found || job == nil {
+			return Receipt{}, false, workerrecords.ErrJobBinding
+		}
+		if job.Status == api.WorkerStatusCanceled {
+			return Receipt{}, false, ErrRoundCanceled
+		}
+		receipt := s.started(actor, snap.Worker, start)
+		receipt.State = snap.View.State
+		return receipt, true, nil
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -351,7 +366,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if m.WorkerID != "" && m.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		return s.queued(ctx, snap.Worker, m), true, nil
+		receipt := s.queued(ctx, snap.Worker, m)
+		receipt.State = snap.View.State
+		return receipt, true, nil
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict
 }
