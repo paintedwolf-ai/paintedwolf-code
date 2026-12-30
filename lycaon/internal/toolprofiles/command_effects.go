@@ -43,6 +43,24 @@ func (p *ProfilePolicyEngine) ProfileRecordsReach(
 	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
+// PinnedRecordsReach delegates to the boundary's pinned snapshot reach when supported.
+func (p *ProfilePolicyEngine) PinnedRecordsReach(
+	ctx context.Context,
+	sessionID string,
+	profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if p == nil {
+		return recordrelations.Reach{}, false
+	}
+	if source, ok := p.boundary.(interface {
+		PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
+	}); ok {
+		return source.PinnedRecordsReach(ctx, sessionID, profileID, topology)
+	}
+	return p.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+}
+
 // FreezeCommandProfile captures the same complete effective profile for effect
 // declarations and operation visibility, including session worker overlays.
 func (p *ProfilePolicyEngine) FreezeCommandProfile(ctx context.Context, profileID string) (context.Context, toolcontract.CommandEffects, error) {

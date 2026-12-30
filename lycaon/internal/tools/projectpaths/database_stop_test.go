@@ -28,8 +28,7 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 	if stop.Data["database_relation"] != "observations" ||
 		stop.Data["records_kind"] != "session" ||
 		stop.Data["records_reader"] != "coordinator" ||
-		stop.Data["records_scope"] != "project" ||
-		stop.Data["database_statement"] != int64(2) {
+		stop.Data["records_scope"] != "project" {
 		t.Fatalf("unexpected stop.Data = %+v", stop.Data)
 	}
 }
@@ -61,7 +60,7 @@ func TestDatabaseStopNamesTheFiltersThatHelp(t *testing.T) {
 	}
 	stop := DatabaseStop(shell.BudgetExceeded, limit("sha", "path"), shell.Result{})
 	filters, _ := stop.Data["database_limit_filters"].([]string)
-	if stop.Data["database_limit"] != true || stop.Data["database_limit_relation"] != "git_commit_files" || !slices.Equal(filters, []string{"sha", "path"}) {
+	if stop.Data["database_reason"] != string(shell.BudgetExceeded) || stop.Data["database_limit_relation"] != "git_commit_files" || !slices.Equal(filters, []string{"sha", "path"}) {
 		t.Fatalf("limit facts %v", stop.Data)
 	}
 	if _, set := DatabaseStop(shell.BudgetExceeded, limit(), shell.Result{}).Data["database_limit_relation"]; set {

@@ -220,8 +220,8 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 					}
 					return "", false, nil
 				},
-				EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, _ string, facts guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) guidance.EnrichResult {
-					return guidance.EnrichResult{Output: "Display replaced after execution", Body: "Display replaced after execution", Facts: facts}
+				EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, _ string, facts guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
+					return "Display replaced after execution", facts
 				},
 			}, Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }}})
 			calls := make([]api.ToolCall, len(tc.tools))

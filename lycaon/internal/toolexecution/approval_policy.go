@@ -67,6 +67,19 @@ func (p *ApprovalPolicyEngine) ProfileRecordsReach(
 	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
+// PinnedRecordsReach delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) PinnedRecordsReach(
+	ctx context.Context,
+	sessionID string,
+	profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if p == nil || p.profile == nil {
+		return recordrelations.Reach{}, false
+	}
+	return p.profile.PinnedRecordsReach(ctx, sessionID, profileID, topology)
+}
+
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).
 func (p *ApprovalPolicyEngine) EvaluateForList(ctx context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if p == nil || p.profile == nil {

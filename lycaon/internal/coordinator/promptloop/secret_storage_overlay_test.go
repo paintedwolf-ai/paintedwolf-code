@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -211,10 +210,10 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, _ string) (string, string, error) {
+			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, _ string, check evidence.DeliveryCheck) (string, string, error) {
 				recordedEvidence = output.Body
 				evidenceArg, _ = args["token"].(string)
-				return sqlStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, dir, toolName, args, output, "")
+				return sqlStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, dir, toolName, args, output, "", check)
 			},
 			CompactToolWire: func(_ context.Context, _ *api.Session, _ string, content string, _ compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta) {
 				compacted = content
@@ -286,16 +285,16 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	} {
 		rendered := mcp.RenderToolResult(response)
 		const note = "fixture host note"
-		run := toolInvocation{content: guidance.JoinBodyAndFeedback(rendered.Body, note), feedback: note}
+		run := toolInvocation{content: rendered.Body, facts: guidance.ToolResultFacts{HostNote: "\n\n" + note}}
 		run.captures.mcpEvidence = rendered.MCP
-		framed := datamark.Frame("fixture", run.content, time.Now())
+		run.captures.retrievedFrom = "fixture"
 		msg := api.Message{
-			ID: id, Role: api.MessageRoleTool, Origin: api.MessageOriginRetrieval, Content: framed,
-			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: framed, Outcome: api.ToolResultOutcomeCompleted},
+			ID: id, Role: api.MessageRoleTool, Origin: api.MessageOriginRetrieval, Content: run.content,
+			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: run.content, Outcome: api.ToolResultOutcomeCompleted},
 		}
 		recordedEvidence = ""
 		_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), sess.ID, sess, nil, toolCallOutcome{
-			toolName: msg.ToolResult.Tool, toolMsg: msg, layout: run.evidenceLayout(), handleEligible: true,
+			toolName: msg.ToolResult.Tool, toolMsg: msg, presentation: run.presentation(msg.Origin, msg.ToolResult.Tool), handleEligible: true,
 		}, &last, &promptLoopTurnState{})
 		testutil.FailErr(t, "store "+id, err)
 		if recordedEvidence == "" || strings.Contains(recordedEvidence, note) || strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(recordedEvidence, "hidden ") {
@@ -541,7 +540,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 				},
 			},
 			Tools: ToolsDeps{
-				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string) (string, string, error) {
+				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
 					return "command#1", output.Body, nil
 				},
 			},

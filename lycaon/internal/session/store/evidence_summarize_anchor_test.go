@@ -40,7 +40,7 @@ func TestSummarizeAnchorHandlesPatched(t *testing.T) {
 		{"path": "src/b.go", "line": 20, "excerpt": "package b"},
 		{"path": "src/c.go", "line": 30, "excerpt": "import x"},
 	})
-	parentHandle, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "")
+	parentHandle, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	if parentHandle != "summarize#4" {
 		t.Fatalf("parent handle = %q want summarize#4", parentHandle)
@@ -79,7 +79,7 @@ func TestSummarizeAnchorResolvesInLedgerWithFixture(t *testing.T) {
 		{"path": "src/a.go", "line": 10, "excerpt": "func entry() {}"},
 		{"path": "src/b.go", "line": 20, "excerpt": "package b"},
 	})
-	_, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "")
+	_, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -110,7 +110,7 @@ func TestSummarizeAnchorResolvesInLedger_sql(t *testing.T) {
 	content := summarizeAnchorJSON([]map[string]any{
 		{"path": "src/a.go", "line": 10, "excerpt": "func entry() {}"},
 	})
-	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "")
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -128,7 +128,7 @@ func TestSummarizeNoAnchorsMintsNoneAtCommit(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	content := summarizeAnchorJSON(nil)
-	handle, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "")
+	handle, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "summarize", map[string]any{"task": "t"}, evidence.ToolOutput{Body: content}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	if handle != "summarize#1" {
 		t.Fatalf("handle = %q want summarize#1", handle)

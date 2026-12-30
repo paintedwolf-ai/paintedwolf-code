@@ -94,13 +94,11 @@ func (r *ToolCalls) ListTools(ctx context.Context, scope CallScope, providerID s
 
 // CallTool invokes one MCP tool on behalf of scope.
 func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any) (string, error) {
-	out, _, err := r.CallToolWithEvidence(ctx, scope, providerID, toolName, args)
+	out, _, err := r.callTool(ctx, scope, providerID, toolName, args, nil)
 	return out, err
 }
 
-// CallToolWithEvidence invokes one MCP tool on behalf of scope and returns
-// both the model-readable text and the structured protocol parts from the server.
-func (r *ToolCalls) CallToolWithEvidence(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any) (string, *evidence.MCPContent, error) {
+func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any, capture *tools.ToolInvocationOut) (string, *evidence.MCPContent, error) {
 	entry, err := r.Catalog.resolveRunnable(ctx, scope, providerID)
 	if err != nil {
 		return "", nil, err
@@ -186,8 +184,8 @@ func (r *ToolCalls) CallToolWithEvidence(ctx context.Context, scope CallScope, p
 	if out != outcome.Body {
 		outcome.MCP = nil
 	}
-	if err == nil && receipt.token != "" {
-		out += guidance.FormatSecretReceiptMarker(receipt.token, receipt.count)
+	if err == nil && capture != nil && receipt.token != "" {
+		capture.Facts.Redaction = &guidance.RedactionReceipt{Token: receipt.token, Count: receipt.count}
 	}
 	return out, outcome.MCP, err
 }

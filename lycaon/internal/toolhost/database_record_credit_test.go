@@ -629,7 +629,7 @@ func oneRow[R any](row R) func(context.Context, recordrelations.Request) ([]R, [
 }
 
 func evidenceReaders(session, rootID string) *recordrelations.Readers {
-	body, high, open, opengrep := "words", "high", "open", "opengrep"
+	body, high, openStr, openState, opengrep := "words", api.FindingLevelHigh, "open", api.CodeScanStatusComplete, "opengrep"
 	exit := int64(1)
 	return &recordrelations.Readers{
 		MessageParts:      oneRow(recordrelations.MessagePartsRow{MessageId: "m1", PartOrd: 1, Kind: "text", Body: &body}),
@@ -640,9 +640,9 @@ func evidenceReaders(session, rootID string) *recordrelations.Readers {
 		ProcessDetails:    oneRow(recordrelations.ProcessDetailsRow{Id: "t1", Incarnation: "run-1", Mode: "background", Command: "make", ExitCode: &exit, StartedAt: "2026-12-20T00:00:00Z"}),
 		Secrets:           oneRow(recordrelations.SecretsRow{Reference: "s1", Name: "token", Scope: "chat", Origin: "user", State: "active", CreatedAt: "2026-12-20T00:00:00Z"}),
 		ScanComparison:    oneRow(recordrelations.ScanComparisonRow{RootId: rootID, ChangeKind: "new", Fingerprint: "f1", Severity: high, RuleId: "R1", BaselineScanId: "scan-0"}),
-		ScanFindings:      oneRow(recordrelations.ScanFindingsRow{ScanId: "scan-1", Fingerprint: "f1", Scanner: opengrep, Kind: "static", RuleId: "R1", Severity: high, State: open, RootId: &rootID, Summary: "summary"}),
-		ScanTotals:        oneRow(recordrelations.ScanTotalsRow{RootId: rootID, Severity: &high, State: &open, Scanner: &opengrep, FindingCount: 1}),
-		ScanTotalsForPass: oneRow(recordrelations.ScanTotalsForPassRow{RootId: rootID, ScanId: "scan-1", Severity: &high, State: &open, Scanner: &opengrep, FindingCount: 1}),
+		ScanFindings:      oneRow(recordrelations.ScanFindingsRow{ScanId: "scan-1", Fingerprint: "f1", Scanner: opengrep, Kind: "static", RuleId: "R1", Severity: high, State: openStr, RootId: &rootID, Summary: "summary"}),
+		ScanTotals:        oneRow(recordrelations.ScanTotalsRow{RootId: rootID, Severity: &high, State: &openState, Scanner: &opengrep, FindingCount: 1}),
+		ScanTotalsForPass: oneRow(recordrelations.ScanTotalsForPassRow{RootId: rootID, ScanId: "scan-1", Severity: &high, State: &openState, Scanner: &opengrep, FindingCount: 1}),
 		SourceChanges:     oneRow(recordrelations.SourceChangesRow{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: "a.go", Actor: "coordinator", EffectKind: "edit", ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}),
 		SourceDiff:        oneRow(recordrelations.SourceDiffRow{Hunk: 1, Op: "+", Text: "line"}),
 		SourceLines:       oneRow(recordrelations.SourceLinesRow{RootId: rootID, Path: "a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"}),

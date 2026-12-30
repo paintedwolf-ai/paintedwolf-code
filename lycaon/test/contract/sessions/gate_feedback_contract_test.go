@@ -35,7 +35,7 @@ func TestEveryGateFailureRejectsAdvanceWithItsFeedback(t *testing.T) {
 			if own == "" || !strings.Contains(own, gateID) {
 				t.Fatalf("gate %s feedback does not carry its id", gateID)
 			}
-			if !strings.Contains(res.Output, own) {
+			if !strings.Contains(res.Facts.HostNote, own) {
 				t.Fatalf("enriched output does not carry gate %s feedback", gateID)
 			}
 		})

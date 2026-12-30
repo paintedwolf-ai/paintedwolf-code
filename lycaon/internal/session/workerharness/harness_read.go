@@ -102,7 +102,7 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 	}
 	args := map[string]any{"path": m.transcript.ScreenSessionText(ctx, child.ID, path)}
 	output := evidence.ToolOutput{Body: m.transcript.ScreenSessionText(ctx, child.ID, content)}
-	handle, patched, err := m.evidenceStore.CommitEvidenceToolOutput(ctx, child.ID, projectDir, "read", args, output, "")
+	handle, patched, err := m.evidenceStore.CommitEvidenceToolOutput(ctx, child.ID, projectDir, "read", args, output, "", nil)
 	if err != nil {
 		return "", "", err
 	}

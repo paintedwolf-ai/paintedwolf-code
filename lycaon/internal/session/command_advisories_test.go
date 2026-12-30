@@ -28,6 +28,7 @@ func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
 		ctx := toolreach.WithRequest(context.Background(), toolreach.Offered(names))
 		raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "git status"}, output, 1, raised)
+		out += facts.HostNote
 		if !facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) || !facts.Succeeded() {
 			t.Fatalf("facts = %+v, want the warning on a result that still succeeded", facts)
 		}
@@ -50,6 +51,7 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 		"grep_stopped_inputs": []string{"b.txt:2"}, "grep_searched_files": 3, "grep_matched_files": 3,
 	}, nil)
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "grep -r x ."}, output, 1, raised)
+	out += facts.HostNote
 	if !facts.HasCode(policycode.GrepStoppedFiles) || out == output {
 		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
@@ -63,6 +65,7 @@ func TestDatabaseLimitedFilesWarnsOnACompletedCommand(t *testing.T) {
 		"database_limited_files": int64(3), "database_limited_prefix": true,
 	}, nil)
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "sqlite3 db 'SELECT 1'"}, output, 1, raised)
+	out += facts.HostNote
 	if !facts.HasCode(policycode.CommandDatabaseLimitedFiles) || out == output {
 		t.Fatalf("prefix-addressable: facts = %+v, out = %q", facts, out)
 	}
@@ -70,6 +73,7 @@ func TestDatabaseLimitedFilesWarnsOnACompletedCommand(t *testing.T) {
 		"database_limited_files": int64(9), "database_limited_prefix": false,
 	}, nil)
 	mixedOut, mixedFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "sqlite3 db 'SELECT 1'"}, output, 1, mixed)
+	mixedOut += mixedFacts.HostNote
 	if mixedFacts.HasCode(policycode.CommandDatabaseLimitedFiles) || mixedOut != output {
 		t.Fatalf("mixed unscoped: facts = %+v, out = %q", mixedFacts, mixedOut)
 	}
@@ -83,6 +87,7 @@ func TestLostVersionWarnsAfterAFailedProgram(t *testing.T) {
 	raised := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithLostVersion(&guidance.LostVersion{Path: "src/a.go", VersionPath: versionPath})
 	for _, tool := range []string{"python", "command"} {
 		out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, tool, map[string]any{}, output, 1, raised)
+		out += facts.HostNote
 		details := facts.FeedbackFor(policycode.VersionFileNotRetained).Details
 		if out == output || details["version_path"] != versionPath || details["version_not_retained"] != true {
 			t.Fatalf("%s: facts = %+v, out = %q", tool, facts, out)
@@ -98,6 +103,7 @@ func TestAnUnfinishedStashSaysHowToBringBackALostEntry(t *testing.T) {
 		"git_stash_unfinished": true, "git_stash_drop": true, "git_stash_restore": []string{restore},
 	}, nil)
 	out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", map[string]any{"command": "git stash drop"}, output, 1, raised)
+	out += facts.HostNote
 	if !facts.HasCode(policycode.GitStashUnfinished) || !strings.Contains(out, restore) {
 		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
@@ -118,6 +124,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		base := `{"exit_code":0,"stdout":"ok\n"}`
 		for _, tool := range []string{"python", "command"} {
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, tool, map[string]any{}, base, 1, guidance.ToolResultFacts{})
+			out += facts.HostNote
 			if out != base {
 				t.Fatalf("%s without outside denials modified output: %q", tool, out)
 			}
@@ -167,6 +174,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				})
 				base := `{"exit_code":0}`
 				out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "python", map[string]any{}, base, 1, raised)
+				out += facts.HostNote
 				if !facts.HasCode(policycode.PythonPathOutsideFolders) {
 					t.Fatalf("expected %s advisory, got codes=%v", policycode.PythonPathOutsideFolders, facts.Codes)
 				}
@@ -210,6 +218,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		})
 		base := `{"exit_code":1}`
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py"}, base, 1, raised)
+		out += facts.HostNote
 		if !facts.HasCode(policycode.PythonPathOutsideFolders) {
 			t.Fatalf("expected %s advisory on managed terminal stop", policycode.PythonPathOutsideFolders)
 		}
@@ -247,6 +256,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(first).WithPythonOutsidePaths(second)
 		base := `{"exit_code":0}`
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py && pytest -q test_b.py"}, base, 1, raised)
+		out += facts.HostNote
 		if !facts.HasCode(policycode.PythonPathOutsideFolders) {
 			t.Fatalf("expected %s advisory", policycode.PythonPathOutsideFolders)
 		}
@@ -290,6 +300,7 @@ func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
 				FolderVars: []string{"project"},
 			}).WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}})
 			out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", args, original, 1, raised)
+			out += facts.HostNote
 			if !slices.Equal(facts.Codes, tc.want) || !slices.Equal(facts.Rendered, tc.want) || len(facts.Feedback) != len(tc.want) {
 				t.Fatalf("delivered codes=%v rendered=%v feedback=%d", facts.Codes, facts.Rendered, len(facts.Feedback))
 			}
@@ -338,8 +349,8 @@ func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T
 				WithRendered(raisedCode).
 				WithPythonOutsidePaths(outsidePaths)
 			sess := &api.Session{ID: "enrichment-" + strings.ReplaceAll(tc.name, " ", "-")}
-			enriched := results.EnrichTool(t.Context(), sess, "python", map[string]any{}, original, raised, nil, 1)
-			out, facts := enriched.Output, enriched.Facts
+			out, facts := results.EnrichTool(t.Context(), sess, "python", map[string]any{}, original, raised, nil, 1)
+			out += facts.HostNote
 			if !slices.Equal(facts.Codes, tc.wantCodes) || !slices.Equal(facts.Rendered, tc.wantCodes) || len(facts.Feedback) != len(tc.wantCodes) {
 				t.Fatalf("codes=%v rendered=%v feedback=%d, want %v", facts.Codes, facts.Rendered, len(facts.Feedback), tc.wantCodes)
 			}

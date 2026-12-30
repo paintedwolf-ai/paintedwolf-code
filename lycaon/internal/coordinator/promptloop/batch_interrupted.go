@@ -222,16 +222,17 @@ func (l *toolBatch) settleRejectedToolCall(
 		_ = l.Nudges.recordDoomLoopAttempt(ctx, sessionID, assistantMessageID, tc.Name, tc.Args, failure, false)
 		// Recorded first so the escalation reads the current total.
 		if escalated := l.Nudges.escalateRepeatedCode(ctx, sessionID, tc.Name, run.asReject()); escalated != nil {
-			run.content += "\n\n" + escalated.Body
+			run.facts.HostNote += "\n\n" + escalated.Body
 			run.facts = run.facts.Merge(escalated.Facts)
 		}
 	}
 	if l.Projection.Deps.OnToolReject != nil {
-		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content, run.facts)
+		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content+run.facts.HostNote, run.facts)
 	}
 	out := singleToolOutcome{
 		toolName:          tc.Name,
 		toolMsg:           l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, run.asReject()),
+		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
 		breakToolLoop:     advance,
 		planItemCompleted: run.captures.planItemCompleted,
 	}

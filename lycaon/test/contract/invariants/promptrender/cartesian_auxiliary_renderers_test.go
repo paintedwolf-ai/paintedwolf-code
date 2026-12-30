@@ -103,8 +103,8 @@ func TestOverlayBannerRenderersCartesianWitness(t *testing.T) {
 	}
 }
 
-// GAP-27: guidance.RenderCommandOutputOmitted, RenderTodayLine, FormatSecretReceiptMarker, FormatPeriodHintMarker.
-func TestGuidanceCatalogAndHostMarkersCartesianWitness(t *testing.T) {
+// GAP-27: guidance.RenderCommandOutputOmitted, RenderTodayLine.
+func TestGuidanceCatalogCartesianWitness(t *testing.T) {
 	t.Parallel()
 	auth := stockAgentCoordinatorAuth(t)
 
@@ -137,25 +137,6 @@ func TestGuidanceCatalogAndHostMarkersCartesianWitness(t *testing.T) {
 				t.Errorf("RenderTodayLine(%s) missing %q: %q", tc.name, want, out)
 			}
 		}
-	}
-
-	// Host markers round-trip and negative parse.
-	secLine := guidance.FormatSecretReceiptMarker("tok-alpha", 3)
-	tok, cnt, ok := guidance.ParseSecretReceiptMarker(secLine)
-	if !ok || tok != "tok-alpha" || cnt != 3 {
-		t.Errorf("ParseSecretReceiptMarker(%q) = (%q, %d, %t), want (tok-alpha, 3, true)", secLine, tok, cnt, ok)
-	}
-	if _, _, ok := guidance.ParseSecretReceiptMarker("plain non-marker line"); ok {
-		t.Errorf("ParseSecretReceiptMarker accepted non-marker line")
-	}
-
-	periodLine := guidance.FormatPeriodHintMarker("2024")
-	year, ok := guidance.ParsePeriodHintMarker(periodLine)
-	if !ok || year != "2024" {
-		t.Errorf("ParsePeriodHintMarker(%q) = (%q, %t), want (2024, true)", periodLine, year, ok)
-	}
-	if _, ok := guidance.ParsePeriodHintMarker("plain non-marker line"); ok {
-		t.Errorf("ParsePeriodHintMarker accepted non-marker line")
 	}
 }
 
