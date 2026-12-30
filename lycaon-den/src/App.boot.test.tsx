@@ -1,7 +1,7 @@
-import { render, screen } from "@solidjs/testing-library";
+import { render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App.tsx";
-import { disconnectAppBackend, getRegisteredNoticeStore } from "./platform/connection/app-connection.ts";
+import { connectAppBackend, disconnectAppBackend, getRegisteredNoticeStore } from "./platform/connection/app-connection.ts";
 
 vi.mock("./platform/runtime.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./platform/runtime.ts")>()),
@@ -53,11 +53,27 @@ describe("App boot", () => {
   });
 
   it("renders den-shell UI even when the backend is offline", async () => {
-    render(() => <App />);
-    expect(await screen.findByTestId("home-view")).toBeTruthy();
-    expect(screen.getByTestId("home-nav")).toBeTruthy();
-    expect(
-      document.querySelector(".den-shell-stage .den-shell-header"),
-    ).toBeTruthy();
+    let rejectConnect!: (error: Error) => void;
+    const connectAttempt = new Promise<never>((_resolve, reject) => {
+      rejectConnect = reject;
+    });
+    vi.mocked(connectAppBackend).mockReset();
+    vi.mocked(connectAppBackend).mockReturnValueOnce(connectAttempt);
+
+    const view = render(() => <App />);
+    try {
+      await waitFor(() => expect(connectAppBackend).toHaveBeenCalledTimes(1));
+      rejectConnect(new Error("offline"));
+      await connectAttempt.catch(() => undefined);
+      await Promise.resolve();
+
+      expect(await screen.findByTestId("home-view")).toBeTruthy();
+      expect(screen.getByTestId("home-nav")).toBeTruthy();
+      expect(
+        document.querySelector(".den-shell-stage .den-shell-header"),
+      ).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
   });
 });
