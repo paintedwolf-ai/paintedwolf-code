@@ -287,11 +287,11 @@ func TestApplyToolRejectObservationsDoesNotClassifyMCPByNamePrefix(t *testing.T)
 	cataloged.ObserveToolCall("custom_alias", nil)
 	cataloged.MCP.MCPServerID = "fixture"
 	ApplyToolRejectObservations(cataloged, &toolrejection.ToolReject{
-		Code: policycode.ToolTimeout,
+		Code: policycode.HttpRequestFailed,
 		Data: map[string]any{"detail": "timed out"},
 	})
-	if cataloged.MCP.MCPErrorCode != policycode.ToolTimeout.String() || cataloged.MCP.MCPCallOK {
-		t.Fatalf("cataloged MCP tool got code=%q ok=%v, want %q/false", cataloged.MCP.MCPErrorCode, cataloged.MCP.MCPCallOK, policycode.ToolTimeout.String())
+	if cataloged.MCP.MCPErrorCode != policycode.HttpRequestFailed.String() || cataloged.MCP.MCPCallOK {
+		t.Fatalf("cataloged MCP tool got code=%q ok=%v, want %q/false", cataloged.MCP.MCPErrorCode, cataloged.MCP.MCPCallOK, policycode.HttpRequestFailed.String())
 	}
 
 	serverCoded := oar.NewGuardContext()

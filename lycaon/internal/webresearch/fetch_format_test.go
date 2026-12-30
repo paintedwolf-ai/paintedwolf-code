@@ -374,16 +374,16 @@ func TestFetchURLToolReportsPagingUnavailableWhenCacheWriteFails(t *testing.T) {
 }
 
 func TestClassifyFetchMIMEPrefersContentTypeOverExtension(t *testing.T) {
-	if got := classifyFetchMIME("text/html; charset=utf-8", "https://example.test/report.pdf"); got != mimeTextual {
+	if got, _ := classifyFetchMIME("text/html; charset=utf-8", "/report.pdf", nil); got != mimeTextual {
 		t.Fatalf("text/html at .pdf URL classified as %v, want mimeTextual", got)
 	}
-	if got := classifyFetchMIME("text/plain", "https://example.test/bundle.zip"); got != mimeTextual {
+	if got, _ := classifyFetchMIME("text/plain", "/bundle.zip", nil); got != mimeTextual {
 		t.Fatalf("text/plain at .zip URL classified as %v, want mimeTextual", got)
 	}
-	if got := classifyFetchMIME("application/octet-stream", "https://example.test/report.pdf"); got != mimeUnsupported {
+	if got, _ := classifyFetchMIME("application/octet-stream", "/report.pdf", nil); got != mimeUnsupported {
 		t.Fatalf("octet-stream at .pdf URL classified as %v, want mimeUnsupported", got)
 	}
-	if got := classifyFetchMIME("", "https://example.test/archive.zip"); got != mimeUnsupported {
+	if got, _ := classifyFetchMIME("", "/archive.zip", nil); got != mimeUnsupported {
 		t.Fatalf("empty Content-Type at .zip URL classified as %v, want mimeUnsupported", got)
 	}
 }
