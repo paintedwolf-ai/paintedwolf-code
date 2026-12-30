@@ -362,6 +362,32 @@ func TestUncitedAnswerWithCurrentEvidenceHostAssembles(t *testing.T) {
 	}
 }
 
+func TestRejectedGroundingDoesNotBlockCorrectedSynthesisReport(t *testing.T) {
+	c := newCloseoutContract(t)
+	bad := "Observed [read#99:1]."
+	outBad, st := c.drive(t, "implement_synthesis", bad, false, contractHistory(bad))
+	if !outBad.retry || outBad.committed {
+		t.Fatalf("bad grounding outcome = %+v, want retry", outBad)
+	}
+	if c.accepted != 0 {
+		t.Fatalf("accepted = %d after rejected grounding, want 0", c.accepted)
+	}
+	if st.closeoutRetry.attempt != 1 {
+		t.Fatalf("retry attempt = %d, want 1", st.closeoutRetry.attempt)
+	}
+
+	good := "Observed [read#1:2]."
+	outGood, _ := c.drive(t, "implement_synthesis", good, false, append(outBad.history, api.Message{
+		ID: "a-good", Role: api.MessageRoleAssistant, Content: good,
+	}))
+	if !outGood.committed || outGood.retry {
+		t.Fatalf("corrected report outcome = %+v, want committed", outGood)
+	}
+	if c.accepted != 1 {
+		t.Fatalf("accepted = %d after corrected report, want 1", c.accepted)
+	}
+}
+
 // AC-CLO-16: a repeated closeout ends the turn without assembling a duplicate, and
 // notes are no prior closeout. Comparison is on resolved citations, so citing the
 // handle again repeats what was stored as a path.

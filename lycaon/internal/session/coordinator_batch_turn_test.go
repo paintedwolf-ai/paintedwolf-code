@@ -62,44 +62,6 @@ func TestCoordinatorBatchTurn_oneSynthesisPerTurnLatch(t *testing.T) {
 	}
 }
 
-func TestCoordinatorBatchTurn_groundingRetryDoesNotSetLatch(t *testing.T) {
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load hints", err)
-	store := storetest.New(t, "coordinator")
-	mgr := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	mgr.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
-
-	ctx := context.Background()
-	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: "coordinator"}, "coordinator")
-	testutil.FailErr(t, "create session", err)
-
-	history := []api.Message{{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Kind: api.MessageKindHostLoopWake}}
-	mgr.Runner.Settlement.Begin(sess.ID, "")
-
-	// A rejected grounding retry must NOT latch the synthesis turn.
-	if reject, block := guardtest.FormatHostNoToolTurnReject(t,
-		sess, history, "Draft report without citations.", nil, "implement_synthesis", true,
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		mgr.Coordinator.Guards.Rejects, mgr.Coordinator.Batch.TurnGuard(sess.ID),
-	); block {
-		t.Fatalf("initial report before acceptance should not be blocked by synthesis latch: %q", reject)
-	}
-	if mgr.Coordinator.Batch.TurnGuard(sess.ID).SynthesisAcceptedThisTurn {
-		t.Fatal("grounding retry should not set synthesis latch")
-	}
-
-	// Corrected report succeeds and latches; only a subsequent duplicate is blocked.
-	mgr.Coordinator.Batch.AcceptSynthesis(ctx, sess.ID)
-	reject, block := guardtest.FormatHostNoToolTurnReject(t,
-		sess, history, "Duplicate report after accepted synthesis.", nil, "implement_synthesis", true,
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		mgr.Coordinator.Guards.Rejects, mgr.Coordinator.Batch.TurnGuard(sess.ID),
-	)
-	if !block || !strings.Contains(reject, policycode.CoordinatorBatchAlreadyClosed.String()) {
-		t.Fatalf("duplicate after accepted report: reject=%q block=%v want %s", reject, block, policycode.CoordinatorBatchAlreadyClosed)
-	}
-}
-
 type executionCheckpoints struct{ pending []api.CheckpointEvent }
 
 func (c *executionCheckpoints) ListPending(_ context.Context, id string, _ *api.CheckpointKind) ([]api.CheckpointEvent, error) {
