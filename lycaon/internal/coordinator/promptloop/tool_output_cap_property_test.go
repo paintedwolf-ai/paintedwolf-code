@@ -691,7 +691,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 	}{
 		{"opaque", large, true},
 		{"structured", `{"path":"main.go","content":"` + large + `"}`, true},
-		{"multiple additions", "observed\n\n" + pending, false},
+		{"multiple additions", "  observed\n\n" + pending + "\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -715,7 +715,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 				return "read#1", body, nil
 			}
 			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.facts.HostNote, nil))
-			prefix := guidance.PrependHandleTag(saved, "read#1")
+			prefix := "[read#1]\n" + saved
 			notes, ok := strings.CutPrefix(msg.Content, prefix)
 			if !ok || notes != run.facts.HostNote || !strings.Contains(notes, pending) || !result.Facts.RenderedCode(policycode.RepoMapEmpty) ||
 				msg.Content != msg.ToolResult.Content || toolWireProjectionBytes(msg) > limit {

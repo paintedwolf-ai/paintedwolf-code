@@ -75,7 +75,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 								ChecklistHash:     "intake-1",
 							},
 						})
-						return enriched.Output, enriched.Facts
+						return enriched.Body, enriched.Facts
 					},
 				},
 			})
