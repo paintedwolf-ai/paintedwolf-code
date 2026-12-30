@@ -396,43 +396,71 @@ test("the thumb addresses a million-row tree and contracts after collapse", asyn
 test("a distant thumb drag retains painted rows until its destination arrives", async ({ page, request }) => {
   let waiting: Promise<void> | undefined;
   let reads = 0;
-  await installLargeTreeFrames(page, async () => { if (waiting) { reads++; await waiting; } });
-  const { project } = await openProjectFilesFixture(page, request, {
-    prefix: "tree-destination", name: "Tree destination",
-    seed(root) { writeFileSync(path.join(root, "README.md"), "# Tree destination\n"); },
-  });
-  await expand(page, project.id);
-  const first = page.locator('.den-files-tree__label--file[data-path="folder-000/file-0.ts"]');
-  await expect(first).toBeVisible();
-  const original = await first.elementHandle();
-  let release!: () => void;
-  waiting = new Promise<void>(resolve => { release = resolve; });
+  let rowRequests = 0;
+  let inFlight = 0;
+  const isRowRequest = (req: Request) => new URL(req.url()).pathname.endsWith("/rows");
+  const onRequest = (req: Request) => { if (isRowRequest(req)) { rowRequests++; inFlight++; } };
+  const onDone = (req: Request) => { if (isRowRequest(req)) inFlight = Math.max(0, inFlight - 1); };
+  page.on("request", onRequest);
+  page.on("requestfinished", onDone);
+  page.on("requestfailed", onDone);
   try {
-    await dragTreeThumb(page, [0.3, 0.85]);
-    await expect.poll(() => reads).toBeGreaterThan(0);
+    await installLargeTreeFrames(page, async () => { if (waiting) { reads++; await waiting; } });
+    const { project } = await openProjectFilesFixture(page, request, {
+      prefix: "tree-destination", name: "Tree destination",
+      seed(root) { writeFileSync(path.join(root, "README.md"), "# Tree destination\n"); },
+    });
+    await expand(page, project.id);
+    const first = page.locator('.den-files-tree__label--file[data-path="folder-000/file-0.ts"]');
     await expect(first).toBeVisible();
-    expect(await original!.evaluate(element => element.isConnected)).toBe(true);
+    const original = await first.elementHandle();
+    let release!: () => void;
+    waiting = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await dragTreeThumb(page, [0.3, 0.85]);
+      await expect.poll(() => reads).toBeGreaterThan(0);
+      await expect(first).toBeVisible();
+      expect(await original!.evaluate(element => element.isConnected)).toBe(true);
+      await expect(page.locator('.den-files-tree__hint--loading:visible')).toHaveCount(0);
+    } finally { waiting = undefined; release(); }
+    await expect(first).not.toBeVisible();
+    // Wait until all destination reads and frames settle, then verify the final folder matches .85.
+    const visibleFolder = async () => page.getByTestId("files-tree-scroll").evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const match = [...element.querySelectorAll<HTMLElement>(".den-files-tree__label--file")]
+        .find((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > bounds.top && rect.top < bounds.bottom;
+        })
+        ?.dataset.path?.match(/^folder-(\d+)\//);
+      return match ? Number(match[1]) : -1;
+    });
+    let lastFolder = -1;
+    let lastRowRequests = rowRequests;
+    let stableChecks = 0;
+    await expect.poll(async () => {
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const loading = await page.locator('.den-files-tree__hint--loading:visible').count();
+      const folder = await visibleFolder();
+      if (inFlight === 0 && loading === 0 && folder >= 0 && folder === lastFolder && rowRequests === lastRowRequests) {
+        stableChecks++;
+      } else {
+        lastFolder = folder;
+        lastRowRequests = rowRequests;
+        stableChecks = 0;
+      }
+      return stableChecks;
+    }, { timeout: 15_000, message: "tree viewport settles after distant thumb drag" }).toBeGreaterThanOrEqual(4);
+    const settledFolder = await visibleFolder();
+    expect(settledFolder).toBeGreaterThanOrEqual(70);
+    expect(settledFolder).toBeLessThanOrEqual(99);
     await expect(page.locator('.den-files-tree__hint--loading:visible')).toHaveCount(0);
-  } finally { waiting = undefined; release(); }
-  await expect(first).not.toBeVisible();
-  // Final destination must reflect the last intent (.85), never reverting to the earlier .3 read.
-  const visibleFolder = async () => page.getByTestId("files-tree-scroll").evaluate((element) => {
-    const bounds = element.getBoundingClientRect();
-    const match = [...element.querySelectorAll<HTMLElement>(".den-files-tree__label--file")]
-      .find((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.bottom > bounds.top && rect.top < bounds.bottom;
-      })
-      ?.dataset.path?.match(/^folder-(\d+)\//);
-    return match ? Number(match[1]) : -1;
-  });
-  let settledFolder = -1;
-  await expect.poll(async () => {
-    settledFolder = await visibleFolder();
-    return settledFolder;
-  }, { timeout: 15_000 }).toBeGreaterThanOrEqual(70);
-  expect(settledFolder).toBeLessThanOrEqual(99);
-  await expect(page.locator('.den-files-tree__hint--loading:visible')).toHaveCount(0);
+  } finally {
+    page.off("request", onRequest);
+    page.off("requestfinished", onDone);
+    page.off("requestfailed", onDone);
+  }
 });
 
 
