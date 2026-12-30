@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
@@ -149,6 +150,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	testutil.FailErr(t, "edit", os.WriteFile(file, []byte("refresh"), 0o600))
 	_, err = workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	cleared := listedWorkspace(t, svc, sess, first.WorkspaceKey)
 	if cleared.Preparation != refreshed || cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
