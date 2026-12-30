@@ -13,9 +13,9 @@ func TestEmitWithRollupPassthroughUnderCap(t *testing.T) {
 		{Path: "a.go", Body: []string{"[p] 1: one"}, LineRanges: []evidence.LineRange{{Start: 1, End: 1}}},
 		{Path: "b.go", Body: []string{"[p] 2: two"}, LineRanges: []evidence.LineRange{{Start: 2, End: 2}}},
 	}
-	tagged, emitted, folded := emitWithRollup("p", 10, recs, 40, false)
-	if emitted != 2 || folded != 0 || len(tagged) != 2 {
-		t.Fatalf("emitted=%d folded=%d len=%d", emitted, folded, len(tagged))
+	tagged, emitted, folded, rolled := emitWithRollup("p", 10, recs, 40, false)
+	if emitted != 2 || folded != 0 || rolled || len(tagged) != 2 {
+		t.Fatalf("emitted=%d folded=%d rolled=%v len=%d", emitted, folded, rolled, len(tagged))
 	}
 	if tagged[0].Record.Kind == "rollup" {
 		t.Fatal("expected line-level emit under cap")
@@ -39,9 +39,9 @@ func TestEmitWithRollupPathGroupsByHitCount(t *testing.T) {
 			Path: "cold.go", Body: []string{"[p] 1: cold"}, LineRanges: []evidence.LineRange{{Start: 1, End: 1}},
 		})
 	}
-	tagged, emitted, folded := emitWithRollup("p", 8, recs, 2, false)
-	if emitted != 2 || folded != 2 {
-		t.Fatalf("emitted=%d folded=%d want 2,2", emitted, folded)
+	tagged, emitted, folded, rolled := emitWithRollup("p", 8, recs, 2, false)
+	if emitted != 2 || folded != 2 || !rolled {
+		t.Fatalf("emitted=%d folded=%d rolled=%v want 2,2,true", emitted, folded, rolled)
 	}
 	if tagged[0].Record.Path != "hot.go" {
 		t.Fatalf("first path = %q want hot.go", tagged[0].Record.Path)

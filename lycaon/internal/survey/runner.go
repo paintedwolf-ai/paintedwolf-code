@@ -146,10 +146,10 @@ func (r *Runner) Run(ctx context.Context, bundleID, relPath string, scope Scope)
 		sum.FilesBytesTruncated = pr.GrepStats.FilesBytesTruncated
 		sum.BinarySkipped = pr.GrepStats.BinarySkipped
 		sum.FilesUnreadable = pr.GrepStats.FilesUnreadable
-		emitted, nEmitted, folded := emitWithRollup(pr.Probe.Label, pr.Probe.Priority, pr.Records, pr.Probe.EmitCap, sum.Sampled)
+		emitted, nEmitted, folded, rolled := emitWithRollup(pr.Probe.Label, pr.Probe.Priority, pr.Records, pr.Probe.EmitCap, sum.Sampled)
 		sum.Emitted = nEmitted
 		sum.Folded = folded
-		sum.Rolled = pr.Probe.EmitCap > 0 && raw > pr.Probe.EmitCap
+		sum.Rolled = rolled
 		summaries = append(summaries, sum)
 		tagged = append(tagged, emitted...)
 		if pr.Coverage.Resolution != "" {
