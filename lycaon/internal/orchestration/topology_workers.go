@@ -38,18 +38,16 @@ type TopologyBatch struct {
 
 // TopologyUnit is one worker-backed unit in a topology batch.
 type TopologyUnit struct {
-	ID            string
-	WorkID        string
-	AgentType     string
-	ParentID      string
-	Prompt        string
-	Phase         string
-	WorkspaceID   string
-	WorkspaceRoot string
-	WorkerID      string
-	JobID         string
-	Status        api.LegStatus
-	Summary       string
+	ID        string
+	WorkID    string
+	AgentType string
+	ParentID  string
+	Prompt    string
+	Phase     string
+	WorkerID  string
+	JobID     string
+	Status    api.LegStatus
+	Summary   string
 }
 
 // TopologyWorkers plans, dispatches and observes worker-backed topology batches.
