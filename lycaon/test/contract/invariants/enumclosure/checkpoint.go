@@ -40,10 +40,10 @@ func checkCheckpointSentinelErrors(r *invariants.Run) {
 		switch obj := scope.Lookup(name).(type) {
 		case *types.Const:
 			if !types.Identical(obj.Type(), errType) {
-				r.ReportAt(obj.Pos(), name, "checkpoint.%s must have type checkpoint.Error so landing boundaries can classify it by type", name)
+				r.ReportAt(obj.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "checkpoint-error-type:" + name}, "checkpoint.%s must have type checkpoint.Error so landing boundaries can classify it by type", name)
 			}
 		case *types.Var:
-			r.ReportAt(obj.Pos(), name, "checkpoint.%s must be a const of type checkpoint.Error so landing boundaries can classify it by type", name)
+			r.ReportAt(obj.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "checkpoint-error-var:" + name}, "checkpoint.%s must be a const of type checkpoint.Error so landing boundaries can classify it by type", name)
 		}
 	}
 
@@ -78,7 +78,7 @@ func checkCheckpointSentinelErrors(r *invariants.Run) {
 
 	for _, name := range sortedKeys(declared) {
 		if !handled[name] {
-			r.Report("checkpoint.%s is not explicitly handled in internal/worker/checkpointerrors.Classify", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation", Key: "checkpoint-error-unclassified:" + name}, "checkpoint.%s is not explicitly handled in internal/worker/checkpointerrors.Classify", name)
 		}
 	}
 }
