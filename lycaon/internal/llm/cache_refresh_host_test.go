@@ -454,7 +454,7 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 			if !ok {
 				t.Fatal("parked provider missing")
 			}
-			entry := providerEntryOf(current)
+			entry := ProviderEntryOf(current)
 			edit(&entry)
 			testutil.FailErr(t, "put provider", s.Catalog.Put(entry))
 		}
@@ -474,7 +474,7 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 			testutil.FailErr(t, "remove provider", err)
 			testutil.FailErr(t, "rebuild without provider", s.Registry.Reload(t.Context()))
 			setKey(t, s)
-			testutil.FailErr(t, "add provider", s.Catalog.Put(providerEntryOf(entry)))
+			testutil.FailErr(t, "add provider", s.Catalog.Put(ProviderEntryOf(entry)))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
