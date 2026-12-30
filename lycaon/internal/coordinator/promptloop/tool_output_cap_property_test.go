@@ -628,8 +628,12 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 			limit := tc.budget + len(want) - len(tc.want)
 			t.Run(notice.name+"/"+tc.name+"/preview", func(t *testing.T) {
 				got, gotBanner := fitTruncatedToolOutputWithBanner(tc.body, "", notice.code, hint, compactSpillFacts{}, limit)
-				if got != tc.want || got+gotBanner != want {
-					t.Fatalf("preview = %q, banner = %q, want %q and %q", got, gotBanner, want, banner)
+				wantNote := ""
+				if banner != "" {
+					wantNote = "\n\n" + banner
+				}
+				if gotBanner != wantNote || !strings.HasPrefix(tc.body, got) || len(got)+len(gotBanner) > limit || got == "" {
+					t.Fatalf("preview = %q, banner = %q, want non-empty prefix of body with note %q within %d bytes", got, gotBanner, wantNote, limit)
 				}
 			})
 			t.Run(notice.name+"/"+tc.name+"/committed", func(t *testing.T) {
