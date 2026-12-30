@@ -93,13 +93,24 @@ func TestSourceInventoryForScopeRefreshesAfterAgentMutationInvalidation(t *testi
 	writeInventoryTree(t, dir, "a.go")
 	catalog := sourcecatalog.New()
 	root := projectroot.RootRef{ID: "root", Path: dir}
-	_, err := sourceInventoryForScope(context.Background(), catalog, "proj", root, dir)
+	first, err := sourceInventoryForScope(context.Background(), catalog, "proj", root, dir)
 	testutil.FailErr(t, "warm agent source inventory", err)
+	if first.live || first.stale || first.snapshot.State != sourcecatalog.StateReady || first.snapshot.Revision == 0 {
+		t.Fatalf("warm inventory = {live:%t stale:%t state:%q rev:%d}, want ready published snapshot",
+			first.live, first.stale, first.snapshot.State, first.snapshot.Revision)
+	}
 
 	writeInventoryTree(t, dir, "late.go")
 	catalog.InvalidateRoot(dir)
 	inventory, err := sourceInventoryForScope(context.Background(), catalog, "proj", root, dir)
 	testutil.FailErr(t, "refresh agent source inventory", err)
+	if inventory.live || inventory.stale || inventory.snapshot.State != sourcecatalog.StateReady || inventory.snapshot.Revision <= first.snapshot.Revision {
+		t.Fatalf("refreshed inventory = {live:%t stale:%t state:%q rev:%d}, want ready snapshot newer than rev %d",
+			inventory.live, inventory.stale, inventory.snapshot.State, inventory.snapshot.Revision, first.snapshot.Revision)
+	}
+	if !slices.ContainsFunc(inventory.snapshot.Entries, func(entry sourcecatalog.Entry) bool { return entry.Path == "late.go" }) {
+		t.Fatalf("refreshed snapshot entries = %+v, want late.go indexed in catalog", inventory.snapshot.Entries)
+	}
 	got := inventoryPaths(t, inventory)
 	if _, ok := got["late.go"]; !ok {
 		t.Fatalf("agent inventory = %v, want late.go", slices.Sorted(maps.Keys(got)))
