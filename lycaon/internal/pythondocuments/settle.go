@@ -3,7 +3,12 @@ package pythondocuments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -14,7 +19,6 @@ type survivingMutation struct {
 	key              CanonicalKey
 	seq              uint64
 	node             *overlayNode
-	afterNodes       []*overlayNode
 	op               string // a pythonruntime workspace operation or "set_times"
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
@@ -23,6 +27,8 @@ type survivingMutation struct {
 	mode             fs.FileMode
 	isDir            bool
 	forceAbsentBase  bool
+	stagingMove      bool
+	stagedSource     bool
 	afterChild       *int64
 	accessTime       *time.Time
 	modifyTime       *time.Time
@@ -61,11 +67,22 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
+	mutations, err := a.planSurvivingMutations(ctx, mutations)
+	if err != nil {
+		report.CleanCompletion = false
+		report.PartialFailure = err
+		report.PartialFailureError = err.Error()
+		return report, err
+	}
+
 	directories := trackDirectoryTimes(a.store, a.pins, mutations)
 	settleParentOpID := pythonruntime.ParentOperationID(ctx)
-	for _, m := range mutations {
+	stagedRevs := make(map[CanonicalKey]DocumentRevision)
+	stagedPaths := make(map[CanonicalKey]string)
+	for idx, m := range mutations {
+		remaining := mutations[idx+1:]
 		parents := directories.pendingParents(ctx, m)
-		res, baseRev, err := a.publishOne(ctx, m)
+		res, baseRev, err := a.publishOne(ctx, m, stagedRevs)
 		parentOpID := settleParentOpID
 		if parentOpID == "" {
 			parentOpID = m.parentOpID
@@ -103,7 +120,9 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 					writeOriginFrame: m.writeOriginFrame,
 					flushCloseFrame:  m.flushCloseFrame,
 				}, baseRev, &committed, res.BytesWritten, nil, true)
-				_ = a.pins.AdvanceAfterCommit(m.target, committed)
+				if !m.stagingMove && !a.hasPendingMoveSource(remaining, m.key) {
+					_ = a.pins.AdvanceAfterCommit(m.target, committed)
+				}
 			}
 			var conflictErr *RevisionConflictError
 			conflict := res.Conflict
@@ -114,6 +133,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			if conflict != nil {
 				report.Conflicts = append(report.Conflicts, *conflict)
 			}
+			err = wrapStagedError(err, stagedPaths)
 			report.CleanCompletion = false
 			report.PartialFailure = err
 			report.PartialFailureError = err.Error()
@@ -134,28 +154,47 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		report.Published = append(report.Published, change)
 		a.recordPublication(parentOpID, m, baseRev, &committed, res.BytesWritten, nil, false)
 
-		if err := a.pins.AdvanceAfterCommit(m.target, committed); err != nil {
-			report.CleanCompletion = false
-			report.PartialFailure = err
-			report.PartialFailureError = err.Error()
-			return report, err
+		if m.stagingMove {
+			stagedRevs[m.key] = committed
+			stagedPaths[m.key] = m.target.RelPath
+		} else if !a.hasPendingMoveSource(remaining, m.key) {
+			if err := a.pins.AdvanceAfterCommit(m.target, committed); err != nil {
+				err = wrapStagedError(err, stagedPaths)
+				report.CleanCompletion = false
+				report.PartialFailure = err
+				report.PartialFailureError = err.Error()
+				return report, err
+			}
 		}
 		if m.source != nil {
-			_ = a.pins.AdvanceAfterCommit(*m.source, DocumentRevision{
-				RootID: m.source.RootID,
-				Branch: m.source.Branch,
-				Absent: true,
-			})
+			srcKey := a.canonicalKey(*m.source)
+			if m.stagedSource {
+				delete(stagedRevs, srcKey)
+				delete(stagedPaths, srcKey)
+			} else if !a.hasPendingMoveSource(remaining, srcKey) {
+				_ = a.pins.AdvanceAfterCommit(*m.source, DocumentRevision{
+					RootID: m.source.RootID,
+					Branch: m.source.Branch,
+					Absent: true,
+				})
+			}
 		}
 
 		// Clear the committed entry from the overlay so continuing contexts
 		// observe the committed state fresh.
 		a.mu.Lock()
-		delete(a.overlay, m.key)
-		if m.source != nil {
-			delete(a.overlay, a.canonicalKey(*m.source))
+		if !m.stagingMove {
+			if cur, ok := a.overlay[m.key]; ok && cur == m.node {
+				delete(a.overlay, m.key)
+			}
 		}
-		if m.op == pythonruntime.WorkspaceMove && m.isDir {
+		if m.source != nil && !m.stagedSource {
+			srcKey := a.canonicalKey(*m.source)
+			if cur, ok := a.overlay[srcKey]; ok && cur.kind == nodeTombstone {
+				delete(a.overlay, srcKey)
+			}
+		}
+		if m.op == pythonruntime.WorkspaceMove && m.isDir && !m.stagingMove {
 			for k, n := range a.overlay {
 				if !isDescendantKey(k, m.key) {
 					continue
@@ -231,7 +270,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		origin := n.originTarget
 		movedNode := n.movedNode
 		replacedMove := n.replacedMove
-		afterNodes := append([]*overlayNode(nil), n.afterNodes...)
 		modified := n.contentModified
 		seq := n.mutationSeq
 		times, setTimes := n.timeMutationLocked(k)
@@ -251,7 +289,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				key:              k,
 				seq:              seq,
 				node:             n,
-				afterNodes:       afterNodes,
 				op:               pythonruntime.WorkspaceDelete,
 				target:           target,
 				isDir:            mode&fs.ModeDir != 0,
@@ -266,7 +303,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					key:              k,
 					seq:              seq,
 					node:             n,
-					afterNodes:       afterNodes,
 					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
@@ -286,7 +322,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					key:              k,
 					seq:              seq,
 					node:             n,
-					afterNodes:       afterNodes,
 					op:               pythonruntime.WorkspaceMkdir,
 					target:           target,
 					mode:             mkdirMode,
@@ -304,7 +339,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					key:              k,
 					seq:              seq,
 					node:             n,
-					afterNodes:       afterNodes,
 					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
@@ -327,7 +361,6 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					key:              k,
 					seq:              seq,
 					node:             n,
-					afterNodes:       afterNodes,
 					op:               op,
 					target:           target,
 					data:             data,
@@ -345,7 +378,8 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		}
 	}
 
-	return orderSurvivingMutations(out)
+	sort.Slice(out, func(i, j int) bool { return mutationLess(out[i], out[j]) })
+	return out
 }
 
 func mutationLess(a, b survivingMutation) bool {
@@ -358,20 +392,30 @@ func mutationLess(a, b survivingMutation) bool {
 	return a.key.RelPath < b.key.RelPath
 }
 
-// orderSurvivingMutations orders mutations by recorded move dependencies first
-// and falls back to (non-dir-times, sequence, relpath) among ready items.
-func orderSurvivingMutations(in []survivingMutation) []survivingMutation {
+// orderSurvivingMutations derives ordering edges directly from each mutation's
+// source and target: whatever writes to, moves to, creates, or deletes a place
+// comes after the surviving move whose source is that place (and moves out of a
+// directory come before renaming or deleting that directory). If a cycle exists
+// among moves, it returns the index in `in` of a move on the cycle.
+func orderSurvivingMutations(in []survivingMutation, canonicalKey func(pythonruntime.CanonicalTarget) CanonicalKey) ([]survivingMutation, int) {
 	n := len(in)
 	if n <= 1 {
-		return in
+		return in, -1
 	}
 	primaryByNode := make(map[*overlayNode]int, n)
+	srcKeys := make([]CanonicalKey, n)
+	hasSrc := make([]bool, n)
 	for i, m := range in {
-		if m.node != nil && m.op != "set_times" {
+		if m.node != nil && m.op != "set_times" && !m.stagingMove {
 			primaryByNode[m.node] = i
+		}
+		if m.source != nil {
+			srcKeys[i] = canonicalKey(*m.source)
+			hasSrc[i] = true
 		}
 	}
 	edges := make([][]int, n)
+	revEdges := make([][]int, n)
 	inDeg := make([]int, n)
 	seenEdge := make(map[[2]int]bool)
 	addEdge := func(from, to int) {
@@ -384,21 +428,67 @@ func orderSurvivingMutations(in []survivingMutation) []survivingMutation {
 		}
 		seenEdge[key] = true
 		edges[from] = append(edges[from], to)
+		revEdges[to] = append(revEdges[to], from)
 		inDeg[to]++
 	}
 	for i, m := range in {
-		for _, dep := range m.afterNodes {
-			if depIdx, ok := primaryByNode[dep]; ok {
-				addEdge(depIdx, i)
-			}
-		}
-		if m.op == "set_times" && m.node != nil {
-			if primIdx, ok := primaryByNode[m.node]; ok {
-				addEdge(primIdx, i)
+		if m.op == "set_times" {
+			if m.node != nil {
+				if primIdx, ok := primaryByNode[m.node]; ok {
+					addEdge(primIdx, i)
+				}
 			}
 			for j, other := range in {
-				if other.op == pythonruntime.WorkspaceMove && other.isDir && isDescendantKey(m.key, other.key) {
+				if other.op == pythonruntime.WorkspaceMove && other.isDir && !other.stagingMove && isDescendantKey(m.key, other.key) {
 					addEdge(j, i)
+				}
+			}
+			continue
+		}
+		if m.op == pythonruntime.WorkspaceMove && hasSrc[i] {
+			srcI := srcKeys[i]
+			for j, other := range in {
+				if i == j || other.op == "set_times" {
+					continue
+				}
+				if !m.stagedSource {
+					// Whatever writes to, moves to, creates, mkdirs, or deletes srcI
+					// must run after the move that vacates srcI.
+					if other.key == srcI {
+						addEdge(i, j)
+					}
+					// Any mutation creating/writing/moving under a moved directory's
+					// vacated source path comes after the directory move.
+					if m.isDir && isDescendantKey(other.key, srcI) {
+						addEdge(i, j)
+					}
+					// Moving out of a directory must happen before deleting or
+					// replacing that ancestor directory.
+					if isDescendantKey(srcI, other.key) && (other.op == pythonruntime.WorkspaceDelete || (other.op == pythonruntime.WorkspaceMove && other.isDir)) {
+						addEdge(i, j)
+					}
+					// Moving out of a directory must happen before renaming that directory.
+					if other.op == pythonruntime.WorkspaceMove && other.isDir && hasSrc[j] && isDescendantKey(srcI, srcKeys[j]) {
+						addEdge(i, j)
+					}
+				}
+				// Mutations under a moved directory's destination come after the move.
+				if m.isDir && !m.stagingMove && isDescendantKey(other.key, m.key) {
+					addEdge(i, j)
+				}
+			}
+		}
+		if m.op == pythonruntime.WorkspaceMkdir {
+			for j, other := range in {
+				if i != j && other.op != "set_times" && isDescendantKey(other.key, m.key) {
+					addEdge(i, j)
+				}
+			}
+		}
+		if m.stagingMove {
+			for j, other := range in {
+				if i != j && other.stagedSource && hasSrc[j] && srcKeys[j] == m.key {
+					addEdge(i, j)
 				}
 			}
 		}
@@ -417,15 +507,56 @@ func orderSurvivingMutations(in []survivingMutation) []survivingMutation {
 			}
 		}
 		if best == -1 {
-			// Fallback if a cycle ever occurred: pick lowest remaining by natural order.
+			// Cycle detected among remaining !done nodes; find a WorkspaceMove on it.
+			start := -1
 			for i := 0; i < n; i++ {
-				if done[i] {
-					continue
-				}
-				if best == -1 || mutationLess(in[i], in[best]) {
-					best = i
+				if !done[i] && in[i].op == pythonruntime.WorkspaceMove && !in[i].stagingMove {
+					if start == -1 || mutationLess(in[i], in[start]) {
+						start = i
+					}
 				}
 			}
+			if start == -1 {
+				for i := 0; i < n; i++ {
+					if !done[i] {
+						start = i
+						break
+					}
+				}
+			}
+			visited := make(map[int]int)
+			trail := make([]int, 0, n)
+			cur := start
+			cycleMove := -1
+			for {
+				if pos, ok := visited[cur]; ok {
+					for _, idx := range trail[pos:] {
+						if in[idx].op == pythonruntime.WorkspaceMove && !in[idx].stagingMove {
+							if cycleMove == -1 || mutationLess(in[idx], in[cycleMove]) {
+								cycleMove = idx
+							}
+						}
+					}
+					break
+				}
+				visited[cur] = len(trail)
+				trail = append(trail, cur)
+				next := -1
+				for _, prev := range revEdges[cur] {
+					if !done[prev] {
+						next = prev
+						break
+					}
+				}
+				if next == -1 {
+					break
+				}
+				cur = next
+			}
+			if cycleMove == -1 {
+				cycleMove = start
+			}
+			return nil, cycleMove
 		}
 		done[best] = true
 		out = append(out, in[best])
@@ -433,7 +564,109 @@ func orderSurvivingMutations(in []survivingMutation) []survivingMutation {
 			inDeg[next]--
 		}
 	}
-	return out
+	return out, -1
+}
+
+func (a *OverlayAdapter) planSurvivingMutations(ctx context.Context, in []survivingMutation) ([]survivingMutation, error) {
+	plan := append([]survivingMutation(nil), in...)
+	usedKeys := make(map[CanonicalKey]bool, len(plan)*2)
+	for _, m := range plan {
+		usedKeys[m.key] = true
+		if m.source != nil {
+			usedKeys[a.canonicalKey(*m.source)] = true
+		}
+	}
+	maxSplits := len(plan) + 1
+	for range maxSplits {
+		ordered, cycleIdx := orderSurvivingMutations(plan, a.canonicalKey)
+		if cycleIdx == -1 {
+			return ordered, nil
+		}
+		m := plan[cycleIdx]
+		if m.op != pythonruntime.WorkspaceMove || m.source == nil {
+			return nil, fmt.Errorf("cannot order cyclic workspace mutations involving %s", m.target.RelPath)
+		}
+		tempTarget, tempKey, err := a.pickFreeStagingTarget(ctx, *m.source, usedKeys)
+		if err != nil {
+			return nil, err
+		}
+		usedKeys[tempKey] = true
+		srcCopy := *m.source
+		stageMove := survivingMutation{
+			key:              tempKey,
+			seq:              m.seq,
+			op:               pythonruntime.WorkspaceMove,
+			target:           tempTarget,
+			source:           &srcCopy,
+			mode:             m.mode,
+			isDir:            m.isDir,
+			forceAbsentBase:  true,
+			stagingMove:      true,
+			parentOpID:       m.parentOpID,
+			writeOriginFrame: m.writeOriginFrame,
+			flushCloseFrame:  m.flushCloseFrame,
+		}
+		tempSrcCopy := tempTarget
+		finalMove := m
+		finalMove.source = &tempSrcCopy
+		finalMove.stagedSource = true
+		plan[cycleIdx] = finalMove
+		plan = append(plan, stageMove)
+	}
+	return nil, errors.New("could not break cyclic workspace move dependencies")
+}
+
+func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, src pythonruntime.CanonicalTarget, usedKeys map[CanonicalKey]bool) (pythonruntime.CanonicalTarget, CanonicalKey, error) {
+	dir := path.Dir(cleanRelPath(src.RelPath))
+	base := path.Base(cleanRelPath(src.RelPath))
+	if base == "" || base == "." || base == "/" {
+		base = "entry"
+	}
+	for attempt := 1; attempt <= 1000; attempt++ {
+		name := ".pw-swap-" + base + "-" + strconv.Itoa(attempt)
+		rel := name
+		if dir != "" && dir != "." {
+			rel = dir + "/" + name
+		}
+		cand := src
+		cand.RelPath = rel
+		key := a.canonicalKey(cand)
+		if usedKeys[key] {
+			continue
+		}
+		if a.store != nil {
+			_, errno := a.store.StatDocument(ctx, cand)
+			if errno == pythonruntime.ErrnoSuccess {
+				continue
+			}
+			if errno != pythonruntime.ErrnoENOENT {
+				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("probe staging path %s: %v", cand.RelPath, errno)
+			}
+		}
+		return cand, key, nil
+	}
+	return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("no free hidden staging name in %s for %s", dir, src.RelPath)
+}
+
+func (a *OverlayAdapter) hasPendingMoveSource(remaining []survivingMutation, key CanonicalKey) bool {
+	for _, rem := range remaining {
+		if rem.op == pythonruntime.WorkspaceMove && rem.source != nil && !rem.stagedSource && a.canonicalKey(*rem.source) == key {
+			return true
+		}
+	}
+	return false
+}
+
+func wrapStagedError(err error, stagedPaths map[CanonicalKey]string) error {
+	if err == nil || len(stagedPaths) == 0 {
+		return err
+	}
+	paths := make([]string, 0, len(stagedPaths))
+	for _, p := range stagedPaths {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return fmt.Errorf("%w (staged swap file remains at %s)", err, strings.Join(paths, ", "))
 }
 
 func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) DocumentRevision {
@@ -443,7 +676,7 @@ func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) Docu
 	return absentDocumentRevision(target)
 }
 
-func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
+func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation, stagedRevs map[CanonicalKey]DocumentRevision) (PublishResult, DocumentRevision, error) {
 	baseRev := a.pins.pinnedBase(m.target)
 	if m.forceAbsentBase {
 		baseRev = absentDocumentRevision(m.target)
@@ -479,6 +712,11 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMove:
 		srcBase := a.pins.pinnedBase(*m.source)
+		if m.stagedSource {
+			if rev, ok := stagedRevs[a.canonicalKey(*m.source)]; ok {
+				srcBase = rev
+			}
+		}
 		res, err := a.store.PublishMove(ctx, PublishMoveRequest{
 			Source:             *m.source,
 			SourceBaseRevision: srcBase,

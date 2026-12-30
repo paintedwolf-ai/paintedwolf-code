@@ -47,7 +47,6 @@ type overlayNode struct {
 	originTarget       *pythonruntime.CanonicalTarget
 	movedNode          *overlayNode
 	replacedMove       *overlayNode
-	afterNodes         []*overlayNode
 	mutationSeq        uint64
 	parentOpID         string
 	writeOriginFrame   *pythonruntime.DeclaredFrame

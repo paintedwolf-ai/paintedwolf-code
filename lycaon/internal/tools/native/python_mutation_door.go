@@ -250,6 +250,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 				RootID:           req.Target.RootID,
 				Branch:           req.Target.Branch,
 				DocumentRevision: "dir:moved",
+				BackingIdentity:  req.SourceBaseRevision.BackingIdentity,
 			},
 		}, nil
 	}
