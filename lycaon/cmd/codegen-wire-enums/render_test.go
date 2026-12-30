@@ -35,6 +35,30 @@ func TestConstNaming(t *testing.T) {
 	if err != nil || n != "LocalDataBucketWebIndex" {
 		t.Fatalf("web_index → %q %v", n, err)
 	}
+
+	// Nil prefix defaults to the enum name.
+	nilPrefix := EnumDef{Name: "EventTopic", Values: []EnumValue{
+		{ID: "llm", Go: "LLM"},
+		{ID: "model_policy"},
+	}}
+	if got, err := nilPrefix.constName(nilPrefix.Values[0]); err != nil || got != "EventTopicLLM" {
+		t.Fatalf("nil prefix llm → %q %v", got, err)
+	}
+	if got, err := nilPrefix.constName(nilPrefix.Values[1]); err != nil || got != "EventTopicModelPolicy" {
+		t.Fatalf("nil prefix model_policy → %q %v", got, err)
+	}
+
+	// Explicit empty prefix is honored rather than falling back to the enum name.
+	emptyPrefix := EnumDef{Name: "EventTopic", GoConstPrefix: new(""), Values: []EnumValue{
+		{ID: "llm", Go: "LLM"},
+		{ID: "model_policy"},
+	}}
+	if got, err := emptyPrefix.constName(emptyPrefix.Values[0]); err != nil || got != "LLM" {
+		t.Fatalf("empty prefix llm → %q %v, want LLM", got, err)
+	}
+	if got, err := emptyPrefix.constName(emptyPrefix.Values[1]); err != nil || got != "ModelPolicy" {
+		t.Fatalf("empty prefix model_policy → %q %v, want ModelPolicy", got, err)
+	}
 }
 
 func TestRenderGoEmitsAllValues(t *testing.T) {
