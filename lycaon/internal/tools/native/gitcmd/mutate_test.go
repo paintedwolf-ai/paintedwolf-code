@@ -508,6 +508,7 @@ func TestStashFeedbackRespectsTheOperationBoundary(t *testing.T) {
 		{"live conflict", git.OperationResult{Status: git.OperationConflicts, Attempted: true, AfterObserved: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t)
 			h.owners.Git = stubOperateBackend{
 				Backend: h.owners.Git,

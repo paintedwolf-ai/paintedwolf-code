@@ -95,6 +95,8 @@ type StashResult struct {
 // possible drop. A drop alone has the same final steps without applying.
 func (r StashResult) Applied(action string) bool {
 	switch r.Step {
+	case StashUntouched, StashPartlyApplied:
+		return false
 	case StashApplied, StashStillListed, StashDropUnknown, StashDropped:
 		return OperationRequest{Kind: "stash", Action: action}.appliesStash()
 	}
