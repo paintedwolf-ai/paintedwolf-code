@@ -225,7 +225,6 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	svc := &workerops.Service{
 		Reader:           workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
-		WakeParked:       func(context.Context, string) error { return nil },
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
