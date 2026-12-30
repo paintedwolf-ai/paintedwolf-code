@@ -200,6 +200,7 @@ func unwrapSelector(expr ast.Expr) (string, bool) {
 // retentionAnswers declare stores keyed by runtime identity whose bound is
 // release on disposal or a justified process lifetime; see docs/session.md.
 var retentionAnswers = []invariants.Exemption{
+	{Call: "check", Finding: "violation", Key: "internal/session/lifecycle/state.go#chats", Reason: "State.Forget releases the session and all mappings rooted at a disposed chat"},
 	// Only busy chats remain in this index. An idle or deleted publication removes them.
 	{Call: "check", Finding: "violation", Key: "internal/session/contextpreparation/service.go#activeSessions", Reason: "released when its identity is disposed"},
 	// Session disposal closes admission, drains jobs and drops the index.
