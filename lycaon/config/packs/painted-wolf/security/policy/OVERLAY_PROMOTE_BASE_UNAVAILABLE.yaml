@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_BASE_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.overlay_id, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_BASE_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: 'Cannot verify the base of {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}'
+what: The result remains pending.
+cause: The worker started from another result whose changes could not be confirmed.
+why: Landing could omit or repeat those changes.
+fix: Review the pending changes and their base before landing.
+instead: If the base cannot be recovered, have a fresh worker reproduce the needed changes from current source before discarding this result.
+x-paintedwolf-scenarios:
+  - id: named
+    vars: {overlay_id: result-child}
+  - id: unnamed
+    vars: {}
