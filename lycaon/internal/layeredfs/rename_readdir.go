@@ -149,39 +149,57 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 	runNamespacePreCommitHook(c, "rename", srcPath)
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.state.released {
-		c.mu.Unlock()
 		return ErrViewReleased
 	}
 	if c.state.nsGen != startGen || c.state.pathIndex[srcPath] != srcNode.id || srcNode.flags.unlinked ||
 		!isParentDirValidLocked(c, srcPath) || !isParentDirValidLocked(c, dstPath) {
-		c.mu.Unlock()
 		return errNamespaceRetry
 	}
 
-	var replacedNodeID NodeID
+	replacedNodeID, indexed := c.state.pathIndex[dstPath]
 	var replacedNode *privateNode
-	if existingID, ok := c.state.pathIndex[dstPath]; ok {
-		if existingID == srcNode.id {
-			c.mu.Unlock()
+	if indexed {
+		if replacedNodeID == srcNode.id {
 			return nil
 		}
-		replacedNodeID = existingID
-		if existingNode := c.state.nodesByID[existingID]; existingNode != nil {
-			if existingNode.kind == EntryDirectory {
-				c.mu.Unlock()
-				return syscall.EISDIR
+		replacedNode = c.state.nodesByID[replacedNodeID]
+		if replacedNode != nil && replacedNode.kind == EntryDirectory {
+			return syscall.EISDIR
+		}
+	}
+
+	// endMutation records index changes even on error. Keep both names until the host move succeeds.
+	srcHost, srcRepoRoot, srcIsGit, srcGitErr := resolveMutableGitTarget(c, srcPath)
+	if srcGitErr != nil {
+		return srcGitErr
+	}
+	dstHost, dstRepoRoot, dstIsGit, dstGitErr := resolveMutableGitTarget(c, dstPath)
+	if dstGitErr != nil {
+		return dstGitErr
+	}
+	isGitFileRename := srcIsGit && dstIsGit && !srcRepoRoot && !dstRepoRoot
+	if isGitFileRename {
+		if err := os.MkdirAll(filepath.Dir(dstHost), 0o755); err != nil {
+			return err
+		}
+		if err := os.Rename(srcHost, dstHost); err != nil {
+			return err
+		}
+	}
+
+	if replacedNode != nil {
+		delete(replacedNode.paths, dstPath)
+		replacedNode.ctime = time.Now()
+		if len(replacedNode.paths) == 0 {
+			replacedNode.flags.unlinked = true
+			if !hasOpenHandlesForNodeLocked(c, replacedNode.id) {
+				c.state.orphanBacking(replacedNode)
+				reclaimNodeLocked(c, replacedNode)
 			}
-			replacedNode = existingNode
-			delete(existingNode.paths, dstPath)
-			existingNode.ctime = time.Now()
-			if len(existingNode.paths) == 0 {
-				existingNode.flags.unlinked = true
-				if !hasOpenHandlesForNodeLocked(c, existingNode.id) {
-					c.state.orphanBacking(existingNode)
-					reclaimNodeLocked(c, existingNode)
-				}
-			}
+		} else if isGitFileRename {
+			rehomeGitHostNodeLocked(c, replacedNode, dstHost)
 		}
 	}
 
@@ -189,29 +207,7 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 	delete(c.state.transient, dstPath)
 	c.state.dropPrivatePath(srcPath)
 	delete(srcNode.paths, srcPath)
-
-	srcHost, srcRepoRoot, srcIsGit, srcGitErr := resolveMutableGitTarget(c, srcPath)
-	if srcGitErr != nil {
-		c.mu.Unlock()
-		return srcGitErr
-	}
-	dstHost, dstRepoRoot, dstIsGit, dstGitErr := resolveMutableGitTarget(c, dstPath)
-	if dstGitErr != nil {
-		c.mu.Unlock()
-		return dstGitErr
-	}
-	if srcIsGit && dstIsGit && !srcRepoRoot && !dstRepoRoot {
-		if err := os.MkdirAll(filepath.Dir(dstHost), 0o755); err != nil {
-			c.mu.Unlock()
-			return err
-		}
-		if err := os.Rename(srcHost, dstHost); err != nil {
-			c.mu.Unlock()
-			return err
-		}
-		if replacedNode != nil && len(replacedNode.paths) > 0 {
-			rehomeGitHostNodeLocked(c, replacedNode, dstHost)
-		}
+	if isGitFileRename {
 		srcNode.flags.gitHostPath = dstHost
 		if srcNode.kind == EntryRegular {
 			srcNode.flags.backingPath = dstHost
@@ -244,7 +240,6 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 		opKind = JournalOpReplaceDir
 	}
 	recordJournalLocked(c, opKind, dstPath, &srcPath, srcNode, 0)
-	c.mu.Unlock()
 	return nil
 }
 
