@@ -88,7 +88,7 @@ func TestCommitExplicitSigningProducesVerifiedSSHSignature(t *testing.T) {
 	gittest.CommitAll(t, dir, "base")
 
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "signed.txt"), []byte("signed\n"), 0o644))
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	hash, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "feat: explicit signed commit",
 		Sign:    true,
@@ -130,7 +130,7 @@ func TestCommitExplicitSigningRefusesRepoLocalFallbackWhenGlobalKeyAbsent(t *tes
 	gittest.Run(t, dir, "config", "--local", "gpg.ssh.program", "/nonexistent/repo-hijack-signer")
 
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "fallback.txt"), []byte("fallback\n"), 0o644))
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "feat: must refuse repo-local fallback",
 		Sign:    true,
@@ -157,7 +157,7 @@ func TestCommitFlagShapedMessagesNeverSwitchSigningAuthority(t *testing.T) {
 	gittest.Init(t, dir)
 	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))
 	gittest.CommitAll(t, dir, "base")
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 
 	// 1. Flag-shaped commit message "-S" with Sign: false MUST stay unsigned.
 	testutil.FailErr(t, "write file1", os.WriteFile(filepath.Join(dir, "m1.txt"), []byte("m1\n"), 0o644))
@@ -213,7 +213,7 @@ func TestCommitUnsignedDefaultIgnoresRepoLocalGpgSign(t *testing.T) {
 	gittest.Run(t, dir, "config", "--local", "user.signingkey", signer.keyPath)
 
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "unsigned.txt"), []byte("unsigned\n"), 0o644))
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "chore: unsigned default",
 	})
@@ -240,7 +240,7 @@ func TestCommitExplicitSigningFailureFailsClosedWithoutMovingHead(t *testing.T) 
 	t.Setenv("GIT_CONFIG_GLOBAL", brokenCfg)
 
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "fail.txt"), []byte("fail\n"), 0o644))
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "feat: must fail closed",
 		Sign:    true,
@@ -268,7 +268,7 @@ func TestCommitExplicitSigningIgnoresUntrustedRepoLocalSignerProgram(t *testing.
 	gittest.Run(t, dir, "config", "--local", "gpg.ssh.program", "/nonexistent/evil-repo-signer")
 
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "safe.txt"), []byte("safe\n"), 0o644))
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "feat: signed ignoring repo signer program",
 		Sign:    true,
