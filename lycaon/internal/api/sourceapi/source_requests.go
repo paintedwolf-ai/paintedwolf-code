@@ -51,12 +51,32 @@ func (s *Mutations) registerDurableOperation(operation Operation, handler http.H
 	if operation.ID == "" || handler == nil {
 		panic("sourceapi: durable source operation requires an operation ID and handler")
 	}
+	if !s.isDurableOperation(operation) {
+		panic(fmt.Sprintf("sourceapi: operation %+v is not a declared durable source operation", operation))
+	}
 	s.durableMu.Lock()
 	defer s.durableMu.Unlock()
 	if s.durableHandlers == nil {
 		s.durableHandlers = make(map[string]durableSourceOperation)
 	}
+	if _, exists := s.durableHandlers[operation.ID]; exists {
+		panic(fmt.Sprintf("sourceapi: durable source operation %q is already registered", operation.ID))
+	}
 	s.durableHandlers[operation.ID] = durableSourceOperation{operation: operation, handler: handler}
+}
+
+func (s *Mutations) isDurableOperation(operation Operation) bool {
+	switch operation {
+	case s.operations.CreateProjectSourceEntry,
+		s.operations.DeleteProjectSource,
+		s.operations.UndoProjectSourceHistory,
+		s.operations.RedoProjectSourceHistory,
+		s.operations.RenameProjectSource,
+		s.operations.CopyProjectSource:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Mutations) startSourceRequest(w http.ResponseWriter, r *http.Request, operation Operation, next http.HandlerFunc, retry bool) {
