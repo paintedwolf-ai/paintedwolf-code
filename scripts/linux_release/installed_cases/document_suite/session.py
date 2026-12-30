@@ -39,8 +39,16 @@ def qualify(binding, diagnostic, decode):
                                 group["session_id"] = turn.session_id
                                 verify(turn, provider, cases=group["cases"], **arguments)
                                 group["health"] = app.request("GET", "/health")["status"]
-                            group["passed"] = (len(group["cases"]) == expected and group["health"] == 200
-                                               and all(row["passed"] for row in group["cases"]) and not provider.errors)
+                            group["passed"] = (
+                                len(group["cases"]) == expected
+                                and (
+                                    family != "raster_and_recovery"
+                                    or [row.get("fixture") for row in group["cases"]] == raster.EXPECTED_FIXTURES
+                                )
+                                and group["health"] == 200
+                                and all(row["passed"] for row in group["cases"])
+                                and not provider.errors
+                            )
                         except (ValueError, OSError, TimeoutError, RuntimeError) as error:
                             group["error"] = str(error)
                         group["provider_errors"] = list(provider.errors)

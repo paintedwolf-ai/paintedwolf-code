@@ -560,13 +560,29 @@ def periodic_wakes_over_declared(first: dict, last: dict) -> tuple[float, dict]:
     return max(entry['ratio'] for entry in ratios.values()), ratios
 
 
+def _soak_growth_ratio(values: list[int], *, floor: int = 0) -> float:
+    """Compare whole SOAK_COMMANDS cycles, or equal commands when more than one cycle ran."""
+    cycle = len(SOAK_COMMANDS)
+    if len(values) <= cycle:
+        raise ValueError(f'performance soak needs more than {cycle} turns to compare equal commands')
+    if len(values) >= 2 * cycle:
+        baseline = sum(values[:cycle])
+        latest = sum(values[-cycle:])
+    else:
+        baseline = values[(len(values) - 1) % cycle]
+        latest = values[-1]
+    if floor == 0 and baseline <= 0:
+        raise ValueError('performance soak observed no engine work to compare')
+    return latest / max(floor, baseline)
+
+
 def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
     wakeups, ticks = soak['engine_wakeups_per_turn'], soak['engine_cpu_ticks_per_turn']
     statements = [turn['store_statements'] for turn in soak['engine_work_per_turn']]
     launches = [turn['process_launches'] for turn in soak['engine_work_per_turn']]
-    if len(wakeups) < 3:
-        raise ValueError('performance soak needs three turns to judge per-turn work growth')
-    if min(wakeups[:2]) <= 0 or min(ticks[:2]) <= 0 or min(statements[:2]) <= 0 or idle['engine_wakeups'] <= 0:
+    if len(wakeups) <= len(SOAK_COMMANDS):
+        raise ValueError(f'performance soak needs more than {len(SOAK_COMMANDS)} turns to judge per-turn work growth')
+    if idle['engine_wakeups'] <= 0:
         raise ValueError('performance soak observed no engine work to compare')
     recovery_ticks = recovery['samples'][-1]['cpu_ticks'] - recovery['samples'][0]['cpu_ticks']
 
@@ -586,10 +602,10 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
                'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
                'run.periodic_wakes_over_declared': periodic}
     analogs.update({
-        'soak.process_launches_turn_growth': launches[-1] / max(1, min(launches[:2])),
-        'soak.store_statements_turn_growth': statements[-1] / min(statements[:2]),
-        'soak.engine_wakeups_turn_growth': wakeups[-1] / min(wakeups[:2]),
-        'soak.engine_cpu_ticks_turn_growth': ticks[-1] / min(ticks[:2]),
+        'soak.process_launches_turn_growth': _soak_growth_ratio(launches, floor=1),
+        'soak.store_statements_turn_growth': _soak_growth_ratio(statements),
+        'soak.engine_wakeups_turn_growth': _soak_growth_ratio(wakeups),
+        'soak.engine_cpu_ticks_turn_growth': _soak_growth_ratio(ticks),
         'recovery.process_launches': recovery['engine_work']['process_launches'],
         'recovery.source_change_flushes': recovery['engine_work']['source_change_flushes'],
         'recovery.engine_wakeups_excess_over_turn':
