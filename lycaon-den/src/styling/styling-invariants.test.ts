@@ -1,5 +1,5 @@
 import { readSourceText, stylesheetDependencies } from "../test/stylesheet-source.ts";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -265,11 +265,18 @@ describe("Tailwind adoption invariants", { timeout: VITEST_REPOSITORY_SCAN_TIMEO
     const pattern = FORBIDDEN_COMPONENT_BEM_PREFIXES.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
       "|",
     );
-    const matches = execSync(
-      `rg '${pattern}' ${join(denSrc, "components")} ${join(denSrc, "files")} --glob '*.tsx' 2>/dev/null || true`,
+    const result = spawnSync(
+      "rg",
+      [pattern, join(denSrc, "components"), join(denSrc, "files"), "--glob", "*.tsx"],
       { encoding: "utf8", cwd: denRoot },
-    ).trim();
-    expect(matches).toBe("");
+    );
+    if (result.error) {
+      throw new Error(`rg failed: ${result.error.message}`);
+    }
+    if (result.status !== 0 && result.status !== 1) {
+      throw new Error(`rg exited with status ${String(result.status)}: ${(result.stderr || "").trim()}`);
+    }
+    expect((result.stdout || "").trim()).toBe("");
   });
 
   it("domain CSS files do not use forbidden bare selector roots", () => {
