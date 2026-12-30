@@ -366,6 +366,13 @@ runs:
       shell: bash
       run: bash scripts/managed-browser-prepare.sh
 
+    - name: Use a reachable Ubuntu archive for browser packages
+      if: inputs.lookup-only != 'true' && (runner.os == 'Linux' && inputs.playwright == 'true')
+      shell: bash
+      run: |
+        python3 scripts/ci_policy/apt_origins.py canonical
+        python3 scripts/ci_policy/apt_origins.py update
+
     - name: Install Playwright browsers
       if: inputs.lookup-only != 'true' && (inputs.playwright == 'true')
       shell: bash
