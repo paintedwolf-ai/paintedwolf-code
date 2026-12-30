@@ -145,6 +145,11 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	mut := p.mutations()
 	res, opErr := mut.Operate(ctx, tc, req)
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
+	// The fetch already succeeded and may have updated remote-tracking refs and
+	// FETCH_HEAD, so the pull's effect cannot be weaker than the fetch's.
+	if result.EffectCertainty == "" || result.EffectCertainty == toolcontract.EffectNone {
+		result.EffectCertainty = toolcontract.EffectCompleted
+	}
 	exitCode = result.Status
 	failed = err != nil || result.Status != 0
 	// The merge or rebase places fetched content in the files it changed, and
