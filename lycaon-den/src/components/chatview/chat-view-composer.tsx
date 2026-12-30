@@ -7,6 +7,7 @@ import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/
 import { checkpointKindKnown } from "../../chat/checkpoint/checkpoint-model.ts";
 import { dockVisibleCheckpointId, lastFocusedCheckpointId, pickRedirectTarget } from "../../chat/checkpoint/redirect-target.ts";
 import { getLycaonClient, type noticeReporterFor } from "../../platform/connection/app-connection.ts";
+import { reopenUnfinishedRewindIfActive } from "../../chat/recovery/session-recovery.ts";
 import { QueuePopover } from "./QueuePopover.tsx";
 import { Composer } from "./Composer.tsx";
 import { createChatViewMode } from "./chat-view-mode.tsx";
@@ -212,6 +213,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const handleComposerSend = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<import("./Composer.tsx").ComposerSendResult> => {
+    if (reopenUnfinishedRewindIfActive(props.sessionId)) return { consumed: "none" };
     setAskNotice(null);
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
     const hasUnsupportedAttachments = Boolean(

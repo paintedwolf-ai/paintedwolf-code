@@ -426,4 +426,27 @@ describe("SessionRecoverDialog", () => {
     const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
     expect(button.disabled).toBe(false);
   });
+
+  it("shows Close and an explicit Discard button with loss copy when discarding an unfinished rewind", () => {
+    const onCancel = vi.fn();
+    const onDiscard = vi.fn();
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        committed
+        canDiscard
+        onDiscard={onDiscard}
+        error="transcript failed"
+        onConfirm={() => {}}
+        onCancel={onCancel}
+      />
+    ));
+    expect(screen.getByTestId("session-recover-cancel").textContent?.trim()).toBe("Close");
+    const discard = screen.getByTestId("session-recover-discard") as HTMLButtonElement;
+    expect(discard.disabled).toBe(false);
+    expect(screen.getByTestId("session-recover-dialog").textContent).toContain("will not be restored");
+    fireEvent.click(discard);
+    expect(onDiscard).toHaveBeenCalledOnce();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 });

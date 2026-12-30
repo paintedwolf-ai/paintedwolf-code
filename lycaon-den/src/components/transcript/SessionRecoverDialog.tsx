@@ -39,10 +39,15 @@ type Props = {
   continueOnly?: boolean;
   /** True when unsent composer text or attachments will be replaced by the restored ask. */
   replacesUnsentComposer?: boolean;
+  /** True when confirming a rewind will also send the restored ask immediately. */
+  confirmWillSend?: boolean;
+  /** True when the rewind was already sent or committed, so Cancel only closes and Discard is separate. */
+  canDiscard?: boolean;
   error?: string | null;
   onRefresh?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  onDiscard?: () => void;
 };
 
 export function SessionRecoverDialog(props: Props) {
@@ -116,11 +121,28 @@ export function SessionRecoverDialog(props: Props) {
                   </p>
                 )}
               </Show>
+              <Show when={props.canDiscard && props.onDiscard}>
+                <p class="den-dialog__hint">
+                  {props.committed
+                    ? "Discarding drops the unfinished local restore; the rewound message will not be restored to the composer."
+                    : "Discarding abandons this pending rewind; the host may have already removed the turn."}
+                </p>
+              </Show>
               </Scrollport>
               <footer class="den-dialog__footer">
                 <Show when={props.onRefresh && !props.committed}>
                   <DenButton variant="ghost" disabled={props.busy || props.previewLoading} onClick={() => props.onRefresh?.()}>
                     Refresh preview
+                  </DenButton>
+                </Show>
+                <Show when={props.canDiscard && props.onDiscard}>
+                  <DenButton
+                    variant="ghost"
+                    data-testid="session-recover-discard"
+                    disabled={props.busy}
+                    onClick={() => props.onDiscard?.()}
+                  >
+                    Discard rewind
                   </DenButton>
                 </Show>
                 <DenButton
@@ -129,7 +151,7 @@ export function SessionRecoverDialog(props: Props) {
                   disabled={props.busy}
                   onClick={() => props.onCancel()}
                 >
-                  Cancel
+                  {props.canDiscard ? "Close" : "Cancel"}
                 </DenButton>
                 <DenButton
                   variant="primary"
@@ -151,7 +173,9 @@ export function SessionRecoverDialog(props: Props) {
                       ? props.continueOnly
                         ? "Continue"
                         : "Retry restore"
-                      : copy.confirm}
+                      : props.confirmWillSend
+                        ? "Rewind and retry"
+                        : copy.confirm}
                 </DenButton>
               </footer>
             </div>

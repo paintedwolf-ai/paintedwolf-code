@@ -12,6 +12,11 @@ import {
   resetComposerDraftsForTests,
   setComposerDraft,
 } from "../chat/composer/composer-drafts.ts";
+import {
+  resetUnfinishedRewindsForTests,
+  setUnfinishedRewind,
+  unfinishedRewindForSession,
+} from "../chat/recovery/session-recovery.ts";
 import { createEntityRetire } from "./entity-retire.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../files/documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../files/documents/files-buffer-state.ts";
@@ -231,6 +236,43 @@ describe("entity retire", () => {
     expect(
       getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession["open-p2-chat"],
     ).toBeUndefined();
+  });
+
+  it("clears unfinished rewind records when a chat or its project is deleted", () => {
+    resetUnfinishedRewindsForTests();
+    const retire = createEntityRetire({
+      notices: { clearSession: vi.fn(), clearProject: vi.fn() } as never,
+      attention: { state: { rows: [] }, dropSession: vi.fn(), dropProject: vi.fn() } as never,
+      recents: { state: { recents: [] }, removeRecent: vi.fn().mockResolvedValue(undefined) } as never,
+    });
+
+    const target = { operationId: "op-1", action: "rewind" as const, messageId: "m1", text: "ask" };
+    setUnfinishedRewind({
+      phase: "pending_host",
+      projectId: "p1",
+      sessionId: "s-del",
+      target,
+      planDigest: "d1",
+      dialogOpen: true,
+      error: "network drop",
+    });
+    setUnfinishedRewind({
+      phase: "pending_host",
+      projectId: "p2",
+      sessionId: "s-proj-del",
+      target,
+      planDigest: "d2",
+      dialogOpen: false,
+      error: "network drop",
+    });
+
+    retire.session({ projectId: "p1", sessionId: "s-del" }, { confirmedDeletion: true });
+    expect(unfinishedRewindForSession("s-del")).toBeNull();
+    expect(unfinishedRewindForSession("s-proj-del")).not.toBeNull();
+
+    retire.project("p2");
+    expect(unfinishedRewindForSession("s-proj-del")).toBeNull();
+    resetUnfinishedRewindsForTests();
   });
 });
 
