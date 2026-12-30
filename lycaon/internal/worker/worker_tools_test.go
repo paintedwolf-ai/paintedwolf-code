@@ -1188,3 +1188,37 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 		}
 	}
 }
+
+func TestInstructReplayRequiresTheOriginalInstruction(t *testing.T) {
+	for _, state := range []string{"running", "delivered"} {
+		t.Run(state, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			if state == "running" {
+				startRunningRound(t, f, "job-1")
+			} else {
+				f.deliver(t, "job-1")
+			}
+			args := map[string]any{"worker": "surveyor", "instructions": "check imports"}
+			first, err := f.run(t, InstructWorkerTool, "call-1", args)
+			testutil.FailErr(t, "record instruction", err)
+			read := func() workerrecords.Worker {
+				w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+				testutil.FailErr(t, "read worker", err)
+				return w
+			}
+			before, jobs := read(), countJobs(t, f.db)
+			for key, changed := range map[string]string{"instructions": "check exports", "brief": "new goal", "agent_type": "implementer"} {
+				revised := map[string]any{"worker": "surveyor", "instructions": args["instructions"], key: changed}
+				raw, effects, err := f.runOut(t, InstructWorkerTool, "call-1", revised)
+				if !errors.Is(err, workerrecords.ErrOperationConflict) || effects.Dispatch != nil || effects.Instruction != nil {
+					t.Fatalf("revised %s: receipt=%s effects=%+v err=%v", key, raw, effects, err)
+				}
+			}
+			replay, err := f.run(t, InstructWorkerTool, "call-1", args)
+			testutil.FailErr(t, "repeat original instruction", err)
+			if after := read(); replay != first || !reflect.DeepEqual(before, after) || countJobs(t, f.db) != jobs {
+				t.Fatalf("replay=%s first=%s worker before=%+v after=%+v", replay, first, before, after)
+			}
+		})
+	}
+}
