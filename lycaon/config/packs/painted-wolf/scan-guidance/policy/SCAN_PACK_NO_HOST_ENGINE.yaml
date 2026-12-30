@@ -32,4 +32,13 @@ x-paintedwolf-scenarios:
       project_dir: '@app'
       scan_no_engines: true
       tool: scan_pack
+      valid_categories: ''  - id: unread_selection
+    vars:
+      categories: secret
+      engines: ''
+      profile: coordinator
+      project_dir: '@app'
+      scan_no_engines: false
+      scan_selection_fault: scanners.yaml
+      tool: scan_pack
       valid_categories: ''
