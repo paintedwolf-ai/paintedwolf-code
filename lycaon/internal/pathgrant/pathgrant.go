@@ -47,7 +47,10 @@ type Path struct {
 // symlinks and preserving any missing suffix components.
 // Non-absolute, empty, or unresolvable paths return "".
 func Canonical(path string) string {
-	resolved, _ := fspath.CanonicalPathOrMissing(absoluteSpelling(path))
+	resolved, ok := fspath.CanonicalPathOrMissing(absoluteSpelling(path))
+	if !ok {
+		return ""
+	}
 	return resolved
 }
 
