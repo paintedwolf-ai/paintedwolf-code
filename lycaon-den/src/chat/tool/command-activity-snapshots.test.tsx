@@ -118,22 +118,35 @@ it("shares one read across concurrent consumers and reuses empty terminal summar
 
 it("refreshes on revision or client change, retries after failure, and evicts beyond 32 entries", async () => {
  const revision = 20;
+ let failFirst = true;
  const firstClient = stubClient({
   getCommandProgramReceipt: vi.fn(async (_sid, id) => {
-   if (id === "fail-program") throw new Error("transient");
+   if (id === "fail-program" && failFirst) {
+    failFirst = false;
+    throw new Error("transient");
+   }
    return { program: { id, state: "completed", activity_revision: revision }, activities: [], executions: [], nodes: [] };
   }),
  });
  vi.mocked(getLycaonClient).mockReturnValue(firstClient);
 
- // Failed read is not cached and retries cleanly.
+ // Failed read is not cached and retries cleanly on remount.
  const failEntry = row({ id: "fail-program", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "fail-call");
  const failView = render(() => {
   const s = useCommandActivitySnapshots(() => [failEntry], () => "session");
   return <span>{s(failEntry.part)?.activities === undefined ? "err" : "ok"}</span>;
  });
- await waitFor(() => expect(failView.container.textContent).toBe("err"));
+ await waitFor(() => expect(vi.mocked(firstClient.getCommandProgramReceipt)).toHaveBeenCalledTimes(1));
+ expect(failView.container.textContent).toBe("err");
  failView.unmount();
+
+ const retryView = render(() => {
+  const s = useCommandActivitySnapshots(() => [failEntry], () => "session");
+  return <span>{s(failEntry.part)?.activity_revision ?? "err"}</span>;
+ });
+ await waitFor(() => expect(retryView.container.textContent).toBe(String(revision)));
+ expect(vi.mocked(firstClient.getCommandProgramReceipt)).toHaveBeenCalledTimes(2);
+ retryView.unmount();
 
  // Traverse 39 distinct keys under the 32-entry budget; oldest is evicted and re-fetched.
  for (let i = 0; i < 39; i++) {

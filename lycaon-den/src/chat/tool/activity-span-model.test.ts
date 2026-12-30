@@ -170,6 +170,9 @@ describe("application testing and title stability", () => {
     const localIpItem = tool(part("h-ip", "http_request", "http://127.0.0.1:8080/health", {
       args: { url: "http://127.0.0.1:8080/health" },
     }));
+    const localLoopbackSubnetItem = tool(part("h-ip-subnet", "http_request", "http://127.2.3.255:8080/health", {
+      args: { url: "http://127.2.3.255:8080/health" },
+    }));
     const externalItem = tool(part("h2", "http_request", "https://api.github.com/repos", {
       args: { url: "https://api.github.com/repos" },
     }));
@@ -180,9 +183,11 @@ describe("application testing and title stability", () => {
     // Local loopback targets specialize away from the authored external endpoint headline.
     const localHostCand = activityCandidate(localHostItem as ActivityItem);
     const localIpCand = activityCandidate(localIpItem as ActivityItem);
+    const localLoopbackSubnetCand = activityCandidate(localLoopbackSubnetItem as ActivityItem);
     expect(localHostCand.role).toBe(authored.role);
     expect(localHostCand.headline).not.toBe(authored.headline);
     expect(localIpCand.headline).toBe(localHostCand.headline);
+    expect(localLoopbackSubnetCand.headline).toBe(localHostCand.headline);
 
     // Real external and 127.example.org DNS targets retain their authored role and headline.
     const externalCand = activityCandidate(externalItem as ActivityItem);
@@ -198,9 +203,14 @@ describe("application testing and title stability", () => {
     const verifyCand = activityCandidate(verifyItem as ActivityItem);
     const localComposite = detectCompositeHeadline([localHostCand, verifyCand]);
     expect(localComposite).not.toBeNull();
+    expect(localComposite).not.toBe(localHostCand.headline);
+    expect(localComposite).not.toBe(verifyHeadline);
+    expect(localComposite).not.toBe(authored.headline);
     expect(detectCompositeHeadline([localIpCand, verifyCand])).toBe(localComposite);
+    expect(detectCompositeHeadline([localLoopbackSubnetCand, verifyCand])).toBe(localComposite);
     expect(spanOf([localHostItem, verifyItem]).label).toBe(localComposite);
     expect(spanOf([localIpItem, verifyItem]).label).toBe(localComposite);
+    expect(spanOf([localLoopbackSubnetItem, verifyItem]).label).toBe(localComposite);
 
     expect(detectCompositeHeadline([externalCand, verifyCand])).toBeNull();
     expect(detectCompositeHeadline([dnsPrefixCand, verifyCand])).toBeNull();

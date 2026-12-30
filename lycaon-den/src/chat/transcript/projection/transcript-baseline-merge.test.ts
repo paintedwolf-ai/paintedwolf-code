@@ -26,18 +26,27 @@ describe("mergeTranscriptBaseline", () => {
     expect(merged.messages).toEqual([row("m1", "fresh")]);
   });
 
-  it("keeps local rows newer than the page watermark", () => {
+  it("keeps local rows newer than the page watermark, replaces matching ids, and drops equal-watermark rows", () => {
     const merged = mergeTranscriptBaseline(
       "sess-a",
-      [row("m1", "page", 1)],
-      1,
+      [row("m1", "page-v1", 1), row("m2", "page-at-wm", 5)],
+      5,
       {
         transcriptSessionId: "sess-a",
-        messages: [row("m1", "page", 1), row("m2", "live", 9)],
-        transcriptWatermark: 8,
+        messages: [
+          row("m1", "local-newer", 9),
+          row("m2", "local-equal-wm", 5),
+          row("m3", "live-appended", 10),
+          row("m4", "stale-at-wm", 5),
+        ],
+        transcriptWatermark: 10,
       },
     );
     expect(merged.sessionChanged).toBe(false);
-    expect(merged.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(merged.messages).toEqual([
+      row("m1", "local-newer", 9),
+      row("m2", "page-at-wm", 5),
+      row("m3", "live-appended", 10),
+    ]);
   });
 });

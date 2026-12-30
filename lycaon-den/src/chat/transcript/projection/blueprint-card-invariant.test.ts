@@ -38,27 +38,50 @@ function planMessage(
 
 describe("plan card invariant", () => {
   it("holds ord position across lifecycle patches", () => {
+    const beforeMsg: Message = {
+      id: "m-before",
+      ord: 12,
+      seq: 12,
+      role: "user",
+      origin: "user",
+      authority: "user",
+      trust_tier: "trusted",
+      content: "before",
+      created_at: "t",
+    };
+    const afterMsg: Message = {
+      id: "m-after",
+      ord: 14,
+      seq: 14,
+      role: "assistant",
+      origin: "model",
+      authority: "none",
+      trust_tier: "trusted",
+      content: "after",
+      created_at: "t",
+    };
     const proposed = planMessage("m-plan", 13, "proposed");
     const awaiting = planMessage("m-plan", 13, "awaiting_approval", 14);
     const approved = planMessage("m-plan", 13, "approved", 15);
     const revised = planMessage("m-plan", 13, "revised", 16);
 
-    const baseline = createTranscriptDisplayProjector()([proposed], undefined)[0]!;
-    const baselineOrd = 13;
-    expect(baseline.filter((i) => i.kind === "blueprint_card")).toHaveLength(1);
-    expect(baseline[0]!.key).toBe("m-plan");
+    const baseline = createTranscriptDisplayProjector()([beforeMsg, proposed, afterMsg], undefined)[0]!;
+    expect(baseline.map((i) => i.key)).toEqual(["m-before", "m-plan", "m-after"]);
+    const baselineIndex = baseline.findIndex((i) => i.kind === "blueprint_card");
+    expect(baselineIndex).toBe(1);
 
     for (const patch of [awaiting, approved, revised]) {
-      const items = createTranscriptDisplayProjector()([patch], undefined)[0]!;
+      const items = createTranscriptDisplayProjector()([beforeMsg, patch, afterMsg], undefined)[0]!;
       const cards = items.filter((i) => i.kind === "blueprint_card");
       expect(cards).toHaveLength(1);
       expect(cards[0]!.key).toBe("m-plan");
-      const sorted = sortTranscriptItemsByOrd(messagesToTranscriptItems([patch]), [patch]);
-      const cardIndex = sorted.findIndex((i) => i.kind === "blueprint_card");
-      expect(cardIndex).toBeGreaterThanOrEqual(0);
-      const ordById = new Map([[patch.id, patch.ord ?? 0]]);
-      const cardOrd = ordById.get("m-plan");
-      expect(cardOrd).toBe(baselineOrd);
+      expect(items.findIndex((i) => i.kind === "blueprint_card")).toBe(baselineIndex);
+      expect(items.map((i) => i.key)).toEqual(["m-before", "m-plan", "m-after"]);
+      const sorted = sortTranscriptItemsByOrd(
+        messagesToTranscriptItems([beforeMsg, patch, afterMsg]),
+        [beforeMsg, patch, afterMsg],
+      );
+      expect(sorted.findIndex((i) => i.kind === "blueprint_card")).toBe(baselineIndex);
     }
   });
 

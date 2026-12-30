@@ -161,10 +161,16 @@ describe("transcript ord-order invariant", () => {
       verboseMode: true,
     });
     expect(blocks.length).toBeGreaterThan(0);
+    const baselineKeys = itemKeys(
+      createTranscriptDisplayProjector()(stamped, undefined, { verboseMode: true })[0]!,
+    );
+    const spannedKeys: string[] = [];
     for (const block of blocks) {
       const items = createTranscriptDisplayProjector()(stamped, [block.items], { verboseMode: true })[0]!;
       expectOrderedByOrd(items, stamped);
+      spannedKeys.push(...itemKeys(items));
     }
+    expect(spannedKeys).toEqual(baselineKeys);
   });
 
   it("patching any message (new seq, same ord) never moves or drops a row", () => {
