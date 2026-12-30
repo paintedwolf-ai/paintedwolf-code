@@ -192,7 +192,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 			if _, isDraft := v.draftsAtPin[name]; isDraft {
 				continue
 			}
-			if err := v.verifyPinned(ctx, name, prev); err != nil {
+			if err := v.verifyPinned(ctx, root, name, prev); err != nil {
 				return err
 			}
 		}
@@ -244,9 +244,19 @@ func (v *DatabaseView) verifyMarkers(ctx context.Context, root *os.Root, addedMa
 	return nil
 }
 
-func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned databaseCapture) error {
+func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name string, pinned databaseCapture) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if pinned.file.Size > graph.MaxFileBytes {
+		info, err := root.Lstat(name)
+		if err != nil {
+			return classifyViewError(ctx, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() != pinned.file.Size {
+			return graph.ErrRevoked
+		}
+		return nil
 	}
 	fresh, err := v.capture(ctx, name, tools.EditorDocumentState{})
 	if err != nil {

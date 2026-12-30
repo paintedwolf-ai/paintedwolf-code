@@ -269,3 +269,68 @@ func TestDatabaseViewPlainReadErrorReportsUnreadableNotChange(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseViewOversizedFileListedByNameAndIsolatesIncompleteFolder(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir small", os.MkdirAll(filepath.Join(root, "small"), 0o700))
+	testutil.FailErr(t, "mkdir huge", os.MkdirAll(filepath.Join(root, "huge"), 0o700))
+	testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "small", "a.go"), []byte("package small\n\nfunc Hello() {}\n"), 0o600))
+	oversized := make([]byte, graph.MaxFileBytes+1)
+	for i := range oversized {
+		oversized[i] = ' '
+	}
+	testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge", "big.go"), oversized, 0o600))
+
+	_, src, frame, mem := newBoundedDatabaseView(t, root, 64<<20)
+	dbDir := t.TempDir()
+	broker, err := frame.StoredBroker(dbDir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return src, io.NopCloser(strings.NewReader("")), nil
+	})
+	testutil.FailErr(t, "stored broker", err)
+	dbPath := filepath.Join(dbDir, frame.Entries()[0].Name)
+
+	// 1. Listing files includes the oversized file by name with complete status 0.
+	var filesOut strings.Builder
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{dbPath, "SELECT path FROM files ORDER BY path"},
+		Broker: broker,
+		Budget: projectpaths.DatabaseBudget{Memory: mem},
+		Stdout: &filesOut,
+	})
+	testutil.FailErr(t, "SELECT files", err)
+	if res.Status != 0 || res.IncompleteEvidence {
+		t.Fatalf("SELECT files status=%d incomplete=%v, want 0/false", res.Status, res.IncompleteEvidence)
+	}
+	if got := strings.TrimSpace(filesOut.String()); got != "huge/big.go\nsmall/a.go" {
+		t.Fatalf("SELECT files = %q, want both huge/big.go and small/a.go", got)
+	}
+
+	// 2. Querying definitions in another folder (small/) is completely unaffected (status 0).
+	var smallOut strings.Builder
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{dbPath, "SELECT name FROM definitions WHERE path LIKE 'small/%' ORDER BY name"},
+		Broker: broker,
+		Budget: projectpaths.DatabaseBudget{Memory: mem},
+		Stdout: &smallOut,
+	})
+	testutil.FailErr(t, "SELECT small definitions", err)
+	if res.Status != 0 || res.IncompleteEvidence {
+		t.Fatalf("small/ definitions status=%d incomplete=%v, want 0/false", res.Status, res.IncompleteEvidence)
+	}
+	if !strings.Contains(smallOut.String(), "Hello") {
+		t.Fatalf("small/ definitions = %q, want Hello", smallOut.String())
+	}
+
+	// 3. Querying definitions in the oversized file's own folder (huge/) is incomplete (status 3).
+	var hugeOut strings.Builder
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{dbPath, "SELECT name FROM definitions WHERE path LIKE 'huge/%'"},
+		Broker: broker,
+		Budget: projectpaths.DatabaseBudget{Memory: mem},
+		Stdout: &hugeOut,
+	})
+	testutil.FailErr(t, "SELECT huge definitions", err)
+	if res.Status != 3 || !res.IncompleteEvidence {
+		t.Fatalf("huge/ definitions status=%d incomplete=%v, want 3/true", res.Status, res.IncompleteEvidence)
+	}
+}

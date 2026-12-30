@@ -473,16 +473,11 @@ func TestDatabaseInventoryConfirmReadVerifiesModuleManifests(t *testing.T) {
 }
 
 func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
-	oversized := make([]byte, graph.MaxFileBytes+1)
-	for i := range oversized {
-		oversized[i] = ' '
-	}
-
-	t.Run("late notices with oversized file keep partial result", func(t *testing.T) {
+	t.Run("late notices with unreadable file keep partial result", func(t *testing.T) {
 		root := t.TempDir()
 		ctx := t.Context()
 		testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
-		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge.go"), oversized, 0o600))
+		testutil.FailErr(t, "write unread", os.WriteFile(filepath.Join(root, "unread.go"), []byte("package p\n"), 0o600))
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
 		v, _, _ := scopedSource(t, root, tc)
@@ -490,6 +485,9 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 		v.Catalog = sourcecatalog.New()
 		baseCapture := v.Capture
 		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			if filepath.Base(p) == "unread.go" {
+				return "", nil, errors.New("simulated unreadable file")
+			}
 			for range 3 {
 				notifyWatcherChange(c, root)
 			}
@@ -509,7 +507,7 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 		ctx := t.Context()
 		target := filepath.Join(root, "a.go")
 		testutil.FailErr(t, "write small", os.WriteFile(target, []byte("package p\n"), 0o600))
-		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge.go"), oversized, 0o600))
+		testutil.FailErr(t, "write unread", os.WriteFile(filepath.Join(root, "unread.go"), []byte("package p\n"), 0o600))
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
 		v, _, _ := scopedSource(t, root, tc)
@@ -518,6 +516,9 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 		baseCapture := v.Capture
 		changed := false
 		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			if filepath.Base(p) == "unread.go" {
+				return "", nil, errors.New("simulated unreadable file")
+			}
 			text, release, err := baseCapture(c, p)
 			if err == nil && !changed {
 				changed = true
@@ -531,19 +532,26 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 		}
 	})
 
-	t.Run("FilesAt oversized file with late notice returns partial", func(t *testing.T) {
+	t.Run("FilesAt unreadable file with late notice returns partial", func(t *testing.T) {
 		root := t.TempDir()
 		ctx := t.Context()
-		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge.go"), oversized, 0o600))
+		testutil.FailErr(t, "write unread", os.WriteFile(filepath.Join(root, "unread.go"), []byte("package p\n"), 0o600))
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
 		v, _, _ := scopedSource(t, root, tc)
 		defer v.Close()
 		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			if filepath.Base(p) == "unread.go" {
+				return "", nil, errors.New("simulated unreadable file")
+			}
+			return baseCapture(c, p)
+		}
 		baseFilter := v.Scope.Filter
 		notified := false
 		v.Scope.Filter = func(rel string, dir bool) bool {
-			if !notified && rel == "huge.go" {
+			if !notified && rel == "unread.go" {
 				notified = true
 				notifyWatcherChange(ctx, root)
 			}
@@ -552,9 +560,9 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 			}
 			return baseFilter(rel, dir)
 		}
-		files, err := v.FilesAt(ctx, "huge.go")
+		files, err := v.FilesAt(ctx, "unread.go")
 		if !errors.Is(err, graph.ErrInventoryPartial) {
-			t.Fatalf("FilesAt(huge.go) = %v, want ErrInventoryPartial", err)
+			t.Fatalf("FilesAt(unread.go) = %v, want ErrInventoryPartial", err)
 		}
 		if len(files) != 0 || !notified {
 			t.Fatalf("files=%+v notified=%v, want empty and notified", files, notified)

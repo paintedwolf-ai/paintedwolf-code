@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -311,7 +312,19 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		draft := drafts[e.Path]
 		delete(drafts, e.Path)
 		if e.Size > graph.MaxFileBytes && draft.ID == "" {
-			res.partial = true
+			source, isNew, pinErr := v.pinOversized(ctx, e.Path, e.Size, res.added)
+			if pinErr != nil {
+				if errors.Is(pinErr, graph.ErrRevoked) {
+					res.revoked = true
+					return sourcecatalog.WalkStop
+				}
+				res.partial = true
+				return sourcecatalog.WalkContinue
+			}
+			if isNew {
+				res.added[e.Path] = source
+			}
+			res.files = append(res.files, source.file)
 			return sourcecatalog.WalkContinue
 		}
 		source, isNew, pinErr := v.pin(ctx, e.Path, draft, res.added)
@@ -407,6 +420,28 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 	}
 	source.close = release
 	return source, true, nil
+}
+
+func (v *DatabaseView) pinOversized(ctx context.Context, name string, size int64, added map[string]databaseCapture) (databaseCapture, bool, error) {
+	if item, ok := v.files[name]; ok {
+		return item, false, nil
+	}
+	if item, ok := added[name]; ok {
+		return item, false, nil
+	}
+	if v.provedAbsent(name) {
+		return databaseCapture{}, false, graph.ErrRevoked
+	}
+	file := graph.File{Path: name, Lang: filekind.LanguageForPath(name), Size: size}
+	release := func() {}
+	if v.Memory != nil {
+		var memErr error
+		release, memErr = v.Memory.ReserveProgramState(ctx, databaseIdentityBytes(file))
+		if memErr != nil {
+			return databaseCapture{}, false, classifyViewError(ctx, memErr)
+		}
+	}
+	return databaseCapture{file: file, close: release}, true, nil
 }
 
 // PythonPackageMarker reports whether dir contains an admitted __init__.py
@@ -509,6 +544,9 @@ func (v *DatabaseView) ValidateCapture(ctx context.Context, f graph.File) error 
 func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if err := v.ValidateCapture(ctx, f); err != nil {
 		return nil, err
+	}
+	if f.Size > graph.MaxFileBytes {
+		return nil, graph.ErrLimit
 	}
 	draft := v.draftsAtPin[f.Path]
 	fresh, err := v.capture(ctx, f.Path, draft)
