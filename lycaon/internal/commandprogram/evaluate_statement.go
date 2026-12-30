@@ -200,6 +200,10 @@ func (f *frame) exitsOnError(s commandsurface.Statement) bool {
 }
 
 func (f *frame) command(ctx context.Context, s commandsurface.Statement) (signal, error) {
+	return evalCommand(f, ctx, s)
+}
+
+func evalCommand(f *frame, ctx context.Context, s commandsurface.Statement) (signal, error) {
 	switch c := s.Command.(type) {
 	case commandsurface.SimpleCommand:
 		return f.simple(ctx, s, c)
