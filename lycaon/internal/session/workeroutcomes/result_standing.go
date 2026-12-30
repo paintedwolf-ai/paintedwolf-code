@@ -18,10 +18,9 @@ var ErrResultStandingUnknown = errors.New("worker result standing unknown")
 
 // resultFacts are the recorded facts a standing is derived from.
 type resultFacts struct {
-	jobStatus  api.WorkerStatus
-	status     api.WorkerSummaryStatus
-	legStatus  string
-	provenance api.WorkerResultProvenance
+	jobStatus api.WorkerStatus
+	status    api.WorkerSummaryStatus
+	legStatus string
 }
 
 // factsFromResult reads the facts a stored result carries.
@@ -31,7 +30,6 @@ func factsFromResult(jobStatus api.WorkerStatus, result *api.WorkerResult) resul
 		return facts
 	}
 	facts.status = api.WorkerSummaryStatus(strings.TrimSpace(result.Status))
-	facts.provenance = result.Provenance
 	if result.CompletionReport != nil {
 		facts.legStatus = string(result.CompletionReport.LegStatus)
 	}
@@ -46,17 +44,6 @@ func (f resultFacts) normalized() resultFacts {
 	return f
 }
 
-func (f resultFacts) hostEnded() bool {
-	switch f.provenance {
-	case "", api.WorkerResultProvenanceCompleteLeg, api.WorkerResultProvenanceCancelCompleteLeg, api.WorkerResultProvenanceStopped:
-		return false
-	case api.WorkerResultProvenanceDecisionPending, api.WorkerResultProvenanceReportMissing, api.WorkerResultProvenanceSpendLimit:
-	}
-	return true
-}
-
-// standing is the one derivation every reader of a finished result uses. Whatever does not
-// prove that the worker was stopped or finished goes to the coordinator.
 func (f resultFacts) standing() workerstate.ResultStanding {
 	awaitsDecision := f.status == api.WorkerSummaryStatusNeedsDecision || f.status == api.WorkerSummaryStatusHeld
 	switch {
@@ -71,7 +58,7 @@ func (f resultFacts) standing() workerstate.ResultStanding {
 }
 
 func (f resultFacts) finishedAssignment() bool {
-	if f.hostEnded() || (f.jobStatus != "" && f.jobStatus != api.WorkerStatusComplete) {
+	if f.jobStatus != "" && f.jobStatus != api.WorkerStatusComplete {
 		return false
 	}
 	switch f.status {
