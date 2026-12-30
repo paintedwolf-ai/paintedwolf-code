@@ -91,6 +91,53 @@ if is_den_vite_pid 12345; then exit 0; else exit 1; fi
             0,
             "vite binary with Den cwd must match",
         )
+        self.assertNotEqual(
+            self._run_is_den_vite_pid("node", "node /other/server.js --mode vite", den).returncode,
+            0,
+            "non-vite script passing --mode vite inside Den cwd must not match",
+        )
+        self.assertNotEqual(
+            self._run_is_den_vite_pid(
+                "node", f"node /other/node_modules/.bin/vite --config {den}/vite.config.ts", "/other"
+            ).returncode,
+            0,
+            "foreign vite binary referencing a Den path as a flag must not match",
+        )
+
+    def test_reclaim_listen_port_signals_only_verified_den_vite_listener(self):
+        den = str(ROOT / "lycaon-den")
+        with tempfile.TemporaryDirectory() as tmp:
+            killed = Path(tmp) / "killed.log"
+            # Foreign node process with --mode vite in Den cwd must be refused without signaling.
+            script_foreign = f"""
+set -euo pipefail
+source "{SCRIPTS / 'listen-port.sh'}"
+_listen_pids() {{ printf '%s\\n' 22222; }}
+_listen_pid_base() {{ printf '%s\\n' node; }}
+_listen_pid_cwd() {{ printf '%s\\n' {json.dumps(den)}; }}
+ps() {{ printf '%s\\n' 'node /other/server.js --mode vite'; }}
+kill() {{ printf '%s\\n' "$*" >> {json.dumps(str(killed))}; }}
+reclaim_listen_port 1420 is_den_vite_pid "Den dev server"
+"""
+            res_foreign = subprocess.run(["bash", "-c", script_foreign], capture_output=True, text=True)
+            self.assertNotEqual(res_foreign.returncode, 0)
+            self.assertFalse(killed.exists(), "foreign process must not be signaled")
+
+            # Real Den Vite launch shape is signaled and reclaimed.
+            script_den = f"""
+set -euo pipefail
+source "{SCRIPTS / 'listen-port.sh'}"
+KILLED=0
+_listen_pids() {{ (( KILLED == 0 )) && printf '%s\\n' 33333 || true; }}
+_listen_pid_base() {{ printf '%s\\n' node; }}
+_listen_pid_cwd() {{ printf '%s\\n' {json.dumps(den)}; }}
+ps() {{ printf '%s\\n' {json.dumps(f'node {den}/node_modules/.bin/vite --port 1420')}; }}
+kill() {{ KILLED=1; printf '%s\\n' "$*" >> {json.dumps(str(killed))}; }}
+reclaim_listen_port 1420 is_den_vite_pid "Den dev server"
+"""
+            res_den = subprocess.run(["bash", "-c", script_den], capture_output=True, text=True)
+            self.assertEqual(res_den.returncode, 0, res_den.stderr)
+            self.assertEqual(killed.read_text(encoding="utf-8").strip(), "33333")
 
 
 class ReleaseHaltGuardTests(unittest.TestCase):
@@ -144,6 +191,51 @@ class ReleaseHaltGuardTests(unittest.TestCase):
             _, dist = halt_plan_mod.validate_selection(dist_only, registry)
             self.assertEqual(dist["bad_versions"], ["1.1.0"])
 
+            # Live kept feeds cannot retain a version listed in distribution bad_versions.
+            dist_conflict = {
+                **dist_only,
+                "distribution": {"bad_versions": ["1.2.0"], "channels": []},
+            }
+            with self.assertRaises(ValueError):
+                halt_plan_mod.validate_selection(dist_conflict, registry)
+
+            # Cross-generation conflict: gen 1 withdraws 1.2.0 while gen 2 keeps live 1.2.0.
+            cross_gen_conflict = {
+                "source_generation": 1,
+                "feeds": [
+                    {"generation": 1, "channel": "stable", "action": "withdraw", "bad": "1.2.0", "last_good": "1.1.0"},
+                    {"generation": 2, "channel": "stable", "action": "keep", "keep_version": "1.2.0"},
+                ],
+                "distribution": {"bad_versions": ["1.2.0"], "channels": []},
+            }
+            with self.assertRaises(ValueError):
+                halt_plan_mod.validate_selection(cross_gen_conflict, registry)
+
+        # Already-withdrawn feed markers may remain kept when their version is in bad_versions.
+        def fake_read_storage_withdrawn(key):
+            if key == halt_plan_mod.feed_key("stable", 1):
+                return {"version": "1.2.0", "withdrawn": True}
+            if key == halt_plan_mod.feed_key("stable", 2):
+                return {"version": "1.2.0", "withdrawn": True}
+            return None
+
+        with (
+            patch.object(halt_plan_mod, "read_storage", side_effect=fake_read_storage_withdrawn),
+            patch.object(halt_plan_mod, "validate_binding", return_value=None),
+            patch.object(halt_plan_mod, "generation", return_value={"number": 1}),
+            patch("release_distribution_contract.halt_plan.classify", side_effect=lambda d: d),
+        ):
+            already_withdrawn = {
+                "source_generation": 1,
+                "feeds": [
+                    {"generation": 1, "channel": "stable", "action": "keep", "keep_version": "1.2.0"},
+                    {"generation": 2, "channel": "stable", "action": "keep", "keep_version": "1.2.0"},
+                ],
+                "distribution": {"bad_versions": ["1.2.0"], "channels": []},
+            }
+            _, dist_w = halt_plan_mod.validate_selection(already_withdrawn, registry)
+            self.assertEqual(dist_w["bad_versions"], ["1.2.0"])
+
     def test_halt_effects_requires_complete_mirrors_native_families_and_nix_systems(self):
         from release_distribution_contract import halt_effects
         from scripts.linux_release.repository_withdrawal import CHANNELS as NATIVE_CHANNELS
@@ -156,7 +248,7 @@ class ReleaseHaltGuardTests(unittest.TestCase):
         # Missing mirror for 1.1.0 must fail.
         incomplete_dist = {
             "bad_versions": ["1.2.0", "1.1.0"],
-            "channels": [{"channel": "stable", "tap_action": "withdraw", "website_action": "withdraw"}],
+            "channels": [{"channel": "stable", "bad": "1.2.0", "last_good": "1.0.0", "tap_action": "withdraw", "website_action": "withdraw"}],
             "mirrors": [{"version": "1.2.0", "action": "withdraw"}],
         }
         with self.assertRaises(ValueError):
@@ -171,15 +263,37 @@ class ReleaseHaltGuardTests(unittest.TestCase):
         }
         self.assertEqual(len(halt_effects.distribution(complete_dist, selected, None)), 4)
 
-        # Missing native package family for stable must fail.
+        # Duplicate channel row, wrong bad version, or wrong replacement must fail.
+        with self.assertRaises(ValueError):
+            halt_effects.distribution(
+                {**complete_dist, "channels": [complete_dist["channels"][0], dict(complete_dist["channels"][0])]},
+                selected,
+                None,
+            )
+        with self.assertRaises(ValueError):
+            halt_effects.distribution(
+                {**complete_dist, "channels": [{**complete_dist["channels"][0], "bad": "1.1.0"}]},
+                selected,
+                None,
+            )
+        with self.assertRaises(ValueError):
+            halt_effects.distribution(
+                {**complete_dist, "channels": [{**complete_dist["channels"][0], "last_good": "0.9.0"}]},
+                selected,
+                None,
+            )
+
+        # Missing native package family or mismatched bad version for stable must fail.
         stable_native = [
-            {"family": fam, "channel": ch, "architecture": arch, "action": "keep"}
+            {"family": fam, "channel": ch, "architecture": arch, "bad": "1.2.0", "action": "keep"}
             for fam, ch, arch in NATIVE_CHANNELS
             if ch == "stable"
         ]
         self.assertGreater(len(stable_native), 1)
         with self.assertRaises(ValueError):
             halt_effects.native(stable_native[:-1], selected, None)
+        with self.assertRaises(ValueError):
+            halt_effects.native([{**stable_native[0], "bad": "1.1.0"}, *stable_native[1:]], selected, None)
         self.assertEqual(len(halt_effects.native(stable_native, selected, None)), len(stable_native))
 
         # Missing Nix system row must fail.
