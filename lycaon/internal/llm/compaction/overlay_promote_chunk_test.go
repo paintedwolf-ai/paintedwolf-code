@@ -2,11 +2,14 @@ package compaction
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -136,5 +139,63 @@ func TestOverlayPromoteChunkMinimalIsolatesSiblingReadStatus(t *testing.T) {
 	got.SiblingsUnread.Results[0] = "changed"
 	if in.SiblingsUnread.Omitted != 1 || in.SiblingsUnread.Results[0] != "pending" {
 		t.Fatalf("changing shortened result changed original sibling status: %+v", in.SiblingsUnread)
+	}
+}
+
+func TestCompactChunkOverlayPromoteDropsWholeEntriesWithoutCuttingJSON(t *testing.T) {
+	conflicts := make([]api.WorkerPromoteConflictDigest, 0, 20)
+	notClean := make([]api.WorkerPromotePathStatus, 0, 20)
+	for i := range 20 {
+		p := fmt.Sprintf("pkg/sub/file_%02d.go", i)
+		conflicts = append(conflicts, api.WorkerPromoteConflictDigest{
+			Path:         p,
+			ConflictTier: "hard",
+			BranchDelta:  strings.Repeat("😀", 120),
+		})
+		notClean = append(notClean, api.WorkerPromotePathStatus{
+			Path:         p,
+			Status:       api.WorkerPromotePathOutcomeConflict,
+			ConflictTier: "hard",
+		})
+	}
+	in := tooloutput.OverlayToolResult{
+		ResultHandle:   "selected",
+		Mode:           "promote",
+		SpillPath:      "/tmp/spill.json",
+		ConflictDigest: conflicts,
+		NotClean:       notClean,
+	}
+	raw, err := json.Marshal(in)
+	testutil.FailErr(t, "marshal large overlay result", err)
+
+	cfg := DefaultCompactionConfig()
+	cfg.ChunkTargetTokens = 180
+	compactor := NewChunkCompactor(cfg, nil)
+	chunk := ContentChunk{
+		Kind: "tool_result",
+		Class: MessageDietClass{
+			Eligibility: DietEligibilityEligible,
+			Strategy:    evidence.TranscriptDietPreserveStructure,
+		},
+	}
+	out, _, err := compactor.CompactChunk(t.Context(), chunk, string(raw))
+	testutil.FailErr(t, "compact overlay chunk", err)
+	if !utf8.ValidString(out) {
+		t.Fatal("compacted overlay chunk contains invalid UTF-8")
+	}
+	_, body, _, ok := hostmarker.SplitToolJSONBody(out)
+	if !ok {
+		t.Fatalf("compacted overlay chunk lost valid JSON envelope: %s", out)
+	}
+	var got tooloutput.OverlayToolResult
+	testutil.FailErr(t, "decode compacted overlay JSON", json.Unmarshal([]byte(body), &got))
+	if got.ConflictDigestOmitted == 0 && got.NotCleanOmitted == 0 {
+		t.Fatalf("expected dropped entries to be counted, got %+v", got)
+	}
+	if len(got.ConflictDigest)+got.ConflictDigestOmitted != len(conflicts) {
+		t.Fatalf("conflict_digest count mismatch: kept=%d omitted=%d want=%d", len(got.ConflictDigest), got.ConflictDigestOmitted, len(conflicts))
+	}
+	if len(got.NotClean)+got.NotCleanOmitted != len(notClean) {
+		t.Fatalf("not_clean count mismatch: kept=%d omitted=%d want=%d", len(got.NotClean), got.NotCleanOmitted, len(notClean))
 	}
 }
