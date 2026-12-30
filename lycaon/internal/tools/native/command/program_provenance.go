@@ -204,11 +204,9 @@ func (r *programRun) recordReadPath(ctx context.Context, tracker *opProvenanceTr
 	}
 	content, err := r.lookupCustody(context.WithoutCancel(ctx), []string{normPath})
 	if err != nil {
-		r.recordCustodyError(err)
-		return
-	}
-	if !content.Held {
-		return
+		// A read can still deliver its bytes. A write needs the prior
+		// record and refuses separately before it changes a file.
+		content = evidence.ExternalContent{Held: true}
 	}
 	tracker.addOrigins(content)
 }
@@ -222,21 +220,6 @@ func (r *programRun) observeProvenanceFileRead(ctx context.Context, path string)
 		return
 	}
 	r.recordReadPath(ctx, opTrackerFromContext(ctx), norm)
-}
-
-func (r *programRun) noteInputRedirectRead(tracker *opProvenanceTracker, normPath string) {
-	if r == nil || tracker == nil || normPath == "" {
-		return
-	}
-	content, err := r.lookupCustody(context.Background(), []string{normPath})
-	if err != nil {
-		r.recordCustodyError(err)
-		return
-	}
-	if !content.Held {
-		return
-	}
-	tracker.addOrigins(content)
 }
 
 func (r *programRun) beginOpTracker() *opProvenanceTracker {
@@ -259,17 +242,16 @@ func (r *programRun) captureBeforeCustody(ctx context.Context, tracker *opProven
 }
 
 // observeSources lets an operation report what it reads, receives and changes.
-func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) (context.Context, error) {
-	if _, _, err := r.captureBeforeCustody(ctx, tracker); err != nil {
-		return ctx, unreadableOrigins(ctx, err)
-	}
+func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) context.Context {
+	// File changes consult this snapshot, including any read failure.
+	r.captureBeforeCustody(ctx, tracker)
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
 	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.normalizeProvenancePath(path)) })
 	ctx = evidence.WithContentOriginsReader(ctx, tracker.contentOrigins)
 	ctx = evidence.WithUnpackFilesObserver(ctx, r.unpackFilesObserver(ctx))
-	return evidence.WithFileChangeObserver(ctx, changes), nil
+	return evidence.WithFileChangeObserver(ctx, changes)
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
@@ -439,9 +421,9 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 	run.provenance.fallback = r.Provenance
 	run.provenance.directWriteID = uuid.NewString()
 	tracker := run.beginOpTracker()
-	observed, err := run.observeSources(ctx, tracker)
-	if err != nil {
-		return ctx, nil, err
+	observed := run.observeSources(ctx, tracker)
+	if tracker.beforeErr != nil {
+		return ctx, nil, unreadableOrigins(ctx, tracker.beforeErr)
 	}
 	return observed, func() error {
 		endCtx := context.WithoutCancel(ctx)

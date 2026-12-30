@@ -214,21 +214,21 @@ func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 
 func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 	var nilRun *programRun
-	nilRun.noteInputRedirectRead(nil, "")
+	nilRun.recordReadPath(t.Context(), nil, "")
 
 	run := &programRun{}
 	run.provenance.origins.replaceAt("a.txt", evidence.ExternalContentFrom("https://ext.example/a"), false, nil)
 	run.provenance.origins.replaceAt("b.txt", evidence.ExternalContentFrom("https://ext.example/b"), false, nil)
-	run.noteInputRedirectRead(nil, "")
+	run.recordReadPath(t.Context(), nil, "")
 
 	tracker := &opProvenanceTracker{}
-	run.noteInputRedirectRead(tracker, "a.txt")
+	run.recordReadPath(t.Context(), tracker, "a.txt")
 	if got := tracker.contentOrigins(); !got.Held || !slices.Equal(got.URLs, []string{"https://ext.example/a"}) {
 		t.Fatalf("tracker origins = %+v, want held [https://ext.example/a]", got)
 	}
 
 	other := run.beginOpTracker()
-	run.noteInputRedirectRead(nil, "b.txt")
+	run.recordReadPath(t.Context(), nil, "b.txt")
 	if got := other.contentOrigins(); got.Held {
 		t.Fatalf("unrelated tracker inherited origins = %+v, want empty", got)
 	}
@@ -243,8 +243,7 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 
 		start := func() (*opProvenanceTracker, context.Context) {
 			tracker := run.beginOpTracker()
-			ctx, err := run.observeSources(t.Context(), tracker)
-			testutil.FailErr(t, "observe stage", err)
+			ctx := run.observeSources(t.Context(), tracker)
 			return tracker, ctx
 		}
 		var stageA, stageB *opProvenanceTracker
@@ -948,8 +947,8 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 						case 0: // read/begin
 							if sc.aDownloadsLocal {
 								trackerA = runA.beginOpTracker()
-								observed, err := runA.observeSources(ctx, trackerA)
-								testutil.FailErr(t, "observe download", err)
+								observed := runA.observeSources(ctx, trackerA)
+								var err error
 								obsA, err = evidence.BeginFileChanges(observed, writeA)
 								testutil.FailErr(t, "begin local download", err)
 							} else {
