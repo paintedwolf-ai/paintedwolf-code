@@ -169,7 +169,7 @@ func waitGuestSleep(ctx context.Context, latch *StopLatch, duration time.Duratio
 	select {
 	case <-timer.C:
 	case <-ctx.Done():
-		latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: ctx.Err().Error()})
+		latch.Trigger(contextEndedStop(ctx))
 	}
 }
 

@@ -38,3 +38,60 @@ func TestNativeHostCallAfterContextEndsLatchesCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitGuestSleepReportsTimeoutAndCancelReasons(t *testing.T) {
+	t.Run("before sleep", func(t *testing.T) {
+		expired, cancelExpired := context.WithDeadline(context.Background(), time.Unix(0, 0))
+		defer cancelExpired()
+		canceled, cancel := context.WithCancel(context.Background())
+		cancel()
+		spent, end := context.WithCancelCause(context.Background())
+		end(context.DeadlineExceeded)
+		for name, tc := range map[string]struct {
+			ctx    context.Context
+			reason string
+		}{
+			"deadline": {ctx: expired, reason: "execution timed out"},
+			"run time": {ctx: spent, reason: "execution timed out"},
+			"canceled": {ctx: canceled, reason: "execution canceled"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				latch := NewStopLatch(nil)
+				waitGuestSleep(tc.ctx, latch, time.Second)
+				stop := latch.Stop()
+				if stop == nil || stop.Code != policycode.PythonCancelled || stop.Reason != tc.reason {
+					t.Fatalf("stop = %+v, want %s (%s)", stop, policycode.PythonCancelled, tc.reason)
+				}
+			})
+		}
+	})
+
+	t.Run("during sleep", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			end    func(context.CancelCauseFunc)
+			reason string
+		}{
+			{name: "run time", end: func(cancel context.CancelCauseFunc) { cancel(context.DeadlineExceeded) }, reason: "execution timed out"},
+			{name: "canceled", end: func(cancel context.CancelCauseFunc) { cancel(context.Canceled) }, reason: "execution canceled"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancelCause(context.Background())
+				defer cancel(nil)
+				latch := NewStopLatch(nil)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					waitGuestSleep(ctx, latch, 5*time.Second)
+				}()
+				time.Sleep(15 * time.Millisecond)
+				tc.end(cancel)
+				<-done
+				stop := latch.Stop()
+				if stop == nil || stop.Code != policycode.PythonCancelled || stop.Reason != tc.reason {
+					t.Fatalf("stop = %+v, want %s (%s)", stop, policycode.PythonCancelled, tc.reason)
+				}
+			})
+		}
+	})
+}

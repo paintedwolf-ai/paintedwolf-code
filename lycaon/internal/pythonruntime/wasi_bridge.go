@@ -304,11 +304,9 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 	dec, err := w.observer.Admit(w.ctx, op)
 	if err != nil {
 		if w.ctx.Err() != nil && w.latch != nil {
-			w.latch.Trigger(TerminalStop{
-				Code:        policycode.PythonCancelled,
-				Reason:      err.Error(),
-				OperationID: opID,
-			})
+			stop := contextEndedStop(w.ctx)
+			stop.OperationID = opID
+			w.latch.Trigger(stop)
 		}
 		return opID, experimentalsys.EIO
 	}
