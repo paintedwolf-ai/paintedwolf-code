@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/curationctx"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -68,6 +69,7 @@ type toolCaptures struct {
 	retrievedFrom string
 	// sourceReads is the project text the handler returned.
 	sourceReads []agentpresence.Read
+	mcpEvidence *evidence.MCPContent
 }
 
 // toolResultProjection keeps result facts separate from display text.
@@ -90,6 +92,11 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 // invoked records whether the action started.
 type toolInvocation struct {
 	content string
+	// evidenceBody is the tool result body without appended host feedback or outputBanner.
+	evidenceBody string
+	// feedback is the host feedback note appended by EnrichToolOutput, kept separate
+	// from evidenceBody until model text is rendered.
+	feedback string
 	// outputBanner is the host notice the output fit appended to content.
 	outputBanner string
 	facts        guidance.ToolResultFacts
@@ -108,6 +115,8 @@ type toolInvocation struct {
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
 func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
+	t.evidenceBody = content
+	t.feedback = ""
 	t.outputBanner = ""
 	t.facts.ContentReplaced = true
 	t.captures = toolCaptures{}
@@ -127,6 +136,8 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
+	t.evidenceBody = reject.Body
+	t.feedback = ""
 	t.outputBanner = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
@@ -375,11 +386,21 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			result.facts.CommandExitedZero = *program.StatusCode == 0
 		}
 		// Every returned result, including failures, crosses policy before logging or delivery.
+		if result.evidenceBody == "" && result.feedback == "" {
+			result.evidenceBody = result.content
+		}
 		if ownerInvoked || run.runErr == nil {
 			if l.Deps.EnrichToolOutput != nil {
-				content, facts := l.Deps.EnrichToolOutput(ctx, sess, run.call.Name, run.call.Args,
+				enriched := l.Deps.EnrichToolOutput(ctx, sess, run.call.Name, run.call.Args,
 					result.content, result.facts, captures.completion, run.doomPreCount+1)
-				result.content, result.facts = content, facts
+				result.content = enriched.Output
+				result.feedback = enriched.Feedback
+				if enriched.Body != "" || enriched.Feedback != "" {
+					result.evidenceBody = enriched.Body
+				} else {
+					result.evidenceBody = enriched.Output
+				}
+				result.facts = enriched.Facts
 			}
 			if result.facts.ContentReplaced {
 				result.replaceContent(result.content)
@@ -462,6 +483,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
 		retrievedFrom: out.RetrievedFrom,
 		sourceReads:   out.SourceReads,
+		mcpEvidence:   out.MCPEvidence,
 	}
 }
 

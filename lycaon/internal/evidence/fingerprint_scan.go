@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -16,33 +17,99 @@ var (
 
 // captureRecordBody retains bounded tool output without trailing host feedback.
 func captureRecordBody(rec *Record, content string) string {
-	body := stripToolHostSuffix(content)
+	body := strings.TrimSpace(content)
 	if len(body) > EvidenceCaptureBodyCapBytes {
 		body = body[:EvidenceCaptureBodyCapBytes]
 		rec.Truncated = true
 	}
-	if strings.TrimSpace(body) != "" {
+	if body != "" {
 		rec.Body = append(rec.Body, body)
 	}
 	return body
 }
 
-func populateMCPEvidenceRecord(roots CitationRoots, rec *Record, content string) {
+func populateMCPEvidenceRecord(roots CitationRoots, rec *Record, out ToolOutput) {
 	if rec == nil {
 		return
 	}
-	body := captureRecordBody(rec, content)
-	for _, url := range urlsInToolBody(body) {
-		rec.touchURL(url)
+	if out.MCP != nil {
+		var textParts []string
+		for _, part := range out.MCP.Text {
+			if part != "" {
+				textParts = append(textParts, part)
+			}
+		}
+		bodyText := strings.Join(textParts, "\n")
+		if strings.TrimSpace(bodyText) == "" && out.MCP.StructuredContent != nil {
+			if raw, err := json.Marshal(out.MCP.StructuredContent); err == nil && strings.TrimSpace(string(raw)) != "null" {
+				bodyText = string(raw)
+			}
+		}
+		if strings.TrimSpace(bodyText) == "" {
+			bodyText = out.Body
+		}
+		captureRecordBody(rec, bodyText)
+		for _, uri := range out.MCP.ResourceURIs {
+			recordMCPURI(roots, rec, uri)
+		}
+		if out.MCP.StructuredContent != nil {
+			collectMCPStructuredFields(roots, rec, out.MCP.StructuredContent)
+		}
+		return
 	}
-	scanCommandPaths(roots, rec, body, nil)
+	body := captureRecordBody(rec, out.Body)
+	if obj, ok := jsonToolPayload(body); ok {
+		collectMCPStructuredFields(roots, rec, obj)
+	}
+}
+
+func recordMCPURI(roots CitationRoots, rec *Record, raw string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		rec.touchURL(raw)
+		return
+	}
+	if strings.HasPrefix(lower, "file://") {
+		if parsed, err := url.Parse(raw); err == nil && strings.TrimSpace(parsed.Path) != "" {
+			addRecordPath(roots, rec, parsed.Path, FidelityStructured)
+		}
+	}
+}
+
+func collectMCPStructuredFields(roots CitationRoots, rec *Record, value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			switch strings.ToLower(strings.TrimSpace(key)) {
+			case "url", "uri", "final_url", "href":
+				if s, ok := item.(string); ok {
+					recordMCPURI(roots, rec, s)
+					continue
+				}
+			case "path", "file":
+				if s, ok := item.(string); ok {
+					addRecordPath(roots, rec, s, FidelityStructured)
+					continue
+				}
+			}
+			collectMCPStructuredFields(roots, rec, item)
+		}
+	case []any:
+		for _, item := range v {
+			collectMCPStructuredFields(roots, rec, item)
+		}
+	}
 }
 
 func populateSearchRecord(rec *Record, content string) {
 	if rec == nil {
 		return
 	}
-	body := stripToolHostSuffix(content)
+	body := strings.TrimSpace(content)
 	for _, url := range urlsInToolBody(body) {
 		rec.touchURL(url)
 	}

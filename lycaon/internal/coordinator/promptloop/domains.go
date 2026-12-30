@@ -128,7 +128,7 @@ type ToolsDeps struct {
 	BlockPlane                  *toolfeedback.BlockPlane
 	BeforeToolRun               func(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (output string, skipRun bool, err error)
 	AfterToolRun                func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, succeeded bool, out *tools.ToolInvocationOut) string
-	EnrichToolOutput            func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, raised guidance.ToolResultFacts, completion *api.ToolCompletion, doomCompletionCountAfter int) (string, guidance.ToolResultFacts)
+	EnrichToolOutput            func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, raised guidance.ToolResultFacts, completion *api.ToolCompletion, doomCompletionCountAfter int) guidance.EnrichResult
 	DataDir                     string
 	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error)
 	CompactOversizedToolResults func(ctx context.Context, sessionID string, sess *api.Session) error
@@ -136,7 +136,7 @@ type ToolsDeps struct {
 	HeldCalls                   HeldCallRunner
 	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.

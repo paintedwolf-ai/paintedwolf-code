@@ -59,7 +59,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 		}
 		return
 	}
-	body := stripToolHostSuffix(content)
+	body := strings.TrimSpace(content)
 	offset := intArg(args, "offset", 1)
 	if offset <= 0 {
 		offset = 1
@@ -166,14 +166,6 @@ func populateGrepRecord(roots CitationRoots, rec *Record, args map[string]any, c
 		appendLineRange(rec, h.line, h.line)
 		rec.addGrepLine(rel, h.line, h.content)
 	}
-}
-
-func stripToolHostSuffix(content string) string {
-	content = strings.TrimSpace(content)
-	if idx := strings.Index(content, "\n>>>"); idx >= 0 {
-		content = strings.TrimSpace(content[:idx])
-	}
-	return content
 }
 
 type grepMatchDetail struct {

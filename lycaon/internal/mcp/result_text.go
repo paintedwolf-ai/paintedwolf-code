@@ -5,8 +5,42 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// ExtractToolEvidence extracts the structured protocol fields from an MCP tool
+// result so evidence recording reads server fields directly instead of scraping text.
+func ExtractToolEvidence(res *sdkmcp.CallToolResult) *evidence.MCPContent {
+	if res == nil {
+		return nil
+	}
+	out := &evidence.MCPContent{
+		StructuredContent: res.StructuredContent,
+	}
+	for _, c := range res.Content {
+		switch t := c.(type) {
+		case *sdkmcp.TextContent:
+			if t.Text != "" {
+				out.Text = append(out.Text, t.Text)
+			}
+		case *sdkmcp.ResourceLink:
+			if u := strings.TrimSpace(t.URI); u != "" {
+				out.ResourceURIs = append(out.ResourceURIs, u)
+			}
+		case *sdkmcp.EmbeddedResource:
+			if t.Resource != nil {
+				if u := strings.TrimSpace(t.Resource.URI); u != "" {
+					out.ResourceURIs = append(out.ResourceURIs, u)
+				}
+				if t.Resource.Text != "" {
+					out.Text = append(out.Text, t.Resource.Text)
+				}
+			}
+		}
+	}
+	return out
+}
 
 // ExtractToolResultText renders an MCP tool result into model-readable text.
 func ExtractToolResultText(res *sdkmcp.CallToolResult) string {

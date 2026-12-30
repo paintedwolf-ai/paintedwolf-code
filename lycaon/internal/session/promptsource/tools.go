@@ -84,20 +84,20 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
 	}
-	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
 		if m == nil || sess == nil {
-			return "", content, nil
+			return "", output.Body, nil
 		}
 		projectDir, err := m.Workspace.ActivePath(ctx, sess)
 		if err != nil {
-			return "", content, err
+			return "", output.Body, err
 		}
 		if artifactID != "" {
-			return m.EvidenceStore.CommitVisualEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content, artifactID)
+			return m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, projectDir, toolName, args, output, artifactID)
 		}
-		handle, patched, err := m.EvidenceStore.CommitEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content)
+		handle, patched, err := m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, projectDir, toolName, args, output, "")
 		if err == nil && handle != "" {
-			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, content, evidence.Origin{SessionID: sessionID, Handle: handle})
+			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, output, evidence.Origin{SessionID: sessionID, Handle: handle})
 		}
 		return handle, patched, err
 	}
@@ -130,12 +130,12 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 // worker's tool result placed on workspace paths, so the chat reading those
 // files later knows where their content came from. The chat did not read the
 // content itself, so this is custody, not ingestion. source names the result.
-func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string, source evidence.Origin) error {
+func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, source evidence.Origin) error {
 	chatID := sessiontree.RootID(ctx, m.SessionStore, sessionID)
 	if chatID == "" || chatID == sessionID {
 		return nil
 	}
-	rec := evidence.BuildEvidenceRecord(projectDir, toolName, args, content)
+	rec := evidence.BuildEvidenceRecordFromOutput(evidence.CitationRoots{ProjectDir: projectDir}, toolName, args, output)
 	paths := evidence.IndexedPathsForRecord(rec)
 	if !rec.Custody.External || len(paths) == 0 {
 		return nil

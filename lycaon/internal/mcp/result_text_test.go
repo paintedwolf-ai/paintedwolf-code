@@ -70,3 +70,30 @@ func TestEmptyResultStaysEmpty(t *testing.T) {
 		t.Fatalf("nil result = %q", got)
 	}
 }
+
+func TestExtractToolEvidence_PreservesProtocolParts(t *testing.T) {
+	res := &sdkmcp.CallToolResult{
+		Content: []sdkmcp.Content{
+			&sdkmcp.TextContent{Text: "summary"},
+			&sdkmcp.ResourceLink{URI: "https://docs.example/a"},
+			&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+				URI:  "file:///repo/main.go",
+				Text: "package main",
+			}},
+		},
+		StructuredContent: map[string]any{"url": "https://api.example/b"},
+	}
+	ev := ExtractToolEvidence(res)
+	if ev == nil {
+		t.Fatal("expected structured MCP evidence")
+	}
+	if len(ev.Text) != 2 || ev.Text[0] != "summary" || ev.Text[1] != "package main" {
+		t.Fatalf("Text = %v, want [summary, package main]", ev.Text)
+	}
+	if len(ev.ResourceURIs) != 2 || ev.ResourceURIs[0] != "https://docs.example/a" || ev.ResourceURIs[1] != "file:///repo/main.go" {
+		t.Fatalf("ResourceURIs = %v", ev.ResourceURIs)
+	}
+	if ev.StructuredContent == nil {
+		t.Fatal("StructuredContent not preserved")
+	}
+}

@@ -14,32 +14,54 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 )
 
+// MCPContent holds the structured parts from an MCP server's CallToolResult so
+// evidence recording reads protocol fields directly instead of scraping prose.
+type MCPContent struct {
+	Text              []string
+	ResourceURIs      []string
+	StructuredContent any
+}
+
+// ToolOutput is the structured input to BuildEvidenceRecordFromOutput carrying
+// the tool's raw body (without any appended host feedback note) and optional
+// protocol parts.
+type ToolOutput struct {
+	Body string
+	MCP  *MCPContent
+}
+
 // BuildEvidenceRecord constructs one evidence row from a captured tool result.
 // Paths resolve against projectDir alone; use BuildEvidenceRecordRooted when
 // the session's workspace roots are available.
 func BuildEvidenceRecord(projectDir, toolName string, args map[string]any, content string) Record {
-	return BuildEvidenceRecordRooted(CitationRoots{ProjectDir: projectDir}, toolName, args, content)
+	return BuildEvidenceRecordFromOutput(CitationRoots{ProjectDir: projectDir}, toolName, args, ToolOutput{Body: content})
 }
 
 // BuildEvidenceRecordRooted constructs one evidence row from a captured tool
 // result, resolving every observed path to its durable (root, scope-relative)
 // identity under the session's workspace roots.
 func BuildEvidenceRecordRooted(roots CitationRoots, toolName string, args map[string]any, content string) Record {
-	rec := buildEvidenceRecord(roots, toolName, args, content)
+	return BuildEvidenceRecordFromOutput(roots, toolName, args, ToolOutput{Body: content})
+}
+
+// BuildEvidenceRecordFromOutput constructs one evidence row from a tool's
+// unenriched body and any structured protocol payload carried alongside it.
+func BuildEvidenceRecordFromOutput(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {
+	rec := buildEvidenceRecord(roots, toolName, args, out)
 	if rec.Kind == "" {
 		return Record{}
 	}
 	if toolName == "read" {
-		rec.Survey = ReadEvidenceSurvey(args, content)
+		rec.Survey = ReadEvidenceSurvey(args, out.Body)
 	}
 	if toolName == "list_dir" {
-		rec.Survey = ListEvidenceSurvey(args, content)
+		rec.Survey = ListEvidenceSurvey(args, out.Body)
 	}
 	if toolName == "grep" {
-		rec.Survey = GrepEvidenceSurvey(args, content)
+		rec.Survey = GrepEvidenceSurvey(args, out.Body)
 	}
 	if toolName == "find" {
-		rec.Survey = FindEvidenceSurvey(args, content)
+		rec.Survey = FindEvidenceSurvey(args, out.Body)
 	}
 	StampDisplayKeys(roots, &rec)
 	return rec
@@ -60,7 +82,8 @@ func recordDisplayKey(rec Record, stored string) string {
 	return stored
 }
 
-func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, content string) Record {
+func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {
+	content := out.Body
 	toolName = strings.TrimSpace(strings.ToLower(toolName))
 	binding := ActiveBinding()
 	kind := binding.ToolKindForArgs(toolName, args)
@@ -71,7 +94,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 	rec := Record{Kind: kind, Shape: shape, SourceTool: toolName, Survey: ActiveBinding().IsSurveyKind(kind)}
 	if ingestion.IsMCPToolName(toolName) {
 		rec.Fidelity = FidelityOpaque
-		populateMCPEvidenceRecord(roots, &rec, content)
+		populateMCPEvidenceRecord(roots, &rec, out)
 		return rec
 	}
 	switch toolName {
@@ -147,7 +170,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		rec.Fidelity = FidelityStructured
 		rec.touchURL(stringArg(args, "url"))
 		populateFetchTitle(&rec, stringArg(args, "url"), content)
-		for _, shown := range urlsInToolBody(stripToolHostSuffix(content)) {
+		for _, shown := range urlsInToolBody(strings.TrimSpace(content)) {
 			rec.showURL(shown)
 		}
 		if dest := stringArg(args, "dest"); dest != "" {

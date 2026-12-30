@@ -47,6 +47,10 @@ type EnrichInput struct {
 
 type EnrichResult struct {
 	Output string
+	// Body is the tool result body without appended host feedback banners.
+	Body string
+	// Feedback is the appended host feedback block, empty when none was added.
+	Feedback string
 	// Facts records raised codes in order.
 	Facts                     ToolResultFacts
 	ToolSpecificBannerApplied bool
@@ -79,7 +83,7 @@ func (e *ToolOutputEnricher) ForgetSession(sessionID string) {
 
 func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichResult {
 	if strings.TrimSpace(in.Output) == "" || in.Session == nil {
-		return EnrichResult{Output: in.Output, Facts: in.Facts}
+		return EnrichResult{Output: in.Output, Body: in.Output, Facts: in.Facts}
 	}
 
 	acc := newEnrichAccumulator(in.Output, in.Facts)
@@ -96,8 +100,11 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 		e.appendWorkflowProgressLine(in, acc)
 		e.appendSpecProgressBannerIfNeeded(ctx, in, acc, toolSpecific)
 	}
+	feedback := acc.joinedFeedback()
 	return EnrichResult{
-		Output:                    acc.body,
+		Output:                    JoinBodyAndFeedback(acc.body, feedback),
+		Body:                      acc.body,
+		Feedback:                  feedback,
 		Facts:                     acc.facts,
 		ToolSpecificBannerApplied: toolSpecific,
 	}
@@ -272,21 +279,25 @@ func askUserMidBatch(in EnrichInput) bool {
 	return phase != batch.PhasePreDispatch
 }
 
-// AppendOutputBanner adds a >>> Tool feedback block with a registered hint code.
-func AppendOutputBanner(out, code, msg string) string {
+func formatOutputBanner(code, msg string) string {
 	code = strings.TrimSpace(code)
 	if code == "" {
-		return out
+		return ""
 	}
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
 		msg = code
 	}
-	block := fmt.Sprintf("%s\n%s\n%s %s", markerToolFeedback, msg, codeLinePrefix, code)
-	if strings.TrimSpace(out) == "" {
-		return block
+	return fmt.Sprintf("%s\n%s\n%s %s", markerToolFeedback, msg, codeLinePrefix, code)
+}
+
+// AppendOutputBanner adds a >>> Tool feedback block with a registered hint code.
+func AppendOutputBanner(out, code, msg string) string {
+	block := formatOutputBanner(code, msg)
+	if block == "" {
+		return out
 	}
-	return out + "\n\n" + block
+	return JoinBodyAndFeedback(out, block)
 }
 
 // renderSecretReceiptIfPresent expands a host receipt marker.

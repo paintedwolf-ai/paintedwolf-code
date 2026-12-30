@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -122,6 +123,9 @@ type toolCallOutcome struct {
 	toolName           string
 	toolArgs           map[string]any
 	toolMsg            api.Message
+	evidenceBody       string
+	hostFeedback       string
+	mcpEvidence        *evidence.MCPContent
 	outputBanner       string
 	taskCommitted      bool
 	handleEligible     bool
@@ -384,6 +388,9 @@ func (l *toolBatch) executeToolCallsInTurn(
 					toolName:       out.toolName,
 					toolArgs:       run[0].Args,
 					toolMsg:        out.toolMsg,
+					evidenceBody:   out.evidenceBody,
+					hostFeedback:   out.hostFeedback,
+					mcpEvidence:    out.mcpEvidence,
 					outputBanner:   out.outputBanner,
 					handleEligible: out.handleEligible,
 					deliveries:     out.deliveries,
@@ -527,6 +534,9 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolName:          out.toolName,
 				toolArgs:          call.Args,
 				toolMsg:           out.toolMsg,
+				evidenceBody:      out.evidenceBody,
+				hostFeedback:      out.hostFeedback,
+				mcpEvidence:       out.mcpEvidence,
 				outputBanner:      out.outputBanner,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
@@ -608,6 +618,9 @@ type singleToolOutcome struct {
 	advanced       bool
 	toolName       string
 	toolMsg        api.Message
+	evidenceBody   string
+	hostFeedback   string
+	mcpEvidence    *evidence.MCPContent
 	outputBanner   string
 	completion     *api.ToolCompletion
 	taskCommitted  bool
@@ -694,6 +707,9 @@ func (l *toolBatch) executeOneToolCall(
 		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
+		evidenceBody:      run.evidenceBody,
+		hostFeedback:      run.feedback,
+		mcpEvidence:       run.captures.mcpEvidence,
 		outputBanner:      run.outputBanner,
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),

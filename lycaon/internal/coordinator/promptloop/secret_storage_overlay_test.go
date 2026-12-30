@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
@@ -206,10 +207,10 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, content, _ string) (string, string, error) {
-				evidence = content
+			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, _ string) (string, string, error) {
+				evidence = output.Body
 				evidenceArg, _ = args["token"].(string)
-				return sqlStore.Evidence.CommitEvidenceToolResult(ctx, sessionID, dir, toolName, args, content)
+				return sqlStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, dir, toolName, args, output, "")
 			},
 			CompactToolWire: func(_ context.Context, _ *api.Session, _ string, content string, _ compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta) {
 				compacted = content
@@ -496,8 +497,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 				},
 			},
 			Tools: ToolsDeps{
-				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, content, _ string) (string, string, error) {
-					return "command#1", content, nil
+				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, output evidence.ToolOutput, _ string) (string, string, error) {
+					return "command#1", output.Body, nil
 				},
 			},
 		})

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -134,6 +135,8 @@ type ToolInvocationOut struct {
 	RetrievedFrom string
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// MCPEvidence holds structured protocol parts from an MCP server's tool result.
+	MCPEvidence *evidence.MCPContent
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.

@@ -164,3 +164,40 @@ func TestRecordsForWire_citedRecordsLead(t *testing.T) {
 		t.Fatalf("count = %d, want the whole ledger %d", g.EvidenceRecordCount, len(handles))
 	}
 }
+
+func TestBuildEvidenceRecordFromOutput_MCPStructuredFieldsNotScrapedFromProse(t *testing.T) {
+	root := t.TempDir()
+	rec := evidence.BuildEvidenceRecordFromOutput(
+		evidence.CitationRoots{ProjectDir: root},
+		"mcp_custom_fetch",
+		nil,
+		evidence.ToolOutput{
+			Body: "flattened text",
+			MCP: &evidence.MCPContent{
+				Text: []string{"Mentions https://prose.example/ignored and internal/prose/ignored.go in text."},
+				ResourceURIs: []string{
+					"https://docs.example/resource",
+					"file://" + root + "/pkg/real.go",
+				},
+				StructuredContent: map[string]any{
+					"url":  "https://api.example/item",
+					"path": "pkg/structured.go",
+				},
+			},
+		},
+	)
+	urls := evidence.ObservedURLsForRecord(rec)
+	if !slices.Contains(urls, "https://docs.example/resource") || !slices.Contains(urls, "https://api.example/item") {
+		t.Fatalf("observed urls = %v, want structured resource and field URLs", urls)
+	}
+	if slices.Contains(urls, "https://prose.example/ignored") {
+		t.Fatalf("observed urls = %v, must not scrape URL from MCP text prose", urls)
+	}
+	paths := evidence.IndexedPathsForRecord(rec)
+	if !slices.Contains(paths, "pkg/real.go") || !slices.Contains(paths, "pkg/structured.go") {
+		t.Fatalf("indexed paths = %v, want file URI and structured path", paths)
+	}
+	if slices.Contains(paths, "internal/prose/ignored.go") {
+		t.Fatalf("indexed paths = %v, must not scrape path from MCP text prose", paths)
+	}
+}

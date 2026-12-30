@@ -7,10 +7,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// enrichAccumulator holds the result body and the codes raised against it.
+// enrichAccumulator holds the result body and any host feedback appended to it
+// separately so evidence recording sees only the tool body.
 type enrichAccumulator struct {
-	body  string
-	facts ToolResultFacts
+	body     string
+	feedback []string
+	facts    ToolResultFacts
 }
 
 func newEnrichAccumulator(body string, raised ToolResultFacts) *enrichAccumulator {
@@ -35,7 +37,9 @@ func (a *enrichAccumulator) render(code policycode.Code, msg string) {
 	if strings.TrimSpace(msg) == "" {
 		msg = code.String()
 	}
-	a.body = AppendOutputBanner(a.body, code.String(), msg)
+	if block := formatOutputBanner(code.String(), msg); block != "" {
+		a.feedback = append(a.feedback, block)
+	}
 	a.facts = a.facts.WithRendered(code)
 }
 
@@ -53,9 +57,27 @@ func (a *enrichAccumulator) appendLine(line string) {
 	if line == "" || strings.Contains(a.body, line) {
 		return
 	}
-	if strings.TrimSpace(a.body) == "" {
-		a.body = line
-		return
+	for _, existing := range a.feedback {
+		if strings.Contains(existing, line) {
+			return
+		}
 	}
-	a.body += "\n\n" + line
+	a.feedback = append(a.feedback, line)
+}
+
+func (a *enrichAccumulator) joinedFeedback() string {
+	return strings.Join(a.feedback, "\n\n")
+}
+
+// JoinBodyAndFeedback combines a tool result body with an optional host
+// feedback note for model rendering.
+func JoinBodyAndFeedback(body, feedback string) string {
+	feedback = strings.TrimSpace(feedback)
+	if feedback == "" {
+		return body
+	}
+	if strings.TrimSpace(body) == "" {
+		return feedback
+	}
+	return body + "\n\n" + feedback
 }

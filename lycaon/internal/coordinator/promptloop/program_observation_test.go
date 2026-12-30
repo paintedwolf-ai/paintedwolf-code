@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,13 +23,13 @@ func TestProgramObservationTagsOutcomeAlongsideDeliveredSource(t *testing.T) {
 				}
 				return "command#1", nil
 			},
-			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
+			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string) (string, string, error) {
 				t.Fatal("program output reached source scraper")
 				return "", "", nil
 			},
 		}})
 		msg := api.Message{Content: content, EvidenceHandles: []string{"read#1"}, ToolResult: &api.ToolResult{Content: content, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "parent"}}}
-		if err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", nil, &msg, false); err != nil {
+		if err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", nil, &msg, false, content, "", nil, ""); err != nil {
 			testutil.FailErr(t, "loop.Batch.tagToolHandleOnCommit failed", err)
 		}
 		if calls != 1 || len(msg.EvidenceHandles) != 2 || !strings.Contains(msg.Content, "command#1") || !strings.Contains(msg.Content, "read#1") || msg.ToolResult.Content != msg.Content {
@@ -43,7 +44,7 @@ func TestProgramObservationCommitErrorPreventsDelivery(t *testing.T) {
 		return "", failed
 	}}})
 	msg := api.Message{ToolResult: &api.ToolResult{CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "parent"}}}
-	if err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", nil, "command", nil, &msg, true); !errors.Is(err, failed) {
+	if err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", nil, "command", nil, &msg, true, "", "", nil, ""); !errors.Is(err, failed) {
 		t.Fatalf("commit error lost: %v", err)
 	}
 }

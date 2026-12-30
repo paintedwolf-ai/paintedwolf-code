@@ -325,7 +325,8 @@ func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T
 				WithRendered(raisedCode).
 				WithPythonOutsidePaths(outsidePaths)
 			sess := &api.Session{ID: "enrichment-" + strings.ReplaceAll(tc.name, " ", "-")}
-			out, facts := results.EnrichTool(t.Context(), sess, "python", map[string]any{}, original, raised, nil, 1)
+			enriched := results.EnrichTool(t.Context(), sess, "python", map[string]any{}, original, raised, nil, 1)
+			out, facts := enriched.Output, enriched.Facts
 			if !slices.Equal(facts.Codes, tc.wantCodes) || !slices.Equal(facts.Rendered, tc.wantCodes) || len(facts.Feedback) != len(tc.wantCodes) {
 				t.Fatalf("codes=%v rendered=%v feedback=%d, want %v", facts.Codes, facts.Rendered, len(facts.Feedback), tc.wantCodes)
 			}
