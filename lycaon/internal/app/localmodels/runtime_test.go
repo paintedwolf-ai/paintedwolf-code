@@ -71,7 +71,40 @@ func TestBuildSharesDecisionResourcesBeforeInstallingSeed(t *testing.T) {
 	second, err := localmodels.Build(t.Context(), options)
 	testutil.FailErr(t, "reuse authenticated installed revision", err)
 	defer second.Resources.Close()
-	second.Generation.Close()
+	defer second.Generation.Close()
+
+	status := second.Store.Status(nativegen.DefaultModelID, "mlx")
+	if status.State != modelstore.StateReady || status.Active == nil || status.Active.Revision != "fixture-v1" {
+		t.Fatalf("rebuilt runtime status = %+v, want StateReady with Active.Revision=fixture-v1", status)
+	}
+	discovered, err := second.Generation.DiscoverModels(t.Context())
+	testutil.FailErr(t, "discover installed model on rebuilt runtime", err)
+	foundDefault := false
+	for _, entry := range discovered {
+		if entry.ID == nativegen.DefaultModelID {
+			foundDefault = true
+			break
+		}
+	}
+	if !foundDefault {
+		t.Fatalf("rebuilt runtime did not discover %q (got %+v)", nativegen.DefaultModelID, discovered)
+	}
+
+	// Control: a fresh empty StoreRoot without the bundled manifest reports StateAbsent and discovers nothing.
+	emptyOpts := options
+	emptyOpts.StoreRoot = filepath.Join(t.TempDir(), "empty-models")
+	emptyRuntime, err := localmodels.Build(t.Context(), emptyOpts)
+	testutil.FailErr(t, "build runtime with empty store root", err)
+	defer emptyRuntime.Resources.Close()
+	defer emptyRuntime.Generation.Close()
+	if got := emptyRuntime.Store.Status(nativegen.DefaultModelID, "mlx").State; got != modelstore.StateAbsent {
+		t.Fatalf("empty store status = %v, want StateAbsent", got)
+	}
+	emptyDiscovered, err := emptyRuntime.Generation.DiscoverModels(t.Context())
+	testutil.FailErr(t, "discover on empty store root", err)
+	if len(emptyDiscovered) != 0 {
+		t.Fatalf("empty store discovered %+v, want none", emptyDiscovered)
+	}
 }
 
 func TestBuildRejectsUntrustedAndUnsupportedInstallations(t *testing.T) {
