@@ -764,4 +764,4 @@ SELECT id FROM (
 
 -- name: SettleWorkerJobKeptInWorkspace :execrows
 UPDATE worker_jobs SET merge_status = 'pending'
-WHERE id = ? AND id IN (SELECT id FROM worker_kept_workspaces);
+WHERE worker_jobs.id = sqlc.arg(id) AND worker_jobs.id IN (SELECT k.id FROM worker_kept_workspaces k);
