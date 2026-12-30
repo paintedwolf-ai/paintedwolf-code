@@ -189,20 +189,40 @@ func (s *Service) reconcileBlueprintLegs(
 		w := openByWorkID[leg.WorkID]
 		rounds := roundsByWorker[w.ID]
 		afterNames := make([]string, 0, len(leg.DependsOn))
+		afterIDs := make([]string, 0, len(leg.DependsOn))
 		for _, depID := range leg.DependsOn {
 			if producer, ok := openByWorkID[depID]; ok {
 				afterNames = append(afterNames, producer.Name)
+				afterIDs = append(afterIDs, producer.ID)
 			}
 		}
 		slices.Sort(afterNames)
-		if len(rounds) == 0 && !unchanged[w.ID] && len(afterNames) > 0 {
-			spec := legWorkerSpec(leg, blueprintPath, revision, baseSHA, runID, phase)
-			op := workerrecords.Op{ID: fmt.Sprintf("%s:deps:%s", req.OperationID, leg.WorkID)}
-			updated, uErr := s.records.UpdatePlanned(ctx, req.Actor, op, w.ID, spec, afterNames)
-			if uErr != nil {
-				return SeedResult{}, uErr
+		slices.Sort(afterIDs)
+		if len(rounds) == 0 && len(afterNames) > 0 {
+			needsDeps := !unchanged[w.ID]
+			if !needsDeps {
+				deps, dErr := s.records.Dependencies(ctx, req.Actor, w.ID)
+				if dErr != nil {
+					return SeedResult{}, dErr
+				}
+				haveIDs := make([]string, 0, len(deps))
+				for _, d := range deps {
+					if d.ProducerWorkerID != "" {
+						haveIDs = append(haveIDs, d.ProducerWorkerID)
+					}
+				}
+				slices.Sort(haveIDs)
+				needsDeps = !slices.Equal(haveIDs, afterIDs)
 			}
-			w = updated
+			if needsDeps {
+				spec := legWorkerSpec(leg, blueprintPath, revision, baseSHA, runID, phase)
+				op := workerrecords.Op{ID: fmt.Sprintf("%s:deps:%s", req.OperationID, leg.WorkID)}
+				updated, uErr := s.records.UpdatePlanned(ctx, req.Actor, op, w.ID, spec, afterNames)
+				if uErr != nil {
+					return SeedResult{}, uErr
+				}
+				w = updated
+			}
 		}
 		outLegs = append(outLegs, SeededLeg{
 			WorkID:       leg.WorkID,
