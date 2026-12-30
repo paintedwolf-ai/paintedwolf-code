@@ -186,7 +186,7 @@ func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *tes
 		t.Fatalf("decode created response: %v", err)
 	}
 	emptySHA := sha256HexBytes(nil)
-	if created.Path != "empty-valid.txt" || created.SHA256 != emptySHA || created.SizeBytes != 0 {
+	if created.Path != "empty-valid.txt" || created.SHA256 != emptySHA || created.SizeBytes == nil || *created.SizeBytes != 0 {
 		t.Fatalf("created response = %+v, want path=empty-valid.txt sha256=%s size_bytes=0", created, emptySHA)
 	}
 	gotEmpty, err := os.ReadFile(filepath.Join(root, "empty-valid.txt"))

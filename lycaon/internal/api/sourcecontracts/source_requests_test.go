@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -28,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -761,4 +764,224 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 			t.Fatalf("synchronous replaceProjectSource unexpectedly appeared in durable operation list: %+v", op)
 		}
 	}
+}
+
+func TestSourceRequestBodyLimitsAndLargeCreateRetryAfterRestart(t *testing.T) {
+	t.Run("create with 2 MiB content succeeds", func(t *testing.T) {
+		srv := contractfixture.NewTestServerWithWorkflows(t)
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+
+		never := make(chan struct{})
+		srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return never }
+
+		content := strings.Repeat("a", 2<<20)
+		wantSum := sha256.Sum256([]byte(content))
+		body, err := json.Marshal(wire.CreateProjectSourceEntryRequest{
+			OperationID: uuid.NewString(),
+			RootID:      p.Roots[0].ID,
+			Path:        "large-create.txt",
+			Kind:        "file",
+			Content:     content,
+			Encoding:    "utf-8",
+		})
+		testutil.FailErr(t, "encode create request", err)
+
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(body)))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("2 MiB create status = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var created wire.ProjectSourceEntryCreatedResponse
+		testutil.FailErr(t, "decode create response", json.Unmarshal(rec.Body.Bytes(), &created))
+		if created.Path != "large-create.txt" || created.SizeBytes == nil || *created.SizeBytes != int64(len(content)) || created.SHA256 != hex.EncodeToString(wantSum[:]) {
+			t.Fatalf("created response = %+v, want path=large-create.txt size=%d sha256=%s", created, len(content), hex.EncodeToString(wantSum[:]))
+		}
+		disk, err := os.ReadFile(filepath.Join(root, "large-create.txt"))
+		testutil.FailErr(t, "read created file", err)
+		if string(disk) != content {
+			t.Fatalf("created file length = %d, want %d", len(disk), len(content))
+		}
+	})
+
+	t.Run("create over source content limit is rejected", func(t *testing.T) {
+		srv := contractfixture.NewTestServerWithWorkflows(t)
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+
+		never := make(chan struct{})
+		srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return never }
+
+		content := strings.Repeat("b", projectsource.SourceWriteMaxBytes+1)
+		body, err := json.Marshal(wire.CreateProjectSourceEntryRequest{
+			OperationID: uuid.NewString(),
+			RootID:      p.Roots[0].ID,
+			Path:        "over-content-limit.txt",
+			Kind:        "file",
+			Content:     content,
+			Encoding:    "utf-8",
+		})
+		testutil.FailErr(t, "encode create request", err)
+
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(body)))
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("over-content-limit create status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var errResp wire.ErrorResponse
+		testutil.FailErr(t, "decode error response", json.Unmarshal(rec.Body.Bytes(), &errResp))
+		if errResp.Code != wire.ApiErrorCodeSourceContentTooLarge {
+			t.Fatalf("over-content-limit error code = %q, want %q", errResp.Code, wire.ApiErrorCodeSourceContentTooLarge)
+		}
+		if _, err := os.Stat(filepath.Join(root, "over-content-limit.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("over-content-limit file stat = %v, want not-exist", err)
+		}
+	})
+
+	t.Run("create over source body limit is rejected", func(t *testing.T) {
+		srv := contractfixture.NewTestServerWithWorkflows(t)
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+
+		limit := httpio.SourceJSONBodyLimit()
+		prefix := `{"operation_id":"` + uuid.NewString() + `","root_id":"` + p.Roots[0].ID + `","path":"over-body-limit.txt","kind":"file","encoding":"utf-8","content":"`
+		payload := make([]byte, int(limit)+1)
+		copy(payload, prefix)
+		for i := len(prefix); i < len(payload)-2; i++ {
+			payload[i] = 'c'
+		}
+		payload[len(payload)-2] = '"'
+		payload[len(payload)-1] = '}'
+
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(payload)))
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("over-body-limit create status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var errResp wire.ErrorResponse
+		testutil.FailErr(t, "decode error response", json.Unmarshal(rec.Body.Bytes(), &errResp))
+		if errResp.Code != wire.ApiErrorCodeBodyTooLarge {
+			t.Fatalf("over-body-limit error code = %q, want %q", errResp.Code, wire.ApiErrorCodeBodyTooLarge)
+		}
+		if _, err := os.Stat(filepath.Join(root, "over-body-limit.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("over-body-limit file stat = %v, want not-exist", err)
+		}
+	})
+
+	t.Run("retry after restart with 2 MiB payload succeeds", func(t *testing.T) {
+		database := testdbfixture.Open(t, "source-requests-large-retry.db")
+		withDB := func(d *hostapi.Dependencies) {
+			d.Core.Database = database
+			d.Core.Projects = project.NewSQLRegistry(database)
+		}
+		srv := contractfixture.NewTestServerWithWorkflows(t, withDB)
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+
+		expired := make(chan struct{})
+		close(expired)
+		srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return expired }
+
+		opID := uuid.NewString()
+		terminals := make(chan fileops.Request, 4)
+		srv.Sources.Mutations.FileOperations.Observe(func(req fileops.Request) {
+			if req.ID == opID && req.Terminal() {
+				terminals <- req
+			}
+		})
+
+		// Keep the first attempt pending until the route acknowledges it.
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unblock)
+		srv.Sources.Mutations.FileOperations.HoldBeforeWorkForTest(func(ctx context.Context, req fileops.Request) {
+			if req.ID == opID {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+		})
+
+		// Seed a blocker so the first attempt fails and stays retryable in the journal.
+		targetPath := filepath.Join(root, "retry-large.txt")
+		testutil.FailErr(t, "seed blocker", os.WriteFile(targetPath, []byte("blocker"), 0o600))
+
+		content := strings.Repeat("r", 2<<20)
+		body, err := json.Marshal(wire.CreateProjectSourceEntryRequest{
+			OperationID: opID,
+			RootID:      p.Roots[0].ID,
+			Path:        "retry-large.txt",
+			Kind:        "file",
+			Content:     content,
+			Encoding:    "utf-8",
+		})
+		testutil.FailErr(t, "encode create request", err)
+
+		first := httptest.NewRecorder()
+		srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(body)))
+		if first.Code != http.StatusAccepted {
+			t.Fatalf("initial large create status = %d, want 202 (body=%s)", first.Code, first.Body.String())
+		}
+		unblock()
+		awaitTerminalSourceOperation(t, srv, p.ID, opID, terminals, wire.SourceOperationStateFailed, http.StatusConflict)
+
+		// Clear the blocker and restart against the same persisted database.
+		testutil.FailErr(t, "remove blocker", os.Remove(targetPath))
+		restarted := contractfixture.NewTestServerWithWorkflows(t, withDB)
+		restarted.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return expired }
+		testutil.FailErr(t, "recover operations after restart", restarted.Sources.Mutations.RecoverFileOperations(t.Context()))
+
+		retryTerminals := make(chan fileops.Request, 4)
+		restarted.Sources.Mutations.FileOperations.Observe(func(req fileops.Request) {
+			if req.ID == opID && req.Terminal() {
+				retryTerminals <- req
+			}
+		})
+
+		retryReq := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/operations/"+opID+"/retry", nil)
+		retryReq.Header.Del("Content-Type")
+		retryRec := httptest.NewRecorder()
+		restarted.ServeHTTP(retryRec, retryReq)
+		if retryRec.Code != http.StatusAccepted {
+			t.Fatalf("post-restart retry status = %d, want 202 (body=%s)", retryRec.Code, retryRec.Body.String())
+		}
+		awaitTerminalSourceOperation(t, restarted, p.ID, opID, retryTerminals, wire.SourceOperationStateCompleted, http.StatusCreated)
+
+		disk, err := os.ReadFile(targetPath)
+		testutil.FailErr(t, "read retried file", err)
+		if string(disk) != content {
+			t.Fatalf("retried file length = %d, want %d", len(disk), len(content))
+		}
+	})
+
+	t.Run("non-content operation over 1 MiB is rejected", func(t *testing.T) {
+		srv := contractfixture.NewTestServerWithWorkflows(t)
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+
+		body, err := json.Marshal(wire.RenameProjectSourceRequest{
+			OperationID: uuid.NewString(),
+			RootID:      p.Roots[0].ID,
+			From:        "a.txt",
+			To:          strings.Repeat("x", httpio.MaxJSONBody+1024),
+		})
+		testutil.FailErr(t, "encode rename request", err)
+
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename", bytes.NewReader(body)))
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("oversized rename status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
+		}
+		var errResp wire.ErrorResponse
+		testutil.FailErr(t, "decode error response", json.Unmarshal(rec.Body.Bytes(), &errResp))
+		if errResp.Code != wire.ApiErrorCodeBodyTooLarge {
+			t.Fatalf("oversized rename error code = %q, want %q", errResp.Code, wire.ApiErrorCodeBodyTooLarge)
+		}
+	})
 }

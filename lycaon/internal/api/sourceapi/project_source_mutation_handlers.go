@@ -187,15 +187,20 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 		s.Workspace.WriteProjectSourceError(w, r, err)
 		return
 	}
-	var sizeBytes int64
-	if created.SizeBytes != nil {
-		sizeBytes = *created.SizeBytes
+	httpio.WriteJSON(w, http.StatusCreated, projectSourceEntryCreatedResponse(*created))
+}
+
+func projectSourceEntryCreatedResponse(result projectsource.SourceEntryCreateResult) wire.ProjectSourceEntryCreatedResponse {
+	var sizeBytes *int64
+	if result.SizeBytes != nil {
+		v := *result.SizeBytes
+		sizeBytes = &v
 	}
-	httpio.WriteJSON(w, http.StatusCreated, wire.ProjectSourceEntryCreatedResponse{
-		Path:      created.Path,
-		SHA256:    created.SHA256,
+	return wire.ProjectSourceEntryCreatedResponse{
+		Path:      result.Path,
+		SHA256:    result.SHA256,
 		SizeBytes: sizeBytes,
-	})
+	}
 }
 
 func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Request) {

@@ -319,10 +319,11 @@ components:
       - kind
       additionalProperties: false
       description: |
-        In-app creation of one new, empty project file or folder. Missing parent
+        In-app creation of one new project file or folder. Missing parent
         folders are created along the way, so a nested path needs no separate
-        call per level. A new file starts empty — its content arrives through
-        PUT /source like any later edit.
+        call per level. A new file starts empty when content is omitted, or
+        carries initial text content and encoding bounded to the 4 MiB encoded
+        file limit, matching PUT /source.
       properties:
         operation_id:
           type: string
@@ -369,6 +370,7 @@ components:
           type: string
           description: Lowercase hex SHA-256 of the created file bytes (omitted for folders)
         size_bytes:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 0

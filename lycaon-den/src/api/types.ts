@@ -1595,14 +1595,15 @@ export interface paths {
          */
         put: operations["replaceProjectSource"];
         /**
-         * Create a new, empty project file or folder from the Files tree
+         * Create a new project file or folder
          * @description Creates a file or folder that does not exist yet, under the same path
          *     jail as the source read; kind picks which. Missing parent folders are
          *     created along the way, so one call handles a nested path. The target
          *     must be a new path — an existing file or folder is refused with 409
          *     source_already_exists rather than overwritten or adopted; use PUT to
-         *     change a file that already exists. A new file starts empty and is then
-         *     read like any other file, so its first content arrives through PUT.
+         *     change a file that already exists. A new file starts empty when content
+         *     is omitted, or is created atomically with optional initial text content
+         *     and encoding bounded to the 4 MiB encoded file limit.
          *     Creation always lands on the project roots — worker overlays are
          *     read-only.
          */
@@ -15263,10 +15264,11 @@ export interface components {
             sha256: string;
         };
         /**
-         * @description In-app creation of one new, empty project file or folder. Missing parent
+         * @description In-app creation of one new project file or folder. Missing parent
          *     folders are created along the way, so a nested path needs no separate
-         *     call per level. A new file starts empty — its content arrives through
-         *     PUT /source like any later edit.
+         *     call per level. A new file starts empty when content is omitted, or
+         *     carries initial text content and encoding bounded to the 4 MiB encoded
+         *     file limit, matching PUT /source.
          */
         CreateProjectSourceEntryRequest: {
             /**
