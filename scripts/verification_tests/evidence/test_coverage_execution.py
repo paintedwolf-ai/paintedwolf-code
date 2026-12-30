@@ -42,6 +42,8 @@ elif sys.argv[1] == 'test':
     profile = next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('-coverprofile='))
     Path(profile).write_text('mode: set\\ngithub.com/lycaon/lycaon/internal/fixture/a.go:1.1,2.1 10 1\\n')
     print('{"Package":"github.com/lycaon/lycaon/internal/fixture","Action":"pass"}')
+elif sys.argv[1] == 'list':
+    pass
 elif sys.argv[1:3] == ['tool', 'cover']:
     print('total: (statements) 100.0%')
 else:
