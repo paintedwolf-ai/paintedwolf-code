@@ -224,7 +224,7 @@ func newTB06Env(t *testing.T, withGit bool) *tb06Env {
 		sourceRw,
 		nil,
 		checkpointcontrol.Runtime{
-			WorkersInFlight:  func(context.Context, *api.Session) int { return 0 },
+			WorkersInFlight:  func(context.Context, *api.Session) (int, bool) { return 0, false },
 			ResetWorkers:     func(context.Context, *api.Session, string) {},
 			ResetCoordinator: func(context.Context, string) {},
 			ResetTurnLedgers: func(string, string) {},
