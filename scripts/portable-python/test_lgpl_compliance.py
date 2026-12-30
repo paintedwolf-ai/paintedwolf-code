@@ -190,3 +190,54 @@ class LGPLComplianceTests(unittest.TestCase):
                             runpy.run_path(str(BUILDER), run_name="__main__")
                     self.assertEqual(sentinel.read_text(), "untouched")
                     self.assertFalse((out / "compliance-manifest.json").exists())
+
+    def test_reconcile_rejects_staged_lgpl_version_differing_from_supplied_sources(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache = root / "cache"
+            wheels = cache / "packages"
+            wheels.mkdir(parents=True)
+            fpdf = wheel_fixture(wheels / "fpdf2.whl", {
+                "fpdf/output.py": 'producer=getattr(fpdf, "producer", None),\n',
+            })
+            pygal = wheel_fixture(wheels / "pygal.whl", {
+                "pygal/svg.py": "'Generated with pygal %s' % version\n",
+            })
+            staged_distributions = [
+                {**package_spec("fpdf2", "wheel", **source_spec(fpdf)),
+                 "license": LGPL, "dist_info_path": "packages/fpdf2-1.0.dist-info"},
+                {**package_spec("pygal", "wheel", **source_spec(pygal)),
+                 "license": LGPL, "dist_info_path": "packages/pygal-1.0.dist-info"},
+            ]
+            # Lock and sources are internally consistent on pygal 2.0, while staged image has pygal 1.0.
+            lock_distributions = [
+                dict(staged_distributions[0]),
+                {**staged_distributions[1], "version": "2.0", "dist_info_path": "packages/pygal-2.0.dist-info"},
+            ]
+            lgpl_sources = []
+            for name, ver in (("fpdf2", "1.0"), ("pygal", "2.0")):
+                prefix = f"{name}-{ver}/"
+                contents = {prefix: None, prefix + "COPYING": b"Copyright Fixture A\n"}
+                if name == "fpdf2":
+                    contents[prefix + "fpdf/image_parsing.py"] = SAMPLE_FPDF_IMAGE_PARSING.encode()
+                source = tar_fixture(root / f"{name}-{ver}.tar.gz", contents)
+                lgpl_sources.append({
+                    "distribution": name, "version": ver, "license": LGPL,
+                    "sdist_url": source.as_uri(), "sdist_filename": source.name, "sdist_sha256": sha(source),
+                })
+            image = root / "image"
+            for package in staged_distributions:
+                (image / package["dist_info_path"]).mkdir(parents=True)
+            (image / "image-manifest.json").write_text(json.dumps({
+                "image_id": "fixture", "bundled_fonts": [], "distributions": staged_distributions,
+            }))
+            write_third_party_notices(image, staged_distributions, [])
+            lock = root / "lock.json"
+            lock.write_text(json.dumps({"distributions": lock_distributions, "lgpl_sources": lgpl_sources}))
+            out = root / "compliance"
+            with (patch.object(sys, "argv", [
+                str(BUILDER), "--lock", str(lock), "--cache-dir", str(cache), "--out-dir", str(out),
+                "--reconcile-image", str(image),
+            ]), contextlib.redirect_stdout(io.StringIO())):
+                with self.assertRaisesRegex(RuntimeError, "LGPL|source|staged"):
+                    runpy.run_path(str(BUILDER), run_name="__main__")
