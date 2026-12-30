@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -515,7 +516,7 @@ func TestAWorkerWhoseBaseWasRejectedFirstIsToldSo(t *testing.T) {
 // A worker cannot start on a round that has no result yet.
 func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")})
-	f.startRound(t, "job-base", true)
+	base := f.startRound(t, "job-base", true)
 	second, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-second"}, workerrecords.WorkerSpec{Name: "second", AgentType: "implementer", ScopeMode: "write"})
 	testutil.FailErr(t, "create worker", err)
 	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
@@ -528,5 +529,21 @@ func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	task, _ := f.queue.reads.Get(id)
 	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, ErrStackedBaseUnavailable) {
 		t.Fatalf("a lane was prepared on a running round: %v", err)
+	}
+
+	testutil.FailErr(t, "change base", os.WriteFile(filepath.Join(base.WorkspaceRoot, "added.txt"), []byte("from base"), 0o644))
+	f.completeRound(t, base)
+	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, workerlane.ErrHandleStale) {
+		t.Fatalf("base without a checkpoint store: %v", err)
+	}
+	f.lanes.Checkpoints, err = f.manager.CheckpointCoordinator()
+	testutil.FailErr(t, "open checkpoint coordinator", err)
+	root, prepared, err := f.lanes.Prepare(t.Context(), task, f.roots)
+	if err != nil || !prepared {
+		t.Fatalf("prepare stacked lane: prepared=%v err=%v", prepared, err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "added.txt"))
+	if err != nil || string(got) != "from base" {
+		t.Fatalf("stacked lane contains %q, %v", got, err)
 	}
 }
