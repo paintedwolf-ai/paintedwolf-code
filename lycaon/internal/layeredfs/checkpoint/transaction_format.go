@@ -217,7 +217,7 @@ func validateJournalRefs(tx transactionJournal) error {
 	}
 	for _, ref := range tx.Refs {
 		key := ref.RootID + "\x00" + ref.Name
-		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || (ref.Before != "" && ref.Before != ref.After && ref.Before != prior[key]) {
+		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || !validRefTransition(ref.Before, ref.After, prior[key]) {
 			return ErrInvalidManifest
 		}
 	}

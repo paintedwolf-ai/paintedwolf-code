@@ -133,7 +133,7 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 }
 
 func TestNextLandingAdvancesOnlyRecordedWorkerRefs(t *testing.T) {
-	for _, end := range []string{"commit", "restart", "external"} {
+	for _, end := range []string{"commit", "restart", "external", "removed"} {
 		t.Run(end, func(t *testing.T) {
 			roots := map[string]string{"main": t.TempDir(), "other": t.TempDir()}
 			for _, dir := range roots {
@@ -182,9 +182,13 @@ func TestNextLandingAdvancesOnlyRecordedWorkerRefs(t *testing.T) {
 					testutil.FailErr(t, "outside object", err)
 					testutil.FailErr(t, "outside change", os.WriteFile(filepath.Join(roots["other"], ".git", workerRef), []byte(tips["other"]+"\n"), 0600))
 				}
+				if id == "second" && end == "removed" {
+					testutil.FailErr(t, "remove landed ref", os.Remove(filepath.Join(roots["other"], ".git", workerRef)))
+					delete(tips, "other")
+				}
 				_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview, ImportGitRefs: true})
 				switch {
-				case id == "second" && end == "external":
+				case id == "second" && (end == "external" || end == "removed"):
 					if !errors.Is(err, ErrCheckpointRefConflict) {
 						t.Fatalf("outside change: %v", err)
 					}
@@ -196,6 +200,10 @@ func TestNextLandingAdvancesOnlyRecordedWorkerRefs(t *testing.T) {
 					if !errors.Is(validateJournalRefs(bad), ErrInvalidManifest) {
 						t.Fatal("accepted the previous tip of a different root")
 					}
+					bad.Refs[0].Before = ""
+					if !errors.Is(validateJournalRefs(bad), ErrInvalidManifest) {
+						t.Fatal("accepted creation over a previously landed ref")
+					}
 					_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: dir})
 					testutil.FailErr(t, "recover", err)
 				default:
@@ -205,6 +213,9 @@ func TestNextLandingAdvancesOnlyRecordedWorkerRefs(t *testing.T) {
 				}
 				for root, path := range roots {
 					got, err := os.ReadFile(filepath.Join(path, ".git", workerRef))
+					if tips[root] == "" && errors.Is(err, os.ErrNotExist) {
+						err = nil
+					}
 					testutil.FailErr(t, "worker ref", err)
 					if strings.TrimSpace(string(got)) != tips[root] {
 						t.Fatalf("%s after %s = %q, want %s", root, id, got, tips[root])

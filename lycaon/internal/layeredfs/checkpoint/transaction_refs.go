@@ -75,10 +75,12 @@ func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named, prior
 		checkpointRef := "refs/lycaon/checkpoints/" + m.CheckpointID + "/" + suffix
 		for _, ref := range []string{workerRef, checkpointRef} {
 			old := resolveExistingGitRefWithPacked(common, gitDir, ref, packed)
-			if old != "" && old != oid {
-				if ref != workerRef || expectedPrior == "" || old != expectedPrior {
-					return nil, ErrCheckpointRefConflict
-				}
+			prior := ""
+			if ref == workerRef {
+				prior = expectedPrior
+			}
+			if !validRefTransition(old, oid, prior) {
+				return nil, ErrCheckpointRefConflict
 			}
 			refs = append(refs, refUndo{RootID: rootID, Name: ref, Before: old, After: oid})
 		}
