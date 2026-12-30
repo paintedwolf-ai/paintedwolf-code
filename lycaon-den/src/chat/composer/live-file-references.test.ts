@@ -6,7 +6,7 @@ import { setPreflightReport } from "../../platform/persistence/preflight-report.
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
-import { ingestDropClassification, addToChat, registerComposerAttachmentSink, resetComposerAttachmentSinkForTests } from "./add-to-chat.ts";
+import { ingestDropClassification, addToChat, addSelectedTextToChat, registerComposerAttachmentSink, resetComposerAttachmentSinkForTests } from "./add-to-chat.ts";
 import { pendingAttachmentsForSession, resetComposerAttachmentsForTests, addPendingAttachments } from "./composer-attachment-store.ts";
 import { resetComposerDocumentStoreForTests } from "./composer-document-store.ts";
 import { promptPartsFromPendingAttachments } from "./prompt-parts.ts";
@@ -454,6 +454,87 @@ describe("live file references", () => {
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/notes.txt" },
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/@assets/notes.txt" },
       { kind: "path-file", project_id: "project", root_id: "root-a", path: "./@assets/notes.txt" },
+    ]);
+  });
+
+  it("sends the exact bytes and reference path of brief.pdf with trailing space instead of sibling brief.pdf", async () => {
+    const trimmedBytes = new TextEncoder().encode("%PDF-1.4\nTRIMMED-SIBLING-BYTES\n");
+    const trailingBytes = new TextEncoder().encode("%PDF-1.4\nTRAILING-SPACE-BYTES\n");
+    const disk = new Map<string, Uint8Array>([
+      ["/repo/brief.pdf", trimmedBytes],
+      ["/repo/brief.pdf ", trailingBytes],
+    ]);
+    vi.mocked(readPathBytes).mockImplementation(async (absPath) => {
+      const data = disk.get(absPath);
+      if (!data) throw new Error(`missing file: ${JSON.stringify(absPath)}`);
+      return data;
+    });
+
+    const uploadedByBlobId = new Map<string, { filename: string; body: string }>();
+    let blobSeq = 0;
+    upload.mockImplementation(async (_projectId, filename, _mime, file: File) => {
+      const body = new TextDecoder().decode(new Uint8Array(await file.arrayBuffer()));
+      const blobId = String(++blobSeq).repeat(64);
+      uploadedByBlobId.set(blobId, { filename, body });
+      return {
+        blob_id: blobId,
+        filename,
+        kind: "document",
+        mime: "application/pdf",
+        bytes: file.size,
+      };
+    });
+
+    const roots = [{ id: "root-a", path: "/repo" }];
+    const added = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "brief.pdf ", name: "brief.pdf " },
+      { destination, roots },
+    );
+    expect(added).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith(
+      "/repo/brief.pdf ",
+      "project",
+      mockAttachmentCapabilities.max_upload_bytes,
+    );
+
+    const staged = pendingAttachmentsForSession("chat");
+    const pathChip = staged.find((item) => item.kind === "path-file");
+    expect(pathChip).toMatchObject({ kind: "path-file", path: "brief.pdf ", name: "brief.pdf " });
+
+    const wire = promptPartsFromPendingAttachments(staged);
+    expect(wire.references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "brief.pdf " },
+    ]);
+    expect(wire.attachments).toHaveLength(1);
+    const serverPayload = uploadedByBlobId.get(wire.attachments[0]!.blob_id);
+    expect(serverPayload?.body).toBe("%PDF-1.4\nTRAILING-SPACE-BYTES\n");
+
+    // Native drop of the same trailing-space file also preserves exact bytes and path.
+    const dropDestination = { projectId: "project", sessionId: "chat-drop-space" };
+    const dropped = await ingestDropClassification(
+      { kind: "projected-file", projectId: "project", rootId: "root-a", path: "brief.pdf ", absolutePath: "/repo/brief.pdf " },
+      dropDestination,
+      ["/repo"],
+    );
+    expect(dropped).toEqual({ ok: true });
+    const dropWire = promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-drop-space"));
+    expect(dropWire.references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "brief.pdf " },
+    ]);
+    expect(dropWire.attachments).toHaveLength(1);
+    expect(uploadedByBlobId.get(dropWire.attachments[0]!.blob_id)?.body).toBe("%PDF-1.4\nTRAILING-SPACE-BYTES\n");
+
+    // Selected text from a trailing-space file preserves its exact path reference.
+    const selDestination = { projectId: "project", sessionId: "chat-sel-space" };
+    const selResult = await addSelectedTextToChat(
+      "important clause",
+      null,
+      { projectId: "project", rootId: "root-a", path: "brief.pdf ", text: "important clause" },
+      { destination: selDestination },
+    );
+    expect(selResult).toEqual({ ok: true, destination: selDestination });
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-sel-space")).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "brief.pdf " },
     ]);
   });
 });
