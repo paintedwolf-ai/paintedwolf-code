@@ -54,12 +54,8 @@ func TestDiscoverBundledResourcesWalkBound(t *testing.T) {
 	if len(catalog.Visible) != ResourceListMax {
 		t.Fatalf("listed=%d want %d", len(catalog.Visible), ResourceListMax)
 	}
-	// Omitted counts only visited entries.
-	if catalog.Omitted > ResourceWalkMax-ResourceListMax {
-		t.Fatalf("omitted=%d exceeds walk bound %d", catalog.Omitted, ResourceWalkMax-ResourceListMax)
-	}
-	if catalog.Omitted <= 0 {
-		t.Fatalf("omitted=%d want > 0", catalog.Omitted)
+	if !catalog.Incomplete || catalog.Omitted != 0 {
+		t.Fatalf("incomplete walk reported an exact count: %+v", catalog)
 	}
 }
 
@@ -133,7 +129,6 @@ func TestSkillReadResourceAndSourcePathBeyondWalkBound(t *testing.T) {
 
 	for _, tc := range []struct {
 		name     string
-		fsys     func() any
 		hostRoot string
 		project  bool
 	}{
@@ -178,5 +173,31 @@ func TestSkillReadResourceAndSourcePathBeyondWalkBound(t *testing.T) {
 				t.Fatalf("SourcePath allowed SKILL.md: %q", got)
 			}
 		})
+	}
+}
+
+func TestResourceNamesAndReferenceWalkFailures(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "write hidden resource", os.WriteFile(filepath.Join(root, ".guide"), []byte("hidden"), 0o600))
+	files := HostDirFS(root)
+	catalog := DiscoverBundledResources(files, ".")
+	if catalog.Incomplete || len(catalog.Visible) != 1 || catalog.Visible[0] != ".guide" {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+	var sk Skill
+	sk.BindResources(files, ".", catalog, "")
+	body, err := sk.ReadResource(catalog.Visible[0])
+	testutil.FailErr(t, "read advertised resource", err)
+	if string(body) != "hidden" {
+		t.Fatalf("resource = %q", body)
+	}
+	refs, err := sk.MarkdownResources()
+	testutil.FailErr(t, "optional references", err)
+	if len(refs) != 0 {
+		t.Fatalf("unexpected references: %v", refs)
+	}
+	testutil.FailErr(t, "link references", os.Symlink(root, filepath.Join(root, "references")))
+	if _, err := sk.MarkdownResources(); err == nil {
+		t.Fatal("unreadable references were treated as absent")
 	}
 }

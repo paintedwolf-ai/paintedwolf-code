@@ -436,7 +436,10 @@ func skillMarkdownResourcesCached(catalogRev string, sk skills.Skill) ([]cachedS
 	if v, ok := skillResourcesCache.Load(key); ok {
 		return v.([]cachedSkillResource), nil
 	}
-	rels := sk.MarkdownResources()
+	rels, walkErr := sk.MarkdownResources()
+	if walkErr != nil {
+		return nil, walkErr
+	}
 	out := make([]cachedSkillResource, 0, len(rels))
 	for _, rel := range rels {
 		raw, err := sk.ReadResource(rel)

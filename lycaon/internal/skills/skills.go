@@ -27,15 +27,16 @@ type Skill struct {
 	UnitID        string
 	PackID        string
 	// Dir is a display-only provenance path.
-	Dir              string
-	Resources        []string
-	ResourcesOmitted int // regular resources beyond the listing bound
-	Project          bool
+	Dir                 string
+	Resources           []string
+	ResourcesOmitted    int // exact when the display walk finished
+	ResourcesIncomplete bool
+	Project             bool
 	// UserProvided marks project skills and skills from non-stock packs.
-	UserProvided     bool
-	resourceFS       fs.FS
-	resourceRoot     string
-	resourceHostRoot string
+	UserProvided        bool
+	resourceFS          fs.FS
+	resourceRoot        string
+	resourceHostRoot    string
 }
 
 const (
@@ -170,6 +171,7 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 	}
 	s.Resources = append([]string(nil), catalog.Visible...)
 	s.ResourcesOmitted = catalog.Omitted
+	s.ResourcesIncomplete = catalog.Incomplete
 	s.resourceFS = fsys
 	s.resourceRoot = root
 	s.resourceHostRoot = hostRoot

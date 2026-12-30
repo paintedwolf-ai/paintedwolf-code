@@ -174,7 +174,11 @@ func templateConditionSitesOf(eff *extpacks.EffectiveCatalog) ([]ConditionSite, 
 			pack = u.WinnerPackID
 		}
 		bodies := map[string]string{"skills/" + sk.Name + "/SKILL.md": sk.Body}
-		for _, rel := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		for _, rel := range refs {
 			raw, err := sk.ReadResource(rel)
 			if err != nil {
 				return nil, err

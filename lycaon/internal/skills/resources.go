@@ -1,12 +1,15 @@
 package skills
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // Pack markdown references render through the skill template by default;
@@ -21,25 +24,28 @@ func isPackMarkdownResource(resource string) bool {
 
 // MarkdownResources lists the bundled pack markdown references that render
 // through the skill template.
-func (s Skill) MarkdownResources() []string {
+func (s Skill) MarkdownResources() ([]string, error) {
 	if s.Project || s.resourceFS == nil || strings.TrimSpace(s.resourceRoot) == "" {
-		return nil
+		return nil, nil
 	}
 	refsRoot := "references"
 	if s.resourceRoot != "." {
 		refsRoot = path.Join(s.resourceRoot, "references")
 	}
 	var out []string
-	_ = fs.WalkDir(s.resourceFS, refsRoot, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(s.resourceFS, refsRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil //nolint:nilerr // missing or unreadable references tree yields no markdown resources
+			if p == refsRoot && d == nil && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
 		}
 		if p == refsRoot {
 			return nil
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
-			return nil //nolint:nilerr // skip unreadable metadata
+			return infoErr
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if d.IsDir() {
@@ -59,14 +65,17 @@ func (s Skill) MarkdownResources() []string {
 		}
 		return nil
 	})
-	sort.Strings(out)
-	return out
+	if err != nil {
+		return nil, fmt.Errorf("list references for skill %q: %w", s.Name, err)
+	}
+	return out, nil
 }
 
 // ResourceCatalog holds the bounded display list shown on skill activation.
 type ResourceCatalog struct {
-	Visible []string
-	Omitted int
+	Visible    []string
+	Omitted    int
+	Incomplete bool
 }
 
 // DiscoverBundledResources builds the bounded display list for a skill directory.
@@ -75,21 +84,25 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 		return ResourceCatalog{}
 	}
 	var found []string
+	incomplete := false
 	visited := 0
 	_ = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil //nolint:nilerr // skip unreadable entry
+			incomplete = true
+			return nil
 		}
 		if p == root {
 			return nil
 		}
 		visited++
 		if visited > ResourceWalkMax {
+			incomplete = true
 			return fs.SkipAll
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
-			return nil //nolint:nilerr // skip unreadable metadata
+			incomplete = true
+			return nil
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if d.IsDir() {
@@ -106,7 +119,7 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 		if d.Name() == "SKILL.md" {
 			return nil
 		}
-		rel := strings.TrimPrefix(strings.TrimPrefix(p, root), "/")
+		rel := strings.TrimPrefix(p, root+"/")
 		if rel == "" {
 			return nil
 		}
@@ -114,104 +127,40 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 		return nil
 	})
 	sort.Strings(found)
-	if len(found) <= ResourceListMax {
-		return ResourceCatalog{Visible: found}
+	catalog := ResourceCatalog{Incomplete: incomplete, Visible: found}
+	if len(found) > ResourceListMax {
+		catalog.Visible = found[:ResourceListMax:ResourceListMax]
+		if !incomplete {
+			catalog.Omitted = len(found) - ResourceListMax
+		}
 	}
-	return ResourceCatalog{
-		Visible: append([]string(nil), found[:ResourceListMax]...),
-		Omitted: len(found) - ResourceListMax,
-	}
+	return catalog
 }
 
-// HostDirFS returns an fs.FS rooted at dir that confines every open via
-// os.OpenRoot and rejects symlinks on every path component.
+// HostDirFS applies the same descriptor walk to project and installed resources.
 func HostDirFS(dir string) fs.FS {
 	return hostDirFS(dir)
 }
 
 type hostDirFS string
 
-type rootBoundFile struct {
-	*os.File
-	root *os.Root
-}
-
-func (f *rootBoundFile) Close() error {
-	fileErr := f.File.Close()
-	rootErr := f.root.Close()
-	if fileErr != nil {
-		return fileErr
-	}
-	return rootErr
-}
-
 func (d hostDirFS) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
-	root, err := os.OpenRoot(string(d))
-	if err != nil {
-		return nil, err
-	}
-	if err := rejectSymlinkComponents(name, root.Lstat); err != nil {
-		_ = root.Close()
-		return nil, err
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		_ = root.Close()
-		return nil, err
-	}
-	return &rootBoundFile{File: f, root: root}, nil
-}
-
-func (d hostDirFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
-	}
-	root, err := os.OpenRoot(string(d))
+	root, err := fseffect.OpenReadRoot(string(d))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	if err := rejectSymlinkComponents(name, root.Lstat); err != nil {
-		return nil, err
-	}
-	f, err := root.Open(name)
+	file, _, directory, err := root.OpenCanonicalEntry(name)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	entries, err := f.ReadDir(-1)
-	if err != nil {
-		return nil, err
+	if directory {
+		return root.Open(name)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	return entries, nil
-}
-
-func (d hostDirFS) Lstat(name string) (fs.FileInfo, error) {
-	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "lstat", Path: name, Err: fs.ErrInvalid}
-	}
-	root, err := os.OpenRoot(string(d))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	return root.Lstat(name)
-}
-
-func (d hostDirFS) ReadLink(name string) (string, error) {
-	if !fs.ValidPath(name) {
-		return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrInvalid}
-	}
-	root, err := os.OpenRoot(string(d))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	return root.Readlink(name)
+	return file, nil
 }
 
 func rejectSymlinkComponents(name string, lstat func(string) (fs.FileInfo, error)) error {
