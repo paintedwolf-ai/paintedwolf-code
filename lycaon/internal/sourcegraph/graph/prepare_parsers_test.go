@@ -206,7 +206,7 @@ func TestSourceLoadPreparesParsersForNewRelationUnderSamePrefix(t *testing.T) {
 		"go/b.go": "package b\nfunc Beta() {}\n",
 	})}
 	s := NewSourceWithBudget(c, l, p, c.memory.external)
-	defer func() { _ = s.Close(); c.Revoke(l.id.RootID) }()
+	defer func() { _ = s.Close(); _ = c.Close() }()
 
 	// Populate s.compact so s.trimmable() is false.
 	if _, err := s.Load(t.Context(), []string{"definitions"}); err != nil {

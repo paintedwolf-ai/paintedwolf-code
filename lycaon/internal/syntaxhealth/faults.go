@@ -151,7 +151,7 @@ func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Languag
 		row := int(item.from.Row) + 1
 		var snippet string
 		if row >= 1 && row <= len(lines) {
-			snippet = runeclamp.ClampBytes(strings.TrimSpace(lines[row-1]), syntaxSnippetMaxLen)
+			snippet = runeclamp.Clamp(strings.TrimSpace(lines[row-1]), syntaxSnippetMaxLen)
 		}
 		all = append(all, Diagnostic{
 			Row: row, Col: int(item.from.Column) + 1,
