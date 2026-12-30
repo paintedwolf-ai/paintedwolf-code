@@ -94,10 +94,14 @@ def main():
                 if targets.get(name, 0) is None:
                     continue
                 p, _ = option_answer(answers, "tools", name)
-                tool_pairs.append((0.0 if p is None else p, targets.get(name, 0) == 1, ex["host"]))
+                if p is None:
+                    raise ValueError(f"engine did not answer tool option {name!r}")
+                tool_pairs.append((p, targets.get(name, 0) == 1, ex["host"]))
             judged = rowfile.skill_pairs(ex)
             if roster and judged:
                 scores = engine.call(rank_request(ex["state"]["user"], roster, cards))["scores"]
+                if len(scores) != len(roster):
+                    raise ValueError(f"skill score count {len(scores)} != roster size {len(roster)}")
                 best = max(range(len(scores)), key=lambda i: scores[i])
                 skill_tops.append((scores[best], roster[best] in rowfile.relevant(judged)))
     finally:

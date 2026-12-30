@@ -84,6 +84,34 @@ class ReplayEval(unittest.TestCase):
         self.assertEqual(clear["skills"]["top1"], 1.0)
         self.assertEqual(clear["skills"]["judged"]["preload_rate"], 1.0)
 
+    def test_score_refuses_missing_tool_option_probability(self):
+        c = Corpus({
+            "schema": SCHEMA,
+            "catalog_revision": "r1",
+            "surfaces": [],
+            "questions": {
+                "tools": {"question": "Which tools?", "load_at": 0.5, "options": {"command": "run"}},
+                "kind": {"confidence_floor": 0.5, "instructions": "", "options": {}},
+            },
+            "tools": [{"name": "command", "description": "run", "card": "run"}],
+        })
+        example = {
+            "host": "coordinator",
+            "session": "s1",
+            "receipt": "r1",
+            "partial": False,
+            "state": {"user": "help", "host": "coordinator"},
+            "offered": {"floor": [], "loadable": ["command"]},
+            "labels": {"kind": "chat", "tools": ["command"], "requested_names": []},
+        }
+
+        class MissingToolEngine:
+            def call(self, _req):
+                return {"answers": {"tools": {"probabilities": {}}, "kind": {"choice": "chat", "confidence": 0.9}}}
+
+        with self.assertRaisesRegex(ValueError, "command"):
+            replay_eval.score([example], MissingToolEngine(), c, {"command": 10}, None, "consensus", timed=False)
+
 
 if __name__ == "__main__":
     unittest.main()
