@@ -1253,6 +1253,7 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(21));
     expect(screen.getAllByTestId("worker-history-round")).toHaveLength(21);
     expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+  });
   it("shows a reply badge only when wire reply_state is present and labels ended as Closed without a reply", async () => {
     setLycaonClientForTest({
       getWorkerHistory: vi.fn().mockResolvedValue({
