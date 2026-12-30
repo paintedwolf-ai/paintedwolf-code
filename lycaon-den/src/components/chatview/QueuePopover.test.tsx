@@ -379,4 +379,57 @@ describe("QueuePopover", () => {
     expect(screen.queryByTestId("queue-edit-input")).toBeNull();
     expect(h.onEndArrange).toHaveBeenCalledOnce();
   });
+
+  it("keeps the editor open if the user keeps typing or reopens the same item before a save settles", async () => {
+    let settleFirst!: (ok: boolean) => void;
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => {
+      settleFirst = resolve;
+    }));
+    const { unmount } = render(() => (
+      <QueuePopover items={[item("a", "before")]} running={false} paused={false} {...h} />
+    ));
+
+    // Case 1: user keeps typing while save is in flight.
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input.value = "first draft";
+    fireEvent.keyDown(input, { key: "Enter" });
+    input.value = "first draft with more typing";
+    settleFirst(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe(
+      "first draft with more typing",
+    );
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+    unmount();
+
+    // Case 2: user presses Escape and reopens the same message before the earlier save settles.
+    let settleStale!: (ok: boolean) => void;
+    const h2 = handlers();
+    h2.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => {
+      settleStale = resolve;
+    }));
+    render(() => (
+      <QueuePopover items={[item("a", "before")]} running={false} paused={false} {...h2} />
+    ));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input2.value = "stale draft";
+    fireEvent.keyDown(input2, { key: "Enter" });
+    fireEvent.keyDown(input2, { key: "Escape" });
+    expect(screen.queryByTestId("queue-edit-input")).toBeNull();
+    expect(h2.onEndArrange).toHaveBeenCalledOnce();
+
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const reopened = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    reopened.value = "stale draft";
+    settleStale(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+    expect(h2.onEndArrange).toHaveBeenCalledOnce();
+  });
 });
