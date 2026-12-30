@@ -76,7 +76,7 @@ func stateStash(tc tools.ToolContext, action string, done git.StashResult) {
 		"git_stash_pop":          action == "pop",
 		"git_stash_drop":         action == "drop",
 		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
-		"git_stash_applied":      action != "drop" && done.Step != git.StashUntouched && done.Step != git.StashPartlyApplied,
+		"git_stash_applied":      done.Applied(action),
 		"git_stash_dropped":      done.Step == git.StashDropped,
 		"git_stash_still_listed": done.Step == git.StashStillListed,
 		"git_stash_drop_unknown": done.Step == git.StashDropUnknown,

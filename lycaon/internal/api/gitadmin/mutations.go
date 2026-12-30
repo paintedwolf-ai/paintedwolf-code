@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,7 @@ func (s *Handler) gitCommandFailedDetails(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if code == wire.ApiErrorCodeGitStashFailed {
+			maps.Copy(opDetails, details)
 			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, opDetails, message)
 			return
 		}
@@ -394,8 +396,8 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			ReinstateIndex: req.ReinstateIndex,
 		})
 		if err != nil || !res.Status.Succeeded() {
-			details, msg := stashOperationFailure(action, res)
-			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, msg, err)
+			details := stashOperationFailure(action, res)
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, "Git could not finish the stash operation.", err)
 			return
 		}
 	default:
@@ -405,56 +407,23 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
-func stashOperationFailure(action string, res git.OperationResult) (map[string]any, string) {
-	details := map[string]any{"action": action}
+func stashOperationFailure(action string, res git.OperationResult) map[string]any {
+	stash := res.Stash
+	details := map[string]any{
+		"action":          action,
+		"stash_step":      string(stash.Step),
+		"put_back":        stash.PutBack != "",
+		"not_put_back":    stash.NotPutBack,
+		"missing_entries": len(stash.Lost),
+	}
 	if res.Status == git.OperationConflicts {
 		details["status"] = string(res.Status)
 		if len(res.After.Conflicts) > 0 {
 			details["conflicts"] = res.After.Conflicts
 		}
-		if action == "pop" {
-			return details, "Git applied the stash with conflicts and kept the stash entry."
-		}
-		return details, "Git applied the stash with conflicts."
 	}
-	applied := action == "pop" && (res.Stash.Step == git.StashApplied ||
-		res.Stash.Step == git.StashStillListed ||
-		res.Stash.Step == git.StashDropUnknown ||
-		res.Stash.Step == git.StashDropped)
-	if applied {
+	if action == "pop" && stash.Applied(action) {
 		details["completed_step"] = "apply"
 	}
-	switch {
-	case res.Stash.PutBack != "":
-		if applied {
-			return details, "Git applied the stash, then dropped another command's stash entry and put it back; the selected stash entry is still listed."
-		}
-		return details, "Git dropped another command's stash entry and put it back; the selected stash entry is still listed."
-	case len(res.Stash.Lost) > 0 && res.Stash.NotPutBack:
-		if applied {
-			return details, "Git applied the stash, then dropped another command's stash entry and could not put it back."
-		}
-		return details, "Git dropped another command's stash entry and could not put it back."
-	case len(res.Stash.Lost) > 0:
-		if applied {
-			return details, "Git applied the stash, then another command changed the stash list during the drop."
-		}
-		return details, "Another command changed the stash list during the drop."
-	case applied:
-		return details, "Git applied the stash, then could not drop the stash entry."
-	case res.Stash.Step == git.StashStillListed:
-		return details, "Git could not drop the stash; the stash entry is still listed."
-	case res.Stash.Step == git.StashDropUnknown:
-		return details, "Git could not confirm whether the stash entry was dropped."
-	case res.Stash.Step == git.StashPartlyApplied:
-		return details, "Git only partly applied the stash and kept the stash entry."
-	case action == "pop":
-		return details, "Git could not pop the stash."
-	case action == "apply":
-		return details, "Git could not apply the stash."
-	case action == "drop":
-		return details, "Git could not drop the stash."
-	default:
-		return details, "Git could not update the stash."
-	}
+	return details
 }

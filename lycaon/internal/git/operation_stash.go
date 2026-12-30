@@ -90,6 +90,16 @@ type StashResult struct {
 	NotPutBack bool
 }
 
+// Applied reports whether the changes reached the working tree before a
+// possible drop. A drop alone has the same final steps without applying.
+func (r StashResult) Applied(action string) bool {
+	switch r.Step {
+	case StashApplied, StashStillListed, StashDropUnknown, StashDropped:
+		return OperationRequest{Kind: "stash", Action: action}.appliesStash()
+	}
+	return false
+}
+
 // StoreCommands list the lost entries again.
 func (r StashResult) StoreCommands() []string {
 	commands := make([]string, 0, len(r.Lost))

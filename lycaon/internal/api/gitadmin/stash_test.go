@@ -363,60 +363,52 @@ func TestHandleGitStashReadsStashResultOutcomes(t *testing.T) {
 		err               error
 	}{
 		{
-			name:          "pop applied then another entry put back",
-			action:        "pop",
-			res:           git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, PutBack: "deadbeef"}},
+			name:              "pop applied then another entry put back",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, PutBack: "deadbeef"}},
 			wantCompletedStep: "apply",
-
 		},
 		{
-			name:          "pop applied then another entry lost and not put back",
-			action:        "pop",
-			res:           git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+			name:              "pop applied then another entry lost and not put back",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
 			wantCompletedStep: "apply",
-
 		},
 		{
-			name:          "pop applied then another command changed list",
-			action:        "pop",
-			res:           git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, Lost: []git.StashEntry{{OID: "deadbeef"}}}},
+			name:              "pop applied then another command changed list",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, Lost: []git.StashEntry{{OID: "deadbeef"}}}},
 			wantCompletedStep: "apply",
-
 		},
 		{
 			name:   "drop another entry put back",
 			action: "drop",
 			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{PutBack: "deadbeef"}},
-
 		},
 		{
 			name:   "drop another entry lost and not put back",
 			action: "drop",
 			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
-
 		},
 		{
 			name:   "drop still listed",
 			action: "drop",
 			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed}},
-
 		},
 		{
 			name:   "drop unknown",
 			action: "drop",
 			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
-
 		},
 		{
 			name:   "apply partly applied",
 			action: "apply",
 			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashPartlyApplied}},
-
 		},
 		{
-			name:              "pop cannot observe the drop",
-			action:            "pop",
-			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
+			name:                  "pop cannot observe the drop",
+			action:                "pop",
+			res:                   git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
 			wantCompletedStep: "apply",
 		},
 		{

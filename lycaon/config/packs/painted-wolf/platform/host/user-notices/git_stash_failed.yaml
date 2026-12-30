@@ -8,13 +8,23 @@ context_schema:
     - completed_step
     - status
     - conflicts
+    - stash_step
+    - put_back
+    - not_put_back
+    - missing_entries
 title: >-
   {% if reason == "ignored_files_in_the_way" -%}
   Could not stash changes
-  {%- elif action == "pop" and status == "conflicts" -%}
+  {%- elif status == "conflicts" -%}
   Stash applied with conflicts
-  {%- elif action == "pop" and completed_step == "apply" -%}
-  Stash applied, but entry was not removed
+  {%- elif completed_step == "apply" or stash_step == "applied" -%}
+  Stash applied
+  {%- elif put_back or not_put_back or missing_entries or stash_step == "dropped" -%}
+  Stash list changed
+  {%- elif stash_step == "drop_unknown" -%}
+  Stash removal unconfirmed
+  {%- elif stash_step == "partly_applied" -%}
+  Stash application incomplete
   {%- elif action == "apply" -%}
   Could not apply stash
   {%- elif action == "drop" -%}
@@ -27,10 +37,28 @@ title: >-
 message: >-
   {% if reason == "ignored_files_in_the_way" -%}
   This would replace files that Git ignores: {{ path }}. Nothing was changed.
-  {%- elif action == "pop" and status == "conflicts" -%}
+  {%- elif status == "conflicts" -%}
   Git applied the stashed changes with conflicts and kept the stash entry so you can retry if needed.
-  {%- elif action == "pop" and completed_step == "apply" -%}
-  Git applied the stashed changes to your working tree, then could not remove the stash entry. Do not pop it again or the changes will be applied twice.
+  {%- else -%}
+  {% if completed_step == "apply" %}Git applied the changes. {% endif -%}
+  {% if put_back -%}
+  Git removed another command's entry and put it back. The selected entry was still listed.
+  {%- elif not_put_back -%}
+  Git removed another command's entry and could not put it back.
+  {%- elif missing_entries -%}
+  The stash list changed during removal. Other entries may be missing.
+  {%- elif stash_step == "drop_unknown" -%}
+  Git could not confirm whether the selected entry was removed.
+  {%- elif stash_step == "dropped" -%}
+  The selected entry was removed, but Git could not finish the operation.
+  {%- elif stash_step == "still_listed" -%}
+  The selected entry was still listed.
+  {%- elif stash_step == "partly_applied" -%}
+  Some files may have changed. Git did not drop the entry.
+  {%- elif completed_step == "apply" -%}
+  Git could not remove the entry.
+  {%- elif stash_step == "applied" -%}
+  Git applied the changes but could not finish the operation.
   {%- elif action == "apply" -%}
   Git could not apply the selected stash entry. Check for unresolved conflicts, local changes, and repository access.
   {%- elif action == "drop" -%}
@@ -40,13 +68,18 @@ message: >-
   {%- else -%}
   Git could not save the working changes in a stash. Check for unresolved conflicts and repository access.
   {%- endif %}
+  {%- endif %}
 suggested_action: >-
   {% if reason == "ignored_files_in_the_way" -%}
   Move them to a place that Git ignores as well, then try again.
-  {%- elif action == "pop" and status == "conflicts" -%}
+  {%- elif status == "conflicts" -%}
   Resolve the conflicts in your working tree, then drop the stash entry once you no longer need it.
   {%- elif action == "pop" and completed_step == "apply" -%}
-  Review the working tree changes and drop the stash entry once repository access is restored.
+  Review your working tree and refresh the stash list. Do not apply the changes again.
+  {%- elif stash_step == "partly_applied" or stash_step == "applied" -%}
+  Review your working tree before making further changes.
+  {%- elif action == "drop" and stash_step == "drop_unknown" -%}
+  Refresh the stash list and check which entries remain before removing anything.
   {%- elif action == "drop" -%}
   Refresh the stash list and resolve repository errors before retrying.
   {%- elif action == "apply" or action == "pop" -%}
@@ -81,3 +114,23 @@ scenarios:
     vars:
       action: pop
       completed_step: apply
+  - id: pop_drop_unknown
+    vars: {action: pop, completed_step: apply, stash_step: drop_unknown}
+  - id: drop_unknown
+    vars: {action: drop, stash_step: drop_unknown}
+  - id: apply_conflicts
+    vars: {action: apply, status: conflicts}
+  - id: partial_apply
+    vars: {action: apply, stash_step: partly_applied}
+  - id: apply_completed
+    vars: {action: apply, stash_step: applied}
+  - id: displaced
+    vars: {action: drop, put_back: true}
+  - id: restore_failed
+    vars: {action: pop, completed_step: apply, not_put_back: true, missing_entries: 1}
+  - id: concurrent_drop
+    vars: {action: drop, missing_entries: 1, stash_step: dropped}
+  - id: still_listed
+    vars: {action: drop, stash_step: still_listed}
+  - id: removed
+    vars: {action: drop, stash_step: dropped}
