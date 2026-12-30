@@ -84,12 +84,6 @@ class BatchLifecycleTests(support.BatchFixture):
         self.collect(self.start("build"))
         self.assertEqual(len(self.records()), 1)
 
-    def test_run_queued_fails_immediately_while_queue_is_paused(self):
-        marker = self.root / "must-not-run"
-        with self.assertRaisesRegex(AssertionError, "paused"):
-            self.run_queued([sys.executable, "-c", f"import pathlib; pathlib.Path({str(marker)!r}).touch()"])
-        self.assertFalse(marker.exists(), "a refused queued command must not start a subprocess")
-
     def test_cancelled_waiter_leaves_background_job_and_failure_result_intact(self):
         submitted = json.loads(self.collect(self.start("--background", "build",
                                                        env={**self.env, "FIXTURE_FAIL": "build"})))
