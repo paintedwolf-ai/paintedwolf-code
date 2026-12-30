@@ -450,9 +450,38 @@ def run_slot_c08(
             armed = [l for l in (tables.get("wait_leases") or []) if l.get("status") == "armed"]
             mid_state = {"armed_leases": len(armed), "unsel_matches": [], "deliveries": tables.get("watch_deliveries") or []}
 
+        def _json_contains_exact(value: Any, target: str) -> bool:
+            if isinstance(value, str):
+                return value == target
+            if isinstance(value, list):
+                return any(_json_contains_exact(item, target) for item in value)
+            if isinstance(value, dict):
+                return any(_json_contains_exact(item, target) for item in value.values())
+            return False
+
+        def _delivery_matches_watch(delivery: dict[str, Any], handle: str, watch_id: str) -> bool:
+            if watch_id:
+                raw_ids = delivery.get("watch_ids_json")
+                if isinstance(raw_ids, str) and raw_ids.strip():
+                    try:
+                        parsed_ids = json.loads(raw_ids)
+                    except ValueError:
+                        parsed_ids = None
+                    if isinstance(parsed_ids, list) and watch_id in parsed_ids:
+                        return True
+            if handle:
+                raw_payload = delivery.get("payload_json")
+                if isinstance(raw_payload, str) and raw_payload.strip():
+                    try:
+                        parsed_payload = json.loads(raw_payload)
+                    except ValueError:
+                        return raw_payload.strip() == handle
+                    return _json_contains_exact(parsed_payload, handle)
+            return False
+
         unsel_lease_deliveries = [
             d for d in (mid_state.get("deliveries") or [])
-            if d.get("destination_kind") == "lease" and unsel_watch_handle in str(d.get("payload_json") or "")
+            if d.get("destination_kind") == "lease" and _delivery_matches_watch(d, unsel_watch_handle, unsel_watch_id)
         ]
         unsel_pending_matches = [
             m for m in (mid_state.get("unsel_matches") or [])
@@ -493,10 +522,7 @@ def run_slot_c08(
         sel_deliveries = [
             d for d in deliveries
             if d.get("destination_kind") != "final_receipt"
-            and (
-                (sel_watch_handle and sel_watch_handle in str(d.get("payload_json") or ""))
-                or (sel_watch_id and sel_watch_id in str(d.get("watch_ids_json") or ""))
-            )
+            and _delivery_matches_watch(d, sel_watch_handle, sel_watch_id)
         ]
         details["selected_delivery_count"] = len(sel_deliveries)
         checks["single_durable_admission"] = len(sel_deliveries) == 1
