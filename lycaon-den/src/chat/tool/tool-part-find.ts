@@ -73,10 +73,15 @@ export async function searchToolPart(
       return found;
     };
     // An engine restart expires cursors; the field is searched again once.
-    matches.push(...await collect().catch(cause => {
-      if (isApiErrorCode(cause, ["cursor_generation_expired"])) return collect();
-      throw cause;
-    }));
+    try {
+      matches.push(...await collect().catch(cause => {
+        if (isApiErrorCode(cause, ["cursor_generation_expired"])) return collect();
+        throw cause;
+      }));
+    } catch {
+      if (signal.aborted) return [];
+      continue;
+    }
     if (signal.aborted) return [];
   }
   return matches.slice(0,10000);
