@@ -3,11 +3,13 @@ package command_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -36,20 +38,31 @@ func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
 }
 
 func TestCommandTerminalCaptureExitedNonzeroReportsFailure(t *testing.T) {
-	cmd, registry := newCommandTool(t)
-	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
-	out, err := cmd.Run(context.Background(), map[string]any{
-		"command":          "/bin/sh -c 'exit 7'",
-		"terminal_capture": map[string]any{},
-	}, commandToolContext(t.TempDir(), "session-2", "worker-2"))
-	testutil.FailErr(t, "capture exited program", err)
-	var got struct {
-		ExitCode int  `json:"exit_code"`
-		OK       bool `json:"ok"`
-	}
-	testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(out), &got))
-	if got.ExitCode != 7 || got.OK {
-		t.Fatalf("failed capture result: %s", out)
+	for _, tc := range []struct {
+		code int
+		line string
+	}{
+		{7, "stopped"},
+		{126, strings.TrimSpace(confine.HelperFailureLine(&confine.ExecDeniedError{Path: "other"}))},
+		{127, strings.TrimSpace(confine.HelperFailureLine(&confine.CommandNotFoundError{Name: "missing"}))},
+	} {
+		t.Run(fmt.Sprint(tc.code), func(t *testing.T) {
+			cmd, _ := newCommandTool(t)
+			out, err := cmd.Run(t.Context(), map[string]any{
+				"command":          fmt.Sprintf("/bin/sh -c 'echo \"$1\"; exit %d' sh '%s'", tc.code, tc.line),
+				"terminal_capture": map[string]any{},
+			}, commandToolContext(t.TempDir(), "session-2", "worker-2"))
+			testutil.FailErr(t, "capture exited program", err)
+			var got struct {
+				ExitCode int    `json:"exit_code"`
+				OK       bool   `json:"ok"`
+				Tail     string `json:"tail"`
+			}
+			testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(out), &got))
+			if got.ExitCode != tc.code || got.OK || !strings.Contains(got.Tail, tc.line) {
+				t.Fatalf("failed capture result: %s", out)
+			}
+		})
 	}
 }
 

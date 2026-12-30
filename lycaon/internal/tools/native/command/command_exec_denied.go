@@ -5,18 +5,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
-
-// rejectCommandExecDenied reports a confine helper exec refusal as a reject.
-func rejectCommandExecDenied(res *hostcmd.Result, args map[string]any) error {
-	if res == nil || !confine.ReportsExecDenied(res.ExitCode, res.Tail) {
-		return nil
-	}
-	return commandExecDeniedReject(commandArgv0(args))
-}
 
 func commandExecDeniedReject(path string) error {
 	path = strings.TrimSpace(path)

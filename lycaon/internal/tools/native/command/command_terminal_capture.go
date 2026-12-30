@@ -142,6 +142,9 @@ func runCommandTerminalCapture(
 		return RunOutcome{}, reject
 	}
 	if runErr != nil {
+		if denied := rejectStartCommandExecDenied(runErr); denied != nil {
+			return RunOutcome{}, denied
+		}
 		if !errors.Is(runErr, exec.ErrNotFound) && !confine.IsCommandNotFound(runErr) {
 			return RunOutcome{}, runErr
 		}
