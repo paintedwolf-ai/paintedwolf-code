@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 // TaskState is a run's place in the shared task vocabulary.
