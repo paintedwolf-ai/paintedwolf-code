@@ -173,6 +173,12 @@ func TestALostLaneIsPreparedAgain(t *testing.T) {
 	if replayed.Root != again.Root || replayed.Generation != again.Generation {
 		t.Fatalf("a replay prepared another lane: %+v, want %+v", replayed, again)
 	}
+	lostAgain := f.facts(t, fakeState{lost: true, holds: "cp-base"}, lineage)
+	next, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "lost-again"}, WorkerID: f.workerID, Facts: lostAgain})
+	testutil.FailErr(t, "replace lost generation for the same result", err)
+	if next.Generation != again.Generation+1 || next.Root == again.Root {
+		t.Fatalf("lost generation was replayed: %+v, want replacement for %+v", next, again)
+	}
 }
 
 // An idle refresh leaves a lane alone that a running round uses.
@@ -192,5 +198,26 @@ func TestIdleRefreshLeavesARunningRoundsLane(t *testing.T) {
 	f.settleRound(t, "job-2", "result-2", "")
 	if !refresh("while idle") {
 		t.Fatal("an idle lane was not refreshed after its landing")
+	}
+}
+
+func TestMigratedLandingHoldsTheLaneUntilItSettles(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		f := newRoundFixture(t)
+		_, err := f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET checkpoint_id = NULL, legacy_folder_holders = 1 WHERE job_id = 'job-1'")
+		testutil.FailErr(t, "migrate result without sealed checkpoint", err)
+		if newer {
+			f.round(t, "job-2", "result-2", "cp-job-2")
+		}
+		for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending} {
+			_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET merge_status = ? WHERE id = 'job-1'", status)
+			testutil.FailErr(t, "update landing", err)
+			facts := f.facts(t, fakeState{unsettled: map[string]bool{"job-1": status == api.WorkerMergeStatusApplying}}, f.lineage(status, api.WorkerMergeStatusPending))
+			choice := workerlane.Select(facts)
+			if status == api.WorkerMergeStatusApplying && choice.Hold != workerlane.HoldPromotion ||
+				status == api.WorkerMergeStatusPending && choice.Action != workerlane.ActionKeep {
+				t.Fatalf("migrated %s, newer=%t: %+v from %+v", status, newer, choice, facts)
+			}
+		}
 	}
 }

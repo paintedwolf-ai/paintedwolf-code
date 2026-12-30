@@ -166,12 +166,11 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 // preparation succeeds. The prior record keeps its address until
 // reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
-	source := req.Facts.LastResultID
-	latest, replay, err := s.current(ctx, req.Actor, req.WorkerID, &source)
+	latest, replay, err := s.current(ctx, req.Actor, req.WorkerID, &req.Facts.Generation)
 	if err != nil {
 		return Binding{}, err
 	}
-	if replay || (latest.BindingGeneration != 0 && latest.BindingGeneration != req.Facts.Generation) {
+	if replay {
 		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
 	}
 	generation := latest.BindingGeneration + 1
@@ -208,13 +207,14 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 }
 
 // current checks the folder before handing out a recorded preparation.
-// A switch only needs the previous generation unless it replays a commit.
-func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *string) (workerrecords.PreparationRecord, bool, error) {
+// Replace only the generation we observed. When another switch won,
+// validate its folder before handing it out, even when both lack a result.
+func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, switchFrom *int64) (workerrecords.PreparationRecord, bool, error) {
 	prep, ok, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil || !ok {
 		return workerrecords.PreparationRecord{}, false, err
 	}
-	if replayOf != nil && (*replayOf == "" || prep.SourceResultID != *replayOf) {
+	if switchFrom != nil && prep.BindingGeneration == *switchFrom {
 		return workerrecords.PreparationRecord{BindingGeneration: prep.BindingGeneration}, false, nil
 	}
 	if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {

@@ -403,7 +403,3 @@ func absDir(dir string) (string, error) {
 	}
 	return filepath.Abs(dir)
 }
-
-// GiveUpBranchRoot releases any host-process registration held for this
-// manager's branch root during shutdown.
-func (m *Manager) GiveUpBranchRoot() {}

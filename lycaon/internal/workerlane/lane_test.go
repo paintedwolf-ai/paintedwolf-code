@@ -200,12 +200,14 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := f.lanes.Admit(context.Background(), workerlane.Request{
+			winner, err := f.lanes.Admit(context.Background(), workerlane.Request{
 				Actor: f.actor, Op: workerrecords.Op{ID: "race-" + strconv.FormatInt(int64(i), 10)}, WorkerID: f.workerID,
 				Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
 			})
 			if err != nil {
 				t.Errorf("admit: %v", err)
+			} else if winner.Root == "" || winner.Generation != 2 {
+				t.Errorf("unusable winning generation: %+v", winner)
 			}
 		}()
 	}

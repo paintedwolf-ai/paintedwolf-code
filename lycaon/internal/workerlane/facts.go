@@ -85,7 +85,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	}
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
-		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].CheckpointID != "" {
+		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].FileResult {
 			last = i
 			break
 		}
@@ -96,7 +96,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	f.LastResultID = rounds[last].ResultID
 	for i := last; i >= 0; i-- {
 		r := rounds[i]
-		if r.CheckpointID == "" {
+		if !r.FileResult {
 			continue
 		}
 		if i != last {
@@ -164,6 +164,10 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 	}
 	out := make(map[string]string, len(dispositions))
 	for _, d := range dispositions {
+		state := ChangeState(d.ChangeState)
+		if !state.IsSettled() && !state.IsUnsettled() {
+			return nil, fmt.Errorf("unknown change disposition %q for result %s", state, d.ResultID)
+		}
 		out[d.ResultID] = d.ChangeState
 	}
 	return out, nil
