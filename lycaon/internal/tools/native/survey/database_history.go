@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -96,6 +97,9 @@ func (b *historyView) PythonPackageMarker(ctx context.Context, dir string) (grap
 	}
 	if cap, ok := b.base.files[marker]; ok && cap != nil {
 		return graph.PackageMarkerPresent, nil
+	}
+	if state, ok := b.base.markers[dir]; ok {
+		return state, nil
 	}
 	return graph.PackageMarkerAbsent, nil
 }
@@ -237,6 +241,7 @@ func (b *historyView) Files(ctx context.Context, _ graph.Reads) ([]graph.File, e
 func (b *historyView) list(ctx context.Context) {
 	v := b.live
 	b.base.files = map[string]*databaseCapture{}
+	b.base.markers = map[string]graph.PackageMarker{}
 	b.walking = true
 	defer func() { b.walking = false }()
 	var files []graph.File
@@ -244,6 +249,11 @@ func (b *historyView) list(ctx context.Context) {
 	allow := func(name string, dir bool) bool {
 		if !v.admits(scanSelection{}, name, dir) {
 			return false
+		}
+		if !dir && path.Base(name) == "__init__.py" {
+			if d := path.Dir(name); d != "." && d != "/" {
+				b.base.markers[d] = graph.PackageMarkerPresent
+			}
 		}
 		states := v.reads(name)
 		if dir || !states && filekind.GrammarForPath(name) != nil {
