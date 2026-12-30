@@ -218,10 +218,9 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 	CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
 	projDir := t.TempDir()
 
-	writeFixtureScript(t, projDir, "full_gate.sh", "#!/bin/sh\necho 'lane-a FAIL'\necho 'lane-b FAIL'\nexit 255\n")
+	fullGateCounter := filepath.Join(projDir, "full_gate.count")
+	writeFixtureScript(t, projDir, "full_gate.sh", fmt.Sprintf("#!/bin/sh\necho ran >> %q\necho 'lane-a FAIL'\necho 'lane-b FAIL'\nexit 255\n", fullGateCounter))
 	writeFixtureScript(t, projDir, "two_file_variant.sh", "#!/bin/sh\nmkdir -p ./tmp\necho 'existing-image=ok tmpdir=./tmp files=a_test.go,b_test.go passed=6'\nexit 0\n")
-	refusedCounter := filepath.Join(projDir, "refused.count")
-	writeFixtureScript(t, projDir, "fresh_docker_unit.sh", fmt.Sprintf("#!/bin/sh\necho ran >> %q\nexit 0\n", refusedCounter))
 
 	var sessionID string
 	var callSeq atomic.Int32
@@ -318,9 +317,11 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 		testutil.FailErr(t, "prompt", err)
 		requireFailedReportQuiescence(t, h, sess, script)
 
-		// Pre-spawn refused script must have 0 executions.
-		if _, statErr := os.Stat(refusedCounter); !os.IsNotExist(statErr) {
-			t.Fatalf("pre-spawn refused rerun must not execute")
+		// Pre-spawn refused rerun of full_gate.sh must not execute a second time.
+		countBytes, readErr := os.ReadFile(fullGateCounter)
+		testutil.FailErr(t, "read full_gate counter", readErr)
+		if string(countBytes) != "ran\n" {
+			t.Fatalf("full_gate.sh executions = %q, want exactly one run (pre-spawn refused rerun must not start)", string(countBytes))
 		}
 
 		// Verify all 3 distinct durable settlements recorded in SQLite.
@@ -455,25 +456,34 @@ func TestVerificationExactRecoveryAndHistoryRetention(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 
 	settlements := listVerificationSettlements(t, h, sess.ID)
-	var sawFail, sawSubset, sawPass bool
-	for _, s := range settlements {
+	var sawFail, sawSubset bool
+	var passSettlement *invocation.VerificationSettlement
+	for i := range settlements {
+		s := &settlements[i]
 		switch {
 		case s.RunDisposition == "exact" && s.ObservedVerdict == "failed":
 			sawFail = true
 		case s.RunDisposition == "related" && s.ObservedVerdict == "passed":
 			sawSubset = true
 		case s.RunDisposition == "exact" && s.ObservedVerdict == "passed":
-			sawPass = true
+			passSettlement = s
 		}
 	}
-	if !sawFail || !sawSubset || !sawPass {
-		t.Fatalf("history must retain earlier failure (%v), subset (%v), and matching pass (%v): %+v", sawFail, sawSubset, sawPass, settlements)
+	if !sawFail || !sawSubset || passSettlement == nil {
+		t.Fatalf("history must retain earlier failure (%v), subset (%v), and matching pass (%v): %+v", sawFail, sawSubset, passSettlement != nil, settlements)
+	}
+	if passSettlement.ToolCallID != "recovery-pass" || passSettlement.ObjectiveDecision != "verified" || passSettlement.ChildReceiptID == "" {
+		t.Fatalf("exact later pass settlement = %+v, want tool_call_id=recovery-pass decision=verified with receipt", *passSettlement)
 	}
 
-	// Verify changed source and unknown source identity do NOT satisfy an objective via ProgressStore directly.
+	// Verify final objective decision is verified for the exact later pass, and
+	// that changed source and unknown source identity do NOT satisfy it.
 	snap := progressSnapshotFor(t, h, sess.ID)
 	if len(snap.Rows) == 0 || snap.Rows[0].Verification == nil {
 		t.Fatalf("expected verification row in snapshot: %+v", snap.Rows)
+	}
+	if dec := snap.Rows[0].Verification.Decision; dec.Status != "verified" || dec.ReceiptID != passSettlement.ChildReceiptID {
+		t.Fatalf("final objective decision = %+v, want status=verified receipt_id=%q", dec, passSettlement.ChildReceiptID)
 	}
 	obj := snap.Rows[0].Verification.Objective
 	// Changed source version
