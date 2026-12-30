@@ -41,32 +41,31 @@ export function createProjectRemoval(options: RemovalTiming & {
     client: ProjectRemovalClient,
     projectId: string,
     opts?: ProjectRemovalOptions,
-  ): Promise<{ selected: string[]; assessment: ProjectRemovalAssessment | null }> => {
+  ) => {
     let assessment: ProjectRemovalAssessment | null = null;
     try {
       assessment = await client.assessProjectRemoval(projectId);
     } catch {
       // Deletion can proceed while keeping extensions.
     }
-    const shownBackground: readonly ProjectBackgroundProcess[] =
-      assessment?.background_processes ?? [];
+    let shownBackground = assessment?.background_processes;
     for (;;) {
-      const hasBackground = shownBackground.length > 0;
+      const hasBackground = Boolean(shownBackground?.length);
       const skipReview = Boolean(
         opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
       );
       const selected = skipReview
         ? []
-        : shownBackground.length > 0
+        : shownBackground
           ? await options.review(assessment, projectId, shownBackground)
           : await options.review(assessment, projectId);
       if (selected === null) throw new RemovalCancelled();
       const live = await runningCommands(client, projectId);
-      if (live && !sameRunningCommandList(assessment?.background_processes ?? [], live)) {
-        assessment = assessment ? { ...assessment, background_processes: live } : null;
+      if (live && !sameRunningCommandList(shownBackground ?? [], live)) {
+        shownBackground = live;
         continue;
       }
-      return { selected, assessment };
+      return { selected, token: assessment?.assessment_token ?? "", commands: shownBackground };
     }
   };
 
@@ -79,7 +78,7 @@ export function createProjectRemoval(options: RemovalTiming & {
       options.report(clientNoticeError("offline"));
       return;
     }
-    let assessment: ProjectRemovalAssessment | null = null;
+    let reviewedCommands: readonly ProjectBackgroundProcess[] | undefined;
     try {
       const settled = await removeProject(client, {
         projectId,
@@ -87,15 +86,15 @@ export function createProjectRemoval(options: RemovalTiming & {
         begin: async () => {
           await options.prepare(projectId);
           const reviewed = await review(client, projectId, opts);
-          assessment = reviewed.assessment;
+          reviewedCommands = reviewed.commands;
           return {
-            assessment_token: assessment?.assessment_token ?? "",
+            assessment_token: reviewed.token,
             remove_extensions: reviewed.selected,
             force: false,
           };
         },
         question: (result, commands, kept) => removalQuestion("project", result, commands, kept),
-        reviewedCommands: () => assessment?.background_processes,
+        reviewedCommands: () => reviewedCommands,
         progress: (progress) => options.progress?.(projectId, progress),
         unconfirmed: "project_removal_unconfirmed",
       });

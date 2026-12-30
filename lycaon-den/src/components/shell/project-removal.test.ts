@@ -204,11 +204,11 @@ describe("project removal controller",()=>{
       .mockResolvedValueOnce(result);
     await f.remove("p");
     expect(f.review).toHaveBeenCalledTimes(2);
-    expect(f.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining("python3 -m http.server 8000 (127.0.0.1:8000) — Chat 1"),
-      }),
-    );
+    expect(f.review).toHaveBeenNthCalledWith(1, expect.objectContaining({ assessment_token: assessment.assessment_token }), "p", [bg1]);
+    expect(f.review).toHaveBeenNthCalledWith(2, expect.objectContaining({ assessment_token: assessment.assessment_token }), "p", [bg1, bg2]);
+    for (const process of [bg1, bg2]) {
+      expect(f.confirm.mock.calls[0]?.[0].message).toContain(process.command);
+    }
     expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith(
       "p",
       expect.objectContaining({ force: true }),
@@ -237,11 +237,16 @@ describe("project removal controller",()=>{
       if (reviewCalls > 5) return null;
       return [];
     });
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({ ...result, project_state: "retained", cleanup_state: "retained", failure_code: "root_busy", workers: 1 })
+      .mockResolvedValueOnce(result);
     await f.remove("p");
     expect(f.review).toHaveBeenCalledTimes(2);
     expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
     expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
-    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.confirm).toHaveBeenCalledOnce();
+    expect(f.confirm.mock.calls[0]?.[0].message).toContain(bg1.command);
+    expect(f.client.createProjectRemoval.mock.calls.map(([, request]) => request.force)).toEqual([false, true]);
     expect(f.retire).toHaveBeenCalledWith("p");
   });
 
