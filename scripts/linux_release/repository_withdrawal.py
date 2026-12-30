@@ -18,6 +18,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 from ci_policy.download import download_file, fetch_bytes
 
+from release_distribution import DamagedStorageRecord
 from scripts.release_semver import release_channels, parse
 
 from . import pacman_validation, repository_validation
@@ -125,10 +126,14 @@ class StaleWithdrawalPlan(ValueError):
 def _read_pending_record(read, record_key: str, directory: Path):
     try:
         return read(record_key, directory)
-    except ValueError as error:
+    except (json.JSONDecodeError, DamagedStorageRecord) as error:
         raise ValueError(
             f"damaged pending activation record {record_key}: {error}; "
             f"inspect {record_key} against current.json and repair it before retrying the halt"
+        ) from error
+    except ValueError as error:
+        raise ValueError(
+            f"could not read pending activation record {record_key}: {error}; retry the halt"
         ) from error
 
 
