@@ -57,12 +57,13 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 		}
 		body, err := literaljson.Marshal(RunningProgramResult{
 			ProgramID: e.run.root.Identity.ProgramID, State: api.CommandProgramStateRunning, Handle: handle,
+			NextCalls: jobControls(ctx, r.Supervisor, e.callTC, handle),
 		})
 		if err != nil {
 			published(false)
 			return tools.PromotedProgram{}, err
 		}
-		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
+		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{RunningCommand: handle}, stamped)
 		content := r.renderParkedResult(ctx, e.run, string(body), facts)
 		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil
 	})

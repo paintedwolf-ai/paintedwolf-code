@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,6 +25,7 @@ type ProgramBackgroundJob struct {
 	WatchHandle   string                `json:"watch_handle,omitempty"`
 	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
 	OutputCursor  int64                 `json:"output_cursor"`
+	NextCalls     []toolreach.Call      `json:"next_calls,omitempty"`
 }
 
 // UnlistedExternalProcessWrites marks writes made by an external process the
