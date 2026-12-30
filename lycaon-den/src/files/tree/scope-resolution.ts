@@ -9,6 +9,7 @@ import type {
 import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceRangeTarget } from "../../api/http-capabilities/source-history.ts";
+import { readSourceWorkspace } from "../source/read-source-workspace.ts";
 import {
   baselineTurn,
   encodeEyeChoice,
@@ -487,7 +488,7 @@ export async function resolveScope(
   let reviewRoots: ResolvedScope["reviewRoots"];
   if (sessionId) {
     try {
-      const workspace = await client.getSourceWorkspace(id, sessionId);
+      const workspace = await readSourceWorkspace(client, id, sessionId);
       reviewRoots = workspace.roots.map(root => ({ id: root.id, path: root.path, checkout: root.worktree_id }));
     } catch {
       // The walk can still be read. Without a workspace its rows cannot authorize a revert.
