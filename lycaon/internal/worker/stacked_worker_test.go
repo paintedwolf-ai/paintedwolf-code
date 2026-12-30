@@ -232,7 +232,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle parent", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), parent.WorkspaceRoot, nil))
+		testutil.FailErr(t, "settle parent", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), parent.WorkspaceRoot, nil).Report())
 	})
 	completed := fixture.completeWithChange(t, parent, func() { write(t, parent, "main.go", "package parent\n") })
 	_, parentManifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
@@ -245,7 +245,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	child := fixture.claimChild(t, parent.ID)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle child", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), child.WorkspaceRoot, nil))
+		testutil.FailErr(t, "settle child", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), child.WorkspaceRoot, nil).Report())
 	})
 	view := requireMountedView(t, fixture.selector, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
@@ -369,7 +369,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	binding, _, err := manager.CreateWorkerBranch(workspace.WithWorkspaceProject(t.Context(), testdbseed.DefaultProjectID), roots, "p", "job-roots")
 	testutil.FailErr(t, "create branch", err)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle worker", manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil))
+		testutil.FailErr(t, "settle worker", manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil).Report())
 	})
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("a host that mounts did not mount this worker: %+v", binding.Selection.Facts)

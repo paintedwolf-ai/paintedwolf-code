@@ -164,7 +164,6 @@ func (a *Adapter) Release(ctx context.Context, viewID string) (adapter.ReleaseRe
 	}
 	st.releaseMu.Lock()
 	defer st.releaseMu.Unlock()
-	var flushDiagnostics []string
 	for rootID, m := range st.mounts {
 		if st.privateGitMgr != nil {
 			st.privateGitMgr.RevokeMountedViewBinding(viewID, rootID)
@@ -181,7 +180,7 @@ func (a *Adapter) Release(ctx context.Context, viewID string) (adapter.ReleaseRe
 				// Bytes the client was told are held exist only here once the mount is gone. A failure
 				// is reported rather than blocking release: retrying cannot make the disk accept them.
 				if fErr := m.server.FlushForCheckpoint(context.WithoutCancel(ctx), viewID); fErr != nil {
-					flushDiagnostics = append(flushDiagnostics, fmt.Sprintf("root %s lost unstable writes: %v", rootID, fErr))
+					st.flushDiagnostics = append(st.flushDiagnostics, fmt.Sprintf("root %s lost unstable writes: %v", rootID, fErr))
 				}
 				m.server.ReleaseExport(viewID)
 				_ = m.server.Close()
@@ -206,9 +205,11 @@ func (a *Adapter) Release(ctx context.Context, viewID string) (adapter.ReleaseRe
 	a.mu.Lock()
 	delete(a.views, viewID)
 	a.mu.Unlock()
+	lostWrites := append([]string(nil), st.flushDiagnostics...)
 	return adapter.ReleaseReceipt{
 		ViewID: viewID, AdapterID: adapter.AdapterNFSDarwin, Settled: true,
 		ReasonCode: adapter.ReasonNone, CleanedPaths: []string{st.view.RuntimeViewDir},
-		Diagnostic: strings.Join(flushDiagnostics, "; "),
+		Diagnostic: strings.Join(lostWrites, "; "),
+		LostWrites: lostWrites,
 	}, nil
 }

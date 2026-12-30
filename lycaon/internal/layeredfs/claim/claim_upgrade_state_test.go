@@ -119,7 +119,7 @@ func TestAFailedCheckpointLeavesAMaterializedWorkspaceReady(t *testing.T) {
 		FocusPathHints: []string{"hello.txt"},
 	})
 	testutil.FailErr(t, "claim materialized", err)
-	defer func() { _ = coord.ReleaseWorkerView(t.Context(), "v-mat", nil) }()
+	defer func() { _, _ = coord.ReleaseWorkerView(t.Context(), "v-mat", nil) }()
 
 	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Readiness != StateReady ||
 		snap.Adapter.SelectionReason != adapter.SelectionUnderBudget ||
@@ -161,7 +161,7 @@ func TestClaimInterruptedAtEachBoundaryLeavesNoReadyPartialWorkerOrLeakedRetenti
 		Hooks:    ClaimHooks{Retention: ret, VerifyConfinement: passingConfinement},
 	})
 	testutil.FailErr(t, "survivor claim", err)
-	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "view-survivor", ret) }()
+	defer func() { _, _ = coord.ReleaseWorkerView(context.Background(), "view-survivor", ret) }()
 
 	stages := []ClaimStage{
 		StagePrepareAdapter,

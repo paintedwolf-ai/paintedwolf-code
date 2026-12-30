@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -395,5 +396,60 @@ func TestOnlyACompleteSidecarWithATargetLeavesTheView(t *testing.T) {
 	}
 	if _, err := env.Core.ReadFile(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: "._README.md"}); err != nil {
 		t.Fatalf("a sidecar from the trunk left the view: %v", err)
+	}
+}
+
+func TestFlushViewSavesOtherFilesWhenOneFails(t *testing.T) {
+	var failedRel string
+	injected := errors.New("sync failed")
+	fault := &nfsserver.FaultInjector{
+		OnSync: func(_ nfsserver.ViewID, qpath layeredfs.QualifiedPath) error {
+			if failedRel == "" {
+				failedRel = qpath.Rel
+				return injected
+			}
+			return nil
+		},
+	}
+	env := newTestEnv(t, fault)
+	capCfg := env.createViewAndExport(t, "view-partial-flush", true)
+	cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+	_, rootFH := cli.mount(capCfg.ExportPath)
+
+	files := []struct {
+		name string
+		body string
+	}{
+		{"file1.txt", "saved-one"},
+		{"file2.txt", "saved-two"},
+		{"file3.txt", "saved-three"},
+	}
+	for _, f := range files {
+		_, fh := cli.create(rootFH, f.name, 0o644, 0, [8]byte{})
+		st, n, comm, _ := cli.write(fh, 0, []byte(f.body), nfsserver.Unstable)
+		if st != nfs.NFSStatusOk || n != uint32(len(f.body)) || comm != nfsserver.Unstable {
+			t.Fatalf("UNSTABLE write %s: st=%v n=%d comm=%v", f.name, st, n, comm)
+		}
+	}
+
+	err := env.Server.FlushForCheckpoint(t.Context(), "view-partial-flush")
+	if !errors.Is(err, injected) {
+		t.Fatalf("FlushForCheckpoint err = %v, want injected flush error", err)
+	}
+	if failedRel == "" {
+		t.Fatal("expected OnSync to fail one file")
+	}
+
+	for _, f := range files {
+		if f.name == failedRel {
+			continue
+		}
+		got, rErr := env.Core.ReadFile(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: f.name})
+		if rErr != nil {
+			t.Fatalf("read %s after partial flush: %v", f.name, rErr)
+		}
+		if string(got) != f.body {
+			t.Fatalf("%s content = %q, want %q", f.name, string(got), f.body)
+		}
 	}
 }

@@ -198,7 +198,7 @@ func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *
 // settleMaterializedBranchView releases a materialized view. Nothing else holds its state, so there
 // are no recorded writers or mount to settle first.
 func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) error {
-	if err := view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention); err != nil {
+	if _, err := view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention); err != nil {
 		return err
 	}
 	return view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)

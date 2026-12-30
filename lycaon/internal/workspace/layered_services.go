@@ -198,14 +198,16 @@ func adoptClaimedView(cv *claim.ClaimedView, projectID string, coordinator *reco
 
 // settleBranchLayeredView releases a mounted branch. Its Engine is withdrawn first so nothing new
 // starts on the view, and restored if settlement fails, because the view is then still live.
-func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branchLayeredView) error {
+func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branchLayeredView, losses *releaseLosses) error {
 	if view.engine == nil {
 		return settleMaterializedBranchView(ctx, view)
 	}
 	consumer.UnregisterEngine(view.engine)
 	err := view.services.recovery.SettleRecordedWriters(ctx, view.workerID, view.viewID)
 	if err == nil {
-		err = view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention)
+		var receipt adapter.ReleaseReceipt
+		receipt, err = view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention)
+		losses.record(receipt)
 	}
 	if err == nil {
 		err = view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)

@@ -238,10 +238,11 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 // rollBackClaim releases a view its claim could not finish. A failure stays in the coordinator's
 // custody and the recovery records stay, so a retry or startup settles the same facts.
 func rollBackClaim(ctx context.Context, services *layeredServices, workerID, viewID string) error {
-	if err := services.coordinator.ReleaseWorkerView(ctx, viewID, services.retention); err != nil {
-		return err
+	receipt, err := services.coordinator.ReleaseWorkerView(ctx, viewID, services.retention)
+	if err == nil {
+		err = services.recovery.ForgetReleasedView(workerID, viewID)
 	}
-	return services.recovery.ForgetReleasedView(workerID, viewID)
+	return errors.Join(err, receipt.WriteLoss())
 }
 
 // adoptRecoveredMountedView gives a view recovery rebuilt the records a claim gives a new one: an
