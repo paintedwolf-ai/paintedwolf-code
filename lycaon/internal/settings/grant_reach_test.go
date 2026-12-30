@@ -199,14 +199,19 @@ func checkCategoryReach(
 		testutil.FailErr(t, "NewApprovalStoreAt", err)
 		_, err = store.UpsertGlobalGrant(ApprovalGrant{
 			ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategoryLocalPort, Pattern: lp.Pattern(),
-			LocalPort: lp, ProjectID: grantProjectID, ExpiresAt: &future, GrantedByPersonID: testutil.HostOwner().ID,
+			Title: "Allow local port 8080", LocalPort: lp, ProjectID: grantProjectID, ExpiresAt: &future, GrantedByPersonID: testutil.HostOwner().ID,
 		})
 		testutil.FailErr(t, "UpsertGlobalGrant local_port", err)
 		g := &RuleApprovalGate{store: store}
 		gotCovered = len(g.PortGrants("", actionProjectID)) == 1
 	case hitl.ApprovalGrantCategorySecret:
 		fp := secretmatch.SecretFingerprint("sha256:secret-fp")
-		recipients := []secretmatch.Recipient{{ID: "dest-1", Surface: secretmatch.SurfaceModel}}
+		recipients := []secretmatch.Recipient{{
+			ID:      "dest-1",
+			Label:   "Model provider",
+			Surface: secretmatch.SurfaceModel,
+			Kind:    secretmatch.DestinationModelProvider,
+		}}
 		g := &RuleApprovalGate{
 			store: &ApprovalStore{
 				global: &ApprovalConfig{
