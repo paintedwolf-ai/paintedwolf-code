@@ -67,12 +67,7 @@ describe("projectUserMessageParts", () => {
       },
     ]);
     expect(got.chips[0]).toMatchObject({ kind: "path-file", rootId: "root-app" });
-    expect(transcriptChipTarget(got.chips[0]!)).toEqual({
-      address: { kind: "exact", rootId: "root-app", path: "@app/src/a.ts" },
-      entryKind: "file",
-      startLine: undefined,
-      endLine: undefined,
-    });
+    expect(transcriptChipTarget(got.chips[0]!)).toBeNull();
     expect(
       transcriptChipTarget(got.chips[0]!, [
         { id: "root-main", path: "/repo", label: "repo", is_primary: true },

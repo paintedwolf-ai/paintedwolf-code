@@ -808,14 +808,26 @@ describe("exact file paths across Den", () => {
       }),
     );
 
-    // 5. Qualified wire path for folder itself ("@app") resolves to "." under root-app,
-    // while primary root never strips a real "@repo/" folder prefix.
+    for (const active of ["root-app", "root-main"]) {
+      for (const [path, relative] of [
+        ["@repo/ z", " z"],
+        ["@repo/@repo/ z", "@repo/ z"],
+        ["./@repo/ z", "@repo/ z"],
+        ["@repo", "."],
+      ] as const) {
+        const target = transcriptChipTarget({ ...plainProjection.chips[0]!, path, rootId: "root-main" }, twoRoots, active);
+        expect(target?.address).toEqual(exactRootAddress("root-main", relative));
+        if (relative === ".") continue;
+        await openSourceLocation({ intent: "permanent", projectId: PROJECT, address: target!.address });
+        expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({
+          rootId: "root-main", path: relative, absolutePath: `/Users/me/repo/${relative}`,
+        }));
+      }
+    }
     expect(exactAddressFromQualifiedWirePath("root-app", "@app", twoRoots)).toEqual(
       exactRootAddress("root-app", "."),
     );
-    expect(exactAddressFromQualifiedWirePath("root-main", "@repo/ z", twoRoots)).toEqual(
-      exactRootAddress("root-main", "@repo/ z"),
-    );
+    expect(exactAddressFromQualifiedWirePath("root-app", "@repo/ z", twoRoots)).toBeNull();
     expect(displaySourcePath("@app/src/a.ts")).toEqual({ kind: "display", path: "@app/src/a.ts" });
   });
 });

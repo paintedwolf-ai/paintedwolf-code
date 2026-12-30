@@ -204,33 +204,21 @@ export function displaySourcePath(path: string, activeRootId?: string): DisplayS
   return activeRootId ? { kind: "display", path, activeRootId } : { kind: "display", path };
 }
 
-/**
- * Converts a wire field documented as `@label/`-qualified for non-primary roots
- * (e.g. `MessageContentPart.path` for `path_file`/`path_folder`) into an exact
- * root address. Strips `@label/` only when it matches the label of `rootId`
- * itself and that root is non-primary.
- */
+/** Decode the locator recorded at submission. The active root may have
+ * changed since then. A literal leading @ is escaped with ./ by the host. */
 export function exactAddressFromQualifiedWirePath(
   rootId: string,
   wirePath: string,
   roots: readonly ResolveProjectRoot[],
 ): ExactRootAddress | null {
   const rid = rootId.trim();
-  if (!rid || !wirePath) return null;
-  const root = roots.find((candidate) => candidate.id === rid);
-  if (!root) return exactRootAddress(rid, wirePath);
-  const label = root.label?.trim();
-  if (!root.is_primary && label) {
-    const prefix = `@${label}/`;
-    if (wirePath.toLowerCase().startsWith(prefix.toLowerCase())) {
-      const stripped = wirePath.slice(prefix.length);
-      return exactRootAddress(rid, stripped || ".");
-    }
-    if (wirePath.toLowerCase() === `@${label.toLowerCase()}`) {
-      return exactRootAddress(rid, ".");
-    }
-  }
-  return exactRootAddress(rid, wirePath);
+  if (!rid || !wirePath.trim()) return null;
+  if (wirePath.startsWith("./@")) return exactRootAddress(rid, wirePath.slice(2));
+  if (!wirePath.startsWith("@")) return exactRootAddress(rid, wirePath);
+  const qualified = splitQualifiedRootPath(wirePath);
+  const label = roots.find((root) => root.id === rid)?.label;
+  if (!qualified || !label || label.toLowerCase() !== qualified.label.toLowerCase()) return null;
+  return exactRootAddress(rid, qualified.rest || ".");
 }
 
 /** Resolves an exact root-relative path under a known root without trimming or `@label` parsing. */
