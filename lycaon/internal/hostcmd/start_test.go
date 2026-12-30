@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -56,7 +57,7 @@ func TestPrepareStartChecksAuthorityAndReachedExecutables(t *testing.T) {
 			}
 			got, err := req.PrepareStart(ctx)
 			if tc.ready {
-				if !called || got != want || err != nil {
+				if !called || !reflect.DeepEqual(got, want) || err != nil {
 					t.Fatalf("preparation called=%v, source=%+v, err=%v", called, got, err)
 				}
 			} else if called || err == nil || tc.refuse != nil && !errors.Is(err, tc.refuse) {

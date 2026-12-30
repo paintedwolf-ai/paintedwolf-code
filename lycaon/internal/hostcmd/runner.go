@@ -30,9 +30,24 @@ type Request struct {
 	BeforeStart func(context.Context) (SourceIdentity, error)
 }
 
+// WatchEpochSnapshot carries a root's watch boot identity and epoch counter.
+type WatchEpochSnapshot struct {
+	BootID string
+	Value  uint64
+}
+
+// VerificationStartSnapshot captures a worker tracker's scope generations and
+// watch epochs when a verification check begins.
+type VerificationStartSnapshot struct {
+	ScopeSourceGeneration uint64
+	RootSourceGenerations map[string]uint64
+	RootWatchEpochs       map[string]WatchEpochSnapshot
+}
+
 // SourceIdentity states the verification inputs as prepared for launch.
 type SourceIdentity struct {
 	Revision, RootDigest string
+	VerificationStart    VerificationStartSnapshot
 }
 
 // StageResult is one stage outcome in the tool-visible JSON envelope.
