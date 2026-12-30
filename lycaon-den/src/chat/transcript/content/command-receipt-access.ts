@@ -142,7 +142,6 @@ export async function openCommandReceiptAccess(options: {
     return row && { ...row, index: start + local };
   };
   const read = async (index: number, signal: AbortSignal) => {
-    const askedAt = ++updateOrder;
     const { at, local, start } = locate(index);
     const segment = segments()[at]!;
     const window = { offset: local, limit: COMMAND_RECEIPT_VIEWPORT_ROWS };
@@ -153,6 +152,7 @@ export async function openCommandReceiptAccess(options: {
     } catch (cause) {
       if (!changed(cause)) throw cause;
       // An unpinned read cannot be refused and carries the revision it read.
+      const askedAt = ++updateOrder;
       page = await fetchPage(segment.scopes, window, signal);
       adopt(at, page, askedAt);
     }

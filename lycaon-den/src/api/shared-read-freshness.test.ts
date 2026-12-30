@@ -3,11 +3,21 @@ import { createLycaonClient } from "./client-impl.ts";
 import { subscribeEvents } from "./events.ts";
 import { lycaonJson } from "./http.ts";
 import { wireProject } from "./mocks/project-fixture.ts";
+import { observeSourceOperationCompletion } from "./source-operation-completion.ts";
 import { createAppStore } from "../store/app-state.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import { noticeScopeKey } from "../notices/notice-scope.ts";
 import { createProjectsStore } from "../store/projects-store.ts";
-import type { FolderDetect, Project, ProjectEvent } from "./types.ts";
+import { connectionServicesFixture } from "../test/connection-services-fixture.ts";
+import {
+  bindAppConnection,
+  disconnectAppBackend,
+  subscribeProjectEvents,
+} from "../platform/connection/app-connection.ts";
+import { setBackendConnection } from "../platform/connection/backend.ts";
+import { bindCreatedSession, enrichCreatedSession, resumeChatSession } from "../chat/session/session-lifecycle.ts";
+import { clearSessionChatCacheForTests } from "../chat/session/session-chat-cache.ts";
+import type { FolderDetect, Project, ProjectEvent, Session } from "./types.ts";
 
 function makeRoot(id: string): Project["roots"][number] {
   return {
@@ -35,7 +45,10 @@ function makeProject(
 }
 
 describe("connection-scoped shared read freshness", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    clearSessionChatCacheForTests();
+    vi.unstubAllGlobals();
+  });
 
   it("prevents stale pre-detach GET from clobbering roots when client A reads, client B mutates, and client A refreshes", async () => {
     const r1 = makeRoot("r1");
@@ -883,5 +896,318 @@ describe("connection-scoped shared read freshness", () => {
     } finally {
       registerNoticePublisher(null);
     }
+  });
+
+  it("repeats a signaled unshared read when overtaken by a write and stops repeating if aborted", async () => {
+    const before = makeProject("p1", [makeRoot("r1")], null, 1);
+    const after = makeProject("p1", [], null, 2);
+    let releaseFirst!: (res: Response) => void;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p1" && method === "GET") {
+        getCalls++;
+        if (getCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+        }
+        return new Response(JSON.stringify(after), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const client = createLycaonClient(conn);
+    const ac = new AbortController();
+    const signaledRead = lycaonJson<Project>(conn, "/v1/projects/p1", { signal: ac.signal });
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
+
+    await client.detachProjectRoot("p1", "r1");
+    releaseFirst(new Response(JSON.stringify(before), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    const result = await signaledRead;
+    expect(getCalls).toBe(2);
+    expect(result.roots).toEqual([]);
+  });
+
+  it("fires one-time effects only once per connection across two subscriptions", async () => {
+    const appStore = createAppStore();
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    const scanListener = vi.fn();
+    const unsubScan = appStore.subscribeCodeScans(scanListener);
+    try {
+      const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+      const sessionId = "sess-two-subs";
+      const errEvent = {
+        v: 1,
+        event_id: "evt-err-conn-1",
+        cursor: "cur-1",
+        entity_revision: 1,
+        topic: "session",
+        published_at: "2026-12-26T00:00:01Z",
+        scope: { kind: "session", project_id: "p1", session_id: sessionId },
+        data: {
+          id: sessionId,
+          project_id: "p1",
+          action: "updated",
+          status: "idle",
+          host_error: { code: "provider_error", message: "Upstream error", retryable: true },
+        },
+      };
+      const scanEvent = {
+        v: 1,
+        event_id: "evt-scan-conn-1",
+        cursor: "cur-2",
+        topic: "scan",
+        published_at: "2026-12-26T00:00:02Z",
+        scope: { kind: "project", project_id: "p1" },
+        data: {
+          scan_id: "scan-1",
+          project_id: "p1",
+          status: "completed",
+          summary: "done",
+        },
+      };
+      const opEvent = {
+        v: 1,
+        event_id: "evt-op-conn-1",
+        cursor: "cur-3",
+        topic: "source_operation",
+        published_at: "2026-12-26T00:00:03Z",
+        scope: { kind: "project", project_id: "p1" },
+        data: {
+          project_id: "p1",
+          operation: {
+            operation_id: "op-once-1",
+            kind: "delete",
+            state: "completed",
+            complete: true,
+          },
+        },
+      };
+      const makeConnect = () => async function* (_c: unknown, _p: string, signal: AbortSignal) {
+        yield { comment: "connected" };
+        yield { data: JSON.stringify(errEvent) };
+        yield { data: JSON.stringify(scanEvent) };
+        yield { data: JSON.stringify(opEvent) };
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      };
+
+      const obs1 = observeSourceOperationCompletion(conn, "p1", "op-once-1");
+      const sub1 = subscribeEvents(conn, "p1", {}, {
+        appStore,
+        storeActions: appStore.actions,
+        connect: makeConnect(),
+      });
+      await obs1.result;
+      await vi.waitFor(() => expect(scanListener).toHaveBeenCalledTimes(1));
+      const noticeKey = noticeScopeKey({ kind: "session", projectId: "p1", sessionId });
+      expect(notices.index().get(noticeKey)?.[0]?.repeats ?? 1).toBe(1);
+      await sub1.close();
+
+      // Second subscription on the same BackendConnection replays the same event IDs.
+      let obs2Settled = false;
+      const obs2 = observeSourceOperationCompletion(conn, "p1", "op-once-1");
+      void obs2.result.then(() => { obs2Settled = true; });
+      let replayDone = false;
+      const sentinelEvent = {
+        v: 1,
+        event_id: "evt-sentinel-conn-2",
+        cursor: "cur-4",
+        topic: "providers",
+        published_at: "2026-12-26T00:00:04Z",
+        scope: { kind: "device" },
+        data: { provider_id: "prov-1", action: "updated" },
+      };
+      const sub2 = subscribeEvents(conn, "p1", {
+        providers: () => { replayDone = true; },
+      }, {
+        appStore,
+        storeActions: appStore.actions,
+        connect: async function* (_c, _p, signal) {
+          yield { comment: "connected" };
+          yield { data: JSON.stringify(errEvent) };
+          yield { data: JSON.stringify(scanEvent) };
+          yield { data: JSON.stringify(opEvent) };
+          yield { data: JSON.stringify(sentinelEvent) };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+      await vi.waitFor(() => expect(replayDone).toBe(true));
+      expect(notices.index().get(noticeKey)?.[0]?.repeats ?? 1).toBe(1);
+      expect(scanListener).toHaveBeenCalledTimes(1);
+      expect(obs2Settled).toBe(false);
+      obs2.close();
+      await sub2.close();
+    } finally {
+      unsubScan();
+      registerNoticePublisher(null);
+    }
+  });
+
+  const runRealBootstrapReplayScenario = async (mode: "normal" | "transcript-throws" | "switch-away") => {
+    clearSessionChatCacheForTests();
+    const encoder = new TextEncoder();
+    const sessionA: Session = {
+      mode: "agent",
+      started: true,
+      root_session_id: "sess-a",
+      id: "sess-a",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "p1",
+      posture: "build",
+      status: "idle",
+      workspace_path: "/tmp/p1",
+      created_at: "2026-12-26T00:00:00Z",
+      activity_at: "2026-12-26T00:00:00Z",
+      updated_at: "2026-12-26T00:00:00Z",
+    };
+    const sessionB: Session = { ...sessionA, id: "sess-b", root_session_id: "sess-b" };
+    const liveWorkerEvent = {
+      v: 1,
+      event_id: `evt-worker-live-${mode}`,
+      cursor: "cur-2",
+      topic: "worker",
+      published_at: "2026-12-26T00:00:02Z",
+      scope: { kind: "session", project_id: "p1", session_id: "sess-a" },
+      data: {
+        worker_id: "w-live",
+        parent_session_id: "sess-a",
+        project_id: "p1",
+        label: "Live worker",
+        status: "running",
+        round: 1,
+      },
+    };
+    const bootstrapPayload = {
+      event_cursor: "cur-1",
+      session: sessionA,
+      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: "sess-a", active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+    };
+
+    const appStore = createAppStore();
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: `tok-${mode}` };
+
+    const sseAfterCursors: Array<string | null> = [];
+    let releaseBootstrap: ((res: Response) => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/v1/events") {
+        const after = url.searchParams.get("after");
+        sseAfterCursors.push(after);
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(": connected\n\n"));
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(liveWorkerEvent)}\n\n`));
+            init?.signal?.addEventListener("abort", () => {
+              try { controller.close(); } catch { /* closed */ }
+            }, { once: true });
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      if (url.pathname === "/v1/sessions/sess-a/bootstrap") {
+        return new Promise<Response>((resolve) => { releaseBootstrap = resolve; });
+      }
+      if (url.pathname === "/v1/sessions/sess-a/workflow-runs") {
+        if (mode === "transcript-throws") {
+          return new Response(JSON.stringify({ code: "internal_error", message: "boom" }), { status: 500 });
+        }
+        if (mode === "switch-away") {
+          appStore.actions.setCurrentSession(sessionB);
+        }
+        return new Response(JSON.stringify({ runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.pathname === "/v1/sessions/sess-a/workflow/active") {
+        return new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 });
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }));
+
+    const binding = bindAppConnection(connectionServicesFixture({ app: appStore }));
+    setBackendConnection(conn);
+    const client = createLycaonClient(conn);
+    bindCreatedSession(appStore, sessionA);
+    subscribeProjectEvents(appStore, "p1");
+
+    try {
+      // Wait for live worker event to arrive BEFORE the older bootstrap resolves.
+      await vi.waitFor(() => expect(appStore.state.workers.map((w) => w.id)).toEqual(["w-live"]));
+
+      const startPromise = mode === "normal"
+        ? enrichCreatedSession(appStore, client, "sess-a", [], { projectId: "p1" })
+        : resumeChatSession(appStore, client, "sess-a", [], undefined, { projectId: "p1" });
+      await vi.waitFor(() => expect(releaseBootstrap).toBeTypeOf("function"));
+
+      releaseBootstrap!(new Response(JSON.stringify(bootstrapPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }));
+
+      if (mode === "transcript-throws") {
+        await expect(startPromise).rejects.toThrow();
+      } else {
+        await startPromise;
+      }
+
+      if (mode === "switch-away") {
+        // Switch back to chat A after the superseded hydrate exited.
+        appStore.actions.setCurrentSession(sessionA);
+      }
+
+      // Real replay from cur-1 must run on EVERY exit and restore w-live.
+      await vi.waitFor(() => expect(sseAfterCursors).toContain("cur-1"));
+      await vi.waitFor(() => expect(appStore.state.workers.map((w) => w.id)).toEqual(["w-live"]));
+    } finally {
+      disconnectAppBackend();
+      binding.dispose();
+    }
+  };
+
+  it("replays newer worker state after real bootstrap install on normal completion", async () => {
+    await runRealBootstrapReplayScenario("normal");
+  });
+
+  it("replays newer worker state after real bootstrap install when transcript hydration fails", async () => {
+    await runRealBootstrapReplayScenario("transcript-throws");
+  });
+
+  it("replays newer worker state after real bootstrap install when switching to another chat and back", async () => {
+    await runRealBootstrapReplayScenario("switch-away");
   });
 });

@@ -316,8 +316,14 @@ export type AppStoreActions = {
   markSessionArchived: (sessionId: string, archived: boolean) => void;
   applySessionMode: (sessionId: string, projection: import("../chat/session/session-mode-projection.ts").SessionModeProjection) => void;
   mergeSession: (event: SessionStatePatch) => void;
-  updateWorker: (event: WorkerEvent & Pick<WorkerTask, "project_id">) => void;
-  addCodeScan: (event: CodeScanEvent) => void;
+  updateWorker: (
+    event: WorkerEvent & Pick<WorkerTask, "project_id">,
+    opts?: { notifyRoundCompleted?: boolean },
+  ) => void;
+  addCodeScan: (
+    event: CodeScanEvent,
+    opts?: { notifyListeners?: boolean },
+  ) => void;
   clearLatestCodeScan: () => void;
   setLLMCallStatus: (event: LLMCallEvent) => void;
   setActivity: (event: ActivityEvent) => void;

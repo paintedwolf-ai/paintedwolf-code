@@ -229,6 +229,8 @@ describe("lycaonJson", () => {
 		await Promise.all([
 			lycaonJson(conn, "/v1/projects/p1", { method: "PATCH" }),
 			lycaonJson(conn, "/v1/projects/p1", { method: "PATCH" }),
+    ]);
+    await Promise.all([
       lycaonJson(conn, "/v1/projects/p1", { signal: new AbortController().signal }),
       lycaonJson(conn, "/v1/projects/p1", { signal: new AbortController().signal }),
     ]);

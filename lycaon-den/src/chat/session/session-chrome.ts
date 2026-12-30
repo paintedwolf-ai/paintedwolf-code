@@ -14,7 +14,10 @@ import {
 } from "../visual/preview-store.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { Session, SessionBootstrap } from "../../api/types.ts";
-import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
+import {
+  noticeReporterFor,
+  resumeProjectEventsAfter,
+} from "../../platform/connection/app-connection.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
 import type { ContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 
@@ -63,6 +66,9 @@ function reportAuxiliaryChromeError(session: Session, err: unknown): void {
   noticeReporterFor(sessionScope(session.project_id, session.id)).reportError(err);
 }
 
+const latestReplayTokenByStore = new WeakMap<AppStore, number>();
+let bootstrapInstallSerial = 0;
+
 /** Install store-backed bootstrap slices and return the resulting view epoch. */
 export function installSessionBootstrapChrome(
   appStore: AppStore,
@@ -75,6 +81,48 @@ export function installSessionBootstrapChrome(
   appStore.actions.installSessionBootstrap(bootstrap, session, continuationFetch);
   hydrationFor(appStore, session.id).hydrated = true;
   return appStore.state.sessionViewEpoch;
+}
+
+/**
+ * Installs a bootstrap snapshot, runs `hydrate`, and guarantees cursor replay
+ * on every exit unless a later-installed bootstrap for the same store has
+ * already replayed from its own cursor.
+ */
+export async function applySessionBootstrapWithReplay<T>(
+  appStore: AppStore,
+  bootstrap: SessionBootstrap,
+  opts: {
+    session?: Session;
+    continuationFetch?: ContinuationSnapshotFetch;
+    resumeEvents?: boolean;
+    resumeAfter?: (cursor: string) => void;
+    hydrate: (epoch: number) => Promise<T>;
+  },
+): Promise<T> {
+  const installToken = ++bootstrapInstallSerial;
+  let epoch: number;
+  try {
+    epoch = installSessionBootstrapChrome(
+      appStore,
+      bootstrap,
+      opts.session ?? bootstrap.session,
+      opts.continuationFetch,
+    );
+  } finally {
+    opts.continuationFetch?.finish();
+  }
+  try {
+    return await opts.hydrate(epoch);
+  } finally {
+    if (
+      opts.resumeEvents !== false &&
+      bootstrap.event_cursor &&
+      (latestReplayTokenByStore.get(appStore) ?? 0) < installToken
+    ) {
+      latestReplayTokenByStore.set(appStore, installToken);
+      (opts.resumeAfter ?? resumeProjectEventsAfter)(bootstrap.event_cursor);
+    }
+  }
 }
 
 /** Apply auxiliary process and preview mirrors without blocking transcript hydration. */

@@ -364,6 +364,25 @@ export function evictSharedReads(connection: BackendConnection): void {
   sharedReads.get(connection)?.clear();
 }
 
+async function runRead<T>(
+  connection: BackendConnection,
+  path: string,
+  fetchInit: RequestInit,
+): Promise<T> {
+  for (let retries = 0; ; retries++) {
+    fetchInit.signal?.throwIfAborted();
+    const writeGeneration = connectionWriteGenerations.get(connection) ?? 0;
+    const result = await fetchJson<T>(connection, path, fetchInit);
+    fetchInit.signal?.throwIfAborted();
+    if (
+      retries >= MAX_SHARED_READ_WRITE_RETRIES ||
+      (connectionWriteGenerations.get(connection) ?? 0) === writeGeneration
+    ) {
+      return result;
+    }
+  }
+}
+
 /** Shares concurrent GET parsing per connection without caching settled responses. */
 export async function lycaonJson<T>(
   connection: BackendConnection,
@@ -381,7 +400,7 @@ export async function lycaonJson<T>(
     // Cancellation affects only this caller, never the shared in-flight read.
     const pending = inFlightJson?.get(path);
     if (pending) return structuredClone(await raceAbort(pending, fetchInit.signal)) as T;
-    return fetchJson<T>(connection, path, fetchInit);
+    return runRead<T>(connection, path, fetchInit);
   }
 
   if (!inFlightJson) {
@@ -391,25 +410,13 @@ export async function lycaonJson<T>(
   if (bypassSharedRead) {
     // Evict superseded pre-boundary flights; a signal-free fresh read enters the table so later readers join it.
     inFlightJson.delete(path);
-    if (fetchInit.signal) return fetchJson<T>(connection, path, fetchInit);
+    if (fetchInit.signal) return runRead<T>(connection, path, fetchInit);
   } else {
     const pending = inFlightJson.get(path);
     if (pending) return structuredClone(await pending) as T;
   }
 
-  const runRead = async (): Promise<unknown> => {
-    for (let retries = 0; ; retries++) {
-      const writeGeneration = connectionWriteGenerations.get(connection) ?? 0;
-      const result = await fetchJson<unknown>(connection, path, fetchInit);
-      if (
-        retries >= MAX_SHARED_READ_WRITE_RETRIES ||
-        (connectionWriteGenerations.get(connection) ?? 0) === writeGeneration
-      ) {
-        return result;
-      }
-    }
-  };
-  const request = runRead();
+  const request = runRead<unknown>(connection, path, fetchInit);
   inFlightJson.set(path, request);
   try {
     return structuredClone(await request) as T;
