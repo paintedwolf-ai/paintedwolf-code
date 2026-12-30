@@ -33,18 +33,6 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 	if err != nil {
 		return workerrecords.ResultSource{}, err
 	}
-	return s.handleForRef(ctx, checkpoints, actor, ref)
-}
-
-func (s *Service) handleAnyState(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, resultID string) (workerrecords.ResultSource, error) {
-	ref, err := s.records.ResultAnyState(ctx, actor, resultID)
-	if err != nil {
-		return workerrecords.ResultSource{}, err
-	}
-	return s.handleForRef(ctx, checkpoints, actor, ref)
-}
-
-func (s *Service) handleForRef(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, ref workerrecords.ResultRef) (workerrecords.ResultSource, error) {
 	rounds, err := s.records.Rounds(ctx, actor, ref.WorkerID)
 	if err != nil {
 		return workerrecords.ResultSource{}, err

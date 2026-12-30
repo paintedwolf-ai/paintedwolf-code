@@ -31,13 +31,13 @@ func TestFromRowRejectsMalformedWorkspaceRootsJSON(t *testing.T) {
 		`[{"id":"a","path":"relative","is_primary":true}]`,
 		`[{"id":"a","path":"/a"}]`, `[{"id":"a","path":"/a","is_primary":true},{"id":"a","path":"/b"}]`,
 	} {
-		job := db.WorkerJobs{ID: "job-invalid", WorkspaceRootsJson: raw, ParentSessionID: db.NullString("owner")}
+		job := db.WorkerJobs{ID: "job-invalid", WorkspaceRootsJson: raw, ParentSessionID: db.NullString("parent-chat")}
 		if task, err := reader.ForClaim(ctx, sqlDB, job); !errors.Is(err, ErrUnreadableAssignment) || task != nil {
 			t.Fatalf("invalid folders %s allowed a fallback task: %+v, %v", raw, task, err)
 		}
 		task, err := reader.FromRow(ctx, sqlDB, job)
 		stop, damaged, err := ReadableForStop(task, err)
-		if err != nil || !damaged || stop == nil || stop.ID != job.ID || stop.ParentSessionID != "owner" {
+		if err != nil || !damaged || stop == nil || stop.ID != job.ID || stop.ParentSessionID != "parent-chat" {
 			t.Fatalf("job with invalid folders %s cannot be stopped: %+v, %v", raw, stop, err)
 		}
 	}

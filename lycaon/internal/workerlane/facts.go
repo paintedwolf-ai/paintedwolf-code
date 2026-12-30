@@ -200,7 +200,7 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 		return nil
 	}
 	f.BaseResultID = baseResultID
-	ref, err := s.records.ResultAnyState(ctx, actor, baseResultID)
+	ref, err := s.records.Result(ctx, actor, baseResultID)
 	if err != nil {
 		f.BaseState = BaseStateUnknown
 		f.BaseUnknownReason = err.Error()
@@ -265,7 +265,7 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 // loadBaseCheckpoint fetches and verifies the checkpoint of an open or shelved
 // base result. Callers only invoke it when HasUnlandedBase() is true.
 func (s *Service) loadBaseCheckpoint(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, f *Facts) error {
-	h, err := s.handleAnyState(ctx, checkpoints, actor, f.BaseResultID)
+	h, err := s.Handle(ctx, checkpoints, actor, f.BaseResultID)
 	if err != nil {
 		return err
 	}

@@ -49,7 +49,7 @@ func (p *PromotionStore) ReclaimExpiredMergeApply(ctx context.Context, jobID str
 	return p.store.ReclaimExpiredMergeApply(ctx, jobID)
 }
 
-// MergeApplyLapsed reports whether the job's merge lost its owner.
+// MergeApplyLapsed reports whether the merge lease expired.
 func (p *PromotionStore) MergeApplyLapsed(ctx context.Context, jobID string) (bool, error) {
 	if p == nil || p.store == nil {
 		return false, fmt.Errorf("promotion store not configured")

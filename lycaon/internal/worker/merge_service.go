@@ -41,7 +41,7 @@ type MergeStore interface {
 	RenewMergeApply(ctx context.Context, jobID, claimToken string) (bool, error)
 	ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error
 	ReclaimExpiredMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
-	// MergeApplyLapsed reports whether the job's merge lost its owner.
+	// MergeApplyLapsed reports whether the merge lease expired.
 	MergeApplyLapsed(ctx context.Context, jobID string) (bool, error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
