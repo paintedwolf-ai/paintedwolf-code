@@ -175,7 +175,13 @@ def refresh() -> int:
         from concurrent.futures import ThreadPoolExecutor
 
         def _fetch_one(ident: str) -> tuple[str, dict]:
-            return ident, json.loads(fetch(f"ID/{ident}"))
+            entry = json.loads(fetch(f"ID/{ident}"))
+            if not isinstance(entry, dict) or entry.get("id") != ident:
+                raise ValueError(
+                    f"vendor-vulndb: fetched advisory id {entry.get('id') if isinstance(entry, dict) else type(entry).__name__!r} "
+                    f"does not match requested {ident!r}"
+                )
+            return ident, entry
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             for ident, entry in pool.map(_fetch_one, to_fetch):
@@ -277,6 +283,13 @@ def check() -> int:
     missing = sorted(i for i in ids if not (VENDOR / "ID" / f"{i}.json").is_file())
     if missing:
         print(f"vendor-vulndb: index references absent entries: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    if pin.get("covered_modules") != len(covered) or pin.get("entries") != len(ids):
+        print(
+            f"vendor-vulndb: pin counts (covered_modules={pin.get('covered_modules')}, entries={pin.get('entries')}) "
+            f"differ from vendored index (covered_modules={len(covered)}, entries={len(ids)})",
+            file=sys.stderr,
+        )
         return 1
     print(f"vendor-vulndb: {len(ids)} entries pinned at {pin.get('database_modified', 'unknown')}")
     return 0

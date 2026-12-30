@@ -242,7 +242,8 @@ e2e_docker_teardown_project() {
   local projects_dir persisted rc=0
   [[ -n "${compose_file}" && -n "${project}" ]] || return 0
   if ! command -v docker >/dev/null 2>&1; then
-    return 0
+    echo "error: e2e-docker-teardown cannot stop project=${project} (docker unavailable); keeping project record" >&2
+    return 1
   fi
   echo "e2e-docker-teardown: project=${project}" >&2
   docker compose -f "${compose_file}" -p "${project}" down -v --remove-orphans || rc=$?

@@ -575,6 +575,25 @@ class AdmissionTests(unittest.TestCase):
             self.assertIn('ID/GO-2026-0001', fetched)
             self.assertEqual(json.loads(kept.read_text()), unchanged)
 
+            # Mismatched pin counts must fail check() even when tree_sha256 matches.
+            pin_data = json.loads(pin.read_text())
+            for bad_field, bad_val in (('entries', 999), ('covered_modules', 999)):
+                with self.subTest(bad_field=bad_field):
+                    pin.write_text(json.dumps({**pin_data, bad_field: bad_val}))
+                    with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin):
+                        self.assertEqual(module.check(), 1)
+            pin.write_text(json.dumps(pin_data))
+
+            # Mismatched fetched advisory id must raise and preserve existing snapshot and pin.
+            bad_responses = {**responses, 'ID/GO-2026-0003': {'id': 'GO-9999-9999', 'modified': '2026-12-01T00:00:00Z', 'summary': 'wrong'}}
+            before_pin = pin.read_text()
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(bad_responses[ep]).encode()):
+                with self.assertRaises(ValueError):
+                    module.refresh()
+            self.assertEqual(pin.read_text(), before_pin)
+            self.assertEqual(json.loads((db / 'ID/GO-2026-0003.json').read_text())['id'], 'GO-2026-0003')
+
     def test_vendor_vulndb_persistent_fetch_and_error_paths(self):
         import gzip
         import http.client
