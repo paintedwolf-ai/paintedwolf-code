@@ -1063,6 +1063,36 @@ func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expi
 	return items, nil
 }
 
+const listKeptWorkerWorkspaces = `-- name: ListKeptWorkerWorkspaces :many
+SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_relpath ORDER BY ordinal DESC, id) AS place
+    FROM worker_kept_workspaces
+) AS ranked WHERE place = 1 ORDER BY id
+`
+
+func (q *Queries) ListKeptWorkerWorkspaces(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listKeptWorkerWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLandableOverlayWorkerJobs = `-- name: ListLandableOverlayWorkerJobs :many
 SELECT id, parent_session_id FROM landable_worker_overlays
 ORDER BY created_at, id
@@ -2067,6 +2097,41 @@ func (q *Queries) ListWorkerJobsForBranchRetention(ctx context.Context) ([]ListW
 	return items, nil
 }
 
+const listWorkerJobsKeptInWorkspace = `-- name: ListWorkerJobsKeptInWorkspace :many
+SELECT id, ordinal, worker_id FROM worker_kept_workspaces
+WHERE workspace_relpath = CAST(?1 AS TEXT)
+ORDER BY ordinal DESC, id
+`
+
+type ListWorkerJobsKeptInWorkspaceRow struct {
+	ID       string         `json:"id"`
+	Ordinal  sql.NullInt64  `json:"ordinal"`
+	WorkerID sql.NullString `json:"worker_id"`
+}
+
+func (q *Queries) ListWorkerJobsKeptInWorkspace(ctx context.Context, workspaceRelpath string) ([]ListWorkerJobsKeptInWorkspaceRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsKeptInWorkspace, workspaceRelpath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerJobsKeptInWorkspaceRow
+	for rows.Next() {
+		var i ListWorkerJobsKeptInWorkspaceRow
+		if err := rows.Scan(&i.ID, &i.Ordinal, &i.WorkerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkerJobsWithChangesInWorkspace = `-- name: ListWorkerJobsWithChangesInWorkspace :many
 SELECT id FROM worker_jobs
 WHERE status IN (
@@ -2687,6 +2752,19 @@ type SetWorkerJobWorkspaceParams struct {
 // A losing claim returns zero rows.
 func (q *Queries) SetWorkerJobWorkspace(ctx context.Context, arg SetWorkerJobWorkspaceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setWorkerJobWorkspace, arg.WorkspaceRelpath, arg.WorkspaceBaselineID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const settleWorkerJobKeptInWorkspace = `-- name: SettleWorkerJobKeptInWorkspace :execrows
+UPDATE worker_jobs SET merge_status = 'pending'
+WHERE worker_jobs.id = ?1 AND worker_jobs.id IN (SELECT k.id FROM worker_kept_workspaces k)
+`
+
+func (q *Queries) SettleWorkerJobKeptInWorkspace(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleWorkerJobKeptInWorkspace, id)
 	if err != nil {
 		return 0, err
 	}

@@ -115,19 +115,19 @@ WHERE job_id = sqlc.arg(job_id) AND EXISTS (
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE job_id = ?;
 

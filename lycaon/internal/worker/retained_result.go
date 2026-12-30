@@ -51,6 +51,7 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 
 func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
 	if notice := k.recoveryNotice(); notice != "" {
+		result.UnsavedChanges = notice
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 	}
 }

@@ -240,7 +240,7 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok, err := q.reads.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readTaskForStop(context.WithoutCancel(ctx), q.reads, jobID)
 	if err != nil {
 		return err
 	}
@@ -259,13 +259,17 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	if !requested {
 		return nil
 	}
-	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok, err = q.reads.ReadTask(context.WithoutCancel(ctx), jobID)
-	if err != nil {
-		return err
-	}
-	if err == nil && task.ChildSessionID == "" && !task.Status.IsStartedUnsettled() {
+	// A pending task may have been claimed while the fence was written.
+	// On a failed read still interrupt execution, then report both errors.
+	task, ok, err = readTaskForStop(context.WithoutCancel(ctx), q.reads, jobID)
+	if err == nil && (!ok || task.ChildSessionID == "" && !task.Status.IsStartedUnsettled()) {
 		return nil
+	}
+	q.mu.Lock()
+	onCancel := q.onRunningCancel
+	q.mu.Unlock()
+	if onCancel == nil {
+		return err
 	}
 	return errors.Join(err, onCancel(ctx, jobID))
 }

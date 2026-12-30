@@ -197,6 +197,9 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		}
 		damage = append(damage, err)
 	}
+	if task.Status.IsUnsuccessful() && task.MergeStatus == api.WorkerMergeStatusAborted && task.Result != nil && task.Result.UnsavedChanges != "" {
+		task.KeptWorkspace = task.WorkspaceRoot
+	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
 	}

@@ -55,7 +55,7 @@ func stoppableTaskView(task *jobstate.StoppableTask) *api.WorkerTask {
 		Attempt:               task.Attempt,
 		WorkspacePath:         task.WorkspacePath,
 		WorkspaceRootID:       task.WorkspaceRootID,
-		WorkspaceRoot:         task.WorkspaceRoot,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: task.WorkspaceRoot},
 		WorkspaceBaselinePath: task.WorkspaceBaselinePath,
 		WorkspaceOverlayPath:  task.WorkspaceOverlayPath,
 		OverlayID:             task.OverlayID,
