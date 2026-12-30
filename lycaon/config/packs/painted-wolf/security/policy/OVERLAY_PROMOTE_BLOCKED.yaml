@@ -12,10 +12,10 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:overlay_promote
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is kept. Landing is blocked.'
 what: 'The worker result is saved but could not be landed.'
-cause: '{% if paintedwolf.rejection_reason == "transaction_unfinished" %}An earlier landing still needs recovery.{% elif paintedwolf.rejection_reason == "unknown_spelling" %}Two destination names may refer to the same file.{% elif paintedwolf.rejection_reason == "git_boundary" %}Git could not connect the worker commits to the destination history.{% else %}The destination could not accept this result.{% endif %}'
+cause: 'The destination is not ready{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
 why: 'Landing now could overwrite changes or leave the project inconsistent.'
-fix: '{% if paintedwolf.rejection_reason == "transaction_unfinished" %}Let recovery finish. If it cannot finish, ask the user for help restoring the landing journal.{% elif paintedwolf.rejection_reason == "unknown_spelling" %}Resolve the ambiguous names in the destination folder before landing.{% elif paintedwolf.rejection_reason == "git_boundary" %}Ask the user to check the destination repository and restore missing history before landing.{% else %}Check the destination before landing again.{% endif %} {{ paintedwolf.next_steps }}'
-instead: 'Keep the saved result until the destination is ready.'
+fix: 'Keep the result and resolve the block before landing again. {{ paintedwolf.next_steps }}'
+instead: 'If the block needs attention, tell the user what prevented landing.'
 x-paintedwolf-scenarios:
   - id: transaction_unfinished
     vars:
