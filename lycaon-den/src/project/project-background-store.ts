@@ -48,6 +48,7 @@ type PendingProcessDelta = {
   exit_code?: number;
   termination_reason?: ProjectBackgroundProcess["termination_reason"];
   ended?: boolean;
+  endedAt?: string;
 };
 
 type ProjectState = {
@@ -87,6 +88,10 @@ type ProjectState = {
   stoppingIds: Set<string>;
   stopErrors: Map<string, string>;
   sessionPatches: Map<string, SessionPatchEntry>;
+  /** Process IDs whose "started" event arrived before hydration (not part of summary fallback). */
+  preHydrationStartedIds: Set<string>;
+  /** Monotonic millisecond clock for synthetic ended_at timestamps on ended events lacking one. */
+  lastSyntheticEndMs: number;
 };
 
 const MAX_RECENTLY_ENDED = 32;
@@ -156,6 +161,8 @@ function state(projectId: string): ProjectState {
       stoppingIds: new Set(),
       stopErrors: new Map(),
       sessionPatches: new Map(),
+      preHydrationStartedIds: new Set(),
+      lastSyntheticEndMs: 0,
     };
     states.set(projectId, found);
   }
@@ -172,9 +179,16 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void
   map.set(key, value);
 }
 
+function nextMonotonicEndIso(s: ProjectState): string {
+  const nextMs = Math.max(Date.now(), s.lastSyntheticEndMs + 1);
+  s.lastSyntheticEndMs = nextMs;
+  return new Date(nextMs).toISOString();
+}
+
 function mergePendingDelta(
   prev: PendingProcessDelta | undefined,
   event: ProjectBackgroundEvent,
+  s: ProjectState,
 ): PendingProcessDelta {
   const sessionId = event.session_id.trim() || prev?.sessionId;
   const next: PendingProcessDelta = {
@@ -189,10 +203,12 @@ function mergePendingDelta(
       next.hasLiveness = true;
     }
     next.ended = false;
+    next.endedAt = undefined;
   } else {
     next.liveness = undefined;
     next.hasLiveness = true;
     if (event.action === "ended") next.ended = true;
+    next.endedAt = prev?.endedAt ?? nextMonotonicEndIso(s);
   }
   if (event.ports !== undefined) {
     next.ports = event.ports;
@@ -215,11 +231,13 @@ function applyPendingDeltaToProcess(
   const liveness = running
     ? (delta.hasLiveness ? delta.liveness : base.liveness)
     : undefined;
+  const endedAt = !running ? (base.ended_at ?? delta.endedAt) : undefined;
   return {
     ...base,
     running,
     liveness,
     ports: delta.ports ?? base.ports,
+    ...(endedAt !== undefined ? { ended_at: endedAt } : {}),
     ...(delta.exit_code !== undefined ? { exit_code: delta.exit_code } : {}),
     ...(delta.termination_reason !== undefined
       ? { termination_reason: delta.termination_reason }
@@ -349,6 +367,9 @@ function applyEventToState(
   if (!procId) return false;
   if (event.revision <= (s.revisions.get(procId) ?? s.floor)) return false;
   s.revisions.set(procId, event.revision);
+  if (!s.hydrated && event.action === "started") {
+    s.preHydrationStartedIds.add(procId);
+  }
 
   const existing = s.processes.get(procId);
   let nextProc: ProjectBackgroundProcess | undefined = event.process;
@@ -360,11 +381,16 @@ function applyEventToState(
         : event.action === "ports_changed"
           ? []
           : existing.ports;
+    const endedAt =
+      !event.running || event.action === "ended"
+        ? (existing.ended_at ?? nextMonotonicEndIso(s))
+        : existing.ended_at;
     nextProc = {
       ...existing,
       running: event.running,
       liveness,
       ports,
+      ...(endedAt !== undefined ? { ended_at: endedAt } : {}),
       ...(event.exit_code !== undefined ? { exit_code: event.exit_code } : {}),
       ...(event.termination_reason !== undefined
         ? { termination_reason: event.termination_reason }
@@ -377,7 +403,7 @@ function applyEventToState(
     setBounded(
       s.pendingDeltas,
       procId,
-      mergePendingDelta(s.pendingDeltas.get(procId), event),
+      mergePendingDelta(s.pendingDeltas.get(procId), event, s),
       MAX_PENDING_DELTAS,
     );
     publish(projectId);
@@ -548,6 +574,7 @@ function applySnapshotInternal(
   s.processes = nextProcesses;
   s.floor = snapshot.revision;
   s.hydrated = true;
+  s.preHydrationStartedIds.clear();
   s.loading = false;
   s.error = null;
   publish(id);
@@ -810,6 +837,17 @@ async function resyncProjectBackgroundInternal(
     }
     if (overflowed) {
       void resyncProjectBackgroundInternal(client, id, options, false);
+    } else if (!followUp) {
+      let missingStartedRev = 0;
+      for (const [procId, delta] of s.pendingDeltas) {
+        if (delta.running && !s.processes.has(procId) && delta.maxRevision > missingStartedRev) {
+          missingStartedRev = delta.maxRevision;
+        }
+      }
+      if (missingStartedRev > s.lastHydrateAttemptRevision) {
+        s.lastHydrateAttemptRevision = missingStartedRev;
+        void resyncProjectBackgroundInternal(client, id, { reconnect: false }, true);
+      }
     }
   } catch (err) {
     finishRead();
@@ -861,12 +899,19 @@ export async function stopProjectBackgroundCommand(
   publish(id);
 
   try {
-    await client.stopProjectBackgroundProcess(id, procId);
+    const result = await client.stopProjectBackgroundProcess(id, procId);
     if (states.get(id) !== s) return true;
     const current = s.processes.get(procId);
     if (!current || !current.running) {
       s.stoppingIds.delete(procId);
       publish(id);
+      return true;
+    }
+    if (result && result.running === false) {
+      s.stoppingIds.delete(procId);
+      s.stopErrors.delete(procId);
+      publish(id);
+      void resyncProjectBackground(client, id);
     }
     return true;
   } catch (err) {
@@ -935,12 +980,39 @@ export function sessionRunningBackgroundCount(
   if (view.hydrated) {
     return liveCount;
   }
-  if (liveCount > 0) {
-    return Math.max(fallback, liveCount);
+  const startedBeforeHydrate = s?.preHydrationStartedIds;
+  let startedRunning = 0;
+  let baselineRunning = 0;
+  for (const proc of liveGroup?.processes ?? []) {
+    if (startedBeforeHydrate?.has(proc.process_id)) startedRunning += 1;
+    else baselineRunning += 1;
   }
-  const endedForSession = view.recentlyEnded.filter((p) => p.session_id === sid).length;
-  if (endedForSession > 0) {
-    return Math.max(0, fallback - endedForSession);
+  if (s) {
+    for (const [procId, delta] of s.pendingDeltas) {
+      if (delta.running && delta.sessionId === sid && !s.processes.has(procId)) {
+        if (startedBeforeHydrate?.has(procId)) startedRunning += 1;
+        else baselineRunning += 1;
+      }
+    }
   }
-  return fallback;
+  let baselineEnded = 0;
+  for (const proc of view.recentlyEnded) {
+    if (proc.session_id === sid && !startedBeforeHydrate?.has(proc.process_id)) {
+      baselineEnded += 1;
+    }
+  }
+  if (s) {
+    for (const [procId, delta] of s.pendingDeltas) {
+      if (
+        !delta.running &&
+        delta.ended &&
+        delta.sessionId === sid &&
+        !s.processes.has(procId) &&
+        !startedBeforeHydrate?.has(procId)
+      ) {
+        baselineEnded += 1;
+      }
+    }
+  }
+  return Math.max(Math.max(0, fallback - baselineEnded), baselineRunning) + startedRunning;
 }

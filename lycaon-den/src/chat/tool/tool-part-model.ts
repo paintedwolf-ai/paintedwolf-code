@@ -210,8 +210,15 @@ export function toolPartDisplayStatus(
   if (part.status === "error") return part.status;
   const job = part.commandActivity?.fact.job_handle;
   if (job && sessionId) {
-    const snapshot = getBackgroundProcessSnapshot(sessionId, job);
-    return snapshot ? processDisplayStatus(snapshot) : part.status;
+    const sid = sessionId.trim();
+    if (sid) {
+      const snapshot = getBackgroundProcessSnapshot(sid, job);
+      if (snapshot) return processDisplayStatus(snapshot);
+      if (hasHydratedBackgroundProcesses(sid)) {
+        return part.status === "running" ? "completed" : part.status;
+      }
+    }
+    return part.status;
   }
   const live = liveToolProcess(part);
   if (!live) return part.status;
