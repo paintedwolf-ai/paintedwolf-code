@@ -98,6 +98,7 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 		if err != nil || !won {
 			t.Fatalf("end %s: won=%v err=%v", jobID, won, err)
 		}
+		testutil.FailErr(t, "deliver "+jobID, q.MarkOutcomeDelivered(t.Context(), jobID))
 	}
 	commitInRound("job-1", func() error {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})

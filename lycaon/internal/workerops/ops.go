@@ -641,7 +641,11 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		return out, cancel(ctx, jobID)
 	case snap.View.Admits(workerstate.OpWithdraw):
 		if hasRound && latest.SettledAt == "" {
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+			stopOp := op
+			if stopOp.ID != "" {
+				stopOp = workerrecords.Op{ID: op.ID + ":stop"}
+			}
+			jobID, err := s.Reader.Records.RequestStop(ctx, actor, stopOp, snap.Worker.ID, reason)
 			if err != nil {
 				return Stop{}, err
 			}

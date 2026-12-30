@@ -219,7 +219,7 @@ func (f *roundsRoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, check
 	})
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, 'complete', ?, ?)`, resultID, jobID, now, now)
 	testutil.FailErr(t, "insert result", err)
 	if checkpointID != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
