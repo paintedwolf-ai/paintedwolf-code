@@ -1616,6 +1616,14 @@ values:
     status: 404
     comment: >-
       project removal operation not found
+  - id: project_removal_failed
+    status: 500
+    comment: >-
+      project removal did not complete and the project was retained
+  - id: project_removal_canceled
+    status: 409
+    comment: >-
+      project removal was canceled before deletion committed
   - id: chat_content_not_found
     status: 404
     comment: >-

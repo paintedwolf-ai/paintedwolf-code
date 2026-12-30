@@ -17,7 +17,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	gate := projectremoval.CancelGateFromContext(ctx)
 	cancelFailure := func() error {
 		return &projectremoval.Failure{
-			Code:    projectremoval.FailureCodeProjectRemovalCanceled,
+			Code:    wire.ApiErrorCodeProjectRemovalCanceled,
 			Message: gate.CanceledMessage(),
 		}
 	}
@@ -118,7 +118,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 				return busyFailure(changed.Dependents, refreshedDigest, "The project has in-flight dependents.")
 			}
 			return &projectremoval.Failure{
-				Code:    projectremoval.FailureCodeProjectRemovalFailed,
+				Code:    wire.ApiErrorCodeProjectRemovalFailed,
 				Message: withStoppedNote(err.Error()),
 			}
 		}

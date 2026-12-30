@@ -1024,6 +1024,12 @@ const (
 	ApiErrorCodeExtensionSuggestionNotFound ApiErrorCode = "extension_suggestion_not_found"
 	// ApiErrorCodeProjectRemovalNotFound project removal operation not found
 	ApiErrorCodeProjectRemovalNotFound ApiErrorCode = "project_removal_not_found"
+	// ApiErrorCodeProjectRemovalFailed project removal did not complete and the
+	// project was retained
+	ApiErrorCodeProjectRemovalFailed ApiErrorCode = "project_removal_failed"
+	// ApiErrorCodeProjectRemovalCanceled project removal was canceled before
+	// deletion committed
+	ApiErrorCodeProjectRemovalCanceled ApiErrorCode = "project_removal_canceled"
 	// ApiErrorCodeChatContentNotFound chat content reference not found
 	ApiErrorCodeChatContentNotFound ApiErrorCode = "chat_content_not_found"
 	// ApiErrorCodeManualLlmRequestNotFound harness manual LLM request id is not
@@ -1436,6 +1442,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeExtensionProfileNotFound,
 	ApiErrorCodeExtensionSuggestionNotFound,
 	ApiErrorCodeProjectRemovalNotFound,
+	ApiErrorCodeProjectRemovalFailed,
+	ApiErrorCodeProjectRemovalCanceled,
 	ApiErrorCodeChatContentNotFound,
 	ApiErrorCodeManualLlmRequestNotFound,
 	ApiErrorCodePreparationReceiptNotFound,
@@ -2204,6 +2212,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeHistoryPreviewChanged,
 		ApiErrorCodePricingSourceDisabled,
 		ApiErrorCodeAskUserRejected,
+		ApiErrorCodeProjectRemovalCanceled,
 		ApiErrorCodeWatchRevisionConflict,
 		ApiErrorCodeWatchRunActive,
 		ApiErrorCodeWatchDailyCapReached,
@@ -2274,7 +2283,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeHostFault,
 		ApiErrorCodeWorkerExecuteFailed,
 		ApiErrorCodeWorkerOwnerUnsettled,
-		ApiErrorCodeSessionPreparationFailed:
+		ApiErrorCodeSessionPreparationFailed,
+		ApiErrorCodeProjectRemovalFailed:
 		return 500
 	case ApiErrorCodeCloneFailed,
 		ApiErrorCodeChoiceSourceFailed,

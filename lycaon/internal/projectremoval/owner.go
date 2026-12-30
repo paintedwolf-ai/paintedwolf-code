@@ -42,14 +42,6 @@ type ProjectReader interface {
 	List(context.Context) ([]project.Project, error)
 }
 
-// FailureCodeProjectRemovalFailed is the default failure code for a retained
-// project whose deletion did not complete.
-const FailureCodeProjectRemovalFailed wire.ApiErrorCode = "project_removal_failed"
-
-// FailureCodeProjectRemovalCanceled is recorded when a person cancels deletion
-// before the point of no return.
-const FailureCodeProjectRemovalCanceled wire.ApiErrorCode = "project_removal_canceled"
-
 // CancelGate coordinates user cancellation with the point of no return under
 // the same lock so exactly one of cancel or commit wins.
 type CancelGate struct {
@@ -354,7 +346,7 @@ func (o *Owner) execute(ctx, postCommitCtx context.Context, projectID string, re
 	if o.Managed != nil {
 		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
 			if gate := CancelGateFromContext(ctx); gate != nil && gate.IsUserCanceled(ctx) {
-				err = &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+				err = &Failure{Code: wire.ApiErrorCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
 			}
 			result = o.deletionFailure(receiptCtx, result, err, false)
 			result.ManagedFilesState = wire.ManagedFilesStateRetained
@@ -388,7 +380,7 @@ func (o *Owner) execute(ctx, postCommitCtx context.Context, projectID string, re
 }
 
 func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalResult, cause error, passedPoint bool) wire.ProjectRemovalResult {
-	result.CleanupState, result.FailureCode = "retained", string(FailureCodeProjectRemovalFailed)
+	result.CleanupState, result.FailureCode = "retained", string(wire.ApiErrorCodeProjectRemovalFailed)
 	_, err := project.GetForRemoval(ctx, o.Projects, result.ProjectID)
 	switch {
 	case errors.Is(err, project.ErrNotFound):

@@ -380,7 +380,7 @@ func testRemovalCancelRecordsStoppedWork(t *testing.T) {
 		<-ctx.Done()
 		<-finish
 		if gate.IsUserCanceled(ctx) {
-			return &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			return &Failure{Code: wire.ApiErrorCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
 		}
 		return ctx.Err()
 	}
@@ -403,8 +403,8 @@ func testRemovalCancelRecordsStoppedWork(t *testing.T) {
 
 	settled, err := o.Result(t.Context(), id, opID)
 	testutil.FailErr(t, "read canceled result", err)
-	if settled.ProjectState != "retained" || settled.FailureCode != string(FailureCodeProjectRemovalCanceled) {
-		t.Fatalf("canceled result = %+v, want retained + %s", settled, FailureCodeProjectRemovalCanceled)
+	if settled.ProjectState != "retained" || settled.FailureCode != string(wire.ApiErrorCodeProjectRemovalCanceled) {
+		t.Fatalf("canceled result = %+v, want retained + %s", settled, wire.ApiErrorCodeProjectRemovalCanceled)
 	}
 	if !gate.WorkMayHaveBeenStopped() || gate.overlaysDiscarded != 2 || settled.Reason != gate.CanceledMessage() {
 		t.Fatalf("settled cancellation lost its work tally: %+v", settled)
@@ -468,7 +468,7 @@ func testRemovalCancelWinsCommitRace(t *testing.T) {
 		close(atPoint)
 		<-proceed
 		if _, err := gate.EnterPointOfNoReturn(ctx); err != nil {
-			return &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			return &Failure{Code: wire.ApiErrorCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
 		}
 		return nil
 	}
@@ -484,8 +484,8 @@ func testRemovalCancelWinsCommitRace(t *testing.T) {
 
 	settled, err := o.Result(t.Context(), id, opID)
 	testutil.FailErr(t, "read canceled result", err)
-	if settled.ProjectState != "retained" || settled.FailureCode != string(FailureCodeProjectRemovalCanceled) {
-		t.Fatalf("raced cancel result = %+v, want retained + %s", settled, FailureCodeProjectRemovalCanceled)
+	if settled.ProjectState != "retained" || settled.FailureCode != string(wire.ApiErrorCodeProjectRemovalCanceled) {
+		t.Fatalf("raced cancel result = %+v, want retained + %s", settled, wire.ApiErrorCodeProjectRemovalCanceled)
 	}
 }
 
@@ -525,7 +525,7 @@ func testRemovalShutdown(t *testing.T) {
 		close(entered)
 		<-ctx.Done()
 		if gate.IsUserCanceled(ctx) {
-			return &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			return &Failure{Code: wire.ApiErrorCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
 		}
 		return ctx.Err()
 	}
@@ -538,7 +538,7 @@ func testRemovalShutdown(t *testing.T) {
 
 	settled, err := o.Result(t.Context(), id, opID)
 	testutil.FailErr(t, "read shutdown result", err)
-	if settled.FailureCode != string(FailureCodeProjectRemovalFailed) || settled.ProjectState != "retained" {
+	if settled.FailureCode != string(wire.ApiErrorCodeProjectRemovalFailed) || settled.ProjectState != "retained" {
 		t.Fatalf("shutdown result = %+v, must not report user cancellation", settled)
 	}
 }
