@@ -16,7 +16,7 @@ import (
 
 type promptSurfaceDeps struct {
 	Agents                  AgentProfileResolver
-	EffectivePromptSurface  func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
+	EffectivePromptSurface  func(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error)
 	ImplementSessionState   func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)

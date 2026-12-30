@@ -666,7 +666,7 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.ImplementState
 		},
-		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
+		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
@@ -674,7 +674,7 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 				Posture:               cur.ApprovalPosture,
 				CommandExternalHidden: cur.CommandExternalHidden,
 				SessionScratchDir:     cur.SessionScratchDir,
-			}
+			}, nil
 		},
 		CoordinatorFrame: dynamicCoordFrame{fn: func(sess *api.Session) api.CoordinatorRunContext {
 			m.mu.Lock()

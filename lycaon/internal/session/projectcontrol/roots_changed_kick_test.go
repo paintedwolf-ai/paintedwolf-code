@@ -268,7 +268,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	}
 
 	// Turn 1: device posture is balanced and no repository overlay exists.
-	surface1 := prof.CompileMachine(ctx, sess, "implement").Surface
+	machine1, err := prof.CompileMachine(ctx, sess, "implement")
+	testutil.FailErr(t, "build the prompt", err)
+	surface1 := machine1.Surface
 	if surface1.Posture != gate.PostureBalanced {
 		t.Fatalf("turn 1 posture = %q want balanced", surface1.Posture)
 	}
@@ -285,7 +287,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	testutil.FailErr(t, "write repository approvals.yaml", os.WriteFile(overlayPath, []byte("approval_posture: strict\n"), 0o600))
 
 	// Turn 2: effective posture reads strict from the repository overlay, updates prompt copy, and queues one notice.
-	surface2 := prof.CompileMachine(ctx, sess, "implement").Surface
+	machine2, err := prof.CompileMachine(ctx, sess, "implement")
+	testutil.FailErr(t, "build the prompt", err)
+	surface2 := machine2.Surface
 	if surface2.Posture != gate.PostureStrict {
 		t.Fatalf("turn 2 posture = %q want strict", surface2.Posture)
 	}
@@ -304,7 +308,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 
 	// Turn 3: hiding the external selector queues project.posture.changed; reverting before consumption drops it.
 	externalHidden = true
-	prof.CompileMachine(ctx, sess, "implement")
+	if _, err := prof.CompileMachine(ctx, sess, "implement"); err != nil {
+		t.Fatal(err)
+	}
 	if got := kicks.TakePendingKickIDUnless(sess.ID, nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick after external hidden = %q want coordinator-posture-changed", got)
 	}
@@ -317,9 +323,13 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 
 	// Toggle true -> false -> true before consumption drops the no-op notice.
 	externalHidden = false
-	prof.CompileMachine(ctx, sess, "implement")
+	if _, err := prof.CompileMachine(ctx, sess, "implement"); err != nil {
+		t.Fatal(err)
+	}
 	externalHidden = true
-	prof.CompileMachine(ctx, sess, "implement")
+	if _, err := prof.CompileMachine(ctx, sess, "implement"); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := kicks.PeekPendingKickID(sess.ID); ok {
 		t.Fatal("reverted external selector visibility left a pending notice")
 	}

@@ -80,6 +80,10 @@ func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*l
 		return nil, emptyReq, false, nil
 	}
 	service := m.Model.LLMService
+	ctx, err := m.Model.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return nil, emptyReq, false, err
+	}
 	overlayRoots, err := m.Model.Workspace.SettingsRoots(ctx, sess)
 	if err != nil {
 		return nil, emptyReq, false, err
@@ -103,7 +107,10 @@ func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*l
 	if err != nil {
 		return nil, emptyReq, false, err
 	}
-	frame.Machine = m.Profiles.ProjectMachine(ctx, sess, profile)
+	frame.Machine, err = m.Profiles.ProjectMachine(ctx, sess, profile)
+	if err != nil {
+		return nil, emptyReq, false, err
+	}
 	if m.Assembly.ToolContext != nil {
 		frame.Machine.Surface.SessionScratchDir = m.Assembly.ToolContext.ScratchDir(ctx, sess)
 		frame.Machine.Surface.Fingerprint = frame.Machine.Surface.CacheFingerprint()
