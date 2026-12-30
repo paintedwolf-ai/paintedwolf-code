@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -239,9 +238,6 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 	if popAfterApplyBody.Message == pushNotice.Message || popAfterApplyBody.Message == popBeforeApplyBody.Message {
 		t.Fatalf("partial pop did not distinguish applied-then-drop-failed: %q", popAfterApplyBody.Message)
 	}
-	if strings.Contains(popAfterApplyBody.Message, "save the working changes") {
-		t.Fatalf("partial pop still claims stash save failed: %q", popAfterApplyBody.Message)
-	}
 }
 
 func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
@@ -293,9 +289,6 @@ func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 	rawConflicts, ok := body.Details["conflicts"].([]any)
 	if !ok || len(rawConflicts) == 0 || rawConflicts[0] != "base.txt" {
 		t.Fatalf("conflict paths = %#v, want [base.txt]", body.Details["conflicts"])
-	}
-	if !strings.Contains(strings.ToLower(body.Message), "conflict") {
-		t.Fatalf("response message %q does not surface conflict", body.Message)
 	}
 
 	// The stash entry must remain listed so the user can retry after resolving.
@@ -361,63 +354,75 @@ func TestHandleGitStashReadsStashResultOutcomes(t *testing.T) {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
 
+	catalog := loadNoticeCatalogForTest(t)
 	cases := []struct {
 		name              string
 		action            string
 		res               git.OperationResult
 		wantCompletedStep any
-		wantSubstr        string
+		err               error
 	}{
 		{
-			name:              "pop applied then another entry put back",
-			action:            "pop",
-			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, PutBack: "deadbeef"}},
+			name:          "pop applied then another entry put back",
+			action:        "pop",
+			res:           git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, PutBack: "deadbeef"}},
 			wantCompletedStep: "apply",
-			wantSubstr:        "put it back",
+
 		},
 		{
-			name:              "pop applied then another entry lost and not put back",
-			action:            "pop",
-			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+			name:          "pop applied then another entry lost and not put back",
+			action:        "pop",
+			res:           git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
 			wantCompletedStep: "apply",
-			wantSubstr:        "could not put it back",
+
 		},
 		{
-			name:              "pop applied then another command changed list",
-			action:            "pop",
-			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, Lost: []git.StashEntry{{OID: "deadbeef"}}}},
+			name:          "pop applied then another command changed list",
+			action:        "pop",
+			res:           git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, Lost: []git.StashEntry{{OID: "deadbeef"}}}},
 			wantCompletedStep: "apply",
-			wantSubstr:        "changed the stash list",
+
 		},
 		{
-			name:       "drop another entry put back",
-			action:     "drop",
-			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, PutBack: "deadbeef"}},
-			wantSubstr: "put it back",
+			name:   "drop another entry put back",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{PutBack: "deadbeef"}},
+
 		},
 		{
-			name:       "drop another entry lost and not put back",
-			action:     "drop",
-			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
-			wantSubstr: "could not put it back",
+			name:   "drop another entry lost and not put back",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+
 		},
 		{
-			name:       "drop still listed",
-			action:     "drop",
-			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed}},
-			wantSubstr: "still listed",
+			name:   "drop still listed",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed}},
+
 		},
 		{
-			name:       "drop unknown",
-			action:     "drop",
-			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
-			wantSubstr: "confirm",
+			name:   "drop unknown",
+			action: "drop",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
+
 		},
 		{
-			name:       "apply partly applied",
-			action:     "apply",
-			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashPartlyApplied}},
-			wantSubstr: "partly applied",
+			name:   "apply partly applied",
+			action: "apply",
+			res:    git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashPartlyApplied}},
+
+		},
+		{
+			name:              "pop cannot observe the drop",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
+			wantCompletedStep: "apply",
+		},
+		{
+			name:   "apply refused before changing files",
+			action: "apply",
+			err:    &git.OperationError{Reason: git.ReasonIgnoredFilesInTheWay, Paths: []string{"generated"}},
 		},
 	}
 
@@ -430,10 +435,10 @@ func TestHandleGitStashReadsStashResultOutcomes(t *testing.T) {
 				stashOps: &stubStashOperator{
 					Manager: mgr,
 					operate: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
-						return tc.res, nil
+						return tc.res, tc.err
 					},
 				},
-				responses: &httpio.Responder{Logger: slog.Default()},
+				responses: &httpio.Responder{Notices: catalog, Logger: slog.Default()},
 			}
 			w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: tc.action, Ref: "stash@{0}"})
 			if w.Code == http.StatusOK {
@@ -447,8 +452,15 @@ func TestHandleGitStashReadsStashResultOutcomes(t *testing.T) {
 			if body.Details["completed_step"] != tc.wantCompletedStep {
 				t.Fatalf("completed_step = %#v, want %#v", body.Details["completed_step"], tc.wantCompletedStep)
 			}
-			if !strings.Contains(body.Message, tc.wantSubstr) {
-				t.Fatalf("message = %q, want substring %q", body.Message, tc.wantSubstr)
+			stash := tc.res.Stash
+			if body.Details["stash_step"] != string(stash.Step) ||
+				body.Details["put_back"] != (stash.PutBack != "") ||
+				body.Details["not_put_back"] != stash.NotPutBack ||
+				body.Details["missing_entries"] != float64(len(stash.Lost)) {
+				t.Fatalf("stash outcome lost in response: %+v for %+v", body.Details, stash)
+			}
+			if tc.err != nil && (body.Details["reason"] != git.ReasonIgnoredFilesInTheWay || body.Details["path"] != "generated") {
+				t.Fatalf("refusal details lost: %+v", body.Details)
 			}
 		})
 	}
