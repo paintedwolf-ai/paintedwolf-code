@@ -385,33 +385,37 @@ export function createWorkspaceProjectRemoval(
         withdrawNotice("project_removal_running");
         return;
       }
-      const phase = {
-        preparing: "Preparing deletion",
-        chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
-        project_data: "Deleting project data",
-        files: "Removing managed project files",
-        extensions: "Removing selected extensions",
-      }[progress.phase];
+      const phase =
+        cancel === null && progress.phase === "preparing"
+          ? "Cancelling"
+          : {
+              preparing: "Preparing deletion",
+              chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
+              project_data: "Deleting project data",
+              files: "Removing managed project files",
+              extensions: "Removing selected extensions",
+            }[progress.phase];
       noticeReporterFor(APP_SCOPE).publish({
         code: "project_removal_running",
         title: CLIENT_NOTICES.project_removal_running.title,
         message: `${props.projects.summary(projectId)?.displayName ?? "Project"}: ${phase}. You can keep using other projects.`,
         severity: "info",
-        interaction: cancel
-          ? {
-              actions: [
-                {
-                  id: "cancel-project-removal",
-                  label: "Cancel deletion",
-                  variant: "secondary",
-                  dismiss: false,
-                  run: () => {
-                    void cancel();
+        interaction:
+          typeof cancel === "function"
+            ? {
+                actions: [
+                  {
+                    id: "cancel-project-removal",
+                    label: "Cancel deletion",
+                    variant: "secondary",
+                    dismiss: false,
+                    run: () => {
+                      void cancel();
+                    },
                   },
-                },
-              ],
-            }
-          : undefined,
+                ],
+              }
+            : undefined,
       });
     },
     extensionsChanged: () => { void invalidateContributionFrame(); },

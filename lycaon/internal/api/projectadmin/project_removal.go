@@ -89,11 +89,11 @@ func (s *Removal) HandleCancelProjectRemoval(w http.ResponseWriter, r *http.Requ
 	projectID := chi.URLParam(r, "id")
 	result, err := s.Owner.Cancel(r.Context(), projectID, chi.URLParam(r, "operation_id"))
 	if errors.Is(err, projectremoval.ErrCancelTooLate) {
-		s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, "Project deletion has already started and can no longer be canceled.")
+		s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, "Project deletion has already started and can no longer be canceled.")
 		return
 	}
 	if errors.Is(err, projectremoval.ErrAlreadyFinished) {
-		s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, "Project deletion has already finished.")
+		s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, "This deletion has already ended.")
 		return
 	}
 	if errors.Is(err, projectremoval.ErrOperationNotFound) {

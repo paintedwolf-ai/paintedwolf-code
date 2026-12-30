@@ -27,6 +27,29 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		}
 		return err
 	}
+	withStoppedNote := func(message string) string {
+		if !gate.WorkMayHaveBeenStopped() {
+			return message
+		}
+		trimmed := strings.TrimRight(strings.TrimSpace(message), ".")
+		if trimmed == "" {
+			return "In-flight work may already have been stopped."
+		}
+		return trimmed + ". In-flight work may already have been stopped."
+	}
+	busyFailure := func(deps projectcontrol.RootDependents, digest, message string) error {
+		if gate.IsUserCanceled(ctx) {
+			return cancelFailure()
+		}
+		return projectRemovalBusyFailure(id, deps, digest, withStoppedNote(message))
+	}
+	readDocuments := func(readCtx context.Context) ([]projectcontrol.RootDependentDocument, error) {
+		withDocs, docErr := s.Roots.withEditorDocumentDependents(readCtx, projectcontrol.RootDependents{}, id, "")
+		if docErr != nil {
+			return nil, docErr
+		}
+		return withDocs.Documents, nil
+	}
 	if gate.IsUserCanceled(ctx) {
 		return cancelFailure()
 	}
@@ -66,10 +89,10 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	}
 	if dependents.HasAny() {
 		if !force || strings.TrimSpace(expectedDigest) == "" || strings.TrimSpace(expectedDigest) != liveDigest {
-			return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight dependents.")
+			return busyFailure(dependents, liveDigest, "The project has in-flight dependents.")
 		}
 	} else if !force && !s.MutationGate.MutationDrained(id) {
-		return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight work.")
+		return busyFailure(dependents, liveDigest, "The project has in-flight work.")
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
@@ -78,13 +101,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
 		hooks := projectcontrol.ForceCancelHooks{
-			ReadDocuments: func(readCtx context.Context) ([]projectcontrol.RootDependentDocument, error) {
-				withDocs, docErr := s.Roots.withEditorDocumentDependents(readCtx, projectcontrol.RootDependents{}, id, "")
-				if docErr != nil {
-					return nil, docErr
-				}
-				return withDocs.Documents, nil
-			},
+			ReadDocuments:      readDocuments,
 			OnWorkStopped:      gate.RecordWorkStopped,
 			OnOverlayDiscarded: gate.RecordOverlayDiscarded,
 		}
@@ -98,13 +115,16 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 				if digestErr != nil {
 					return digestErr
 				}
-				return projectRemovalBusyFailure(id, changed.Dependents, refreshedDigest, "The project has in-flight dependents.")
+				return busyFailure(changed.Dependents, refreshedDigest, "The project has in-flight dependents.")
 			}
 			return &projectremoval.Failure{
 				Code:    projectremoval.FailureCodeProjectRemovalFailed,
-				Message: err.Error(),
+				Message: withStoppedNote(err.Error()),
 			}
 		}
+	}
+	if procs, bgErr := s.Sessions.ProjectControl.RunningProjectBackground(ctx, id); bgErr == nil && len(procs) > 0 {
+		gate.RecordWorkStopped()
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
 		return wrapPreCommitErr(err)
@@ -114,16 +134,37 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 			return wrapPreCommitErr(err)
 		}
 	} else if !s.MutationGate.MutationDrained(id) {
-		return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight work.")
+		return busyFailure(dependents, liveDigest, "The project has in-flight work.")
 	}
 	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
 	if err != nil {
 		return wrapPreCommitErr(err)
 	}
-	// Point of no return: atomically lock out user cancel before retiring any chat.
+	// Recheck dependents once the project is drained and watches are suspended,
+	// so work or documents opened during drain are caught before any chat is retired.
+	finalDependents, err := s.Sessions.ProjectControl.RecheckProjectDependents(ctx, id, readDocuments)
+	if err != nil {
+		return wrapPreCommitErr(err)
+	}
+	hasRemainingLiveWork := len(finalDependents.Sessions) > 0 ||
+		len(finalDependents.Workers) > 0 ||
+		len(finalDependents.BackgroundProcesses) > 0 ||
+		len(finalDependents.Overlays) > 0
+	if projectcontrol.HasUnconfirmedDependents(dependents, finalDependents) || hasRemainingLiveWork {
+		refreshedDigest, digestErr := finalDependents.Digest()
+		if digestErr != nil {
+			return wrapPreCommitErr(digestErr)
+		}
+		return busyFailure(finalDependents, refreshedDigest, "The project has in-flight dependents.")
+	}
+	dependents = finalDependents
+	// Point of no return: atomically lock out user cancel and persist before retiring any chat.
 	commitCtx, err := gate.EnterPointOfNoReturn(ctx)
 	if err != nil {
-		return cancelFailure()
+		if errors.Is(err, projectremoval.ErrUserCanceled) || gate.IsUserCanceled(ctx) {
+			return cancelFailure()
+		}
+		return err
 	}
 	// Retiring a chat takes its lock, which a turn waiting for this project holds.
 	s.MutationGate.RefuseTurns(id)

@@ -202,9 +202,15 @@ export function createProjectRemoval(options: {
   const settle = async (client: RemovalClient, projectId: string, req: ProjectRemovalRequest) => {
     let result = await execute(client, projectId, req);
     let lastProgress = "";
+    let canceling = false;
     const cancelRemoval = async () => {
+      if (canceling) return;
       try {
         await client.cancelProjectRemoval(projectId, req.operation_id);
+        canceling = true;
+        if (result.progress?.phase === "preparing") {
+          options.progress?.(projectId, result.progress, null);
+        }
       } catch (error) {
         options.report(error);
       }
@@ -213,7 +219,7 @@ export function createProjectRemoval(options: {
       const current = JSON.stringify(result.progress);
       if (current !== lastProgress) {
         if (result.progress.phase === "preparing") {
-          options.progress?.(projectId, result.progress, cancelRemoval);
+          options.progress?.(projectId, result.progress, canceling ? null : cancelRemoval);
         } else {
           options.progress?.(projectId, result.progress);
         }
@@ -291,7 +297,14 @@ export function createProjectRemoval(options: {
         : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
           ? "The project was removed. Its managed files could not be identified for cleanup."
           : "";
-      if (result.reason || managedFilesMessage || result.project_state !== "deleted") {
+      if (result.failure_code === "project_removal_canceled") {
+        options.notify({
+          code: "project_removal_canceled",
+          title: "Project deletion canceled",
+          message: result.reason || "Project deletion was canceled.",
+          severity: "info",
+        });
+      } else if (result.reason || managedFilesMessage || result.project_state !== "deleted") {
         const copy = CLIENT_NOTICES.project_removal_incomplete;
         options.notify({
           code: "project_removal_incomplete",

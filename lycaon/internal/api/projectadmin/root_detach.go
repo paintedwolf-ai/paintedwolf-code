@@ -99,7 +99,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			}
 			var stopErr *projectcontrol.ForceStopError
 			if errors.As(err, &stopErr) {
-				s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, stopErr.Error())
+				s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, stopErr.Error())
 				return
 			}
 			s.responses.InternalError(w, r, err)
@@ -108,7 +108,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	if force {
 		if err := waitForDrain(r.Context()); err != nil {
-			s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, fmt.Sprintf("could not wait for project work to finish: %v", err))
+			s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, fmt.Sprintf("could not wait for project work to finish: %v", err))
 			return
 		}
 	} else if !s.MutationGate.MutationDrained(id) {

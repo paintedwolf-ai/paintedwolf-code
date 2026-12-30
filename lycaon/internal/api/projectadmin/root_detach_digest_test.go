@@ -14,10 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -355,4 +357,171 @@ func TestHandleDetachProjectRootFailedStopReturnsStructuredErrorNot500(t *testin
 	if stopErrResp.Code != wire.ApiErrorCodeProjectBusy || !strings.Contains(stopErrResp.Message, "Stuck Chat") {
 		t.Fatalf("failed forced detach response = %+v, want project_busy naming Stuck Chat", stopErrResp)
 	}
+}
+
+type halfFailWorkerAbort struct {
+	started chan struct{}
+	err     error
+}
+
+func (a *halfFailWorkerAbort) AbortWorkerJobs(_ context.Context, _ string, _ []string, _ string) error {
+	select {
+	case <-a.started:
+	default:
+		close(a.started)
+	}
+	return a.err
+}
+
+type recordingAnchors struct {
+	emitted []anchor.ID
+}
+
+func (r *recordingAnchors) Emit(_ context.Context, _ string, id anchor.ID, _ anchor.Envelope) {
+	r.emitted = append(r.emitted, id)
+}
+
+func TestDeleteProjectHalfFailedStopThenCancelAdmitsLostWorkAndSkipsFolderNote(t *testing.T) {
+	registry := projecttest.NewRegistry(t)
+	rootDir := t.TempDir()
+	created, err := registry.Create(t.Context(), project.CreateParams{
+		Roots: []project.AttachRootParams{{Path: rootDir, Label: "Work"}},
+	})
+	testutil.FailErr(t, "create project", err)
+	rootID := created.Roots[0].ID
+
+	sessions := &failingRootStopSessions{
+		sessions: []*wire.Session{{
+			ID:              "sess-half-1",
+			ProjectID:       created.ID,
+			WorkspaceRootID: rootID,
+			Title:           "Active Chat",
+			Status:          wire.SessionStatusIdle,
+		}},
+	}
+	workers := &stubRootWorkers{
+		tasks: []wire.WorkerTask{{
+			ID:              "job-half-1",
+			ParentSessionID: "sess-half-1",
+			ProjectID:       created.ID,
+			WorkspaceRootID: rootID,
+			WorkspacePath:   rootDir,
+			Status:          wire.WorkerStatusRunning,
+		}},
+	}
+	abortStub := &halfFailWorkerAbort{
+		started: make(chan struct{}),
+		err:     errors.New("second worker refused abort"),
+	}
+	anchors := &recordingAnchors{}
+	pc := projectcontrol.New(sessions, nil, failingRootStops{}, noopRootStatus{}, nil, nil, nil, nil)
+	pc.SetProjects(registry)
+	pc.SetWorkers(workers)
+	pc.SetWorkerAbort(abortStub)
+	pc.SetAnchors(anchors)
+
+	gate := project.NewMutationGate()
+	resp := &httpio.Responder{}
+	projects := &Projects{
+		Registry:     registry,
+		MutationGate: gate,
+		responses:    resp,
+	}
+	roots := &Roots{
+		Projects:     projects,
+		Registry:     registry,
+		MutationGate: gate,
+		Sessions:     &session.Host{ProjectControl: pc},
+		responses:    resp,
+		sourceEditor: &editoradmin.Handler{},
+		sourceWatch:  &sourceapi.Watch{},
+	}
+	removal := &Removal{
+		Projects:     projects,
+		Roots:        roots,
+		Registry:     registry,
+		MutationGate: gate,
+		Sessions:     roots.Sessions,
+		responses:    resp,
+		sourceWatch:  &sourceapi.Watch{},
+	}
+
+	deps, err := pc.ProjectDependents(t.Context(), created.ID)
+	testutil.FailErr(t, "read dependents", err)
+	digest, err := deps.Digest()
+	testutil.FailErr(t, "digest", err)
+
+	// 1. Half-failed stop then cancel admits work may already have been stopped.
+	opCtx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cancelGate := &projectremoval.CancelGate{}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- removal.deleteProject(projectremoval.WithCancelGate(opCtx, cancelGate), created.ID, true, digest, func(wire.ProjectRemovalProgress) {})
+	}()
+
+	<-abortStub.started
+	cancel(projectremoval.ErrUserCanceled)
+	delErr := <-errCh
+
+	var failure *projectremoval.Failure
+	if !errors.As(delErr, &failure) {
+		t.Fatalf("deleteProject err = %v, want *projectremoval.Failure", delErr)
+	}
+	if failure.Code != projectremoval.FailureCodeProjectRemovalCanceled {
+		t.Fatalf("failure code = %q, want %q", failure.Code, projectremoval.FailureCodeProjectRemovalCanceled)
+	}
+	if !strings.Contains(failure.Message, "may already have been stopped") {
+		t.Fatalf("failure message = %q, want admission that work may already have been stopped", failure.Message)
+	}
+
+	// 2. When ForceCancelForProjectDelete finishes stopping workers and cancel hits
+	// during drain before the point of no return, no chat gets a folder-removed note.
+	releaseRuntime, err := gate.BeginRuntime(created.ID)
+	testutil.FailErr(t, "begin runtime", err)
+	defer releaseRuntime()
+	abortOk := &halfFailWorkerAbort{started: make(chan struct{}), err: nil}
+	pc.SetWorkerAbort(&clearingWorkerAbort{workers: workers, onAbort: func() { close(abortOk.started) }})
+	workers.tasks = []wire.WorkerTask{{
+		ID:              "job-clean-stop-1",
+		ParentSessionID: "sess-half-1",
+		ProjectID:       created.ID,
+		WorkspaceRootID: rootID,
+		WorkspacePath:   rootDir,
+		Status:          wire.WorkerStatusRunning,
+	}}
+	deps2, err := pc.ProjectDependents(t.Context(), created.ID)
+	testutil.FailErr(t, "read dependents 2", err)
+	digest2, err := deps2.Digest()
+	testutil.FailErr(t, "digest 2", err)
+
+	opCtx2, cancel2 := context.WithCancelCause(t.Context())
+	defer cancel2(nil)
+	errCh2 := make(chan error, 1)
+	go func() {
+		errCh2 <- removal.deleteProject(projectremoval.WithCancelGate(opCtx2, &projectremoval.CancelGate{}), created.ID, true, digest2, func(wire.ProjectRemovalProgress) {})
+	}()
+	<-abortOk.started
+	// Wait briefly for ForceCancelForProjectDelete to finish and enter waitForDrain.
+	cancel2(projectremoval.ErrUserCanceled)
+	<-errCh2
+
+	for _, emitted := range anchors.emitted {
+		if emitted == anchor.ProjectRootDetachCanceled {
+			t.Fatalf("project deletion emitted folder-removed anchor %q", emitted)
+		}
+	}
+}
+
+type clearingWorkerAbort struct {
+	workers *stubRootWorkers
+	onAbort func()
+}
+
+func (c *clearingWorkerAbort) AbortWorkerJobs(_ context.Context, _ string, _ []string, _ string) error {
+	c.workers.tasks = nil
+	if c.onAbort != nil {
+		c.onAbort()
+	}
+	return nil
 }

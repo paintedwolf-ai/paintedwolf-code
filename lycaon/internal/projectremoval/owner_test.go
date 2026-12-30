@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -390,7 +391,7 @@ func TestOwnerCancelPhasesPointOfNoReturnAndShutdown(t *testing.T) {
 		if settled.ProjectState != "retained" || settled.FailureCode != string(FailureCodeProjectRemovalCanceled) {
 			t.Fatalf("canceled result = %+v, want retained + %s", settled, FailureCodeProjectRemovalCanceled)
 		}
-		if !strings.Contains(settled.Reason, "In-flight work was already stopped") || !strings.Contains(settled.Reason, "2 unmerged worker results") {
+		if !strings.Contains(settled.Reason, "In-flight work may already have been stopped") || !strings.Contains(settled.Reason, "2 unmerged worker results") {
 			t.Fatalf("canceled reason = %q, want stopped work and 2 unmerged results", settled.Reason)
 		}
 		// Cancel after finish returns ErrAlreadyFinished (409).
@@ -470,6 +471,30 @@ func TestOwnerCancelPhasesPointOfNoReturnAndShutdown(t *testing.T) {
 		testutil.FailErr(t, "read canceled result", err)
 		if settled.ProjectState != "retained" || settled.FailureCode != string(FailureCodeProjectRemovalCanceled) {
 			t.Fatalf("raced cancel result = %+v, want retained + %s", settled, FailureCodeProjectRemovalCanceled)
+		}
+	})
+
+	t.Run("commitCtx preserves work tally", func(t *testing.T) {
+		o, reg, id := fixture(t)
+		var tally db.WorkTally
+		o.Delete = func(ctx context.Context, _ string, _ bool, _ string, _ func(wire.ProjectRemovalProgress)) error {
+			gate := CancelGateFromContext(ctx)
+			gate.SetCommitContext(db.WithWorkTally(t.Context(), &tally))
+			commitCtx, err := gate.EnterPointOfNoReturn(ctx)
+			if err != nil {
+				return err
+			}
+			var one int
+			if err := o.Store.database.QueryRowContext(commitCtx, `SELECT 1`).Scan(&one); err != nil {
+				return err
+			}
+			delete(reg.rows, id)
+			return nil
+		}
+		res, err := o.Remove(t.Context(), id, wire.ProjectRemovalRequest{OperationID: uuid.NewString()})
+		testutil.FailErr(t, "remove", err)
+		if res.ProjectState != "deleted" || tally.Work().Statements == 0 {
+			t.Fatalf("result=%+v statements=%d, want deleted + statements>0 on commitCtx", res, tally.Work().Statements)
 		}
 	})
 

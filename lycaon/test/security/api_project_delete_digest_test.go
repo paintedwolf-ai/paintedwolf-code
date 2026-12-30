@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -33,7 +37,9 @@ type removalDigestResp struct {
 	ProjectID           string                          `json:"project_id"`
 	ProjectState        string                          `json:"project_state"`
 	FailureCode         string                          `json:"failure_code"`
+	Reason              string                          `json:"reason"`
 	DependentsDigest    string                          `json:"dependents_digest"`
+	Documents           int                             `json:"documents"`
 	Sessions            int                             `json:"sessions"`
 	Workers             int                             `json:"workers"`
 	BackgroundProcesses []wire.ProjectBackgroundProcess `json:"background_processes"`
@@ -573,10 +579,336 @@ func TestProjectDeleteCoversPreparingChatFolderlessProjectAndMutationGateBusy(t 
 		t.Fatalf("canceled waiting removal = %+v, want retained + project_removal_canceled", settled)
 	}
 
-	// 4. Canceling an already-finished operation returns 409, not 200.
+	// 4. Canceling an already-ended operation returns 409 with "already ended", not 200.
 	delAgainW := httptest.NewRecorder()
 	h.Server.ServeHTTP(delAgainW, AuthedRequest(t, http.MethodDelete, "/v1/projects/"+busyProj.ID+"/removals/"+waitOpID, nil))
-	if delAgainW.Code != http.StatusConflict {
-		t.Fatalf("DELETE already-finished removal status = %d, want 409; body=%s", delAgainW.Code, delAgainW.Body.String())
+	if delAgainW.Code != http.StatusConflict || !strings.Contains(strings.ToLower(delAgainW.Body.String()), "already ended") {
+		t.Fatalf("DELETE already-ended removal status = %d body=%s, want 409 + already ended", delAgainW.Code, delAgainW.Body.String())
 	}
+}
+
+func startProjectRemovalAsync(t *testing.T, h *wiring.Harness, projectID string, req removalDigestReq) {
+	t.Helper()
+	body, err := json.Marshal(req)
+	testutil.FailErr(t, "marshal removal request", err)
+	httpReq := AuthedRequest(t, http.MethodPost, "/v1/projects/"+projectID+"/removals", bytes.NewReader(body))
+	httpReq.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Server.ServeHTTP(w, httpReq)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("POST removals status = %d want 202; body=%s", w.Code, w.Body.String())
+	}
+}
+
+func pollProjectRemovalUntil(t *testing.T, h *wiring.Harness, projectID, opID string, pred func(removalDigestResp) bool) removalDigestResp {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		getW := httptest.NewRecorder()
+		h.Server.ServeHTTP(getW, AuthedRequest(t, http.MethodGet, "/v1/projects/"+projectID+"/removals/"+opID, nil))
+		if getW.Code != http.StatusOK {
+			t.Fatalf("GET removal status = %d want 200; body=%s", getW.Code, getW.Body.String())
+		}
+		var res removalDigestResp
+		testutil.FailErr(t, "decode removal", json.Unmarshal(getW.Body.Bytes(), &res))
+		if pred(res) {
+			return res
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out polling removal %s: last=%+v", opID, res)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestProjectDeletePointOfNoReturnPartialFailureRestartAndDrainRecheck(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	base := httpSrv.URL
+	ctx := t.Context()
+
+	// 1. Cancel during the chat phase gives 409 and the project is deleted.
+	t.Run("cancel during chat phase returns 409 and deletes project", func(t *testing.T) {
+		proj := CreateAPIProjectAtPath(t, base, t.TempDir())
+		sess1 := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+		_ = OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+		lock := h.Sessions.Manager.Runner.Execution.Prompt.Acquire(sess1.ID)
+		lock.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				lock.Unlock()
+			}
+		}()
+
+		opID := uuid.NewString()
+		startProjectRemovalAsync(t, h, proj.ID, removalDigestReq{
+			OperationID:      opID,
+			RemoveExtensions: []string{},
+			Force:            false,
+		})
+		_ = pollProjectRemovalUntil(t, h, proj.ID, opID, func(r removalDigestResp) bool {
+			return r.Progress != nil && r.Progress["phase"] == "chats"
+		})
+
+		delW := httptest.NewRecorder()
+		h.Server.ServeHTTP(delW, AuthedRequest(t, http.MethodDelete, "/v1/projects/"+proj.ID+"/removals/"+opID, nil))
+		if delW.Code != http.StatusConflict {
+			t.Fatalf("DELETE during chat phase status = %d, want 409; body=%s", delW.Code, delW.Body.String())
+		}
+
+		locked = false
+		lock.Unlock()
+
+		settled := pollProjectRemovalUntil(t, h, proj.ID, opID, func(r removalDigestResp) bool {
+			return r.Progress == nil && r.ProjectState != "unknown"
+		})
+		if settled.ProjectState != "deleted" || settled.FailureCode != "" {
+			t.Fatalf("settled after chat-phase cancel attempt = %+v, want deleted", settled)
+		}
+		getProjW := httptest.NewRecorder()
+		h.Server.ServeHTTP(getProjW, AuthedRequest(t, http.MethodGet, "/v1/projects/"+proj.ID, nil))
+		if getProjW.Code != http.StatusNotFound {
+			t.Fatalf("GET deleted project status = %d, want 404", getProjW.Code)
+		}
+	})
+
+	// 2. Failure on the second chat reports partial deletion, then a second deletion finishes cleanly.
+	t.Run("failure on second chat reports truth and second deletion finishes", func(t *testing.T) {
+		proj := CreateAPIProjectAtPath(t, base, t.TempDir())
+		sess1 := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+		sess2 := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+		// Identify the second session in deletion order by failing on whichever deletes second.
+		_, err := h.DB.ExecContext(ctx, `
+			CREATE TRIGGER fail_second_chat_delete
+			BEFORE DELETE ON sessions
+			WHEN OLD.project_id = '`+proj.ID+`' AND (SELECT COUNT(*) FROM sessions WHERE project_id = '`+proj.ID+`') = 1
+			BEGIN
+				SELECT RAISE(ABORT, 'injected second chat delete failure');
+			END;
+		`)
+		testutil.FailErr(t, "create trigger", err)
+		defer func() {
+			_, _ = h.DB.ExecContext(ctx, `DROP TRIGGER IF EXISTS fail_second_chat_delete`)
+		}()
+
+		res1 := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+			OperationID:      uuid.NewString(),
+			RemoveExtensions: []string{},
+			Force:            false,
+		})
+		if res1.ProjectState != "retained" || res1.FailureCode != "project_removal_failed" {
+			t.Fatalf("partial failure result = %+v, want retained + project_removal_failed", res1)
+		}
+		if !strings.Contains(res1.Reason, "Some or all chats are already deleted") || !strings.Contains(res1.Reason, "Delete the project again to finish") {
+			t.Fatalf("partial failure reason = %q, want partial-deletion truth", res1.Reason)
+		}
+		var remaining int
+		err = h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id IN (?, ?)`, sess1.ID, sess2.ID).Scan(&remaining)
+		testutil.FailErr(t, "count remaining sessions", err)
+		if remaining != 1 {
+			t.Fatalf("remaining sessions after second-chat failure = %d, want 1", remaining)
+		}
+
+		_, err = h.DB.ExecContext(ctx, `DROP TRIGGER fail_second_chat_delete`)
+		testutil.FailErr(t, "drop trigger", err)
+
+		res2 := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+			OperationID:      uuid.NewString(),
+			RemoveExtensions: []string{},
+			Force:            false,
+		})
+		if res2.ProjectState != "deleted" || res2.FailureCode != "" {
+			t.Fatalf("second deletion result = %+v, want deleted", res2)
+		}
+		err = h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE project_id = ?`, proj.ID).Scan(&remaining)
+		testutil.FailErr(t, "count remaining sessions after retry", err)
+		if remaining != 0 {
+			t.Fatalf("remaining sessions after second deletion = %d, want 0", remaining)
+		}
+	})
+
+	// 3. Restart after the point of no return replays the partial-deletion truth.
+	t.Run("restart after point of no return replays true text", func(t *testing.T) {
+		proj := CreateAPIProjectAtPath(t, base, t.TempDir())
+		sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+		lock := h.Sessions.Manager.Runner.Execution.Prompt.Acquire(sess.ID)
+		lock.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				lock.Unlock()
+			}
+		}()
+
+		opID := uuid.NewString()
+		startProjectRemovalAsync(t, h, proj.ID, removalDigestReq{
+			OperationID:      opID,
+			RemoveExtensions: []string{},
+			Force:            false,
+		})
+		_ = pollProjectRemovalUntil(t, h, proj.ID, opID, func(r removalDigestResp) bool {
+			return r.Progress != nil && r.Progress["phase"] == "chats"
+		})
+
+		// Simulate a fresh server owner reading the unsettled stored operation after a crash.
+		restarted := &projectremoval.Owner{
+			Store:    projectremoval.NewStore(h.DB),
+			Projects: h.Server.Sources.Workspace.ProjectRegistry,
+		}
+		replayed, err := restarted.Result(ctx, proj.ID, opID)
+		testutil.FailErr(t, "replay after restart", err)
+		if replayed.ProjectState != "retained" || replayed.FailureCode != "removal_interrupted" {
+			t.Fatalf("replayed result = %+v, want retained + removal_interrupted", replayed)
+		}
+		if !strings.Contains(replayed.Reason, "Some or all chats are already deleted") || !strings.Contains(replayed.Reason, "Delete the project again to finish") {
+			t.Fatalf("replayed reason = %q, want partial-deletion truth", replayed.Reason)
+		}
+
+		locked = false
+		lock.Unlock()
+		_ = pollProjectRemovalUntil(t, h, proj.ID, opID, func(r removalDigestResp) bool {
+			return r.Progress == nil && r.ProjectState != "unknown"
+		})
+	})
+
+	// 4. Document opened during drain -> root_busy, no chat deleted.
+	t.Run("document opened during drain returns root_busy and keeps chat", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "drain.txt"), []byte("hello"), 0o600))
+		proj := CreateAPIProjectAtPath(t, base, dir)
+		rootID := proj.Roots[0].ID
+		sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+		releaseRuntime, err := h.Server.Sources.Workspace.MutationGate.BeginRuntime(proj.ID)
+		testutil.FailErr(t, "begin runtime", err)
+		released := false
+		defer func() {
+			if !released {
+				releaseRuntime()
+			}
+		}()
+
+		opID := uuid.NewString()
+		startProjectRemovalAsync(t, h, proj.ID, removalDigestReq{
+			OperationID:      opID,
+			RemoveExtensions: []string{},
+			Force:            true,
+		})
+		// Wait until deletion has acquired the draining mutation gate.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			r, bErr := h.Server.Sources.Workspace.MutationGate.BeginRuntime(proj.ID)
+			if bErr != nil {
+				break
+			}
+			r()
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for deletion to enter drain")
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+
+		projModel, err := h.Server.Sources.Workspace.ProjectRegistry.Get(ctx, proj.ID)
+		testutil.FailErr(t, "get project model", err)
+		_, err = h.Server.Sources.Editor.EditorDocuments.Open(ctx, projModel, "drain.txt", rootID, "", "window-drain", nil)
+		testutil.FailErr(t, "open document during drain", err)
+
+		released = true
+		releaseRuntime()
+
+		settled := pollProjectRemovalUntil(t, h, proj.ID, opID, func(r removalDigestResp) bool {
+			return r.Progress == nil && r.ProjectState != "unknown"
+		})
+		if settled.ProjectState != "retained" || settled.FailureCode != string(wire.ApiErrorCodeRootBusy) || settled.Documents < 1 || settled.DependentsDigest == "" {
+			t.Fatalf("document-opened-during-drain result = %+v, want retained + root_busy + documents>=1 + digest", settled)
+		}
+		var count int
+		err = h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, sess.ID).Scan(&count)
+		testutil.FailErr(t, "check chat survived", err)
+		if count != 1 {
+			t.Fatalf("chat count = %d, want 1 (no chat deleted)", count)
+		}
+	})
+
+	// 5. Worker turn admitted during drain -> root_busy, no chat deleted.
+	t.Run("worker admitted during drain returns root_busy and keeps chat", func(t *testing.T) {
+		dir := t.TempDir()
+		proj := CreateAPIProjectAtPath(t, base, dir)
+		rootID := proj.Roots[0].ID
+		sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+			`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+		releaseRuntime, err := h.Server.Sources.Workspace.MutationGate.BeginRuntime(proj.ID)
+		testutil.FailErr(t, "begin runtime", err)
+		released := false
+		defer func() {
+			if !released {
+				releaseRuntime()
+			}
+		}()
+
+		opID := uuid.NewString()
+		startProjectRemovalAsync(t, h, proj.ID, removalDigestReq{
+			OperationID:      opID,
+			RemoveExtensions: []string{},
+			Force:            true,
+		})
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			r, bErr := h.Server.Sources.Workspace.MutationGate.BeginRuntime(proj.ID)
+			if bErr != nil {
+				break
+			}
+			r()
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for deletion to enter drain")
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+
+		// Admitted worker turn runs during drain and leaves a running worker job.
+		releaseWorkerTurn, err := h.Server.Sources.Workspace.MutationGate.AwaitTurn(ctx, proj.ID, true)
+		testutil.FailErr(t, "admit worker turn during drain", err)
+		_, err = h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+			Prompt:          "drain-worker",
+			Brief:           "drain-worker",
+			ID:              "job-during-drain-1",
+			ParentSessionID: sess.ID,
+			ProjectID:       proj.ID,
+			WorkspaceRootID: rootID,
+			WorkspacePath:   dir,
+			AgentType:       "implementer",
+			Status:          wire.WorkerStatusRunning,
+			Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+		})
+		testutil.FailErr(t, "enqueue worker during drain", err)
+		releaseWorkerTurn()
+
+		released = true
+		releaseRuntime()
+
+		settled := pollProjectRemovalUntil(t, h, proj.ID, opID, func(r removalDigestResp) bool {
+			return r.Progress == nil && r.ProjectState != "unknown"
+		})
+		if settled.ProjectState != "retained" || settled.FailureCode != string(wire.ApiErrorCodeRootBusy) || settled.Workers < 1 || settled.DependentsDigest == "" {
+			t.Fatalf("worker-during-drain result = %+v, want retained + root_busy + workers>=1 + digest", settled)
+		}
+		var count int
+		err = h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, sess.ID).Scan(&count)
+		testutil.FailErr(t, "check chat survived", err)
+		if count != 1 {
+			t.Fatalf("chat count = %d, want 1 (no chat deleted)", count)
+		}
+	})
 }

@@ -106,7 +106,11 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 	// Phase 1: stop all running items (commands, confirmed workers, chats),
 	// continuing past errors and leaving unmerged overlays untouched.
 	var stopErrs []error
-	stoppedAny := false
+	recordStop := func() {
+		if hooks.OnWorkStopped != nil {
+			hooks.OnWorkStopped()
+		}
+	}
 	if m.processes != nil && len(dependents.BackgroundProcesses) > 0 {
 		stopReason := bgprocess.TerminationRootDetached
 		if rootID == "" {
@@ -120,10 +124,9 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 				Cwd:       proc.Cwd,
 			})
 		}
+		recordStop()
 		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason); err != nil {
 			stopErrs = append(stopErrs, err)
-		} else {
-			stoppedAny = true
 		}
 	}
 	if m.workerAbort != nil && len(dependents.Workers) > 0 {
@@ -134,10 +137,9 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 			}
 		}
 		if len(jobIDs) > 0 {
+			recordStop()
 			if err := m.workerAbort.AbortWorkerJobs(ctx, projectID, jobIDs, reason); err != nil {
 				stopErrs = append(stopErrs, err)
-			} else {
-				stoppedAny = true
 			}
 		}
 	}
@@ -146,15 +148,12 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		if sessionID == "" {
 			continue
 		}
+		recordStop()
 		if err := m.stops.Abort(ctx, sessionID, reason); err != nil {
 			stopErrs = append(stopErrs, fmt.Errorf("abort session %s: %w", sessionID, err))
 			continue
 		}
-		stoppedAny = true
 		m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionTurnError)
-	}
-	if stoppedAny && hooks.OnWorkStopped != nil {
-		hooks.OnWorkStopped()
 	}
 
 	// Phase 2: poll the live dependents list until everything confirmed is gone
@@ -224,8 +223,22 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 			hooks.OnOverlayDiscarded()
 		}
 	}
-	m.enqueueRootDetachCanceledKick(ctx, projectID, rootID, detachedLabel, dependents)
+	if rootID != "" {
+		m.enqueueRootDetachCanceledKick(ctx, projectID, rootID, detachedLabel, dependents)
+	}
 	return nil
+}
+
+// RecheckProjectDependents reads live dependents across the whole project,
+// including open documents from readDocuments when provided.
+func (m *Service) RecheckProjectDependents(ctx context.Context, projectID string, readDocuments func(context.Context) ([]RootDependentDocument, error)) (RootDependents, error) {
+	return m.recheckDependents(ctx, strings.TrimSpace(projectID), "", readDocuments)
+}
+
+// HasUnconfirmedDependents reports whether live contains any dependent that was
+// not part of confirmed.
+func HasUnconfirmedDependents(confirmed, live RootDependents) bool {
+	return hasUnconfirmedDependents(confirmed, live)
 }
 
 func (m *Service) recheckDependents(ctx context.Context, projectID, rootID string, readDocuments func(context.Context) ([]RootDependentDocument, error)) (RootDependents, error) {
@@ -355,7 +368,7 @@ func (m *Service) projectSessionIDs(ctx context.Context, projectID string) map[s
 }
 
 func (m *Service) enqueueRootDetachCanceledKick(ctx context.Context, projectID, rootID, detachedLabel string, dependents RootDependents) {
-	if m == nil || (m.sessionStore == nil) || (len(dependents.Workers) == 0 && len(dependents.Overlays) == 0 && len(dependents.Sessions) == 0) {
+	if m == nil || rootID == "" || (m.sessionStore == nil) || (len(dependents.Workers) == 0 && len(dependents.Overlays) == 0 && len(dependents.Sessions) == 0) {
 		return
 	}
 	sessions, err := m.sessionStore.List(ctx)
