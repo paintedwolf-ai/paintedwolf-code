@@ -1118,7 +1118,12 @@ func hostRecipeCreateProjectRemoval(ctx context.Context, s *conformanceSweep, _ 
 	if _, err := hostRecipeT(s); err != nil {
 		return successInputs{}, err
 	}
-	return hostRecipeRemovalRequest(ctx, s, s.fixture.project.ID)
+	in, err := hostRecipeRemovalRequest(ctx, s, s.fixture.project.ID)
+	if err != nil {
+		return successInputs{}, err
+	}
+	in.fields["force"] = false
+	return in, nil
 }
 
 // hostRecipeGetProjectRemoval removes a project of its own once, lets the

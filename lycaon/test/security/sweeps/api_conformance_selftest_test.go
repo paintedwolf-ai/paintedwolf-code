@@ -253,3 +253,15 @@ func widgetHostIDs() conformanceHostIDs {
 		session: func(_ context.Context, id string) (bool, error) { return id == fixturePartID, nil },
 	}
 }
+
+func TestConformanceSweepRequiresCompletedRead(t *testing.T) {
+	t.Parallel()
+	sweep := newWidgetSweep(t, widgetFaults{widgetPending: true})
+	sweep.runAll(t.Context())
+	if invalid := sweep.findings.list(ruleResponsesConform); len(invalid) != 0 {
+		t.Fatalf("invalid pending response: %v", invalid)
+	}
+	if missing := sweep.findings.list(ruleOperationsSucceed); sweep.outcomes.succeeded["getWidget"] || len(missing) != 1 {
+		t.Fatalf("unfinished widget read credited as complete: successes=%v missing=%v", sweep.outcomes.succeeded, missing)
+	}
+}
