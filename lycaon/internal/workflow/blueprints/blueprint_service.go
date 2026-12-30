@@ -68,7 +68,11 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 		}
 		return m.retargetDraft(ctx, projectID, blueprintPath, title)
 	}
-	if pending := m.Scaffold.PendingBlueprintLaunchPath(ctx, sessionID); pending != "" {
+	pending, err := m.Scaffold.PendingBlueprintLaunchPathChecked(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if pending != "" {
 		owned, err := m.pendingPathOwnedByRun(ctx, projectID, sessionID, pending)
 		if err != nil {
 			return "", err
@@ -92,7 +96,9 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 			}
 			return moved, nil
 		}
-		_ = m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, pending)
+		if err := m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, pending); err != nil {
+			return "", err
+		}
 	}
 	createPath := strings.TrimSpace(fixedPath) // options keeps a fixed shared file; plan omits → mint
 	path, err := m.Creator.CreateBlueprint(ctx, projectID, title, createPath, sourceWorkflowID)

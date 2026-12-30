@@ -139,8 +139,10 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		out.AdvanceWhenGateMet = string(workflowdef.EffectiveAdvancePolicy(manifest, def))
 	}
 	// A read error leaves the phase unheld, so the turn can report the failure.
-	if held, heldErr := l.Obligations.HostObligationHeld(ctx, sessionID); heldErr == nil {
-		out.PhaseHostHeld = held
+	if l.Obligations != nil {
+		if held, heldErr := l.Obligations.HostObligationHeldForRun(ctx, active); heldErr == nil {
+			out.PhaseHostHeld = held
+		}
 	}
 	if pending, ok := runstate.PendingFeedbackFromVars(vars); ok {
 		p := pending

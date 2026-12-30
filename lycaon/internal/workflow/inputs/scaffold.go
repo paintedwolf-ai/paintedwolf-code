@@ -69,18 +69,28 @@ func (m *Scaffold) UnfinishedBlueprintLaunches(ctx context.Context) ([]string, e
 
 // PendingBlueprintLaunchPath reads a deferred launch seed path without clearing it.
 func (m *Scaffold) PendingBlueprintLaunchPath(ctx context.Context, sessionID string) string {
-	if m == nil || m.Store == nil {
-		return ""
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return ""
-	}
-	vars, err := m.Store.GetVars(ctx, sessionID)
+	path, err := m.PendingBlueprintLaunchPathChecked(ctx, sessionID)
 	if err != nil {
 		return ""
 	}
-	return runstate.PendingBlueprintLaunchPath(vars)
+	return path
+}
+
+// PendingBlueprintLaunchPathChecked reads a deferred launch seed path without
+// clearing it, returning any store read error.
+func (m *Scaffold) PendingBlueprintLaunchPathChecked(ctx context.Context, sessionID string) (string, error) {
+	if m == nil || m.Store == nil {
+		return "", nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return "", nil
+	}
+	vars, err := m.Store.GetVars(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return runstate.PendingBlueprintLaunchPath(vars), nil
 }
 
 // ClearPendingBlueprintLaunchPath clears a deferred launch seed path once a run
@@ -106,25 +116,27 @@ func (m *Scaffold) ClearPendingBlueprintLaunchPath(ctx context.Context, sessionI
 }
 
 // TakePendingBlueprintLaunchPath returns and clears a deferred launch seed path.
-func (m *Scaffold) TakePendingBlueprintLaunchPath(ctx context.Context, sessionID string) string {
+func (m *Scaffold) TakePendingBlueprintLaunchPath(ctx context.Context, sessionID string) (string, error) {
 	if m == nil || m.Store == nil {
-		return ""
+		return "", nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ""
+		return "", nil
 	}
 	vars, err := m.Store.GetVars(ctx, sessionID)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	path := runstate.PendingBlueprintLaunchPath(vars)
 	if path == "" {
-		return ""
+		return "", nil
 	}
 	vars = runstate.SetPendingBlueprintLaunchPath(vars, "")
-	_ = m.Store.UpsertVars(ctx, sessionID, vars)
-	return path
+	if err := m.Store.UpsertVars(ctx, sessionID, vars); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func (m *Scaffold) ClearStartState(ctx context.Context, sessionID string) {
