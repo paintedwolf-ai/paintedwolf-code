@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -522,6 +524,126 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	offers[0].Grant.GrantedByPersonID = testutil.HostOwner().ID
 	if _, err := approvals.ApplyGrant(offers[0].Grant); err != nil {
 		t.Fatalf("ApplyGrant day write_root: %v", err)
+	}
+
+	// Display spelling survives offer, chat storage, and durable reload via ListGrants.
+	baseDir := t.TempDir()
+	realDir := filepath.Join(baseDir, "real-cache")
+	testutil.FailErr(t, "mkdir real cache", os.MkdirAll(realDir, 0o755))
+	aliasDir := filepath.Join(baseDir, "alias-cache")
+	testutil.FailErr(t, "symlink alias cache", os.Symlink(realDir, aliasDir))
+	canonReal := pathgrant.Canonical(realDir)
+
+	storePath := filepath.Join(t.TempDir(), "display-approvals.yaml")
+	displayStore, err := NewApprovalStoreAt(storePath)
+	testutil.FailErr(t, "create display store", err)
+	displayGate := &RuleApprovalGate{store: displayStore, grants: newSessionGrants(), quiets: newAskQuiets(), sources: emptySources()}
+
+	// Literal canonical root leaves ApprovedPath empty; symlink alias preserves alias spelling.
+	literalOffers := displayGate.GrantOffers(hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": canonReal}},
+		Scope:      hitl.ActionScope{SessionID: "sess-disp", ProjectID: "proj-disp", ProjectDir: baseDir},
+	}, &hitl.ApprovalResult{Decision: askDecision(api.GateSensitiveLocation)})
+	for _, offer := range literalOffers {
+		if offer.Grant.ApprovedPath != "" {
+			t.Fatalf("literal canonical offer unexpectedly set ApprovedPath=%q", offer.Grant.ApprovedPath)
+		}
+		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Path != canonReal {
+			t.Fatalf("literal canonical offer path = %+v, want %q", offer.Grant.Predicate.Path, canonReal)
+		}
+	}
+
+	aliasOffers := displayGate.GrantOffers(hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": aliasDir}},
+		Scope:      hitl.ActionScope{SessionID: "sess-disp", ProjectID: "proj-disp", ProjectDir: baseDir},
+	}, &hitl.ApprovalResult{Decision: askDecision(api.GateSensitiveLocation)})
+	if len(aliasOffers) != 3 {
+		t.Fatalf("alias write-root offers = %d, want 3", len(aliasOffers))
+	}
+	var chatOffer, deviceOffer *hitl.ApprovalGrantOffer
+	for i := range aliasOffers {
+		offer := &aliasOffers[i]
+		if offer.Grant.ApprovedPath != aliasDir {
+			t.Fatalf("offer %s ApprovedPath = %q, want alias %q", offer.ID, offer.Grant.ApprovedPath, aliasDir)
+		}
+		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Path != canonReal {
+			t.Fatalf("offer %s canonical path = %+v, want %q", offer.ID, offer.Grant.Predicate.Path, canonReal)
+		}
+		if offer.Rung == hitl.ApprovalRungChat && offer.TTLSeconds == 0 {
+			chatOffer = offer
+		}
+		if offer.Scope == hitl.ApprovalGrantScopeDevice {
+			deviceOffer = offer
+		}
+	}
+	if chatOffer == nil || deviceOffer == nil {
+		t.Fatalf("missing chat or device offer in %+v", aliasOffers)
+	}
+	chatOffer.Grant.GrantedByPersonID = testutil.HostOwner().ID
+	if _, err := displayGate.ApplyGrant(chatOffer.Grant); err != nil {
+		t.Fatalf("ApplyGrant chat alias offer: %v", err)
+	}
+	deviceOffer.Grant.GrantedByPersonID = testutil.HostOwner().ID
+	if _, err := displayGate.ApplyGrant(deviceOffer.Grant); err != nil {
+		t.Fatalf("ApplyGrant device alias offer: %v", err)
+	}
+
+	// Typed alias, legacy relative pattern, and explicit ApprovedPath all survive storage.
+	relDir := filepath.Join(realDir, "rel-sub")
+	testutil.FailErr(t, "mkdir rel sub", os.MkdirAll(relDir, 0o755))
+	canonRel := pathgrant.Canonical(relDir)
+	for _, g := range []hitl.ApprovalGrant{
+		{
+			ID: "grant-typed-alias", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "sess-disp", ProjectID: "proj-disp",
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Path: &pathgrant.Path{Path: aliasDir, Access: pathgrant.AccessRead, Tree: true}},
+		},
+		{
+			ID: "grant-legacy-rel", Scope: hitl.ApprovalGrantScopeDevice, ProjectID: "proj-disp", ProjectDir: realDir,
+			Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: "rel-sub"},
+			GrantedByPersonID: testutil.HostOwner().ID,
+		},
+		{
+			ID: "grant-explicit-display", Scope: hitl.ApprovalGrantScopeDevice, ProjectID: "proj-disp",
+			Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Path: &pathgrant.Path{Path: aliasDir, Access: pathgrant.AccessWrite, Tree: false}},
+			ApprovedPath:      "custom-display/cache",
+			GrantedByPersonID: testutil.HostOwner().ID,
+		},
+	} {
+		if _, err := displayGate.ApplyGrant(g); err != nil {
+			t.Fatalf("ApplyGrant %s: %v", g.ID, err)
+		}
+	}
+
+	findListed := func(grants []hitl.ApprovalGrant, id string) hitl.ApprovalGrant {
+		for _, g := range grants {
+			if g.ID == id {
+				return g
+			}
+		}
+		t.Fatalf("grant %q missing from ListGrants(%+v)", id, grants)
+		return hitl.ApprovalGrant{}
+	}
+
+	liveGrants := displayGate.ListGrants("sess-disp")
+	if got := findListed(liveGrants, chatOffer.Grant.ID); got.ApprovedPath != aliasDir || got.Predicate.Path == nil || got.Predicate.Path.Path != canonReal {
+		t.Fatalf("chat offer via ListGrants = %+v, want ApprovedPath=%q canonical=%q", got, aliasDir, canonReal)
+	}
+	if got := findListed(liveGrants, "grant-typed-alias"); got.ApprovedPath != aliasDir || got.Predicate.Path == nil || got.Predicate.Path.Path != canonReal {
+		t.Fatalf("typed alias via ListGrants = %+v, want ApprovedPath=%q canonical=%q", got, aliasDir, canonReal)
+	}
+
+	reloadedStore, err := NewApprovalStoreAt(storePath)
+	testutil.FailErr(t, "reload display store", err)
+	reloadedGate := &RuleApprovalGate{store: reloadedStore, grants: newSessionGrants(), quiets: newAskQuiets(), sources: emptySources()}
+	reloadedGrants := reloadedGate.ListGrants("")
+	if got := findListed(reloadedGrants, deviceOffer.Grant.ID); got.ApprovedPath != aliasDir || got.Predicate.Path == nil || got.Predicate.Path.Path != canonReal {
+		t.Fatalf("reloaded device offer via ListGrants = %+v, want ApprovedPath=%q canonical=%q", got, aliasDir, canonReal)
+	}
+	if got := findListed(reloadedGrants, "grant-legacy-rel"); got.ApprovedPath != "rel-sub" || got.Predicate.Path == nil || got.Predicate.Path.Path != canonRel {
+		t.Fatalf("reloaded legacy relative via ListGrants = %+v, want ApprovedPath=rel-sub canonical=%q", got, canonRel)
+	}
+	if got := findListed(reloadedGrants, "grant-explicit-display"); got.ApprovedPath != "custom-display/cache" || got.Predicate.Path == nil || got.Predicate.Path.Path != canonReal {
+		t.Fatalf("reloaded explicit display via ListGrants = %+v, want ApprovedPath=custom-display/cache canonical=%q", got, canonReal)
 	}
 }
 
