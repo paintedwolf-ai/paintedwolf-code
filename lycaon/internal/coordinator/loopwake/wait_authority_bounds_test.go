@@ -95,3 +95,31 @@ func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {
 		}
 	})
 }
+
+func TestReadinessNumbersCannotChangeDuringAdmission(t *testing.T) {
+	for _, invalid := range []any{8080.9, "8080", nil} {
+		for _, kind := range []string{"http_ready", "port_ready"} {
+			args := map[string]any{"kind": kind, "port": invalid}
+			if kind == "http_ready" {
+				args["url"] = "http://localhost"
+			}
+			if _, err := resolveConditions([]any{args}); err == nil {
+				t.Fatalf("%s accepted port %#v", kind, invalid)
+			}
+		}
+	}
+	for _, field := range []string{"status_min", "status_max"} {
+		for _, invalid := range []any{250.5, "250", nil} {
+			args := map[string]any{"kind": "http_ready", "url": "http://localhost", field: invalid}
+			if _, err := resolveConditions([]any{args}); err == nil {
+				t.Fatalf("accepted %s %#v", field, invalid)
+			}
+		}
+	}
+	valid, err := resolveConditions([]any{map[string]any{
+		"kind": "http_ready", "url": "http://localhost:8080", "status_min": 250.0,
+	}})
+	if err != nil || len(valid.Conditions) != 1 || valid.Conditions[0].StatusMin != 250 || valid.Conditions[0].StatusMax != 399 {
+		t.Fatalf("readiness range with omitted upper bound = %+v, %v", valid, err)
+	}
+}
