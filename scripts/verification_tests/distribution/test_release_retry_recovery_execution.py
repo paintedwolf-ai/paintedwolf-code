@@ -1308,6 +1308,51 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                 self.assertEqual(f3_origin.current(pending_key)["state"], "completed")
                 self._public_index_offers_version(family, f3_origin, identity(empty), identity(offer))
 
+    def test_halt_storage_read_error_reports_retry_with_key_and_not_damaged(self):
+        old_dir, offer_dir = self.work / "serr-old", self.work / "serr-offer"
+        old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                           self.inputs, old_dir, "preview", self.catalog, self.private,
+                                           rehearsal=True, package=PACKAGE)
+        offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                             self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        origin.fail_after_put = pending_key
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                      True, transport=origin)
+        origin.fail_after_put = None
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+
+        real_current = origin.current
+        def failing_pending_read(key, directory):
+            if key == pending_key:
+                raise ValueError("cannot establish authenticated repository activation state")
+            return real_current(key, directory)
+
+        with patch.object(origin, "current", side_effect=failing_pending_read):
+            before_prep = dict(origin.objects)
+            with self.assertRaises(ValueError) as prep_exc:
+                repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+            self.assertEqual(origin.objects, before_prep)
+            prep_msg = str(prep_exc.exception)
+            self.assertIn(pending_key, prep_msg)
+            self.assertIn("retry", prep_msg.lower())
+            self.assertNotIn("damaged", prep_msg.lower())
+
+            before_apply = dict(origin.objects)
+            with self.assertRaises(ValueError) as apply_exc:
+                repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+            self.assertEqual(origin.objects, before_apply)
+            apply_msg = str(apply_exc.exception)
+            self.assertIn(pending_key, apply_msg)
+            self.assertIn("retry", apply_msg.lower())
+            self.assertNotIn("damaged", apply_msg.lower())
+
     def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
         for family in ("deb", "rpm", "pacman"):
             with self.subTest(family=family):
