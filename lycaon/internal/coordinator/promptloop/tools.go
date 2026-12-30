@@ -92,10 +92,7 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 // invoked records whether the action started.
 type toolInvocation struct {
 	content string
-	// evidenceBody is the tool result body without appended host feedback or outputBanner.
-	evidenceBody string
-	// feedback is the host feedback note appended by EnrichToolOutput, kept separate
-	// from evidenceBody until model text is rendered.
+	// feedback is the host note appended by EnrichToolOutput.
 	feedback string
 	// outputBanner is the host notice the output fit appended to content.
 	outputBanner string
@@ -115,7 +112,6 @@ type toolInvocation struct {
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
 func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
-	t.evidenceBody = content
 	t.feedback = ""
 	t.outputBanner = ""
 	t.facts.ContentReplaced = true
@@ -136,7 +132,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
-	t.evidenceBody = reject.Body
+	t.captures.mcpEvidence = nil
 	t.feedback = ""
 	t.outputBanner = ""
 	// The final refusal selects the card; earlier observations remain attached.
@@ -386,23 +382,15 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			result.facts.CommandExitedZero = *program.StatusCode == 0
 		}
 		// Every returned result, including failures, crosses policy before logging or delivery.
-		if result.evidenceBody == "" && result.feedback == "" {
-			result.evidenceBody = result.content
-		}
 		if ownerInvoked || run.runErr == nil {
 			if l.Deps.EnrichToolOutput != nil {
 				enriched := l.Deps.EnrichToolOutput(ctx, sess, run.call.Name, run.call.Args,
 					result.content, result.facts, captures.completion, run.doomPreCount+1)
-				result.content = enriched.Output
-				result.feedback = enriched.Feedback
-				if enriched.Body != result.evidenceBody {
+				if enriched.Body != result.content {
 					result.captures.mcpEvidence = nil
 				}
-				if enriched.Body != "" || enriched.Feedback != "" {
-					result.evidenceBody = enriched.Body
-				} else {
-					result.evidenceBody = enriched.Output
-				}
+				result.content = enriched.Output
+				result.feedback = enriched.Feedback
 				result.facts = enriched.Facts
 			}
 			if result.facts.ContentReplaced {

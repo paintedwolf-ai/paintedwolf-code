@@ -40,10 +40,10 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 
 	// 1. External inline body marks UntrustedContent and records ObservedURLs.
 	inlineRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/items"},
-		`{"status":200,"url":"https://cdn.external.example/v1/items","body":"hello"}`,
+		ToolOutput{Body: `{"status":200,"url":"https://cdn.external.example/v1/items","body":"hello"}`},
 	)
 	if !RecordMarksUntrustedContent(inlineRec) {
 		t.Fatalf("expected inline external http_request to mark untrusted content: %+v", inlineRec)
@@ -54,10 +54,10 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 
 	// 2. External response_path records ExternalCustody on the file without marking model ingestion.
 	fileRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/archive.txt", "response_path": "saved.txt"},
-		`{"status":200,"url":"https://api.external.example/v1/archive.txt","response_path":"saved.txt"}`,
+		ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/archive.txt","response_path":"saved.txt"}`},
 	)
 	if RecordMarksUntrustedContent(fileRec) {
 		t.Fatalf("expected response_path http_request not to mark model ingestion on download: %+v", fileRec)
@@ -68,10 +68,10 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 
 	// 3. Discard body does not mark model ingestion.
 	discardRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/ping", "response_body": "discard"},
-		`{"status":200,"url":"https://api.external.example/v1/ping"}`,
+		ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/ping"}`},
 	)
 	if RecordMarksUntrustedContent(discardRec) {
 		t.Fatalf("expected discard http_request not to mark untrusted content: %+v", discardRec)
@@ -88,26 +88,26 @@ func TestBuildEvidenceRecordHTTPRequestProvenance(t *testing.T) {
 		if name == "headers" {
 			args = map[string]any{"url": "https://api.external.example/v1/archive.txt", "response_path": "saved.txt"}
 		}
-		if rec := BuildEvidenceRecord(projectDir, "http_request", args, result); !RecordMarksUntrustedContent(rec) {
+		if rec := BuildEvidenceRecord(CitationRoots{ProjectDir: projectDir}, "http_request", args, ToolOutput{Body: result}); !RecordMarksUntrustedContent(rec) {
 			t.Fatalf("server %s without a body must mark untrusted content: %+v", name, rec)
 		}
 	}
 	// 4. Local loopback and unix_socket requests do not mark external untrusted content.
 	loopbackRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "http://127.0.0.1:8080/health"},
-		`{"status":200,"url":"http://127.0.0.1:8080/health","body":"ok"}`,
+		ToolOutput{Body: `{"status":200,"url":"http://127.0.0.1:8080/health","body":"ok"}`},
 	)
 	if RecordMarksUntrustedContent(loopbackRec) || loopbackRec.HasExternalCustody() {
 		t.Fatalf("expected loopback http_request to stay clean, got %+v", loopbackRec)
 	}
 
 	unixRec := BuildEvidenceRecord(
-		projectDir,
+		CitationRoots{ProjectDir: projectDir},
 		"http_request",
 		map[string]any{"url": "http://docker/info", "unix_socket": "/tmp/daemon.sock"},
-		`{"status":200,"url":"http://docker/info","body":"ok"}`,
+		ToolOutput{Body: `{"status":200,"url":"http://docker/info","body":"ok"}`},
 	)
 	if RecordMarksUntrustedContent(unixRec) || len(ObservedURLsForRecord(unixRec)) != 0 {
 		t.Fatalf("expected unix_socket http_request to stay clean, got %+v", unixRec)

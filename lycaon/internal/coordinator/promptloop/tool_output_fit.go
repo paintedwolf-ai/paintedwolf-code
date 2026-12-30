@@ -226,7 +226,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 	effectiveMaxBytes int,
 	measureProjected func(toolInvocation) int,
 ) toolResultProjection {
-	rawContent, rawBody, rawFeedback, rawFacts := run.content, run.evidenceBody, run.feedback, run.facts
+	rawContent, rawFeedback, rawFacts := run.content, run.feedback, run.facts
 	const maxRefits = 3
 	for pass := 0; ; pass++ {
 		projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing)
@@ -234,15 +234,9 @@ func (l *toolBatch) fitMeasuredToolOutput(
 			return projected
 		}
 		run.content, run.outputBanner = projected.content, projected.outputBanner
-		if projected.outputBanner != "" {
-			run.evidenceBody = ""
-			run.captures.mcpEvidence = nil
-			run.feedback = ""
-		} else if projected.content == rawContent {
-			run.evidenceBody = rawBody
+		if projected.outputBanner == "" && projected.content == rawContent {
 			run.feedback = rawFeedback
 		} else {
-			run.evidenceBody = ""
 			run.captures.mcpEvidence = nil
 			run.feedback = ""
 		}

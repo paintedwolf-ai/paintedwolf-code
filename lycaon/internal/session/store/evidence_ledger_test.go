@@ -670,19 +670,19 @@ func TestEvidenceLedgerStore_ExternalCustodyAndMetadataLookupBoundedWork(t *test
 
 	// The two custody rows have valid ranges and no content blob, so a blob read would fail.
 	custodyDownloadRec := evidence.BuildEvidenceRecord(
-		dir,
+		evidence.CitationRoots{ProjectDir: dir},
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/payload.txt", "response_path": "saved.txt"},
-		`{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"saved.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"saved.txt","written":true}`},
 	)
 	custodyDownloadJSON, err := evidenceLineRanges(custodyDownloadRec).encode()
 	testutil.FailErr(t, "marshal custodyDownloadRec", err)
 
 	wholeWriteRec := evidence.BuildEvidenceRecord(
-		dir,
+		evidence.CitationRoots{ProjectDir: dir},
 		"write",
 		map[string]any{"path": "replaced.txt"},
-		`{"path":"replaced.txt","bytes_written":12}`,
+		evidence.ToolOutput{Body: `{"path":"replaced.txt","bytes_written":12}`},
 	)
 	wholeWriteJSON, err := evidenceLineRanges(wholeWriteRec).encode()
 	testutil.FailErr(t, "marshal wholeWriteRec", err)

@@ -124,7 +124,7 @@ func TestVerifyURLObservedForOpaqueMCPURL(t *testing.T) {
 		if structured {
 			output.MCP = &evidence.MCPContent{StructuredBytes: len(body)}
 		}
-		rec := evidence.BuildEvidenceRecordFromOutput(evidence.CitationRoots{}, "mcp_custom_fetch", nil, output)
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "mcp_custom_fetch", nil, output)
 		rec.Handle = evidence.FormatHandle(rec.Kind, 1)
 		ev := evidence.AssembleLedger([]evidence.Record{rec})
 		if rec.Shape != evidence.ShapeOpaque || evidence.VerifyURLObserved(ev, want) != structured {
@@ -181,11 +181,11 @@ func TestVerifyURLObservedIgnoresFetchBodyLinks(t *testing.T) {
 // read, and that standing survives the store round trip.
 func TestStandingOfURLSeparatesSourcesFromDisplayedLinks(t *testing.T) {
 	body := "# Page\n\nsee also https://example.com/other?p=2 and [x](https://third.example/x)\n"
-	rec := evidence.BuildEvidenceRecord("", "fetch_url", map[string]any{"url": "https://example.com/page"}, body)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "fetch_url", map[string]any{"url": "https://example.com/page"}, evidence.ToolOutput{Body: body})
 	rec.Handle = "web#1"
 	restored := evidence.Record{Handle: rec.Handle, Kind: rec.Kind, Shape: rec.Shape, URL: rec.URL}
 	evidence.ApplyRecordAux(&restored, evidence.CloneRecordForStore(rec))
-	search := evidence.BuildEvidenceRecord("", "web_search", map[string]any{"query": "q"}, `{"results":[{"url":"https://hit.example/a","title":"A"}]}`)
+	search := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "web_search", map[string]any{"query": "q"}, evidence.ToolOutput{Body: `{"results":[{"url":"https://hit.example/a","title":"A"}]}`})
 	search.Handle = "web#2"
 
 	for name, page := range map[string]evidence.Record{"built": rec, "restored": restored} {
@@ -246,7 +246,7 @@ func TestVerificationAndOverlayOutcomesProduceCitableReceipts(t *testing.T) {
 func TestDispatchToolsRecordTaskEvidence(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"task"} {
-		rec := evidence.BuildEvidenceRecord("", tool, map[string]any{"path": "ignored.go"}, `{"job_id":"w1","status":"enqueued"}`)
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, map[string]any{"path": "ignored.go"}, evidence.ToolOutput{Body: `{"job_id":"w1","status":"enqueued"}`})
 		if rec.Kind != evidence.KindTask || rec.Shape != evidence.ShapeStructuredEvent || rec.Survey || rec.Path != "" {
 			t.Fatalf("%s record = %+v", tool, rec)
 		}

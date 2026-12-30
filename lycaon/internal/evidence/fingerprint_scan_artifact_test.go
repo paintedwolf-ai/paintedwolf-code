@@ -76,7 +76,7 @@ func realScanQueryWireJSON(t *testing.T) (projectDir, scanID, flaggedPath, messa
 func TestScanQueryRealWireJSONGroundsFinding(t *testing.T) {
 	dir, scanID, flaggedPath, message, body := realScanQueryWireJSON(t)
 
-	rec := evidence.BuildEvidenceRecord(dir, "scan_query", map[string]any{"scan_id": scanID}, body)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_query", map[string]any{"scan_id": scanID}, evidence.ToolOutput{Body: body})
 	if rec.Kind != "scan" || rec.Shape != evidence.ShapeArtifact {
 		t.Fatalf("rec = %+v want scan/artifact", rec)
 	}
@@ -151,7 +151,7 @@ func TestScanPackRealWireJSONGroundsPerScanPreview(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal ScanPackToolResult failed", err)
 
-	rec := evidence.BuildEvidenceRecord(dir, "scan_pack", map[string]any{}, string(payload))
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_pack", map[string]any{}, evidence.ToolOutput{Body: string(payload)})
 	if len(rec.Body) == 0 {
 		t.Fatal("scan_pack record must capture body")
 	}
@@ -178,7 +178,7 @@ func TestScanSummaryRealWireJSONIndexesGuidanceFile(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal CodeScan failed", err)
 
-	rec := evidence.BuildEvidenceRecord(dir, "scan_summary", map[string]any{"scan_id": "scan-1"}, string(summary))
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_summary", map[string]any{"scan_id": "scan-1"}, evidence.ToolOutput{Body: string(summary)})
 	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Path: flagged}); !ok {
 		t.Fatalf("summary guidance file %q must index", flagged)
 	}
@@ -192,7 +192,7 @@ func TestScanListRealWireJSONCapturesEmptyHint(t *testing.T) {
 	body, err := literaljson.Marshal(scantoolapi.NewListScansResponse(t.Context(), nil))
 	testutil.FailErr(t, "marshal ListScansResponse failed", err)
 
-	rec := evidence.BuildEvidenceRecord(dir, "scan_list", nil, string(body))
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_list", nil, evidence.ToolOutput{Body: string(body)})
 	if len(rec.Body) == 0 {
 		t.Fatal("scan_list must capture body for SCAN_LIST_EMPTY hint grounding")
 	}
@@ -216,7 +216,7 @@ func TestScanCompareWireJSONIndexesResolvedPaths(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal compare", err)
 
-	rec := evidence.BuildEvidenceRecord(dir, "scan_compare", nil, string(body))
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_compare", nil, evidence.ToolOutput{Body: string(body)})
 	if rec.Kind != "scan" || rec.Shape != evidence.ShapeArtifact {
 		t.Fatalf("rec = %+v", rec)
 	}
@@ -243,7 +243,7 @@ func TestScanGroupsViewIndexesLocationPaths(t *testing.T) {
 			}
 		]
 	}`
-	rec := evidence.BuildEvidenceRecord("", "scan_query", map[string]any{"scan_id": "scan-1", "view": "groups"}, groupBody)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "scan_query", map[string]any{"scan_id": "scan-1", "view": "groups"}, evidence.ToolOutput{Body: groupBody})
 	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Path: "lycaon/go.mod"}); !ok {
 		t.Fatal("group location uri must index in ByPath")
 	}

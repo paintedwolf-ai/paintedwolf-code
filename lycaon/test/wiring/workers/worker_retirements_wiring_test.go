@@ -312,12 +312,12 @@ func TestRetirementsHistoricalTranscriptReadback(t *testing.T) {
 		t.Fatalf("GET messages status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	evRec := evidence.BuildEvidenceRecord(dir, "delegate_dispatch", map[string]any{"leg_id": "leg-1"}, `{"job_id":"job-hist-1"}`)
+	evRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "delegate_dispatch", map[string]any{"leg_id": "leg-1"}, evidence.ToolOutput{Body: `{"job_id":"job-hist-1"}`})
 	if evRec.Kind != "" {
 		t.Fatalf("retired non-observation tool unexpectedly minted evidence kind %q", evRec.Kind)
 	}
 	for _, repl := range []string{"instruct_worker", "shelve_overlay"} {
-		replRec := evidence.BuildEvidenceRecord(dir, repl, map[string]any{}, `{"status":"ok"}`)
+		replRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, repl, map[string]any{}, evidence.ToolOutput{Body: `{"status":"ok"}`})
 		if replRec.Kind == "" || replRec.Fidelity != evidence.FidelityStructured {
 			t.Fatalf("replacement tool %q failed to build structured evidence record: %+v", repl, replRec)
 		}

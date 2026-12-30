@@ -27,7 +27,7 @@ func TestDeclaredNativeEvidenceToolsCaptureContent(t *testing.T) {
 		}
 		native++
 		t.Run(tool, func(t *testing.T) {
-			rec := evidence.BuildEvidenceRecord("", tool, args, content)
+			rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, evidence.ToolOutput{Body: content})
 			if rec.Kind == "" {
 				t.Fatal("declared tool built no record")
 			}
@@ -54,7 +54,7 @@ func TestDeclaredNativeEvidenceToolsHaveADispatchArm(t *testing.T) {
 		if ingestion.IsMCPToolName(tool) {
 			continue
 		}
-		rec := evidence.BuildEvidenceRecord("", tool, args, content)
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, evidence.ToolOutput{Body: content})
 		if rec.Kind == "" {
 			continue
 		}
