@@ -132,7 +132,6 @@ func (r Record) EffectiveCoversUpTo() int {
 	}
 	return r.Custody.Seq
 }
-}
 
 // Ledger is the handle-keyed evidence ledger for citation grounding.
 type Ledger struct {

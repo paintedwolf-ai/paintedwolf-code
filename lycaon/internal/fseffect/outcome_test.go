@@ -23,7 +23,7 @@ func TestARefusedRemovalSaysWhatBecameOfTheFile(t *testing.T) {
 			root := t.TempDir()
 			file := filepath.Join(root, "file")
 			testutil.FailErr(t, "write the file", os.WriteFile(file, []byte("old"), 0o600))
-			err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "file"}, BeforeCommit: func(Target) error {
+			err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "file"}, Kind: RemoveFile, BeforeCommit: func(Target) error {
 				if test.replaced {
 					testutil.FailErr(t, "take its place", os.WriteFile(file, []byte("new"), 0o600))
 				}

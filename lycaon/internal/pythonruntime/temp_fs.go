@@ -262,21 +262,7 @@ func (f *ConfinedTempFS) remove(p string, folder bool) experimentalsys.Errno {
 	if errno != 0 {
 		return errno
 	}
-	return f.removeEntry(rel, true)
-}
-
-func (f *ConfinedTempFS) Unlink(p string) experimentalsys.Errno {
-	if errno := f.checkReady(); errno != 0 {
-		return errno
-	}
-	if f.readOnly {
-		return experimentalsys.EROFS
-	}
-	rel, errno := cleanConfinedTempRel(p)
-	if errno != 0 {
-		return errno
-	}
-	return f.removeEntry(rel, false)
+	return f.removeEntry(rel, folder)
 }
 
 func (f *ConfinedTempFS) removeEntry(rel string, dirOnly bool) experimentalsys.Errno {
