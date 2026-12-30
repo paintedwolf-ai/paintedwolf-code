@@ -282,6 +282,9 @@ type promoteFileLock struct {
 
 func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLock, error) {
 	path := filepath.Join(dataDir, "promote.lock")
+	if _, err := promotionEntry(path, 0); err != nil {
+		return nil, err
+	}
 	file, err := filelock.Open(path)
 	if err != nil {
 		return nil, err

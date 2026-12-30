@@ -94,37 +94,34 @@ func (s *MergeService) recoverLanding(ctx context.Context, task *api.WorkerTask,
 	return err
 }
 
-func inspectPromotionJournal(dir, jobID string) (bool, error) {
-	parent := filepath.Join(dir, promoteTransactionsDirName)
-	info, err := os.Lstat(parent)
+// promotionEntry distinguishes absence from a redirected or unreadable
+// storage location. A zero type denotes a regular file.
+func promotionEntry(path string, kind os.FileMode) (bool, error) {
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !info.IsDir() {
-		return false, fmt.Errorf("invalid promotion journal directory %s", parent)
+	if info.Mode().Type() != kind {
+		return false, fmt.Errorf("invalid promotion storage entry %s", path)
 	}
-	shipped := shippedPromoteJournalPath(dir, jobID)
-	info, err = os.Lstat(shipped)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	return true, nil
+}
+
+func inspectPromotionJournal(dir, jobID string) (bool, error) {
+	parent := filepath.Join(dir, promoteTransactionsDirName)
+	if exists, err := promotionEntry(parent, os.ModeDir); err != nil || !exists {
 		return false, err
 	}
-	legacy := err == nil
-	if legacy && !info.Mode().IsRegular() {
-		return false, fmt.Errorf("invalid promotion journal %s", shipped)
-	}
-	tx := promoteTransactionDir(dir, jobID)
-	info, err = os.Lstat(tx)
-	if errors.Is(err, os.ErrNotExist) {
-		return legacy, nil
-	}
+	legacy, err := promotionEntry(shippedPromoteJournalPath(dir, jobID), 0)
 	if err != nil {
 		return false, err
 	}
-	if !info.IsDir() {
-		return false, fmt.Errorf("invalid promotion transaction directory %s", tx)
+	tx := promoteTransactionDir(dir, jobID)
+	if exists, err := promotionEntry(tx, os.ModeDir); err != nil || !exists {
+		return legacy, err
 	}
 	id, found, err := checkpoint.ReadTransactionID(tx)
 	if err != nil {

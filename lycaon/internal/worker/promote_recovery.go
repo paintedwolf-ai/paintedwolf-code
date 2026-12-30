@@ -95,7 +95,7 @@ func settleCommittedPromotes(ctx context.Context, jobs MergeQueue, dataDir strin
 	}
 	for _, dir := range dirs {
 		// Most projects have never promoted; do not leave a lock file in each of them.
-		if _, err := os.Lstat(filepath.Join(dir, promoteTransactionsDirName)); err != nil {
+		if exists, err := promotionEntry(filepath.Join(dir, promoteTransactionsDirName), os.ModeDir); err != nil || !exists {
 			continue
 		}
 		lock, err := acquirePromoteFileLock(ctx, dir)
@@ -123,7 +123,7 @@ func settleCommittedPromotesIn(ctx context.Context, jobs MergeQueue, dir string)
 		switch {
 		case entry.IsDir() && strings.HasSuffix(name, promoteTransactionSuffix):
 			err = settleTransactionIfCommitted(jobs, dir, path)
-		case !entry.IsDir() && strings.HasSuffix(name, shippedPromoteJournal) && !strings.HasPrefix(name, "."):
+		case entry.Type().IsRegular() && strings.HasSuffix(name, shippedPromoteJournal) && !strings.HasPrefix(name, "."):
 			err = settleShippedJournalIfCommitted(jobs, dir, path)
 		}
 		if err != nil {

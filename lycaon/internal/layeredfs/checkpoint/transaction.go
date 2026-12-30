@@ -227,9 +227,6 @@ func ReadTransactionID(dir string) (string, bool, error) {
 		return "", false, ErrInvalidManifest
 	}
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", false, nil
-	}
 	if err != nil {
 		return "", false, err
 	}

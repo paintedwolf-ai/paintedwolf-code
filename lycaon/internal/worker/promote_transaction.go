@@ -29,6 +29,17 @@ func beginPromoteTransactionWith(dataDir, jobID string, plans []promoteMutation,
 	if err := os.MkdirAll(filepath.Dir(effects.Dir), 0o700); err != nil {
 		return nil, fmt.Errorf("create promote transaction directory: %w", err)
 	}
+	if _, err := promotionEntry(filepath.Dir(effects.Dir), os.ModeDir); err != nil {
+		return nil, err
+	}
+	if _, err := promotionEntry(effects.Dir, os.ModeDir); err != nil {
+		return nil, err
+	}
+	if found, err := promotionEntry(shippedPromoteJournalPath(dataDir, jobID), 0); err != nil {
+		return nil, err
+	} else if found {
+		return nil, fmt.Errorf("%w: %s", checkpoint.ErrTransactionUnfinished, effects.ID)
+	}
 	txn, err := checkpoint.BeginTransaction(effects)
 	if err != nil {
 		return nil, err

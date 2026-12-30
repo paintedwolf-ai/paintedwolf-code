@@ -214,7 +214,7 @@ func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) 
 }
 
 func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
-	for _, failure := range []string{"roots", "journal", "store"} {
+	for _, failure := range []string{"roots", "journal", "store", "redirected record", "wrong job"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
 			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
@@ -242,9 +242,20 @@ func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
 				path = promoteTransactionDir(dir, id)
 			case "store":
 				path = dir
+			case "redirected record", "wrong job":
+				path = filepath.Join(promoteTransactionDir(dir, id), "transaction.json")
 			}
 			testutil.FailErr(t, "set aside original", os.Rename(path, path+".held"))
-			testutil.FailErr(t, "make inaccessible", os.WriteFile(path, []byte("blocked"), 0600))
+			switch failure {
+			case "redirected record":
+				testutil.FailErr(t, "redirect evidence", os.Symlink(path+".held", path))
+			case "wrong job":
+				_, err := beginPromoteTransaction(dir, "other", nil)
+				testutil.FailErr(t, "prepare other promotion", err)
+				testutil.FailErr(t, "exchange evidence", os.Rename(filepath.Join(promoteTransactionDir(dir, "other"), "transaction.json"), path))
+			default:
+				testutil.FailErr(t, "make inaccessible", os.WriteFile(path, []byte("blocked"), 0600))
+			}
 			_, err = f.merge.reclaimOrphanedApply(ctx, task, id)
 			current, ok := f.svcs.Tasks.Get(id)
 			if err == nil || !ok || current.MergeStatus != api.WorkerMergeStatusApplying {
@@ -255,7 +266,7 @@ func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
 }
 
 func TestPromotionUsesOneHostJournal(t *testing.T) {
-	for _, scenario := range []string{"start", "same", "moved", "both", "duplicate", "unknown", "no journal", "untrusted"} {
+	for _, scenario := range []string{"start", "linked lock", "linked journals", "same", "moved", "both", "both here", "duplicate", "unknown", "no journal", "untrusted"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
@@ -280,6 +291,24 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 				if !ok || string(got) != want || current.MergeStatus != status {
 					t.Fatalf("project %q, worker %+v want %q and %s", got, current, want, status)
 				}
+			}
+			if scenario == "linked lock" || scenario == "linked journals" {
+				destination := t.TempDir()
+				if scenario == "linked lock" {
+					testutil.FailErr(t, "redirect lock", os.Symlink(filepath.Join(destination, "lock"), filepath.Join(dir, "promote.lock")))
+				} else {
+					testutil.FailErr(t, "redirect journals", os.Symlink(destination, filepath.Join(dir, promoteTransactionsDirName)))
+				}
+				if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
+					t.Error("promotion used redirected storage")
+				}
+				entries, err := os.ReadDir(destination)
+				testutil.FailErr(t, "inspect other directory", err)
+				if len(entries) != 0 {
+					t.Errorf("promotion wrote outside project storage: %v", entries)
+				}
+				check("old", api.WorkerMergeStatusPending)
+				return
 			}
 			if scenario == "start" {
 				testutil.FailErr(t, "move store", os.Rename(dir, dir+".held"))
@@ -315,6 +344,10 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 				switch scenario {
 				case "unknown":
 					testutil.FailErr(t, "block old store", os.WriteFile(previous, []byte("block"), 0600))
+				case "both here":
+					_, err := beginPromoteTransaction(dir, id, nil)
+					testutil.FailErr(t, "record current transaction", err)
+					writeJournal(dir)
 				case "untrusted":
 					writeJournal(f.primary)
 					testutil.FailErr(t, "link untrusted store", os.Symlink(f.primary, previous))
@@ -331,7 +364,7 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 			}
 			_, err = f.merge.reclaimOrphanedApply(ctx, task, id)
 			switch scenario {
-			case "both", "duplicate", "unknown", "untrusted":
+			case "both", "both here", "duplicate", "unknown", "untrusted":
 				if scenario == "both" {
 					if got, found, err := checkpoint.ReadTransactionID(promoteTransactionDir(dir, id)); err != nil || !found || got != promoteTransactionID(id) {
 						t.Fatalf("current journal after recovery: %q, found %v, error %v", got, found, err)
