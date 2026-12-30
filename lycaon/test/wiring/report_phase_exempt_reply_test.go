@@ -208,7 +208,7 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 	h.Sessions.Manager.Verification.RecordSourceRunTerminal(ctx, sess, sess.ID, "verify", tools.SourceRunCapture{
 		CheckID: "chk-fail-1", Command: "go test ./...", Cwd: ".", IsCheck: true, ExitCode: 1,
 		Verdict: wire.SourceVerdictFailed, SourceRevision: "rev-1", SourceRootDigest: "root-1",
-	}, time.Now().UTC().Add(time.Second))
+	}, time.Now().UTC())
 
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Report status.")
 	testutil.FailErr(t, "blocked prompt", err)
