@@ -44,6 +44,7 @@ const CHIP_CLASS: Record<ExtensionChip["className"], string> = {
 
 export function ExtensionChipBadge(props: {
   chip: ExtensionChip;
+  disabled?: boolean;
   onOpenScanners?: () => void;
   onReloadFromDisk?: () => void;
 }) {
@@ -63,7 +64,9 @@ export function ExtensionChipBadge(props: {
         type="button"
         class={`den-ext-chip ${CHIP_CLASS[props.chip.className]}`}
         data-testid={`ext-chip-${props.chip.className}`}
+        disabled={props.disabled}
         onClick={() => {
+          if (props.disabled) return;
           if (props.chip.className === "reload") {
             props.onReloadFromDisk?.();
             return;
@@ -140,6 +143,7 @@ export function ExtensionPackDetailCard(props: ExtensionPackDetailCardProps) {
           {(chip) => (
             <ExtensionChipBadge
               chip={chip}
+              disabled={chip.className === "reload" && props.actionsDisabled}
               onOpenScanners={props.onOpenScanners}
               onReloadFromDisk={
                 props.pack.kind === EXTENSION_PACK_KIND.PATH && props.pack.needs_reload

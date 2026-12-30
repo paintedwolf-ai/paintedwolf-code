@@ -103,6 +103,7 @@ export function ExtensionPacksSection(props: ExtensionPacksSectionProps) {
               {(chip) => (
                 <ExtensionChipBadge
                   chip={chip}
+                  disabled={chip.className === "reload" && props.actionsDisabled}
                   onOpenScanners={props.onOpenScanners}
                   onReloadFromDisk={
                     pack.kind === EXTENSION_PACK_KIND.PATH && pack.needs_reload
