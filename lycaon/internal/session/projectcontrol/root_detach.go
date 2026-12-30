@@ -62,10 +62,12 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 	}
 	if m.workerAbort != nil {
 		if rootID != "" {
-			_ = m.workerAbort.AbortWorkersForRoot(ctx, projectID, rootID, roots, reason)
+			if err := m.workerAbort.AbortWorkersForRoot(ctx, projectID, rootID, roots, reason); err != nil {
+				return fmt.Errorf("abort workers for folder %s: %w", rootID, err)
+			}
 		} else {
-			for _, root := range roots {
-				_ = m.workerAbort.AbortWorkersForRoot(ctx, projectID, root.ID, roots, reason)
+			if err := m.workerAbort.AbortWorkersForProject(ctx, projectID, reason); err != nil {
+				return fmt.Errorf("abort workers for project %s: %w", projectID, err)
 			}
 		}
 	}
@@ -75,14 +77,18 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		if sessionID == "" || overlayID == "" {
 			continue
 		}
-		_, _ = m.RejectOverlay(ctx, sessionID, overlayID, reason)
+		if _, err := m.RejectOverlay(ctx, sessionID, overlayID, reason); err != nil {
+			return fmt.Errorf("reject overlay %s: %w", overlayID, err)
+		}
 	}
 	for _, sess := range dependents.Sessions {
 		sessionID := strings.TrimSpace(sess.SessionID)
 		if sessionID == "" {
 			continue
 		}
-		_ = m.stops.Abort(ctx, sessionID, reason)
+		if err := m.stops.Abort(ctx, sessionID, reason); err != nil {
+			return fmt.Errorf("abort session %s: %w", sessionID, err)
+		}
 		m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionTurnError)
 	}
 	if m.processes != nil {

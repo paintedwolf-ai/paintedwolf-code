@@ -30,8 +30,31 @@ type RemovalClient = Pick<
   "assessProjectRemoval" | "createProjectRemoval" | "getProjectRemoval"
 >;
 
+const MAX_NAMED_DEPENDENTS = 5;
+
+function formatNamedDependents(
+  heading: string,
+  items: readonly string[] | undefined,
+  totalCount?: number,
+): string[] {
+  const names = (items ?? [])
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  if (names.length === 0) return [];
+  const shown = names.slice(0, MAX_NAMED_DEPENDENTS);
+  const total = Math.max(names.length, totalCount ?? 0);
+  const remaining = total - shown.length;
+  const lines = [heading, ...shown.map((name) => `• ${name}`)];
+  if (remaining > 0) {
+    lines.push(`• and ${remaining} more`);
+  }
+  return lines;
+}
+
 export function forceRemovalMessage(
   result: Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
+    document_paths?: readonly string[];
+    session_titles?: readonly string[];
     background_processes?: readonly RunningCommandSummary[];
   },
   fallbackProcesses?: readonly RunningCommandSummary[],
@@ -48,7 +71,11 @@ export function forceRemovalMessage(
     .filter(([count]) => Number(count) > 0)
     .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
   const summary = `${parts.join(", ") || "In-flight project work"} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
-  const lines = [summary];
+  const lines = [
+    summary,
+    ...formatNamedDependents("Open or unsaved files:", result.document_paths, result.documents),
+    ...formatNamedDependents("Active chats:", result.session_titles, result.sessions),
+  ];
   if (bgProcesses.length > 0) {
     lines.push(
       bgProcesses.length === 1

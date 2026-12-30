@@ -31,6 +31,7 @@ type Workers interface {
 }
 type WorkerAbort interface {
 	AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error
+	AbortWorkersForProject(context.Context, string, string) error
 }
 type Stops interface {
 	Abort(context.Context, string, string) error

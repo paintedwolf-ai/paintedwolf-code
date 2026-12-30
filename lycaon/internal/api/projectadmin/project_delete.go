@@ -43,31 +43,16 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	if err != nil {
 		return err
 	}
+	liveDigest, err := dependents.Digest()
+	if err != nil {
+		return err
+	}
 	if dependents.HasAny() {
-		liveDigest, err := dependents.Digest()
-		if err != nil {
-			return err
-		}
 		if !force || strings.TrimSpace(expectedDigest) == "" || strings.TrimSpace(expectedDigest) != liveDigest {
-			var bgProcs []wire.ProjectBackgroundProcess
-			if s.Sessions != nil && s.Sessions.ProjectControl != nil {
-				bgProcs, err = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
-				if err != nil {
-					return err
-				}
-			}
-			return &projectremoval.Failure{
-				Code:                wire.ApiErrorCodeRootBusy,
-				Details:             dependents.Details(),
-				Message:             "The project has in-flight dependents.",
-				Documents:           len(dependents.Documents),
-				Sessions:            len(dependents.Sessions),
-				Workers:             len(dependents.Workers),
-				Overlays:            len(dependents.Overlays),
-				BackgroundProcesses: bgProcs,
-				DependentsDigest:    liveDigest,
-			}
+			return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight dependents.")
 		}
+	} else if !force && !s.MutationGate.MutationDrained(id) {
+		return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight work.")
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
@@ -76,7 +61,10 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
 		if err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents); err != nil {
-			return err
+			return &projectremoval.Failure{
+				Code:    "project_removal_failed",
+				Message: err.Error(),
+			}
 		}
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
@@ -87,7 +75,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 			return err
 		}
 	} else if !s.MutationGate.MutationDrained(id) {
-		return project.ErrProjectBusy
+		return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight work.")
 	}
 	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
 	if err != nil {
@@ -126,6 +114,27 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	report(wire.ProjectRemovalProgress{Phase: "files"})
 	s.finishProjectDeletion(ctx, p, dependents, removedRootPaths)
 	return nil
+}
+
+func projectRemovalBusyFailure(
+	projectID string,
+	dependents projectcontrol.RootDependents,
+	digest string,
+	message string,
+) *projectremoval.Failure {
+	return &projectremoval.Failure{
+		Code:                wire.ApiErrorCodeRootBusy,
+		Details:             dependents.Details(),
+		Message:             message,
+		Documents:           len(dependents.Documents),
+		Sessions:            len(dependents.Sessions),
+		Workers:             len(dependents.Workers),
+		Overlays:            len(dependents.Overlays),
+		DocumentPaths:       dependents.DocumentPaths(),
+		SessionTitles:       dependents.SessionTitles(),
+		BackgroundProcesses: dependents.ProjectBackgroundProcesses(projectID),
+		DependentsDigest:    digest,
+	}
 }
 
 func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project, dependents projectcontrol.RootDependents, removedRootPaths []string) {

@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -42,7 +43,13 @@ func (r *processTable) refusalLocked(proc *Process, workDir string, capacity fun
 	if r.closed || r.drains[proc.SessionID] != nil {
 		return ErrRegistryClosed
 	}
-	if _, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
+	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
+		if proc.ProjectID != "" && r.fencedProjects[proc.ProjectID] > 0 {
+			return fmt.Errorf("%w: the project is being deleted", ErrTeardownInProgress)
+		}
+		if reason == TerminationRootDetached {
+			return fmt.Errorf("%w: the folder is being removed", ErrTeardownInProgress)
+		}
 		return ErrTeardownInProgress
 	}
 	r.pruneCompletedLocked(proc.SessionID)

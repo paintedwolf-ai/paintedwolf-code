@@ -7543,6 +7543,10 @@ type ProjectRemovalResult struct {
 	Sessions          int                       `json:"sessions"`
 	Workers           int                       `json:"workers"`
 	Overlays          int                       `json:"overlays"`
+	// Paths or identifiers of open or unsaved documents that blocked an unforced removal.
+	DocumentPaths []string `json:"document_paths,omitempty"`
+	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
+	SessionTitles []string `json:"session_titles,omitempty"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.

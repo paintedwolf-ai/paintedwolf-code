@@ -3,6 +3,7 @@ package projectadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/api/editoradmin"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session"
@@ -147,4 +151,127 @@ func TestHandleDetachProjectRootDigestGuardPaths(t *testing.T) {
 	if busy3.Code != wire.ApiErrorCodeRootBusy || busy3.Details["dependents_digest"] != digest2 {
 		t.Fatalf("missing digest response = %+v, want root_busy with digest %q", busy3, digest2)
 	}
+}
+
+type probeWorkersOnList struct {
+	onList func()
+	tasks  []wire.WorkerTask
+}
+
+func (p *probeWorkersOnList) List(_ context.Context, _ string, _ ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	if p.onList != nil {
+		p.onList()
+	}
+	return append([]wire.WorkerTask(nil), p.tasks...), nil
+}
+
+func TestHandleDetachProjectRootFencesBackgroundCommandsUnderFolder(t *testing.T) {
+	registry := projecttest.NewRegistry(t)
+	rootDir := t.TempDir()
+	otherDir := t.TempDir()
+	created, err := registry.Create(t.Context(), project.CreateParams{
+		Roots: []project.AttachRootParams{
+			{Path: rootDir, Label: "Work"},
+			{Path: otherDir, Label: "Other"},
+		},
+	})
+	testutil.FailErr(t, "create project", err)
+	rootID := created.Roots[0].ID
+
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	runner := hostcmd.NewRunner()
+
+	var underRootErr, otherRootErr error
+	var underHandle, otherHandle string
+	probed := false
+	workers := &probeWorkersOnList{
+		tasks: []wire.WorkerTask{{
+			ID:              "job-hold-detach",
+			ParentSessionID: "sess-1",
+			ProjectID:       created.ID,
+			WorkspaceRootID: rootID,
+			WorkspacePath:   rootDir,
+			Status:          wire.WorkerStatusRunning,
+		}},
+		onList: func() {
+			if probed {
+				return
+			}
+			probed = true
+			underHandle, underRootErr = bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+				SessionID: "sess-1", ProjectID: created.ID, Runner: runner, Mode: bgprocess.JobModeBackground,
+				Request: hostcmd.Request{
+					Launch:     exec.HostLaunch("blocked under detached root"),
+					ProjectDir: rootDir,
+					Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+				},
+			})
+			otherHandle, otherRootErr = bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+				SessionID: "sess-2", ProjectID: created.ID, Runner: runner, Mode: bgprocess.JobModeBackground,
+				Request: hostcmd.Request{
+					Launch:     exec.HostLaunch("allowed under other root"),
+					ProjectDir: otherDir,
+					Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+				},
+			})
+		},
+	}
+
+	pc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	pc.SetProjects(registry)
+	pc.SetWorkers(workers)
+	pc.SetProcesses(bg)
+
+	resp := &httpio.Responder{}
+	projects := &Projects{
+		Registry:     registry,
+		MutationGate: project.NewMutationGate(),
+		responses:    resp,
+	}
+	roots := &Roots{
+		Projects:     projects,
+		Registry:     registry,
+		MutationGate: projects.MutationGate,
+		Sessions:     &session.Host{ProjectControl: pc},
+		responses:    resp,
+		sourceEditor: &editoradmin.Handler{},
+		sourceWatch:  &sourceapi.Watch{},
+	}
+	var afterHandle string
+	t.Cleanup(func() {
+		for _, h := range []string{underHandle, otherHandle, afterHandle} {
+			if h != "" {
+				_, _ = bg.Lifecycle.StopProjectProcess(created.ID, h, bgprocess.TerminationStoppedByUser)
+			}
+		}
+	})
+
+	router := chi.NewRouter()
+	router.Delete("/v1/projects/{id}/roots/{root_id}", roots.HandleDetachProjectRoot)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+created.ID+"/roots/"+rootID, nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("guarded detach status = %d, want 409; body=%s", w.Code, w.Body.String())
+	}
+	if !probed {
+		t.Fatal("worker list probe did not run during detach")
+	}
+	if !errors.Is(underRootErr, bgprocess.ErrTeardownInProgress) {
+		t.Fatalf("command start under detaching root err = %v, want ErrTeardownInProgress", underRootErr)
+	}
+	if otherRootErr != nil {
+		t.Fatalf("command start under sibling root err = %v, want nil", otherRootErr)
+	}
+	// After the refused detach returns, the folder fence is released.
+	afterHandle, err = bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID: "sess-3", ProjectID: created.ID, Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("allowed after refused detach"),
+			ProjectDir: rootDir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+		},
+	})
+	testutil.FailErr(t, "StartPipeline after refused detach", err)
 }

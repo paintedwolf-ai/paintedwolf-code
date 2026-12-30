@@ -55,6 +55,15 @@ func (c *capturingWorkerAbort) AbortWorkersForRoot(_ context.Context, _, _ strin
 	return c.err
 }
 
+func (c *capturingWorkerAbort) AbortWorkersForProject(_ context.Context, _, reason string) error {
+	c.called.Store(true)
+	if c.calledCh != nil {
+		c.calledOne.Do(func() { close(c.calledCh) })
+	}
+	c.reason = reason
+	return c.err
+}
+
 func TestAbortRequiresSessionID(t *testing.T) {
 	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	err := mgr.Stops.Abort(context.Background(), "", "")
@@ -232,6 +241,11 @@ func (d *deadlineAwareWorkerAbort) AbortAllWorkers(ctx context.Context, _, _, _ 
 }
 
 func (d *deadlineAwareWorkerAbort) AbortWorkersForRoot(ctx context.Context, _, _ string, _ []projectroot.RootRef, _ string) error {
+	<-ctx.Done()
+	return nil
+}
+
+func (d *deadlineAwareWorkerAbort) AbortWorkersForProject(ctx context.Context, _, _ string) error {
 	<-ctx.Done()
 	return nil
 }

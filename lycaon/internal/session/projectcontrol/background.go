@@ -176,6 +176,15 @@ func (m *Service) FenceProjectBackground(projectID string) func() {
 	return m.processes.Lifecycle.FenceProject(strings.TrimSpace(projectID))
 }
 
+// FenceRootBackground blocks new background command starts under rootPath in
+// projectID until the returned release function runs.
+func (m *Service) FenceRootBackground(projectID, rootPath string) func() {
+	if m == nil || m.processes == nil {
+		return func() {}
+	}
+	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), strings.TrimSpace(rootPath))
+}
+
 // StopProjectBackground stops and removes all background processes in projectID for project deletion.
 func (m *Service) StopProjectBackground(ctx context.Context, projectID string) error {
 	if m == nil || m.processes == nil {
