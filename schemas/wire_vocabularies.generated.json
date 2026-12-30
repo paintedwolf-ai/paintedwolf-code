@@ -933,6 +933,14 @@
         ]
       }
     },
+    "CapabilityGrantState": {
+      "values": [
+        "granted",
+        "requestable",
+        "denied",
+        "unsupported"
+      ]
+    },
     "CaptureQuality": {
       "values": [
         "exact",
@@ -1779,6 +1787,14 @@
         "checkstyle"
       ]
     },
+    "GitRefKind": {
+      "values": [
+        "head",
+        "branch",
+        "remote",
+        "tag"
+      ]
+    },
     "GraphEdgeKind": {
       "values": [
         "value",
@@ -1884,6 +1900,13 @@
       "values": [
         "host_lookup_failed",
         "host_invariant_failed"
+      ]
+    },
+    "HostResourceStatus": {
+      "values": [
+        "available",
+        "unavailable",
+        "unknown"
       ]
     },
     "IndexWarmingSkipKind": {
@@ -2417,6 +2440,15 @@
         ]
       }
     },
+    "MessagePartKind": {
+      "values": [
+        "text",
+        "tool_result",
+        "handle",
+        "content",
+        "tool_call"
+      ]
+    },
     "MessageRole": {
       "values": [
         "user",
@@ -2734,6 +2766,13 @@
           "secret"
         ]
       }
+    },
+    "ScanComparisonChangeKind": {
+      "values": [
+        "new",
+        "resolved",
+        "persisted"
+      ]
     },
     "ScanCoverageStatus": {
       "values": [
@@ -3799,6 +3838,15 @@
         ]
       }
     },
+    "WorkerPathKind": {
+      "values": [
+        "scope",
+        "file",
+        "read",
+        "touched",
+        "reported"
+      ]
+    },
     "WorkerRosterWorkspaceState": {
       "values": [
         "shared",
@@ -3808,6 +3856,19 @@
         "reset",
         "recovering",
         "unreadable"
+      ]
+    },
+    "WorkerState": {
+      "values": [
+        "planned",
+        "waiting",
+        "working",
+        "asking",
+        "delivered",
+        "idle",
+        "failed",
+        "recovering",
+        "closed"
       ]
     },
     "WorkerStatus": {

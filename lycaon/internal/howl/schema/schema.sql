@@ -148,7 +148,7 @@ CREATE TABLE records.messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER 
 -- codegen:MessageRole:end
 )), kind TEXT CHECK(kind IN (
 -- codegen:MessageKind:start
-'workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_decision_answer', 'closeout_blocked'
+'workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_decision_answer', 'closeout_blocked', 'prompt_not_restored'
 -- codegen:MessageKind:end
 )), worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE records.message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
@@ -169,7 +169,7 @@ CREATE TABLE records.workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT 
 -- codegen:WorkerState:end
 )), reason TEXT, workspace_state TEXT CHECK(workspace_state IN (
 -- codegen:WorkerRosterWorkspaceState:start
-'shared', 'retained', 'preparing', 'refreshed', 'reset', 'recovering'
+'shared', 'retained', 'preparing', 'refreshed', 'reset', 'recovering', 'unreadable'
 -- codegen:WorkerRosterWorkspaceState:end
 )), about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
 CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN (
