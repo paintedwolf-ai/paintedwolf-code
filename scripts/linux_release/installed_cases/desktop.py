@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
+import getpass
 from pathlib import Path
 import json
 import os
@@ -82,6 +83,7 @@ def installation_transaction(binding: dict, root: Path) -> list[dict] | None:
 
 
 NIXOS_SYSTEM_COMMAND = Path("/run/current-system/sw/bin/painted-wolf-code")
+NIXOS_PER_USER_PROFILES = Path("/etc/profiles/per-user")
 
 
 class ExistingProfilePrecludesFirstLaunch(CaseUnavailable):
@@ -99,20 +101,34 @@ def observe_profile_paths() -> dict:
     }
 
 
-def _nix_installed_command_path(installation: str) -> Path | None:
+def _nix_installed_command_paths(installation: str) -> tuple[Path, ...]:
     if installation == "nixos-system":
-        return NIXOS_SYSTEM_COMMAND
+        return (NIXOS_SYSTEM_COMMAND,)
     if installation == "nix-profile":
-        return Path.home() / ".nix-profile/bin/painted-wolf-code"
+        return (
+            Path.home() / ".nix-profile/bin/painted-wolf-code",
+            Path.home() / ".local/state/nix/profile/bin/painted-wolf-code",
+        )
     if installation == "home-manager":
-        return Path.home() / ".local/state/nix/profiles/home-manager/home-path/bin/painted-wolf-code"
-    return None
+        user = os.environ.get("USER") or getpass.getuser()
+        return (
+            Path.home() / ".local/state/nix/profiles/home-manager/home-path/bin/painted-wolf-code",
+            Path.home() / ".nix-profile/bin/painted-wolf-code",
+            NIXOS_PER_USER_PROFILES / user / "bin/painted-wolf-code",
+        )
+    return ()
 
 
 def _observe_nix_installation(installation: str, expected_launcher: str) -> dict:
-    command_path = _nix_installed_command_path(installation)
-    if command_path is not None:
+    candidates = _nix_installed_command_paths(installation)
+    if candidates:
         observed_at = datetime.now(timezone.utc).isoformat()
+        command_path = next((path for path in candidates if os.path.lexists(path)), None)
+        if command_path is None:
+            checked = ", ".join(str(path) for path in candidates)
+            raise ValueError(
+                f"installed Nix command for {installation} is missing (checked {checked})"
+            )
         try:
             resolved = command_path.resolve(strict=True)
         except OSError as error:
@@ -131,16 +147,10 @@ def _observe_nix_installation(installation: str, expected_launcher: str) -> dict
             "resolved_path": str(resolved),
             "observed_at": observed_at,
         }
-    if installation == "nix-package":
+    if installation in {"nix-package", "nix-run"}:
         return {
             "installation": installation,
             "invocation_act": "direct-store-package-launcher",
-            "launcher_path": expected_launcher,
-        }
-    if installation == "nix-run":
-        return {
-            "installation": installation,
-            "invocation_act": "temporary-nix-run-invocation",
             "launcher_path": expected_launcher,
         }
     raise ValueError(f"unsupported Nix installation kind {installation!r}")
@@ -321,7 +331,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                     or not isinstance(inst_obs, dict)
                     or inst_obs.get("installation") != selected["installation"]):
                 raise ValueError("first Nix launch journal differs from the selected artifact or observed host state")
-            if _nix_installed_command_path(selected["installation"]) is not None and (
+            if _nix_installed_command_paths(selected["installation"]) and (
                 inst_obs.get("invocation_act") != "installed-command-link"
                 or inst_obs.get("resolved_path") != selected["launcher_path"]
             ):

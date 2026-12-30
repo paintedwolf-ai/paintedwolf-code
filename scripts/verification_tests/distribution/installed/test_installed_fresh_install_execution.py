@@ -197,10 +197,8 @@ class InstalledFreshInstallTests(unittest.TestCase):
                 if kind in ('nixos-system', 'nix-profile', 'home-manager'):
                     self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'installed-command-link')
                     self.assertEqual(obs['nix_installation_observation']['resolved_path'], expected_launcher)
-                elif kind == 'nix-package':
-                    self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'direct-store-package-launcher')
                 else:
-                    self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'temporary-nix-run-invocation')
+                    self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'direct-store-package-launcher')
 
                 binding['first_launch_transaction'] = first
                 with patch.object(desktop, 'InstalledApp', side_effect=AssertionError('must not launch again')):
@@ -240,9 +238,46 @@ class InstalledFreshInstallTests(unittest.TestCase):
 
                     with patch.object(Path, 'home', return_value=fake_home), \
                             patch.object(desktop, 'NIXOS_SYSTEM_COMMAND', sys_cmd), \
+                            patch.object(desktop, 'NIXOS_PER_USER_PROFILES', base / 'etc-profiles-per-user'), \
                             patch.object(Path, 'resolve', fake_resolve_other), \
                             self.assertRaisesRegex(ValueError, 'installed Nix command'):
                         desktop.prepare_first_launch(binding, root)
+
+        # Fallback candidate command paths for nix-profile (XDG) and home-manager (~/.nix-profile, /etc/profiles/per-user).
+        for kind, make_link in (
+            ('nix-profile', lambda h, _p: h / '.local/state/nix/profile/bin/painted-wolf-code'),
+            ('home-manager', lambda h, _p: h / '.nix-profile/bin/painted-wolf-code'),
+            ('home-manager', lambda _h, p: p / 'alice/bin/painted-wolf-code'),
+        ):
+            with self.subTest(fallback_kind=kind, make_link=make_link), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                fake_home = base / 'home'
+                fake_home.mkdir()
+                per_user = base / 'etc-profiles-per-user'
+                root = base / 'evidence'
+                root.mkdir()
+                binding = self._nix_binding(kind)
+                expected_launcher = binding['artifact']['identity']['store_path'] + '/bin/painted-wolf-code'
+                cmd_link = make_link(fake_home, per_user)
+                cmd_link.parent.mkdir(parents=True)
+                cmd_link.symlink_to(expected_launcher)
+
+                real_resolve = Path.resolve
+                def fake_resolve_fb(path_self, strict=False):
+                    if path_self.is_symlink() and str(path_self.readlink()) == expected_launcher:
+                        return Path(expected_launcher)
+                    return real_resolve(path_self, strict=strict)
+
+                with patch.object(Path, 'home', return_value=fake_home), \
+                        patch.object(desktop, 'NIXOS_PER_USER_PROFILES', per_user), \
+                        patch.dict('os.environ', {'USER': 'alice'}), \
+                        patch.object(Path, 'resolve', fake_resolve_fb), \
+                        patch.object(desktop, 'InstalledApp', return_value=healthy_app()), \
+                        patch.object(desktop, 'interactive_window', return_value=interactive):
+                    first = desktop.prepare_first_launch(binding, root)
+                self.assertEqual(first['status'], 'passed')
+                self.assertEqual(first['observations']['nix_installation_observation']['command_path'], str(cmd_link))
+                self.assertEqual(first['observations']['nix_installation_observation']['resolved_path'], expected_launcher)
 
         # Campaign-level test through campaign/execution.py:
         # 1) First execution in a clean guest passes clean-install-and-launch and writes campaign.json.
