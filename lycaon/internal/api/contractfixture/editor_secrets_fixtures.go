@@ -117,7 +117,7 @@ func NewSecretSpanFixture(t *testing.T) SecretSpanFixture {
 	testutil.FailErr(t, "encode open", err)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+p.ID+"/editor-documents", bytes.NewReader(body)))
+		"/v1/projects/"+p.ID+"/editor-documents?checkout_target=project", bytes.NewReader(body)))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("open status = %d body=%s", w.Code, w.Body.String())
 	}

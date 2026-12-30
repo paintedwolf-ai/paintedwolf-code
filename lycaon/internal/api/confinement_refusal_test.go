@@ -518,7 +518,7 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	testutil.FailErr(t, "get session project", err)
 	projectURL := "/v1/projects/" + p.ID
 
-	openW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, projectURL+"/editor-documents", wire.OpenEditorDocumentRequest{
+	openW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, projectURL+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "content.txt", RootID: p.Roots[0].ID, ClientID: "window",
 	})
 	doc := contractfixture.DecodeSourceDocument(t, openW)

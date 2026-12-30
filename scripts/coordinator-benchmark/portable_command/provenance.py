@@ -126,7 +126,7 @@ def inject_drafts(application, project_id, root_id, drafts):
     for rel_path, spec in (drafts or {}).items():
         text = bytes_value(spec['bytes']).decode('utf-8')
         try:
-            opened = application.request(f'/v1/projects/{project_id}/editor-documents', editor_open_request(
+            opened = application.request(f'/v1/projects/{project_id}/editor-documents?checkout_target=project', editor_open_request(
                 root_id=root_id,
                 path=rel_path,
                 client_id='portable-command-harness',

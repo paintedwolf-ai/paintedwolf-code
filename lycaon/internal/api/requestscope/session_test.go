@@ -162,3 +162,29 @@ func TestMutationProjectForRequestRequiresExplicitTargetAndIgnoresChatBinding(t 
 		t.Fatalf("MutationProjectForRequest(checkout_target=project) path = %q, want %q", resolved.Roots[0].Path, mainDir)
 	}
 }
+
+func TestConflictingWorktreeAndCheckoutTargetRejectedForReadAndWrite(t *testing.T) {
+	t.Parallel()
+	p := &project.Project{
+		ID:    "proj-1",
+		Roots: []project.Root{{ID: "root-1", ProjectID: "proj-1", Path: t.TempDir(), IsPrimary: true, Kind: project.RootKindAttached}},
+	}
+	sessions := fakeRequestSessions{sessions: map[string]*wire.Session{}, bindings: map[string]*store.WorktreeBinding{}}
+	url := "/v1/projects/proj-1/source?worktree_id=11111111-1111-4111-8111-111111111111&checkout_target=project"
+
+	recRead := httptest.NewRecorder()
+	if _, ok := SessionProjectForRequest(sessions, &httpio.Responder{}, recRead, httptest.NewRequest(http.MethodGet, url, nil), p); ok {
+		t.Fatalf("SessionProjectForRequest accepted both worktree_id and checkout_target=project")
+	}
+	if recRead.Code != http.StatusBadRequest {
+		t.Fatalf("read conflict status = %d, want 400; body=%s", recRead.Code, recRead.Body.String())
+	}
+
+	recWrite := httptest.NewRecorder()
+	if _, ok := MutationProjectForRequest(sessions, &httpio.Responder{}, recWrite, httptest.NewRequest(http.MethodPut, url, nil), p); ok {
+		t.Fatalf("MutationProjectForRequest accepted both worktree_id and checkout_target=project")
+	}
+	if recWrite.Code != http.StatusBadRequest {
+		t.Fatalf("write conflict status = %d, want 400; body=%s", recWrite.Code, recWrite.Body.String())
+	}
+}

@@ -554,7 +554,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         # Open editor document first so target.txt is tracked at pre_sha, then mutate on disk and observe.
         st_open, open_resp = _http_call(
             app,
-            f"/v1/projects/{project_id}/editor-documents",
+            f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
             editor_open_request(root_id=active_root_id, path="target.txt", client_id=f"wea-{slot.slot_id}"),
             method="POST",
         )
@@ -774,7 +774,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 # Ensure target.txt is tracked before shell command runs so command window records drift cleanly.
                 _http_call(
                     app,
-                    f"/v1/projects/{project_id}/editor-documents",
+                    f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
                     editor_open_request(
                         root_id=active_root_id,
                         path="target.txt",
@@ -1124,7 +1124,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             pre_tree = hash_tree(proj)
             st, resp = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', 'missing')}/restore",
+                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', 'missing')}/restore?checkout_target=project",
                 source_restore_request(
                     operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", ""),
                     root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
@@ -1145,7 +1145,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             base_sha = sha256_bytes(b"wrong-base") if var == "base_version_mismatch_refusal" else sha256_bytes(v2_text)
             st, resp = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source/versions/{target_vid}/restore",
+                f"/v1/projects/{project_id}/source/versions/{target_vid}/restore?checkout_target=project",
                 source_restore_request(
                     operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", "missing"),
                     root_id=root_id, path="notes.txt", base={"state": "content", "sha256": base_sha},
@@ -1163,7 +1163,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         op_id = str(uuid.uuid4())
         st, resp = _http_call(
             app,
-            f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
+            f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore?checkout_target=project",
             source_restore_request(
                 operation_id=op_id, file_id=v1_row.get("file_id", ""),
                 root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
@@ -1177,7 +1177,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if var == "idempotent_restore_replay":
             st2, resp2 = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
+                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore?checkout_target=project",
                 source_restore_request(
                     operation_id=op_id, file_id=v1_row.get("file_id", ""),
                     root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
@@ -1330,7 +1330,7 @@ def _run_held_e06_edit(
     project_id = typed["project_id"]
     session_id = typed["session_id"]
     docs = f"/v1/projects/{project_id}/editor-documents"
-    status, doc = _http_call(app, docs, editor_open_request(
+    status, doc = _http_call(app, docs + "?checkout_target=project", editor_open_request(
         root_id=root_id,
         path=rel_path,
         client_id=slot.slot_id,
@@ -1402,7 +1402,7 @@ def _drive_e06_slot(
         session_id, project_id, root_id = _open_session(active_app, proj)
         typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "project_id": project_id}
         if var == "blocker_command_authorship":
-            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", editor_open_request(
+            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents?checkout_target=project", editor_open_request(
                 root_id=root_id,
                 path="work.txt",
                 client_id=slot.slot_id,

@@ -53,7 +53,7 @@ if (mode === "seed") {
   await fs.writeFile(path.join(projectRoot, "editor-fixture.txt"), "editor base\n");
   const project = await request("");
   const clientId = "window:upgrade-fixture";
-  let document = await request("/editor-documents", { path: "editor-fixture.txt", root_id: project.roots[0].id, client_id: clientId });
+  let document = await request("/editor-documents?checkout_target=project", { path: "editor-fixture.txt", root_id: project.roots[0].id, client_id: clientId });
   const endpoint = `/editor-documents/${document.id}`;
   const doc = new Y.Doc();
   Y.applyUpdate(doc, decode(document.crdt_update));

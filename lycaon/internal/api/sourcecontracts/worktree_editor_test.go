@@ -138,7 +138,7 @@ func TestWorktreeEditorSameNamedFilesSwitchRestartAndReverseSave(t *testing.T) {
 
 	// Open same-named pkg/app.go in both primary and sibling checkouts.
 	docBaseURL := "/v1/projects/" + proj.ID + "/editor-documents"
-	primaryDoc := callJSON[wire.EditorDocument](t, srv, http.MethodPost, docBaseURL, wire.OpenEditorDocumentRequest{
+	primaryDoc := callJSON[wire.EditorDocument](t, srv, http.MethodPost, docBaseURL+"?checkout_target=project", wire.OpenEditorDocumentRequest{
 		RootID: primaryRootID, Path: "pkg/app.go", ClientID: "win-1",
 	}, http.StatusCreated)
 	siblingDoc := callJSON[wire.EditorDocument](t, srv, http.MethodPost, docBaseURL+"?worktree_id="+url.QueryEscape(siblingWT.WorktreeID), wire.OpenEditorDocumentRequest{

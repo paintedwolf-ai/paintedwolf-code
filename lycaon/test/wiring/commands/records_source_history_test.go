@@ -17,7 +17,7 @@ import (
 func historyEdit(t *testing.T, h *wiring.Harness, projectID, rootID, path, content string) {
 	t.Helper()
 	base, client := "/v1/projects/"+projectID+"/editor-documents", uuid.NewString()
-	response := doRaw(t, h, http.MethodPost, base, wire.OpenEditorDocumentRequest{ClientID: client, RootID: rootID, Path: path})
+	response := doRaw(t, h, http.MethodPost, base+"?checkout_target=project", wire.OpenEditorDocumentRequest{ClientID: client, RootID: rootID, Path: path})
 	if response.Code != http.StatusCreated && response.Code != http.StatusOK {
 		t.Fatalf("open %s = %d %s", path, response.Code, response.Body)
 	}

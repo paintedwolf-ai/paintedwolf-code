@@ -313,7 +313,7 @@ PROJECT="$(api POST /v1/projects "$(jq -nc --arg path "${PROJECT_DIR}" '{roots: 
   fail "could not create the smoke project"
 PROJECT_ID="$(jq -r '.id' <<<"${PROJECT}")"
 ROOT_ID="$(jq -r '.roots[0].id' <<<"${PROJECT}")"
-DOCUMENT="$(api POST "/v1/projects/${PROJECT_ID}/editor-documents" \
+DOCUMENT="$(api POST "/v1/projects/${PROJECT_ID}/editor-documents?checkout_target=project" \
   "$(jq -nc --arg root "${ROOT_ID}" '{path: "notes.txt", root_id: $root, client_id: "window:bundle-smoke"}')")" ||
   fail "the engine could not open a document in the editor"
 DOCUMENT_ID="$(jq -r '.id' <<<"${DOCUMENT}")"

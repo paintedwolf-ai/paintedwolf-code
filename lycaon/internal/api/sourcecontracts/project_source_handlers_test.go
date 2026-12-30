@@ -40,7 +40,7 @@ func TestMakeProjectSourceEditableRoute(t *testing.T) {
 		Path: "locked.txt", RootID: p.Roots[0].ID, BaseSHA256: read.SHA256,
 	})
 	testutil.FailErr(t, "encode request", err)
-	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/editable", bytes.NewReader(body))
+	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/editable?checkout_target=project", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

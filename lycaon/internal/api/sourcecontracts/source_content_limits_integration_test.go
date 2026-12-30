@@ -110,7 +110,7 @@ func TestEditorDraftRejectsUnsavableContentWithoutChangingRevision(t *testing.T)
 
 func TestEditorOpenRejectsOversizeFile(t *testing.T) {
 	f := contractfixture.NewSourceContentFixture(t, []byte(strings.Repeat("a", projectsource.SourceReadMaxBytes+1)))
-	w := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents", wire.OpenEditorDocumentRequest{
+	w := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "content.txt", RootID: f.Project.Roots[0].ID, ClientID: "window",
 	})
 	contractfixture.AssertErrorResponse(t, w, http.StatusRequestEntityTooLarge, "source_content_too_large")

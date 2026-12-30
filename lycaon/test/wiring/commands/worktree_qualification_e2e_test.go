@@ -180,7 +180,7 @@ func TestWorktreeQualificationNativeAgentAddCrossCheckoutEditAndNextCommandCwd(t
 	repoID := repos.Repos[0].RepoID
 
 	// Person opens, edits, and saves notes.txt in the primary checkout while viewing primary Git status.
-	primaryDoc := doJSON[wire.EditorDocument](t, s.h, http.MethodPost, "/v1/projects/"+s.project+"/editor-documents", wire.OpenEditorDocumentRequest{
+	primaryDoc := doJSON[wire.EditorDocument](t, s.h, http.MethodPost, "/v1/projects/"+s.project+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		ClientID: "person-window-1",
 		RootID:   primaryRootID,
 		Path:     "notes.txt",
@@ -379,11 +379,11 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 			SessionID: partialSess.ID,
 			Path:      filepath.Join(extShellDir, "notes.txt"),
 		}, http.StatusOK)
-		doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+partialProj.ID+"/editor-documents", wire.OpenEditorDocumentRequest{
+		doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+partialProj.ID+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 			ClientID: "win-partial",
 			FileID:   oneFileCapture.FileID,
 		}, http.StatusCreated)
-		ungrantedSiblingRes := doRaw(t, h, http.MethodPost, "/v1/projects/"+partialProj.ID+"/editor-documents", wire.OpenEditorDocumentRequest{
+		ungrantedSiblingRes := doRaw(t, h, http.MethodPost, "/v1/projects/"+partialProj.ID+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 			ClientID: "win-partial",
 			RootID:   oneFileCapture.RootID,
 			Path:     "packages/ui/view.ts",
@@ -526,7 +526,7 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 		if recoveredSnap.Text != "two-window pending save\n" {
 			t.Fatalf("recovered draft text = %q, want %q", recoveredSnap.Text, "two-window pending save\n")
 		}
-		primarySaveTarget := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+projID+"/editor-documents", wire.OpenEditorDocumentRequest{
+		primarySaveTarget := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+projID+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 			ClientID: "win-2-reopen",
 			RootID:   primaryRootID,
 			Path:     "notes.txt",
