@@ -186,6 +186,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
       prompt: "Ship release?",
       response_type: "single_choice",
       options: ["ship", "hold"],
+      allow_other: true,
     };
     const resolveWorkflowFeedback = vi.fn();
     const resolveWorkflowDecision = vi.fn().mockRejectedValue(
