@@ -436,3 +436,30 @@ func TestEnrichSnapshotOverlayPropagatesMergePlanError(t *testing.T) {
 		t.Fatalf("EnrichSnapshotOverlay(nil) err = %v, want nil", err)
 	}
 }
+
+func TestFormatScansDetailLinesIncludesLatestAttemptWithoutFindingsByKind(t *testing.T) {
+	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
+	completed := now.Add(-10 * time.Minute)
+	failedAt := now.Add(-1 * time.Minute)
+	lines := packboard.FormatScansDetailLines(&api.BoardScansSlice{
+		CurrentAssessment: &api.BoardScanSummary{
+			AssessmentID:  "11111111-1111-1111-1111-111111111111",
+			Status:        api.CodeScanStatusComplete,
+			FindingsCount: 0,
+			CreatedAt:     completed,
+			CompletedAt:   &completed,
+		},
+		LatestAttempt: &api.BoardScanSummary{
+			AssessmentID: "22222222-2222-2222-2222-222222222222",
+			Status:       api.CodeScanStatusFailed,
+			Error:        "scanner timed out",
+			CreatedAt:    failedAt,
+		},
+	}, "", now)
+	if len(lines) != 2 {
+		t.Fatalf("lines = %#v, want 2 (current assessment + latest failed attempt)", lines)
+	}
+	if !strings.Contains(lines[1], "Latest scan attempt:") || !strings.Contains(lines[1], "scanner timed out") {
+		t.Fatalf("latest attempt line = %q, want Latest scan attempt with error", lines[1])
+	}
+}
