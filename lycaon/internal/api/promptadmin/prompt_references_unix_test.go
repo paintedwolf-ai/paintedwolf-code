@@ -31,7 +31,8 @@ func TestReferenceReplayDistinguishesBackslashesFromDirectories(t *testing.T) {
 			img, text = other, "other text"
 		}
 		testutil.FailErr(t, "write image", os.WriteFile(filepath.Join(folder, "pic.png"), img, 0o600))
-		testutil.FailErr(t, "write selection", os.WriteFile(filepath.Join(folder, "notes.txt"), []byte(text+"\n"), 0o600))
+		testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("trimmed"), 0o600))
+		testutil.FailErr(t, "write selection", os.WriteFile(filepath.Join(folder, "notes.txt "), []byte(text+"\n"), 0o600))
 	}
 	registry := projecttest.NewRegistry(t)
 	p, err := registry.Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: dir, Label: "a"}}})
@@ -42,7 +43,7 @@ func TestReferenceReplayDistinguishesBackslashesFromDirectories(t *testing.T) {
 	refs := &References{Projects: registry, Caps: caps}
 	deps := refs.ReferenceDeps(t.Context(), &wire.Session{ID: "replay", ProjectID: p.ID, WorkspaceRootID: root})
 	for _, name := range []string{literal, sibling} {
-		folder, text, image := "./"+name, "./"+name+"/notes.txt", "./"+name+"/pic.png"
+		folder, text, image := "./"+name, "./"+name+"/notes.txt ", "./"+name+"/pic.png"
 		for range 2 {
 			result, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 				apitest.NewPromptReferencePathFolder(wire.PromptReferencePathFolderPart{ProjectID: p.ID, RootID: root, Path: folder}),
@@ -53,10 +54,17 @@ func TestReferenceReplayDistinguishesBackslashesFromDirectories(t *testing.T) {
 			if len(result.Parts) != 3 || len(result.Images) != 1 {
 				t.Fatalf("got %d parts and %d images for %q", len(result.Parts), len(result.Images), name)
 			}
-			for i, path := range []string{name, name + "/notes.txt", name + "/pic.png"} {
-				part := result.Parts[i]
-				if part.RootID != root || part.Source != path || part.Path != "./"+path || part.SourceContext.Locations[0].Path != path {
+			var replay [3]string
+			for i, path := range []string{name, name + "/notes.txt ", name + "/pic.png"} {
+				framed := result.Parts[i]
+				part := framedContentPart(framed, wire.MessageOriginRetrieval)
+				replay[i] = part.Path
+				if part.RootID != root || part.Source != path || part.Path != "./"+path || framed.SourceContext.Locations[0].Path != path {
 					t.Fatalf("wrong address for %q: %+v", path, part)
+				}
+				forwarded, ok := promptattach.ForwardedAttachmentFromPart(part)
+				if !ok || forwarded.Path != part.Path || !strings.Contains(part.Content, forwarded.Hint()) {
+					t.Fatalf("original and forwarded locators differ for %q: %+v", path, part)
 				}
 			}
 			wantText, wantImage := "selected text", picture
@@ -66,7 +74,7 @@ func TestReferenceReplayDistinguishesBackslashesFromDirectories(t *testing.T) {
 			if !strings.Contains(result.Parts[1].Fence, wantText) || !bytes.Equal(result.Images[0].Bytes, wantImage) {
 				t.Fatalf("selection or image came from another path for %q", name)
 			}
-			folder, text, image = result.Parts[0].Path, result.Parts[1].Path, result.Parts[2].Path
+			folder, text, image = replay[0], replay[1], replay[2]
 		}
 	}
 }
