@@ -78,7 +78,7 @@ func openStored(t *testing.T, files workspace) *graph.Stored {
 	testutil.FailErr(t, "list files", err)
 	r := filefacts.NewReader(t.Context(), factStore(t, files))
 	t.Cleanup(func() { testutil.FailErr(t, "close reader", r.Close()) })
-	stored, err := graph.NewStored(t.Context(), r, files.Identity(), New().Version(), listed, false, nil)
+	stored, err := factSource(t, files).NewStored(t.Context(), r, listed, false)
 	testutil.FailErr(t, "open facts", err)
 	return stored
 }
@@ -391,7 +391,7 @@ func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Questio
 		testutil.FailErr(t, "list files", err)
 		r := filefacts.NewReader(t.Context(), tx)
 		r.Unread = unread
-		stored, err := graph.NewStored(t.Context(), r, files.Identity(), New().Version(), listed, false, nil)
+		stored, err := factSource(t, files).NewStored(t.Context(), r, listed, false)
 		testutil.FailErr(t, "open facts", err)
 		all := map[string][][]any{}
 		err = stored.Answer(q, tables, func(part map[string][][]any) error {
@@ -575,4 +575,14 @@ func TestFileFactsSurviveTheDatabase(t *testing.T) {
 	for path, f := range all {
 		check(path, f)
 	}
+}
+
+func factSource(t *testing.T, files workspace) *graph.Source {
+	cache := graph.NewCacheWithBudget(nil)
+	src := graph.NewSourceWithBudget(cache, files, New(), nil)
+	t.Cleanup(func() {
+		_ = src.Close()
+		_ = cache.Close()
+	})
+	return src
 }

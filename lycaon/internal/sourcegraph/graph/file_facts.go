@@ -11,7 +11,7 @@ import (
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
-const FactsVersion = "4"
+const FactsVersion = "5"
 
 // FileFacts is what one file says by itself, in the form that is stored.
 func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.File, error) {
@@ -35,6 +35,10 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	out := &filefacts.File{
 		Path: f.Path, Lang: f.Lang, Size: f.Size,
 		Nodes: m.sites.nodes, Python: uint8(m.exports.py), Broken: m.exports.recovered, HasText: m.exports.hasText, DirectProof: m.exports.directProof, DirectImports: d.directImports,
+	}
+	out.Stars = d.links.stars
+	if f.Lang == "go" {
+		out.Header = d.packageName
 	}
 	if m.exports.recovered && m.exports.loss != nil {
 		out.Lost, out.LostImports = m.exports.loss.record()

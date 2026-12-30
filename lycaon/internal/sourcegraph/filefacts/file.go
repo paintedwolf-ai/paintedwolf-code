@@ -16,8 +16,10 @@ type File struct {
 	DirectProof bool
 	// DirectImports is set when every import of the file is known.
 	DirectImports bool
-	// Header is the package that the start of a broken or unread file declares.
+	// Header is the package declared by the file.
 	Header string
+	// Stars names modules whose exports the file passes on.
+	Stars []string
 	// Lost holds the words of the text that a broken file's parser could not
 	// read. LostImports is set when that text can bring in names it does not spell.
 	Lost        []string

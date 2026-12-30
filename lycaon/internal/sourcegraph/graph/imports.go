@@ -169,10 +169,7 @@ func relativeImport(d *document, m string) string {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	var matched []decl
-	if !d.analysis.alone {
-		matched = importRow(d, i, module, name, alias)
-	}
+	matched := importRow(d, i, module, name, alias)
 	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
@@ -191,29 +188,53 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 		d.gap(i, "imports", "duplicate_binding")
 	}
 	d.links.imports[key] = imp
-	if d.analysis.alone {
-		d.links.bound = append(d.links.bound, boundImport{node: i, module: module, name: name, alias: alias, invalid: invalid, local: len(matched) > 0})
-	}
 }
 
 // importRow reports an import of a module, or of the member name in it, and
 // returns the module's origins.
 func importRow(d *document, i int, module, name, alias string) []decl {
 	matched, cert, to := importOrigins(d, module)
-	var target any
-	resolution := "unresolved"
-	if cert == certain && len(matched) == 1 {
-		resolution = "resolved"
-		target = matched[0].file
-		d.analysis.emit("edges", d.ids[i], matched[0].id, relation.EdgeImports, "proven", d.ids[i])
-	} else if cert == uncertainAmbiguous || len(matched) > 1 {
-		resolution = "ambiguous"
-		d.gap(i, "imports", "ambiguous_import")
-	} else {
-		d.gap(i, "imports", "unresolved_import")
+	if d.analysis.alone {
+		d.links.bound = append(d.links.bound, boundImport{node: i, module: module, name: name, alias: alias, local: len(matched) > 0})
+		return matched
 	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), cmp.Or(to.module, module), name, nullable(alias), target, nullable(to.requirement), resolution)
+	row := importedModule(module, name, alias, matched, cert, to)
+	if row.target != "" {
+		d.analysis.emit("edges", d.ids[i], matched[0].id, relation.EdgeImports, "proven", d.ids[i])
+	}
+	row.emit(d.analysis, d.unit.file, d.ids[i], d.unit.nodes[i], func(reason string) { d.gap(i, "imports", reason) })
 	return matched
+}
+
+type importResult struct {
+	module, name, alias string
+	target, requirement string
+	gap                 string
+}
+
+func importedModule(module, name, alias string, matched []decl, cert certainty, to importTarget) importResult {
+	r := importResult{module: cmp.Or(to.module, module), name: name, alias: alias, requirement: to.requirement}
+	switch {
+	case cert == certain && len(matched) == 1:
+		r.target = matched[0].file
+	case cert == uncertainAmbiguous || len(matched) > 1:
+		r.gap = "ambiguous_import"
+	default:
+		r.gap = "unresolved_import"
+	}
+	return r
+}
+
+func (r importResult) emit(a *analysis, f File, id string, n Node, gap func(string)) {
+	resolution := "resolved"
+	if r.gap != "" {
+		gap(r.gap)
+		resolution = "unresolved"
+		if r.gap == "ambiguous_import" {
+			resolution = "ambiguous"
+		}
+	}
+	a.emit("imports", id, f.Path, int64(n.Line), r.module, r.name, nullable(r.alias), nullable(r.target), nullable(r.requirement), resolution)
 }
 
 func (m *moduleBindings) forward(owner int, alias string, to imported) {

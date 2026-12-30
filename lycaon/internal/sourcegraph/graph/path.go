@@ -64,9 +64,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	s.dropSubset()
 	s.dropLive()
 	view, narrow := s.view.(PathInventory)
-	if narrow {
-		s.dropInventory()
-	} else {
+	if !narrow {
 		if err := s.list(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}
@@ -219,7 +217,7 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 			if err := s.chargeListing(ctx, &s.liveReleases, files); err != nil {
 				return err
 			}
-			stored, err := NewStored(ctx, reader, s.id, s.version, files, partial, s.visible())
+			stored, err := s.NewStored(ctx, reader, files, partial)
 			if err != nil {
 				return err
 			}

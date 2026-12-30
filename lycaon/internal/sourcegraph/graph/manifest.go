@@ -92,6 +92,9 @@ func manifestsOf(lang string, bindings bool) []string {
 // bindings also those that only imports need. What it keeps is charged to dst.
 func (s *Source) layoutFrom(ctx context.Context, files []File, bindings bool, dst *[]func()) (sourceLayout, error) {
 	l := layoutOf(files)
+	if err := s.pythonLayout(ctx, &l, files); err != nil {
+		return sourceLayout{}, err
+	}
 	for _, f := range files {
 		m, ok := manifestOf(f.Path)
 		if !ok || m.read == nil || m.binding && !bindings {

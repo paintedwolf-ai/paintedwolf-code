@@ -27,18 +27,19 @@ func goImport(d *document, i int) {
 		}
 		d.links.imports[key] = imported{node: i, nameNode: -1, invalid: taken, module: importPath}
 	}
-	if d.analysis.request["imports"] || d.analysis.request["edges"] {
-		goImportRow(d, i, importPath, name)
+	if d.analysis.alone {
+		d.links.bound = append(d.links.bound, boundImport{node: i, module: importPath, alias: name})
+	} else if d.analysis.request["imports"] || d.analysis.request["edges"] {
+		row := goImportRow(d.analysis.origins, d.unit.file, importPath, name, func(root string) {
+			d.analysis.emit("edges", d.ids[i], root, relation.EdgeImports, "proven", d.ids[i])
+		})
+		row.emit(d.analysis, d.unit.file, d.ids[i], d.unit.nodes[i], func(reason string) { d.gap(i, "imports", reason) })
 	}
 }
 
-// goImportRow records which package an import names: the directory whose
-// files share it.
-func goImportRow(d *document, i int, importPath, name string) {
-	o := d.analysis.origins
-	var target any
-	resolution, gap := "unresolved", "unresolved_import"
-	to := o.locate("go", d.unit.file.Path, importPath)
+func goImportRow(o origins, file File, importPath, name string, edge func(string)) importResult {
+	to := o.locate("go", file.Path, importPath)
+	r := importResult{module: importPath, alias: name, requirement: to.requirement, gap: "unresolved_import"}
 	switch dir := to.name; to.place {
 	case placeHere:
 		files, cert, _ := o.goPackage(dir)
@@ -47,28 +48,26 @@ func goImportRow(d *document, i int, importPath, name string) {
 		}
 		clause, ok := goImportable(files)
 		if !ok {
-			resolution, gap = "ambiguous", "ambiguous_import"
+			r.gap = "ambiguous_import"
 			break
 		}
-		resolution, gap, target = "resolved", "", dir
+		r.gap, r.target = "", dir
 		if name == "" {
-			name = clause
+			r.alias = clause
 		}
-		for _, f := range files {
-			if f.pkg == clause && !isGoTest(f.path) {
-				d.analysis.emit("edges", d.ids[i], f.root, relation.EdgeImports, "proven", d.ids[i])
+		if edge != nil {
+			for _, f := range files {
+				if f.pkg == clause && !isGoTest(f.path) {
+					edge(f.root)
+				}
 			}
 		}
 	case placeNoModule:
-		gap = "missing_manifest"
+		r.gap = "missing_manifest"
 	case placeUnread:
-		gap = "unread_manifest"
-	default:
+		r.gap = "unread_manifest"
 	}
-	if gap != "" {
-		d.gap(i, "imports", gap)
-	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), importPath, "", nullable(name), target, nullable(to.requirement), resolution)
+	return r
 }
 
 // bindGoImport finds the function that ref names as package.function. Of the

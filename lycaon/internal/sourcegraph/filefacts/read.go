@@ -45,7 +45,7 @@ func (p packed) Scan(v any) error {
 }
 
 const (
-	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open"
+	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open, stars"
 	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.flags, d.shape FROM fact_decls d
  JOIN fact_names t ON t.id=d.node JOIN fact_names n ON n.id=d.name JOIN fact_names q ON q.id=d.qualified JOIN fact_names k ON k.id=d.kind`
 	siteSelect = `SELECT s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, l.name, u.name, s.target, s.ref, s.flags, r.name, s.options FROM fact_sites s
@@ -59,7 +59,7 @@ const (
 func scanFile(row interface{ Scan(...any) error }) (Head, error) {
 	var f Head
 	var flags int
-	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}, packed{&f.Open}); err != nil {
+	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}, packed{&f.Open}, packed{&f.Stars}); err != nil {
 		return f, err
 	}
 	f.DirectImports = flags&fileDirectImports != 0

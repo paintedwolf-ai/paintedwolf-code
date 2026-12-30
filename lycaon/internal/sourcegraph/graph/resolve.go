@@ -324,7 +324,7 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		}
 		return nil, relation.ReasonImportBinding
 	}
-	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: importLang(d), module: imp.module, name: name}
+	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: importLang(d.unit.file), module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
 }
 

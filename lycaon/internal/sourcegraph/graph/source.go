@@ -37,6 +37,7 @@ type Source struct {
 	inventoryReleases []func()
 	historyReleases   []func()
 	// listed is the whole listing, and inventory its files with a grammar.
+	markers           map[string]PackageMarker
 	listed, inventory []File
 	partial           bool
 	loaded            bool
@@ -199,6 +200,7 @@ func (s *Source) dropLive() {
 
 // dropInventory releases the listing.
 func (s *Source) dropInventory() {
+	s.markers = nil
 	s.listed, s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, nil, "", false, false
 	rollbackSlice(&s.inventoryReleases, 0)
 }
@@ -335,8 +337,8 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 			return relation.Snapshot{}, ErrLimit
 		}
 	}
-	if !s.loaded {
-		return relation.Snapshot{}, ErrLimit
+	if err := s.list(ctx); err != nil {
+		return relation.Snapshot{}, err
 	}
 	want := closure(tables)
 	rows := make(rows)

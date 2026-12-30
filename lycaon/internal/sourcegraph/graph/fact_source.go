@@ -73,7 +73,7 @@ func (s *Source) answerFrom(ctx context.Context, tables []string, files []File, 
 		return err
 	}
 	s.inventoryDigest = digest
-	stored, err := NewStored(ctx, facts, s.id, s.version, files, partial, s.visible())
+	stored, err := s.NewStored(ctx, facts, files, partial)
 	if err != nil {
 		return err
 	}

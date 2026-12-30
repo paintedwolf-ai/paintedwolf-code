@@ -72,9 +72,15 @@ var _ origins = (*Stored)(nil)
 
 // NewStored reads what is stored of the listed files. Partial says that the
 // listing can lack files.
-func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, version string, files []File, partial bool, visible func(File) bool) (*Stored, error) {
+func (src *Source) NewStored(ctx context.Context, facts *filefacts.Reader, files []File, partial bool) (*Stored, error) {
+	layout, err := src.layoutFrom(ctx, files, true, &src.liveReleases)
+	if err != nil {
+		return nil, err
+	}
+	files = sources(files)
+	id, version, visible := src.id, src.version, src.visible()
 	s := &Stored{
-		facts: facts, root: fingerprint(id.RootID, id.Visibility, id.SnapshotID, version), partial: partial, layout: layoutOf(files),
+		facts: facts, root: fingerprint(id.RootID, id.Visibility, id.SnapshotID, version), partial: partial, layout: layout,
 		byPath: make(map[string]*storedFile, len(files)), byID: make(map[int64]*storedFile, len(files)), modules: make(map[namespace][]*storedFile, len(files)),
 		members: map[memberKey][]decl{}, forwards: map[memberKey]*filefacts.Forward{}, packages: map[string][]decl{}, goFuncs: map[string][]storedFunction{},
 	}
@@ -100,6 +106,9 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	}
 	unread := map[string][]string{}
 	for _, file := range s.files {
+		if layout.unknownPackage(file.File) {
+			file.problem, file.unread = "inventory_partial", false
+		}
 		s.place(file)
 		if file.unread {
 			unread[file.searchSet()] = append(unread[file.searchSet()], file.Path)
@@ -192,7 +201,7 @@ func (s *Stored) place(file *storedFile) {
 	file.prefix = filePrefix(s.root, file.File)
 	names := s.layout.moduleNames(file.File)
 	file.module = names[0]
-	for _, name := range names {
+	for _, name := range s.layout.moduleKeys(file.File) {
 		key := moduleKey(file.Lang, name)
 		s.modules[key] = append(s.modules[key], file)
 	}
@@ -313,7 +322,7 @@ func (s *Stored) goPackage(dir string) ([]goFile, certainty, string) {
 }
 
 func (s *Stored) originStars(origin decl) []string {
-	return nil
+	return s.byPath[origin.file].head.Stars
 }
 
 func (s *Stored) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
@@ -553,7 +562,20 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	}
 	found, ok := s.bound[key]
 	if !ok {
-		found.options, found.basis = bindDeferred(s, a.noteLeftOut, caller{path: file.Path, module: file.module}, ref)
+		from := caller{path: file.Path, module: file.module}
+		if ref.kind == deferGoImport && ref.module == "" {
+			imports, err := s.facts.Imports(file.id)
+			if err != nil {
+				s.fail(err)
+				return boundReference{}
+			}
+			for _, imp := range imports {
+				if imp.Problem == "" && imp.Alias == "" {
+					from.goImports = append(from.goImports, implicitGoImport{path: imp.Module.Name, node: imp.Index})
+				}
+			}
+		}
+		found.options, found.basis = bindDeferred(s, a.noteLeftOut, from, ref)
 		if len(s.bound) >= maxBound {
 			clear(s.bound)
 		}
@@ -581,67 +603,33 @@ func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {
 			continue
 		}
 		s.asks = q.imports(imp)
-		module, target, reason := s.importTarget(file, imp)
-		if q.Module != "" && module != q.Module {
-			continue
+		row := s.importTarget(file, imp)
+		if q.Module == "" || row.module == q.Module {
+			row.emit(a, file.File, id, n, gap)
 		}
-		resolution := "resolved"
-		switch reason {
-		case "":
-		case "ambiguous_import":
-			resolution = "ambiguous"
-			gap(reason)
-		default:
-			resolution = "unresolved"
-			gap(reason)
-		}
-		a.emit("imports", id, file.Path, int64(n.Line), module, imp.Name, nullable(imp.Alias), nullable(target), nil, resolution)
 	}
 }
 
-// importTarget is the name of the imported module, and the file it is in or
-// the reason why none is known.
-func (s *Stored) importTarget(file *storedFile, imp filefacts.Import) (module, target, reason string) {
-	if file.Lang == "proto" {
-		if s.byPath[imp.Module.Name] == nil || s.byPath[imp.Module.Name].problem != "" {
-			return imp.Module.Name, "", "missing_import"
+func (s *Stored) importTarget(file *storedFile, imp filefacts.Import) importResult {
+	module := imp.Module.Name
+	switch file.Lang {
+	case "go":
+		return goImportRow(s, file.File, module, imp.Alias, nil)
+	case "proto":
+		if s.byPath[module] == nil || s.byPath[module].problem != "" {
+			return importResult{module: module, gap: "missing_import"}
 		}
-		return imp.Module.Name, imp.Module.Name, ""
+		return importResult{module: module, target: module}
 	}
-	lookup := s.moduleOrigins
-	if moduleIdentityOf(file.Lang).declared() {
-		lookup = s.packageOrigins
-	}
-	ref := moduleOf(imp.Module)
-	if has("rust cairo", file.Lang) && imp.Name != "" && !imp.Local {
-		// A path can name a module or a member of one.
-		whole := ref.member(imp.Name)
-		if name, _ := s.layout.place(file.File, whole); name != "" && namesModule(lookup(file.Lang, name, "")) {
-			ref, imp.Name = whole, ""
-		}
-	}
-	module, ok := s.layout.place(file.File, ref)
 	if imp.Local {
-		if module == "" {
-			module = imp.Name
+		return importResult{module: module, name: imp.Name, alias: imp.Alias, target: file.Path}
+	}
+	if has(crateLanguages, file.Lang) && imp.Name != "" {
+		full := joinDots(module, imp.Name)
+		if found, _, _ := locateImport(s, file.File, full); len(found) > 0 {
+			module, imp.Name = full, ""
 		}
-		if imp.Invalid {
-			return module, "", "unresolved_import"
-		}
-		return module, file.Path, ""
 	}
-	if module == "" {
-		return imp.Name, "", "unresolved_import"
-	}
-	matched, cert, _ := lookup(file.Lang, module, "")
-	if !ok || imp.Invalid {
-		matched = nil
-	}
-	switch {
-	case cert == certain && len(matched) == 1:
-		return module, matched[0].file, ""
-	case cert == uncertainAmbiguous || len(matched) > 1:
-		return module, "", "ambiguous_import"
-	}
-	return module, "", "unresolved_import"
+	matched, cert, to := locateImport(s, file.File, module)
+	return importedModule(module, imp.Name, imp.Alias, matched, cert, to)
 }

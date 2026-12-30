@@ -143,27 +143,32 @@ func importOrigins(d *document, module string) ([]decl, certainty, importTarget)
 	if d.analysis.alone {
 		return nil, certain, importTarget{}
 	}
-	to := importTarget{place: placeHere, name: module}
-	if has(webLanguages+" "+crateLanguages+" dart", d.unit.file.Lang) {
-		to = d.analysis.origins.locate(importLang(d), d.unit.file.Path, module)
-		if to.place != placeHere {
-			return nil, certain, to
-		}
+	return locateImport(d.analysis.origins, d.unit.file, module)
+}
+
+func locateImport(o origins, file File, module string) ([]decl, certainty, importTarget) {
+	if module == "" {
+		return nil, certain, importTarget{}
 	}
-	lookup := d.analysis.origins.moduleOrigins
-	if d.provider.module.declared() {
-		lookup = d.analysis.origins.packageOrigins
+	lang := importLang(file)
+	to := o.locate(lang, file.Path, module)
+	if to.place != placeHere {
+		return nil, certain, to
 	}
-	matched, cert, _ := lookup(importLang(d), to.name, "")
+	lookup := o.moduleOrigins
+	if moduleIdentityOf(lang).declared() {
+		lookup = o.packageOrigins
+	}
+	matched, cert, _ := lookup(lang, to.name, "")
 	return matched, cert, to
 }
 
 // importLang is the language whose modules this file's imports name.
-func importLang(d *document) string {
-	if d.unit.file.Lang == "vue" {
+func importLang(file File) string {
+	if file.Lang == "vue" {
 		return "javascript"
 	}
-	return d.unit.file.Lang
+	return file.Lang
 }
 
 // namesModule reports whether a lookup found that a path names a module, even
