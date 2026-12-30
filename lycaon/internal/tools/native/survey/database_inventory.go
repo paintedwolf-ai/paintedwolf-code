@@ -62,7 +62,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databas
 	if err := v.verifyMarkers(root); err != nil {
 		return err
 	}
-	if err := v.verifyListings(ctx, pending...); err != nil {
+	if err := v.verifyListings(ctx, added, pending...); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -103,7 +103,7 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 
 // verifyListings proves that no file has joined what was listed completely, the
 // whole project or a prefix. Files that left or changed are caught by their own pins.
-func (v *DatabaseView) verifyListings(ctx context.Context, pending ...scanSelection) error {
+func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]*databaseCapture, pending ...scanSelection) error {
 	var complete []scanSelection
 	if v.loaded && v.indexErr == nil {
 		complete = append(complete, scanSelection{})
@@ -120,6 +120,9 @@ func (v *DatabaseView) verifyListings(ctx context.Context, pending ...scanSelect
 	joined := false
 	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		_, pinned := v.files[e.Path]
+		if !pinned {
+			_, pinned = added[e.Path]
+		}
 		step := sourcecatalog.WalkSkip
 		for _, sel := range complete {
 			if !sel.acceptsEntry(e) || v.admitEntry(sel, e) != sourcecatalog.WalkContinue {

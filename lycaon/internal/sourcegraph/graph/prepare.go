@@ -143,7 +143,7 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
 	for ord, f := range s.inventory {
 		if a.layout.unknownPackage(f) {
-			a.omit(f, "inventory_partial")
+			a.omitWithLoss(f, "inventory_partial", pythonPathLoss(f.Path))
 			continue
 		}
 		e := inputs[ord].entry
