@@ -2,8 +2,10 @@ package gitcmd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,27 +45,39 @@ func TestBisectTemplateFinishesGitMaintenanceInForeground(t *testing.T) {
 	}
 }
 
-// checkNested stands in for program dispatch: it answers each check from the
-// checked-out state file, and can stop the run at a chosen call.
+// checkNested stands in for program dispatch: it verifies the request and
+// argv boundaries, answers each check from the active frame's working
+// directory, and can stop the run at a chosen call.
 type checkNested struct {
-	root     string
+	paths    *projectpaths.ProgramPaths
+	wantRoot string
 	calls    int
 	stopAt   int
 	verdict  func(state, n string) int
-	commands []string
+	commands [][]string
 }
 
-func (c *checkNested) RunNested(_ context.Context, _ commandprogram.OperationRequest, argv commandprogram.Fields, _ map[string]string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (c *checkNested) RunNested(_ context.Context, req commandprogram.OperationRequest, argv commandprogram.Fields, _ map[string]string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	c.calls++
-	c.commands = append(c.commands, strings.Join(argv.Values(), " "))
+	if req.OperationID != "git" || req.Nested != c {
+		return toolcontract.ProducerResult{}, fmt.Errorf("unexpected nested request: op=%q nested_match=%v", req.OperationID, req.Nested == c)
+	}
+	root := c.wantRoot
+	if c.paths != nil {
+		root = c.paths.Cwd().Abs
+		if c.wantRoot != "" && root != c.wantRoot {
+			return toolcontract.ProducerResult{}, fmt.Errorf("nested dispatch cwd = %q, want %q", root, c.wantRoot)
+		}
+	}
+	c.commands = append(c.commands, slices.Clone(argv.Values()))
 	if c.calls == c.stopAt {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, context.Canceled
 	}
-	state, err := os.ReadFile(filepath.Join(c.root, "state"))
+	state, err := os.ReadFile(filepath.Join(root, "state"))
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
 	}
-	n, err := os.ReadFile(filepath.Join(c.root, "n"))
+	n, err := os.ReadFile(filepath.Join(root, "n"))
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
 	}
@@ -85,7 +99,7 @@ func TestBisectRunNamesTheFirstBadCommitAndMatchesGit(t *testing.T) {
 	t.Parallel()
 	h := newBisectHarness(t)
 	reference := newBisectHarness(t)
-	h.nested = &checkNested{root: h.root}
+	h.nested = &checkNested{paths: h.paths, wantRoot: h.root}
 	culprit := strings.TrimSpace(h.git("rev-parse", "HEAD~5"))
 	start := h.exec("git", "bisect", "start", "HEAD", "HEAD~11")
 	testutil.FailErr(t, "start", start.err)
@@ -103,8 +117,8 @@ func TestBisectRunNamesTheFirstBadCommitAndMatchesGit(t *testing.T) {
 		t.Fatalf("run output %q does not name %s", run.stdout, culprit)
 	}
 	for _, command := range h.nested.(*checkNested).commands {
-		if command != "sh ./check.sh" {
-			t.Fatalf("dispatched check %q", command)
+		if !slices.Equal(command, []string{"sh", "./check.sh"}) {
+			t.Fatalf("dispatched check %q, want [sh ./check.sh]", command)
 		}
 	}
 	got, _ := h.bisectFile("BISECT_LOG")
@@ -128,7 +142,7 @@ func TestBisectRunNamesTheFirstBadCommitAndMatchesGit(t *testing.T) {
 func TestBisectRunSkipsStatus125(t *testing.T) {
 	t.Parallel()
 	h := newBisectHarness(t)
-	check := &checkNested{root: h.root, verdict: func(state, n string) int {
+	check := &checkNested{paths: h.paths, wantRoot: h.root, verdict: func(state, n string) int {
 		if len(n) == 9 {
 			return 125
 		}
@@ -161,13 +175,18 @@ func TestBisectRefusesADirtyTreeAndRunsInAWorktree(t *testing.T) {
 	var err error
 	h.paths, err = projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, worktree)
 	testutil.FailErr(t, "worktree paths", err)
-	h.nested = &checkNested{root: worktree}
+	h.nested = &checkNested{paths: h.paths, wantRoot: worktree}
 	testutil.FailErr(t, "start in worktree", h.exec("git", "bisect", "start", "HEAD", "HEAD~11").err)
-	run := h.exec("git", "bisect", "run", "sh", "./check.sh")
+	run := h.exec("git", "bisect", "run", "sh", "./check.sh", "two words")
 	testutil.FailErr(t, "run in worktree", run.err)
 	culprit := strings.TrimSpace(h.git("rev-parse", "HEAD~5"))
 	if run.result.Status != 0 || !strings.Contains(run.stdout, culprit+" is the first 'bad' commit\n") {
 		t.Fatalf("worktree run %+v %q", run.result, run.stdout)
+	}
+	for _, command := range h.nested.(*checkNested).commands {
+		if !slices.Equal(command, []string{"sh", "./check.sh", "two words"}) {
+			t.Fatalf("worktree dispatched check %q, want [sh ./check.sh \"two words\"]", command)
+		}
 	}
 	if h.read("state") != "edited\n" {
 		t.Fatal("the worktree bisect changed the main tree")
@@ -177,7 +196,7 @@ func TestBisectRefusesADirtyTreeAndRunsInAWorktree(t *testing.T) {
 func TestBisectRunInterruptionLeavesARecordedSession(t *testing.T) {
 	t.Parallel()
 	h := newBisectHarness(t)
-	h.nested = &checkNested{root: h.root, stopAt: 2}
+	h.nested = &checkNested{paths: h.paths, wantRoot: h.root, stopAt: 2}
 	testutil.FailErr(t, "start", h.exec("git", "bisect", "start", "HEAD", "HEAD~11").err)
 	run := h.exec("git", "bisect", "run", "sh", "./check.sh")
 	if run.result.Terminal != toolcontract.ProducerInterrupted || run.result.EffectCertainty != toolcontract.EffectCompleted {
