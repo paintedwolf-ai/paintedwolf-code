@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -177,30 +180,57 @@ func startWorkflowRunAt(t *testing.T, h *Harness, ctx context.Context, sess *api
 	return run
 }
 
-func satisfyFanoutPlannedAndAdvance(t *testing.T, h *Harness, ctx context.Context, runID, dir string, legs []runstate.FanoutPlanLeg, wantPhase string) {
+func coordinatorToolContext(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, dir string) tools.ToolContext {
 	t.Helper()
-	run, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
-	testutil.FailErr(t, "get run", err)
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, runID)
-	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.SetGateSatisfied(vars, "fanout_planned", true)
+	call := WiringToolContext(sess.ID, dir)
+	call.Identity.ProjectID = sess.ProjectID
+	call.Identity.Agent = "coordinator"
+	testutil.FailErr(t, "resolve source root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1", sess.ProjectID).Scan(&call.Source.ActiveRootID))
+	call.Source.Roots[0].ID = call.Source.ActiveRootID
+	return call
+}
+
+func invokeCoordinatorTool(t *testing.T, h *Harness, ctx context.Context, call tools.ToolContext, name string, args map[string]any) string {
+	t.Helper()
+	call.Identity.ToolCallID = uuid.NewString()
+	out, err := h.ToolRegistry.Run(ctx, name, args, call)
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		t.Fatalf("invoke %s: %s %+v", name, reject.Code, reject.Data)
+	}
+	testutil.FailErr(t, "invoke "+name, err)
+	return out
+}
+
+func satisfyFanoutPlannedAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string, legs []runstate.FanoutPlanLeg, threatModel, wantPhase string) {
+	t.Helper()
 	rawLegs := make([]any, 0, len(legs))
 	for _, leg := range legs {
-		rawLegs = append(rawLegs, map[string]any{
+		entry := map[string]any{
 			"agent_type": leg.AgentType,
+			"subject":    leg.Subject,
 			"prompt":     leg.Prompt,
-		})
+		}
+		if len(leg.DoneWhen) > 0 {
+			doneWhen := make([]any, len(leg.DoneWhen))
+			for i, item := range leg.DoneWhen {
+				doneWhen[i] = item
+			}
+			entry["done_when"] = doneWhen
+		}
+		rawLegs = append(rawLegs, entry)
 	}
-	plans, _ := vars["fanout_plans"].(map[string]any)
-	if plans == nil {
-		plans = map[string]any{}
+	args := map[string]any{"legs": rawLegs}
+	if threatModel != "" {
+		args["threat_model"] = threatModel
 	}
-	plans[run.CurrentPhase] = map[string]any{"legs": rawLegs}
-	vars["fanout_plans"] = plans
-	if err := h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars); err != nil {
-		testutil.FailErr(t, "UpdateVars plan", err)
+	call := coordinatorToolContext(t, h, ctx, sess, dir)
+	out := invokeCoordinatorTool(t, h, ctx, call, "fanout_plan", args)
+	var planned workflow.FanoutPlanToolResult
+	testutil.FailErr(t, "decode fanout_plan result", json.Unmarshal([]byte(out), &planned))
+	if !planned.OK || planned.Legs != len(legs) {
+		t.Fatalf("fanout_plan result = %+v, want ok=true legs=%d", planned, len(legs))
 	}
-	run, err = h.Workflows.Manager.Phases.Advance(ctx, runID)
+	run, err := h.Workflows.Manager.Phases.Advance(ctx, runID)
 	testutil.FailErr(t, "Advance plan", err)
 	if run.CurrentPhase != wantPhase {
 		t.Fatalf("phase = %q want %s", run.CurrentPhase, wantPhase)
@@ -304,20 +334,68 @@ func reviewerCitation(childID, agent string) api.CitationGroundingCitedEvidence 
 	}
 }
 
-func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string) {
+func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string, legs []runstate.FanoutPlanLeg, holdPhase, nextPhase string) {
 	t.Helper()
-	run, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
-	testutil.FailErr(t, "get run", err)
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, runID)
-	testutil.FailErr(t, "GetScaffoldVars execute", err)
-	vars = workflow.SetWorkerCycleEvalVars(vars, "job-stub", "complete")
-	vars["fanout_settled"] = true
-	if err := h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars); err != nil {
-		testutil.FailErr(t, "UpdateVars execute", err)
+	call := coordinatorToolContext(t, h, ctx, sess, dir)
+	for i, leg := range legs {
+		invokeCoordinatorTool(t, h, ctx, call, "task", map[string]any{
+			"workflow_work_id": fmt.Sprintf("leg-%d", i+1),
+			"prompt":           leg.Prompt,
+		})
 	}
-	if _, err := h.Workflows.Manager.Phases.TryAutoAdvance(ctx, runID); err != nil {
-		testutil.FailErr(t, "TryAutoAdvance execute", err)
+	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, runID)
+	testutil.FailErr(t, "ListByWorkflowRunID", err)
+	if len(tasks) != len(legs) {
+		t.Fatalf("spawned workflow workers = %d, want %d", len(tasks), len(legs))
 	}
+	bridge := &worker.SessionOutcomeBridge{
+		Workers: h.Sessions.Manager.Coordinator.Workers,
+		Loop:    h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges,
+		Results: h.Sessions.Manager.Workers.Results,
+		State:   h.Sessions.Manager.Workers.State,
+		Closure: h.Sessions.Manager.Coordinator.ProgressClosure,
+	}
+	for i := range legs {
+		claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
+			ProjectID:       sess.ProjectID,
+			ClaimedBy:       "wiring-test",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "claim fanout worker", err)
+		if claimed == nil {
+			t.Fatalf("fanout worker %d/%d is not claimable", i+1, len(legs))
+		}
+		report := &api.WorkerCompletionReport{LegStatus: "complete"}
+		if claimed.WorkflowRunID != "" {
+			assignment, err := h.Workflows.Manager.Assignments.TaskCoverageAssignment(ctx, claimed)
+			testutil.FailErr(t, "load fanout coverage assignment", err)
+			if assignment != nil && assignment.CoverageRequired {
+				report.CoverageReview = coverageReviewFixture(assignment.Subject.Facts)
+			}
+		}
+		result := api.WorkerResult{
+			Status:           "complete",
+			Summary:          claimed.Brief + " done",
+			ReportEvaluated:  true,
+			CompletionReport: report,
+		}
+		won, err := h.Workers.Queue.Complete(ctx, claimed, result)
+		testutil.FailErr(t, "complete fanout worker", err)
+		if !won {
+			t.Fatalf("fanout worker %d/%d claim lost", i+1, len(legs))
+		}
+		testutil.FailErr(t, "bridge OnWorkerComplete", bridge.OnWorkerComplete(ctx, claimed.ID, result))
+		testutil.FailErr(t, "MarkOutcomeDelivered", h.Workers.Queue.MarkOutcomeDelivered(ctx, claimed.ID))
+		bridge.OnOutcomeDelivered(ctx, *claimed)
+		if i < len(legs)-1 {
+			run, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+			testutil.FailErr(t, "get run after partial fanout settle", err)
+			if run.CurrentPhase != holdPhase {
+				t.Fatalf("phase after %d/%d workers settled = %q, want %q to hold until all workers finish", i+1, len(legs), run.CurrentPhase, holdPhase)
+			}
+		}
+	}
+	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, runID, nextPhase)
 }
 
 // completeQueuedFixtureWork settles earlier stubbed legs before the target reviewer.
