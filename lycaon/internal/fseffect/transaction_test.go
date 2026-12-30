@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -364,16 +365,17 @@ func TestReplaceRefusesFailedPrecommitWithoutChangingDestination(t *testing.T) {
 
 func TestReplaceSerializesConcurrentReplacementsOfSameTarget(t *testing.T) {
 	root := t.TempDir()
+	target := filepath.Join(root, "shared.txt")
 	loc := fseffect.Location{Root: root, Rel: "shared.txt"}
-	testutil.FailErr(t, "seed target", os.WriteFile(filepath.Join(root, "shared.txt"), []byte("base"), 0o600))
+	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("base"), 0o600))
 
 	var active int32
+	var commits int32
 	entered := make(chan struct{})
 	release := make(chan struct{})
 
-	aDone := make(chan struct{})
+	aErr := make(chan error, 1)
 	go func() {
-		defer close(aDone)
 		_, err := fseffect.Replace(fseffect.ReplaceRequest{
 			Location: loc, Mode: 0o600,
 			Source: bytes.NewReader([]byte("from-A")),
@@ -381,21 +383,21 @@ func TestReplaceSerializesConcurrentReplacementsOfSameTarget(t *testing.T) {
 				if !atomic.CompareAndSwapInt32(&active, 0, 1) {
 					t.Error("writer A entered its critical section concurrently with another writer")
 				}
+				atomic.AddInt32(&commits, 1)
 				close(entered)
 				<-release
 				atomic.StoreInt32(&active, 0)
 				return nil
 			},
 		})
-		testutil.FailErr(t, "writer A replace", err)
+		aErr <- err
 	}()
 
 	<-entered // Writer A holds the target lock.
 
 	bStaged := make(chan struct{})
-	bDone := make(chan struct{})
+	bErr := make(chan error, 1)
 	go func() {
-		defer close(bDone)
 		_, err := fseffect.Replace(fseffect.ReplaceRequest{
 			Location: loc, Mode: 0o600,
 			Source: bytes.NewReader([]byte("from-B")),
@@ -407,24 +409,32 @@ func TestReplaceSerializesConcurrentReplacementsOfSameTarget(t *testing.T) {
 				if !atomic.CompareAndSwapInt32(&active, 0, 1) {
 					t.Error("writer B entered its critical section while writer A still held the target")
 				}
+				atomic.AddInt32(&commits, 1)
 				atomic.StoreInt32(&active, 0)
 				return nil
 			},
 		})
-		testutil.FailErr(t, "writer B replace", err)
+		bErr <- err
 	}()
 
 	<-bStaged
-	runtime.Gosched()
 	select {
-	case <-bDone:
-		t.Fatal("writer B completed its Replace before writer A released the target")
-	default:
+	case err := <-bErr:
+		t.Fatalf("writer B completed its Replace before writer A released the target: err=%v", err)
+	case <-time.After(20 * time.Millisecond):
 	}
 
 	close(release)
-	<-aDone
-	<-bDone
+	testutil.FailErr(t, "writer A replace", <-aErr)
+	testutil.FailErr(t, "writer B replace", <-bErr)
+	if got := atomic.LoadInt32(&commits); got != 2 {
+		t.Fatalf("commit count = %d, want 2", got)
+	}
+	got, err := os.ReadFile(target)
+	testutil.FailErr(t, "read final target", err)
+	if string(got) != "from-B" {
+		t.Fatalf("final target = %q, want %q", got, "from-B")
+	}
 }
 
 func TestUpdateModeSerializesWithReplacement(t *testing.T) {
