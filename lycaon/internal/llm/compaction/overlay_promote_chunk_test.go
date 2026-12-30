@@ -89,17 +89,17 @@ func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		unread *api.WorkerSiblingsUnread
+		unread *api.WorkerUnknownOverlap
 	}{
 		{"all read", nil},
-		{"list unavailable", &api.WorkerSiblingsUnread{ListUnread: true}},
-		{"results unavailable", &api.WorkerSiblingsUnread{Results: []string{"first", "second"}, Omitted: 3}},
+		{"list unavailable", &api.WorkerUnknownOverlap{ListUnread: true}},
+		{"results unavailable", &api.WorkerUnknownOverlap{Workers: []string{"first", "second"}, WorkersOmitted: 3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := tooloutput.OverlayToolResult{
 				ResultHandle:   "selected",
 				Mode:           "preview",
-				SiblingsUnread: tc.unread,
+				UnknownOverlap: tc.unread,
 				ConflictDigest: []api.WorkerPromoteConflictDigest{{
 					Path:        "router.go",
 					BranchDelta: strings.Repeat("x", 2*overlayPromoteChunkBranchDeltaMax),
@@ -117,8 +117,8 @@ func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 			}
 			var got tooloutput.OverlayToolResult
 			testutil.FailErr(t, "decode shortened preview", json.Unmarshal([]byte(body), &got))
-			if !reflect.DeepEqual(got.SiblingsUnread, tc.unread) {
-				t.Errorf("sibling read status = %+v, want %+v", got.SiblingsUnread, tc.unread)
+			if !reflect.DeepEqual(got.UnknownOverlap, tc.unread) {
+				t.Errorf("sibling read status = %+v, want %+v", got.UnknownOverlap, tc.unread)
 			}
 		})
 	}
@@ -126,15 +126,15 @@ func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 
 func TestOverlayPromoteChunkMinimalIsolatesSiblingReadStatus(t *testing.T) {
 	in := tooloutput.OverlayToolResult{
-		SiblingsUnread: &api.WorkerSiblingsUnread{Results: []string{"pending"}, Omitted: 1},
+		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"pending"}, WorkersOmitted: 1},
 	}
 	got := overlayPromoteChunkMinimal(in)
-	if !reflect.DeepEqual(got.SiblingsUnread, in.SiblingsUnread) {
-		t.Fatalf("sibling read status = %+v, want %+v", got.SiblingsUnread, in.SiblingsUnread)
+	if !reflect.DeepEqual(got.UnknownOverlap, in.UnknownOverlap) {
+		t.Fatalf("sibling read status = %+v, want %+v", got.UnknownOverlap, in.UnknownOverlap)
 	}
-	got.SiblingsUnread.Omitted++
-	got.SiblingsUnread.Results[0] = "changed"
-	if in.SiblingsUnread.Omitted != 1 || in.SiblingsUnread.Results[0] != "pending" {
-		t.Fatalf("changing shortened result changed original sibling status: %+v", in.SiblingsUnread)
+	got.UnknownOverlap.WorkersOmitted++
+	got.UnknownOverlap.Workers[0] = "changed"
+	if in.UnknownOverlap.WorkersOmitted != 1 || in.UnknownOverlap.Workers[0] != "pending" {
+		t.Fatalf("changing shortened result changed original sibling status: %+v", in.UnknownOverlap)
 	}
 }

@@ -14,9 +14,6 @@ import (
 // followed by the earlier open rounds it carries. A preview omits its own
 // worker even when it addresses a different round of that worker.
 func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, jobs map[string]api.WorkerTask, previewJob string) ([]workerrecords.Round, error) {
-	if w.ClosedAt != "" {
-		return nil, nil
-	}
 	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
 	if err != nil || len(rounds) == 0 {
 		return nil, err

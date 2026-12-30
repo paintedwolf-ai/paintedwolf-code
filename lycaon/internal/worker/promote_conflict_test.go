@@ -43,7 +43,7 @@ func TestAssessPromotePaths3WayCleanWhenOnlyBranchChanged(t *testing.T) {
 		"a.go": {Content: "v1\n"},
 	}
 	task := promoteTask(t, primary, branch, baseline, []string{"a.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"a.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"a.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none", got.Conflicts)
@@ -66,7 +66,7 @@ func TestAssessPromotePaths3WayConflictWhenBothChanged(t *testing.T) {
 		"a.go": {Content: "base\n"},
 	}
 	task := promoteTask(t, primary, branch, baseline, []string{"a.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"a.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"a.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 1 {
 		t.Fatalf("conflicts=%v want one", got.Conflicts)
@@ -88,7 +88,7 @@ func TestAssessPromotePaths3WayNoOpFoldsToCleanPaths(t *testing.T) {
 		"a.go": {Content: "old\n"},
 	}
 	task := promoteTask(t, primary, branch, baseline, []string{"a.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"a.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"a.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.CleanPaths) != 1 || got.CleanPaths[0] != "a.go" {
 		t.Fatalf("clean=%v, want [a.go]", got.CleanPaths)
@@ -105,7 +105,7 @@ func TestAssessPromotePaths3WayEmptyBaselineRunsThreeWayMerge(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branch, "a.go"), []byte("b\n"), 0o644))
 
 	task := promoteTask(t, primary, branch, nil, []string{"a.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"a.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"a.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 1 {
 		t.Fatalf("conflicts=%v want one three-way conflict", got.Conflicts)
@@ -121,7 +121,7 @@ func TestAssessPromotePaths3WayRejectsMissingBaseline(t *testing.T) {
 	task := promoteTask(t, primary, branch, nil, []string{"a.go"})
 	task.WorkspaceBaselinePath = ""
 
-	_, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"a.go"})
+	_, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"a.go"})
 	if err == nil || !strings.Contains(err.Error(), "valid workspace baseline") {
 		t.Fatalf("AssessPromotePaths3Way error = %v", err)
 	}
@@ -137,7 +137,7 @@ func TestAssessPromotePaths3WayNewPathChangedOnBothSidesConflicts(t *testing.T) 
 		"baseline.go": {Content: "base\n"},
 	}
 	task := promoteTask(t, primary, branch, baseline, []string{"baseline.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"drift.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"drift.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 1 || got.Conflicts[0].Reason != api.WorkerPromoteReasonThreeWayUnresolved {
 		t.Fatalf("conflicts=%+v", got.Conflicts)
@@ -159,7 +159,7 @@ func TestAssessPromotePaths3WayNewBranchFileIsClean(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branch, "tests", "test_core_utils.py"), []byte(body), 0o644))
 
 	task := promoteTask(t, primary, branch, nil, []string{"unrelated.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"tests/test_core_utils.py"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"tests/test_core_utils.py"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none for independent new file", got.Conflicts)
@@ -184,7 +184,7 @@ func TestAssessPromotePaths3WayNewFileAddedOnBothSidesConflicts(t *testing.T) {
 	testutil.FailErr(t, "WriteFile branch", os.WriteFile(filepath.Join(branch, "tests", "test_shared.py"), []byte(branchBody), 0o644))
 
 	task := promoteTask(t, primary, branch, nil, []string{"unrelated.go"})
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"tests/test_shared.py"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"tests/test_shared.py"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 1 {
 		t.Fatalf("conflicts=%v want one concurrent create conflict", got.Conflicts)
@@ -201,7 +201,7 @@ type overlapSessionLister struct {
 	tasks []api.WorkerTask
 }
 
-func (s overlapSessionLister) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
+func (s overlapSessionLister) OpenResults(_ context.Context, _, _, skip string) ([]overlayplan.LatestResult, error) {
 	var results []overlayplan.LatestResult
 	for _, job := range s.tasks {
 		if job.ID != skip {

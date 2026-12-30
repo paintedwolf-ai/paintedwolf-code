@@ -351,6 +351,9 @@ components:
       additionalProperties: false
       description: Pending results whose changes or handles could not be determined.
       properties:
+        list_unread:
+          type: boolean
+          description: The pending results could not be listed. No count is available.
         workers:
           type: array
           items:

@@ -15,9 +15,9 @@ import (
 )
 
 func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing.T) {
-	promoteAfter := make([]string, worker.MaxOverlayHandleList+3)
-	for i := range promoteAfter {
-		promoteAfter[i] = fmt.Sprintf("ov-dep-%02d", i)
+	overlaps := make([]string, worker.MaxOverlayHandleList+3)
+	for i := range overlaps {
+		overlaps[i] = fmt.Sprintf("ov-dep-%02d", i)
 	}
 	mergeResult := api.WorkerMergeResult{
 		JobID:        "job-real-1",
@@ -25,7 +25,7 @@ func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing
 		Mode:         "preview",
 		Status:       api.WorkerMergeStatusPending,
 		SpillHostDir: t.TempDir(),
-		PromoteAfter: promoteAfter,
+		OverlapOverlayIDs: overlaps,
 		PathStatus: []api.WorkerPromotePathStatus{
 			{Path: "clean.go", Status: api.WorkerPromotePathOutcomeClean},
 			{Path: "router.go", Status: api.WorkerPromotePathOutcomeConflict, ConflictTier: "structural", HunkCount: 3},
@@ -44,8 +44,8 @@ func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing
 	if projected.ResultHandle != "ov-real-handle" {
 		t.Fatalf("projected result_handle = %q, want ov-real-handle", projected.ResultHandle)
 	}
-	if projected.PromoteAfterOmitted != 3 {
-		t.Fatalf("projected promote_after_omitted = %d, want 3", projected.PromoteAfterOmitted)
+	if projected.OverlapOverlayIDsOmitted != 3 {
+		t.Fatalf("projected overlap_overlay_ids_omitted = %d, want 3", projected.OverlapOverlayIDsOmitted)
 	}
 	if len(projected.NotClean) == 0 {
 		t.Fatal("expected projected not_clean entries")
@@ -87,8 +87,8 @@ func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing
 	if decoded.SpillPath != projected.SpillPath || decoded.SpillPath == "" {
 		t.Errorf("spill_path = %q, want %q", decoded.SpillPath, projected.SpillPath)
 	}
-	if decoded.PromoteAfterOmitted != projected.PromoteAfterOmitted {
-		t.Errorf("promote_after_omitted = %d, want %d", decoded.PromoteAfterOmitted, projected.PromoteAfterOmitted)
+	if decoded.OverlapOverlayIDsOmitted != projected.OverlapOverlayIDsOmitted {
+		t.Errorf("overlap_overlay_ids_omitted = %d, want %d", decoded.OverlapOverlayIDsOmitted, projected.OverlapOverlayIDsOmitted)
 	}
 	if len(decoded.NotClean) != len(projected.NotClean) {
 		t.Fatalf("not_clean len = %d, want %d (%+v)", len(decoded.NotClean), len(projected.NotClean), decoded.NotClean)

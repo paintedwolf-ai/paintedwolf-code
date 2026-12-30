@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"bytes"
 	"context"
 	"database/sql"
@@ -766,7 +767,7 @@ type promoteSessionHook struct {
 	onListLive func()
 }
 
-func (h promoteSessionHook) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
+func (h promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
 	return nil, nil
 }
 

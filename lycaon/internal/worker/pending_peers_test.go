@@ -64,7 +64,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			case "close":
 				_, err := h.records.Close(ctx, h.coord, workerrecords.Op{ID: "close"}, editor, "finished")
 				testutil.FailErr(t, "close", err)
-				check("a")
+				check("a", b)
 				return
 			case "reject", "land":
 				tool := "promote_overlay"
@@ -109,7 +109,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				t.Fatal("continuation did not run")
 			}
 			if variant == "unchanged" {
-				comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "unchanged"}, claimed.ClaimToken, "", false, "", "", "")
+				comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "unchanged"}, claimed.ClaimToken, "", "", "", "")
 				testutil.FailErr(t, "complete unchanged", err)
 				if !comp.Committed {
 					t.Fatal("continuation did not commit")
@@ -117,7 +117,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				check("a", b)
 				return
 			}
-			prior, ok := q.Get("b")
+			prior, ok := h.svcs.Tasks.Get("b")
 			if !ok {
 				t.Fatal("missing prior")
 			}
@@ -139,7 +139,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			claimed.WorkspaceBaselinePath = prior.WorkspaceBaselinePath
 			overlayWriteFiles(t, claimed.WorkspaceRoot, nextFiles)
 			report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
-			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-b2", "")
+			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-b2", "")
 			testutil.FailErr(t, "complete", err)
 			if !comp.Committed {
 				t.Fatal("not committed")

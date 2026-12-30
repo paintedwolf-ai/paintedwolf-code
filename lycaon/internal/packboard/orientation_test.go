@@ -1,8 +1,6 @@
 package packboard_test
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -420,19 +418,5 @@ func TestNamedWorkerOrientationAndPulseFingerprint(t *testing.T) {
 	}, now)
 	if fp1 == fp2 || !strings.Contains(packboard.NamedWorkerPulseSig(workers), "omitted:2") {
 		t.Fatalf("pulse fingerprint did not track workspace_state or omitted count: %s vs %s", fp1, fp2)
-	}
-}
-
-func TestEnrichSnapshotOverlayPropagatesMergePlanError(t *testing.T) {
-	wantErr := errors.New("merge plan failed")
-	snap := &api.BoardSnapshot{}
-	err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", snap, nil, func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
-		return nil, wantErr
-	})
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("EnrichSnapshotOverlay err = %v, want %v", err, wantErr)
-	}
-	if err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", nil, nil, nil); err != nil {
-		t.Fatalf("EnrichSnapshotOverlay(nil) err = %v, want nil", err)
 	}
 }

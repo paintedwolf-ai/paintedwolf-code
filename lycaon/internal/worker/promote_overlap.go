@@ -21,7 +21,10 @@ func (s *MergeService) promotionSiblings(ctx context.Context, projectID, session
 	}
 	results, err := s.Sessions.OpenResults(ctx, projectID, sessionID, skip)
 	if err != nil {
-		return promotionSiblings{}, err
+		if ctx.Err() != nil {
+			return promotionSiblings{}, ctx.Err()
+		}
+		return promotionSiblings{unknown: &api.WorkerUnknownOverlap{ListUnread: true}}, nil
 	}
 	out := promotionSiblings{exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
 	for _, result := range results {
