@@ -17,9 +17,10 @@ func TestScanHistoryPagesSortGloballyAndResolveOldPrefixes(t *testing.T) {
 	root, err := scan.CanonicalPath(t.TempDir())
 	testutil.FailErr(t, "canonicalize scan root", err)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	statuses := []api.CodeScanStatus{api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusPending}
 	for i := 0; i < 130; i++ {
 		id := fmt.Sprintf("%08x-0000-4000-8000-000000000000", i)
-		testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{ID: id, CanonicalPath: root, ScannerID: fmt.Sprintf("engine-%d", i%3), Status: api.CodeScanStatusComplete, CreatedAt: base.Add(time.Duration(i) * time.Second), Categories: []api.ScanCategory{api.ScanCategorySecurity}}, nil, ""))
+		testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{ID: id, CanonicalPath: root, ScannerID: fmt.Sprintf("engine-%d", i%3), Status: statuses[i%len(statuses)], CreatedAt: base.Add(time.Duration(i) * time.Second), Categories: []api.ScanCategory{api.ScanCategorySecurity}}, nil, ""))
 	}
 	for _, key := range []string{"date", "engine", "status"} {
 		for _, order := range []string{"asc", "desc"} {

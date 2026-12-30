@@ -143,12 +143,15 @@ func TestScanSummaryHTTPIntegration(t *testing.T) {
 	fullReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	fullW := httptest.NewRecorder()
 	srv.ServeHTTP(fullW, fullReq)
+	if fullW.Code != http.StatusOK {
+		t.Fatalf("full view status = %d body = %s", fullW.Code, fullW.Body.String())
+	}
 	var full wire.CodeScan
 	if err := json.Unmarshal(fullW.Body.Bytes(), &full); err != nil {
 		testutil.FailErr(t, "unmarshal JSON document", err)
 	}
-	if len(full.Findings) == 0 {
-		t.Fatal("expected complete findings in full view")
+	if len(full.Findings) != *summary.FindingsStored {
+		t.Fatalf("full view findings = %d, want all %d retained findings", len(full.Findings), *summary.FindingsStored)
 	}
 
 	badViewReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, scanURL+"?view=invalid_view", nil)
