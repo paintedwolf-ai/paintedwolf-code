@@ -72,9 +72,9 @@ func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message)
 		raw = row.ToolResult.Content
 	}
 	content, fitted, isHistory := raw, len(raw) <= 2048, false
-	if !fitted {
+	if !fitted && row.ToolResult.Tool == toolcontract.ToolRecall {
 		content, fitted, isHistory = projectRecallHistoryPage(ctx, recallAvailable, raw, 2048, row.ToolResult.ToolArgs)
-		if !fitted && !isHistory && row.ToolResult.Tool == toolcontract.ToolRecall {
+		if !fitted && !isHistory {
 			content, fitted = projectRecallSearch(raw, 2048)
 		}
 	}

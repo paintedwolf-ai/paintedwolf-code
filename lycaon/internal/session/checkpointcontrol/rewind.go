@@ -176,6 +176,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 	}
 	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
+		_ = journal.Cleanup(cpStore)
 		return 0, err
 	}
 	currentDigest, err := rewindPlanDigest(sessionID, anchorMessageID, rewindModeBeforeTurn, messages, journal.Source)
@@ -193,6 +194,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 		CheckpointAnchorIDs: anchorIDs,
 	})
 	if err != nil {
+		_ = journal.Cleanup(cpStore)
 		return 0, err
 	}
 	if err := m.rewindStore.SetRewindPhase(ctx, operationID, store.RewindApplying, ""); err != nil {

@@ -13082,7 +13082,7 @@ export interface components {
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];
             isolation?: components["schemas"]["InvocationIsolation"];
-            /** @description Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current. */
+            /** @description Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools. */
             source_revision?: string;
             /** @description SHA-256 identity of the workspace root, without exposing its local path. */
             source_root_digest?: string;
