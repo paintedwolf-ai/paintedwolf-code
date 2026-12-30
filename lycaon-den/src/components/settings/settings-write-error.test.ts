@@ -219,11 +219,12 @@ describe("createSettingsWriter", () => {
     expect(appNotices(notices)).toHaveLength(0);
   });
 
-  it("catches throwing callbacks, always runs onFinally, never rejects, and reports the error", async () => {
+  it("catches throwing callbacks, always runs onFinally, never rejects, and reports post-save throws as refresh failures while still reloading", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
     const showInline = vi.fn();
     const onFinallySuccess = vi.fn();
+    const reloadAfterSuccessThrow = vi.fn().mockResolvedValue(undefined);
     const onFinallyError = vi.fn();
 
     await createRoot(async (dispose) => {
@@ -235,9 +236,20 @@ describe("createSettingsWriter", () => {
           onSuccess: () => {
             throw new Error("store update exploded");
           },
+          reload: reloadAfterSuccessThrow,
           onFinally: onFinallySuccess,
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toBe("ok");
+
+      await expect(
+        writer.run({
+          setting: "Pricing source",
+          write: () => Promise.resolve("ok"),
+          onFinally: () => {
+            throw new Error("cleanup exploded");
+          },
+        }),
+      ).resolves.toBe("ok");
 
       await expect(
         writer.run({
@@ -252,9 +264,19 @@ describe("createSettingsWriter", () => {
       dispose();
     });
 
+    expect(reloadAfterSuccessThrow).toHaveBeenCalledTimes(1);
     expect(onFinallySuccess).toHaveBeenCalledTimes(1);
     expect(onFinallyError).toHaveBeenCalledTimes(1);
-    expect(showInline).toHaveBeenCalledWith("store update exploded", expect.any(Error), "write");
+    expect(showInline).toHaveBeenCalledWith(
+      "Saved Pricing source, but the page could not be refreshed: store update exploded",
+      expect.any(Error),
+      "reload",
+    );
+    expect(showInline).toHaveBeenCalledWith(
+      "Saved Pricing source, but the page could not be refreshed: cleanup exploded",
+      expect.any(Error),
+      "reload",
+    );
     expect(showInline).toHaveBeenCalledWith("write failed", expect.any(Error), "write");
   });
 

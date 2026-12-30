@@ -278,12 +278,12 @@ export function createSettingsWriter<C = unknown>(
       );
     };
 
-    const runFinally = () => {
+    const runFinally = (phase: "write" | "reload") => {
       try {
         spec.onFinally?.(attempt);
       } catch (finallyErr) {
         try {
-          reportOutcome("write", finallyErr, true);
+          reportOutcome(phase, finallyErr, true);
         } catch {
           // Never let run() reject from a reporting failure.
         }
@@ -305,7 +305,7 @@ export function createSettingsWriter<C = unknown>(
       } catch {
         // Never let run() reject.
       }
-      runFinally();
+      runFinally("write");
       return undefined;
     };
 
@@ -319,22 +319,20 @@ export function createSettingsWriter<C = unknown>(
     return writePromise.then(
       (result) => {
         if (!isSameTarget()) {
-          runFinally();
+          runFinally("reload");
           return result;
         }
         try {
           spec.onSuccess?.(result, attempt);
         } catch (cbErr) {
           try {
-            reportOutcome("write", cbErr, true);
+            reportOutcome("reload", cbErr, true);
           } catch {
             // Never let run() reject.
           }
-          runFinally();
-          return undefined;
         }
         if (!spec.reload || !isSameTarget()) {
-          runFinally();
+          runFinally("reload");
           return result;
         }
         let reloadPromise: Promise<unknown>;
@@ -346,12 +344,12 @@ export function createSettingsWriter<C = unknown>(
           } catch {
             // Never let run() reject.
           }
-          runFinally();
+          runFinally("reload");
           return result;
         }
         return reloadPromise.then(
           () => {
-            runFinally();
+            runFinally("reload");
             return result;
           },
           (reloadErr) => {
@@ -360,7 +358,7 @@ export function createSettingsWriter<C = unknown>(
             } catch {
               // Never let run() reject.
             }
-            runFinally();
+            runFinally("reload");
             return result;
           },
         );
