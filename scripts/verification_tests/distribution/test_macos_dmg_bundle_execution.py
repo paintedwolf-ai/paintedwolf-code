@@ -100,6 +100,7 @@ class MacosDmgBundleTest(unittest.TestCase):
                             stdout="",
                             stderr="hdiutil: create failed - Resource busy\n",
                         )
+                    self.assertFalse(target_dmg.exists(), "partial owned DMG must be unlinked before retry")
                     target_dmg.write_bytes(b"complete-rw-from-attempt-2")
                     return subprocess.CompletedProcess(cmd, 0, stdout="created\n", stderr="")
                 if cmd[1:3] == ["info", "-plist"]:

@@ -11,7 +11,16 @@ from .process import run
 from .records import retain
 from ..campaign.runtime import PROCESS_STREAMS
 
-SCANNER_FILES = {"main.rs", "app.vue", "run.ps1", "safe.html", "ignored.vue", "data.proto", ".semgrepignore"}
+SCANNER_EXPECTED_FINDINGS = {
+    "main.rs": 1,
+    "app.vue": 1,
+    "run.ps1": 1,
+    "safe.html": 0,
+    "ignored.vue": 0,
+    "data.proto": 0,
+    ".semgrepignore": 0,
+}
+SCANNER_FILES = set(SCANNER_EXPECTED_FINDINGS)
 PROBES = {
     ("documents", "pinned-scanner-execution"): ("scan", "engines", "verify-installed"),
     ("documents", "helper-startup"): ("diagnostics", "document-core"),
@@ -54,7 +63,8 @@ def scanner_report(raw: bytes, binding: dict) -> dict:
     if (not isinstance(cases, list) or len(cases) != len(SCANNER_FILES)
             or {case.get("file") for case in cases if isinstance(case, dict)} != SCANNER_FILES
             or any(not isinstance(case, dict) or case.get("passed") is not True
-                   or type(case.get("findings")) is not int or case["findings"] < 0 for case in cases)):
+                   or type(case.get("findings")) is not int
+                   or case["findings"] != SCANNER_EXPECTED_FINDINGS[case["file"]] for case in cases)):
         raise ValueError("installed scanner omitted or failed a required product fixture")
     return report
 

@@ -79,15 +79,34 @@ class VaultCase:
 
 class SecurityObserverTests(unittest.TestCase):
     def test_native_observer_runs_in_the_c_locale_and_bounds_its_evidence(self):
-        result = SimpleNamespace(returncode=0, stdout=b'{"type": "u"}', stderr=b'')
-        with patch.object(security.subprocess, 'run', return_value=result) as run:
+        import io
+        def fake_proc(stdout_bytes, returncode=0):
+            class _Proc:
+                def __init__(self):
+                    self.stdout = io.BytesIO(stdout_bytes)
+                    self.killed = False
+                def kill(self):
+                    self.killed = True
+                def wait(self, timeout=None):
+                    return returncode
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    self.stdout.close()
+            return _Proc()
+
+        with patch.object(security.subprocess, 'Popen', return_value=fake_proc(b'{"type": "u"}')) as popen:
             self.assertEqual(security.observe(['busctl', 'status']), b'{"type": "u"}')
-        self.assertEqual(run.call_args.args[0], ['busctl', 'status'])
-        self.assertEqual(run.call_args.kwargs['env']['LC_ALL'], 'C')
-        self.assertIs(run.call_args.kwargs['stdin'], subprocess.DEVNULL)
-        for failed in [SimpleNamespace(returncode=1, stdout=b''), SimpleNamespace(returncode=0, stdout=b'x' * ((1 << 20) + 1))]:
-            with patch.object(security.subprocess, 'run', return_value=failed), self.assertRaises(OSError):
-                security.observe(['busctl', 'status'])
+        self.assertEqual(popen.call_args.args[0], ['busctl', 'status'])
+        self.assertEqual(popen.call_args.kwargs['env']['LC_ALL'], 'C')
+        self.assertIs(popen.call_args.kwargs['stdin'], subprocess.DEVNULL)
+        oversized = fake_proc(b'x' * ((1 << 20) + 1024), returncode=0)
+        with patch.object(security.subprocess, 'Popen', return_value=oversized), self.assertRaises(OSError):
+            security.observe(['busctl', 'status'])
+        self.assertTrue(oversized.killed)
+        with patch.object(security.subprocess, 'Popen', return_value=fake_proc(b'', returncode=1)), \
+                self.assertRaises(OSError):
+            security.observe(['busctl', 'status'])
 
     def test_bus_values_must_carry_the_expected_type_and_an_array_payload(self):
         with patch.object(security, 'observe', return_value=json.dumps({'type': 'o', 'data': ['/unit']}).encode()) as observe:

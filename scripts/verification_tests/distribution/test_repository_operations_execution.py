@@ -72,7 +72,8 @@ class RepositoryOperationsTests(unittest.TestCase):
     def test_unknown_current_shapes_and_cross_channel_trust_are_refused(self):
         first = self.receipt()
         current = transition(first, None, None)
-        for mutation in [{"format_version": 2}, {"operation": "unknown"}, {"channel": "preview"},
+        for mutation in [{"format_version": 2}, {"format_version": True}, {"format_version": 1.0},
+                         {"operation": "unknown"}, {"channel": "preview"},
                          {"rehearsal": False}, {"rehearsal": 1}, {"signing_generation": 0}, {"key_fingerprint": "short"}]:
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 transition(self.receipt("1.0.1"), {**current, **mutation}, identity(first))
