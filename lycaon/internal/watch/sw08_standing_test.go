@@ -485,7 +485,7 @@ func TestSW08ConcurrencyApprovalHoldAndOverlap(t *testing.T) {
 	testutil.FailErr(t, "edit during active run", err)
 	r1Before, _, _ := h.engine.ListRuns(ctx, h.projectID, sw1.WatchID, "", 5)
 
-	testutil.FailErr(t, "mark run 1 waiting_for_owner", h.engine.MarkWaitingForOwner(ctx, r1Before[0].SessionID))
+	testutil.FailErr(t, "mark run 1 waiting_for_owner", h.engine.MarkWaitingForOwnerByID(ctx, r1Before[0].RunID, r1Before[0].SessionID, ""))
 	runs5After, _, _ := h.engine.ListRuns(ctx, h.projectID, fiveIDs[4], "", 5)
 	if runs5After[0].Status != watch.RunRunning {
 		t.Fatalf("expected 5th watch to dispatch when run 1 entered waiting_for_owner, got %+v", runs5After)

@@ -534,7 +534,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	if isDir {
-		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, 0o755); err != nil {
+		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, nil); err != nil {
 			var appliedErr *sourceeffect.AppliedError
 			if errors.As(err, &appliedErr) {
 				budget.addMade(rel, target.Abs, 0, true)
@@ -552,7 +552,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	}
 	parentRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	parentTarget := s.target(parentRel)
-	createdParents, err := mkdirAgentPath(s.ctx, s.tctx, parentTarget, 0o755)
+	createdParents, err := mkdirAgentPath(s.ctx, s.tctx, parentTarget, nil)
 	if createdParents > 0 {
 		budget.addAuxiliaryDir(parentRel, parentTarget.Abs)
 	}

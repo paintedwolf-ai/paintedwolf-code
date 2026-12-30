@@ -73,14 +73,6 @@ type Binding struct {
 	workflowVersion string
 }
 
-// WorkflowVersion returns the bound workflow version, or empty for non-workflow bindings.
-func (b *Binding) WorkflowVersion() string {
-	if b == nil {
-		return ""
-	}
-	return b.workflowVersion
-}
-
 // IsWorkflowTier reports whether b is a workflow-tier binding.
 func (b *Binding) IsWorkflowTier() bool {
 	return b != nil && b.Tier == BindingTierWorkflow

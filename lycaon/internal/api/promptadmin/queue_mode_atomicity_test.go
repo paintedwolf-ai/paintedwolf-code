@@ -91,7 +91,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		root, err := routes.store.Sessions.SetMode(t.Context(), routes.sessionID, wire.SessionModeAsk)
 		testutil.FailErr(t, "set ask", err)
 		itemID := uuid.NewString()
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue",
@@ -115,7 +115,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		root, err := routes.store.Sessions.SetMode(t.Context(), routes.sessionID, wire.SessionModeAsk)
 		testutil.FailErr(t, "set ask", err)
 		itemID := uuid.NewString()
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue",
@@ -189,7 +189,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		root, err := routes.store.Sessions.SetMode(t.Context(), routes.sessionID, wire.SessionModeAsk)
 		testutil.FailErr(t, "set ask", err)
 		itemID := uuid.NewString()
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		unknownID := uuid.NewString()
@@ -225,7 +225,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 			s.Status = wire.SessionStatusBusy
 		})
 		testutil.FailErr(t, "set busy", err)
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue",
@@ -251,7 +251,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		child, err := routes.store.Sessions.CreateChild(t.Context(), root, wire.SpawnChildRequest{AgentType: "repo-researcher"})
 		testutil.FailErr(t, "create child", err)
 		itemID := uuid.NewString()
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(child.ID, itemID, root.OwnerPersonID, "child msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(child.ID, itemID, root.OwnerPersonID, "child msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+child.ID+"/queue",
@@ -284,7 +284,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 			s.Status = wire.SessionStatusBusy
 		})
 		testutil.FailErr(t, "set busy", err)
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "queued msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue",
@@ -315,8 +315,8 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		testutil.FailErr(t, "set ask", err)
 		firstID := uuid.NewString()
 		secondID := uuid.NewString()
-		routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, firstID, root.OwnerPersonID, "first", 1, time.Now().UTC(), nil)
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, secondID, root.OwnerPersonID, "second", 2, time.Now().UTC(), nil)
+		routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, firstID, root.OwnerPersonID, "first", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, secondID, root.OwnerPersonID, "second", 2, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue",
@@ -339,7 +339,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		root2, err := routes2.store.Sessions.SetMode(t.Context(), routes2.sessionID, wire.SessionModeAsk)
 		testutil.FailErr(t, "set ask", err)
 		itemID := uuid.NewString()
-		draft2 := routes2.submission.Sessions.Resources.Queue.AppendOrdered(root2.ID, itemID, root2.OwnerPersonID, "idle msg", 1, time.Now().UTC(), nil)
+		draft2 := routes2.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root2.ID, itemID, root2.OwnerPersonID, "idle msg", 1, time.Now().UTC(), nil)
 		evCh2, _ := subscribeSessionAndQueueEvents(t, routes2)
 
 		w2 := routes2.serve(t, http.MethodPatch, "/v1/sessions/"+root2.ID+"/queue",
@@ -372,7 +372,7 @@ func TestQueueModeConcurrentSendAndRemovalPreserveAtomicity(t *testing.T) {
 			s.Status = wire.SessionStatusBusy
 		})
 		testutil.FailErr(t, "set busy", err)
-		draft := routes.submission.Sessions.Resources.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "race msg", 1, time.Now().UTC(), nil)
+		draft := routes.submission.Sessions.RewindRuntime.Queue.AppendOrdered(root.ID, itemID, root.OwnerPersonID, "race msg", 1, time.Now().UTC(), nil)
 		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
 
 		start := make(chan struct{})

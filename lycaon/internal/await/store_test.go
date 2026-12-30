@@ -110,7 +110,7 @@ func TestNewAgentWaitSupersedesOlderUndeliveredWake(t *testing.T) {
 	}
 }
 
-func TestInterruptSessionRetiresOnlyUndeliveredResults(t *testing.T) {
+func TestRetireSessionRetiresOnlyUndeliveredResults(t *testing.T) {
 	for _, status := range []string{"interrupted", "canceled"} {
 		t.Run(status, func(t *testing.T) {
 			store := testStore(t)
@@ -121,7 +121,7 @@ func TestInterruptSessionRetiresOnlyUndeliveredResults(t *testing.T) {
 			pending := armFixture(t, store, "pending")
 			_, err = store.SettleLease(t.Context(), pending.ID, "timed_out", Condition{Kind: "timer", Outcome: "timed_out"})
 			testutil.FailErr(t, "settle pending wait", err)
-			testutil.FailErr(t, "interrupt session", store.InterruptSession(t.Context(), "session-1", status))
+			testutil.FailErr(t, "interrupt session", store.RetireSession(t.Context(), "session-1", status, "session interruption"))
 			remaining, err := store.PendingAgentResumes(t.Context())
 			testutil.FailErr(t, "read pending waits", err)
 			if len(remaining) != 0 {

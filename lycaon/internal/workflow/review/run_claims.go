@@ -38,19 +38,3 @@ func (m *Verdicts) VerdictRulesFor(ctx context.Context, run *api.WorkflowRun) (w
 	}
 	return rules, nil
 }
-
-// RunClaims reconciles a run's claims from its recorded review verdicts.
-func (m *Verdicts) RunClaims(ctx context.Context, run *api.WorkflowRun) ([]workflowpresentation.RunClaim, error) {
-	if m == nil || run == nil {
-		return nil, nil
-	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m, run, manifest)
-	if err != nil {
-		return nil, err
-	}
-	return workflowpresentation.ReconcileClaims(verdicts), nil
-}

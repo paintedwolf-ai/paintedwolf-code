@@ -47,7 +47,7 @@ func TestScanGuidancePrependDoesNotPersistMessages(t *testing.T) {
 	mgr.SetScanGuidance(adapter)
 
 	ctx := context.Background()
-	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "mgr.Create failed", err)
 	_ = seedScanWithGuidance(t, scanStore, sess.ID, []api.ScanGuidanceSummary{
 		{Code: "SCAN_SQL_INJECTION", Message: "fix sql", RuleID: "lycaon.ruby.sql-string-concat", Severity: "ERROR"},

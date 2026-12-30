@@ -40,10 +40,10 @@ func scanFileLiterals(r *invariants.Run, reg *Registry, pkg *invariants.TypedPac
 		}
 		reported[pos] = true
 		if constName, ok := vt.Members[lit]; ok {
-			r.ReportAt(pos, f.Site(pos), "string literal %q %s %s; use %s", lit, context, vt.Name, constName)
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "string literal %q %s %s; use %s", lit, context, vt.Name, constName)
 			return
 		}
-		r.ReportAt(pos, f.Site(pos), "string literal %q %s %s; use a declared constant", lit, context, vt.Name)
+		r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "string literal %q %s %s; use a declared constant", lit, context, vt.Name)
 	}
 
 	ast.Inspect(file, func(n ast.Node) bool {

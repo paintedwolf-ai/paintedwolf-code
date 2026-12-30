@@ -97,7 +97,13 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				target := &runs[i]
 				var recErr *reconcileRunError
 				if errors.As(err, &recErr) && recErr.runID != "" && recErr.runID != target.ID {
-					if loaded, loadErr := m.Runs.Get(ctx, recErr.runID); loadErr == nil && loaded != nil {
+					loaded, loadErr := m.Runs.Get(ctx, recErr.runID)
+					if loadErr != nil && !errors.Is(loadErr, runstate.ErrNotFound) {
+						slog.WarnContext(ctx, "workflow recovery could not reload failing child run; preserving parent linkage",
+							"parent_run_id", target.ID, "child_run_id", recErr.runID, "load_error", loadErr, "error", err)
+						continue
+					}
+					if loaded != nil {
 						target = loaded
 					}
 				}

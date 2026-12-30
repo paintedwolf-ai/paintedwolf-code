@@ -77,7 +77,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 
 	if defaultClause != nil {
 		if defaulted, pos, ok := defaultAssignsOrReturnsMember(pkg, defaultClause, vt); ok {
-			r.ReportAt(pos, f.Site(pos), "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
 			return
 		}
 	}
@@ -96,10 +96,10 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	}
 	preview := formatMissingPreview(missing)
 	if defaultClause == nil {
-		r.ReportAt(stmt.Pos(), f.Site(stmt.Pos()), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
+		r.ReportAt(stmt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(stmt.Pos())}, "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
 		return
 	}
-	r.ReportAt(defaultClause.Pos(), f.Site(defaultClause.Pos()), "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
+	r.ReportAt(defaultClause.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(defaultClause.Pos())}, "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
 }
 
 func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, f *invariants.GoFile, stmt *ast.IfStmt) {
@@ -117,7 +117,7 @@ func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.Ty
 				continue
 			}
 			if val, ok := vocabMemberValue(pkg, assign.Rhs[i], vt); ok {
-				r.ReportAt(assign.Pos(), f.Site(assign.Pos()), "empty check on %s silently defaults to vocab member %q", vt.Name, val)
+				r.ReportAt(assign.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(assign.Pos())}, "empty check on %s silently defaults to vocab member %q", vt.Name, val)
 			}
 		}
 	}

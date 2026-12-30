@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -39,50 +40,51 @@ func splitDeltaLines(s string) []string {
 	return parts
 }
 
-const promoteBranchDeltaMaxBytes = 4096
+const (
+	promoteBranchDeltaMaxBytes = 4096
+	promoteBranchDeltaTooLarge = "change too large to list line by line"
+)
 
-// BranchDelta renders a unified primary→branch diff (language-agnostic line diff).
+// BranchDelta renders a primary→branch line diff using linediff, bounded to
+// promoteBranchDeltaMaxBytes on a whole-character boundary.
 func BranchDelta(primary, branch string) string {
 	if primary == branch {
 		return ""
 	}
 	pLines := splitDeltaLines(primary)
 	bLines := splitDeltaLines(branch)
+	ops, err := linediff.Script(pLines, bLines, nil, linediff.MaxCells)
+	if err != nil {
+		return promoteBranchDeltaTooLarge
+	}
 	var out strings.Builder
-	i, j := 0, 0
-	for i < len(pLines) || j < len(bLines) {
-		if i < len(pLines) && j < len(bLines) && pLines[i] == bLines[j] {
-			i++
-			j++
+	truncated := false
+	for _, op := range ops {
+		switch op.Tag {
+		case '-':
+			if out.Len() > promoteBranchDeltaMaxBytes {
+				truncated = true
+				break
+			}
+			out.WriteString("- " + pLines[op.Old] + "\n")
+		case '+':
+			if out.Len() > promoteBranchDeltaMaxBytes {
+				truncated = true
+				break
+			}
+			out.WriteString("+ " + bLines[op.New] + "\n")
+		default:
 			continue
 		}
-		if j < len(bLines) && (i >= len(pLines) || (i+1 < len(pLines) && j+1 < len(bLines) && pLines[i+1] == bLines[j])) {
-			out.WriteString("+ " + bLines[j] + "\n")
-			j++
-			continue
-		}
-		if i < len(pLines) && (j >= len(bLines) || (i+1 < len(pLines) && j+1 < len(bLines) && pLines[i] == bLines[j+1])) {
-			out.WriteString("- " + pLines[i] + "\n")
-			i++
-			continue
-		}
-		if i < len(pLines) {
-			out.WriteString("- " + pLines[i] + "\n")
-			i++
-		}
-		if j < len(bLines) {
-			out.WriteString("+ " + bLines[j] + "\n")
-			j++
-		}
-		if out.Len() >= promoteBranchDeltaMaxBytes {
+		if truncated {
 			break
 		}
 	}
-	s := strings.TrimSpace(out.String())
-	if out.Len() >= promoteBranchDeltaMaxBytes {
-		s += "\n…"
+	raw := strings.TrimSpace(out.String())
+	if truncated || len(raw) > promoteBranchDeltaMaxBytes {
+		return strings.TrimSpace(runeclamp.CutBytes(raw, promoteBranchDeltaMaxBytes)) + "\n…"
 	}
-	return s
+	return raw
 }
 
 func buildConflictSummary(c PromoteConflict) []string {
@@ -138,5 +140,5 @@ func formatHunkSummaryLine(h api.WorkerMergeHunk) string {
 
 func truncateConflictLine(s string) string {
 	const maxBytes = 120
-	return runeclamp.ClampBytes(strings.TrimSpace(s), maxBytes)
+	return runeclamp.FitBytes(strings.TrimSpace(s), maxBytes)
 }

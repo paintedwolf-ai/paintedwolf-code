@@ -2,7 +2,6 @@ package promptloop_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -22,9 +21,11 @@ func TestStreamProgressBuffersContentUntilSettle(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := promptloop.StoreDeps(st)
 	var live, updates int
-	deps.Projection.Streams = &observedMessageStreams{MessageStreams: deps.Projection.Streams, project: func(ctx context.Context, sessionID string, msg api.Message) error {
+	deps.Projection.Streams = &observedMessageStreams{MessageStreams: deps.Projection.Streams, live: func(content string, tokens []string) {
 		live++
-		return st.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
+		if content != "" || len(tokens) != 0 {
+			t.Errorf("[OAR-OPS-6] unreviewed content reached the live stream: %q %q", content, tokens)
+		}
 	}}
 	deps.Projection.UpdateMessage = func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
 		updates++
@@ -47,9 +48,8 @@ func TestStreamProgressBuffersContentUntilSettle(t *testing.T) {
 	if result.LastAssistantContent != "Hello world" {
 		t.Fatalf("content = %q want Hello world", result.LastAssistantContent)
 	}
-	// [OAR-OPS-6] No unreviewed chunk crosses the live projection boundary.
-	if live != 0 {
-		t.Fatalf("unreviewed content was projected %d times", live)
+	if live == 0 {
+		t.Fatal("the running answer reported no progress")
 	}
 	if updates == 0 {
 		t.Fatal("UpdateMessage was never called on settle")
@@ -60,18 +60,20 @@ func TestStreamProgressBuffersContentUntilSettle(t *testing.T) {
 func TestStreamProgressBuffersAllToolCalls(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := promptloop.StoreDeps(st)
-	var sawCommand bool
-	deps.Projection.Streams = &observedMessageStreams{MessageStreams: deps.Projection.Streams, project: func(ctx context.Context, sessionID string, msg api.Message) error {
-		for _, call := range msg.ToolCalls {
-			if call.Name == "summarize" && strings.TrimSpace(call.ID) != "" {
-				sawCommand = true
+	drafts := 0
+	appendMessages := deps.Projection.AppendMessages
+	deps.Projection.AppendMessages = func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+		for _, msg := range msgs {
+			if msg.DraftStatus != api.DraftStatusLive {
+				continue
 			}
-			if call.Name == "read" {
-				t.Fatal("live projection must not carry deferred read tool_calls")
+			drafts++
+			if len(msg.ToolCalls) != 0 {
+				t.Errorf("[OAR-OPS-6] incomplete tool call escaped the policy buffer: %+v", msg.ToolCalls)
 			}
 		}
-		return st.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
-	}}
+		return appendMessages(ctx, sessionID, msgs...)
+	}
 	deps.Model.LLM = &toolStreamingLLM{calls: []api.ToolCall{
 		{ID: "tc-sum", Name: "summarize", Args: map[string]any{"path": "pkg"}},
 		{ID: "tc-read", Name: "read", Args: map[string]any{"path": "a.go"}},
@@ -97,8 +99,8 @@ func TestStreamProgressBuffersAllToolCalls(t *testing.T) {
 		ProfileID: "coordinator",
 	})
 	testutil.FailErr(t, "loop.Run", err)
-	if sawCommand {
-		t.Fatal("[OAR-OPS-6] incomplete tool call escaped the policy buffer")
+	if drafts == 0 {
+		t.Fatal("no live draft was appended")
 	}
 }
 

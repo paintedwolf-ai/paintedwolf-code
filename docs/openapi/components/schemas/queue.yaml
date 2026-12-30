@@ -81,7 +81,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [expected_revision]
+      required: [op, expected_revision]
       properties:
         mode:
           x-go-pointer: true

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -139,7 +140,20 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 	}
 	var reviewed []RestoreFile
+	refuseIgnored := func() error {
+		if !worktree {
+			return nil
+		}
+		writes, err := overwrites(ctx, dir, source, opts.Paths...)
+		if err != nil {
+			return err
+		}
+		return refuseReplacingIgnored(ctx, dir, writes)
+	}
 	if opts.Review != nil {
+		if err := refuseIgnored(); err != nil {
+			return result, err
+		}
 		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 		if err != nil {
 			return result, err
@@ -169,6 +183,14 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 		source = frozenSource
 	}
+	if err := refuseIgnored(); err != nil {
+		return err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	args := []string{"--literal-pathspecs", "restore"}
 	if source != "" {
 		args = append(args, "--source="+source)
@@ -182,8 +204,8 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	args = append(args, "--")
 	args = append(args, opts.Paths...)
 	result.Attempted, result.Paths = true, opts.Paths
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
-	notifyRepoChange(context.WithoutCancel(ctx), dir, repochange.WorktreeChanged)
+	out, code, err := gitexec.Change(effect, dir, args, hermeticOpts(0))
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
 	result.Changed, _ = observeFiles(dir, reviewed) // A file without the reviewed content says so itself.
 	if err != nil {
 		return result, err
@@ -262,8 +284,7 @@ func (m *gitBranchManager) Branches(ctx context.Context, projectDir string, maxB
 		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(out)))
 	}
 	var branches []GitBranchEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		name := strings.TrimSpace(line)
+	for _, name := range strings.Split(string(out), "\n") {
 		if name == "" {
 			continue
 		}

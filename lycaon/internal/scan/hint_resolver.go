@@ -136,16 +136,30 @@ func guidanceSeverity(hintSev string, level api.FindingLevel) api.ScanGuidanceSe
 	}
 }
 
-func clusterGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
-	type key struct {
-		code string
-		file string
+type guidanceClusterKey struct {
+	code string
+	file string
+}
+
+func guidanceSummaryClusterKey(g api.ScanGuidanceSummary) guidanceClusterKey {
+	return guidanceClusterKey{code: strings.TrimSpace(g.Code), file: g.File}
+}
+
+func findingClusterKey(f api.SecurityFinding) guidanceClusterKey {
+	code := ""
+	if f.Properties != nil && f.Properties.Lycaon != nil {
+		code = strings.TrimSpace(f.Properties.Lycaon.HintCode)
 	}
-	counts := map[key]int{}
-	order := make([]key, 0, len(in))
-	byKey := map[key]api.ScanGuidanceSummary{}
+	uri, _ := primaryLocation(f)
+	return guidanceClusterKey{code: code, file: uri}
+}
+
+func clusterGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
+	counts := map[guidanceClusterKey]int{}
+	order := make([]guidanceClusterKey, 0, len(in))
+	byKey := map[guidanceClusterKey]api.ScanGuidanceSummary{}
 	for _, g := range in {
-		k := key{code: g.Code, file: g.File}
+		k := guidanceSummaryClusterKey(g)
 		if _, ok := counts[k]; !ok {
 			order = append(order, k)
 			byKey[k] = g

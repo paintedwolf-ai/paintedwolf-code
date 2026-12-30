@@ -253,6 +253,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		purpose = dispatchWorkflowRelease
 	}
 	state, reason, admErr := l.Admission.decision(ctx, sessionID, purpose)
+	if admErr != nil {
+		l.deferForReadRetry(ctx, sessionID, pending, admErr)
+		return
+	}
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -316,10 +320,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		if state == api.WakeStateHeld && isOwedParentWorkerWake(wake, completingJobID) {
 			l.holdWakeUntilRelease(ctx, sessionID, pending, reason)
 			l.Waits.parkForActiveHold(ctx, sessionID)
-			return
-		}
-		if reason == api.WakeReasonLookupFailed && admErr != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, admErr)
 			return
 		}
 		pending.ticket.Record(state, reason, "", "")

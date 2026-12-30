@@ -1361,14 +1361,18 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 					},
 				}
 				return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-					return command.ProgramOwners{Natives: map[string]command.NativeOperation{"sync": waitOp, "cp": cpOp}}, nil
+					return command.ProgramOwners{Natives: map[string]command.NativeOperation{"cat": waitOp, "cp": cpOp}}, nil
 				}
 			},
 		})
 		st := store.NewSQL(f.Database)
 		bDone := make(chan error, 1)
-		go func() { _, err := f.Call(t, ctx, "sync; cp local target.txt"); bDone <- err }()
-		<-bStarted
+		go func() { _, err := f.Call(t, ctx, "cat; cp local target.txt"); bDone <- err }()
+		select {
+		case <-bStarted:
+		case err := <-bDone:
+			t.Fatalf("command B exited before waitOp started: %v", err)
+		}
 		testutil.FailErr(t, "write target.txt", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("from-A\n"), 0o644))
 		publishSeedOrigins(t, ctx, f, st, "prog-a-before", []string{originA}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{originA}}})
 		close(aPublished)

@@ -114,11 +114,76 @@ describe("classifyDroppedItem", () => {
       },
     );
   });
+
+  it("preserves trailing whitespace on distinct POSIX sibling files and sibling roots", () => {
+    expect(
+      classifyDroppedItem(
+        { source: "path", absolutePath: "/tmp/report " },
+        "proj-1",
+        roots,
+        "file",
+        "linux",
+      ),
+    ).toEqual({
+      kind: "external-file",
+      absolutePath: "/tmp/report ",
+    });
+
+    expect(
+      classifyDroppedItem(
+        { source: "path", absolutePath: "/proj/notes " },
+        "proj-1",
+        roots,
+        "file",
+        "linux",
+      ),
+    ).toEqual({
+      kind: "path-file",
+      projectId: "proj-1",
+      rootId: "root-a",
+      path: "notes ",
+      absolutePath: "/proj/notes ",
+    });
+
+    // A sibling root with trailing space is distinct from /proj and stays external.
+    expect(
+      classifyDroppedItem(
+        { source: "path", absolutePath: "/proj /secret.txt" },
+        "proj-1",
+        roots,
+        "file",
+        "linux",
+      ),
+    ).toEqual({
+      kind: "external-file",
+      absolutePath: "/proj /secret.txt",
+    });
+
+    // When /proj  is itself attached, it matches only its own root.
+    const spaceRoots = [...roots, { id: "r2", path: "/proj " }];
+    expect(
+      classifyDroppedItem(
+        { source: "path", absolutePath: "/proj /secret.txt" },
+        "proj-1",
+        spaceRoots,
+        "file",
+        "linux",
+      ),
+    ).toEqual({
+      kind: "path-file",
+      projectId: "proj-1",
+      rootId: "r2",
+      path: "secret.txt",
+      absolutePath: "/proj /secret.txt",
+    });
+  });
 });
 
 describe("relativeUnderRoot", () => {
   it("strips root prefix with slash separators", () => {
     expect(relativeUnderRoot("/proj/a/b.ts", "/proj", "linux")).toBe("a/b.ts");
     expect(relativeUnderRoot("/proj", "/proj", "linux")).toBe(".");
+    expect(relativeUnderRoot("/proj/notes ", "/proj", "linux")).toBe("notes ");
+    expect(relativeUnderRoot("/proj /notes", "/proj", "linux")).toBeNull();
   });
 });
