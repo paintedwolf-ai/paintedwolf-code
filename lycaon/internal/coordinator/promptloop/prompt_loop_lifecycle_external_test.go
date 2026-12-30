@@ -3,10 +3,10 @@ package promptloop_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -108,9 +108,20 @@ func TestLoopStopsOnNoToolCalls(t *testing.T) {
 func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 	calls := 0
 	store := storetest.New(t, testdbseed.DefaultProjectID)
-	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "partial"}}})
+	reg := toolstest.NewRegistry()
+	testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "file content", nil
+	}))
+	client := &sequentialLLMClient{completions: []*modelcall.Completion{
+		{
+			Content:   "checking",
+			ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.go"}}},
+		},
+		{Content: "should not run after abort"},
+	}}
 	deps := promptloop.StoreDeps(store)
 	deps.Model.LLM = client
+	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Control.AssertRunnable = func(context.Context, string) error {
 		calls++
@@ -128,9 +139,16 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 		Session:   sess,
 		History:   userHistory("go"),
 		ProfileID: "coordinator",
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
 	})
 	testutil.FailErr(t, "loop.Run failed", err)
-	if result.LastAssistantContent != "partial" {
-		t.Fatalf("content = %q", result.LastAssistantContent)
+	if calls != 2 {
+		t.Fatalf("AssertRunnable calls = %d, want 2", calls)
+	}
+	if strings.Contains(result.LastAssistantContent, "should not run after abort") {
+		t.Fatalf("second model turn ran after workflow abort: %q", result.LastAssistantContent)
+	}
+	if !strings.Contains(strings.ToLower(result.LastAssistantContent), "stop") && !strings.Contains(strings.ToLower(result.LastAssistantContent), "interrupt") && !strings.Contains(strings.ToLower(result.LastAssistantContent), "block") {
+		t.Fatalf("expected stopped early closeout after tool result, got %q", result.LastAssistantContent)
 	}
 }

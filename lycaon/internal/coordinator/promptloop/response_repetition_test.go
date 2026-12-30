@@ -41,28 +41,48 @@ func TestBatchRejectionsEscalateOnlyAcrossResponses(t *testing.T) {
 			refusal := func() error {
 				return guidance.NewRefusal(policycode.ToolNotOffered, "schema not loaded").WithCause(&toolrejection.ToolReject{Code: policycode.ToolNotOffered, FailureClass: api.FailureClassPolicyRejection})
 			}
+			var hookCalls, handlerCalls int
 			if beforeInvoke {
+				testutil.FailErr(t, "register command tool", deps.Context.Tools.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					handlerCalls++
+					return "ok", nil
+				}))
 				deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
+					hookCalls++
 					return "", false, refusal()
 				}
 			} else {
-				testutil.FailErr(t, "register rejecting tool", deps.Context.Tools.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", refusal() }))
+				testutil.FailErr(t, "register rejecting tool", deps.Context.Tools.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					handlerCalls++
+					return "", refusal()
+				}))
 			}
 			var mu sync.Mutex
 			var counts []int
+			var codes []policycode.Code
 			deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
 				count := guard.CodeRejectResponses(sessionID, tool, original.Code().String())
 				mu.Lock()
 				counts = append(counts, count)
+				codes = append(codes, original.Code())
 				mu.Unlock()
 				return nil
 			}
 			_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("inspect portraits"), ProfileID: "coordinator", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}})
 			testutil.FailErr(t, "run batched rejections", err)
+			if beforeInvoke && (hookCalls != 15 || handlerCalls != 0) {
+				t.Fatalf("pre-invoke hookCalls=%d handlerCalls=%d, want 15 and 0", hookCalls, handlerCalls)
+			}
+			if !beforeInvoke && handlerCalls != 15 {
+				t.Fatalf("invoked handlerCalls=%d, want 15", handlerCalls)
+			}
 			if len(counts) != 15 {
 				t.Fatalf("recorded counts = %v, want 15 rejected calls", counts)
 			}
 			for i, count := range counts {
+				if codes[i] != policycode.ToolNotOffered {
+					t.Fatalf("call %d: code = %s, want %s", i, codes[i], policycode.ToolNotOffered)
+				}
 				if want := i/5 + 1; count != want {
 					t.Fatalf("call %d: responses = %d, want %d", i, count, want)
 				}
