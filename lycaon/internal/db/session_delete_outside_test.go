@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -370,7 +371,7 @@ func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *te
 	for range 10 {
 		rep, err := RunMaintenancePass(ctx, reopened, cfg, true)
 		testutil.FailErr(t, "maintenance pass", err)
-		if !rep.HasRowProgress() {
+		if rep.TotalDeleted() == 0 && !rep.IncrementalVacuumed {
 			break
 		}
 		progressedPasses++
