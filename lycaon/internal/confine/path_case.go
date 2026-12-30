@@ -109,10 +109,9 @@ func atOrUnderExact(path, root string) bool {
 	return len(path) > len(root) && path[len(root)] == '/' && strings.HasPrefix(path, root)
 }
 
-// normalizeForCompare cleans paths for identity checks.
+// normalizeForCompare cleans paths for identity checks without trimming edge whitespace.
 func normalizeForCompare(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
 	clean := filepath.ToSlash(filepath.Clean(path))
