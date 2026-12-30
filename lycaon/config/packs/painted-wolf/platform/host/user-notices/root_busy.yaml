@@ -3,6 +3,7 @@ notification: { tier: non_catastrophic, scope: session }
 context_schema:
   optional:
     - background_processes
+    - dependents_digest
     - documents
     - overlays
     - sessions

@@ -149,6 +149,7 @@ export const API_OPERATIONS = {
   ] },
   deleteWebResearchCredential: { method: "DELETE", path: "/v1/web-research/providers/{provider_id}/credential" },
   detachProjectRoot: { method: "DELETE", path: "/v1/projects/{id}/roots/{root_id}", query: [
+    {"name":"dependents_digest","type":"string","minLength":1},
     {"name":"force","type":"boolean"},
   ] },
   detectFolder: { method: "GET", path: "/v1/projects/detect", query: [

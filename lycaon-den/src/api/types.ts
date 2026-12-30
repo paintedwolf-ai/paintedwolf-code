@@ -23668,6 +23668,8 @@ export interface operations {
             query?: {
                 /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
                 force?: boolean;
+                /** @description Optional canonical digest of the reviewed dependents from a prior root_busy response. When supplied with force=true, the detach proceeds only if the live dependents under admission still match this digest; otherwise the host returns 409 root_busy with the refreshed dependents before any cancellation. */
+                dependents_digest?: string;
             };
             header?: never;
             path: {
