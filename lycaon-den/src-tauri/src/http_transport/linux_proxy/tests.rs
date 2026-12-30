@@ -230,4 +230,20 @@ async fn selected_authenticated_proxy_is_used_for_the_effective_target() {
     let direct_resp = direct_client.get(&direct_target).send().await.unwrap();
     assert_eq!(direct_resp.text().await.unwrap(), "direct");
     direct_server.await.unwrap();
+
+    // Failed proxy lookup never falls back to connecting directly to the origin.
+    let failed_origin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    failed_origin.set_nonblocking(true).unwrap();
+    let failed_target = format!(
+        "http://{}/latest.json",
+        failed_origin.local_addr().unwrap()
+    );
+    let lookup_err = exchange(fixture("cat >/dev/null; exit 2"), &failed_target)
+        .await
+        .unwrap_err();
+    assert_eq!(lookup_err, ProxyError::HelperUnavailable);
+    assert_eq!(
+        failed_origin.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

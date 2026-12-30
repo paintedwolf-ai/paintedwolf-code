@@ -641,7 +641,8 @@ mod tests {
         // Valid leap day is accepted.
         assert_eq!(parse_rfc3339("2024-02-29T00:00:00Z"), Some(1_709_164_800));
         assert_eq!(parse_rfc3339("2000-02-29T00:00:00Z"), Some(951_782_400));
-        // Invalid calendar days and non-leap February 29 are rejected.
+        // Invalid calendar days (including day 0) and non-leap February 29 are rejected.
+        assert_eq!(parse_rfc3339("2026-02-00T00:00:00Z"), None);
         assert_eq!(parse_rfc3339("2025-02-29T00:00:00Z"), None);
         assert_eq!(parse_rfc3339("2025-02-31T00:00:00Z"), None);
         assert_eq!(parse_rfc3339("2025-04-31T00:00:00Z"), None);

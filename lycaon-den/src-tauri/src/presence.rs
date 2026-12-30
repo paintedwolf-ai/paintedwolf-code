@@ -806,6 +806,145 @@ mod tests {
         assert_eq!(err.code, "presence_denied");
         assert_eq!(err.message, PresenceDenial::DeviceLocked.message());
         assert_eq!(err_completions, 0);
+
+        // Window gone after the question: nothing is completed and WindowInactive refusal is returned.
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proof_payload = payload(
+                "unlock",
+                "main",
+                serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "o1"}),
+            );
+            let completions = Arc::new(AtomicUsize::new(0));
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = serde_json::json!({
+                    "challenge_id": "10000000-0000-4000-8000-000000000002",
+                    "proof_payload": proof_payload,
+                    "prompt": "Confirm unlock",
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            });
+            let state = SidecarState::new();
+            let engine = EngineClient {
+                agent: ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(5))
+                    .timeout_read(Duration::from_secs(5))
+                    .timeout_write(Duration::from_secs(5))
+                    .build(),
+                base: format!("http://{addr}"),
+                api_token: "test-token".into(),
+            };
+            let mut active_checks = 0usize;
+            let err = attest_and_send_with::<serde_json::Value, _, _, _>(
+                &state,
+                "main",
+                &engine,
+                &format!("{}/begin", engine.base),
+                serde_json::json!({"option_id": "o1", "window_label": "main"}),
+                Expectation {
+                    purpose: "unlock",
+                    subject: &[
+                        ("session_id", "s1"),
+                        ("checkpoint_id", "c1"),
+                        ("option_id", "o1"),
+                    ],
+                },
+                || {
+                    active_checks += 1;
+                    if active_checks == 1 {
+                        Ok(())
+                    } else {
+                        Err(PresenceCommandError::denied(PresenceDenial::WindowInactive))
+                    }
+                },
+                |_prompt, _binding| Ok("test-auth"),
+                |_challenge, _auth, _sig| {
+                    completions.fetch_add(1, Ordering::SeqCst);
+                    (format!("{}/complete", engine.base), serde_json::json!({}))
+                },
+            )
+            .unwrap_err();
+            server.join().unwrap();
+            assert_eq!(err.code, "presence_denied");
+            assert_eq!(err.message, PresenceDenial::WindowInactive.message());
+            assert_eq!(completions.load(Ordering::SeqCst), 0);
+        }
+
+        // Wrong challenge content: no confirmation question is asked and nothing is completed.
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let wrong_payload = payload(
+                "unlock",
+                "main",
+                serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "wrong-opt"}),
+            );
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = serde_json::json!({
+                    "challenge_id": "10000000-0000-4000-8000-000000000003",
+                    "proof_payload": wrong_payload,
+                    "prompt": "Confirm unlock",
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            });
+            let state = SidecarState::new();
+            let engine = EngineClient {
+                agent: ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(5))
+                    .timeout_read(Duration::from_secs(5))
+                    .timeout_write(Duration::from_secs(5))
+                    .build(),
+                base: format!("http://{addr}"),
+                api_token: "test-token".into(),
+            };
+            let mut asked = false;
+            let err = attest_and_send_with::<serde_json::Value, _, _, _>(
+                &state,
+                "main",
+                &engine,
+                &format!("{}/begin", engine.base),
+                serde_json::json!({"option_id": "o1", "window_label": "main"}),
+                Expectation {
+                    purpose: "unlock",
+                    subject: &[
+                        ("session_id", "s1"),
+                        ("checkpoint_id", "c1"),
+                        ("option_id", "o1"),
+                    ],
+                },
+                || Ok(()),
+                |_prompt, _binding| {
+                    asked = true;
+                    Ok("test-auth")
+                },
+                |_challenge, _auth, _sig| {
+                    panic!("completion must not be built when challenge payload is invalid")
+                },
+            )
+            .unwrap_err();
+            server.join().unwrap();
+            assert_eq!(err.code, "presence_failed");
+            assert!(!asked, "wrong challenge content must not prompt the user");
+        }
     }
 
     #[test]
