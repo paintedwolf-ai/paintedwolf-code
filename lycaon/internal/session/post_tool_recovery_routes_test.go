@@ -192,9 +192,9 @@ type sessionSysVPrivateResult struct {
 	SemAfter     int    `json:"sem_after"`
 }
 
-func init() {
+func TestSessionSysVPrivateProbeHelper(t *testing.T) {
 	if os.Getenv(sessionSysVProbeEnv) != "private" {
-		return
+		t.Skip("helper subprocess only")
 	}
 	res, err := runSessionSysVPrivateProbe()
 	if err != nil {
@@ -305,7 +305,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	})
 	testutil.FailErr(t, "bind action", err)
 
-	cmd, cleanup, err := confinetest.Command(t.Context(), testBin, testBin, []string{"-test.run=^$"}, *c)
+	cmd, cleanup, err := confinetest.Command(t.Context(), testBin, testBin, []string{"-test.run=^TestSessionSysVPrivateProbeHelper$"}, *c)
 	testutil.FailErr(t, "build confined command", err)
 	cmd.Env = append(os.Environ(), sessionSysVProbeEnv+"=private")
 	var stderr bytes.Buffer

@@ -66,6 +66,55 @@ func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
 	}
 }
 
+func TestRefusalDigestOmittedTotalsRespectLostFlagAndZeroCount(t *testing.T) {
+	emitDigest := func(t *testing.T, obs confine.Observation) string {
+		t.Helper()
+		sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+		mgr := NewHost(sessionStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
+		mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
+		sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+		reports := make(chan anchor.Envelope, 1)
+		deps := mgr.Coordinator.Loop.Build()
+		deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" }
+		deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
+			if inform == anchor.ProcessRefused {
+				reports <- env
+			}
+		}
+		loop.SetDeps(deps)
+		loop.Waits.EnterSleep(t.Context(), sess.ID, time.Time{}, "waiting for command",
+			[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+		mgr.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
+			SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
+			StartedAt: time.Now(), Unshown: 2, Stages: []hostcmd.StageResult{{Command: "vm start"}}, Observation: obs,
+		})
+		return testutil.Receive(t, "refusal digest", reports).CommandRefusalDigest
+	}
+
+	knownObs := refusalObservation()
+	knownDigest := emitDigest(t, knownObs)
+	if !strings.Contains(knownDigest, "sandbox_refusals_omitted=4") || strings.Contains(knownDigest, "sandbox_refusals_omitted=unknown") {
+		t.Fatalf("known omitted digest = %q, want sandbox_refusals_omitted=4", knownDigest)
+	}
+
+	lostObs := refusalObservation()
+	lostObs.Refusals.Lost = true
+	lostDigest := emitDigest(t, lostObs)
+	if !strings.Contains(lostDigest, "sandbox_refusals_omitted=unknown") || strings.Contains(lostDigest, "sandbox_refusals_omitted=4") {
+		t.Fatalf("lost observations digest = %q, want sandbox_refusals_omitted=unknown (not 4)", lostDigest)
+	}
+
+	zeroObs := refusalObservation()
+	zeroObs.Refusals.Omitted = nil
+	zeroObs.Refusals.Lost = false
+	zeroDigest := emitDigest(t, zeroObs)
+	if strings.Contains(zeroDigest, "sandbox_refusals_omitted=") {
+		t.Fatalf("zero omitted digest must not emit omitted marker: %q", zeroDigest)
+	}
+}
+
 func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)

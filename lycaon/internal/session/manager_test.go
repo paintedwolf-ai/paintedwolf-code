@@ -253,11 +253,23 @@ func TestToolCallError(t *testing.T) {
 	if len(msgs) < 3 {
 		t.Fatalf("messages = %d", len(msgs))
 	}
+	if len(msgs[1].ToolCalls) == 0 || msgs[1].ToolCalls[0].Name != "command" {
+		t.Fatalf("assistant tool calls = %+v, want command call", msgs[1].ToolCalls)
+	}
 	if msgs[2].Role != api.MessageRoleTool {
 		t.Fatalf("role = %q", msgs[2].Role)
 	}
-	if msgs[2].Content == "" {
-		t.Fatal("expected tool error content")
+	if msgs[2].ToolResult == nil {
+		t.Fatalf("tool message missing ToolResult: %+v", msgs[2])
+	}
+	if msgs[2].ToolResult.ToolCallID != msgs[1].ToolCalls[0].ID || msgs[2].ToolResult.Tool != "command" {
+		t.Fatalf("tool result pairing = (%q, %q), want (%q, command)", msgs[2].ToolResult.ToolCallID, msgs[2].ToolResult.Tool, msgs[1].ToolCalls[0].ID)
+	}
+	if msgs[2].ToolResult.Outcome != api.ToolResultOutcomeError {
+		t.Fatalf("tool result outcome = %q, want %q", msgs[2].ToolResult.Outcome, api.ToolResultOutcomeError)
+	}
+	if !strings.Contains(msgs[2].Content, "command failed") {
+		t.Fatalf("tool error content = %q, want stub error 'command failed'", msgs[2].Content)
 	}
 }
 
