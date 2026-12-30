@@ -210,11 +210,10 @@ func TestStructuredCloudPackRollbackFailureSurfacesBackupPath(t *testing.T) {
 	publishErr := errors.New("simulated publish rename failure")
 	restoreErr := errors.New("simulated restore rename failure")
 	var capturedBackup string
-	origRename := renameStructuredPath
-	renameStructuredPath = func(oldPath, newPath string) error {
+	rename := func(oldPath, newPath string) error {
 		if oldPath == packDir {
 			capturedBackup = newPath
-			return origRename(oldPath, newPath)
+			return os.Rename(oldPath, newPath)
 		}
 		if newPath == packDir && oldPath != capturedBackup {
 			return publishErr
@@ -222,16 +221,15 @@ func TestStructuredCloudPackRollbackFailureSurfacesBackupPath(t *testing.T) {
 		if oldPath == capturedBackup && newPath == packDir {
 			return restoreErr
 		}
-		return origRename(oldPath, newPath)
+		return os.Rename(oldPath, newPath)
 	}
-	t.Cleanup(func() { renameStructuredPath = origRename })
 
 	plan := plannedStructuredCloudPack{
 		provider: structuredCloudProvider{ID: "p-rb", OutputPack: "gen-rollback"},
 		packDir:  packDir,
 		files:    map[string]string{"pack.yaml": generatedHeader + "id: gen-rollback\nsource: generated\nversion: 2\n"},
 	}
-	err := writePlannedStructuredCloudPack(plan)
+	err := writePlannedStructuredCloudPack(plan, rename, os.RemoveAll)
 	if err == nil {
 		t.Fatal("expected writePlannedStructuredCloudPack to fail when publish and restore both fail")
 	}
@@ -279,7 +277,7 @@ func TestStructuredCloudPackPreservesFileAddedBetweenPlanAndPublish(t *testing.T
 	const lateBody = "saved between plan and publish\n"
 	writeFile(t, filepath.Join(packDir, "late-notes.txt"), lateBody)
 
-	err = writePlannedStructuredCloudPack(planned[0])
+	err = writePlannedStructuredCloudPack(planned[0], os.Rename, os.RemoveAll)
 	if err == nil {
 		t.Fatal("expected publish to report kept previous folder when an unexpected file was added after plan")
 	}
@@ -352,5 +350,36 @@ func TestStructuredCloudPackReplacesUnchangedFolderWithNewBytes(t *testing.T) {
 			names = append(names, entry.Name())
 		}
 		t.Fatalf("unexpected entries in packs root after clean replacement: %v", names)
+	}
+}
+
+func TestStructuredCloudPackReportsBackupRemovalFailureAfterPublish(t *testing.T) {
+	packDir := filepath.Join(t.TempDir(), "gen-cleanup")
+	const prior = generatedHeader + "id: gen-cleanup\nsource: generated\nversion: 1\n"
+	const next = generatedHeader + "id: gen-cleanup\nsource: generated\nversion: 2\n"
+	writeFile(t, filepath.Join(packDir, "pack.yaml"), prior)
+
+	var backup string
+	removeBackup := func(path string) error {
+		backup = path
+		return os.ErrPermission
+	}
+
+	err := writePlannedStructuredCloudPack(plannedStructuredCloudPack{
+		provider: structuredCloudProvider{ID: "cleanup", OutputPack: "gen-cleanup"},
+		packDir:  packDir,
+		files:    map[string]string{"pack.yaml": next},
+	}, os.Rename, removeBackup)
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("backup cleanup returned %v, want the removal error", err)
+	}
+	if backup == "" || !strings.Contains(err.Error(), backup) {
+		t.Fatalf("cleanup error %q did not identify backup %q", err, backup)
+	}
+	if got := readText(t, filepath.Join(backup, "pack.yaml")); got != prior {
+		t.Fatalf("remaining backup = %q, want %q", got, prior)
+	}
+	if got := readText(t, filepath.Join(packDir, "pack.yaml")); got != next {
+		t.Fatalf("published pack = %q, want %q", got, next)
 	}
 }
