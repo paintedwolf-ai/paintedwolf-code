@@ -336,7 +336,7 @@ func TestSessionSummaryTitleFoldAcrossSingleRowPages(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	// Lowercasing alone puts final sigma before ordinary sigma, opposite
 	// the order of the IDs that must break the tie.
-	for id, title := range map[string]string{"a": "ΟΣ", "b": "ος", "c": "I", "d": "i", "e": "ı"} {
+	for id, title := range map[string]string{"a": "ΟΣ", "b": "ος", "c": "I", "d": "i", "e": "ı", "f": "İ"} {
 		seedSummarySession(t, database, api.Session{
 			ID: id, ProjectID: testdbseed.DefaultProjectID, Title: title,
 			Posture: api.SessionPostureBuild, Status: api.SessionStatusIdle,
@@ -350,7 +350,8 @@ func TestSessionSummaryTitleFoldAcrossSingleRowPages(t *testing.T) {
 		{"Ο", []string{"a", "b"}},
 		{"ΟΣ", []string{"a", "b"}},
 		{"ος", []string{"a", "b"}},
-		{"i", []string{"c", "d"}},
+		{"i", []string{"c", "d", "f"}},
+		{"İ", []string{"c", "d", "f"}},
 		{"ı", []string{"e"}},
 	} {
 		for _, order := range []api.SessionListOrder{api.SessionListOrderAsc, api.SessionListOrderDesc} {
