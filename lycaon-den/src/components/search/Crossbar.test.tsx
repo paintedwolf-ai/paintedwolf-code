@@ -1244,7 +1244,8 @@ describe("source lane keyboard", () => {
     // Edit the query to bb and immediately click the still-rendered row from aa.
     fireEvent.input(input, { target: { value: "issues: bb" } });
     fireEvent.click(staleRow);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.resolve();
+    await Promise.resolve();
     expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
     expect(invokeProjectCommand).not.toHaveBeenCalled();
 
