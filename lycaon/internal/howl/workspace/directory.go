@@ -14,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	_ "modernc.org/sqlite"
 )
 
@@ -87,6 +89,8 @@ type Directory struct {
 	create       func() error
 	info, stored os.FileInfo
 	ledger       *Ledger
+	syntax       *graph.Cache
+	digests      *DigestCache
 	holds        int
 	closed       bool
 	releaseErr   error
@@ -330,6 +334,14 @@ func (d *Directory) Retire() error {
 // that result for later retirement and clear barriers, including release
 // triggered asynchronously by the final holder.
 func (d *Directory) releaseLocked() {
+	if d.digests != nil {
+		d.digests.Close()
+		d.digests = nil
+	}
+	if d.syntax != nil {
+		d.releaseErr = d.syntax.Close()
+		d.syntax = nil
+	}
 	if d.ledger != nil {
 		d.releaseErr = errors.Join(d.releaseErr, d.ledger.db.Close())
 		d.ledger = nil
@@ -446,6 +458,43 @@ func memoryDB() (*sql.DB, error) {
 		db.SetMaxOpenConns(1)
 	}
 	return db, err
+}
+
+// SyntaxCache retains syntax by immutable file digest, actor and read scope,
+// never a live source or query result. Closing the owning directory drains it.
+func (f *Frame) SyntaxCache(retained relation.Budget) (*graph.Cache, error) {
+	if f == nil || f.area == nil || f.area.directory == nil || retained == nil {
+		return nil, ErrUnavailable
+	}
+	d := f.area.directory
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, errClosed
+	}
+	if d.syntax == nil {
+		d.syntax = graph.NewCacheWithBudget(retained)
+	}
+	return d.syntax, nil
+}
+
+// DigestCache retains file observations and digests across commands in the same
+// session, charged to the same retained account as syntax. Closing the directory
+// drains it.
+func (f *Frame) DigestCache(retained relation.Budget) (*DigestCache, error) {
+	if f == nil || f.area == nil || f.area.directory == nil || retained == nil {
+		return nil, ErrUnavailable
+	}
+	d := f.area.directory
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, errClosed
+	}
+	if d.digests == nil {
+		d.digests = NewDigestCache(retained)
+	}
+	return d.digests, nil
 }
 
 // Protects classifies backing paths without exposing their identity to the

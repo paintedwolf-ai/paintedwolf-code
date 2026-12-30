@@ -259,7 +259,7 @@ func TestAutoNameProjectIdempotentOnReplay(t *testing.T) {
 	hub := events.NewMemoryHub()
 	mgr.SetEventPublisher(&events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}})
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionFixture.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	userText := "Build a CLI todo tracker with SQLite persistence"

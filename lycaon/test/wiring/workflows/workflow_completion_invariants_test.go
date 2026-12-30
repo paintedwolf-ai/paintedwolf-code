@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,10 +92,10 @@ func seedCompletionInvariantRun(t *testing.T, h *wiring.Harness, dir string, man
 		parent := *run
 		parent.ID = uuid.NewString()
 		parent.Status = api.WorkflowRunStatusPausedOnChild
-		testutil.FailErr(t, "create parent identity", h.Workflows.Manager.Store.State.CreateState(ctx, &parent, dir, map[string]any{}))
+		testutil.FailErr(t, "create parent identity", runstatetest.Start(ctx, h.Workflows.Manager.Store, &parent, dir, map[string]any{}))
 		run.ParentRunID = &parent.ID
 	}
-	testutil.FailErr(t, "create phase fixture", h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{}))
+	testutil.FailErr(t, "create phase fixture", runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{}))
 	return run
 }
 

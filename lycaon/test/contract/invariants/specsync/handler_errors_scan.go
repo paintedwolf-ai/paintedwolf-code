@@ -2,11 +2,9 @@ package specsync
 
 import (
 	"fmt"
-	"go/ast"
 	"go/token"
 	"go/types"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -232,46 +230,7 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 		return packageMentionsType(pkg, tree.codeType, tree.errorBody)
 	}
 
-	prog := ssa.NewProgram(typed.Fset, ssa.InstantiateGenerics)
-	created := map[*types.Package]bool{}
-	var create func(*types.Package)
-	create = func(tp *types.Package) {
-		if created[tp] {
-			return
-		}
-		created[tp] = true
-		for _, imp := range tp.Imports() {
-			create(imp)
-		}
-		if pkg, ok := typed.Packages[tp.Path()]; ok && hasErrorType(pkg) {
-			files, info := ssaSyntax(pkg)
-			prog.CreatePackage(tp, files, info, true)
-			return
-		}
-		prog.CreatePackage(tp, nil, nil, true)
-	}
-	var ssaPkgs []*ssa.Package
-	for _, path := range typed.Order {
-		pkg := typed.Packages[path]
-		if !hasErrorType(pkg) {
-			continue
-		}
-		create(pkg.Types)
-		ssaPkgs = append(ssaPkgs, prog.Package(pkg.Types))
-		// Export data reaches packages no import lists, such as the package
-		// of a method called on a value another package returns.
-		for _, obj := range pkg.Info.Uses {
-			if obj.Pkg() != nil {
-				create(obj.Pkg())
-			}
-		}
-		for _, sel := range pkg.Info.Selections {
-			if sel.Obj().Pkg() != nil {
-				create(sel.Obj().Pkg())
-			}
-		}
-	}
-	prog.Build()
+	prog, ssaPkgs := invariants.BuildSSA(typed, hasErrorType)
 	p := &handlerErrorProgram{
 		tree: tree, moduleDir: moduleDir, prog: prog, funcs: ssautil.AllFunctions(prog),
 		fieldStores: map[string][]storedValue{}, mapStores: map[string][]storedValue{},
@@ -299,45 +258,6 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 	}
 	p.indexStores()
 	return p
-}
-
-// ssaSyntax is a package's syntax and type information for the SSA builder.
-// The checker leaves C untyped, so a function whose body reaches C is built
-// as an external function and a package variable whose initializer reaches C
-// starts zero. The corpus syntax itself is not changed.
-func ssaSyntax(pkg *invariants.TypedPackage) ([]*ast.File, *types.Info) {
-	if !slices.ContainsFunc(pkg.Files, func(f *invariants.GoFile) bool { return f.Imports("C") }) {
-		return pkg.Syntax(), pkg.Info
-	}
-	files := make([]*ast.File, 0, len(pkg.Files))
-	for _, astFile := range pkg.Syntax() {
-		file := *astFile
-		file.Decls = slices.Clone(astFile.Decls)
-		for i, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil && reachesC(fn.Body) {
-				external := *fn
-				external.Body = nil
-				file.Decls[i] = &external
-			}
-		}
-		files = append(files, &file)
-	}
-	info := *pkg.Info
-	info.InitOrder = slices.DeleteFunc(slices.Clone(info.InitOrder), func(init *types.Initializer) bool { return reachesC(init.Rhs) })
-	return files, &info
-}
-
-func reachesC(node ast.Node) bool {
-	found := false
-	ast.Inspect(node, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "C" {
-				found = true
-			}
-		}
-		return !found
-	})
-	return found
 }
 
 func (tree handlerErrorTree) inScope(path string) bool {

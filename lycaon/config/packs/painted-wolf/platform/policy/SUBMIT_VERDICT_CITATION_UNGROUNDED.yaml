@@ -26,10 +26,12 @@ x-paintedwolf-scenarios:
   - id: bad_handle
     vars: {ungrounded_count: 1, review_ungrounded_sample: ['reviewer:read#99']}
   - id: uncredited_transformed
-    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: transformed}
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: transformed}
   - id: uncredited_aggregated
-    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: aggregated}
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: aggregated}
+  - id: uncredited_aggregated_with_query
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: aggregated, citation_uncredited_query: 'sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"'}
   - id: uncredited_cut
-    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: cut}
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: cut}
   - id: uncredited_not_identified
-    vars: {ungrounded_count: 1, review_ungrounded_sample: ['recall#1'], citation_uncredited_reason: not_identified}
+    vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: not_identified}

@@ -17,7 +17,7 @@ import { setPreflightReport } from "../../platform/persistence/preflight-report.
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
 import { required } from "../../test/at.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { ensureProject, projectFilesState, setFilesStore } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { chatLocationsEpoch } from "../source/chat-locations.ts";
@@ -32,7 +32,7 @@ vi.mock("../../notices/surface-failure.ts", async importOriginal => ({
 }));
 vi.mock("../../utils/clipboard.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../../utils/clipboard.ts")>(),
-  copyTextToClipboard: vi.fn(),
+  copyToClipboard: vi.fn(),
 }));
 vi.mock("../../platform/files/read-path-bytes.ts", () => ({
   readPathBytes: vi.fn(),
@@ -98,7 +98,7 @@ it("opens approvals and refreshes the tree only after the host hides a location"
   select("files-ctx-manage-location-access");
   expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: "project-configuration", section: "approvals" });
   select("files-ctx-copy-path");
-  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith(location.path);
+  expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(location.path);
 
   const epoch = chatLocationsEpoch(project);
   select("files-ctx-hide-location");
@@ -255,11 +255,11 @@ it("formats worker paths, refuses external open/mutations on worker targets, and
   })).toBeNull();
 
   actions.copyWorkerPath?.("ws-1", "attached", "src/config.ts");
-  expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+  expect(copyToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
 
-  vi.mocked(copyTextToClipboard).mockClear();
+  vi.mocked(copyToClipboard).mockClear();
   actions.copyTabPath(workerKey);
-  expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+  expect(copyToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
 
   actions.renameTab(workerKey);
   actions.trashTab(workerKey);

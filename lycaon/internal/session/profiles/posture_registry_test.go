@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -104,6 +106,9 @@ func TestPostureOverlayNoticesFileEditsWithoutRestart(t *testing.T) {
 
 	svc := &Service{}
 	svc.SetPostureRegistry(reg)
+	trustSurfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
+	testutil.FailErr(t, "NewTrustSurfacesStoreAt failed", err)
+	svc.SetTrustSurfaces(trustSurfaces)
 
 	dir := t.TempDir()
 	overlayDir := filepath.Join(dir, settingsoverlay.DirName())
@@ -111,7 +116,7 @@ func TestPostureOverlayNoticesFileEditsWithoutRestart(t *testing.T) {
 	posturesFile := filepath.Join(overlayDir, "postures.yaml")
 
 	testutil.FailErr(t, "write initial overlay", os.WriteFile(posturesFile, []byte("postures:\n  vet:\n    label: First\n"), 0o644))
-	testutil.FailErr(t, "warm overlay", svc.WarmPostureOverlay(dir))
+	testutil.FailErr(t, "warm overlay", svc.WarmPostureOverlayForProject(&project.Project{ID: "proj-posture"}, dir))
 	got1, err := svc.loadPostureOverlays([]string{dir})
 	testutil.FailErr(t, "load initial overlay", err)
 	vet1, err := got1.Get(api.SessionPostureVet)

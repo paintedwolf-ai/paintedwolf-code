@@ -22,13 +22,13 @@ var structRules = []invariants.Invariant{
 
 // objectsWithoutGoTypes are object schemas no pkg/api struct carries.
 var objectsWithoutGoTypes = []invariants.Exemption{
-	{Key: "ToolApprovalApproveBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
-	{Key: "ToolApprovalRejectBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
-	{Key: "ContentApplyResolveBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
-	{Key: "SummarizeAnchor", Reason: "summarize tool output"},
-	{Key: "SummarizeNextAction", Reason: "summarize tool output"},
-	{Key: "SummarizeResponse", Reason: "summarize tool output"},
-	{Key: "SummarizePack", Reason: "summarize tool output"},
+	{Call: "check", Finding: "violation", Key: "ToolApprovalApproveBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
+	{Call: "check", Finding: "violation", Key: "ToolApprovalRejectBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
+	{Call: "check", Finding: "violation", Key: "ContentApplyResolveBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
+	{Call: "check", Finding: "violation", Key: "SummarizeAnchor", Reason: "summarize tool output"},
+	{Call: "check", Finding: "violation", Key: "SummarizeNextAction", Reason: "summarize tool output"},
+	{Call: "check", Finding: "violation", Key: "SummarizeResponse", Reason: "summarize tool output"},
+	{Call: "check", Finding: "violation", Key: "SummarizePack", Reason: "summarize tool output"},
 }
 
 // structScan is the struct view of pkg/api, read once per corpus.
@@ -53,16 +53,18 @@ func wireStructsMatch(r *invariants.Run) {
 	sDoc := spec(r)
 	for _, s := range catalog.Specs {
 		if err := wirespec.SyncWireStructFields(sDoc, denTypesText, s); err != nil {
-			r.ReportAt(r.Declaration("pkg/api", s.GoName).Pos, s.GoName, "%v", err)
+			r.ReportAt(r.Declaration("pkg/api", s.GoName).Pos, invariants.ID{Call: "check", Finding:
+
+			// A tagged pkg/api struct reaches both projections or is declared Go-internal
+			// or a union carrier.
+			"violation", Key: s.GoName}, "%v", err)
 		}
 	}
 }
 
-// A tagged pkg/api struct reaches both projections or is declared Go-internal
-// or a union carrier.
 func taggedStructsReachTheWire(r *invariants.Run) {
 	for _, gap := range structCatalog(r).Gaps {
-		r.ReportAt(r.Declaration("pkg/api", gap.GoName).Pos, gap.GoName, "%s: %s; publish its schema and regenerate, or declare it in StructGoInternal or StructOneOfCarrier", gap.GoName, gap.Reason())
+		r.ReportAt(r.Declaration("pkg/api", gap.GoName).Pos, invariants.ID{Call: "check", Finding: "violation", Key: gap.GoName}, "%s: %s; publish its schema and regenerate, or declare it in StructGoInternal or StructOneOfCarrier", gap.GoName, gap.Reason())
 	}
 }
 
@@ -70,7 +72,7 @@ func taggedStructsReachTheWire(r *invariants.Run) {
 func untaggedStructsAccounted(r *invariants.Run) {
 	for _, name := range structScan(r).Untagged {
 		if !wirespec.StructExempt(name) {
-			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s: exported pkg/api struct with no JSON-tagged field", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s: exported pkg/api struct with no JSON-tagged field", name)
 		}
 	}
 }
@@ -80,7 +82,7 @@ func untaggedStructsAccounted(r *invariants.Run) {
 func embeddedStructsAccounted(r *invariants.Run) {
 	for _, name := range structScan(r).Embedded {
 		if !wirespec.StructExempt(name) {
-			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s: embeds a field; spell the promoted fields out with JSON tags", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s: embeds a field; spell the promoted fields out with JSON tags", name)
 		}
 	}
 }
@@ -120,11 +122,11 @@ func structExemptionsLive(r *invariants.Run) {
 			}
 			switch {
 			case !live[name]:
-				r.ReportAt(entry.Pos(), name, "%s: exempted, but pkg/api has no such exported struct", name)
+				r.ReportAt(entry.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s: exempted, but pkg/api has no such exported struct", name)
 			case strings.TrimSpace(reason) == "":
-				r.ReportAt(entry.Pos(), name, "%s: exempted without a reason", name)
+				r.ReportAt(entry.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s: exempted without a reason", name)
 			case seen[name]:
-				r.ReportAt(entry.Pos(), name, "%s: declared both Go-internal and a union carrier", name)
+				r.ReportAt(entry.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s: declared both Go-internal and a union carrier", name)
 			}
 			seen[name] = true
 		}
@@ -140,7 +142,7 @@ func objectsHaveGoTypes(r *invariants.Run) {
 	}
 	for _, name := range sortedNames(objects) {
 		if !carried[name] {
-			r.ReportInput(wireSite(r, name, "components", "schemas", name), "object schema %s has no Go wire type", name)
+			r.ReportInput(wireSite(r, name, "components", "schemas", name), invariants.ID{Call: "check", Finding: "violation", Key: wireSite(r, name, "components", "schemas", name).Key}, "object schema %s has no Go wire type", name)
 		}
 	}
 }
@@ -187,7 +189,7 @@ func exportedFieldsHaveJSONTags(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		for _, name := range field.Names {
 			if name.IsExported() && json == "" {
-				r.ReportAt(name.Pos(), typeName+"."+name.Name, "%s.%s has no json tag", typeName, name.Name)
+				r.ReportAt(name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: typeName + "." + name.Name}, "%s.%s has no json tag", typeName, name.Name)
 			}
 		}
 	})
@@ -197,7 +199,7 @@ func jsonTagsAreSnakeCase(r *invariants.Run) {
 	structFields(r, func(f *invariants.GoFile, typeName string, field *ast.Field, json string) {
 		key, _, _ := strings.Cut(json, ",")
 		if key != "" && key != "-" && !rxSnakeCase.MatchString(key) {
-			r.ReportAt(field.Pos(), typeName+"."+field.Names[0].Name, "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
+			r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: typeName + "." + field.Names[0].Name}, "%s.%s has json key %q, which is not snake_case", typeName, field.Names[0].Name, key)
 		}
 	})
 }
@@ -212,20 +214,20 @@ func messageRequestAssemblyOffWire(r *invariants.Run) {
 			if name.Name == "RequestAssembly" {
 				found = true
 				if json != "-" {
-					r.ReportAt(name.Pos(), "Message.RequestAssembly", `Message.RequestAssembly has json tag %q; transient frame state must use json:"-"`, json)
+					r.ReportAt(name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "Message.RequestAssembly"}, `Message.RequestAssembly has json tag %q; transient frame state must use json:"-"`, json)
 				}
 			}
 		}
 	})
 	if !found {
-		r.ReportAt(r.Declaration("pkg/api", "Message").Pos, "Message", "Message has no RequestAssembly field")
+		r.ReportAt(r.Declaration("pkg/api", "Message").Pos, invariants.ID{Call: "check", Finding: "violation", Key: "Message"}, "Message has no RequestAssembly field")
 	}
 	props, err := spec(r).SchemaProperties("Message")
 	must(r, "read OpenAPI Message properties", err)
 	r.Expect(len(props), "OpenAPI Message properties")
 	for _, prop := range props {
 		if prop == "request_assembly" {
-			r.ReportInput(wireSite(r, "Message.request_assembly", "components", "schemas", "Message", "properties", prop), "OpenAPI Message schema exposes request_assembly; transient frame state must stay off the wire")
+			r.ReportInput(wireSite(r, "Message.request_assembly", "components", "schemas", "Message", "properties", prop), invariants.ID{Call: "check", Finding: "violation", Key: wireSite(r, "Message.request_assembly", "components", "schemas", "Message", "properties", prop).Key}, "OpenAPI Message schema exposes request_assembly; transient frame state must stay off the wire")
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -32,6 +33,7 @@ type DatabaseView struct {
 	Scope         sandbox.CompiledReadScope
 	Boundary      *sandbox.Boundary
 	Memory        *toolcontract.ProgramMemory
+	Digests       *workspace.DigestCache
 	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
 	// Head reads the start of a file whose name states no language.
 	Head func(ctx context.Context, path string, limit int) ([]byte, error)

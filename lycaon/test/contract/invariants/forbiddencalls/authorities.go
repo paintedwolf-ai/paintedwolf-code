@@ -16,9 +16,9 @@ var authorities = []invariants.Invariant{{
 	Claim:   "Loopback decided from a host string has one authority, internal/egress.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "SyntacticLoopback"), invariants.Func("internal/egress", "LoopbackLiteral")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/egress/loopback.go", Reason: "defines the shared name and literal loopback predicates"},
-		{Key: "internal/hostproxy/policy.go", Reason: "proxy bypass also treats the RFC 6761 *.localhost names as local, which suits skipping a proxy and not deciding what to bind"},
-		{Key: "internal/projectstack/doclinks.go", Reason: "asks whether a documentation URL is public, covering private, unspecified and link-local ranges too"},
+		{Call: "check", Finding: "violation", Key: "internal/egress/loopback.go", Reason: "defines the shared name and literal loopback predicates"},
+		{Call: "check", Finding: "violation", Key: "internal/hostproxy/policy.go", Reason: "proxy bypass also treats the RFC 6761 *.localhost names as local, which suits skipping a proxy and not deciding what to bind"},
+		{Call: "check", Finding: "violation", Key: "internal/projectstack/doclinks.go", Reason: "asks whether a documentation URL is public, covering private, unspecified and link-local ranges too"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
@@ -26,7 +26,7 @@ var authorities = []invariants.Invariant{{
 			if !pos.IsValid() {
 				continue
 			}
-			r.ReportAt(pos, f.Rel, "%s decides loopback from a host string: use egress.SyntacticLoopback for a name, egress.LoopbackLiteral for an address literal", f.Rel)
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "%s decides loopback from a host string: use egress.SyntacticLoopback for a name, egress.LoopbackLiteral for an address literal", f.Rel)
 		}
 	},
 }, {
@@ -36,7 +36,7 @@ var authorities = []invariants.Invariant{{
 	Claim:   "Classification uses fspath.CanonicalPath so path aliases cannot split identity.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/fspath", "CanonicalPath")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/projectsource/source_lifecycle.go", Reason: "lifecycle writes reject dangling parent links and retain the selected directory entry"},
+		{Call: "check", Finding: "violation", Key: "internal/projectsource/source_lifecycle.go", Reason: "lifecycle writes reject dangling parent links and retain the selected directory entry"},
 	},
 	Check: func(r *invariants.Run) {
 		classifiers := []string{
@@ -50,12 +50,12 @@ var authorities = []invariants.Invariant{{
 			}
 			for _, p := range classifiers {
 				if f.Imports(p) {
-					r.ReportAt(pos, f.Rel, "%s consults %s and resolves paths itself; use fspath.CanonicalPath", f.Rel, p)
+					r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "%s consults %s and resolves paths itself; use fspath.CanonicalPath", f.Rel, p)
 					break
 				}
 			}
 			if resolvesByClimbing(r, f) {
-				r.ReportAt(pos, f.Rel, "%s resolves a missing path tail by climbing parents; use fspath.CanonicalPath", f.Rel)
+				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "%s resolves a missing path tail by climbing parents; use fspath.CanonicalPath", f.Rel)
 			}
 		}
 	},
@@ -190,18 +190,18 @@ func bodyDecidesLoopback(body *ast.BlockStmt) bool {
 // confinementProducers name every file that builds a confinement, with the
 // provenance of its roots.
 var confinementProducers = []invariants.Exemption{
-	{Key: "internal/tools/native/command/command_exec.go", Reason: "commandConfineRoots(tctx, extraWriteRoots): host-selected root, attached roots and the approved chat write-root overlay"},
-	{Key: "internal/tools/native/terminal/session_open.go", Reason: "tools.ConfineRootsForAction(tctx): host provenance only"},
-	{Key: "internal/tools/safecmd/safecmd.go", Reason: "Confine(roots) wrapper; callers supply session roots"},
-	{Key: "internal/mcp/connector.go", Reason: "stdioConfinement(roots): server spawn roots from the session, never from tool arguments"},
-	{Key: "internal/scan/bundled_confinement.go", Reason: "bundled OpenGrep: project read-only plus the exact host output root, network denied, mandatory application"},
-	{Key: "internal/confine/confine.go", Reason: "DefaultConfinement and the profile builders themselves"},
-	{Key: "internal/layeredfs/privategit/check_repo.go", Reason: "Git over a check repository: only that scratch folder writable, the retained objects readable, network denied, mandatory application"},
-	{Key: "internal/documentcore/process.go", Reason: "native document core: only its own scratch root, network denied, mandatory application"},
-	{Key: "internal/visualscreen/ocr_tesseract.go", Reason: "bundled OCR engine: only its own per-image scratch root, network denied, mandatory application"},
-	{Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "workerBox(view roots): a worker's shape, to prove denial; host-derived roots only, network denied"},
-	{Key: "internal/testsetup/confine/refusals.go", Reason: "test fixture probe verifying sandbox refusal stream readiness in a temporary directory"},
-	{Key: "internal/exec/prepared.go", Reason: "Confinement{HostExecution: true}: no roots; the explicit host disposition when a launch plan carries no agent boundary"},
+	{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_exec.go", Reason: "commandConfineRoots(tctx, extraWriteRoots): host-selected root, attached roots and the approved chat write-root overlay"},
+	{Call: "check", Finding: "violation", Key: "internal/tools/native/terminal/session_open.go", Reason: "tools.ConfineRootsForAction(tctx): host provenance only"},
+	{Call: "check", Finding: "violation", Key: "internal/tools/safecmd/safecmd.go", Reason: "Confine(roots) wrapper; callers supply session roots"},
+	{Call: "check", Finding: "violation", Key: "internal/mcp/connector.go", Reason: "stdioConfinement(roots): server spawn roots from the session, never from tool arguments"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/bundled_confinement.go", Reason: "bundled OpenGrep: project read-only plus the exact host output root, network denied, mandatory application"},
+	{Call: "check", Finding: "violation", Key: "internal/confine/confine.go", Reason: "DefaultConfinement and the profile builders themselves"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/check_repo.go", Reason: "Git over a check repository: only that scratch folder writable, the retained objects readable, network denied, mandatory application"},
+	{Call: "check", Finding: "violation", Key: "internal/documentcore/process.go", Reason: "native document core: only its own scratch root, network denied, mandatory application"},
+	{Call: "check", Finding: "violation", Key: "internal/visualscreen/ocr_tesseract.go", Reason: "bundled OCR engine: only its own per-image scratch root, network denied, mandatory application"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "workerBox(view roots): a worker's shape, to prove denial; host-derived roots only, network denied"},
+	{Call: "check", Finding: "violation", Key: "internal/testsetup/confine/refusals.go", Reason: "test fixture probe verifying sandbox refusal stream readiness in a temporary directory"},
+	{Call: "check", Finding: "violation", Key: "internal/exec/prepared.go", Reason: "Confinement{HostExecution: true}: no roots; the explicit host disposition when a launch plan carries no agent boundary"},
 }
 
 var confinement = []invariants.Invariant{{
@@ -221,14 +221,14 @@ var confinement = []invariants.Invariant{{
 					consulted = consulted || node.Name == "AttachedWriteRootRefused" && invariants.Under(f, "internal/confine")
 				case *ast.CompositeLit:
 					if invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
-						r.ReportAt(node.Pos(), f.Site(node.Pos()), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(node.Pos())}, "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
 					}
 				}
 				return true
 			})
 		}
 		if !consulted {
-			r.Report("internal/confine never consults AttachedWriteRootRefused")
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "internal/confine never consults AttachedWriteRootRefused")
 		}
 	},
 }, {
@@ -258,7 +258,7 @@ var confinement = []invariants.Invariant{{
 				})
 			}
 			if produces.IsValid() {
-				r.ReportAt(produces, f.Rel, "%s builds a confinement outside the reviewed producers", f.Rel)
+				r.ReportAt(produces, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "%s builds a confinement outside the reviewed producers", f.Rel)
 			}
 		}
 	},
@@ -266,7 +266,7 @@ var confinement = []invariants.Invariant{{
 	Name:    "toolchain-facts-come-from-the-catalog",
 	Claim:   "The toolchain catalog alone names toolchain cache, opt-out and home variables and residual state paths, so a second copy cannot drift from it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolchain", "All")},
-	Exempt:  []invariants.Exemption{{Key: "internal/toolchain/catalog.generated.go", Reason: "the table generated from the catalog is its compiled form"}},
+	Exempt:  []invariants.Exemption{{Call: "check", Finding: "violation", Key: "internal/toolchain/catalog.generated.go", Reason: "the table generated from the catalog is its compiled form"}},
 	Check: func(r *invariants.Run) {
 		needles := toolchainFacts()
 		r.Expect(len(needles), "toolchain facts")
@@ -274,7 +274,7 @@ var confinement = []invariants.Invariant{{
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				for _, needle := range needles {
 					if containsToken(value, needle) {
-						r.ReportAt(lit.Pos(), f.Rel, "names the toolchain fact %s: read it from internal/toolchain", needle)
+						r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "names the toolchain fact %s: read it from internal/toolchain", needle)
 					}
 				}
 			})

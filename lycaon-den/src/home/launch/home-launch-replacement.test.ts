@@ -1280,6 +1280,89 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     }
   });
 
+  it("treats different content at an equal localRevision as a conflict while equal content succeeds", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "2b6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7c33";
+    const oldLaunchId = "launch-equal-rev";
+
+    await outbox.putBlob(itemId, new Blob(["shared-bytes"]));
+    const baseLaunch = makeFailedLaunch(oldLaunchId, itemId);
+    await outbox.commit({ ...emptyManifest(), launches: [baseLaunch] }, 0);
+    await loadHomeLaunches();
+
+    // Another window edits the same launch with the same localRevision (1) but different text.
+    const storedBefore = await outbox.read();
+    await outbox.commit(
+      {
+        ...storedBefore,
+        launches: [{ ...baseLaunch, text: "edited in another window" }],
+      },
+      storedBefore.revision,
+    );
+
+    const committed: string[] = [];
+    const rejected: Array<string | undefined> = [];
+    replaceHomeLaunch(
+      oldLaunchId,
+      {
+        text: "replacement text",
+        mode: "agent",
+        chips: baseLaunch.chips,
+        compositionId: "comp-conflict",
+        compositionRevision: 1,
+      },
+      (winner) => committed.push(winner),
+      (remaining) => rejected.push(remaining),
+    );
+    flushPaintCallbacks();
+    await launchStore.writeChain;
+    await flushMicrotasks();
+
+    expect(committed).toEqual([]);
+    expect(rejected).toEqual([oldLaunchId]);
+    expect(bridge.manifest()?.launches[0]?.text).toBe("edited in another window");
+  });
+
+  it("does not clear another window's composition draft with different text at the same revision", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+
+    await outbox.commit(
+      {
+        ...emptyManifest(),
+        composition: {
+          id: "comp-shared",
+          revision: 2,
+          text: "window 2 draft",
+          mode: "agent",
+          chips: [],
+          updatedAt: 2000,
+        },
+      },
+      0,
+    );
+    await loadHomeLaunches();
+
+    const committed: string[] = [];
+    submitHomeLaunch(
+      {
+        text: "window 1 submission",
+        mode: "agent",
+        chips: [],
+        compositionId: "comp-shared",
+        compositionRevision: 2,
+      },
+      (id) => committed.push(id),
+    );
+    flushPaintCallbacks();
+    await launchStore.writeChain;
+    await flushMicrotasks();
+
+    expect(committed).toHaveLength(1);
+    expect(bridge.manifest()?.composition?.text).toBe("window 2 draft");
+  });
+
   it("preserves a newer waiting draft save when a late-finishing removed-attachment cleanup runs", async () => {
     let releasePutBlob!: () => void;
     const putBlobBlocked = new Promise<void>((resolve) => {

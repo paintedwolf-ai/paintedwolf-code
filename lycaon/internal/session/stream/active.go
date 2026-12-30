@@ -1,7 +1,6 @@
 package stream
 
 import (
-	"context"
 	"strings"
 	"sync"
 
@@ -81,11 +80,9 @@ func (m *State) SetActive(sessionID, messageID string, generatingTokens int) {
 	m.activeStream.set(sessionID, messageID, generatingTokens)
 }
 
-func (m *State) Finish(ctx context.Context, sessionID string) {
-	// Flush the final snapshot before ending the live stream.
-	m.Flush(context.WithoutCancel(ctx), sessionID)
-	messageID := m.activeStream.take(sessionID)
-	m.signalDone(sessionID, messageID)
+// Finish ends the session's live stream.
+func (m *State) Finish(sessionID string) {
+	m.signalDone(m.activeStream.take(sessionID))
 }
 
 func (m *State) ActiveMessageID(sessionID string) string {
@@ -110,7 +107,7 @@ func (m *State) StampMessage(sessionID string, msg api.Message) api.Message {
 		msg.GeneratingTokens = m.activeStream.generatingTokens(sessionID)
 		if m.hub != nil {
 			m.hub.mu.Lock()
-			msg.ComposingTokens = m.hub.latest[msg.ID].ComposingTokens
+			msg.ComposingTokens = m.hub.composing[msg.ID]
 			m.hub.mu.Unlock()
 		}
 	} else {
@@ -133,15 +130,13 @@ func (m *State) publishComposing(messageID string, sampled int) {
 	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	frame := hub.latest[messageID]
-	previous := frame.ComposingTokens
+	previous := hub.composing[messageID]
 	if previous == sampled {
 		return
 	}
-	frame.ComposingTokens = sampled
-	hub.latest[messageID] = frame
+	hub.composing[messageID] = sampled
 	// Reconnect gets the exact count. Limit intermediate live announcements.
 	if previous == 0 || sampled == 0 || previous/16 != sampled/16 {
-		hub.deliver(messageID, frame)
+		hub.deliver(messageID, Frame{ComposingTokens: sampled})
 	}
 }

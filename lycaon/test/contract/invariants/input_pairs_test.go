@@ -30,7 +30,15 @@ func checkInputs(t *testing.T, family invariants.Family, pairs []inputPair) {
 				res := invariants.Evaluate(c, rule)
 				invariantstest.Expect(t, res, tc.want, len(pair.sites))
 				if tc.want == invariantstest.Violates {
-					invariantstest.ExpectSites(t, res.Violations, pair.sites)
+					sites := make([]invariants.Finding, len(pair.sites))
+					for i, s := range pair.sites {
+						if s.Call == "" && s.Name == "" {
+							s.Call = "check"
+							s.Name = "violation"
+						}
+						sites[i] = s
+					}
+					invariantstest.ExpectSites(t, res.Violations, sites)
 				}
 			}
 		})

@@ -77,3 +77,61 @@ func TestProgressSurveysSourceOnlyForVerificationEvidence(t *testing.T) {
 		t.Fatal("changed source retained a passing verdict")
 	}
 }
+
+func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhaustedAttempts(t *testing.T) {
+	ctx := t.Context()
+	sess := &api.Session{ID: "root", WorkspacePath: t.TempDir(), ProjectID: "project"}
+	sessions := &progressSessions{}
+	checks := verification.New(sessions, sessions, nil, nil)
+	checks.SetDataDir(t.TempDir())
+	checks.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	checks.SetWorkflow(verificationPhase(true))
+	rows := progresstest.New(t, sess.ID)
+	seeded := progresstest.SeedRows(t, rows, sess.ID, progress.RowSpec{Label: "Verify"})
+	snap := progresstest.UpdateRows(t, rows, sess.ID, progress.UpdateRowSpec{
+		ID:    seeded.Rows[0].ID,
+		State: progresstest.State(progress.ProgressStateDone),
+	})
+	stateSvc := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		SessionStore: sessions, TranscriptStore: sessions, Progress: rows, Verification: checks,
+	})
+
+	// Record one check, then make source identification return empty revision/digest.
+	checks.SetRevisionSource(func(context.Context, string) (string, string) { return "", "" })
+	checks.RecordSourceRunTerminal(ctx, sess, sess.ID, verification.ProducerVerify, tools.SourceRunCapture{
+		CheckID: "check-unidentified", Command: "make check", Cwd: ".", IsCheck: true, Verdict: api.SourceVerdictPassed,
+		SourceRevision: "revision", SourceRootDigest: "digest",
+	}, time.Now().UTC())
+
+	required, passed, repair, unverified := checks.WorkflowGateState(ctx, sess, nil)
+	if !required || passed || repair || unverified {
+		t.Fatalf("unidentified source WorkflowGateState = required=%t passed=%t repair=%t unverified=%t", required, passed, repair, unverified)
+	}
+	reading := stateSvc.ForSession(ctx, sess)
+	if reading.BatchReadyForSynthesis {
+		t.Fatalf("BatchReadyForSynthesis opened on unidentified source: %+v", reading)
+	}
+	if workeroutcomes.BatchReadyForSynthesis(reading, nil, snap, required, passed || unverified) {
+		t.Fatalf("direct BatchReadyForSynthesis opened on unidentified source")
+	}
+
+	// Control: genuinely exhausted attempts against an identified source allow synthesis to proceed.
+	checks.SetRevisionSource(func(context.Context, string) (string, string) { return "revision", "digest" })
+	for i := range verification.MaxAttemptsPerRun {
+		checks.RecordSourceRunTerminal(ctx, sess, sess.ID, verification.ProducerVerify, tools.SourceRunCapture{
+			CheckID: "check-fail-" + string(rune('a'+i)), Command: "make check", Cwd: ".", IsCheck: true, Verdict: api.SourceVerdictFailed,
+			SourceRevision: "revision", SourceRootDigest: "digest",
+		}, time.Now().UTC())
+	}
+	required, passed, repair, unverified = checks.WorkflowGateState(ctx, sess, nil)
+	if !required || passed || repair || !unverified {
+		t.Fatalf("exhausted control WorkflowGateState = required=%t passed=%t repair=%t unverified=%t", required, passed, repair, unverified)
+	}
+	reading = stateSvc.ForSession(ctx, sess)
+	if !reading.BatchReadyForSynthesis {
+		t.Fatalf("BatchReadyForSynthesis stayed closed after genuinely exhausted attempts: %+v", reading)
+	}
+	if !workeroutcomes.BatchReadyForSynthesis(reading, nil, snap, required, passed || unverified) {
+		t.Fatalf("direct BatchReadyForSynthesis stayed closed after genuinely exhausted attempts")
+	}
+}

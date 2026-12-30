@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -95,16 +96,23 @@ func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved proj
 			observation.Commit()
 		}
 	}()
+	observer := fspath.DiskReadObserverFromContext(ctx)
+	var floor fspath.ChangeFloor
+	var obsBefore fspath.FileObservation
+	if observer != nil {
+		floor = fspath.FileChangeFloor(file)
+		obsBefore = fspath.ObserveFile(info)
+	}
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
 	}
 	var reader io.Reader = file
 	if resolved.Compressed {
-		release, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
+		releaseDecoder, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
 		if err != nil {
 			return nil, nil, err
 		}
-		defer release()
+		defer releaseDecoder()
 		decoder, err := zstdcodec.NewStreamDecoder(file)
 		if err != nil {
 			return nil, nil, err
@@ -113,7 +121,24 @@ func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved proj
 		reader = decoder
 	}
 	observation = e.observeFile(resolved, nil, info)
-	return e.readWholeInput(ctx, observation.Wrap(ctx, reader), maximum, resolved.DisplayPath)
+	data, release, finalErr = e.readWholeInput(ctx, observation.Wrap(ctx, reader), maximum, resolved.DisplayPath)
+	if finalErr != nil {
+		return nil, nil, finalErr
+	}
+	if observer != nil {
+		afterInfo, afterErr := file.Stat()
+		var obsAfter fspath.FileObservation
+		if afterErr == nil {
+			obsAfter = fspath.ObserveFile(afterInfo)
+		}
+		stable := !resolved.Compressed && afterErr == nil && obsBefore.Known && obsAfter == obsBefore
+		observer(fspath.DiskReadProof{
+			Observation: obsBefore,
+			Settled:     stable && floor.Settles(obsBefore),
+			Stable:      stable,
+		})
+	}
+	return data, release, nil
 }
 
 // BufferedBytes owns one admitted whole operand or staged result. It carries

@@ -138,6 +138,7 @@ func (r *verifiedSource) read(p []byte, load func(int64, []byte) (int, error)) (
 	}
 	block := r.position / sourceBlockBytes
 	if r.cached != block {
+		r.cached, r.valid = -1, 0
 		size := int(min(int64(sourceBlockBytes), r.revision.ContentBytes-block*sourceBlockBytes))
 		n, err := load(block*sourceBlockBytes, r.buffer[:size])
 		if n != size || (err != nil && !errors.Is(err, io.EOF)) {
