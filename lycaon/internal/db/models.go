@@ -1510,6 +1510,28 @@ type PythonReceipts struct {
 	CompletedAt string `json:"completed_at"`
 }
 
+type RecordCommits struct {
+	SessionID      string         `json:"session_id"`
+	OperationID    string         `json:"operation_id"`
+	Position       int64          `json:"position"`
+	ToolCallID     string         `json:"tool_call_id"`
+	Principal      string         `json:"principal"`
+	State          string         `json:"state"`
+	SetAside       string         `json:"set_aside"`
+	CommitRequests sql.NullString `json:"commit_requests"`
+	EndRequests    sql.NullString `json:"end_requests"`
+	CommitOutcome  sql.NullString `json:"commit_outcome"`
+	EndOutcome     sql.NullString `json:"end_outcome"`
+	RootID         string         `json:"root_id"`
+	RootGeneration int64          `json:"root_generation"`
+	Holder         string         `json:"holder"`
+	Fence          int64          `json:"fence"`
+	CreatedAt      string         `json:"created_at"`
+	SettledAt      string         `json:"settled_at"`
+	StoppedAt      string         `json:"stopped_at"`
+	ApprovalID     string         `json:"approval_id"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`
@@ -2894,6 +2916,14 @@ type WorkerJobs struct {
 	IsolatedWorkspace   int64          `json:"isolated_workspace"`
 }
 
+type WorkerMessageBlocks struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	Reason          string `json:"reason"`
+	At              string `json:"at"`
+}
+
 type WorkerMessageReads struct {
 	WorkerID        string `json:"worker_id"`
 	Seq             int64  `json:"seq"`
@@ -3089,6 +3119,7 @@ type Workers struct {
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
 	ResultsAhead      int64          `json:"results_ahead"`
+	TextCopied        int64          `json:"text_copied"`
 }
 
 type WorkflowCommands struct {

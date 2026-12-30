@@ -152,6 +152,8 @@ var generatedDTOs = map[string]any{
 	"CommandInvokeError":                    api.CommandInvokeError{},
 	"CommandInvokeRequest":                  api.CommandInvokeRequest{},
 	"CommandInvokeResponse":                 api.CommandInvokeResponse{},
+	"CommandMessageRead":                    api.CommandMessageRead{},
+	"CommandMessageReads":                   api.CommandMessageReads{},
 	"CommandObservationStatus":              api.CommandObservationStatus{},
 	"CommandProgramNode":                    api.CommandProgramNode{},
 	"CommandProgramOutputLimit":             api.CommandProgramOutputLimit{},
