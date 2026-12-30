@@ -518,16 +518,30 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 	h.tc.Source.WorkerBranchRoot = h.root
 	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 
-	refusedAsPrecondition(t, h.exec("git", "status"))
-	refusedAsPrecondition(t, h.exec("git", "add", "new.txt"))
+	for _, argv := range [][]string{{"git", "status"}, {"git", "add", "new.txt"}} {
+		result := h.exec(argv...)
+		refusedAsPrecondition(t, result)
+		reject := toolrejection.AsToolReject(result.err)
+		if reject.Data["reason"] != "addressed_session_required" || reject.Data["git_addressed_session_required"] != true {
+			t.Fatalf("%v refusal missing managed-view reason: %+v", argv, reject.Data)
+		}
+	}
 
-	worktree := t.TempDir()
+	worktree, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval worktree", err)
 	testutil.FailErr(t, "adopt view", mgr.AdoptMaterializedView(t.Context(), privategit.MaterializedViewBinding{
 		ViewID: "view-1", WorkerID: "worker-1", RootID: "primary", TrunkDir: h.root, WorktreeDir: worktree,
 	}))
 	t.Cleanup(func() { _ = mgr.ReleaseView("view-1") })
+	h.tc = nativefixture.Context(worktree)
+	h.tc.Identity.WorkerJobID = "worker-1"
 	h.tc.Source.WorkerBranchRoot = worktree
-	if result := h.exec("git", "status"); result.err != nil && toolrejection.AsToolReject(result.err) != nil {
-		t.Fatalf("a managed view must not be refused: %v", result.err)
+	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
+	h.paths, err = projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, "")
+	testutil.FailErr(t, "managed view paths", err)
+	result := h.exec("git", "status")
+	testutil.FailErr(t, "managed view git status", result.err)
+	if result.result.Status != 0 {
+		t.Fatalf("managed view git status = %d stderr=%q", result.result.Status, result.stderr)
 	}
 }
