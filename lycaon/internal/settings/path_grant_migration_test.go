@@ -268,9 +268,10 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 		}
 		relHome, err := filepath.Rel(fakeHome, p)
 		testutil.FailErr(t, "rel home", err)
+		sep := string(filepath.Separator)
 		out := []spellingCase{
 			{label: "canonical", raw: p},
-			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
+			{label: "dotdot", raw: dotdotPivot + sep + ".." + sep + relHome},
 			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
 		}
 		if isDir {
@@ -323,7 +324,19 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 			for _, sp := range genSpellings(anchor) {
 				t.Run(spec.name+"/"+filepath.Base(anchor)+"/"+sp.label, func(t *testing.T) {
 					yamlPath := filepath.Join(t.TempDir(), "approvals.yaml")
-					testutil.FailErr(t, "write fixture", os.WriteFile(yamlPath, []byte(spec.yamlSnippet(sp.raw)), 0o600))
+					rawYAML := spec.yamlSnippet(sp.raw)
+					testutil.FailErr(t, "write fixture", os.WriteFile(yamlPath, []byte(rawYAML), 0o600))
+					if sp.label == "dotdot" {
+						sep := string(filepath.Separator)
+						if !strings.Contains(sp.raw, sep+".."+sep) {
+							t.Fatalf("dotdot spelling lost literal parent segment: %q", sp.raw)
+						}
+						onDisk, err := os.ReadFile(yamlPath)
+						testutil.FailErr(t, "read dotdot fixture", err)
+						if !strings.Contains(string(onDisk), "..") {
+							t.Fatalf("dotdot YAML fixture lost literal parent segment:\n%s", string(onDisk))
+						}
+					}
 					store, err := settings.NewApprovalStoreAt(yamlPath)
 					testutil.FailErr(t, "load legacy approvals.yaml", err)
 					grants := store.GlobalGrants()
