@@ -1,8 +1,12 @@
 package projectroot
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestBindRecordedPathNamesOneRootOrNone(t *testing.T) {
@@ -66,6 +70,29 @@ func TestAWorkersPathIsOutOfReachOnlyWithAKnownFolder(t *testing.T) {
 			if inReach := WorkerPathInReach(roots, reach, folder, raw); root != want.root || rel != want.rel || inReach != want.inReach {
 				t.Errorf("%q of a task in folder %q is (%q, %q), in reach %t, want (%q, %q), %t", raw, folder, root, rel, inReach, want.root, want.rel, want.inReach)
 			}
+		}
+	}
+}
+
+func TestDisplayMergedFilesNamesTheChangedLinkAndItsTargetSeparately(t *testing.T) {
+	outer, other := t.TempDir(), t.TempDir()
+	inner := filepath.Join(outer, "nested")
+	testutil.FailErr(t, "make nested root", os.Mkdir(inner, 0755))
+	note := filepath.Join(inner, "note ")
+	testutil.FailErr(t, "seed file", os.WriteFile(note, []byte("saved"), 0644))
+	link := filepath.Join(outer, "link")
+	testutil.FailErr(t, "link across roots", os.Symlink(note, link))
+	paths := []string{note, link, filepath.Join(other, "gone")}
+	roots := []RootRef{{ID: "r1", Label: "one", Path: outer, IsPrimary: true}, {ID: "r2", Label: "two", Path: inner}}
+	for _, tc := range []struct {
+		roots []RootRef
+		want  []string
+	}{
+		{roots, []string{"two/note ", "one/link", filepath.ToSlash(paths[2])}},
+		{roots[:1], []string{"nested/note ", "link", filepath.ToSlash(paths[2])}},
+	} {
+		if got := DisplayMergedFiles(tc.roots, paths); !slices.Equal(got, tc.want) {
+			t.Errorf("files left in %v = %q, want %q", tc.roots, got, tc.want)
 		}
 	}
 }

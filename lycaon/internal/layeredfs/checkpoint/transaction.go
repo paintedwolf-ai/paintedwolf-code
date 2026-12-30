@@ -233,7 +233,9 @@ func InspectTransaction(cfg TransactionConfig) TransactionRemains {
 	remains := TransactionRemains{Blocked: err}
 	for _, target := range journal.Targets {
 		current, err := txn.captureTarget(target.Path)
-		if err == nil && (current.Kind == layeredfs.EntryDirectory || sameTarget(current, target.Before)) {
+		// A directory may now stand where a file or symlink was lost.
+		directoryOnly := current.Kind == layeredfs.EntryDirectory && (target.Before.Kind == layeredfs.EntryDirectory || target.Before.Kind == layeredfs.EntryAbsent)
+		if err == nil && (directoryOnly || sameTarget(current, target.Before)) {
 			continue
 		}
 		remains.Changed = append(remains.Changed, filepath.Join(journal.Roots[target.Path.RootID].Path, target.Path.Rel))

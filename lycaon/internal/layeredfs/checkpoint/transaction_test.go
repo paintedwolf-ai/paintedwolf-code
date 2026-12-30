@@ -71,9 +71,7 @@ func TestTransactionRecovery(t *testing.T) {
 				testutil.FailErr(t, "remove edited file", os.Remove(path))
 				testutil.FailErr(t, "replace with directory", os.Mkdir(path, 0755))
 				remains := InspectTransaction(TransactionConfig{Dir: dir})
-				resolved, err := filepath.EvalSymlinks(primary)
-				testutil.FailErr(t, "resolve primary", err)
-				if remains.Blocked == nil || !slices.Contains(remains.Changed, filepath.Join(resolved, "a.txt")) || slices.Contains(remains.Changed, filepath.Join(resolved, "nested")) {
+				if remains.Blocked == nil || !slices.Contains(remains.Changed, path) || slices.Contains(remains.Changed, filepath.Join(primary, "nested")) {
 					t.Errorf("inspection = %+v, want the lost file and no parent directory", remains)
 				}
 			}

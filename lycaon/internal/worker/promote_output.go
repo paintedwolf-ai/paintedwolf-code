@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -208,7 +207,7 @@ func endInterruptedMerge(s *MergeService, ctx context.Context, task *api.WorkerT
 			return false, nil, context.Cause(ctx)
 		}
 		slog.WarnContext(ctx, "interrupted merge cannot be rolled back; its files stay as they are", "job_id", task.ID, "err", err)
-		return false, displayPaths(roots, inspectPromoteTransaction(dir, task.ID, promote, task).Changed), nil
+		return false, projectroot.DisplayMergedFiles(roots, inspectPromoteTransaction(dir, task.ID, promote, task).Changed), nil
 	}
 	return true, nil, nil
 }
@@ -241,23 +240,7 @@ func (s *MergeService) LeftByInterruptedMerge(ctx context.Context, overlayID str
 	if remains.Blocked == nil {
 		return nil, nil
 	}
-	return displayPaths(roots, remains.Changed), nil
-}
-
-// displayPaths states files by their folder, whose label leads where the
-// project has several.
-func displayPaths(roots []projectroot.RootRef, paths []string) []string {
-	out := make([]string, 0, len(paths))
-	for _, path := range paths {
-		if root, rel, ok := projectroot.MatchRoot(roots, path); ok {
-			path = rel
-			if len(roots) > 1 {
-				path = filepath.Join(root.Label, rel)
-			}
-		}
-		out = append(out, filepath.ToSlash(path))
-	}
-	return out
+	return projectroot.DisplayMergedFiles(roots, remains.Changed), nil
 }
 
 func rejectNotPending(s *MergeService, ctx context.Context, task *api.WorkerTask) error {

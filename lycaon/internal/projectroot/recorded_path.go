@@ -18,6 +18,22 @@ func UnionPaths(groups ...[]string) []string {
 	return paths
 }
 
+// DisplayMergedFiles names the entries a merge changed. A link installed at
+// one of these paths must not redirect the notice to its destination.
+func DisplayMergedFiles(roots []RootRef, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if root, rel, err := rootForAbsolute(roots, path); filepath.IsAbs(path) && err == nil {
+			path = rel
+			if len(roots) > 1 {
+				path = filepath.Join(root.Label, rel)
+			}
+		}
+		out = append(out, filepath.ToSlash(path))
+	}
+	return out
+}
+
 // BindRecordedPath resolves a path another component recorded to the one root
 // that holds it. An absolute path binds to its most specific root and an
 // @label path to that root. A plain relative path names no root: bare is true,
