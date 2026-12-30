@@ -20,7 +20,7 @@ func TestReleasedWorkerHistoryAndDecisions(t *testing.T) {
 		ctx := t.Context()
 		records := workerrecords.New(store)
 		services := worker.NewSQLServices(store, 1)
-		reader := workerops.NewReader(records, services.Tasks, nil, nil)
+		reader := workerops.NewReader(records, services.Tasks, nil, nil, nil)
 		ops := &workerops.Service{Reader: reader}
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{

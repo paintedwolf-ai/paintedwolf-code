@@ -84,7 +84,6 @@ func (w *keptWorker) start() {
 	w.selector = w.kind.selector()
 	w.boot()
 	engine := w.engine
-	engine.LaneRoots = engine.Records.OpenLaneRoots
 	w.useLanes()
 	testutil.FailErr(w.t, "recover views", engine.RecoverWorkerViews(w.t.Context()))
 	if _, err := engine.ReconcileWorkerSandboxes(w.t.Context(), []string{w.project}); err != nil {
@@ -271,7 +270,7 @@ func (w *keptWorker) step(op byte) {
 		if task == nil {
 			return
 		}
-		_, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+		_, err := workspace.PublishBranchCheckpoint(ctx, w.stateRoot, task.WorkspaceRoot)
 		if err != nil && (!w.kind.mounted || w.view(task) != nil) {
 			testutil.FailErr(w.t, "publish "+task.ID, err)
 		}
