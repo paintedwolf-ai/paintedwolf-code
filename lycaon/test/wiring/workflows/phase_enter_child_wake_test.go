@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -231,7 +233,18 @@ func (c *childWakeHarness) snapshotCalls() []phaseWorkCall {
 }
 
 func (c *childWakeHarness) wakeSnapshot() []actionoutcome.WakeRecord {
-	return c.h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(c.sess.ID).Wakes.Snapshot()
+	all := c.h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(c.sess.ID).Wakes.Snapshot()
+	slices.SortFunc(all, func(a, b actionoutcome.WakeRecord) int {
+		switch {
+		case a.Sequence < b.Sequence:
+			return -1
+		case a.Sequence > b.Sequence:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return all
 }
 
 func (c *childWakeHarness) wakeCount() int {
@@ -482,6 +495,7 @@ func TestPhaseEnterChildWakePreservesOrdinaryAndLegacyDelivery(t *testing.T) {
 		testutil.FailErr(t, "reload legacy run", err)
 
 		c.limits.enabled.Store(true)
+		c.resetCalls()
 		wakesBefore := c.wakeCount()
 		reqsBefore := c.requestCount()
 		testutil.FailErr(t, "WakePhase legacy", c.h.Workflows.Manager.Children.WakePhase(c.ctx, legacyRun, legacyRun.Revision))
@@ -492,6 +506,25 @@ func TestPhaseEnterChildWakePreservesOrdinaryAndLegacyDelivery(t *testing.T) {
 		if got := c.requestCount(); got != reqsBefore+1 {
 			t.Fatalf("model requests after legacy WakePhase = %d, want %d", got, reqsBefore+1)
 		}
-		c.assertSingleAssociatedWake(t, wakesBefore, legacyRun.ID, "plan", legacyRun.Revision)
+		newWakes := c.newWakesSince(wakesBefore)
+		if len(newWakes) != 1 {
+			t.Fatalf("new wakes after legacy WakePhase = %d (%+v), want 1", len(newWakes), newWakes)
+		}
+		w := newWakes[0]
+		if w.SessionID != c.sess.ID || w.Anchor != string(anchor.PhaseAdvanced) || w.State != api.WakeStateDelivered || w.TurnID == "" || w.PhaseEntryPrompt != nil {
+			t.Fatalf("legacy wake record = %+v, want delivered phase.advanced resume wake without phase_entry_prompt for session %q", w, c.sess.ID)
+		}
+		var legacyNudges int
+		for _, call := range c.snapshotCalls() {
+			if call.runID == legacyRun.ID && call.phase == "plan" && call.nudge {
+				if call.sessionID != c.sess.ID || call.entryID != legacyRun.Revision {
+					t.Fatalf("legacy EnsurePhaseWork identity = %+v, want session=%q entry=%d", call, c.sess.ID, legacyRun.Revision)
+				}
+				legacyNudges++
+			}
+		}
+		if legacyNudges != 1 {
+			t.Fatalf("legacy workflow nudges = %d, want 1 (calls=%+v)", legacyNudges, c.snapshotCalls())
+		}
 	})
 }
