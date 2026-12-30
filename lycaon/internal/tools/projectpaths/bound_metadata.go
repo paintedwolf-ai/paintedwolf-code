@@ -97,7 +97,7 @@ func (d *BoundDir) Names(options DirectoryNames) ([]string, error) {
 		}
 		batch, err := d.file.Readdirnames(1024)
 		for _, name := range batch {
-			if d.VisibleChild(name) && (options.IncludeHidden || !strings.HasPrefix(name, ".")) {
+			if (options.IncludeHidden || !strings.HasPrefix(name, ".")) && d.VisibleChild(name) {
 				names = append(names, name)
 				if options.Maximum > 0 && len(names) > options.Maximum {
 					d.listErr = &DirectoryEntriesLimitError{Entries: options.Maximum + 1}
@@ -146,13 +146,17 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	return child, nil
 }
 
-// VisibleChild applies the namespace's recovery exclusions.
+// VisibleChild checks a listing before it can emit the name, even when
+// it never descends. Content walks check after their own exclusions.
 func (d *BoundDir) VisibleChild(name string) bool {
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
-		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)
+		if settingsoverlay.HasRecoverySegment(child) || settingsoverlay.IsRecoveryOnlyDir(child) {
+			return false
+		}
 	}
-	return true
+	files := d.dir.leftOut
+	return files == nil || !files.NamesOnly() || !files.Leave(filepath.Join(d.dir.Resolved.Abs, name))
 }
 
 // Close releases the held directory and root descriptors.
