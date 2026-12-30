@@ -324,24 +324,15 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			Ref:            strings.TrimSpace(req.Ref),
 			ReinstateIndex: req.ReinstateIndex,
 		})
-		if err != nil || res.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": action}, "Git could not update the stash.", err)
+		if err != nil || !res.Status.Succeeded() {
+			s.writeStashOperationFailure(w, r, action, res, "Git could not update the stash.", err)
 			return
 		}
 	case "pop":
 		popped, err := git.PopStashWith(ctx, target.Repo.Toplevel, req.Ref, req.ReinstateIndex, mgr.Operate)
 		if !popped.DropAttempted {
 			if err != nil || !popped.Applied.Status.Succeeded() {
-				details := map[string]any{"action": "pop"}
-				msg := "Git could not pop the stash."
-				if popped.Applied.Status == git.OperationConflicts {
-					details["status"] = string(popped.Applied.Status)
-					if len(popped.Applied.After.Conflicts) > 0 {
-						details["conflicts"] = popped.Applied.After.Conflicts
-					}
-					msg = "Git applied the stash with conflicts and kept the stash entry."
-				}
-				s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, msg, err)
+				s.writeStashOperationFailure(w, r, "pop", popped.Applied, "Git could not pop the stash.", err)
 				return
 			}
 		} else if err != nil || !popped.Dropped.Status.Succeeded() {
@@ -358,4 +349,17 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
+}
+
+func (s *Handler) writeStashOperationFailure(w http.ResponseWriter, r *http.Request, action string, res git.OperationResult, defaultMsg string, err error) {
+	details := map[string]any{"action": action}
+	msg := defaultMsg
+	if res.Status == git.OperationConflicts {
+		details["status"] = string(res.Status)
+		if len(res.After.Conflicts) > 0 {
+			details["conflicts"] = res.After.Conflicts
+		}
+		msg = "Git applied the stash with conflicts and kept the stash entry."
+	}
+	s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, msg, err)
 }

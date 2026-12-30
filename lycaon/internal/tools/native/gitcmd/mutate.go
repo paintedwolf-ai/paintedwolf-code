@@ -122,7 +122,7 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	}
 	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
-	if err == nil {
+	if err == nil && result.Status.Succeeded() {
 		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, append(append([]string{}, result.Paths...), paths...))
 	}
 	return settleOperate(ctx, p, result, out, stderr, has(p.Argv, "-q"), err)
