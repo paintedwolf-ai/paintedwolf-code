@@ -81,7 +81,7 @@ func safeComponent(id string) bool {
 }
 
 // validateJournal refuses any record no build writes, before recovery touches a target.
-func (txn *Transaction) validateJournal(tx transactionJournal) error {
+func validateJournal(tx transactionJournal) error {
 	if tx.Version != transactionVersion || !safeComponent(tx.ID) {
 		return ErrInvalidManifest
 	}
