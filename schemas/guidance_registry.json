@@ -402,6 +402,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "`{{ tool }}` requires explicit `command` text."
     },
+    "COMMAND_CHANGES_INCOMPLETE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The program finished, but {% if paintedwolf.changes_saved %}only part of its changes is saved. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}none of its changes is saved.{% endif %}"
+    },
     "COMMAND_CONCURRENCY_CAP_REACHED": {
       "branch_instruction": "Wait for an active command to finish or stop unneeded work before launching another",
       "category": "recoverable",
@@ -427,6 +432,11 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "The path is inside the host's private database storage."
+    },
+    "COMMAND_DATABASE_SHAPE_UNSUPPORTED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The change to {% if paintedwolf.database_objects %}table {{ paintedwolf.database_objects }}{% else %}one of the tables{% endif %} cannot be saved."
     },
     "COMMAND_DATABASE_STATE_UNVERIFIED": {
       "category": "recoverable",
@@ -868,7 +878,7 @@
       "branch_instruction": "Record the absence as the finding it is and move on: {% if paintedwolf.worker_leg %}note it in your report and continue the leg, or finish with `leg_status: partial` if it was the leg's last open question.{% else %}state it in your next action and continue.{% endif %} Ask a different question only when you have a reason to believe a different name exists.",
       "category": "expected_behavior",
       "emit": "guard:doom_loop",
-      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched and the pattern was literal, that is the answer: the name is not there"
+      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched, that is the answer: nothing matched"
     },
     "DOOM_LOOP_REPEAT": {
       "branch_instruction": "{% if paintedwolf.handle %}Wait on handle `{{ paintedwolf.handle }}`; after wake, continue from its terminal envelope or the last returned `next_cursor`. {% else %}{% if paintedwolf.worker_leg %}A partial leg with cited evidence is a result; more calls against this block are not.{% else %}Resume the current next action. {% if paintedwolf.code %}Correct the arguments or complete the named prerequisite before retrying.{% else %}Reuse the completed result. If all work is complete, send the final answer with no tool calls.{% endif %} {% endif %}{% endif %}",
@@ -2080,7 +2090,7 @@
       "summary": "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending."
     },
     "PROGRESS_PENDING_AFTER_OPTIONAL": {
-      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry update_progress{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
+      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry `update_progress`{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
       "category": "recoverable",
       "emit": "guard:update_progress",
       "summary": "Pending row \"{{ paintedwolf.label }}\" appears after a `state: \"optional\"` row."
@@ -2793,10 +2803,10 @@
       "summary": "scan_pack categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}."
     },
     "SCAN_PASS_NOT_FOUND": {
-      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt's pass_id unchanged.{% endif %}",
+      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}verify recorded scans or reuse a valid receipt pass_id unchanged.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a readable full pass snapshot in the host store.{% endif %}"
     },
     "SCAN_PROJECT_DIR_HOST": {
       "branch_instruction": "Omit project_dir — host binds scan tools to the session folder",
@@ -3541,7 +3551,7 @@
     "TOOL_OWNER_INTERRUPTED": {
       "category": "recoverable",
       "emit": "guard:tool_owner",
-      "summary": "The operation was interrupted.{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
+      "summary": "{% if paintedwolf.changes_saved %}The operation was interrupted after a program in it had saved its changes. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}The operation was interrupted.{% endif %}{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
     },
     "TOOL_PROFILE_DENIED": {
       "branch_instruction": "Preserve the profile boundary and report unavailable work",
@@ -3704,7 +3714,7 @@
       "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
     },
     "WATCH_TERMINAL": {
-      "branch_instruction": "Do not call set_delivery on an ended watch",
+      "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",
       "category": "recoverable",
       "emit": "guard:watch",
       "summary": "Cannot change delivery on {{ paintedwolf.handle }} because the watch is already in a terminal state."
