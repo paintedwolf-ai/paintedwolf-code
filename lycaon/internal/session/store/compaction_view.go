@@ -382,44 +382,6 @@ func promotePendingCompactionEnrichment(ctx context.Context, core *sqlCore, sess
 	return true, nil
 }
 
-// DiscardPendingCompactionEnrichment transactionally discards any staged
-// enrichment for the session and reclaims its unreferenced spills.
-func (s *sqlCompaction) DiscardPendingCompactionEnrichment(ctx context.Context, sessionID string) error {
-	return discardPendingCompactionEnrichment(ctx, s.core, sessionID)
-}
-
-func discardPendingCompactionEnrichment(ctx context.Context, core *sqlCore, sessionID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
-
-	tx, err := core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := core.queries.WithTx(tx)
-
-	oldRows, err := qtx.ListSessionPendingCompactionSpillRefs(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	oldRefs := spillRefsFromPendingCompactionRows(oldRows)
-	if err := qtx.DeletePendingCompactionSpillRefs(ctx, sessionID); err != nil {
-		return err
-	}
-	if err := qtx.DeletePendingCompactionEnrichment(ctx, sessionID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	reclaimUnreferencedSpills(ctx, core, oldRefs)
-	return nil
-}
-
 func discardPendingEnrichmentCAS(ctx context.Context, core *sqlCore, sessionID string, expected PendingCompactionEnrichment, onlyIfCorrupt bool) error {
 	unlock := core.lockMutation(sessionID)
 	defer unlock()

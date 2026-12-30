@@ -85,7 +85,7 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 	if len(grantStore.ListGrants("chat")) != 2 {
 		t.Fatal("run cleanup revoked reusable chat grants")
 	}
-	host.Resources.Dispose(t.Context(), "chat")
+	testutil.FailErr(t, "dispose the chat", host.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope("chat")))
 	if lease, err := socket.Binding.Acquire(); !errors.Is(err, socketref.ErrUnbound) {
 		if lease != nil {
 			lease.Close()

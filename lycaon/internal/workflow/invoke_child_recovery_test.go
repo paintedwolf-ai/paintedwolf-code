@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -226,7 +227,7 @@ func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *te
 		child.Status = api.WorkflowRunStatusComplete
 		child.CompletedAt = &now
 		child.UpdatedAt = now
-		testutil.FailErr(t, "mark child complete without resuming parent", wfStore.State.Update(ctx, child))
+		testutil.FailErr(t, "mark child complete without resuming parent", runstatetest.Save(ctx, wfStore, child))
 		return parent, child
 	}
 
@@ -515,14 +516,14 @@ func TestResumeHeldParentReconcilesTerminalChildWithoutReinvoking(t *testing.T) 
 	testutil.FailErr(t, "reload parent", err)
 	parent.Status = api.WorkflowRunStatusPaused
 	parent.PauseReason = "transient recovery error"
-	testutil.FailErr(t, "hold parent", wfStore.State.Update(ctx, parent))
+	testutil.FailErr(t, "hold parent", runstatetest.Save(ctx, wfStore, parent))
 	// Keep child_run.id from StartChild and clear only child_run.status as if
 	// RecoverOpenRuns failed before recording the child's terminal status.
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
 	testutil.FailErr(t, "get parent vars", err)
 	delete(vars, "child_run")
 	vars = SetChildRunIDVar(vars, firstChild.ID)
-	_, err = mgr.Vars.Set(ctx, parent.ID, vars)
+	err = runstatetest.SaveVars(ctx, wfStore, parent, "", vars)
 	testutil.FailErr(t, "set child_run.id without status", err)
 
 	resumed, err := mgr.Controls.Resume(ctx, parent.ID)

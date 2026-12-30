@@ -17,14 +17,14 @@ import (
 )
 
 func TestMultiLegDelegationDependencyOrder(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	ctx := context.Background()
 
 	spec, err := orchestration.LoadTopologyFromFile(bundledTopologyPath(t, "default-pipeline.yaml"))
 	testutil.FailErr(t, "orchestration.LoadTopologyFromFile failed", err)
 	spec.Task = "multi-leg order"
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -65,7 +65,7 @@ func TestMultiLegDelegationDependencyOrder(t *testing.T) {
 }
 
 func TestParallelLegsStartConcurrently(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	// Neither parallel stage settles until both have entered DispatchUnit.
 	rec.barrierSet = map[string]bool{"review": true, "test": true}
 	ctx := t.Context()
@@ -73,7 +73,7 @@ func TestParallelLegsStartConcurrently(t *testing.T) {
 	spec, err := orchestration.LoadTopologyFromFile(bundledTopologyPath(t, "default-pipeline.yaml"))
 	testutil.FailErr(t, "orchestration.LoadTopologyFromFile failed", err)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -94,7 +94,7 @@ func TestDependencyFailureBlocksDownstream(t *testing.T) {
 	testutil.FailErr(t, "llm.LoadMockConfig failed", err)
 
 	sessStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(mockCfg), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	_ = session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(mockCfg), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	failRec := &recordingWorkers{
 		TopologyWorkers: orchestration.NewMemoryTopologyWorkers(),
 		failStage:       "research",
@@ -111,7 +111,7 @@ func TestDependencyFailureBlocksDownstream(t *testing.T) {
 	spec, err := orchestration.LoadTopologyFromFile(bundledTopologyPath(t, "default-pipeline.yaml"))
 	testutil.FailErr(t, "orchestration.LoadTopologyFromFile failed", err)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 

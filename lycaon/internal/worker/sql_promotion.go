@@ -14,26 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetMergeStatus records coordinator merge state for a worker branch.
-func (s *SQLStore) SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error {
-	if err := api.ValidateWorkerMergeStatus(status); err != nil {
-		return err
-	}
-	jobID = strings.TrimSpace(jobID)
-	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
-		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
-			MergeStatus: db.NullString(string(status)), ID: jobID,
-		})
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return fmt.Errorf("worker %s not found for merge status update", jobID)
-		}
-		return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
-	})
-}
-
 // SetMergeStatuses commits a related overlay state transition atomically.
 func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error {
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {

@@ -482,7 +482,7 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 		promptDeciding(t, s, approveCard)
 	}
 	if mode.readOnly {
-		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
+		s.h.SetAgentType(t, s.session, "path-explorer")
 	}
 	configDir, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "config dir", err)

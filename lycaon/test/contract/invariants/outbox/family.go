@@ -89,7 +89,6 @@ var silentMutators = []invariants.Exemption{
 
 	// Session and transcript rows written beside an announced transition.
 	{Key: "internal/session/store/secret_screen_generation.go:StampMessageScreenGeneration", Reason: "stamps the evidence revision a row was screened at; the content rewrite beside it goes through UpdateMessage, which announces"},
-	{Key: "internal/session/store/append.go:PatchLiveProjection", Reason: "patches the streaming draft behind stream.State.persistLiveProjection; the stream hub delivers the live projection"},
 	{Key: "internal/session/store/workspace_root_reassign.go:ReassignSessionsWorkspaceRoot", Reason: "repoints sessions at a new workspace root"},
 	{Key: "internal/session/store/rewind.go:PrepareRewind", Reason: "opens a rewind operation row"},
 	{Key: "internal/session/store/rewind.go:SetRewindPhase", Reason: "advances a rewind operation's phase"},
@@ -97,7 +96,6 @@ var silentMutators = []invariants.Exemption{
 	// Pending compaction enrichments are private internal staging rows until
 	// PromotePendingCompactionEnrichment atomically publishes them and enqueues the transition.
 	{Key: "internal/session/store/compaction_view.go:stagePendingCompactionEnrichment", Reason: "stages a private pending compaction enrichment off the active view and wire; PromotePendingCompactionEnrichment announces atomically on promotion"},
-	{Key: "internal/session/store/compaction_view.go:discardPendingCompactionEnrichment", Reason: "clears a private unstaged or superseded pending compaction enrichment without mutating active session state or emitting a wire transition"},
 	{Key: "internal/session/store/spill_refs.go:writePendingCompactionSpillRefs", Reason: "pins private spill-artifact references for a staged pending compaction enrichment until promotion or discard"},
 	{Key: "internal/session/decisions/sql.go:Put", Reason: "stores a decision surfaced by worker completion"},
 	{Key: "internal/session/decisions/sql.go:Clear", Reason: "removes a decision after the worker resumes"},

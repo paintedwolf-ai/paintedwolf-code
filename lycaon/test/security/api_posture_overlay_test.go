@@ -64,8 +64,7 @@ func TestPostureOverlayWarmOnCreateSession(t *testing.T) {
 	if got := effectiveSpecLabel(t, h, sess.ID); got != "Audit" {
 		t.Fatalf("spec posture label = %q, want the overlay's Audit", got)
 	}
-	got, err := h.Sessions.Manager.Profiles.ResolvePromptToolProfile(t.Context(), sess.ID)
-	testutil.FailErr(t, "mgr.Profiles.ResolvePromptToolProfile failed", err)
+	got := promptToolProfile(t, h, sess.ID)
 	if got != "coordinator" {
 		t.Fatalf("root coordinator profile = %q want coordinator (a posture overlay selects no profile)", got)
 	}
