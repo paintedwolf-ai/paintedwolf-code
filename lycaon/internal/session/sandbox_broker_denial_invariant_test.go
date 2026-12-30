@@ -19,12 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -70,6 +72,7 @@ func (denialInvariantProvenance) HeldByOther(context.Context, string, string, ui
 type denialInvariantStores struct {
 	listen, loopback *approvalstate.SandboxPortGrantRuntime
 	write, read      *approvalstate.SandboxPathGrantRuntime
+	ruleGate         *settings.RuleApprovalGate
 	store            *sessionstore.Repositories
 	invokingSession  string
 	checkpoints      *denialInvariantCheckpoints
@@ -84,9 +87,23 @@ func newDenialInvariantStores(t *testing.T) *denialInvariantStores {
 	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
 	checkpoints := hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
 	checkpoints.SetCheckpointExpiry(func() time.Duration { return 0 })
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create denial invariant approval store", err)
+	ruleGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	t.Cleanup(ruleGate.Close)
+
+	listen := approvalstate.NewSandboxPortGrantRuntime()
+	listen.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopback := approvalstate.NewSandboxPortGrantRuntime()
+	loopback.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
+	write := approvalstate.NewSandboxPathGrantRuntime()
+	write.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	read := approvalstate.NewSandboxPathGrantRuntime()
+	read.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	return &denialInvariantStores{
-		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
-		write: approvalstate.NewSandboxPathGrantRuntime(), read: approvalstate.NewSandboxPathGrantRuntime(),
+		listen: listen, loopback: loopback,
+		write: write, read: read,
+		ruleGate:    ruleGate,
 		checkpoints: &denialInvariantCheckpoints{Checkpoints: checkpoints}, ctx: ctx,
 		host:  NewHost(sessionstore.NewSQL(database), Models{Limits: settings.DefaultSessionLimits()}, nil),
 		store: sessionstore.NewSQL(database), invokingSession: denialInvariantChat,
@@ -119,6 +136,47 @@ func (s *denialInvariantStores) authority() []string {
 		}
 	}
 	return held
+}
+
+func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
+	s := newDenialInvariantStores(t)
+	if held := s.authority(); len(held) != 0 {
+		t.Fatalf("clean stores reported authority: %v", held)
+	}
+	grantedWrite := t.TempDir()
+	grantedRead := t.TempDir()
+	for _, grant := range []hitl.ApprovalGrant{
+		{
+			ID: "g-listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalListen, Ports: []uint16{8081}},
+		},
+		{
+			ID: "g-connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLoopbackConnect, Ports: []uint16{8082}},
+		},
+		{
+			ID: "g-write", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryWriteRoot, Pattern: grantedWrite},
+			ApprovedPath: grantedWrite, ResolvedPath: grantedWrite,
+		},
+		{
+			ID: "g-read", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryReadPath, Pattern: grantedRead},
+			ApprovedPath: grantedRead, ResolvedPath: grantedRead,
+		},
+	} {
+		created, err := s.ruleGate.ApplyGrant(grant)
+		testutil.FailErr(t, "apply grant "+grant.ID, err)
+		if !created {
+			t.Fatalf("grant %s was not applied", grant.ID)
+		}
+	}
+	held := strings.Join(s.authority(), "\n")
+	for _, want := range []string{"listen session port lease", "loopback connect session port lease", "write root session lease", "read path session lease"} {
+		if !strings.Contains(held, want) {
+			t.Fatalf("authority() failed to observe %q; got:\n%s", want, held)
+		}
+	}
 }
 
 type denialInvariantOutcome struct {
