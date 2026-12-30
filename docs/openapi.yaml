@@ -27529,6 +27529,7 @@ components:
       required:
         - id
         - scope
+        - reach
         - category
         - subject
         - title
@@ -27551,6 +27552,10 @@ components:
           description: Opaque id bound to the complete authority and security witness.
         scope:
           $ref: '#/components/schemas/ApprovalGrantScope'
+        reach:
+          $ref: '#/components/schemas/ApprovalGrantReach'
+          description: |
+            Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field.
         category:
           $ref: '#/components/schemas/ApprovalGrantCategory'
         subject:
@@ -45337,6 +45342,14 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
+    ApprovalGrantReach:
+      type: string
+      description: |
+        Real enforcement reach of an approval lease: chat (bound to one chat), project (bound to project_id, including project-bound device leases), or all_projects (device lease valid in every project).
+      enum:
+        - chat
+        - project
+        - all_projects
     SocketCapabilityAuthority:
       type: string
       enum:

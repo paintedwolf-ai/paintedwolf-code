@@ -622,8 +622,10 @@ type ApprovalGrant struct {
 	// Host-classified elevated authority; empty for ordinary approvals.
 	ElevatedEffects []ElevatedAccessEffect `json:"elevated_effects,omitempty"`
 	// Opaque id bound to the complete authority and security witness.
-	ID       string                `json:"id"`
-	Scope    ApprovalGrantScope    `json:"scope"`
+	ID    string             `json:"id"`
+	Scope ApprovalGrantScope `json:"scope"`
+	// Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field.
+	Reach    ApprovalGrantReach    `json:"reach"`
 	Category ApprovalGrantCategory `json:"category"`
 	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
 	Subject ApprovalSubject `json:"subject"`
