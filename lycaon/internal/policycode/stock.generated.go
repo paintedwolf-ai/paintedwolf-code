@@ -359,6 +359,7 @@ var stock = map[string]Code{
 	"OVERLAY_BASE_NOT_PENDING":                         {"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT":     {"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_PARENT_REJECTED":                          {"OVERLAY_PARENT_REJECTED", api.ToolResultUiVisibilityBenign},
+	"OVERLAY_PROMOTE_BASE_UNAVAILABLE":                 {"OVERLAY_PROMOTE_BASE_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_PROMOTE_CONFLICT":                         {"OVERLAY_PROMOTE_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_PROMOTE_NOT_FOUND":                        {"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_PROMOTE_NOT_PENDING":                      {"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign},

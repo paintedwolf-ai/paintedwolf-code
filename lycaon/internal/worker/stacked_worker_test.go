@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -1303,18 +1304,26 @@ func TestFinishedChildWithUnknownBaseRefusesPromoteAndOffersWorkingWayOut(t *tes
 		t.Fatalf("expected readable preview paths, got %+v", preview)
 	}
 
-	// PromoteOverlay refuses and names the working way out (preview -> reject -> new worker from current source).
-	_, err = svc.PromoteOverlay(ctx, childDone.ParentSessionID, childDone.ID, api.PromoteOverlayInput{})
-	if !errors.Is(err, ErrStackedBaseUnavailable) {
-		t.Fatalf("PromoteOverlay err = %v, want ErrStackedBaseUnavailable", err)
+	checkRefused := func() {
+		t.Helper()
+		_, err := svc.PromoteOverlay(ctx, childDone.ParentSessionID, childDone.ID, api.PromoteOverlayInput{})
+		var refused *toolrejection.ToolReject
+		if !errors.As(err, &refused) || refused.Code != policycode.OverlayPromoteBaseUnavailable {
+			t.Fatalf("PromoteOverlay = %v, want %s", err, policycode.OverlayPromoteBaseUnavailable)
+		}
+		if _, err := os.Stat(filepath.Join(fixture.source, "child.go")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("refused landing touched child.go: %v", err)
+		}
 	}
-	if !strings.Contains(err.Error(), "preview_overlay") || !strings.Contains(err.Error(), "reject_overlay") {
-		t.Fatalf("PromoteOverlay refusal %q does not name working recovery steps", err.Error())
-	}
+	checkRefused()
 
-	// Execute the named way out: reject the unknown-base overlay, then run a fresh worker from current source and land it.
-	_, err = svc.RejectOverlay(ctx, childDone.ParentSessionID, childDone.ID, "base missing after upgrade")
-	testutil.FailErr(t, "RejectOverlay on unknown-base child", err)
+	// A landed job in another chat is not proof that this base landed.
+	testdbseed.InsertSession(t, fixture.db, "other-chat", testdbseed.DefaultProjectID)
+	_, err = fixture.db.ExecContext(ctx, `INSERT INTO worker_jobs (
+		id, project_id, parent_session_id, agent_type, status, merge_status, prompt, brief, created_at
+	) VALUES ('missing-base-job', ?, 'other-chat', 'implementer', 'complete', 'merged', 'p', 'b', '2026-01-01T00:00:00Z')`, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "record another chat's landing", err)
+	checkRefused()
 
 	fresh := fixture.claim(t)
 	t.Cleanup(func() {
@@ -1323,6 +1332,8 @@ func TestFinishedChildWithUnknownBaseRefusesPromoteAndOffersWorkingWayOut(t *tes
 	freshDone := fixture.completeWithChange(t, fresh, func() {
 		testutil.FailErr(t, "write child.go in fresh worker", os.WriteFile(filepath.Join(fresh.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
 	})
+	_, err = svc.RejectOverlay(ctx, childDone.ParentSessionID, childDone.ID, "replaced from current source")
+	testutil.FailErr(t, "RejectOverlay on unknown-base child", err)
 	promoted, err := svc.PromoteOverlay(ctx, freshDone.ParentSessionID, freshDone.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "PromoteOverlay on fresh worker", err)
 	if promoted.Status != api.WorkerMergeStatusMerged {

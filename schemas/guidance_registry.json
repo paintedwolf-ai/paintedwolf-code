@@ -1883,6 +1883,12 @@
       "severity": "info",
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
+    "OVERLAY_PROMOTE_BASE_UNAVAILABLE": {
+      "branch_instruction": "If the base cannot be recovered, have a fresh worker reproduce the needed changes from current source before discarding this result.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The result remains pending."
+    },
     "OVERLAY_PROMOTE_CONFLICT": {
       "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
       "category": "recoverable",

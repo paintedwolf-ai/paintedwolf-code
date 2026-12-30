@@ -536,22 +536,17 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	if baseRef := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseRef != "" {
 		if s.Lanes == nil || s.Lanes.Records == nil {
-			return promoteWork{}, fmt.Errorf(
-				"%w: result %s depends on base %s, but worker records are unavailable",
-				ErrStackedBaseUnavailable, overlayID, baseRef,
-			)
+			return promoteWork{}, s.reject(ctx, policycode.OverlayPromoteBaseUnavailable, map[string]any{"job_id": overlayID})
 		}
 		baseRes, err := s.Lanes.Records.BaseResultByJob(ctx, task.ID)
 		if err != nil {
 			return promoteWork{}, err
 		}
 		if baseRes == "" {
-			baseTask, ok := s.Queue.Get(baseRef)
-			if !ok || baseTask == nil || baseTask.MergeStatus != api.WorkerMergeStatusMerged {
-				return promoteWork{}, fmt.Errorf(
-					"%w: result %s depends on unknown base %s; inspect its changes with preview_overlay, then reject_overlay and start a new worker from current source to apply the needed changes",
-					ErrStackedBaseUnavailable, overlayID, baseRef,
-				)
+			base, ok := s.Queue.Get(baseRef)
+			if !ok || base == nil || base.ParentSessionID != task.ParentSessionID ||
+				base.ProjectID != task.ProjectID || base.MergeStatus != api.WorkerMergeStatusMerged {
+				return promoteWork{}, s.reject(ctx, policycode.OverlayPromoteBaseUnavailable, map[string]any{"job_id": overlayID})
 			}
 		}
 	}
