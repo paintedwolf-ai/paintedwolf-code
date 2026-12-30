@@ -13,7 +13,7 @@ import (
 // latest revision) while reporting Replayed=true and the original
 // CommittedRevision produced by that OperationID.
 func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *testing.T) {
-	f := newAgentFixture(t, map[string]string{"a.go": "package a\n"})
+	f, _ := newLedgerAgentFixture(t, map[string]string{"a.go": "package a\n"})
 	doc := f.open(t, "a.go")
 
 	edit1 := agentEdit(doc, "package a\n\nfunc First() {}\n")
@@ -65,15 +65,18 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 		EOL:             "lf",
 	})
 	testutil.FailErr(t, "type unsaved draft", err)
-	edit3 := agentEdit(typed, "package a\n\nfunc First() {}\nfunc Second() {}\n// unsaved\nfunc Draft() {}\n")
-	edit3.RetainDraft = true
-	edit3.ReviewedRevision = typed.Revision
-	edit3.Pin = &ExecutionPin{Revision: typed.Revision, DiskSHA256: typed.BaseSHA256}
+	f.write(t, "a.go", "outside\n")
+	observed, err := f.service.ObserveDisk(t.Context(), f.project, typed.ID, "window")
+	testutil.FailErr(t, "observe outside change", err)
+	edit3 := agentEdit(observed, "package a\n\nfunc First() {}\nfunc Second() {}\n// unsaved\nfunc Draft() {}\n")
 	res3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
 	testutil.FailErr(t, "apply retained edit3", err)
+	if res3.Saved || res3.HeldVersionID == "" || res3.CommittedRevision == 0 {
+		t.Fatalf("draft edit was not held at a known revision: %+v", res3)
+	}
 	replay3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
 	testutil.FailErr(t, "replay retained edit3", err)
-	if !replay3.Replayed || replay3.CommittedRevision != res3.CommittedRevision {
+	if !replay3.Replayed || replay3.Saved || replay3.HeldVersionID != res3.HeldVersionID || replay3.CommittedRevision != res3.CommittedRevision {
 		t.Fatalf("retained replay got Replayed=%t rev=%d, want true/%d", replay3.Replayed, replay3.CommittedRevision, res3.CommittedRevision)
 	}
 }

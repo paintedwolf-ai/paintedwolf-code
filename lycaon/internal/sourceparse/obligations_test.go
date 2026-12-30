@@ -17,23 +17,23 @@ func TestEditedSemanticTargets(t *testing.T) {
 		t.Run(lang, func(t *testing.T) {
 			tc, ok := editable[lang]
 			if lang == "promql" {
-				tc.Path = "metric.promql"
-				tc.Source = `rate(metric{label="metric"}[5m])`
+				tc.path = "metric.promql"
+				tc.source = `rate(metric{label="metric"}[5m])`
 			} else if !ok {
 				t.Fatalf("missing target for %s", lang)
 			}
 			// Put both declarations before the use so the edit changes
 			// the reference and keeps both candidate definitions in scope.
 			if lang == "html" {
-				tc.Source = `<input id="old"><input id="other"><label for="old">Name</label>`
+				tc.source = `<input id="old"><input id="other"><label for="old">Name</label>`
 			}
 			if lang == "yaml" {
-				tc.Source = "a: &old 1\nc: &other 2\nb: *old\n"
+				tc.source = "a: &old 1\nc: &other 2\nb: *old\n"
 			}
-			w := workspace{tc.Path: tc.Source}
+			w := workspace{tc.path: tc.source}
 			c := managed(t, w)
 			for pass := range 2 {
-				text := tc.Source
+				text := tc.source
 				target := "old"
 				if pass > 0 {
 					target = "other"
@@ -50,7 +50,7 @@ func TestEditedSemanticTargets(t *testing.T) {
 						text = text[:k] + target + text[k+3:]
 					}
 				}
-				w[tc.Path] = text
+				w[tc.path] = text
 				cold := c.parses.Load()
 				links := "SELECT site_id,callee_id FROM calls"
 				switch lang {
