@@ -136,14 +136,14 @@ func TestCallPastTheBudgetIsHeldAndSettlesOnItsOwn(t *testing.T) {
 		t.Fatalf("status = %+v", status)
 	}
 	events, settled := rec.snapshot()
-	if len(events) != 2 || !events[0].Running || events[1].Running || events[1].ExitCode == nil || *events[1].ExitCode != 0 {
-		t.Fatalf("events = %+v, want running then exit 0", events)
+	if len(events) != 2 || !events[0].Running || events[1].Running || events[1].ExitCode != nil || events[1].Activity == nil || events[1].Activity.State != api.CommandActivityStateCompleted {
+		t.Fatalf("events = %+v, want running then completed without a process status", events)
 	}
 	if len(settled) != 1 || settled[0] != outcome.Handle {
 		t.Fatalf("settled callbacks = %v", settled)
 	}
 	list := registry.List("s")
-	if len(list) != 1 || list[0].Running || list[0].ExitCode == nil {
+	if len(list) != 1 || list[0].Running || list[0].ExitCode != nil || list[0].Activity == nil || *list[0].Activity != *events[1].Activity {
 		t.Fatalf("list = %+v", list)
 	}
 }

@@ -42,6 +42,7 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			t.Fatal("terminal completed before its output drained")
 		default:
 		}
+		reg.Lifecycle.killProcess(proc, TerminationStoppedByUser)
 		proc.screen.Write([]byte("READY\r\n"))
 		close(proc.ptyOutputDone)
 		synctest.Wait()
@@ -49,6 +50,9 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 		case <-proc.done:
 		default:
 			t.Fatal("terminal did not complete after output drained")
+		}
+		if proc.reason != TerminationExited || proc.stopped || proc.exitCode != 0 {
+			t.Fatalf("late stop replaced PTY exit: %q, stopped=%t, status=%d", proc.reason, proc.stopped, proc.exitCode)
 		}
 		if proc.finalScreen == nil || !strings.Contains(strings.Join(proc.finalScreen.Lines, "\n"), "READY") {
 			t.Fatalf("final screen lost terminal output: %+v", proc.finalScreen)

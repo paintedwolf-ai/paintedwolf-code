@@ -547,3 +547,34 @@ func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
 		}
 	}
 }
+
+func TestProgramRunAndStageKeepTheClassifiedOutcomeBesideRawStatus(t *testing.T) {
+	for _, tc := range []struct {
+		state   api.CommandActivityState
+		status  int
+		outcome processruns.Outcome
+	}{
+		{api.CommandActivityStateCompleted, 1, processruns.OutcomeSucceeded},
+		{api.CommandActivityStateFailed, 1, processruns.OutcomeFailed},
+		{api.CommandActivityStateRefused, 0, processruns.OutcomeFailed},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			ledger, registry := newRunLedger(t)
+			handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: runSession, CommandLine: "comparison",
+				Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+					return bgprocess.ProgramJobResult{ExitCode: tc.status, ActivityState: tc.state}, nil
+				},
+			})
+			testutil.FailErr(t, "start job", err)
+			_, _, err = registry.Lifecycle.Wait(t.Context(), runSession, handle)
+			testutil.FailErr(t, "await recorded job", err)
+			snap, err := registry.Snapshot(t.Context(), runSession, handle, 64)
+			testutil.FailErr(t, "read stages", err)
+			if len(ledger.ends) != 1 || ledger.ends[0].Outcome != tc.outcome || ledger.ends[0].ExitCode == nil || *ledger.ends[0].ExitCode != tc.status ||
+				len(snap.Stages) != 1 || snap.Stages[0].Failed != (tc.outcome == processruns.OutcomeFailed) {
+				t.Fatalf("ends=%+v stages=%+v", ledger.ends, snap.Stages)
+			}
+		})
+	}
+}
