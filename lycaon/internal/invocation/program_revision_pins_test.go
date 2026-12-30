@@ -181,8 +181,13 @@ func TestProgramReceiptsPinAWalkAtTheVisitLimit(t *testing.T) {
 	}
 	got, err := f.recorder.RevisionPins(t.Context(), f.session, execution)
 	testutil.FailErr(t, "read every pin", err)
-	if len(got) != maximum || got[0] != pin(0) || got[1500] != pin(1500) || got[maximum-1] != pin(maximum-1) {
-		t.Fatalf("read %d pins", len(got))
+	if len(got) != maximum {
+		t.Fatalf("read %d pins, want %d", len(got), maximum)
+	}
+	for i := range got {
+		if got[i] != pin(i) {
+			t.Fatalf("pin %d = %+v, want %+v", i, got[i], pin(i))
+		}
 	}
 	testutil.FailErr(t, "resubmit a range across a segment edge", f.recorder.RecordRevisionPins(t.Context(), execution, 1020, got[1020:1030]))
 	moved := got[1500]
@@ -200,5 +205,65 @@ func TestProgramReceiptsPinAWalkAtTheVisitLimit(t *testing.T) {
 	testutil.FailErr(t, "corrupt digest", err)
 	if _, err := f.recorder.RevisionPins(t.Context(), f.session, execution); err == nil || !strings.Contains(err.Error(), "digest") {
 		t.Fatalf("corrupt segment read: %v", err)
+	}
+}
+
+func TestProgramReceiptsPreserveSourceIdentityAcrossDirectAndSplitBatches(t *testing.T) {
+	f := newProgramReceiptFixture(t)
+	execution := f.child(t).Invocation().Identity.ExecutionID
+	fixture := revisionPinsFixture()
+	const total = 1024 + (1024 + 300) + (724 + 1024 + 50)
+	want := make([]toolcontract.ExecutionRevision, total)
+	for i := range want {
+		p := fixture[i%len(fixture)]
+		p.RootID = fmt.Sprintf("root-%d", i%5)
+		p.Path = fmt.Sprintf("shared/%03d.txt", i/5)
+		if p.DocumentID != "" {
+			p.DocumentID = fmt.Sprintf("doc-%d", i)
+			p.DocumentRevision = int64(i + 1)
+		}
+		want[i] = p
+	}
+	checkCounts := func(label string, wantRows, wantSegments int) {
+		t.Helper()
+		var rows, segments int
+		testutil.FailErr(t, label+" count rows", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_revision_pins WHERE execution_id=?`, execution).Scan(&rows))
+		testutil.FailErr(t, label+" count segments", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_revision_pin_segments WHERE execution_id=?`, execution).Scan(&segments))
+		if rows != wantRows || segments != wantSegments {
+			t.Fatalf("%s: rows=%d segments=%d, want rows=%d segments=%d", label, rows, segments, wantRows, wantSegments)
+		}
+	}
+
+	// 1. Direct full-segment write when no unsealed rows exist.
+	testutil.FailErr(t, "direct full segment", f.recorder.RecordRevisionPins(t.Context(), execution, 0, want[:1024]))
+	checkCounts("after direct full segment", 0, 1)
+
+	// 2. Mixed direct full-segment write followed by unsealed tail rows.
+	testutil.FailErr(t, "mixed direct and tail", f.recorder.RecordRevisionPins(t.Context(), execution, 1024, want[1024:2348]))
+	checkCounts("after mixed direct and tail", 300, 2)
+
+	// 3. Split write that seals pending rows, writes a direct segment, and leaves a tail.
+	testutil.FailErr(t, "split seal direct and tail", f.recorder.RecordRevisionPins(t.Context(), execution, 2348, want[2348:]))
+	checkCounts("after split seal direct and tail", 50, 4)
+
+	got, err := f.recorder.RevisionPins(t.Context(), f.session, execution)
+	testutil.FailErr(t, "read all direct and split pins", err)
+	if len(got) != len(want) {
+		t.Fatalf("read %d pins, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("pin %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// Resubmitting an identical slice across the direct-segment boundary is idempotent.
+	testutil.FailErr(t, "resubmit across direct segment boundary", f.recorder.RecordRevisionPins(t.Context(), execution, 1020, want[1020:1030]))
+
+	// Changing only RootID inside a directly-written segment must be refused as a conflict.
+	changed := want[500]
+	changed.RootID = "other-root"
+	if err := f.recorder.RecordRevisionPins(t.Context(), execution, 500, []toolcontract.ExecutionRevision{changed}); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("root mismatch in direct segment accepted: %v", err)
 	}
 }
