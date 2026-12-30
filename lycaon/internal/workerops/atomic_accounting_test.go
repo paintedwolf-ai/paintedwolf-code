@@ -278,4 +278,36 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("carried_changes_roll_back_together", func(t *testing.T) {
+		f, signaled := setup(t)
+		f.job(t, "job-2", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+		_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-2"), f.workerID, workerrecords.RoundSpec{
+			JobID: "job-2", ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round 2", err)
+		f.settle(t, "job-2", string(api.CompletionLegStatusComplete), "cp-2")
+
+		errBreak := errors.New("interrupted on target result")
+		_, err = f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{
+			ID: "shelve-carried",
+			Hook: func(context.Context, *sql.Tx, any) error {
+				return errBreak
+			},
+		}, "result-job-2", "hold both for later")
+		if !errors.Is(err, errBreak) {
+			t.Fatalf("Shelve err = %v, want %v", err, errBreak)
+		}
+		if len(*signaled) != 0 {
+			t.Fatalf("signaled after carried rollback = %v, want empty", *signaled)
+		}
+		disps, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
+		testutil.FailErr(t, "dispositions after carried rollback", err)
+		if len(disps) != 0 {
+			t.Fatalf("dispositions after carried rollback = %+v, want empty (carried round must roll back with target)", disps)
+		}
+		if got := unaccounted(t, f); !slices.Equal(got, []string{"job-1", "job-2"}) {
+			t.Fatalf("unaccounted after carried rollback = %v, want [job-1 job-2]", got)
+		}
+	})
 }
