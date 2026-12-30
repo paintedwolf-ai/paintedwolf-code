@@ -193,13 +193,13 @@ func normalizeExecutionIdentity(scannerID string, manifest *api.ScanExecutionMan
 
 type reuseIdentity struct {
 	WorkerSource         *api.ScanWorkerSource `json:"worker_source,omitempty"`
-	BaseSnapshotID       string             `json:"base_snapshot_id"`
-	Categories           []api.ScanCategory `json:"categories"`
-	TargetKind           api.ScanTargetKind `json:"target_kind"`
-	TargetPaths          []string           `json:"target_paths"`
-	DeletedPaths         []string           `json:"deleted_paths"`
-	ExecutionFingerprint string             `json:"execution_fingerprint"`
-	FingerprintScheme    string             `json:"fingerprint_scheme"`
+	BaseSnapshotID       string                `json:"base_snapshot_id"`
+	Categories           []api.ScanCategory    `json:"categories"`
+	TargetKind           api.ScanTargetKind    `json:"target_kind"`
+	TargetPaths          []string              `json:"target_paths"`
+	DeletedPaths         []string              `json:"deleted_paths"`
+	ExecutionFingerprint string                `json:"execution_fingerprint"`
+	FingerprintScheme    string                `json:"fingerprint_scheme"`
 }
 
 func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
@@ -301,7 +301,7 @@ func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSn
 	}
 	return db.New(tx).InsertScanRunFacts(ctx, db.InsertScanRunFactsParams{
 		WorkerSourceJson: worker,
-		ScanID: scan.ID, AssessmentID: scan.AssessmentID, BaseSnapshotID: baseSnapshotID,
+		ScanID:           scan.ID, AssessmentID: scan.AssessmentID, BaseSnapshotID: baseSnapshotID,
 		TargetKind: string(scan.TargetKind), TargetPathsJson: string(pathsJSON),
 		DeletedPathsJson: string(deletedJSON), ExecutionManifestJson: string(manifestJSON),
 		ExecutionFingerprint: scan.ExecutionFingerprint, FingerprintScheme: scan.FingerprintScheme,

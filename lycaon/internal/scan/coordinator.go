@@ -197,7 +197,7 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 	}
 	reuseKey, err := scanReuseKey(api.CodeScan{
 		WorkerSource: req.WorkerSource,
-		ScannerID: scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
+		ScannerID:    scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
 		DeletedPaths: req.DeletedPaths, ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme: api.ScanFingerprintScheme,
 	}, req.BaseSnapshotID)
