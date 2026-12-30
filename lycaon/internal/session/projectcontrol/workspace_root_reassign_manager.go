@@ -2,6 +2,7 @@ package projectcontrol
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -20,13 +21,12 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 		return
 	}
 	if m.processes != nil {
-		sessionIDs := m.projectSessionIDs(ctx, projectID)
 		if len(after) == 0 {
-			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, "", nil, bgprocess.TerminationRootDetached)
+			m.stopLeftoverCommands(ctx, projectID, "")
 		} else if m.projects != nil {
 			if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
 				if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
-					_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached)
+					m.stopLeftoverCommands(ctx, projectID, detached.Path)
 				}
 			}
 		}
@@ -35,7 +35,20 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	if r, err := projectroot.PrimaryRoot(after); err == nil {
 		replacement = r.ID
 	}
-	_ = m.sessionStore.ReassignSessionsWorkspaceRoot(ctx, projectID, detachedRootID, replacement)
+	if err := m.sessionStore.ReassignSessionsWorkspaceRoot(ctx, projectID, detachedRootID, replacement); err != nil {
+		slog.WarnContext(ctx, "retarget chats of a removed folder", "project_id", projectID, "error", err)
+	}
+}
+
+// stopLeftoverCommands stops commands under a folder that is already removed.
+func (m *Service) stopLeftoverCommands(ctx context.Context, projectID, path string) {
+	sessions, err := m.projectSessionIDs(ctx, projectID)
+	if err == nil {
+		err = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, path, nil, bgprocess.TerminationRootDetached)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "stop commands under a removed folder", "project_id", projectID, "error", err)
+	}
 }
 
 // InvalidateSessionWorkspacePaths clears hydrated workspace paths.

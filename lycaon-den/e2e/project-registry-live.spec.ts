@@ -1,7 +1,8 @@
 import { expect } from "@playwright/test";
 import type { ProjectRemovalAssessment, ProjectRemovalResult } from "../src/api/types.ts";
 import {
-  activateProject, apiAttachProjectRoot, apiConfig, apiCreateProjectWithRoot, apiJson, e2eTempDir,
+  activateProject, apiAttachProjectRoot, apiConfig, apiCreateProjectWithRoot, apiJson, apiRemoveProjectFolder,
+  e2eTempDir,
   e2eUniqueLabel, gotoShell, webE2e,
 } from "./helpers.ts";
 
@@ -74,8 +75,7 @@ webE2e("mounted Files follows root attachment, metadata changes, and removal", a
   await tree.getByRole("button", { name: "@reference-café", exact: true }).click();
   await expect(page.getByRole("region", { name: "@reference-café", exact: true })).toContainText("Primary root");
 
-  const removed = await request.delete(rootUrl, { headers });
-  expect(removed.ok(), await removed.text()).toBeTruthy();
+  await apiRemoveProjectFolder(request, project.id, secondary.id);
   await expect(tree.getByRole("button", { name: "@reference-café", exact: true })).toHaveCount(0);
   await expect(tree.getByRole("button", { name: `@${project.roots[0]!.label}`, exact: true })).toBeVisible();
 });

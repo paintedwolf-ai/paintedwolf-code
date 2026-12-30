@@ -57,6 +57,11 @@ def project_removal_request(*, operation_id: str, assessment_token: str) -> dict
     return {"operation_id": operation_id, "assessment_token": assessment_token, "remove_extensions": [], "force": True}
 
 
+def folder_removal_request(*, operation_id: str, root_id: str, force: bool) -> dict[str, Any]:
+    """The same operation as a project removal, with a folder as its subject."""
+    return {**project_removal_request(operation_id=operation_id, assessment_token=""), "root_id": root_id, "force": force}
+
+
 def source_transfer_request(*, operation_id: str, root_id: str, source: str, destination: str) -> dict[str, str]:
     return {"operation_id": operation_id, "root_id": root_id, "from": source, "to": destination}
 

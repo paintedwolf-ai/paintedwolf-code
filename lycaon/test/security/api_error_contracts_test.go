@@ -467,9 +467,10 @@ func apiErrorProjectStateRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 			wantCode:   "no_project_root",
 		},
 		{
-			name:       "unknown project root detach",
-			method:     http.MethodDelete,
-			path:       "/v1/projects/" + project.ID + "/roots/" + unknownUUID,
+			name:       "unknown folder removal",
+			method:     http.MethodPost,
+			path:       "/v1/projects/" + project.ID + "/removals",
+			body:       `{"operation_id":"` + unknownUUID + `","root_id":"` + unknownUUID + `","assessment_token":"","remove_extensions":[],"force":false}`,
 			wantStatus: http.StatusNotFound,
 			wantCode:   "root_not_found",
 		},

@@ -1,8 +1,11 @@
 import { withdrawNotice } from "../../notices/notice-store.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
+import { clientNoticeError } from "../../notices/client-notices.ts";
 import { type ShellProps } from "./shell-scope.ts";
 import { createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
 import { createProjectRemoval } from "./project-removal.ts";
+import { createRemovalOperation } from "./removal-operation.ts";
+import { mergedFilesNotice, removalQuestion } from "./removal-question.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { forgetProjectThumbnail } from "../../home/thumbnail-store.ts";
@@ -13,132 +16,7 @@ import { prepareFilesRootDetach, dropFilesBuffersForRoot } from "../../files/doc
 import { type Project } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { pickProjectFolder } from "../../platform/files/folder.ts";
-import {
-  formatBackgroundCommandWithChat,
-  sameRunningCommandList,
-  type RunningCommandSummary,
-} from "../../session/confirm-chat-delete.ts";
 import { type createProjectsStore } from "../../store/projects-store.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
-
-export function extractRootBusyBackgroundProcesses(
-  details: Record<string, unknown> | undefined,
-): RunningCommandSummary[] {
-  const raw = details?.background_processes;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
-    .map((item) => ({
-      process_id:
-        typeof item.process_id === "string"
-          ? item.process_id
-          : typeof item.handle === "string"
-            ? item.handle
-            : undefined,
-      handle: typeof item.handle === "string" ? item.handle : undefined,
-      session_id: typeof item.session_id === "string" ? item.session_id : undefined,
-      session_title: typeof item.session_title === "string" ? item.session_title : undefined,
-      session_archived: Boolean(item.session_archived),
-      command: typeof item.command === "string" ? item.command : undefined,
-      root_id: typeof item.root_id === "string" ? item.root_id : undefined,
-      ports: Array.isArray(item.ports)
-        ? item.ports.filter((p): p is string => typeof p === "string")
-        : undefined,
-    }));
-}
-
-function extractRootBusyDependentsDigest(
-  details: Record<string, unknown> | undefined,
-): string | undefined {
-  const raw = details?.dependents_digest;
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function extractDependentLabels(
-  details: Record<string, unknown>,
-  key: string,
-  describe: (item: Record<string, unknown>) => string | undefined,
-): string[] {
-  const raw = details[key];
-  if (!Array.isArray(raw)) return [];
-  const labels: string[] = [];
-  for (const item of raw) {
-    if (typeof item !== "object" || item === null) continue;
-    const label = describe(item as Record<string, unknown>);
-    if (label) labels.push(label);
-  }
-  return labels;
-}
-
-export function formatForcedLifecycleMessage(
-  details: Record<string, unknown> | undefined,
-): string {
-  const record = details ?? {};
-  const count = (key: string) => {
-    const value = record[key];
-    return Array.isArray(value) ? value.length : 0;
-  };
-  const bgProcesses = extractRootBusyBackgroundProcesses(record);
-  const documents = extractDependentLabels(record, "documents", (item) =>
-    typeof item.path === "string" && item.path.trim()
-      ? item.path.trim()
-      : typeof item.document_id === "string" && item.document_id.trim()
-        ? item.document_id.trim()
-        : undefined,
-  );
-  const sessions = extractDependentLabels(record, "sessions", (item) =>
-    typeof item.session_id === "string" && item.session_id.trim()
-      ? item.session_id.trim()
-      : undefined,
-  );
-  const workers = extractDependentLabels(record, "workers", (item) =>
-    typeof item.job_id === "string" && item.job_id.trim()
-      ? item.job_id.trim()
-      : undefined,
-  );
-  const overlays = extractDependentLabels(record, "overlays", (item) =>
-    typeof item.overlay_id === "string" && item.overlay_id.trim()
-      ? item.overlay_id.trim()
-      : typeof item.job_id === "string" && item.job_id.trim()
-        ? item.job_id.trim()
-        : undefined,
-  );
-  const parts = [
-    [count("documents"), "open or unsaved file"],
-    [count("sessions"), "active turn"],
-    [count("workers"), "worker"],
-    [count("overlays"), "unmerged worker result"],
-    [bgProcesses.length, "background command"],
-  ]
-    .filter(([amount]) => Number(amount) > 0)
-    .map(([amount, label]) => `${amount} ${label}${amount === 1 ? "" : "s"}`);
-  const blockers = parts.length > 0 ? parts.join(", ") : "in-flight project work";
-  const summary = `${blockers} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
-  const lines = [summary];
-  if (documents.length > 0) {
-    lines.push("Open or unsaved files:", ...documents.map((item) => `• ${item}`));
-  }
-  if (sessions.length > 0) {
-    lines.push("Active turns:", ...sessions.map((item) => `• ${item}`));
-  }
-  if (workers.length > 0) {
-    lines.push("Workers:", ...workers.map((item) => `• ${item}`));
-  }
-  if (overlays.length > 0) {
-    lines.push("Unmerged worker results:", ...overlays.map((item) => `• ${item}`));
-  }
-  if (bgProcesses.length > 0) {
-    lines.push(
-      bgProcesses.length === 1
-        ? "1 background command bound to this folder will stop:"
-        : `${bgProcesses.length} background commands bound to this folder will stop:`,
-      ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
-    );
-  }
-  return lines.join("\n");
-}
 
 export function createProjectLifecycle(options: {
   projects: Pick<ReturnType<typeof createProjectsStore>, "byId" | "upsert" | "applyPatch" | "refreshProject">;
@@ -206,24 +84,6 @@ export function createProjectLifecycle(options: {
 
   const activeProjectRoots = () => options.activeProject()?.roots ?? [];
 
-  function confirmForcedLifecycle(
-    title: string,
-    okLabel: string,
-    error: LycaonApiError,
-    projectId: string,
-  ): Promise<boolean> {
-    const hasBg = extractRootBusyBackgroundProcesses(error.details).length > 0;
-    return confirmDestructive({
-      title,
-      message: formatForcedLifecycleMessage(error.details),
-      okLabel,
-      onOpenRunning:
-        hasBg && options.onOpenRunning
-          ? () => options.onOpenRunning?.(projectId)
-          : undefined,
-    });
-  }
-
   const retryActiveProjectPromotion = async () => {
     const current = options.activeProject();
     const promotion = current?.promotion;
@@ -254,7 +114,7 @@ export function createProjectLifecycle(options: {
   };
 
   let projectRootMutation = Promise.resolve();
-  const mutateProjectRoots = async <T>(operation: () => Promise<T>): Promise<T> => {
+  const mutateProjectRoots = async <T>(operation: () => Promise<T>) => {
     const pending = projectRootMutation.then(operation, operation);
     projectRootMutation = pending.then(
       () => undefined,
@@ -308,65 +168,39 @@ export function createProjectLifecycle(options: {
     }
   };
 
+  const removeFolder = createRemovalOperation({ confirm: confirmDestructive, exclusive: mutateProjectRoots });
+
   async function detachProjectRoot(projectId: string, rootId: string) {
     const client = getLycaonClient();
     if (!client) return;
     await prepareFilesRootDetach(projectId, rootId);
-    try {
-      await mutateProjectRoots(() =>
-        client.detachProjectRoot(projectId, rootId),
-      );
-    } catch (err) {
-      if (!(err instanceof LycaonApiError) || err.code !== API_ERROR_CODE.ROOT_BUSY) throw err;
-      let busyError: LycaonApiError = err;
-      for (;;) {
-        if (!(await confirmForcedLifecycle("Remove folder", "Remove anyway", busyError, projectId))) {
-          return;
-        }
-        if (typeof client.listProjectBackgroundProcesses === "function") {
-          const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
-          const resp = await client.listProjectBackgroundProcesses(projectId);
-          const liveForRoot = (resp.processes ?? []).filter(
-            (p) =>
-              p.running &&
-              (p.root_id === rootId ||
-                currentBg.some((c) => (c.process_id ?? c.handle) === p.process_id)),
-          );
-          if (!sameRunningCommandList(currentBg, liveForRoot)) {
-            try {
-              await mutateProjectRoots(() =>
-                client.detachProjectRoot(projectId, rootId),
-              );
-              break;
-            } catch (refreshErr) {
-              if (refreshErr instanceof LycaonApiError && refreshErr.code === API_ERROR_CODE.ROOT_BUSY) {
-                busyError = refreshErr;
-                continue;
-              }
-              throw refreshErr;
-            }
-          }
-        }
-        const dependentsDigest = extractRootBusyDependentsDigest(busyError.details);
-        if (!dependentsDigest) {
-          throw busyError;
-        }
-        try {
-          await mutateProjectRoots(() =>
-            client.detachProjectRoot(projectId, rootId, { force: true, dependentsDigest }),
-          );
-          break;
-        } catch (forceErr) {
-          if (forceErr instanceof LycaonApiError && forceErr.code === API_ERROR_CODE.ROOT_BUSY) {
-            busyError = forceErr;
-            continue;
-          }
-          throw forceErr;
-        }
-      }
+    const settled = await removeFolder(client, {
+      projectId,
+      target: { kind: "folder", rootId },
+      begin: async () => ({ assessment_token: "", remove_extensions: [], force: false }),
+      question: (result, commands, kept) => ({
+        ...removalQuestion("folder", result, commands, kept),
+        onOpenRunning: commands.length > 0 && options.onOpenRunning ? () => options.onOpenRunning?.(projectId) : undefined,
+      }),
+      // A command in a folder inside this one is listed under the inner folder.
+      owns: (command, shown) =>
+        command.root_id === rootId || shown.some((other) => (other.process_id ?? other.handle) === command.process_id),
+      unconfirmed: "folder_removal_unconfirmed",
+    });
+    if (!settled) return;
+    const { result, told } = settled;
+    const mergedFiles = mergedFilesNotice(result.merged_files, told);
+    if (mergedFiles) noticeReporterFor(APP_SCOPE).publish(mergedFiles);
+    if (result.root_state === "unknown") throw clientNoticeError("folder_removal_unconfirmed");
+    if (result.root_state !== "removed") {
+      throw new LycaonApiError(result.reason, undefined, result.failure_code as LycaonApiError["code"], {
+        title: CLIENT_NOTICES.folder_removal_incomplete.title,
+      });
     }
     dropFilesBuffersForRoot(projectId, rootId);
-    await options.projects.refreshProject(projectId).catch(() => undefined);
+    // The host's project event brings the same row when this read fails.
+    const project = await client.getProject(projectId).catch(() => null);
+    if (project) options.projects.upsert(project);
   }
 
   return {

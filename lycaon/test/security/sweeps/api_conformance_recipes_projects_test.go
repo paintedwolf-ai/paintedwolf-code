@@ -49,15 +49,6 @@ var projectRecipes = map[string]successRecipe{
 		}
 		return projectRecipeJSON(map[string]string{"root_id": rootID}, nil, map[string]any{"label": "conformance-renamed"})
 	}},
-	// The fixture's own root carries every other probe, so only an attached
-	// second root is detached.
-	"detachProjectRoot": {prepare: func(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
-		rootID, err := projectRecipeAttachedRoot(ctx, s)
-		if err != nil {
-			return successInputs{}, err
-		}
-		return successInputs{params: map[string]string{"root_id": rootID}}, nil
-	}},
 
 	"checkoutGit": {prepare: func(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 		repoID, err := projectRecipeGitRepo(ctx, s)

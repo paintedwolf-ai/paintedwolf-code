@@ -5,6 +5,7 @@ context_schema:
     - background_processes
     - dependents_digest
     - documents
+    - merged_files
     - overlays
     - sessions
     - workers

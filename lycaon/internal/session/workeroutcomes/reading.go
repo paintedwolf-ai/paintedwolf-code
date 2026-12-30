@@ -196,10 +196,7 @@ func readParentOnce(
 			ctx,
 			projectID,
 			parentID,
-			api.WorkerStatusPending,
-			api.WorkerStatusRunning,
-			api.WorkerStatusWaiting,
-			api.WorkerStatusHeld,
+			api.WorkerStatusUnsettledValues()...,
 		)
 		if err != nil {
 			return unknownReadFailed(projectID, parentID, "list active worker jobs", err)

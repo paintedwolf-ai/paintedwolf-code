@@ -43,8 +43,8 @@ func (b *serveBuilder) wireScan() error {
 		},
 	}
 	b.sessions.Manager.SetScanGuidance(b.scanning.Guidance)
-	if b.worker.merge != nil {
-		b.worker.merge.Scans = b.scanning.Cadence
+	if b.workerRuntime.Merge != nil {
+		b.workerRuntime.Merge.Scans = b.scanning.Cadence
 	}
 	roots := scanRoots{projects: b.storage.Projects, manager: b.sessions.Manager, host: b.execution.Host}
 	if b.storage.Sessions != nil {

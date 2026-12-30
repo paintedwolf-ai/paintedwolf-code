@@ -41,7 +41,6 @@ type gitRuntime struct {
 
 type workerCoordination struct {
 	cfg            worker.WorkersConfig
-	merge          *worker.MergeService
 	poller         *worker.LocalWorkerPoller
 	harnessWorkers *harnessfixture.Workers
 }

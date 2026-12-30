@@ -91,6 +91,14 @@ func (s *SQLStore) ReclaimExpiredMergeApply(ctx context.Context, jobID string) (
 	return token, true, nil
 }
 
+// MergeApplyLapsed reports whether ReclaimExpiredMergeApply would take the job.
+func (s *SQLStore) MergeApplyLapsed(ctx context.Context, jobID string) (bool, error) {
+	n, err := s.queries.CountLapsedWorkerJobMergeApply(ctx, db.CountLapsedWorkerJobMergeApplyParams{
+		ID: strings.TrimSpace(jobID), ExpiredBefore: db.NullString(timelayout.Format(time.Now().UTC())),
+	})
+	return n > 0, err
+}
+
 // ListMergeApplying returns job ids whose merge status is applying.
 func (s *SQLStore) ListMergeApplying(ctx context.Context) ([]string, error) {
 	return s.queries.ListMergeApplyingWorkerJobIDs(ctx)

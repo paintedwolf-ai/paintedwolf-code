@@ -28,6 +28,7 @@ type Runtime struct {
 	Promotions      *worker.PromotionStore
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
+	Merge           *worker.MergeService
 	Workspace       *workspace.Manager
 	Incarnations    *branchgen.Registry
 	Recovery        *recovery.Coordinator

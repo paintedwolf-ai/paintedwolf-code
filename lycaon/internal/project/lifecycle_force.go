@@ -4,8 +4,8 @@ import "context"
 
 type lifecycleForceKey struct{}
 
-// WithForcedLifecycle marks a lifecycle call whose dependents were explicitly
-// inventoried, canceled, and drained by the API boundary.
+// WithForcedLifecycle marks a removal the person confirmed, whose work the API
+// boundary has already ended. It discards unsaved edits.
 func WithForcedLifecycle(ctx context.Context) context.Context {
 	return context.WithValue(ctx, lifecycleForceKey{}, true)
 }

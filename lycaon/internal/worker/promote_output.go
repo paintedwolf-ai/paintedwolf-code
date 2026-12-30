@@ -136,110 +136,6 @@ func allOverlapJobIDs(assessment PromoteAssessment) []string {
 	return idset.UnionSorted(unionOverlapJobIDs(assessment.Conflicts), assessment.OverlapJobIDs)
 }
 
-// RejectOverlay closes an overlay and orphans its stacked children.
-func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
-	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	overlayID = strings.TrimSpace(overlayID)
-	if overlayID == "" {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
-	}
-	if s == nil || s.Queue == nil {
-		return api.OverlayRejectOutcome{}, fmt.Errorf("merge service not configured")
-	}
-	task, ok := s.Queue.Get(overlayID)
-	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
-	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
-	if err != nil {
-		return api.OverlayRejectOutcome{}, fmt.Errorf("acquire promote lock: %w", err)
-	}
-	defer lock.release()
-	task, ok = s.Queue.Get(overlayID)
-	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
-	}
-	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": overlayID})
-	}
-	if !task.MergeStatus.IsUnclaimed() {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
-			"job_id": overlayID, "merge_status": string(task.MergeStatus),
-		})
-	}
-	var later []string
-	if s.Store != nil {
-		pending, working, err := s.Store.LaterRounds(ctx, overlayID)
-		if err != nil {
-			return api.OverlayRejectOutcome{}, err
-		}
-		if working {
-			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayRejectWorkerWorking, map[string]any{"job_id": overlayID})
-		}
-		later = pending
-	}
-	out := api.OverlayRejectOutcome{
-		OverlayID: overlayID,
-		Reason:    strings.TrimSpace(reason),
-	}
-	children, err := s.childOverlaysOf(ctx, sessionID, overlayID)
-	if err != nil {
-		return out, err
-	}
-	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected}}
-	seen := map[string]bool{overlayID: true}
-	// Later rounds of the worker carried these changes in its lane.
-	for _, id := range later {
-		seen[id] = true
-		updates = append(updates, MergeStatusUpdate{JobID: id, Status: api.WorkerMergeStatusRejected})
-		out.Later = append(out.Later, id)
-	}
-	for _, child := range children {
-		if seen[child.ID] {
-			continue
-		}
-		seen[child.ID] = true
-		updates = append(updates, MergeStatusUpdate{JobID: child.ID, Status: api.WorkerMergeStatusOrphaned})
-		out.Orphaned = append(out.Orphaned, child.ID)
-	}
-	if s.Store != nil {
-		commitCtx, cancel := promoteCleanupContext(ctx)
-		err := s.Store.SetMergeStatuses(commitCtx, updates)
-		cancel()
-		if err != nil {
-			return api.OverlayRejectOutcome{}, fmt.Errorf("persist rejected overlay tree: %w", err)
-		}
-	}
-	for _, update := range updates {
-		s.reviews.replace(update.JobID, nil, nil)
-	}
-	s.clearReconcilePaths(sessionID)
-	for _, update := range updates {
-		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
-			out.CleanupPending = true
-		}
-	}
-	if s.Coord != nil {
-		_ = s.Coord.ReleaseReservations(ctx, sessionID, overlayID)
-		for _, childID := range out.Orphaned {
-			_ = s.Coord.ReleaseReservations(ctx, sessionID, childID)
-		}
-	}
-	sort.Strings(out.Orphaned)
-	if s.Accounted != nil {
-		var accounted []string
-		for _, update := range updates {
-			if update.Status == api.WorkerMergeStatusRejected {
-				accounted = append(accounted, update.JobID)
-			}
-		}
-		if len(accounted) > 0 {
-			s.Accounted(sessionID, accounted)
-		}
-	}
-	return out, nil
-}
-
 // RebaseChildren assesses stacked children against the promoted primary.
 func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
@@ -322,7 +218,8 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 }
 
 func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {
-	if s == nil || s.Sessions == nil {
+	// The changes of a deleted chat have no list; each of them is closed by itself.
+	if s == nil || s.Sessions == nil || sessionID == "" {
 		return nil, nil
 	}
 	all, err := s.Sessions.ListLiveOverlaysForSession(ctx, sessionID)
