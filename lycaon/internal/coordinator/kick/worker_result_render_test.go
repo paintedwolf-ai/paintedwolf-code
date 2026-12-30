@@ -48,12 +48,10 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 	testutil.FailErr(t, "NewReader withoutNamed", err)
 	shapes := map[string]map[string]any{
 		"changed": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-1",
-			"changed": []string{"src/a.go"}, "changed_omitted": 2, "not_applied": []string(nil)},
+			"changed": []string{"src/a.go"}, "changed_omitted": 2},
 		"no changes": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-2",
-			"changed": []string(nil), "not_applied": []string(nil)},
-		"missed instruction": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-3",
-			"changed": []string{"src/b.go"}, "not_applied": []string{"queued note"}},
-		"no result": {"worker": "fixer", "leg_status": "failed", "changed": []string(nil), "not_applied": []string(nil)},
+			"changed": []string(nil)},
+		"no result": {"worker": "fixer", "leg_status": "failed", "changed": []string(nil)},
 	}
 	for name, notice := range shapes {
 		for _, offered := range []bool{true, false} {
@@ -76,11 +74,6 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 			for _, p := range notice["changed"].([]string) {
 				if !strings.Contains(out, "`"+p+"`") {
 					t.Fatalf("%s: missing changed path %q\n%s", name, p, out)
-				}
-			}
-			for _, m := range notice["not_applied"].([]string) {
-				if !strings.Contains(out, m) {
-					t.Fatalf("%s: missing instruction %q\n%s", name, m, out)
 				}
 			}
 			if !offered {

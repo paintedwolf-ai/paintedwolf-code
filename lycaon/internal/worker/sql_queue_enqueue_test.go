@@ -47,7 +47,7 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 		t.Fatal("Enqueue returned empty job id")
 	}
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("committed enqueue did not wake the local claimer")
 	}
@@ -98,7 +98,7 @@ func TestSQLQueuePublishEnqueuedWakesClaimer(t *testing.T) {
 	q := NewSQLServices(sqlDB, 1).Queue
 	q.PublishEnqueued(t.Context(), "job-1")
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("published enqueue did not wake the claimer")
 	}

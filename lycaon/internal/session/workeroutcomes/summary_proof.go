@@ -44,6 +44,12 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 			err = workercompletion.ErrNoSettledObservation
 		}
 	}
+	if report := unsavedChanges(task); report != nil {
+		// The branch is gone or cannot be used, so its result says what changed.
+		proof.ChangedPaths, proof.Changed, proof.WorkspaceDirty = report.ChangedPaths, report.Changed, report.WorkspaceDirty
+		proof.ChangesInRecoveryFolder, proof.ChangesInWorkspace = report.ChangesInRecoveryFolder, report.ChangesInWorkspace != ""
+		return proof.WithSettledChecks(report), workercompletion.WorkspaceChangeObservation{Paths: report.ChangedPaths}
+	}
 	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)
 	return proof.WithSettledChecks(report), observation
 }
@@ -67,4 +73,15 @@ func (m *Summaries) validationProof(ctx context.Context, task *api.WorkerTask, m
 		return proof, observation
 	}
 	return proof.WithJobSourceRuns(task.ID, messages, runs), observation
+}
+
+// unsavedChanges returns the report of a round whose changes are not in its result, or nil.
+func unsavedChanges(task *api.WorkerTask) *api.WorkerChangeReport {
+	if task == nil || task.Result == nil || task.Result.ChangeReport == nil {
+		return nil
+	}
+	if report := task.Result.ChangeReport; report.ChangesInRecoveryFolder || report.ChangesInWorkspace != "" {
+		return report
+	}
+	return nil
 }

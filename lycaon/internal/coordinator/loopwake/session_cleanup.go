@@ -34,7 +34,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	if stopped {
 		cause = "session stop"
 	}
-	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "canceled", cause)
+	l.Subscriptions.retireWaits(ctx, sessionID, "canceled", cause)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
 	l.Turns.cancelAndDrainAsyncTurns(sessionID)
 	l.Waits.ForgetSession(ctx, sessionID)
@@ -43,7 +43,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	l.Admission.ForgetSession(sessionID)
 	l.Observations.ForgetSession(sessionID)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
-	l.Deliveries.TakeEndedWaits(ctx, sessionID)
+	l.Deliveries.forgetEndedWaits(sessionID)
 	if stopped {
 		l.Outcomes.Stop(sessionID)
 	} else {

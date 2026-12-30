@@ -43,6 +43,11 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
+	// LaneLost reports a held lane whose tree is gone and that nothing can
+	// rebuild, as a mounted one stopped before it published is. LaneStart is
+	// the checkpoint its branch records it was prepared from.
+	LaneLost  bool
+	LaneStart string
 	// BaseCheckpoint is the sealed checkpoint a stacked worker starts on.
 	BaseCheckpoint string
 	// LastChange is the fate of the latest settled result that has changes;
@@ -50,7 +55,7 @@ type Facts struct {
 	LastChange   ChangeState
 	LastResultID string
 	// PriorCheckpoint is what the lane held before a rejected result: the
-	// nearest earlier unlanded result, else a stacked worker's base. Empty
+	// nearest earlier unlanded result, else what the lane started from. Empty
 	// means current source.
 	PriorCheckpoint string
 	// PromotionUnsettled reports a landing that is applying or failed
@@ -92,7 +97,7 @@ func Select(f Facts) Selection {
 	switch f.LastChange {
 	case ChangeLanded:
 		if f.RefreshDone {
-			return Selection{Action: ActionKeep}
+			return keepLane(f)
 		}
 		return Selection{Action: ActionRefresh}
 	case ChangeRejected:
@@ -100,8 +105,17 @@ func Select(f Facts) Selection {
 	case ChangeNone, ChangeShelved:
 		// Corrections, shelved changes, a zero-edit or failed round that
 		// recovered: the lane keeps its work.
-		return Selection{Action: ActionKeep}
+		return keepLane(f)
 	default:
 		return Selection{Action: ActionHold, Hold: HoldRecovery}
 	}
+}
+
+// keepLane reuses the lane. A lost one held no work, so it starts again from
+// where it started.
+func keepLane(f Facts) Selection {
+	if f.LaneLost {
+		return Selection{Action: ActionPrepare, FromCheckpoint: f.LaneStart}
+	}
+	return Selection{Action: ActionKeep}
 }

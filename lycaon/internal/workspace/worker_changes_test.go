@@ -157,10 +157,8 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	consumer.RegisterBranchEngine(cleanRoot, eng)
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
 
-	sharedBranchViews.Store(cleanRoot, branchViewState{
-		views: []*adapter.PreparedView{{ViewID: "view-layered-changes", Core: core}},
-	})
-	t.Cleanup(func() { sharedBranchViews.Delete(cleanRoot) })
+	manager := NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), Filesystem{})
+	manager.recordBranchViews(cleanRoot, WorkspaceStrategySelection{}, &adapter.PreparedView{ViewID: "view-layered-changes", Core: core})
 
 	// Perform layered mutations: added, modified, deleted (base), ephemeral create+delete, renamed, and directory.
 	added := []string{"added.txt", " ", "z", " z", "z "}

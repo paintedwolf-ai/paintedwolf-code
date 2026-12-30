@@ -5,7 +5,7 @@ import type { WorkerWorkspaceDescriptor } from "../../api/types.ts";
 import { createWorkerJobWorkspace } from "./worker-job-workspace.ts";
 
 const descriptor = (incarnation?: string): WorkerWorkspaceDescriptor => ({
-  workspace_key: "key-1", label: "worker-1", binding_job_id: "job-1", state: "ready", roots: [],
+  workspace_key: "key-1", label: "worker-1", preparation: 1, binding_job_id: "job-1", state: "ready", roots: [],
   ...(incarnation ? { incarnation } : {}),
 });
 

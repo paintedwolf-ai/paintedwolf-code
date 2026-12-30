@@ -3,13 +3,15 @@ package worker
 import (
 	"context"
 	"fmt"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromotionStore persists leased promotion outcomes and announces committed changes.
 type PromotionStore struct {
 	store    *SQLStore
 	changes  *jobChanges
-	runnable *runnableSignal
+	runnable *wakeSignal
 }
 
 // BeginMergeApply atomically leases a pending branch for apply.
@@ -37,7 +39,7 @@ func (p *PromotionStore) ReleaseMergeApply(ctx context.Context, jobID, claimToke
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }
 
@@ -65,6 +67,19 @@ func (p *PromotionStore) ListMergeApplying(ctx context.Context) ([]string, error
 	return p.store.ListMergeApplying(ctx)
 }
 
+// SetMergeStatus records coordinator merge state for a worker branch.
+func (p *PromotionStore) SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error {
+	if p == nil || p.store == nil {
+		return fmt.Errorf("promotion store not configured")
+	}
+	if err := p.store.SetMergeStatus(ctx, jobID, status); err != nil {
+		return err
+	}
+	p.changes.byID(ctx, jobID)
+	p.runnable.raise()
+	return nil
+}
+
 // SetMergeStatuses records a related set of coordinator merge transitions atomically.
 func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error {
 	if p == nil || p.store == nil {
@@ -73,7 +88,7 @@ func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeSt
 	if err := p.store.SetMergeStatuses(ctx, updates); err != nil {
 		return err
 	}
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	for _, update := range updates {
 		p.changes.byID(ctx, update.JobID)
 	}
@@ -88,6 +103,15 @@ func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]strin
 	return p.store.LaterRounds(ctx, jobID)
 }
 
+// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
+// or orphaned result in sessionID.
+func (p *PromotionStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
+	if p == nil || p.store == nil {
+		return "", false, fmt.Errorf("promotion store not configured")
+	}
+	return p.store.RejectedCheckpointAncestor(ctx, sessionID, checkpointID)
+}
+
 // CommitPromotion finalizes one landed promotion under its lease.
 func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	if p == nil || p.store == nil {
@@ -97,22 +121,22 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	for _, update := range commit.ChildStatuses {
 		p.changes.byID(ctx, update.JobID)
 	}
 	return nil
 }
 
-// ReleaseDisposedBranch retires a verified result before removing its last copy.
-func (p *PromotionStore) ReleaseDisposedBranch(ctx context.Context, jobID string, manager WorkerWorkspaceManager) error {
+// ClearWorkerWorkspace clears branch metadata after merge or abort.
+func (p *PromotionStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error {
 	if p == nil || p.store == nil {
 		return fmt.Errorf("promotion store not configured")
 	}
-	if _, err := p.store.releaseBranch(ctx, jobID, false, manager); err != nil {
+	if err := p.store.ClearWorkerWorkspace(ctx, jobID); err != nil {
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }

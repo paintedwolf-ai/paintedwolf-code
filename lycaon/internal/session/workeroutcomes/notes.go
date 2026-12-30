@@ -22,6 +22,13 @@ type FindingHistory interface {
 type TaskReader interface {
 	Get(string) (*api.WorkerTask, bool)
 }
+
+// JobReader reads one job. An error says that the job could not be read;
+// false without an error says that there is none.
+type JobReader interface {
+	TaskReader
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+}
 type PeerNotes interface {
 	RecentForRoot(string, int) []inject.SiblingNote
 }

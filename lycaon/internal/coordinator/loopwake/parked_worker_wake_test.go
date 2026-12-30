@@ -18,7 +18,9 @@ func TestParkedWorkerWaitSurvivesUndeliveredWorkflowWake(t *testing.T) {
 	loop, store, reg := completionWaitFixture(t)
 	deps := loopDepsSnapshotForTest(loop)
 	deps.ParentWorkerReading = busyParentReading
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	var resumes atomic.Int32
 	deps.RunWaitResume = func(_ context.Context, _ string, d WaitDelivery) (*promptresult.Result, error) {
 		if d.Condition.Kind != "timer" {

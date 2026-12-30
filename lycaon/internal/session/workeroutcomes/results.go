@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -195,7 +196,7 @@ func (m *Results) ReadTask(ctx context.Context, jobID string) (SummaryInput, boo
 	}
 	task, ok, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return SummaryInput{}, false, err
+		return SummaryInput{}, false, fmt.Errorf("read worker job %s: %w", jobID, err)
 	}
 	if !ok || task == nil {
 		return SummaryInput{}, false, nil
@@ -210,6 +211,9 @@ func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
+		WorkerRecordID:  task.WorkerRecordID,
+		Round:           task.Round,
+		ResultHandle:    task.ResultHandle,
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
@@ -217,6 +221,9 @@ func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 	}
 	if task.Result != nil {
 		out.ChangeReport = task.Result.ChangeReport
+		out.NextRound = task.Result.NextRound
+		out.NextRefused = task.Result.NextRefused
+		out.Provenance = task.Result.Provenance
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)

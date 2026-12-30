@@ -72,6 +72,13 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
 		return nil, err
 	}
+	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
+		status := api.WorkerMergeStatus(ms)
+		if err := api.ValidateWorkerMergeStatus(status); err != nil {
+			return nil, fmt.Errorf("worker job %s: %w: %w", r.ID, db.ErrDamaged, err)
+		}
+		task.MergeStatus = status
+	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
 	}
@@ -161,7 +168,15 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			task.Error = task.Failure.Message
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
-		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
+		task.Dependencies = append(task.Dependencies, api.WorkerDependency{
+			WorkerID: row.ID,
+			State: api.WorkerAssignmentState(api.WorkerAssignmentFacts{
+				LatestJob:            &upstream,
+				LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+				HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+				LatestChangedState:   row.LatestChangedState,
+			}),
+		})
 	}
 	return nil
 }
@@ -176,6 +191,17 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		if (round.NextRound.Valid && round.NextRound.Int64 > 0) || round.NextRefused != "" {
+			if task.Result == nil {
+				task.Result = &api.WorkerResult{}
+			}
+			if round.NextRound.Valid && round.NextRound.Int64 > 0 {
+				task.Result.NextRound = int(round.NextRound.Int64)
+			}
+			if round.NextRefused != "" {
+				task.Result.NextRefused = api.WorkerRoundNextRefused(round.NextRefused)
+			}
+		}
 		loadedRound = &workerrecords.Round{
 			WorkerID:      round.WorkerRecordID,
 			Ordinal:       round.Ordinal,

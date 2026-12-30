@@ -181,7 +181,7 @@ type ChildDecisions interface {
 }
 
 // WorkerReadiness reports whether a worker's lane or latest landing requires recovery.
-type WorkerReadiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
+type WorkerReadiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error)
 
 // WorkerFactsPort supplies the durable worker records, decision, approval, and
 // recovery facts for parent-scoped reading without coupling workeroutcomes to
@@ -190,7 +190,7 @@ type WorkerFactsPort struct {
 	Records      *workerrecords.Store
 	Decisions    ChildDecisions
 	Readiness    WorkerReadiness
-	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	ApprovalWait func(ctx context.Context, childSessionID string) (bool, error)
 	// RoundByJob overrides Records.RoundByJob when set (used by tests to inject lookup errors).
 	RoundByJob func(ctx context.Context, jobID string) (workerrecords.Round, bool, error)
 }

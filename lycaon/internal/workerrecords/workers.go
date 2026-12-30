@@ -22,6 +22,10 @@ const (
 	ScopeWrite = "write"
 )
 
+// DefaultResultsAhead is the default bound on unhandled results a worker may
+// deliver before automatic continuation stops with results_waiting.
+const DefaultResultsAhead int64 = 8
+
 const maxNameLen = 64
 
 // Worker is one stored worker.
@@ -48,6 +52,7 @@ type Worker struct {
 	ClosedReason      string                `json:"closed_reason,omitempty"`
 	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
+	ResultsAhead      int64                 `json:"results_ahead"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
@@ -62,7 +67,8 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		ResultsAhead: w.ResultsAhead,
+		CreatedAt:    w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
@@ -84,6 +90,9 @@ type WorkerSpec struct {
 	BlueprintRevision string                `json:"blueprint_revision,omitempty"`
 	BaseSHA           string                `json:"base_sha,omitempty"`
 	Files             []string              `json:"files,omitempty"`
+	// ResultsAhead sets how many unhandled results the worker may deliver
+	// before automatic continuation stops; nil defaults to DefaultResultsAhead.
+	ResultsAhead *int64 `json:"results_ahead,omitempty"`
 }
 
 // WorkerReceipt names the worker an operation created.
@@ -133,6 +142,10 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 	if err != nil {
 		return WorkerReceipt{}, err
 	}
+	resultsAhead := DefaultResultsAhead
+	if spec.ResultsAhead != nil {
+		resultsAhead = *spec.ResultsAhead
+	}
 	if err := q.InsertWorker(ctx, db.InsertWorkerParams{
 		ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
 		AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
@@ -141,7 +154,7 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 		WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
 		BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
 		FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
-		OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
+		ResultsAhead: resultsAhead, OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		return WorkerReceipt{}, err
 	}
@@ -175,6 +188,8 @@ func validateSpec(spec WorkerSpec) error {
 		return ErrInvalidAgent
 	case !api.TaskScopeMode(spec.ScopeMode).Valid():
 		return ErrInvalidScope
+	case spec.ResultsAhead != nil && *spec.ResultsAhead < 0:
+		return ErrInvalidResultsAhead
 	case spec.LegID != "" && spec.DelegationID == "":
 		return ErrBindingInvalid
 	case spec.WorkflowRunID == "" && spec.WorkflowPhase != "":
@@ -398,6 +413,9 @@ func closeWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor,
 	if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
 		return CloseReceipt{}, err
 	}
+	if _, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: actor.PrincipalID, ClosedAt: nullString(now), WorkerID: w.ID}); err != nil {
+		return CloseReceipt{}, err
+	}
 	return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 }
 
@@ -474,6 +492,41 @@ func setCharterRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 		return Worker{}, err
 	}
 	return workerFromRow(w), nil
+}
+
+// ResultsAheadReceipt confirms an updated results_ahead bound on a worker.
+type ResultsAheadReceipt struct {
+	WorkerID     string `json:"worker_id"`
+	Name         string `json:"name"`
+	ResultsAhead int64  `json:"results_ahead"`
+}
+
+// SetResultsAhead updates a worker's results_ahead bound in any worker state.
+// It sends no message, starts and stops no round, and accounts for nothing.
+func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerID string, resultsAhead int64) (ResultsAheadReceipt, error) {
+	if resultsAhead < 0 {
+		return ResultsAheadReceipt{}, ErrInvalidResultsAhead
+	}
+	return run(ctx, s, actor, op, "set_results_ahead", []any{workerID, resultsAhead}, func(q *db.Queries, _ *sql.Tx) (ResultsAheadReceipt, error) {
+		w, err := coordinatorWorkerAnyState(ctx, q, actor, workerID)
+		if err != nil {
+			return ResultsAheadReceipt{}, err
+		}
+		if _, err := q.SetWorkerResultsAhead(ctx, db.SetWorkerResultsAheadParams{
+			ResultsAhead: resultsAhead,
+			UpdatedAt:    s.stamp(),
+			ID:           w.ID,
+		}); err != nil {
+			return ResultsAheadReceipt{}, err
+		}
+		return ResultsAheadReceipt{WorkerID: w.ID, Name: w.Name, ResultsAhead: resultsAhead}, nil
+	})
+}
+
+// OpenLaneRoots lists the current lane of every open worker, for the host
+// paths that keep branch trees on disk.
+func (s *Store) OpenLaneRoots(ctx context.Context) ([]string, error) {
+	return s.q.ListOpenWorkerLaneRefs(ctx)
 }
 
 // ByWorkflowRun lists all workers bound to runID in creation order.
@@ -631,6 +684,11 @@ func normalizeCharter(charter api.WorkerTaskCharter) api.WorkerTaskCharter {
 	charter.DoneWhen = trimStringSlice(charter.DoneWhen)
 	charter.ContextRefs = trimStringSlice(charter.ContextRefs)
 	charter.SharedContext = strings.TrimSpace(charter.SharedContext)
+	if charter.Supplement != nil {
+		supp := normalizeCharter(*charter.Supplement)
+		supp.Supplement = nil
+		charter.Supplement = &supp
+	}
 	return charter
 }
 

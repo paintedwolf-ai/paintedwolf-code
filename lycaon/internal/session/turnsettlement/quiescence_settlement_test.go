@@ -60,7 +60,7 @@ type quiescenceHarness struct {
 func newQuiescenceHarness(
 	t *testing.T,
 	prog progress.Snapshot,
-	actionable func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason,
+	actionable func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error),
 	runPrompt func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error),
 ) *quiescenceHarness {
 	t.Helper()
@@ -202,8 +202,8 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterDeferredRegistration(t *testing
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			promptCalls.Add(1)
@@ -254,8 +254,8 @@ func TestQuiescenceSettlement_StaleWakeDropsWhilePromptLockHeldBeforeDrain(t *te
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			promptCalls.Add(1)
@@ -317,8 +317,8 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterClassificationBeforeRegistratio
 	h = newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			promptCalls.Add(1)
@@ -389,8 +389,8 @@ func TestQuiescenceSettlement_RealSuccessorTakesOwnershipWithoutPrematureIdle(t 
 	h = newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return ""
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return "", nil
 		},
 		func(runCtx context.Context, _ loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			promptCalls.Add(1)
@@ -452,8 +452,8 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 	h = newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			h.svc.Begin(h.sess.ID)
@@ -512,8 +512,8 @@ func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *t
 			h = newQuiescenceHarness(
 				t,
 				openSnap,
-				func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-					return api.WakeReasonNonActionable
+				func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+					return api.WakeReasonNonActionable, nil
 				},
 				func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 					if in.Wake != anchor.LoopWake {
@@ -573,8 +573,8 @@ func TestQuiescenceSettlement_ContendedOnLoopQuiescentDuringSettlePendingHandoff
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			return &promptresult.Result{}, nil
@@ -704,8 +704,8 @@ func TestQuiescenceSettlement_CompletedWorkflowWithArmedLeaseDoesNotSpin(t *test
 	h := newQuiescenceHarness(
 		t,
 		doneSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
+		func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+			return api.WakeReasonNonActionable, nil
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			return &promptresult.Result{}, nil

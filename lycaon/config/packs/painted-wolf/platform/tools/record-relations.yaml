@@ -368,6 +368,8 @@ relations:
     completeness: delivery_only
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
+      - { field: worker.workerHistoryRound.operations, drop: unhomed }
+      - { field: worker.workerHistoryMessage.reply_state, drop: derived }
   worker_reports:
     database: records
     kind: coordination

@@ -3,6 +3,7 @@ package transcript
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -23,6 +24,25 @@ func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(
 			return stamped, commit(tx)
 		})
 	})
+}
+
+// AppendOnce appends a message whose ID names what it carries. Appending it
+// again succeeds if the chat holds that same message, and is refused if it
+// holds another one under the ID.
+func (m *Service) AppendOnce(ctx context.Context, sessionID string, msg api.Message) error {
+	err := m.Append(ctx, sessionID, msg)
+	if !errors.Is(err, store.ErrDuplicateMessageID) {
+		return err
+	}
+	stored, readErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID)
+	if readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	if stored.Role != msg.Role || stored.Kind != msg.Kind || stored.HostSignalID != msg.HostSignalID ||
+		stored.Content != m.ScreenSessionText(ctx, sessionID, msg.Content) {
+		return fmt.Errorf("a different message is stored: %w", err)
+	}
+	return nil
 }
 
 func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {

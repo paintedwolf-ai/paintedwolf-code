@@ -61,6 +61,9 @@ type mutableCycleState struct{ state surface.ImplementSessionState }
 func (m *mutableCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return m.state
 }
+func (m *mutableCycleState) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
+}
 
 type mutableDecisions struct {
 	pending bool
@@ -136,7 +139,6 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 								"disposition":   liveDisp,
 								"acknowledged":  liveAck,
 								"changed":       liveChanged,
-								"not_applied":   []string(nil),
 							}, 1, nil
 						})
 
@@ -260,7 +262,6 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 			"disposition":   "landed",
 			"acknowledged":  true,
 			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
 		}, 1, nil
 	})
 

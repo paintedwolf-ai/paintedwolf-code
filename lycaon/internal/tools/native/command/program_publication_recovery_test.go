@@ -48,8 +48,8 @@ func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T
 	if len(before.Program.Outputs) != 0 || len(f.Delivered()) != 0 {
 		t.Fatal("unsettled program reports delivery")
 	}
-	if recovered, err := f.Runtime.ReceiptResult(ctx, f.Session, programID); err == nil || recovered != "" {
-		t.Fatalf("unsettled program reports a completed result: %q, %v", recovered, err)
+	if recovered, err := f.Runtime.ReceiptResult(ctx, f.Session, programID); err != nil || recovered.State != "completed" || recovered.Result != "" {
+		t.Fatalf("unsettled program reports a completed result: %+v, %v", recovered, err)
 	}
 
 	_, err = f.Database.ExecContext(ctx, `DROP TRIGGER reject_program_publication`)

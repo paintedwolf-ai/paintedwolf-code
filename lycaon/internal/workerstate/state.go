@@ -83,7 +83,18 @@ type Round struct {
 	DecisionPending bool
 	// Reported is false for a round that ended without an accepted report.
 	Reported bool
+	// Unaccounted is true when a settled round has a result not yet accounted for.
+	Unaccounted bool
 }
+
+// RecoveryCause distinguishes a record nobody can read from a known recovery.
+type RecoveryCause string
+
+const (
+	NoRecovery        RecoveryCause = ""
+	RecoveryNeeded    RecoveryCause = "recovering"
+	RecordUnavailable RecoveryCause = "unreadable"
+)
 
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
@@ -92,7 +103,7 @@ type Facts struct {
 	// Planned is a plan leg that has not started.
 	Planned  bool
 	Role     Role
-	Recovery bool
+	Recovery RecoveryCause
 	Latest   *Round
 	// UnaccountedComplete is a complete result the coordinator has not
 	// accounted for.
@@ -129,7 +140,7 @@ func Derive(f Facts) View {
 		}
 		ops = append(ops, OpHistory)
 		return View{State: Closed, Reason: reason, Ops: ops}
-	case f.Recovery:
+	case f.Recovery != NoRecovery:
 		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:
 		return View{State: Planned, Ops: []Operation{OpStart, OpWithdraw, OpHistory}}
@@ -156,7 +167,12 @@ func Derive(f Facts) View {
 	}
 	changes := changeOps(f)
 	if r := f.Latest; r != nil && !r.Reported {
-		return View{State: Failed, Reason: ReasonNoReport, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
+		ops := []Operation{OpInstruct}
+		ops = append(ops, changes...)
+		if r.Unaccounted {
+			ops = append(ops, OpAccount)
+		}
+		return View{State: Failed, Reason: ReasonNoReport, Ops: append(ops, OpHistory)}
 	}
 	if f.UnaccountedComplete || f.OpenChanges {
 		reason := ReasonChangesOpen

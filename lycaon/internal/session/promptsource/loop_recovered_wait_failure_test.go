@@ -132,7 +132,7 @@ func TestRecoveredWaitFailurePendingReplayRoutesWithDurableProjectOnFaultedSessi
 	})
 	testutil.FailErr(t, "arm wait lease", err)
 
-	const report = "Worker state remained unavailable after bounded recovery rechecks."
+	const report = "Worker state needs repair before this wait can be judged."
 	won, err := awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind:    "all_workers_idle",
 		Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
@@ -189,7 +189,7 @@ func TestRecoveredWaitFailurePendingReplayRoutesWithDurableProjectOnFaultedSessi
 	}
 }
 
-func TestRecoveredWaitFailureLiveRecheckExhaustionRoutesWithDurableProjectOnFaultedSessionStore(t *testing.T) {
+func TestRecoveredWaitFailureOnDamagedStateRoutesWithDurableProjectOnFaultedSessionStore(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -233,11 +233,11 @@ func TestRecoveredWaitFailureLiveRecheckExhaustionRoutesWithDurableProjectOnFaul
 	fresh := loopwake.NewLoopEngine()
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           faulted.Get,
+		GetSession:           st.Sessions.Get,
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-			return workeroutcomes.ParentReading{}, errors.New("worker state unavailable")
+			return workeroutcomes.ParentReading{}, &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownRecoveryRequired}
 		},
 		OnRecoveredWaitFailure: prodDeps.OnRecoveredWaitFailure,
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
@@ -251,33 +251,34 @@ func TestRecoveredWaitFailureLiveRecheckExhaustionRoutesWithDurableProjectOnFaul
 	})
 
 	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	fresh.Subscriptions.AskAgain(t.Context())
 	assertSessionHostErrorEvent(
 		t,
 		sub,
 		sess.ID,
 		sess.ProjectID,
-		"Worker state remained unavailable after bounded recovery rechecks.",
+		"Worker state needs repair before this wait can be judged.",
 	)
 	drainRecoveryWork(t, fresh)
-	assertNoSessionEvents(t, "live exhaustion duplicate check", sub)
-	assertNoSessionEvents(t, "live exhaustion cross-project check", otherSub)
+	assertNoSessionEvents(t, "damaged state duplicate check", sub)
+	assertNoSessionEvents(t, "damaged state cross-project check", otherSub)
 
 	if prompts.Load() != 0 || resumes.Load() != 0 {
-		t.Fatalf("live exhaustion model dispatches prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())
+		t.Fatalf("damaged state model dispatches prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())
 	}
 	pending, err := awaitDB.PendingAgentResumes(t.Context())
-	testutil.FailErr(t, "PendingAgentResumes after live exhaustion", err)
+	testutil.FailErr(t, "PendingAgentResumes after damaged state", err)
 	if len(pending) != 0 {
-		t.Fatalf("pending resumes = %d, want 0 after live exhaustion delivery", len(pending))
+		t.Fatalf("pending resumes = %d, want 0 after damaged state delivery", len(pending))
 	}
 
 	// Subsequent recovery must not re-emit the notice.
 	testutil.FailErr(t, "second RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
 	drainRecoveryWork(t, fresh)
-	assertNoSessionEvents(t, "post-live-exhaustion duplicate check", sub)
-	assertNoSessionEvents(t, "post-live-exhaustion cross-project check", otherSub)
+	assertNoSessionEvents(t, "post-damage duplicate check", sub)
+	assertNoSessionEvents(t, "post-damage cross-project check", otherSub)
 	if prompts.Load() != 0 || resumes.Load() != 0 {
-		t.Fatalf("post-live-exhaustion model dispatches prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())
+		t.Fatalf("post-damage model dispatches prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())
 	}
 }
 
@@ -320,7 +321,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	})
 	testutil.FailErr(t, "arm wait lease", err)
 
-	const report = "Worker state remained unavailable after bounded recovery rechecks."
+	const report = "Worker state needs repair before this wait can be judged."
 	won, err := awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind:    "all_workers_idle",
 		Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
@@ -364,7 +365,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	})
 
 	// Phase 1: missing durable ProjectID + faulted session lookup -> explicit error,
-	// no silent consumption, no model wake, no unbounded retry.
+	// no silent consumption, no model wake, no attempt before the next pass.
 	testutil.FailErr(t, "first RecoverWaitLeases with faulted store", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
 	testutil.WaitFor(t, "failure hook invoked once", func() bool { return hookCalls.Load() == 1 })
 	drainRecoveryWork(t, fresh)
@@ -377,8 +378,8 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	if hookCalls.Load() != 1 {
 		t.Fatalf("hookCalls = %d, want 1 (no unbounded retry)", hookCalls.Load())
 	}
-	if fresh.Nudges.HasPendingLoopWakes(sess.ID) {
-		t.Fatal("HasPendingLoopWakes = true after explicit failure, want false")
+	if !fresh.Nudges.HasPendingLoopWakes(sess.ID) {
+		t.Fatal("the session no longer owes the notice that could not be delivered")
 	}
 	if prompts.Load() != 0 || resumes.Load() != 0 {
 		t.Fatalf("model dispatches prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())
@@ -391,7 +392,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 
 	// Phase 2: SessionStore recovers -> fallback lookup resolves ProjectID and delivers once.
 	faulted.fail.Store(false)
-	testutil.FailErr(t, "second RecoverWaitLeases after store recovery", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	fresh.Subscriptions.AskAgain(t.Context())
 	assertSessionHostErrorEvent(t, sub, sess.ID, sess.ProjectID, report)
 	drainRecoveryWork(t, fresh)
 	assertNoSessionEvents(t, "recovered fallback duplicate check", sub)
@@ -399,6 +400,9 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 
 	if errPtr := lastHookErr.Load(); errPtr == nil || *errPtr != nil {
 		t.Fatalf("expected nil error on recovered fallback delivery, got %v", *errPtr)
+	}
+	if fresh.Nudges.HasPendingLoopWakes(sess.ID) {
+		t.Fatal("the session still owes the delivered notice")
 	}
 	if prompts.Load() != 0 || resumes.Load() != 0 {
 		t.Fatalf("model dispatches after recovery prompts=%d resumes=%d, want 0/0", prompts.Load(), resumes.Load())

@@ -27,6 +27,9 @@ type StackedPromotionRequest struct {
 	Resolutions       map[layeredfs.QualifiedPath]checkpoint.ConflictResolution
 	ImportGitRefs     bool
 	TransactionID     string
+	// CheckAncestorRejected, when set, is called for each ancestor checkpoint in
+	// the resolved chain; returning a non-nil error refuses the plan and promotion.
+	CheckAncestorRejected func(ctx context.Context, ancestor checkpoint.Manifest) error
 }
 
 // StackedPromotionPlan contains the composed effective manifest and three-way preview for a stacked checkpoint.
@@ -69,6 +72,11 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		resolvedIDs = append(resolvedIDs, m.CheckpointID)
 		if i == len(chain)-1 {
 			continue
+		}
+		if req.CheckAncestorRejected != nil {
+			if err := req.CheckAncestorRejected(ctx, m); err != nil {
+				return nil, err
+			}
 		}
 		hasFact, dropped, hadDirect, err := c.loadCheckpointLandingOutcome(m.CheckpointID)
 		if err != nil {
@@ -269,6 +277,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 	for _, e := range plan.EffectiveManifest.Entries {
 		inEffective[e.Path] = true
 	}
+	recordedTargets := checkpoint.NormalizeTargetRoots(req.TargetRoots)
 	for _, landedCP := range landed {
 		m, ok := plan.chainManifests[landedCP]
 		if !ok {
@@ -288,6 +297,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 			TaskID:                m.TaskID,
 			ProjectID:             m.ProjectID,
 			ParentCheckpoints:     m.ParentCheckpoints,
+			TargetRoots:           recordedTargets,
 			ImportedRefs:          rec.ImportedRefs,
 			DroppedPaths:          droppedForCP,
 			IncludesDirectLanding: st.hadDirect,
@@ -364,6 +374,7 @@ func recordPromotionTransition(c *Coordinator, workerID string, state Transition
 	}
 	return err
 }
+
 
 func saveManifestToCheckpointStore(c *Coordinator, m checkpoint.Manifest) error {
 	cpDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", m.CheckpointID)

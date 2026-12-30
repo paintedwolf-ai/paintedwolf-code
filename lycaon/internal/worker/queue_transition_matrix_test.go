@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,7 +49,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 		return q.Fail(ctx, task, errors.New("fail error"))
 	},
 	"RequestCancellation": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return q.RequestCancellation(ctx, jobID)
+		return q.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	},
 	"RequestClaimCancellation": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.RequestClaimCancellation(ctx, task)

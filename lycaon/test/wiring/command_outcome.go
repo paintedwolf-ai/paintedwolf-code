@@ -35,10 +35,10 @@ func (h *Harness) SettledCommandOutcome(t *testing.T, sessionID, result string) 
 	background := h.Sessions.Manager.Processes.Background
 	status, _, err := background.Lifecycle.Wait(t.Context(), sessionID, running.Handle)
 	testutil.FailErr(t, "wait for command settlement", err)
-	raw, err := h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
+	receipt, err := h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
 	testutil.FailErr(t, "read settled command receipt", err)
 	outcome = command.ProgramOutcome{}
-	testutil.FailErr(t, "decode settled command receipt", json.Unmarshal([]byte(raw), &outcome))
+	testutil.FailErr(t, "decode settled command receipt", json.Unmarshal([]byte(receipt.Result), &outcome))
 	if outcome.Status != status {
 		t.Fatalf("command %s process exited with status %d, receipt records %d", running.ProgramID, status, outcome.Status)
 	}

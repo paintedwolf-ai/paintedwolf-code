@@ -210,6 +210,7 @@ it("formats worker paths, refuses external open/mutations on worker targets, and
   clearWorkerWorkspacesForTests();
   recordWorkerWorkspaces(project, [{
     workspace_key: "ws-1",
+    preparation: 1,
     binding_job_id: "job-1",
     label: "Audit imports",
     worker_name: "Audit imports",

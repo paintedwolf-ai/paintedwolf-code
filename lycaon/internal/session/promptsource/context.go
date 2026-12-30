@@ -49,6 +49,7 @@ type Sessions interface {
 type Transcript interface {
 	AppendDraftVersion(ctx context.Context, sessionID, slotID, body, outcomeCode string) (int, error)
 	CountDraftVersions(ctx context.Context, sessionID, slotID string) (int, error)
+	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 }
 

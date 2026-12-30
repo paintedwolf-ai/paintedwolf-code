@@ -12,68 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestRecoveredWholeSetRecheckCancelDuringBlockedReadNeverSettlesOrDispatches(t *testing.T) {
-	h := newWholeSetHarness(t, "parent-rec-cancel")
-	h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
-	gen := h.bumpGen()
-	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
-	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	h.mu.Lock()
-	h.readCount = 0
-	h.onRead = func(attempt int) {
-		if attempt == 2 {
-			close(entered)
-			<-release
-			h.setReading(workeroutcomes.ParentReading{
-				ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-				Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
-			}, nil)
-		}
-	}
-	h.mu.Unlock()
-
-	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-		Deadline:   time.Now().UTC().Add(10 * time.Minute),
-		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-		Reason:     "wait",
-	})
-	testutil.FailErr(t, "Arm", err)
-
-	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for recheck read to start")
-	}
-
-	// Shut down engine timers/work while read is blocked, then release read.
-	h.loop.Waits.StopSleepTimers()
-	close(release)
-	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
-
-	// Lease must remain armed; neither settlement nor failure dispatch may occur.
-	active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
-	testutil.FailErr(t, "ForSession", err)
-	if !ok || active.ID != lease.ID {
-		t.Fatalf("lease must stay armed after shutdown during blocked read; active=%v id=%q", ok, active.ID)
-	}
-	h.mu.Lock()
-	gotResumes := len(h.resumes)
-	h.mu.Unlock()
-	if gotResumes != 0 || len(h.failureCh) != 0 {
-		t.Fatalf("resumes=%d failures=%d, want 0 after shutdown", gotResumes, len(h.failureCh))
-	}
-}
-
 func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-rec-deadline")
 	clock := newWW03ManualClock(time.Now().UTC())
 	h.loop.Subscriptions.SetClock(clock)
-	h.loop.Subscriptions.recoveredRecheckBaseDelay = 10 * time.Millisecond
 	gen := h.bumpGen()
 	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
 	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
@@ -115,20 +57,18 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 	testutil.FailErr(t, "Arm", err)
 
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-	testutil.WaitFor(t, "recovered recheck timer armed", func() bool {
-		return clock.Pending() > 0
-	})
-	clock.Advance(10 * time.Millisecond)
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		h.pass()
+	}()
 	testutil.AwaitClosed(t, "attempt 2 enters before expiry", attempt2Entered)
 	if !enteredBeforeExpiry.Load() {
 		t.Fatal("attempt 2 must enter before lease deadline")
 	}
 	clock.Advance(15 * time.Second)
 	release()
-	// Recheck observes expiry and exits cleanly without shutdown cancellation; bound the join so a regression fails fast.
-	joinCtx, cancelJoin := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelJoin()
-	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(joinCtx))
+	testutil.AwaitClosed(t, "the pass ends", passed)
 	if !completedAfterExpiry.Load() {
 		t.Fatal("attempt 2 must complete after lease deadline")
 	}
@@ -154,7 +94,6 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-rec-otherwin")
 	clock := newWW03ManualClock(time.Now().UTC())
 	h.loop.Subscriptions.SetClock(clock)
-	h.loop.Subscriptions.recoveredRecheckBaseDelay = 25 * time.Millisecond
 	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
 	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
 
@@ -170,11 +109,7 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 	testutil.FailErr(t, "Arm", err)
 
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-	testutil.WaitFor(t, "recovered recheck timer armed", func() bool {
-		return clock.Pending() == 1
-	})
-
-	// Another winning condition on this lease settles it before the recheck fires.
+	// Another winning condition on this lease settles it before the pass.
 	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind: string(WaitTriggerNextWorkerDone), Outcome: "satisfied", Handles: []string{"job-1"},
 	})
@@ -183,19 +118,14 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 		t.Fatal("expected next_worker_done to settle lease")
 	}
 
-	// The recheck must observe settlement and exit before shutdown.
-	clock.Advance(25 * time.Millisecond)
-	joinCtx, cancelJoin := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelJoin()
-	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(joinCtx))
-	if pending := clock.Pending(); pending != 0 {
-		t.Fatalf("pending recheck timers = %d, want 0 after observing settled lease", pending)
-	}
+	// The workers can be read by then, and are all idle.
+	h.setReading(workeroutcomes.ParentReading{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Known: true}, nil)
+	h.pass()
 	h.mu.Lock()
-	reads := h.readCount
+	resumed := len(h.resumes)
 	h.mu.Unlock()
-	if reads != 1 {
-		t.Fatalf("worker reads = %d, want 1 (recheck should exit on observing settled lease)", reads)
+	if resumed != 0 {
+		t.Fatalf("the pass ended a wait that was over, and resumed %d turns", resumed)
 	}
 
 	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
@@ -208,37 +138,33 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 	}
 }
 
-func TestRecoveredWholeSetRecheckUnreadableStoreSurfacesHostFailureWithoutModel(t *testing.T) {
-	h := newWholeSetHarness(t, "parent-rec-closeddb")
-	h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
-	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
-	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
-
+// A recovered wait stays armed for as long as the store does not answer, and ends as its workers did.
+func TestARecoveredWaitOutlastsAStoreThatDoesNotAnswer(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-rec-unanswered")
+	gen := h.bumpGen()
+	h.setReading(workeroutcomes.ParentReading{}, &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID})
 	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
 		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
 		Deadline:   time.Now().UTC().Add(10 * time.Minute),
 		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-		Reason:     "wait",
 	})
 	testutil.FailErr(t, "Arm", err)
-
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-	// Make the lease store unreadable and unwritable before exhaustion.
-	testutil.FailErr(t, "close db", h.db.Close())
-
-	select {
-	case failure := <-h.failureCh:
-		if failure.LeaseID != lease.ID || failure.Condition.Code != workerStateUnknownCode || failure.Err == nil {
-			t.Fatalf("unexpected failure for unreadable store: %+v", failure)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for host failure when lease store is unreadable")
+	for range 20 {
+		h.pass()
 	}
-	h.mu.Lock()
-	gotResumes := len(h.resumes)
-	h.mu.Unlock()
-	if gotResumes != 0 {
-		t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model when store is unreadable)", gotResumes)
+	active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
+	testutil.FailErr(t, "ForSession", err)
+	if !ok || active.ID != lease.ID || len(h.failureCh) != 0 {
+		t.Fatalf("armed=%t failures=%d", ok, len(h.failureCh))
+	}
+	h.setReading(workeroutcomes.ParentReading{
+		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
+		Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
+	}, nil)
+	h.pass()
+	if len(h.resumes) != 1 || h.resumes[0].LeaseID != lease.ID || h.resumes[0].Condition.Outcome != "satisfied" {
+		t.Fatalf("the chat resumed with %+v", h.resumes)
 	}
 }
 

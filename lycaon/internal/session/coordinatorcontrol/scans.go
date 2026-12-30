@@ -2,11 +2,13 @@ package coordinatorcontrol
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,7 +24,7 @@ type Scans struct {
 	Wait                ScanWaitState
 	Evidence            ScanEvidenceRuns
 	WatchSessions       func(ctx context.Context) ([]string, error)
-	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) bool
+	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) error
 }
 
 const scanDeltaNoteLimit = 8
@@ -31,17 +33,34 @@ type ScanWaitState struct {
 	// InFlight reports whether a scan or full pass the session requested is unfinished.
 	InFlight func(ctx context.Context, sessionID string) bool
 	// Requested reports whether the session asked for the scan.
-	Requested func(ctx context.Context, sessionID, scanID string) bool
+	Requested func(ctx context.Context, sessionID, scanID string) (bool, error)
 }
 
+// Finished tells the waits and watches on a scan that it is over, as soon as
+// the store says which sessions asked for it.
 func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 	if m == nil || m.Wait.Requested == nil || !scan.Status.IsTerminal() {
 		return
 	}
+	m.Runtime.CoordinatorLoop().Subscriptions.RecordOrHold(ctx, watch.Happening{
+		Key:    "scan:" + scan.ID,
+		Record: func(ctx context.Context) error { return m.announceFinished(ctx, scan) },
+	})
+}
+
+func (m *Scans) announceFinished(ctx context.Context, scan api.CodeScan) error {
 	loop := m.Runtime.CoordinatorLoop()
 	wokeWait := map[string]bool{}
+	var unread []error
+	requested := func(sessionID string) bool {
+		asked, err := m.Wait.Requested(ctx, sessionID, scan.ID)
+		if err != nil {
+			unread = append(unread, err)
+		}
+		return asked && err == nil
+	}
 	for _, sessionID := range loop.Waits.SessionsSleepingOn(loopwake.WaitTriggerScanDone) {
-		if !m.Wait.Requested(ctx, sessionID, scan.ID) {
+		if !requested(sessionID) {
 			continue
 		}
 		wokeWait[sessionID] = true
@@ -53,16 +72,18 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 		})
 	}
 	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
-		if ids, err := m.WatchSessions(ctx); err == nil {
-			for _, sessionID := range ids {
-				if wokeWait[sessionID] || !m.Wait.Requested(ctx, sessionID, scan.ID) {
-					continue
-				}
-				m.OnWatchScanFinished(ctx, sessionID, scan)
+		ids, err := m.WatchSessions(ctx)
+		unread = append(unread, err)
+		for _, sessionID := range ids {
+			if wokeWait[sessionID] || !requested(sessionID) {
+				continue
 			}
+			unread = append(unread, m.OnWatchScanFinished(ctx, sessionID, scan))
 		}
 	}
+	return errors.Join(unread...)
 }
+
 func scanCategoriesLabel(categories []api.ScanCategory) string {
 	parts := make([]string, 0, len(categories))
 	for _, c := range categories {

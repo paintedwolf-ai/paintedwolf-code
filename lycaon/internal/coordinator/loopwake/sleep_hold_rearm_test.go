@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,7 +47,7 @@ func TestSkipRearmKeepsTheHoldItContinues(t *testing.T) {
 				if !ok || before.Kind != hold.kind {
 					t.Fatalf("armed hold = (%v, %+v), want kind %s", ok, before, hold.kind)
 				}
-				staleBefore := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID)
+				staleBefore := staleIdle(t, h)
 
 				interruption.interrupt(h.loop.Waits, h.sessionID)
 				h.loop.Waits.rearmSleepAfterSkip(t.Context(), h.sessionID)
@@ -60,7 +61,7 @@ func TestSkipRearmKeepsTheHoldItContinues(t *testing.T) {
 					after.ObservedGeneration != before.ObservedGeneration || after.HasGeneration != before.HasGeneration {
 					t.Fatalf("re-arm changed the hold:\nbefore %+v\nafter  %+v", before, after)
 				}
-				if stale := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID); stale != staleBefore {
+				if stale := staleIdle(t, h); stale != staleBefore {
 					t.Fatalf("stale idle decision changed across re-arm: %v -> %v", staleBefore, stale)
 				}
 
@@ -73,6 +74,13 @@ func TestSkipRearmKeepsTheHoldItContinues(t *testing.T) {
 			})
 		}
 	}
+}
+
+func staleIdle(t *testing.T, h *wholeSetHarness) bool {
+	t.Helper()
+	stale, err := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID)
+	testutil.FailErr(t, "read whether the hold is stale", err)
+	return stale
 }
 
 // Only an idle-after-host hold yields to an owed worker result, whoever moves
@@ -91,12 +99,12 @@ func TestStaleIdleDecisionFollowsHoldKind(t *testing.T) {
 					triggers: AwaitUserWaitTriggers(false), mover: mover, holdKind: kind,
 				})
 				want := kind == SleepHoldIdleAfterHost
-				if got := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID); got != want {
+				if got := staleIdle(t, h); got != want {
 					t.Fatalf("stale idle = %v, want %v", got, want)
 				}
 				h.loop.Waits.breakSleep(t.Context(), h.sessionID, "worker.task.finished", true)
 				h.loop.Waits.rearmSleepAfterSkip(t.Context(), h.sessionID)
-				if got := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID); got != want {
+				if got := staleIdle(t, h); got != want {
 					t.Fatalf("stale idle after re-arm = %v, want %v", got, want)
 				}
 			})

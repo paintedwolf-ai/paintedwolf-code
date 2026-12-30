@@ -61,7 +61,7 @@ type lifecycleFixture struct {
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
-	recovery     map[string]bool
+	recovery     map[string]workerstate.RecoveryCause
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -86,7 +86,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
-		recovery:     map[string]bool{},
+		recovery:     map[string]workerstate.RecoveryCause{},
 		projectID:    projectID,
 		parentID:     parentID,
 		workspaceDir: workspaceDir,
@@ -228,11 +228,11 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
-			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				return f.recovery[workerID], nil
 			},
-			ApprovalWait: func(_ context.Context, childID string) bool {
-				return f.approvals[childID]
+			ApprovalWait: func(_ context.Context, childID string) (bool, error) {
+				return f.approvals[childID], nil
 			},
 		},
 	})
@@ -437,10 +437,16 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 		if !r.Obligations().HasUnresolvedOverlays {
 			t.Fatal("expected Obligations().HasUnresolvedOverlays = true")
 		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("changes of a worker carrying on wait on the coordinator: %v", got)
+		}
 
 		// Settle ordinal 2 with no changes, account both; ordinal 1 overlay still pending.
 		f.settleJob(t, w, 2, job2, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 		r = f.read(t)
+		if got := r.WakeableOverlayJobs(); !slices.Equal(got, []string{job1}) {
+			t.Fatalf("changes waiting on the coordinator = %v, want %s", got, job1)
+		}
 		if !r.WholeSetWait("").Satisfied {
 			t.Fatal("execution should be idle once round 2 settles")
 		}
@@ -544,7 +550,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 
 		// Recovery required -> typed unknown, never satisfied.
 		wRec := f.createWorker(t, "recovering-w", "c-rec", "implementer", "write", "")
-		f.recovery[wRec.ID] = true
+		f.recovery[wRec.ID] = workerstate.RecoveryNeeded
 		r, err = workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
@@ -552,7 +558,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			Ledger:               f.tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
-				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 					return f.recovery[workerID], nil
 				},
 			},

@@ -53,8 +53,8 @@ func TestFailedTurnPreservesUndeliveredWaitResultWithoutRetry(t *testing.T) {
 		t.Fatal("failed turn resumed automatically")
 	}
 	winner, ok := f.loop.Deliveries.waitWinner("session")
-	if !ok || winner.retryScheduled.Load() {
-		t.Fatalf("wait result missing or retry scheduled: %+v", winner)
+	if !ok || winner.waiting.Load() {
+		t.Fatalf("wait result missing or its delivery failed: %+v", winner)
 	}
 	blocked.Store(false)
 	f.loop.Nudges.DrainPending(t.Context(), "session")

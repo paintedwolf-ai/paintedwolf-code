@@ -55,7 +55,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	releaseCtx, cancel := s.releaseContext(ctx)
 	defer cancel()
 	var errs []error
-	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks); err != nil {
+	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks, workerrecords.NewStop(workerrecords.StopByHost, reason)); err != nil {
 		errs = append(errs, err)
 	}
 	for _, task := range tasks {
@@ -155,18 +155,18 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	result := hostCancellationResult(settleCtx, task, s.reports())
-	if err := s.Queue.FinishCanceled(settleCtx, jobID, reason, &result); err != nil {
+	result := hostCancellationResult(settleCtx, task, reason, s.reports())
+	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
+	report := *result.ChangeReport
 	sessionID := strings.TrimSpace(task.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
-			Report:         *result.ChangeReport,
+			Report:         report,
 			Result:         result,
 		})
 	}
@@ -301,7 +301,6 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 	r.queue.store.notify()
 	r.queue.PublishEnqueued(ctx, jobID)
 	r.queue.NotifyRunnable()
-	r.queue.notifyHeldByPause(ctx, jobID)
 	if r.onResolved != nil {
 		r.onResolved(ctx, expected)
 	}

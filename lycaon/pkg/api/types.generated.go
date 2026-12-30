@@ -120,7 +120,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
+	// worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`
@@ -1393,6 +1393,7 @@ type BoardGitSlice struct {
 	Dirty           bool               `json:"dirty"`
 	StagedCount     int                `json:"staged_count"`
 	UnstagedCount   int                `json:"unstaged_count"`
+	RecentCommits   []string           `json:"recent_commits,omitempty"`
 	Others          []BoardGitRepoLine `json:"others"`
 	OthersTruncated int                `json:"others_truncated"`
 	Worktree        *BoardGitWorktree  `json:"worktree,omitempty"`
@@ -1536,8 +1537,12 @@ type BoardWorker struct {
 	DispositionLabel string `json:"disposition_label,omitempty"`
 	// Derived display label for workspace_state.
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
-	// Worker messages not yet delivered to a coordinator turn.
+	// Worker messages not yet read by the coordinator.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
+	// Open worker reply requests waiting for a coordinator answer.
+	RepliesWaiting int `json:"replies_waiting,omitempty"`
+	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
 	UpdatedAt      string   `json:"updated_at,omitempty"`
 	ReadPaths      []string `json:"read_paths,omitempty"`
@@ -1983,7 +1988,8 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int `json:"evidence_record_count,omitempty"`
+	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
+	Verification        *CitationVerification `json:"verification,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -2053,7 +2059,7 @@ type CitationGroundingFinding struct {
 	Openable *bool `json:"openable,omitempty"`
 }
 
-// CitationVerification The validation scope declared in a structured worker completion report.
+// CitationVerification The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer.
 type CitationVerification struct {
 	Method string `json:"method"`
 	Reason string `json:"reason"`
@@ -3583,11 +3589,10 @@ type CreateProjectRootInput struct {
 	IsPrimary *bool  `json:"is_primary,omitempty"`
 }
 
-// CreateProjectSourceEntryRequest In-app creation of one new project file or folder. Missing parent
+// CreateProjectSourceEntryRequest In-app creation of one new, empty project file or folder. Missing parent
 // folders are created along the way, so a nested path needs no separate
-// call per level. A new file starts empty when content is omitted, or
-// carries initial text content and encoding bounded to the 4 MiB encoded
-// file limit, matching PUT /source.
+// call per level. A new file starts empty — its content arrives through
+// PUT /source like any later edit.
 type CreateProjectSourceEntryRequest struct {
 	// Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict.
 	OperationID string `json:"operation_id"`
@@ -3598,9 +3603,6 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
-	// Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders.
-	Content  string         `json:"content,omitempty"`
-	Encoding SourceEncoding `json:"encoding,omitempty"`
 	// Worker workspace selector; always refused with 403 source_read_only.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
@@ -3693,6 +3695,99 @@ type CurrentComparisonSource struct {
 	WorktreeID string `json:"worktree_id,omitempty"`
 	Path       string `json:"path,omitempty"`
 	DecodeAs   string `json:"decode_as,omitempty"`
+}
+
+// DatabaseArchiveRequest
+type DatabaseArchiveRequest struct {
+	Action      string `json:"action"`
+	Mode        string `json:"mode"`
+	RootID      string `json:"root_id"`
+	Generation  int64  `json:"generation"`
+	OperationID string `json:"operation_id"`
+	Table       string `json:"table"`
+	Digest      string `json:"digest"`
+	// Base64 of the approved SQLite file for import
+	Image string `json:"image"`
+}
+
+// DatabaseArchiveResult
+type DatabaseArchiveResult struct {
+	Generation       int64    `json:"generation"`
+	SourceGeneration int64    `json:"source_generation"`
+	Digest           string   `json:"digest"`
+	Tables           []string `json:"tables"`
+	Sources          []string `json:"sources"`
+	ReplacedRows     int64    `json:"replaced_rows"`
+	Partial          bool     `json:"partial"`
+	// Base64 SQLite image only on approved export
+	Image string `json:"image"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseArchiveResult
+	value := wire(v)
+	if value.Tables == nil {
+		value.Tables = []string{}
+	}
+	if value.Sources == nil {
+		value.Sources = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseImpact
+type DatabaseImpact struct {
+	Table        string `json:"table"`
+	Effect       string `json:"effect"`
+	ExistingRows int64  `json:"existing_rows"`
+}
+
+// DatabasePlan
+type DatabasePlan struct {
+	ProposalID     string           `json:"proposal_id"`
+	Digest         string           `json:"digest"`
+	Operation      string           `json:"operation"`
+	State          string           `json:"state"`
+	Files          int              `json:"files"`
+	Reason         string           `json:"reason"`
+	Generation     int64            `json:"generation"`
+	ParameterCount int              `json:"parameter_count"`
+	Impacts        []DatabaseImpact `json:"impacts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabasePlan) MarshalJSON() ([]byte, error) {
+	type wire DatabasePlan
+	value := wire(v)
+	if value.Impacts == nil {
+		value.Impacts = []DatabaseImpact{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewRequest
+type DatabaseReviewRequest struct {
+	RootID     string `json:"root_id"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Action     string `json:"action"`
+}
+
+// DatabaseReviewResult
+type DatabaseReviewResult struct {
+	Plan    DatabasePlan         `json:"plan"`
+	Changes []ApprovalFileChange `json:"changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewResult
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // DenPerfEvent
@@ -5862,6 +5957,53 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InvestigationOffer
+type InvestigationOffer struct {
+	Owner  string `json:"owner"`
+	Digest string `json:"digest"`
+	Worker string `json:"worker"`
+	// The worker round that holds or receives the table.
+	Round                 int    `json:"round,omitempty"`
+	Table                 string `json:"table"`
+	Adopt                 bool   `json:"adopt"`
+	SourceGeneration      int64  `json:"source_generation"`
+	DestinationGeneration int64  `json:"destination_generation"`
+	Partial               bool   `json:"partial"`
+}
+
+// InvestigationOptions
+type InvestigationOptions struct {
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer `json:"offers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
+	type wire InvestigationOptions
+	value := wire(v)
+	if value.Offers == nil {
+		value.Offers = []InvestigationOffer{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// InvestigationReceipt
+type InvestigationReceipt struct {
+	Generation int64 `json:"generation"`
+	Partial    bool  `json:"partial"`
+}
+
+// InvestigationTransfer
+type InvestigationTransfer struct {
+	Action      string `json:"action"`
+	RootID      string `json:"root_id"`
+	Adopt       bool   `json:"adopt"`
+	OperationID string `json:"operation_id"`
+	Owner       string `json:"owner"`
+	Digest      string `json:"digest"`
+	Destination string `json:"destination"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -5902,7 +6044,7 @@ type InvocationReceipt struct {
 	Evidence       InvocationEvidence   `json:"evidence"`
 	Failure        *InvocationFailure   `json:"failure,omitempty"`
 	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
-	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
+	// Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
 	SourceRootDigest string `json:"source_root_digest,omitempty"`
@@ -6033,7 +6175,7 @@ type LocalDataBucketStatus struct {
 	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
-	// Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
+	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
 	UnavailableEntries int64 `json:"unavailable_entries,omitempty"`
 }
 
@@ -7548,16 +7690,12 @@ type ProjectSettingsRejectedRow struct {
 	Detail string `json:"detail"`
 }
 
-// ProjectSourceEntryCreatedResponse Completed in-app creation. File creations also return the committed
-// sha256 and byte length so callers can guard subsequent mutations without
-// a separate read.
+// ProjectSourceEntryCreatedResponse Completed in-app creation. Only the normalized path comes back — a new
+// file is read through GET /source like any other, which is where the
+// editor gets the sha256 its first save must echo.
 type ProjectSourceEntryCreatedResponse struct {
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
-	// Lowercase hex SHA-256 of the created file bytes (omitted for folders)
-	SHA256 string `json:"sha256,omitempty"`
-	// Size in bytes of the created file (omitted for folders)
-	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // ProjectSourceLifecycleResponse Canonical address a rename or copy landed on.
@@ -8350,13 +8488,7 @@ type RevertEditorDocumentChangeRequest struct {
 type ReviewSettingsResponse struct {
 	Scope       SettingsScope       `json:"scope"`
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
-	// Rules owned directly by the requested scope (editable layer).
-	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
-	// Read-only rules inherited from lower layers (bundled or global).
-	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
-	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
-	Revision   string   `json:"revision,omitempty"`
-	MergedFrom []string `json:"merged_from"`
+	MergedFrom  []string            `json:"merged_from"`
 	// Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
@@ -8367,12 +8499,6 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.ReviewPaths == nil {
 		value.ReviewPaths = []ContentReviewRule{}
-	}
-	if value.OwnedReviewPaths == nil {
-		value.OwnedReviewPaths = []ContentReviewRule{}
-	}
-	if value.InheritedReviewPaths == nil {
-		value.InheritedReviewPaths = []ContentReviewRule{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -9558,6 +9684,44 @@ type SessionContextResponse struct {
 	OversizedChunks      int `json:"oversized_chunks"`
 }
 
+// SessionDatabase
+type SessionDatabase struct {
+	RootID     string         `json:"root_id"`
+	Label      string         `json:"label"`
+	Name       string         `json:"name"`
+	Generation int64          `json:"generation"`
+	Bytes      int64          `json:"bytes"`
+	LastCommit string         `json:"last_commit"`
+	Partial    bool           `json:"partial"`
+	ReadOnly   bool           `json:"read_only"`
+	Plans      []DatabasePlan `json:"plans"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabase) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabase
+	value := wire(v)
+	if value.Plans == nil {
+		value.Plans = []DatabasePlan{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// SessionDatabases
+type SessionDatabases struct {
+	Entries []SessionDatabase `json:"entries"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabases) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabases
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []SessionDatabase{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SessionEvent
 type SessionEvent struct {
 	ID string `json:"id"`
@@ -9850,13 +10014,6 @@ type SkillActivation struct {
 	Compatibility string `json:"compatibility,omitempty"`
 	// Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission.
 	AllowedTools string `json:"allowed_tools,omitempty"`
-}
-
-// SkipReviewPathRequest
-type SkipReviewPathRequest struct {
-	Path string `json:"path"`
-	Tool string `json:"tool,omitempty"`
-	Mode string `json:"mode"`
 }
 
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
@@ -12539,8 +12696,6 @@ type UpdateProviderRequest struct {
 // UpdateReviewSettingsRequest
 type UpdateReviewSettingsRequest struct {
 	ReviewPaths []ContentReviewRule `json:"review_paths,omitempty"`
-	// Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
-	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
 // UpdateScannerRequest
@@ -13093,16 +13248,14 @@ type WorkerChangeReport struct {
 	ChangedPaths   []string            `json:"changed_paths,omitempty"`
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	// Source content identity at settlement, present only with source_root_digest.
-	SourceRevision string `json:"source_revision,omitempty"`
-	// Root identity for the settled source revision.
-	SourceRootDigest string `json:"source_root_digest,omitempty"`
-	// Host receipt IDs available for comparison when the worker settled.
-	SettledCheckIds []string         `json:"settled_check_ids,omitempty"`
-	MutationTools   []string         `json:"mutation_tools,omitempty"`
-	SurveyTools     []string         `json:"survey_tools,omitempty"`
-	ReceiptCount    int              `json:"receipt_count,omitempty"`
-	DiffStat        []WorkerDiffStat `json:"diff_stat,omitempty"`
+	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
+	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
+	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
+	MutationTools      []string         `json:"mutation_tools,omitempty"`
+	SurveyTools        []string         `json:"survey_tools,omitempty"`
+	ReceiptCount       int              `json:"receipt_count,omitempty"`
+	DiffStat           []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -13235,8 +13388,6 @@ type WorkerEvent struct {
 	TurnToolCalls        int                   `json:"turn_tool_calls,omitempty"`
 	TurnToolsDone        int                   `json:"turn_tools_done,omitempty"`
 	ContextUsage         *WorkerContextUsage   `json:"context_usage,omitempty"`
-	WorkspaceKind        WorkerWorkspaceKind   `json:"workspace_kind,omitempty"`
-	Scope                *TaskScope            `json:"scope,omitempty"`
 	WorkspacePreparation *WorkspacePreparation `json:"workspace_preparation,omitempty"`
 	Result               *WorkerResult         `json:"result,omitempty"`
 	Failure              *WorkerFailure        `json:"failure,omitempty"`
@@ -13270,6 +13421,8 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+	// Policy refusal that prevented a settlement-admitted round from claiming.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 // WorkerFindingDisposition
@@ -13284,16 +13437,24 @@ type WorkerFindingDisposition struct {
 
 // WorkerHistoryMessage
 type WorkerHistoryMessage struct {
-	Seq               int                     `json:"seq"`
-	SenderRole        WorkerMessageSenderRole `json:"sender_role"`
-	RoundOrdinal      int                     `json:"round_ordinal,omitempty"`
-	Body              string                  `json:"body"`
-	ArtifactRef       string                  `json:"artifact_ref,omitempty"`
-	NeedsReply        bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq        int                     `json:"reply_to_seq,omitempty"`
-	Delivered         bool                    `json:"delivered"`
-	InstructionStatus WorkerInstructionStatus `json:"instruction_status,omitempty"`
-	CreatedAt         string                  `json:"created_at"`
+	Seq          int                     `json:"seq"`
+	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
+	// Latest later round whose opening set carried this instruction.
+	OpenedRound int    `json:"opened_round,omitempty"`
+	Body        string `json:"body"`
+	ArtifactRef string `json:"artifact_ref,omitempty"`
+	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	// Earlier message numbers this message answers.
+	ReplyTo []int `json:"reply_to,omitempty"`
+	// Reply request state when needs_reply is true.
+	ReplyState WorkerReplyState `json:"reply_state,omitempty"`
+	// True exactly when read_at is present.
+	Read      bool                   `json:"read"`
+	ReadState WorkerMessageReadState `json:"read_state"`
+	// When the recipient's model read the complete body; absent until read.
+	ReadAt    string `json:"read_at,omitempty"`
+	CreatedAt string `json:"created_at"`
 }
 
 // WorkerHistoryResponse
@@ -13335,17 +13496,20 @@ type WorkerHistoryRound struct {
 	ResultHandle        string                  `json:"result_handle,omitempty"`
 	ResultDisposition   WorkerResultDisposition `json:"result_disposition,omitempty"`
 	ShelveReason        string                  `json:"shelve_reason,omitempty"`
-	// Whether the round changed files. Absent when the result or its change history is unknown.
-	Changed      *bool  `json:"changed,omitempty"`
-	CheckpointID string `json:"checkpoint_id,omitempty"`
-	ReviewOf     string `json:"review_of,omitempty"`
+	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
+	ReviewOf            string                  `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
-	Brief         string             `json:"brief,omitempty"`
-	Result        *WorkerResult      `json:"result,omitempty"`
-	Failure       *WorkerFailure     `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
-	CreatedAt     string             `json:"created_at"`
-	SettledAt     string             `json:"settled_at,omitempty"`
+	Brief     string               `json:"brief,omitempty"`
+	StartedBy WorkerRoundStartedBy `json:"started_by,omitempty"`
+	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	Result        *WorkerResult          `json:"result,omitempty"`
+	Failure       *WorkerFailure         `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
+	CreatedAt     string                 `json:"created_at"`
+	SettledAt     string                 `json:"settled_at,omitempty"`
 }
 
 // WorkerInstructReceipt
@@ -13455,7 +13619,13 @@ type WorkerResult struct {
 	Response         string                  `json:"response,omitempty"`
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
-	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// Host-recorded origin of the result.
+	Provenance WorkerResultProvenance `json:"provenance,omitempty"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused    WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
 }
@@ -13466,16 +13636,6 @@ type WorkerResultBriefingTarget struct {
 	ResultHandle string `json:"result_handle"`
 }
 
-// WorkerSiblingsUnread Pending results whose changes or handles could not be read for ordering.
-type WorkerSiblingsUnread struct {
-	// Known result handles with incomplete information.
-	Results []string `json:"results,omitempty"`
-	// Number left unnamed, including results whose handles could not be read.
-	Omitted int `json:"omitted,omitempty"`
-	// True when the pending list itself was unavailable. No count is given.
-	ListUnread bool `json:"list_unread,omitempty"`
-}
-
 // WorkerSummaryMeta
 type WorkerSummaryMeta struct {
 	SourceContext  *SourceContext `json:"source_context,omitempty"`
@@ -13484,9 +13644,13 @@ type WorkerSummaryMeta struct {
 	WorkerRecordID string         `json:"worker_record_id,omitempty"`
 	WorkerName     string         `json:"worker_name,omitempty"`
 	Round          int            `json:"round,omitempty"`
-	ResultHandle   string         `json:"result_handle,omitempty"`
-	ReviewOf       string         `json:"review_of,omitempty"`
-	WorkerID       string         `json:"worker_id"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused  WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	ResultHandle string                 `json:"result_handle,omitempty"`
+	ReviewOf     string                 `json:"review_of,omitempty"`
+	WorkerID     string                 `json:"worker_id"`
 	// Absent for a worker cancelled before it started a session.
 	ChildSessionID  string                 `json:"child_session_id,omitempty"`
 	AgentType       string                 `json:"agent_type"`
@@ -13509,9 +13673,12 @@ type WorkerWorkspaceChangeSummary struct {
 type WorkerWorkspaceDescriptor struct {
 	WorkspaceKey string `json:"workspace_key"`
 	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
-	Label              string                        `json:"label"`
-	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
-	BindingJobID       string                        `json:"binding_job_id"`
+	Label          string `json:"label"`
+	WorkerRecordID string `json:"worker_record_id,omitempty"`
+	// Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
+	Preparation int64 `json:"preparation"`
+	// Job bound to this preparation. Absent when no job has used it.
+	BindingJobID       string                        `json:"binding_job_id,omitempty"`
 	WorkerName         string                        `json:"worker_name,omitempty"`
 	AgentType          string                        `json:"agent_type,omitempty"`
 	Brief              string                        `json:"brief,omitempty"`
@@ -13878,6 +14045,13 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	InvestigationTransferDigestMinLength              = 64
+	InvestigationTransferDigestMaxLength              = 64
+	InvestigationTransferDestinationMinLength         = 1
+	InvestigationTransferDestinationMaxLength         = 256
+	DatabaseArchiveRequestTableMaxLength              = 256
+	DatabaseArchiveRequestDigestMaxLength             = 64
+	DatabaseArchiveRequestImageMaxLength              = 11184812
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1

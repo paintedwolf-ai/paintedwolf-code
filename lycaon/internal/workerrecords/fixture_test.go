@@ -3,6 +3,7 @@ package workerrecords_test
 import (
 	"context"
 	"database/sql"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type fixture struct {
@@ -68,10 +70,14 @@ func (f *fixture) insertJob(t *testing.T, id, parent, child, status string) {
 	if child != "" {
 		childID = child
 	}
+	holdReason := ""
+	if status == string(api.WorkerStatusHeld) {
+		holdReason = "round"
+	}
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', ?, 'prompt', 'brief', ?)`,
-		id, testdbseed.DefaultProjectID, parent, childID, status, stamp())
+			id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at
+		) VALUES (?, ?, ?, ?, 'implementer', ?, ?, 'prompt', 'brief', ?)`,
+		id, testdbseed.DefaultProjectID, parent, childID, status, holdReason, stamp())
 	testutil.FailErr(t, "insert job "+id, err)
 }
 
@@ -126,6 +132,14 @@ func countRows(t *testing.T, sqlDB *db.Store, query string, args ...any) int {
 	var n int
 	testutil.FailErr(t, "count", sqlDB.QueryRowContext(t.Context(), query, args...).Scan(&n))
 	return n
+}
+
+// replyRequests reads a worker's stored reply requests in order.
+func (f *fixture) replyRequests(t *testing.T, workerID string) []db.WorkerReplyRequests {
+	t.Helper()
+	rows, err := db.New(f.db).ListWorkerReplyRequestsRange(t.Context(), db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
+	testutil.FailErr(t, "reply requests", err)
+	return rows
 }
 
 // settle ends a round as the completion transaction does.

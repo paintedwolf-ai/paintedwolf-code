@@ -24,18 +24,40 @@ type RoundAdmissionRequest struct {
 	AfterNames []string
 }
 
+// RoundAdmissionOutcome is the typed outcome of CheckRoundAdmission:
+// admitted (Refused == ""), or refused with a value from the closed wire
+// WorkerRoundNextRefused set (carrying Reject for tool callers).
+type RoundAdmissionOutcome struct {
+	Refused api.WorkerRoundNextRefused
+	Reject  *toolrejection.ToolReject
+}
+
+// Admitted reports whether the round passed admission checks.
+func (o RoundAdmissionOutcome) Admitted() bool { return o.Refused == "" }
+
+// ToolError returns the tool rejection for a refused admission, or nil when admitted.
+func (o RoundAdmissionOutcome) ToolError() error {
+	if o.Reject != nil {
+		return o.Reject
+	}
+	return nil
+}
+
 // CheckRoundAdmission enforces Blueprint approval, workflow runnability and
-// write-path overlap between Blueprint workers.
-func (s *Service) CheckRoundAdmission(ctx context.Context, req RoundAdmissionRequest) error {
+// write-path overlap between Blueprint workers. It returns an admitted outcome,
+// a typed wire refusal, or an infrastructure error.
+func (s *Service) CheckRoundAdmission(ctx context.Context, req RoundAdmissionRequest) (RoundAdmissionOutcome, error) {
 	w := req.Worker
 	if w.BlueprintPath != "" {
-		if err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, w.BlueprintPath, req.Tool); err != nil {
-			return err
+		outcome, err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, w.BlueprintPath, req.Tool)
+		if err != nil || !outcome.Admitted() {
+			return outcome, err
 		}
 	}
 	if w.WorkflowRunID != "" {
-		if err := s.checkRunnable(ctx, w.WorkflowRunID, req.Tool); err != nil {
-			return err
+		outcome, err := s.checkRunnable(ctx, w.WorkflowRunID, req.Tool)
+		if err != nil || !outcome.Admitted() {
+			return outcome, err
 		}
 	}
 	mode := req.ScopeMode
@@ -43,7 +65,7 @@ func (s *Service) CheckRoundAdmission(ctx context.Context, req RoundAdmissionReq
 		mode = w.ScopeMode
 	}
 	if w.BlueprintPath == "" || mode != workerrecords.ScopeWrite {
-		return nil
+		return RoundAdmissionOutcome{}, nil
 	}
 	paths := req.WritePaths
 	if len(paths) == 0 {
@@ -68,37 +90,64 @@ func blueprintReject(tool, reason, blueprintPath string) *toolrejection.ToolReje
 	return planReject(tool, reason, data)
 }
 
-func (s *Service) checkBlueprintApproval(ctx context.Context, sessionID, projectID, blueprintPath, tool string) error {
+func (s *Service) checkBlueprintApproval(ctx context.Context, sessionID, projectID, blueprintPath, tool string) (RoundAdmissionOutcome, error) {
 	approved, err := s.approvals.IsApproved(ctx, projectID, blueprintPath)
 	if errors.Is(err, blueprint.ErrNotFound) || errors.Is(err, blueprint.ErrInvalidBlueprintPath) {
-		return blueprintReject(tool, "blueprint_not_found", blueprintPath)
+		return RoundAdmissionOutcome{
+			Refused: api.WorkerRoundNextRefusedApprovalWithdrawn,
+			Reject:  blueprintReject(tool, "blueprint_not_found", blueprintPath),
+		}, nil
 	}
 	if err != nil {
-		return err
+		return RoundAdmissionOutcome{}, err
 	}
 	if !approved {
-		return blueprintReject(tool, "plan_not_approved", blueprintPath)
+		return RoundAdmissionOutcome{
+			Refused: api.WorkerRoundNextRefusedApprovalWithdrawn,
+			Reject:  blueprintReject(tool, "plan_not_approved", blueprintPath),
+		}, nil
 	}
 	ready, err := s.workflowReady.ImplementWorkflowReady(ctx, sessionID, blueprintPath)
 	if err != nil {
-		return err
+		return RoundAdmissionOutcome{}, err
 	}
 	if !ready {
-		return blueprintReject(tool, "implement_workflow_not_ready", blueprintPath)
+		return RoundAdmissionOutcome{
+			Refused: api.WorkerRoundNextRefusedApprovalWithdrawn,
+			Reject:  blueprintReject(tool, "implement_workflow_not_ready", blueprintPath),
+		}, nil
 	}
-	return nil
+	return RoundAdmissionOutcome{}, nil
 }
 
-// checkRunnable refuses a round on a workflow run that is paused or finished.
-func (s *Service) checkRunnable(ctx context.Context, runID, tool string) error {
+// checkRunnable refuses a round on a workflow run that is paused, finished,
+// or no longer resolves.
+func (s *Service) checkRunnable(ctx context.Context, runID, tool string) (RoundAdmissionOutcome, error) {
 	err := s.runs.AssertRunnable(ctx, runID)
 	if err == nil {
-		return nil
+		return RoundAdmissionOutcome{}, nil
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		return reject
+		return RoundAdmissionOutcome{ //nolint:nilerr // Typed tool rejections map to a workflow_stopped admission refusal.
+			Refused: api.WorkerRoundNextRefusedWorkflowStopped,
+			Reject:  reject,
+		}, nil
 	}
-	return runstate.RefuseToolCall(tool, err)
+	if _, stopped := runstate.IsNotRunnable(err); stopped {
+		return RoundAdmissionOutcome{
+			Refused: api.WorkerRoundNextRefusedWorkflowStopped,
+			Reject:  toolrejection.AsToolReject(runstate.RefuseToolCall(tool, err)),
+		}, nil
+	}
+	if runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) {
+		return RoundAdmissionOutcome{
+			Refused: api.WorkerRoundNextRefusedWorkflowStopped,
+			Reject: planReject(tool, "workflow_run_not_runnable", map[string]any{
+				"workflow_run_id": runID, "workflow_run_status": "unavailable",
+			}),
+		}, nil
+	}
+	return RoundAdmissionOutcome{}, err
 }
 
 // activeRun returns the session's active workflow run and phase after
@@ -108,8 +157,12 @@ func (s *Service) activeRun(ctx context.Context, sessionID, tool string) (runID,
 	if err != nil || run == nil {
 		return "", "", err
 	}
-	if err := s.checkRunnable(ctx, run.ID, tool); err != nil {
+	outcome, err := s.checkRunnable(ctx, run.ID, tool)
+	if err != nil {
 		return "", "", err
+	}
+	if !outcome.Admitted() {
+		return "", "", outcome.ToolError()
 	}
 	return run.ID, run.CurrentPhase, nil
 }
@@ -121,10 +174,10 @@ func (s *Service) checkBlueprintWriteOverlap(
 	target workerrecords.Worker,
 	paths []string,
 	afterNames []string,
-) error {
+) (RoundAdmissionOutcome, error) {
 	workers, err := s.records.Workers(ctx, actor)
 	if err != nil {
-		return err
+		return RoundAdmissionOutcome{}, err
 	}
 	byName := make(map[string]string, len(workers))
 	depsByWorker := make(map[string][]string, len(workers))
@@ -132,7 +185,7 @@ func (s *Service) checkBlueprintWriteOverlap(
 		byName[w.Name] = w.ID
 		deps, err := s.records.Dependencies(ctx, actor, w.ID)
 		if err != nil {
-			return err
+			return RoundAdmissionOutcome{}, err
 		}
 		for _, dep := range deps {
 			if dep.ProducerWorkerID != "" {
@@ -151,7 +204,7 @@ func (s *Service) checkBlueprintWriteOverlap(
 		}
 		rounds, err := s.records.Rounds(ctx, actor, peer.ID)
 		if err != nil {
-			return err
+			return RoundAdmissionOutcome{}, err
 		}
 		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt != "" {
 			continue
@@ -161,12 +214,15 @@ func (s *Service) checkBlueprintWriteOverlap(
 			continue
 		}
 		if PathsOverlap(paths, peer.Files) {
-			return planReject(tool, "blueprint_write_path_overlap", map[string]any{
-				"worker": target.Name, "overlap_worker": peer.Name,
-			})
+			return RoundAdmissionOutcome{
+				Refused: api.WorkerRoundNextRefusedWriteOverlap,
+				Reject: planReject(tool, "blueprint_write_path_overlap", map[string]any{
+					"worker": target.Name, "overlap_worker": peer.Name,
+				}),
+			}, nil
 		}
 	}
-	return nil
+	return RoundAdmissionOutcome{}, nil
 }
 
 func workerDependsOn(depsByWorker map[string][]string, fromID, targetID string) bool {
@@ -275,11 +331,15 @@ func (s *Service) PreparePlannedTask(
 			after = append(after, producer.Name)
 		}
 	}
-	if err := s.CheckRoundAdmission(ctx, RoundAdmissionRequest{
+	outcome, err := s.CheckRoundAdmission(ctx, RoundAdmissionRequest{
 		Actor: actor, Tool: "task", ProjectID: projectID, Worker: w,
 		ScopeMode: scopeMode, WritePaths: writePaths, AfterNames: after,
-	}); err != nil {
+	})
+	if err != nil {
 		return workerrecords.Worker{}, nil, false, err
+	}
+	if !outcome.Admitted() {
+		return workerrecords.Worker{}, nil, false, outcome.ToolError()
 	}
 	return w, after, true, nil
 }

@@ -10,7 +10,7 @@ import (
 )
 
 // ResultFacts reads only the live disposition and acknowledgement state for
-// jobID without building changed path lists or loading unapplied instructions.
+// jobID without building changed path lists.
 // ok is false for a job that runs no worker round.
 func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition string, acknowledged bool, ok bool, err error) {
 	round, found, err := s.Reader.Records.RoundByJob(ctx, jobID)
@@ -35,7 +35,7 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 
 // ResultNotice describes a settled round for its coordinator's notice: the
 // worker, its result handle, the report status, live disposition and
-// acknowledgement state, the changed paths, and unreceived instructions.
+// acknowledgement state, and the changed paths.
 // A job with no round has no notice. Its attempt is not part of the rendered data.
 func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any, int, error) {
 	round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
@@ -73,15 +73,6 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	}
 	summary := s.resultChangedSummary(job)
 	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
-	missed, err := s.Reader.Records.NotApplied(ctx, actor, w.ID, round.Ordinal)
-	if err != nil {
-		return nil, 0, err
-	}
-	var bodies []string
-	for _, m := range missed {
-		bodies = append(bodies, clip(m.Body))
-	}
-	notice["not_applied"] = bodies
 	return notice, job.Attempt, nil
 }
 

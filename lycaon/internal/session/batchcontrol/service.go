@@ -21,6 +21,7 @@ type Transcript interface {
 }
 type State interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
+	WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error)
 }
 type Workflow interface {
 	ApplyCoordinatorBatchEvent(ctx context.Context, sessionID string, ev batch.Event, eventSeq int) error

@@ -18,7 +18,7 @@ type sealedOverlayPublisher interface {
 // stackedParentCheckpoint names the immutable checkpoint a stacked worker starts from. A worker whose
 // base already landed, or that has no base, starts from the live project. A parent still producing
 // its result has nothing immutable to stack on: its working tree is never a source.
-func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
+func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool, error), publisher sealedOverlayPublisher) (string, error) {
 	if task == nil {
 		return "", fmt.Errorf("worker task required")
 	}
@@ -29,7 +29,10 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	if lookup == nil {
 		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
 	}
-	base, ok := lookup(ctx, baseID)
+	base, ok, err := lookup(ctx, baseID)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, baseID, err)
+	}
 	if !ok || base == nil {
 		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
 	}

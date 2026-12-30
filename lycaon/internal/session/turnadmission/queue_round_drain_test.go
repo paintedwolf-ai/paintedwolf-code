@@ -2,6 +2,7 @@ package turnadmission
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -57,13 +58,29 @@ func TestEndOfARoundIsReportedAfterItsQueuedPrompts(t *testing.T) {
 	}
 }
 
+func TestRoundEndReportsWithoutDispatchOnUnreadableQueue(t *testing.T) {
+	var steps []string
+	chat := chatWithQueuedPrompt{
+		dispatch: func() { steps = append(steps, "dispatch") },
+		readErr:  errors.New("incomplete prompt list"),
+	}
+	service := &Service{Gate: lifecycle.New(nil), Turns: &recordingTurns{}, Submissions: chat, sessionStore: chat, submissionStore: chat}
+	service.SetPromotion(func(_ context.Context, projectID string) { steps = append(steps, projectID) })
+	service.RoundEnd(t.Context(), "session")
+	service.roundEndDrains.wait(t.Context())
+	if !slices.Equal(steps, []string{"project"}) || service.roundEndDrains.epoch() != 0 {
+		t.Fatalf("steps = %v, want only the project's round end", steps)
+	}
+}
+
 type chatWithQueuedPrompt struct {
 	oneSession
 	dispatch func()
+	readErr  error
 }
 
-func (chatWithQueuedPrompt) ListQueuedUserPromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
-	return []store.PromptSubmission{{}}, nil
+func (c chatWithQueuedPrompt) ListQueuedUserPromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
+	return []store.PromptSubmission{{}}, c.readErr
 }
 
 func (c chatWithQueuedPrompt) DrainPromptSubmissions(context.Context, string) error {

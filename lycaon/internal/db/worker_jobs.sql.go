@@ -10,6 +10,39 @@ import (
 	"database/sql"
 )
 
+const amendWorkerJobResult = `-- name: AmendWorkerJobResult :exec
+UPDATE worker_jobs SET result_json = ?
+WHERE id = ? AND status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+`
+
+type AmendWorkerJobResultParams struct {
+	ResultJson sql.NullString `json:"result_json"`
+	ID         string         `json:"id"`
+}
+
+func (q *Queries) AmendWorkerJobResult(ctx context.Context, arg AmendWorkerJobResultParams) error {
+	_, err := q.db.ExecContext(ctx, amendWorkerJobResult, arg.ResultJson, arg.ID)
+	return err
+}
+
+const amendWorkerResult = `-- name: AmendWorkerResult :exec
+UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?
+`
+
+type AmendWorkerResultParams struct {
+	ResultJson  sql.NullString `json:"result_json"`
+	WorkerJobID string         `json:"worker_job_id"`
+}
+
+func (q *Queries) AmendWorkerResult(ctx context.Context, arg AmendWorkerResultParams) error {
+	_, err := q.db.ExecContext(ctx, amendWorkerResult, arg.ResultJson, arg.WorkerJobID)
+	return err
+}
+
 const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
@@ -41,12 +74,13 @@ func (q *Queries) BeginWorkerJobMergeApply(ctx context.Context, arg BeginWorkerJ
 
 const cancelWorkerJob = `-- name: CancelWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'canceled', hold_reason = '', result_json = ?1, error = ?2, failure_json = NULL,
-    completed_at = COALESCE(completed_at, ?3),
+SET status = 'canceled', hold_reason = '', result_json = ?1, error = NULL, failure_json = NULL,
+    completed_at = COALESCE(completed_at, ?2),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
-    merge_status = CASE WHEN CAST(?4 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
+    merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
+    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?5 AND status NOT IN (
+WHERE id = ?4 AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
     -- codegen:WorkerStatus.terminal:end
@@ -55,7 +89,6 @@ WHERE id = ?5 AND status NOT IN (
 
 type CancelWorkerJobParams struct {
 	ResultJson     sql.NullString `json:"result_json"`
-	RecoveryNotice sql.NullString `json:"recovery_notice"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
 	ID             string         `json:"id"`
@@ -65,7 +98,6 @@ type CancelWorkerJobParams struct {
 func (q *Queries) CancelWorkerJob(ctx context.Context, arg CancelWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, cancelWorkerJob,
 		arg.ResultJson,
-		arg.RecoveryNotice,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
 		arg.ID,
@@ -118,29 +150,53 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
     ), 0) <= CAST(?7 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    -- A long-lived producer is ready on its assignment: latest round settled,
+    -- complete or open, no open or shelved changes, and its latest result that
+    -- changed anything was landed.
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
       AND (upstream.status !=
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-            'complete', 'open'
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
         OR (json_extract(upstream.scope_json, '$.mode') =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
-      AND COALESCE(upstream.merge_status, '') !=
-          -- codegen:WorkerMergeStatus=merged:start
-          'merged'
-          -- codegen:WorkerMergeStatus=merged:end
-      ))
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN (
+          -- codegen:WorkerStatus.terminal:start
+          'complete', 'failed', 'canceled'
+          -- codegen:WorkerStatus.terminal:end
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND (CAST(?8 AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
@@ -314,9 +370,11 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     completed_at = COALESCE(completed_at, ?4),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
+    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = ?6 AND status = 'running'
   AND claim_token = ?7 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type FailWorkerJobParams struct {
@@ -330,6 +388,7 @@ type FailWorkerJobParams struct {
 }
 
 // A failed write round with changes keeps them pending on its branch.
+// A stopped round ends as canceled, however its turn ended.
 func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, failWorkerJob,
 		arg.PartialResult,
@@ -344,6 +403,63 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const fenceIdleWorkerJob = `-- name: FenceIdleWorkerJob :execrows
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
+WHERE id = ?2 AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+)
+`
+
+type FenceIdleWorkerJobParams struct {
+	RequestedAt sql.NullString `json:"requested_at"`
+	ID          string         `json:"id"`
+}
+
+// A stopped job that no executor holds has no turn left to close out.
+func (q *Queries) FenceIdleWorkerJob(ctx context.Context, arg FenceIdleWorkerJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, fenceIdleWorkerJob, arg.RequestedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getFollowingUnfinishedRoundJob = `-- name: GetFollowingUnfinishedRoundJob :one
+WITH RECURSIVE following(worker_id, next_round) AS (
+    SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = ?1
+    UNION ALL
+    SELECT r.worker_id, r.next_round
+    FROM following f
+    JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+    JOIN worker_jobs j ON j.id = r.job_id
+    WHERE j.status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+)
+SELECT r.job_id
+FROM following f
+JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+JOIN worker_jobs j ON j.id = r.job_id
+WHERE j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+`
+
+// The first round without an outcome that a settled round led to, passing
+// through rounds that ended before they ran.
+func (q *Queries) GetFollowingUnfinishedRoundJob(ctx context.Context, jobID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getFollowingUnfinishedRoundJob, jobID)
+	var job_id string
+	err := row.Scan(&job_id)
+	return job_id, err
 }
 
 const getLandedChangeIDByWorkerJobID = `-- name: GetLandedChangeIDByWorkerJobID :one
@@ -363,7 +479,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs
 WHERE child_session_id = ?
 ORDER BY created_at DESC, id DESC
@@ -422,7 +538,6 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
 		&i.HoldReason,
-		&i.IsolatedWorkspace,
 	)
 	return i, err
 }
@@ -449,8 +564,7 @@ type GetWorkerAttemptResultIDParams struct {
 }
 
 // The assignment and its attempt own settlement. Round cards are optional
-// projections and may not exist when delivery is lost. A later round neither
-// changes nor contains this one; only a rejection withdraws it.
+// projections and may not exist when delivery is lost.
 func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAttemptResultIDParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerAttemptResultID,
 		arg.WorkerJobID,
@@ -470,7 +584,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs
 WHERE id = ?
 `
@@ -527,7 +641,6 @@ func (q *Queries) GetWorkerJob(ctx context.Context, id string) (WorkerJobs, erro
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
 		&i.HoldReason,
-		&i.IsolatedWorkspace,
 	)
 	return i, err
 }
@@ -538,7 +651,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs
 WHERE parent_session_id = ? AND source_tool_call_id = ?
 LIMIT 1
@@ -601,9 +714,22 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
 		&i.HoldReason,
-		&i.IsolatedWorkspace,
 	)
 	return i, err
+}
+
+const hasWorkerOutcomeDelivery = `-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+)
+`
+
+func (q *Queries) HasWorkerOutcomeDelivery(ctx context.Context, workerJobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerOutcomeDelivery, workerJobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const insertCanceledWorkerResult = `-- name: InsertCanceledWorkerResult :exec
@@ -616,8 +742,7 @@ VALUES (
      WHERE worker_job_id = ?2
        AND (?3 = '' OR claim_token = ?3)
      ORDER BY attempt DESC LIMIT 1),
-    'canceled', ?4,
-    COALESCE((SELECT error FROM worker_jobs WHERE id = ?2), ''), NULL, ?5
+    'canceled', ?4, '', NULL, ?5
 )
 ON CONFLICT(worker_job_id) DO NOTHING
 `
@@ -713,48 +838,47 @@ INSERT INTO worker_jobs (
     execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
-    overlay_id, tool_loops_used, tool_calls_used, hold_reason, isolated_workspace
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    overlay_id, tool_loops_used, tool_calls_used, hold_reason
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerJobParams struct {
-	ID                string         `json:"id"`
-	ProjectID         string         `json:"project_id"`
-	WorkspaceRootID   sql.NullString `json:"workspace_root_id"`
-	WorkspacePath     string         `json:"workspace_path"`
-	WorkspaceKey      string         `json:"workspace_key"`
-	DelegationID      sql.NullString `json:"delegation_id"`
-	LegID             sql.NullString `json:"leg_id"`
-	ParentSessionID   sql.NullString `json:"parent_session_id"`
-	SourceToolCallID  string         `json:"source_tool_call_id"`
-	SourceArgsDigest  string         `json:"source_args_digest"`
-	ChildSessionID    sql.NullString `json:"child_session_id"`
-	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
-	WorkflowPhase     string         `json:"workflow_phase"`
-	WorkflowWorkID    string         `json:"workflow_work_id"`
-	ExecutionTarget   string         `json:"execution_target"`
-	RunnerID          sql.NullString `json:"runner_id"`
-	ClaimedBy         sql.NullString `json:"claimed_by"`
-	ClaimToken        sql.NullString `json:"claim_token"`
-	Attempt           int64          `json:"attempt"`
-	AgentType         string         `json:"agent_type"`
-	Status            string         `json:"status"`
-	SpawnReason       sql.NullString `json:"spawn_reason"`
-	Prompt            string         `json:"prompt"`
-	Brief             string         `json:"brief"`
-	FilesJson         sql.NullString `json:"files_json"`
-	ScopeJson         sql.NullString `json:"scope_json"`
-	ResultJson        sql.NullString `json:"result_json"`
-	Error             sql.NullString `json:"error"`
-	FailureJson       sql.NullString `json:"failure_json"`
-	CreatedAt         string         `json:"created_at"`
-	StartedAt         sql.NullString `json:"started_at"`
-	CompletedAt       sql.NullString `json:"completed_at"`
-	OverlayID         sql.NullString `json:"overlay_id"`
-	ToolLoopsUsed     sql.NullInt64  `json:"tool_loops_used"`
-	ToolCallsUsed     sql.NullInt64  `json:"tool_calls_used"`
-	HoldReason        string         `json:"hold_reason"`
-	IsolatedWorkspace int64          `json:"isolated_workspace"`
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	WorkspaceRootID  sql.NullString `json:"workspace_root_id"`
+	WorkspacePath    string         `json:"workspace_path"`
+	WorkspaceKey     string         `json:"workspace_key"`
+	DelegationID     sql.NullString `json:"delegation_id"`
+	LegID            sql.NullString `json:"leg_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	SourceToolCallID string         `json:"source_tool_call_id"`
+	SourceArgsDigest string         `json:"source_args_digest"`
+	ChildSessionID   sql.NullString `json:"child_session_id"`
+	WorkflowRunID    sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase    string         `json:"workflow_phase"`
+	WorkflowWorkID   string         `json:"workflow_work_id"`
+	ExecutionTarget  string         `json:"execution_target"`
+	RunnerID         sql.NullString `json:"runner_id"`
+	ClaimedBy        sql.NullString `json:"claimed_by"`
+	ClaimToken       sql.NullString `json:"claim_token"`
+	Attempt          int64          `json:"attempt"`
+	AgentType        string         `json:"agent_type"`
+	Status           string         `json:"status"`
+	SpawnReason      sql.NullString `json:"spawn_reason"`
+	Prompt           string         `json:"prompt"`
+	Brief            string         `json:"brief"`
+	FilesJson        sql.NullString `json:"files_json"`
+	ScopeJson        sql.NullString `json:"scope_json"`
+	ResultJson       sql.NullString `json:"result_json"`
+	Error            sql.NullString `json:"error"`
+	FailureJson      sql.NullString `json:"failure_json"`
+	CreatedAt        string         `json:"created_at"`
+	StartedAt        sql.NullString `json:"started_at"`
+	CompletedAt      sql.NullString `json:"completed_at"`
+	OverlayID        sql.NullString `json:"overlay_id"`
+	ToolLoopsUsed    sql.NullInt64  `json:"tool_loops_used"`
+	ToolCallsUsed    sql.NullInt64  `json:"tool_calls_used"`
+	HoldReason       string         `json:"hold_reason"`
 }
 
 // Worker job queue.
@@ -800,7 +924,6 @@ func (q *Queries) InsertWorkerJob(ctx context.Context, arg InsertWorkerJobParams
 		arg.ToolLoopsUsed,
 		arg.ToolCallsUsed,
 		arg.HoldReason,
-		arg.IsolatedWorkspace,
 	)
 	return err
 }
@@ -884,18 +1007,32 @@ const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites 
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN (
-            -- codegen:WorkerStatus.unsuccessful:start
-            'failed', 'canceled'
-            -- codegen:WorkerStatus.unsuccessful:end
+        WHEN origin.job_id IS NULL AND (
+            upstream.status IN (
+                -- codegen:WorkerStatus.unsuccessful:start
+                'failed', 'canceled'
+                -- codegen:WorkerStatus.unsuccessful:end
+            )
+            OR (upstream.status =
+                -- codegen:WorkerStatus=complete:start
+                'complete'
+                -- codegen:WorkerStatus=complete:end
+                AND COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+                -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+                'complete', 'open'
+                -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+            ))
         ) THEN 'failed'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'rejected' THEN 'rejected'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'shelved' THEN 'shelved'
         ELSE 'rejected'
     END AS TEXT) AS reason
 FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
 LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE consumer.status = 'pending' AND (
   (origin.job_id IS NULL AND (
     upstream.status IN (
@@ -909,25 +1046,58 @@ WHERE consumer.status = 'pending' AND (
           'complete', 'open'
           -- codegen:WorkerSummaryStatus.satisfies_dependents:end
         ) OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
-          -- codegen:WorkerMergeStatus.unlanded:start
-          'orphaned', 'rejected', 'aborted'
-          -- codegen:WorkerMergeStatus.unlanded:end
+      (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+        AND upstream.merge_status IN (
+          -- codegen:WorkerMergeStatus.refused:start
+          'orphaned', 'rejected'
+          -- codegen:WorkerMergeStatus.refused:end
       ))
     ))
   )) OR
   (origin.job_id IS NOT NULL AND (
-    producer.closed_at IS NOT NULL OR
-    EXISTS (
-      SELECT 1 FROM worker_rounds latest JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
-      WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
-        AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND latest_job.merge_status IN (
-            -- codegen:WorkerMergeStatus.refused:start
-            'orphaned', 'rejected'
-            -- codegen:WorkerMergeStatus.refused:end
+    (producer.closed_at IS NOT NULL
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+    ) OR
+    (state.latest_round_unsettled = 0 AND (
+      state.latest_changed_state = 'rejected'
+      OR (upstream.status =
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        AND COALESCE(json_extract(upstream.result_json, '$.status'), '') IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
         )
-    )
+        AND state.latest_changed_state = 'shelved')
+    ))
   ))
 )
 ORDER BY consumer.id
@@ -939,9 +1109,11 @@ type ListBlockedWorkerPrerequisitesRow struct {
 	Reason        string `json:"reason"`
 }
 
-// A job-only producer that failed, or whose changes are gone, can never be
-// met. A long-lived producer can be instructed again, so only closing it, or
-// a rejection of its latest round's changes with no round after, ends it.
+// A job-only producer that failed, canceled, stopped partial, or whose changes
+// were rejected/orphaned cannot supply its dependent. A long-lived producer is
+// reported when closed while not ready, when its latest round is settled and
+// its latest result that changed anything was rejected/orphaned, or when its
+// latest round settled complete/open and its latest changed result is shelved.
 func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlockedWorkerPrerequisitesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listBlockedWorkerPrerequisites)
 	if err != nil {
@@ -1045,7 +1217,7 @@ func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string
 
 const listInterruptedWorkerCancellationIDs = `-- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
-WHERE cancel_requested_at IS NOT NULL
+WHERE (cancel_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id))
   AND (status IN (
       -- codegen:WorkerStatus.unleased:start
       'pending', 'waiting', 'held'
@@ -1055,6 +1227,7 @@ WHERE cancel_requested_at IS NOT NULL
 ORDER BY created_at, id LIMIT 256
 `
 
+// Jobs whose stop nobody is carrying out.
 func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expiredBefore sql.NullString) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listInterruptedWorkerCancellationIDs, expiredBefore)
 	if err != nil {
@@ -1160,27 +1333,36 @@ func (q *Queries) ListLandedPathDeltasForSession(ctx context.Context, arg ListLa
 }
 
 const listLeftHeldWorkerJobs = `-- name: ListLeftHeldWorkerJobs :many
-SELECT j.id
+SELECT j.id, j.hold_reason,
+    CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.job_id = j.id) AS INTEGER) AS has_round
 FROM worker_jobs j
-WHERE j.hold_reason = 'pause' AND NOT EXISTS (
-    SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1)
+WHERE j.hold_reason = 'round'
+   OR (j.hold_reason = 'pause' AND NOT EXISTS (
+        SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1))
 ORDER BY j.created_at, j.id
 `
 
-// ListLeftHeldWorkerJobs names held jobs whose workflow pause is over.
-func (q *Queries) ListLeftHeldWorkerJobs(ctx context.Context) ([]string, error) {
+type ListLeftHeldWorkerJobsRow struct {
+	ID         string `json:"id"`
+	HoldReason string `json:"hold_reason"`
+	HasRound   int64  `json:"has_round"`
+}
+
+// ListLeftHeldWorkerJobs names the held jobs that nothing will start: a start
+// that broke off before its release, and a hold for a pause that is over.
+func (q *Queries) ListLeftHeldWorkerJobs(ctx context.Context) ([]ListLeftHeldWorkerJobsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listLeftHeldWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListLeftHeldWorkerJobsRow
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ListLeftHeldWorkerJobsRow
+		if err := rows.Scan(&i.ID, &i.HoldReason, &i.HasRound); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1208,6 +1390,50 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParkedWorkerWaits = `-- name: ListParkedWorkerWaits :many
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id
+`
+
+type ListParkedWorkerWaitsRow struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"session_id"`
+	WorkerJobID    string `json:"worker_job_id"`
+	ConditionsJson string `json:"conditions_json"`
+}
+
+// The armed waits of jobs that are parked on them. A job still running is not parked yet.
+func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorkerWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listParkedWorkerWaits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListParkedWorkerWaitsRow
+	for rows.Next() {
+		var i ListParkedWorkerWaitsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.WorkerJobID,
+			&i.ConditionsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1387,7 +1613,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs, filter
 WHERE project_id = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -1457,7 +1683,6 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
-			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1472,8 +1697,8 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 	return items, nil
 }
 
-const listReadyWaitingWorkerJobIDs = `-- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+const listReadyWaitingWorkerJobs = `-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -1483,22 +1708,27 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id
+ORDER BY w.id
 `
 
-func (q *Queries) ListReadyWaitingWorkerJobIDs(ctx context.Context) ([]sql.NullString, error) {
-	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobIDs)
+type ListReadyWaitingWorkerJobsRow struct {
+	WorkerJobID string `json:"worker_job_id"`
+	SessionID   string `json:"session_id"`
+}
+
+func (q *Queries) ListReadyWaitingWorkerJobs(ctx context.Context) ([]ListReadyWaitingWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []sql.NullString
+	var items []ListReadyWaitingWorkerJobsRow
 	for rows.Next() {
-		var worker_job_id sql.NullString
-		if err := rows.Scan(&worker_job_id); err != nil {
+		var i ListReadyWaitingWorkerJobsRow
+		if err := rows.Scan(&i.WorkerJobID, &i.SessionID); err != nil {
 			return nil, err
 		}
-		items = append(items, worker_job_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1531,7 +1761,7 @@ SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_ke
        w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
        w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
        w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
-       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason, w.isolated_workspace
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason
 FROM worker_jobs w
 WHERE w.project_id = ?1
   AND w.parent_session_id IN (SELECT id FROM family)
@@ -1619,7 +1849,6 @@ func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessi
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
-			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1641,7 +1870,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs, filter
 WHERE parent_session_id = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -1711,7 +1940,6 @@ func (q *Queries) ListSessionWorkerJobs(ctx context.Context, arg ListSessionWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
-			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1727,7 +1955,7 @@ func (q *Queries) ListSessionWorkerJobs(ctx context.Context, arg ListSessionWork
 }
 
 const listSessionWorkerPage = `-- name: ListSessionWorkerPage :many
-SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id, execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status, overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used, cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace FROM worker_jobs
+SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id, execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status, overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used, cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason FROM worker_jobs
 WHERE project_id = ?1
   AND parent_session_id = ?2
   AND (CAST(?3 AS TEXT) = '' OR status = ?3)
@@ -1814,7 +2042,6 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
-			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1830,18 +2057,23 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 }
 
 const listWorkerDependents = `-- name: ListWorkerDependents :many
-SELECT DISTINCT dependency.worker_job_id
-FROM worker_prerequisites dependency
+SELECT DISTINCT dependency.worker_job_id FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id) = ?
-  AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
+WHERE (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
+  AND (
+    dependency.prerequisite_id = ?1
+    OR EXISTS (
+      SELECT 1 FROM worker_rounds target
+      JOIN worker_rounds sibling ON sibling.worker_id = target.worker_id
+      WHERE target.job_id = ?1
+        AND sibling.job_id = dependency.prerequisite_id
+    )
+  )
 ORDER BY dependency.worker_job_id
 `
 
-func (q *Queries) ListWorkerDependents(ctx context.Context, jobID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerDependents, jobID)
+func (q *Queries) ListWorkerDependents(ctx context.Context, prerequisiteID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerDependents, prerequisiteID)
 	if err != nil {
 		return nil, err
 	}
@@ -1912,7 +2144,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs, filter
 WHERE 1 = 1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -1978,7 +2210,6 @@ func (q *Queries) ListWorkerJobs(ctx context.Context, statusesJson string) ([]Wo
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
-			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1996,7 +2227,6 @@ func (q *Queries) ListWorkerJobs(ctx context.Context, statusesJson string) ([]Wo
 const listWorkerJobsForBranchRetention = `-- name: ListWorkerJobsForBranchRetention :many
 SELECT id, project_id, status, merge_status, workspace_overlay_id, workspace_relpath
 FROM worker_jobs
-WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
 ORDER BY created_at, id
 `
 
@@ -2040,6 +2270,40 @@ func (q *Queries) ListWorkerJobsForBranchRetention(ctx context.Context) ([]ListW
 	return items, nil
 }
 
+const listWorkerJobsWithChangesInWorkspace = `-- name: ListWorkerJobsWithChangesInWorkspace :many
+SELECT id FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.unsuccessful:start
+    'failed', 'canceled'
+    -- codegen:WorkerStatus.unsuccessful:end
+) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(?1 AS TEXT)
+ORDER BY created_at, id
+`
+
+// The ended rounds whose results say that their changes are still in this workspace.
+func (q *Queries) ListWorkerJobsWithChangesInWorkspace(ctx context.Context, workspace string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsWithChangesInWorkspace, workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowWorkerJobs = `-- name: ListWorkflowWorkerJobs :many
 WITH filter AS (SELECT CAST(?2 AS TEXT) AS statuses)
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
@@ -2047,7 +2311,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
 FROM worker_jobs, filter
 WHERE workflow_run_id = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -2117,7 +2381,97 @@ func (q *Queries) ListWorkflowWorkerJobs(ctx context.Context, arg ListWorkflowWo
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
-			&i.IsolatedWorkspace,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkspaceWorkerJobs = `-- name: ListWorkspaceWorkerJobs :many
+WITH filter AS (SELECT CAST(?2 AS TEXT) AS statuses)
+SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
+       execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+       agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
+       error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
+       overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+FROM worker_jobs, filter
+WHERE workspace_key = ?1
+  AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
+ORDER BY created_at, id
+`
+
+type ListWorkspaceWorkerJobsParams struct {
+	WorkspaceKey string `json:"workspace_key"`
+	StatusesJson string `json:"statuses_json"`
+}
+
+func (q *Queries) ListWorkspaceWorkerJobs(ctx context.Context, arg ListWorkspaceWorkerJobsParams) ([]WorkerJobs, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkspaceWorkerJobs, arg.WorkspaceKey, arg.StatusesJson)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerJobs
+	for rows.Next() {
+		var i WorkerJobs
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.WorkspaceRootID,
+			&i.WorkspacePath,
+			&i.WorkspaceKey,
+			&i.DelegationID,
+			&i.LegID,
+			&i.ParentSessionID,
+			&i.SourceToolCallID,
+			&i.SourceArgsDigest,
+			&i.ChildSessionID,
+			&i.WorkflowRunID,
+			&i.WorkflowPhase,
+			&i.WorkflowWorkID,
+			&i.ExecutionTarget,
+			&i.RunnerID,
+			&i.ClaimedBy,
+			&i.ClaimToken,
+			&i.Attempt,
+			&i.HeartbeatAt,
+			&i.LeaseExpiresAt,
+			&i.AgentType,
+			&i.Status,
+			&i.SpawnReason,
+			&i.Prompt,
+			&i.Brief,
+			&i.FilesJson,
+			&i.ScopeJson,
+			&i.ResultJson,
+			&i.Error,
+			&i.FailureJson,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.WorkspaceBaselineID,
+			&i.WorkspaceOverlayID,
+			&i.WorkspaceRelpath,
+			&i.MergeStatus,
+			&i.OverlayID,
+			&i.MaxToolLoops,
+			&i.BudgetRequestJson,
+			&i.ToolLoopsUsed,
+			&i.ToolCallsUsed,
+			&i.CancelRequestedAt,
+			&i.MergeClaimToken,
+			&i.MergeHeartbeatAt,
+			&i.MergeLeaseExpiresAt,
+			&i.HoldReason,
 		); err != nil {
 			return nil, err
 		}
@@ -2149,10 +2503,8 @@ func (q *Queries) MarkWorkerOutcomeDelivered(ctx context.Context, arg MarkWorker
 }
 
 const nextPendingWorkerJob = `-- name: NextPendingWorkerJob :one
-WITH filter AS (SELECT CAST(?4 AS TEXT) AS jobs)
-SELECT id, parent_session_id FROM worker_jobs, filter
+SELECT id, parent_session_id FROM worker_jobs
 WHERE status = 'pending' AND cancel_requested_at IS NULL
-  AND id NOT IN (SELECT value FROM json_each(NULLIF(filter.jobs, '')))
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?1 AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
@@ -2168,29 +2520,53 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     ), 0) <= CAST(?1 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    -- A long-lived producer is ready on its assignment: latest round settled,
+    -- complete or open, no open or shelved changes, and its latest result that
+    -- changed anything was landed.
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
       AND (upstream.status !=
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-            'complete', 'open'
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
         OR (json_extract(upstream.scope_json, '$.mode') =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
-      AND COALESCE(upstream.merge_status, '') !=
-          -- codegen:WorkerMergeStatus=merged:start
-          'merged'
-          -- codegen:WorkerMergeStatus=merged:end
-      ))
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN (
+          -- codegen:WorkerStatus.terminal:start
+          'complete', 'failed', 'canceled'
+          -- codegen:WorkerStatus.terminal:end
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND worker_jobs.execution_target = ?2
   AND (?3 = '' OR worker_jobs.project_id = ?3)
@@ -2201,7 +2577,6 @@ type NextPendingWorkerJobParams struct {
 	EligibleMs      int64       `json:"eligible_ms"`
 	ExecutionTarget string      `json:"execution_target"`
 	ProjectID       interface{} `json:"project_id"`
-	UnreadableIds   string      `json:"unreadable_ids"`
 }
 
 type NextPendingWorkerJobRow struct {
@@ -2210,12 +2585,7 @@ type NextPendingWorkerJobRow struct {
 }
 
 func (q *Queries) NextPendingWorkerJob(ctx context.Context, arg NextPendingWorkerJobParams) (NextPendingWorkerJobRow, error) {
-	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob,
-		arg.EligibleMs,
-		arg.ExecutionTarget,
-		arg.ProjectID,
-		arg.UnreadableIds,
-	)
+	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob, arg.EligibleMs, arg.ExecutionTarget, arg.ProjectID)
 	var i NextPendingWorkerJobRow
 	err := row.Scan(&i.ID, &i.ParentSessionID)
 	return i, err
@@ -2226,6 +2596,7 @@ UPDATE worker_jobs
 SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
     heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?1 AND status = 'running' AND claim_token = ?2 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type ParkWorkerJobParams struct {
@@ -2234,6 +2605,7 @@ type ParkWorkerJobParams struct {
 }
 
 // ParkWorkerJob releases a worker claim while a durable wait lease owns its wakeup.
+// A stopped job does not wait.
 func (q *Queries) ParkWorkerJob(ctx context.Context, arg ParkWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, parkWorkerJob, arg.ID, arg.ClaimToken)
 	if err != nil {
@@ -2270,6 +2642,20 @@ func (q *Queries) ReclaimExpiredWorkerJobMergeApply(ctx context.Context, arg Rec
 		arg.ID,
 		arg.ExpiredBefore,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const releaseAdmittedWorkerJob = `-- name: ReleaseAdmittedWorkerJob :execrows
+UPDATE worker_jobs SET status = 'pending', hold_reason = '' WHERE id = ? AND hold_reason = 'round' AND cancel_requested_at IS NULL
+`
+
+// ReleaseAdmittedWorkerJob makes a job claimable once its worker round is
+// recorded; until then it is held so no executor runs it without one.
+func (q *Queries) ReleaseAdmittedWorkerJob(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseAdmittedWorkerJob, id)
 	if err != nil {
 		return 0, err
 	}
@@ -2415,6 +2801,7 @@ SET status = 'pending', error = ?1, failure_json = ?2,
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type RetryWorkerJobParams struct {
@@ -2424,7 +2811,7 @@ type RetryWorkerJobParams struct {
 	ClaimToken  sql.NullString `json:"claim_token"`
 }
 
-// Retry preserves the child session and workspace.
+// Retry preserves the child session and workspace. A stopped job is never repeated.
 func (q *Queries) RetryWorkerJob(ctx context.Context, arg RetryWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, retryWorkerJob,
 		arg.Error,
@@ -2609,6 +2996,7 @@ SET status = 'held', hold_reason = 'decision', result_json = ?1, error = NULL, f
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type SuspendWorkerJobForDecisionParams struct {
@@ -2618,7 +3006,7 @@ type SuspendWorkerJobForDecisionParams struct {
 	ClaimToken  sql.NullString `json:"claim_token"`
 }
 
-// Decision requests suspend the worker.
+// Decision requests suspend the worker. A stopped worker is not left asking.
 func (q *Queries) SuspendWorkerJobForDecision(ctx context.Context, arg SuspendWorkerJobForDecisionParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, suspendWorkerJobForDecision,
 		arg.ResultJson,
@@ -2648,24 +3036,30 @@ func (q *Queries) WorkerJobHasParentSession(ctx context.Context, jobID string) (
 }
 
 const workerPrerequisiteStates = `-- name: WorkerPrerequisiteStates :many
-SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status,
-       upstream.id AS current_job_id, COALESCE(current_round.review_subject_json, '') AS review_subject_json
+SELECT dependency.prerequisite_id AS id,
+       upstream.status,
+       upstream.scope_json,
+       upstream.result_json,
+       upstream.merge_status,
+       CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
+       CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
+       CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
 FROM worker_prerequisites dependency
-JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
-LEFT JOIN worker_rounds current_round ON current_round.job_id = upstream.id
+LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id
 `
 
 type WorkerPrerequisiteStatesRow struct {
-	ID                string         `json:"id"`
-	Status            string         `json:"status"`
-	ScopeJson         sql.NullString `json:"scope_json"`
-	ResultJson        sql.NullString `json:"result_json"`
-	MergeStatus       sql.NullString `json:"merge_status"`
-	CurrentJobID      string         `json:"current_job_id"`
-	ReviewSubjectJson string         `json:"review_subject_json"`
+	ID                   string         `json:"id"`
+	Status               string         `json:"status"`
+	ScopeJson            sql.NullString `json:"scope_json"`
+	ResultJson           sql.NullString `json:"result_json"`
+	MergeStatus          sql.NullString `json:"merge_status"`
+	LatestRoundUnsettled int64          `json:"latest_round_unsettled"`
+	HasUnlandedChanges   int64          `json:"has_unlanded_changes"`
+	LatestChangedState   string         `json:"latest_changed_state"`
 }
 
 func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, workerJobID string) ([]WorkerPrerequisiteStatesRow, error) {
@@ -2683,8 +3077,9 @@ func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, workerJobID stri
 			&i.ScopeJson,
 			&i.ResultJson,
 			&i.MergeStatus,
-			&i.CurrentJobID,
-			&i.ReviewSubjectJson,
+			&i.LatestRoundUnsettled,
+			&i.HasUnlandedChanges,
+			&i.LatestChangedState,
 		); err != nil {
 			return nil, err
 		}

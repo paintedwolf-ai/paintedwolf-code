@@ -28,9 +28,13 @@ func TestPlanBoundWorkWithNoEvidenceFailsOnlyItsEvidenceCriteria(t *testing.T) {
 	settled := env.worker(t, workerrecords.WorkerSpec{
 		Name: "settled", WorkflowRunID: "run-1", WorkflowPhase: "work", WorkflowWorkID: "leg-a", BlueprintPath: ".lycaon/plans/p.md",
 	})
-	testutil.FailErr(t, "admit", env.svc.CheckRoundAdmission(t.Context(), workerplan.RoundAdmissionRequest{
+	outcome, err := env.svc.CheckRoundAdmission(t.Context(), workerplan.RoundAdmissionRequest{
 		Actor: env.coord, Tool: "task", ProjectID: testdbseed.DefaultProjectID, Worker: settled,
-	}))
+	})
+	testutil.FailErr(t, "admit", err)
+	if !outcome.Admitted() {
+		t.Fatalf("admit refused: %+v", outcome)
+	}
 	env.startRound(t, settled.ID, "job-a")
 	env.settleRound(t, "job-a")
 	env.jobs["job-a"] = &api.WorkerTask{ID: "job-a", Status: api.WorkerStatusComplete}

@@ -65,9 +65,9 @@ func TestWriteDependenciesFollowMergeAvailability(t *testing.T) {
 			task.MergeStatus = merge
 			state := api.WorkerOutputState(task)
 			seen[state] = true
-			if (state == api.WorkerDependencyStateBlocked) != merge.IsUnlanded() ||
+			if (state == api.WorkerDependencyStateBlocked) != merge.IsRefused() ||
 				(state == api.WorkerDependencyStateWaiting) != merge.IsInFlight() ||
-				(state == api.WorkerDependencyStateReady) != api.WorkerOutputReady(task) {
+				(state == api.WorkerDependencyStateReady) != merge.IsAvailable() {
 				t.Fatalf("result %q, merge %q: dependency %q", result, merge, state)
 			}
 		}

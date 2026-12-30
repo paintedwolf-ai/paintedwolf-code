@@ -26,7 +26,7 @@
 {% endif %}{% if scope_mode == "write" %}Your files are a private workspace that stays yours across rounds.{% if view_kind == "materialized" %} Sibling edits never appear here live.{% endif %} A missing producer module is not evidence that its API is absent: use shared context and peer findings, or request a decision. After your changes land, your next round starts from refreshed source; after they are rejected, from before them.{% if linked_checkout %} This scope includes a linked worktree or submodule: it is a git checkout without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator.{% endif %}
 
 {% endif %}Standing brief:
-{{ charter }}
+{% include "partials/worker-charter.md" %}
 {% if round_instructions %}
 Instructions this round:
 {{ round_instructions }}
@@ -52,5 +52,5 @@ Parent attachments (metadata only — page with the named tool; `prompt-attachme
 {% endfor %}{% endif %}{% if elisions %}
 
 Shortened for this block (the source is unchanged — read it directly for the rest):
-{% for note in elisions %}- {{ note }}
+{% for note in elisions %}- {% if note.list == "scope_paths" %}suggested paths{% elif note.list == "attachments" %}forwarded attachments{% elif note.list == "recorded_verdicts" %}recorded verdicts{% elif note.list == "verdict_fields" %}fields of verdict `{{ note.subject }}`{% else %}outline symbols for `{{ note.subject }}`{% endif %} — showing {{ note.shown }} of {{ note.total }}; {{ note.omitted }} not listed here
 {% endfor %}{% endif %}

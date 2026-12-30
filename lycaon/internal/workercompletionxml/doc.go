@@ -16,6 +16,8 @@ type Doc struct {
 	State               string   `xml:"state,attr"`
 	MergeStatus         string   `xml:"merge_status,attr,omitempty"`
 	HintCode            string   `xml:"hint_code,attr,omitempty"`
+	NextRound           int      `xml:"next_round,attr,omitempty"`
+	NextRefused         string   `xml:"next_refused,attr,omitempty"`
 	Summary             string   `xml:"summary"`
 	TaskResult          string   `xml:"task_result,omitempty"`
 	Digest              string   `xml:"digest,omitempty"`

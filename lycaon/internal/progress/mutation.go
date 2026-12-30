@@ -69,6 +69,7 @@ type MutationResult struct {
 	ClosedItemIDs        []string             `json:"closed_item_ids"`
 	CompletedItemIDs     []string             `json:"-"`
 	RemovedItemIDs       []string             `json:"removed_item_ids"`
+	StoppedWithWorkLeft  []string             `json:"workers_stopped_with_work_left,omitempty"`
 	Snapshot             Snapshot             `json:"snapshot"`
 }
 

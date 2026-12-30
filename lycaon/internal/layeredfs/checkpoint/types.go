@@ -73,12 +73,18 @@ type PrivateGitSnapshot struct {
 	Roots map[string]RootGitRefs `json:"roots,omitempty"`
 	// ObjectCheckpoints names further checkpoints whose exported objects these refs reach.
 	ObjectCheckpoints []string `json:"object_checkpoints,omitempty"`
+	// PriorLandedRefs maps ref names to the OID already landed by an earlier
+	// checkpoint of the same worker, allowing a later round to advance the
+	// worker ref via compare-and-swap.
+	PriorLandedRefs map[string]string `json:"prior_landed_refs,omitempty"`
 }
 
 // RootGitRefs records one non-primary root's private refs.
 type RootGitRefs struct {
-	HeadRef string            `json:"head_ref,omitempty"`
-	Refs    map[string]string `json:"refs,omitempty"`
+	HeadRef         string            `json:"head_ref,omitempty"`
+	Refs            map[string]string `json:"refs,omitempty"`
+	IndexDigest     string            `json:"index_digest,omitempty"`
+	PriorLandedRefs map[string]string `json:"prior_landed_refs,omitempty"`
 }
 
 // HasRefs reports whether any root of this snapshot has refs to import.

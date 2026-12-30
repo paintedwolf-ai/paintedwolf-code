@@ -222,18 +222,20 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	for _, d := range disps {
 		dispMap[d.ResultID] = d
 	}
-	coordDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	roundsByOrd := make(map[int64]workerrecords.Round, len(page.Rounds))
+	roundOpenings, err := records.Messages.LatestRoundOpenings(ctx, actor, page.Worker.ID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
 	rounds := make([]wire.WorkerHistoryRound, 0, len(page.Rounds))
 	for _, r := range page.Rounds {
-		roundsByOrd[r.Ordinal] = r
 		projected, pErr := s.projectHistoryRound(ctx, actor, r, dispMap)
 		if pErr != nil {
 			return wire.WorkerHistoryResponse{}, pErr
@@ -243,11 +245,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
 		m := page.Messages[i]
-		round, hasRound, rErr := lookupHistoryRound(ctx, records, actor, page.Worker.ID, m.RoundOrdinal, roundsByOrd)
-		if rErr != nil {
-			return wire.WorkerHistoryResponse{}, rErr
-		}
-		messages = append(messages, projectHistoryMessage(m, round, hasRound, coordDelivered, workerDelivered))
+		messages = append(messages, projectHistoryMessage(m, coordReads, workerReads, roundOpenings))
 	}
 	return wire.WorkerHistoryResponse{
 		WorkerID:       page.Worker.ID,
@@ -273,6 +271,9 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		Changed:             r.Changed(),
 		CheckpointID:        r.SealedCheckpoint(),
 		Brief:               r.Brief,
+		StartedBy:           r.StartedBy,
+		NextRound:           int(r.NextRound),
+		NextRefused:         r.NextRefused,
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}
@@ -289,7 +290,11 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
 	if s.tasks != nil {
-		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
+		task, ok, err := s.tasks.ReadTask(ctx, r.JobID)
+		if err != nil {
+			return wire.WorkerHistoryRound{}, err
+		}
+		if ok && task != nil {
 			out.Status = task.Status
 			out.Result = workerresults.PublicResult(task.Result)
 			out.Failure = task.Failure
@@ -353,25 +358,18 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 	return nil, nil
 }
 
-func lookupHistoryRound(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, workerID string, ordinal int64, cache map[int64]workerrecords.Round) (workerrecords.Round, bool, error) {
-	if ordinal <= 0 {
-		return workerrecords.Round{}, false, nil
+func projectHistoryMessage(
+	m workerrecords.Message,
+	coordReads, workerReads map[int64]workerrecords.MessageRead,
+	roundOpenings map[int64]int64,
+) wire.WorkerHistoryMessage {
+	var replyTo []int
+	if len(m.ReplyTo) > 0 {
+		replyTo = make([]int, len(m.ReplyTo))
+		for i, seq := range m.ReplyTo {
+			replyTo[i] = int(seq)
+		}
 	}
-	if r, ok := cache[ordinal]; ok {
-		return r, true, nil
-	}
-	rows, err := records.RoundsBefore(ctx, actor, workerID, ordinal+1, 1)
-	if err != nil {
-		return workerrecords.Round{}, false, err
-	}
-	if len(rows) == 0 || rows[0].Ordinal != ordinal {
-		return workerrecords.Round{}, false, nil
-	}
-	cache[ordinal] = rows[0]
-	return rows[0], true, nil
-}
-
-func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, hasRound bool, coordDelivered, workerDelivered int64) wire.WorkerHistoryMessage {
 	out := wire.WorkerHistoryMessage{
 		Seq:          int(m.Seq),
 		SenderRole:   wire.WorkerMessageSenderRole(m.SenderRole),
@@ -379,27 +377,26 @@ func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, h
 		Body:         m.Body,
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
-		ReplyToSeq:   int(m.ReplyToSeq),
+		ReplyTo:      replyTo,
+		ReplyState:   wire.WorkerReplyState(m.ReplyState),
 		CreatedAt:    m.CreatedAt,
 	}
-	if m.SenderRole == workerrecords.RoleCoordinator {
-		appliedThrough := workerDelivered
-		if hasRound && round.InstructionLastSeq > appliedThrough {
-			appliedThrough = round.InstructionLastSeq
-		}
-		switch {
-		case m.Seq <= appliedThrough:
-			out.Delivered = true
-			out.InstructionStatus = wire.WorkerInstructionStatusApplied
-		case hasRound && round.SettledAt == "":
-			out.Delivered = false
-			out.InstructionStatus = wire.WorkerInstructionStatusQueued
-		default:
-			out.Delivered = false
-			out.InstructionStatus = wire.WorkerInstructionStatusNotApplied
-		}
-		return out
+	reads := coordReads
+	if m.RecipientRole == workerrecords.RoleWorker {
+		reads = workerReads
 	}
-	out.Delivered = m.Seq <= coordDelivered
+	if read, ok := reads[m.Seq]; ok && read.ReadAt != "" {
+		out.Read = true
+		out.ReadState = wire.WorkerMessageReadStateRead
+		out.ReadAt = read.ReadAt
+	} else {
+		out.Read = false
+		out.ReadState = wire.WorkerMessageReadStateUnread
+	}
+	if m.SenderRole == workerrecords.RoleCoordinator {
+		if opened := roundOpenings[m.Seq]; opened > 0 && opened != m.RoundOrdinal {
+			out.OpenedRound = int(opened)
+		}
+	}
 	return out
 }

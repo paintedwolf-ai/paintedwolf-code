@@ -80,7 +80,7 @@ func newClockedSessionOn(t *testing.T, database *db.Store, id string) *clockedSe
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	// Host-turn admission acknowledges the delivery, publishing its done edge,
 	// before the admitted run begins.
 	deps.RunWaitResume = func(ctx context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
@@ -181,7 +181,9 @@ func waitSources() []waitSource {
 			arm: func(t *testing.T, s *clockedSession) {
 				parked, err := ProgramParking{Subscriptions: s.loop.Subscriptions}.ParkProgram(t.Context(), s.toolContext("call-program"), tools.ProgramPark{
 					ProgramID: "program-1", Reason: "sleep 60", Claim: func() bool { return true },
-					Interrupt: func(context.Context) string { return `{"state":"interrupted"}` },
+					Interrupt: func(context.Context) tools.ProgramReceipt {
+						return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: `{"state":"interrupted"}`}
+					},
 				})
 				testutil.FailErr(t, "park program", err)
 				programs.Store(s.id, parked)
@@ -219,17 +221,17 @@ func waitSources() []waitSource {
 	}
 }
 
-// waitEnding takes the turn from its parked state to the point where the
+// turnClockEnding takes the turn from its parked state to the point where the
 // session settles. It returns the session whose clock settles, which is a new
 // one after a restart.
-type waitEnding struct {
+type turnClockEnding struct {
 	name    string
 	applies func(waitSource) bool
 	end     func(t *testing.T, s *clockedSession, source waitSource) *clockedSession
 }
 
-func waitEndings() []waitEnding {
-	return []waitEnding{
+func turnClockEndings() []turnClockEnding {
+	return []turnClockEnding{
 		{
 			name:    "resolved and resumed",
 			applies: func(w waitSource) bool { return w.resolve != nil },
@@ -306,7 +308,7 @@ func TestTurnClockSpansHostOwedWaits(t *testing.T) {
 			t.Run(source.name, func(t *testing.T) { checkPersonWait(t, source) })
 			continue
 		}
-		for _, ending := range waitEndings() {
+		for _, ending := range turnClockEndings() {
 			if ending.applies(source) {
 				t.Run(source.name+"/"+ending.name, func(t *testing.T) { checkHostOwedWait(t, source, ending) })
 			}
@@ -314,7 +316,7 @@ func TestTurnClockSpansHostOwedWaits(t *testing.T) {
 	}
 }
 
-func checkHostOwedWait(t *testing.T, source waitSource, ending waitEnding) {
+func checkHostOwedWait(t *testing.T, source waitSource, ending turnClockEnding) {
 	t.Helper()
 	s := newClockedSession(t)
 	finish := s.clocks.Begin(t.Context(), s.id, true)

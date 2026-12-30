@@ -35,6 +35,7 @@ func (b *serveBuilder) wireWorkers() error {
 			}
 			return nil
 		},
+		TrackResource: b.startup.resources.Track,
 	})
 	if manager := b.workerRuntime.Workspace; manager != nil {
 		b.startup.resources.Track("worker-folder-recovery", 79, func(context.Context) error {

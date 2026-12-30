@@ -14,7 +14,7 @@ import { FILES_TREE_ROW_HEIGHT_PX } from "./project-files-tree-flat.ts";
 import { getFilesTreeScrollTop } from "./files-tree-view-state.ts";
 import { workspaceMismatchId } from "../source/source-workspace-identity.ts";
 import { chatLocationsEpoch, recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
-import { onWorkerSourceChanges, recordWorkerTreeRows, recordWorkerWorkspaces, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
+import { onWorkerSourceChanges, recordWorkerTreeRows, recordWorkerWorkspaces, sameWorkerPreparation, workerSourceKeys, workerWorkspaceDescriptor, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
 import { type FilesTreeProps, type ActiveFile } from "./files-tree-context.ts";
 
 function activeFileRevealKey(file: ActiveFile): string | null {
@@ -105,6 +105,25 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     });
   };
 
+  // A painted page can stay visible after its projection is replaced.
+  // Only current rows can supply file facts or open a worker file.
+  function currentWorkerRow(page: TreePresentation | undefined, key: string, incarnation?: string) {
+    const owner = page?.state;
+    const current = state();
+    if (!owner || !current || owner.id !== current.id || owner.workspace_id !== props.workspaceId ||
+        owner.intent_revision !== current.intent_revision || owner.projection_revision !== current.projection_revision ||
+        owner.intent.chat_id !== props.chatId || current.intent.chat_id !== props.chatId) return false;
+    const painted = owner.worker_workspaces?.find(ws => ws.workspace_key === key);
+    const latest = workerWorkspaceDescriptor(props.projectId, key);
+    return !!painted && !!latest?.incarnation && latest.state === WORKER_WORKSPACE_STATE.READY &&
+      sameWorkerPreparation(painted, latest) && painted.incarnation === latest.incarnation &&
+      (!incarnation || incarnation === latest.incarnation);
+  }
+
+  function canOpenWorkerFile(key: string, incarnation?: string) {
+    return currentWorkerRow(deps.presentedTree().presentation, key, incarnation);
+  }
+
   function observeSession() {
     const [chatSyncPending, setChatSyncPending] = createSignal(false);
     const [chatSyncFailed, setChatSyncFailed] = createSignal(false);
@@ -135,17 +154,24 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         workers: current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [],
       };
     }, ({ project, workers }) => {
-      untrack(() => {
-        recordWorkerWorkspaces(project, workers);
-      });
+      untrack(() => recordWorkerWorkspaces(project, workers));
     });
     createEffect(() => {
       viewVersion();
-      const frames = sourceView()?.presentation()?.frames ?? [];
-      return { project: props.projectId, frames };
-    }, ({ project, frames }) => {
-      if (!frames.length) return;
-      untrack(() => recordWorkerTreeRows(project, frames.flatMap((frame) => frame.rows)));
+      return { project: props.projectId, page: sourceView()?.presentation() };
+    }, ({ project, page }) => {
+      untrack(() => {
+        if (!page?.state) return;
+        const owner = page.state;
+        for (const frame of page.frames) {
+          if (frame.view_id !== owner.id || frame.intent_revision !== owner.intent_revision ||
+              frame.projection_revision !== owner.projection_revision) continue;
+          recordWorkerTreeRows(project, frame.rows.filter(row => {
+            const key = row.address.workspace_key || row.workspace_key;
+            return key && currentWorkerRow(page, key, row.incarnation);
+          }));
+        }
+      });
     });
     let replayScopeKey = "";
     let savedWorkerDisclosures: ReturnType<typeof restoredWorkerTreeDisclosures> = [];
@@ -341,13 +367,9 @@ export function createFilesTreeSource(props: SourceProps, deps: {
             .map((d) => d.address.workspace_key!),
         );
         if (disclosedKeys.size === 0) return;
-        const changedWorkerIds = new Set(event.changes.map((c) => c.worker_id?.trim()).filter(Boolean));
-        const workspaceId = event.workspace_id?.trim();
-        const matchesDisclosed = (current.worker_workspaces ?? []).some((ws) =>
-          disclosedKeys.has(ws.workspace_key) &&
-          (ws.workspace_key === workspaceId || (ws.binding_job_id && changedWorkerIds.has(ws.binding_job_id)) || changedWorkerIds.size === 0),
-        );
-        if (matchesDisclosed) view.invalidate();
+        const keys = workerSourceKeys(current.worker_workspaces ?? [], event);
+        if ([...keys].some((key) => disclosedKeys.has(key)) ||
+          (!event.workspace_id && !event.changes.some((change) => change.worker_id))) view.invalidate();
       });
     });
     createEffect(() => ({ view: sourceView(), scope: props.reviewScope }), ({ view, scope }) => {
@@ -437,7 +459,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       reportTreeError(error);
     });
   };
-  return { sourceView, viewVersion, state,
+  return { sourceView, viewVersion, state, canOpenWorkerFile,
     cancelTreeReveal, reportTreeError, runCommand,
     observeFailure, observeSession, observeReveal, scrollToPath,
     advanceNavigation: () => ++revealPathGeneration,

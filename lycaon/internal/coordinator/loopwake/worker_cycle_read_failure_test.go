@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"sync/atomic"
 	"testing"
@@ -48,11 +47,13 @@ func TestWorkerCycleReadFailureNeverTreatsCycleAsIdle(t *testing.T) {
 		t.Fatalf("prompts = %d want 0 while worker cycle read is failing", got)
 	}
 
-	// Once the read recovers, deferred work drains normally.
+	// Once the read recovers, the next pass drains the deferred work.
 	readFailed.Store(false)
-	engine.Cycles.OnWorkerCycleTerminal(context.Background(), "s1", "")
-	engine.Nudges.DrainPending(context.Background(), "s1")
-	testutil.WaitFor(t, "the loop runs a prompt after the read recovers", func() bool { return prompts.Load() >= 1 })
+	engine.Subscriptions.AskAgain(t.Context())
+	engine.Turns.WaitForAsyncTurns(t.Context())
+	if prompts.Load() == 0 {
+		t.Fatal("the deferred work had no turn after the read recovered")
+	}
 }
 
 func TestWorkerCycleGenuinelyBusyStillDefers(t *testing.T) {

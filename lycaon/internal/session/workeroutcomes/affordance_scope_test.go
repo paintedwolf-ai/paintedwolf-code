@@ -26,6 +26,11 @@ func (s stubCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	return t, ok
 }
 
+func (s stubCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := s.Get(id)
+	return task, ok, nil
+}
+
 type stubProgressReader struct {
 	snap progress.Snapshot
 }

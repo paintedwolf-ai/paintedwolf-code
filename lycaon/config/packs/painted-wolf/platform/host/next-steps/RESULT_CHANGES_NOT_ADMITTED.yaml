@@ -1,20 +1,16 @@
 steps:
-  - when: "paintedwolf.state == 'working' && paintedwolf.worker != ''"
-    tool: "wait"
-    args:
-      conditions:
-        - kind: "next_worker_done"
-          handles: ["{{ paintedwolf.worker }}"]
-    complete: true
-    say: "Wait for the worker to deliver with {% if load %}{{ load }}, then {% endif %}{{ call }}, then try again."
-    otherwise: "Try again once the worker delivers."
-  - when: "paintedwolf.state == 'asking' && paintedwolf.worker != ''"
-    tool: "answer_decision"
+  - when: "paintedwolf.state != 'closed' && paintedwolf.state != 'recovering' && !paintedwolf.promotion_in_flight && paintedwolf.later_round_unsettled && ((paintedwolf.operation == 'reject_overlay' && (paintedwolf.result_change == 'open' || paintedwolf.result_change == 'shelved')) || (paintedwolf.operation == 'shelve_overlay' && paintedwolf.result_change == 'open')) && paintedwolf.worker != ''"
+    tool: "worker_cancel"
     args:
       worker: "{{ paintedwolf.worker }}"
-    say: "The worker is waiting on its question; answer it with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "The worker is waiting on its question; answer it first."
-  - when: "paintedwolf.state != 'working' && paintedwolf.state != 'asking'"
+    complete: true
+    say: "Stop the worker with {% if load %}{{ load }}, then {% endif %}{{ call }}, then try again."
+    otherwise: "Stop the worker first, then try again."
+  - when: "paintedwolf.state != 'closed' && paintedwolf.state != 'recovering' && paintedwolf.promotion_in_flight && (paintedwolf.result_change == 'open' || paintedwolf.result_change == 'shelved')"
     tool: "pack_board"
-    say: "Check the worker's state and its latest result on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}; only a delivered result with changes can be previewed, landed, rejected or shelved."
-    otherwise: "Only a delivered result with changes can be previewed, landed, rejected or shelved."
+    say: "Wait for the in-flight promotion to finish and check the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Wait for the in-flight promotion to finish before retrying."
+  - when: "paintedwolf.state == 'closed' || paintedwolf.state == 'recovering' || paintedwolf.result_change == 'landed' || paintedwolf.result_change == 'rejected' || paintedwolf.result_change == 'none' || (!paintedwolf.promotion_in_flight && ((paintedwolf.operation == 'shelve_overlay' && paintedwolf.result_change == 'shelved') || !paintedwolf.later_round_unsettled))"
+    tool: "pack_board"
+    say: "Check the worker's results on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}; only an open or shelved result admits preview, landing, or rejection, and only an open result admits shelving."
+    otherwise: "Only an open or shelved result admits preview, landing, or rejection, and only an open result admits shelving."

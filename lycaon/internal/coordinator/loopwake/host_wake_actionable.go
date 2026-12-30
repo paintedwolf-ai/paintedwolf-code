@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
@@ -10,8 +11,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// hasWorkerWakeObligation reports a worker question, or open changes on a worker
+// that is not still carrying on.
 func hasWorkerWakeObligation(state surface.ImplementSessionState) bool {
-	return len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0
+	return state.WorkersAsking > 0 || state.HasWakeablePendingOverlay ||
+		(len(state.PendingOverlayIDs) > 0 && state.WorkersInFlight == 0)
 }
 
 // HostWakeActionableFromHistory reports whether a host wake has new work for the LLM.
@@ -78,24 +82,26 @@ type HostWakeActionableDeps struct {
 	ActiveRunVars         func(ctx context.Context, runID string) (map[string]any, error)
 	// WorkflowObligationsOpen reports unmet phase gates on the active running
 	// workflow; open obligations keep every host wake actionable.
-	WorkflowObligationsOpen func(ctx context.Context, sessionID string) bool
+	WorkflowObligationsOpen func(ctx context.Context, sessionID string) (bool, error)
 	// HasRequest reports whether the chat holds a request a turn could serve.
 	HasRequest func(ctx context.Context, sessionID string, history []api.Message) bool
 }
 
-// BuildHostWakeActionable returns a LoopDeps.HostWakeActionable closure.
-func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Context, in HostWakeActionableInput) api.WakeReason {
-	return func(ctx context.Context, in HostWakeActionableInput) api.WakeReason {
+// BuildHostWakeActionable returns a LoopDeps.HostWakeActionable closure. With
+// WakeReasonLookupFailed it says what could not be read, unless that is the
+// state of the workers.
+func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error) {
+	return func(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error) {
 		var msgs []api.Message
 		if deps.GetMessages != nil {
 			var err error
 			if msgs, err = deps.GetMessages(ctx, in.SessionID); err != nil {
-				return api.WakeReasonLookupFailed
+				return api.WakeReasonLookupFailed, err
 			}
 		}
 		// A turn without a request takes no load decision and has nothing to answer.
 		if deps.HasRequest != nil && !deps.HasRequest(ctx, in.SessionID, msgs) {
-			return api.WakeReasonNoRequest
+			return api.WakeReasonNoRequest, nil
 		}
 		// A phase-scoped wake (held-step handoff or explicit phase-entry prompt)
 		// applies only while that same run still stands in that phase and revision.
@@ -106,62 +112,66 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			}
 			if target != nil {
 				if deps.ActiveRun == nil {
-					return api.WakeReasonLookupFailed
+					return api.WakeReasonLookupFailed, errors.New("active workflow run reader is not configured")
 				}
 				run, err := deps.ActiveRun(ctx, in.SessionID)
 				if err != nil {
-					return api.WakeReasonLookupFailed
+					return api.WakeReasonLookupFailed, err
 				}
 				var vars map[string]any
 				if run != nil && deps.ActiveRunVars != nil {
 					vars, err = deps.ActiveRunVars(ctx, run.ID)
 					if err != nil {
-						return api.WakeReasonLookupFailed
+						return api.WakeReasonLookupFailed, err
 					}
 				}
 				if !phaseTargetApplies(run, vars, target) {
-					return api.WakeReasonNonActionable
+					return api.WakeReasonNonActionable, nil
 				}
-				return ""
+				return "", nil
 			}
 		}
-		if deps.WorkflowObligationsOpen != nil && deps.WorkflowObligationsOpen(ctx, in.SessionID) {
-			return ""
+		if deps.WorkflowObligationsOpen != nil {
+			if open, err := deps.WorkflowObligationsOpen(ctx, in.SessionID); err != nil {
+				return api.WakeReasonLookupFailed, err
+			} else if open {
+				return "", nil
+			}
 		}
 		if deps.GetMessages == nil {
-			return ""
+			return "", nil
 		}
 		state := surface.ImplementSessionState{}
 		if deps.GetSession != nil && deps.ImplementSessionState != nil {
 			sess, sessErr := deps.GetSession(ctx, in.SessionID)
 			if sessErr != nil {
-				return api.WakeReasonLookupFailed
+				return api.WakeReasonLookupFailed, sessErr
 			}
 			if sess != nil {
 				state = deps.ImplementSessionState(ctx, sess)
 			}
 		}
 		if state.WorkerReadUnknown {
-			return api.WakeReasonLookupFailed
+			return api.WakeReasonLookupFailed, nil
 		}
 		if !HostWakeActionableFromHistory(msgs, state) {
-			return api.WakeReasonNonActionable
+			return api.WakeReasonNonActionable, nil
 		}
 		if deps.ActiveRun == nil {
-			return ""
+			return "", nil
 		}
 		run, err := deps.ActiveRun(ctx, in.SessionID)
 		if err != nil {
-			return api.WakeReasonLookupFailed
+			return api.WakeReasonLookupFailed, err
 		}
 		if run != nil && run.Status == api.WorkflowRunStatusRunning {
-			return ""
+			return "", nil
 		}
 		// Without a running workflow, only pending promotion or a worker decision is actionable.
 		if hasWorkerWakeObligation(state) {
-			return ""
+			return "", nil
 		}
-		return api.WakeReasonNonActionable
+		return api.WakeReasonNonActionable, nil
 	}
 }
 

@@ -270,10 +270,10 @@ func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionI
 			stdout.WriteString(chunk.Text)
 		}
 	}
-	raw, err = r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
+	settled, err := r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
 	testutil.FailErr(t, "read settled program receipt", err)
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode settled program", json.Unmarshal([]byte(raw), &outcome))
+	testutil.FailErr(t, "decode settled program", json.Unmarshal([]byte(settled.Result), &outcome))
 	if outcome.Status != status {
 		t.Fatalf("program %s process status = %d, receipt status = %d", running.ProgramID, status, outcome.Status)
 	}

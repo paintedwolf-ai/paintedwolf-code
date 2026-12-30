@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -412,5 +413,47 @@ func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 	if guarded.globalPendingCalls != 0 || guarded.globalCompleteCalls != 0 {
 		t.Fatalf("SQLQueue fell back to global scans: pending=%d complete=%d",
 			guarded.globalPendingCalls, guarded.globalCompleteCalls)
+	}
+}
+
+// A coordinator's reading in which one job could not be read is unknown; it
+// never reports a dependent as blocked by a producer that still runs.
+func TestAnUnreadJobMakesTheReadingUnknown(t *testing.T) {
+	f := newLifecycleFixture(t)
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	producer := f.createWorker(t, "producer", "c-producer", "path-explorer", "read", "")
+	producerJob := f.enqueueAndAdmit(t, producer, "job-producer", api.WorkerStatusRunning, readScope, "", nil)
+	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, dependent, "job-dependent", api.WorkerStatusPending, readScope, "", []string{producerJob})
+
+	for nth, fired := 1, true; fired; nth++ {
+		database := &testdbfixture.FailOnce{Handle: f.db}
+		req := workeroutcomes.ReadParentRequest{
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
+			Ledger: worker.NewSQLServices(database, 1).Tasks, BoundedLedger: f.tasks.ParentReads,
+			Facts: workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+		}
+		var reading workeroutcomes.ParentReading
+		var err error
+		database.During("FROM worker_jobs", nth, func() { reading, err = workeroutcomes.ReadParent(t.Context(), req) })
+		if fired = database.Fired(); fired {
+			if unknown, ok := workeroutcomes.IsReadUnknown(err); !ok || unknown.Kind != workeroutcomes.ReadUnknownReadFailed || reading.Known {
+				t.Fatalf("read %d failed: reading=%+v err=%v", nth, reading, err)
+			}
+			continue
+		}
+		testutil.FailErr(t, "read with a working store", err)
+		held := 0
+		for _, w := range reading.Workers {
+			if w.Prerequisite.Held {
+				held++
+				if !w.Prerequisite.HasActiveProducer || w.Prerequisite.ActionableFailure {
+					t.Fatalf("dependent of a running producer: %+v", w.Prerequisite)
+				}
+			}
+		}
+		if held != 1 {
+			t.Fatalf("held workers = %d in %+v", held, reading.Workers)
+		}
 	}
 }

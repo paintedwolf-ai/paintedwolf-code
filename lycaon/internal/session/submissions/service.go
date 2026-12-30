@@ -3,6 +3,7 @@ package submissions
 import (
 	"context"
 	"database/sql"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -42,7 +43,7 @@ type People interface {
 type Execute func(context.Context, lifecycle.Turn, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
 type ContinueUser func(context.Context, string, promptinput.Input, func(*sql.Tx) error) (api.Message, error)
 type RoundComplete func(context.Context, string) bool
-type HostBlocked func(context.Context, string) bool
+type HostBlocked func(context.Context, string) (bool, error)
 
 // Service owns receipt admission, ordered dispatch, and atomic draft settlement.
 type Service struct {
@@ -64,7 +65,9 @@ type Service struct {
 	continueUser    ContinueUser
 	roundComplete   RoundComplete
 	hostBlocked     HostBlocked
-	observeProcess  func(sessionID, handle string)
+	// owedResumes names, by worker job, the receipt of a resumed wait whose turn did not begin.
+	owedResumes    sync.Map
+	observeProcess func(sessionID, handle string)
 }
 
 func New(sessionStore Sessions, submissionStore Submissions, people People, q *queue.Store, gate *lifecycle.State, recovery *recovery.Service, spend *spendguard.Service, drafts *draftqueue.Service, state *submissionstate.Service, locks *promptstate.MutexRegistry, execute Execute, continuation ContinueUser, round RoundComplete, blocked HostBlocked) *Service {
