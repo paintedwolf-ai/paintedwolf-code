@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -258,12 +259,16 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	hints := loadCoordinatorTestHintConfig(t)
-	const hostQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	formatter := guidance.NewStaticRejectFormatter(hints)
 
 	codes := []policycode.Code{
 		policycode.SynthCitationUnverifiable,
 		policycode.SubmitVerdictCitationUngrounded,
 		policycode.SynthHandleNotInLegs,
+		policycode.InvestCitationUnverifiable,
+		policycode.InvestHandleNotObserved,
+		policycode.MidTurnNoteHandleUnground,
+		policycode.WorkerEvidenceHandleUnknown,
 	}
 	for _, code := range codes {
 		rule, ok := hints.HintCodes[code.String()]
@@ -287,40 +292,33 @@ func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
 					}
 				}
 			}
+			vars := make(map[string]any, len(sc.Vars)+1)
+			for k, v := range sc.Vars {
+				vars[k] = v
+			}
+			if _, ok := vars["next_steps"]; !ok {
+				vars["next_steps"] = ""
+			}
+			rendered, err := formatter.Format(code.String(), vars)
+			testutil.FailErr(t, fmt.Sprintf("format %s scenario %s", code, sc.ID), err)
+			if !strings.Contains(rendered, reason) {
+				t.Fatalf("%s scenario %s rendered recovery omitted reason %q: %s", code, sc.ID, reason, rendered)
+			}
 			q, _ := sc.Vars["citation_uncredited_query"].(string)
 			if q != "" {
 				hasWithQuery = true
+				if !strings.Contains(rendered, "Run: "+q) {
+					t.Fatalf("%s scenario %s rendered recovery with authorized query omitted %q: %s", code, sc.ID, q, rendered)
+				}
 			} else {
 				hasWithoutQuery = true
+				if strings.Contains(rendered, "Run:") {
+					t.Fatalf("%s scenario %s rendered recovery without query unexpectedly included Run: %s", code, sc.ID, rendered)
+				}
 			}
 		}
 		if !hasWithQuery || !hasWithoutQuery {
 			t.Fatalf("%s scenarios must cover both with-query (%v) and without-query (%v) uncredited cases", code, hasWithQuery, hasWithoutQuery)
 		}
-	}
-
-	formatter := guidance.NewStaticRejectFormatter(hints)
-	withQuery, err := formatter.Format(policycode.SynthCitationUnverifiable.String(), map[string]any{
-		"offender_count":             1,
-		"offenders_omitted":          0,
-		"offenders_sample":           "command#1",
-		"citation_uncredited_reason": "aggregated",
-		"citation_uncredited_query":  hostQuery,
-		"next_steps":                 "",
-	})
-	testutil.FailErr(t, "format with query", err)
-	if !strings.Contains(withQuery, hostQuery) {
-		t.Fatalf("rendered recovery with authorized query omitted %q: %s", hostQuery, withQuery)
-	}
-	withoutQuery, err := formatter.Format(policycode.SynthCitationUnverifiable.String(), map[string]any{
-		"offender_count":             1,
-		"offenders_omitted":          0,
-		"offenders_sample":           "command#1",
-		"citation_uncredited_reason": "aggregated",
-		"next_steps":                 "",
-	})
-	testutil.FailErr(t, "format without query", err)
-	if strings.Contains(withoutQuery, "Run:") {
-		t.Fatalf("rendered recovery without query unexpectedly included Run: %s", withoutQuery)
 	}
 }
