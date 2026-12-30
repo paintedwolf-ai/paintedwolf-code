@@ -10,15 +10,16 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	storepkg "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/pkg/api"
+	storepkg "github.com/lycaon/lycaon/internal/session/store"
 )
 
 const storageBoundarySecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
@@ -206,7 +207,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, content, _ string) (string, string, error) {
+			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, content, _ string, _ evidence.DeliveryCheck) (string, string, error) {
 				evidence = content
 				evidenceArg, _ = args["token"].(string)
 				return sqlStore.Evidence.CommitEvidenceToolResult(ctx, sessionID, dir, toolName, args, content)
@@ -496,7 +497,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 				},
 			},
 			Tools: ToolsDeps{
-				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, content, _ string) (string, string, error) {
+				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, content, _ string, _ evidence.DeliveryCheck) (string, string, error) {
 					return "command#1", content, nil
 				},
 			},

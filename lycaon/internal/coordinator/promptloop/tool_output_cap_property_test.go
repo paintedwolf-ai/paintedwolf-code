@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
@@ -727,7 +728,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 			}
 			msg := loop.Tools.composeToolResultMessage(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, &run)
 			var saved string
-			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, body, _ string) (string, string, error) {
+			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, body, _ string, _ evidence.DeliveryCheck) (string, string, error) {
 				saved = body
 				return "read#1", body, nil
 			}
@@ -760,6 +761,47 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 			}
 			if json.Valid([]byte(tc.body)) && !json.Valid([]byte(saved)) {
 				t.Fatal("cut structured evidence is not JSON")
+			}
+		})
+	}
+}
+
+func TestEvidencePublicationChecksStampedAndTransientWire(t *testing.T) {
+	const limit = 1024
+	for _, mode := range []string{"stamped", "transient", "fits"} {
+		t.Run(mode, func(t *testing.T) {
+			loop, _ := newFramingBoundaryPromptLoop(t, limit)
+			sess := &api.Session{ID: "session", ProjectID: "project"}
+			row := api.Message{
+				Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "observed",
+				ToolResult: &api.ToolResult{Tool: "read", Content: "observed", Outcome: api.ToolResultOutcomeCompleted},
+			}
+			raw := deliveryCopy(&row)
+			raw.Content = "original"
+			if mode == "transient" {
+				raw.Content = strings.Repeat("a", limit)
+			}
+			raw.ToolResult.Content = raw.Content
+			transient := &raw
+			published := false
+			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, body, _ string, check evidence.DeliveryCheck) (string, string, error) {
+				if mode == "stamped" {
+					body += strings.Repeat("a", limit)
+				}
+				if err := check("read#1", body); err != nil {
+					return "", "", err
+				}
+				published = true
+				return "read#1", body, nil
+			}
+			view := toolPresentation{note: "\n\nhost feedback"}
+			testutil.FailErr(t, "project delivery", loop.Batch.enrichToolRow(t.Context(), sess.ID, sess, "read", nil, &row, &transient, true, view, nil))
+			if mode == "fits" {
+				if !published || row.Content != "[read#1]\nobserved"+view.note || transient == nil || transient.Content != "original"+view.note {
+					t.Fatal("fitting observation lost its evidence or feedback")
+				}
+			} else if published || transient != nil || len(row.EvidenceHandles) != 0 || row.ToolResult.Outcome != api.ToolResultOutcomeRejected || toolWireProjectionBytes(row) > limit {
+				t.Fatal("refusal left an observation, raw overlay or oversized message")
 			}
 		})
 	}

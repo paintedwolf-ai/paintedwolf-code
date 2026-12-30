@@ -10,19 +10,19 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
-	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/naming"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
-	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
-	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 )
 
 type Tools struct {
@@ -84,7 +84,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
 	}
-	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		if m == nil || sess == nil {
 			return "", content, nil
 		}
@@ -92,11 +92,8 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		if err != nil {
 			return "", content, err
 		}
-		if artifactID != "" {
-			return m.EvidenceStore.CommitVisualEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content, artifactID)
-		}
-		handle, patched, err := m.EvidenceStore.CommitEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content)
-		if err == nil && handle != "" {
+		handle, patched, err := m.EvidenceStore.CommitDeliveredToolResult(ctx, sessionID, projectDir, toolName, args, content, artifactID, check)
+		if err == nil && handle != "" && artifactID == "" {
 			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, content)
 		}
 		return handle, patched, err

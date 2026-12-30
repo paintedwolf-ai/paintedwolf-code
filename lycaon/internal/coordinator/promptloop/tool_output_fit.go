@@ -263,6 +263,14 @@ func (l *toolBatch) fitMeasuredToolOutput(
 	}
 }
 
+func (l *toolBatch) deliveryLimit(ctx context.Context, sess *api.Session, toolName string) int {
+	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
+	if tooloutput.IsOverlayPromoteTool(toolName) {
+		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
+	}
+	return effectiveMaxBytes
+}
+
 // enforceCommittedToolWireCap verifies a committed tool result still fits
 // within the session's effective wire cap after post-fit handle enrichment.
 // It never byte-cuts structured JSON, never drops all structured JSON while
@@ -273,10 +281,7 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 	if l == nil || stored == nil {
 		return nil
 	}
-	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
-	if tooloutput.IsOverlayPromoteTool(toolName) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
+	effectiveMaxBytes := l.deliveryLimit(ctx, sess, toolName)
 	body := stored.Content
 	if stored.ToolResult != nil && stored.ToolResult.Content != "" {
 		body = stored.ToolResult.Content
@@ -305,6 +310,9 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 			prefix.WriteString(body[:len(body)-len(after)])
 			body = after
 		}
+		if datamark.Framed(body) {
+			break
+		}
 		targetBody := len(body) - excess
 		if targetBody <= 0 {
 			break
@@ -325,8 +333,10 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 		}
 		body = prefix.String() + trimmedBody
 	}
-	// Fail closed: emit a bounded TOOL_RESULT_TOO_LARGE delivery refusal and
-	// verify its final projected wire bytes fit; otherwise propagate an error.
+	return refuseOversizedRow(stored, effectiveMaxBytes)
+}
+
+func refuseOversizedRow(stored *api.Message, effectiveMaxBytes int) error {
 	refusal := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes)
 	stored.Content = refusal
 	if stored.ToolResult != nil {

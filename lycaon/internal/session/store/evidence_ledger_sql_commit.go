@@ -228,16 +228,16 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 
 // CommitEvidenceToolResult persists the observation and updates file bindings.
 func (ev *sqlEvidence) CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, "")
+	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, "", nil)
 }
 
-// CommitVisualEvidenceToolResult also stamps the minted handle onto the
-// result's stored artifact in the same transaction.
-func (ev *sqlEvidence) CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, strings.TrimSpace(artifactID))
+// CommitDeliveredToolResult checks the stamped projection before publishing
+// the observation and any visual binding in the same transaction.
+func (ev *sqlEvidence) CommitDeliveredToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, strings.TrimSpace(artifactID), check)
 }
 
-func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", content, err
 	}
@@ -308,6 +308,11 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 		}
 	}
 	rec.Handle = handle
+	if check != nil {
+		if err := check(handle, patched); err != nil {
+			return "", content, err
+		}
+	}
 	if len(highlightRecs) > 0 {
 		if !metaLoaded {
 			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots)

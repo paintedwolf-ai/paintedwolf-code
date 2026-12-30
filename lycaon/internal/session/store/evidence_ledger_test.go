@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -176,7 +177,19 @@ func TestCommitEvidenceToolResult_assignsOrdinalAndPersists(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	readJSON := `{"path":"src/a.go","content":"1|package a","offset":1,"end_line":1}`
-	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, readJSON)
+	overflow := errors.New("stamped message does not fit")
+	check := func(handle, body string) error {
+		if handle != "read#1" || body != readJSON {
+			t.Fatal("delivery did not receive the stamped read")
+		}
+		return overflow
+	}
+	args := map[string]any{"path": "src/a.go"}
+	refused, _, err := store.Evidence.CommitDeliveredToolResult(ctx, sess.ID, dir, "read", args, readJSON, "", check)
+	if !errors.Is(err, overflow) || refused != "" {
+		t.Fatal("undeliverable read acquired evidence")
+	}
+	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", args, readJSON)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	if handle != "read#1" {
 		t.Fatalf("handle = %q want read#1", handle)
@@ -1051,7 +1064,7 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 		_, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, nc.tool, nc.args, nc.content)
 		testutil.FailErr(t, "non-custody "+nc.tool, err)
 	}
-	_, err = store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_1", ParentReceiptID: "rcpt_1", State: "exited"}, "ok\n")
+	_, err = store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_1", ParentReceiptID: "rcpt_1", State: "exited"}, "ok\n", nil)
 	testutil.FailErr(t, "CommitProgramObservation", err)
 	_, err = store.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: dir}, evidence.ProgramHTTPProvenance{
 		UntrustedContent: true,
@@ -1137,7 +1150,7 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	if _, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "list_dir", map[string]any{"path": "."}, "legacy.txt\n"); err != nil {
 		t.Fatalf("non-custody list_dir commit must not scan/decode custody rows, got err: %v", err)
 	}
-	if _, err := store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_2", ParentReceiptID: "rcpt_2", State: "exited"}, "ok\n"); err != nil {
+	if _, err := store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_2", ParentReceiptID: "rcpt_2", State: "exited"}, "ok\n", nil); err != nil {
 		t.Fatalf("CommitProgramObservation must not scan/decode custody rows, got err: %v", err)
 	}
 	if _, err := store.Evidence.ExternalCustodyForPaths(ctx, sess.ID, dir, []string{"legacy.txt"}); err == nil {
