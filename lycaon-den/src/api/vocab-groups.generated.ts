@@ -414,6 +414,8 @@ export const API_ERROR_CODE_GROUPS = {
   extension_profile_not_found: [],
   extension_suggestion_not_found: [],
   project_removal_not_found: [],
+  project_removal_failed: [],
+  project_removal_canceled: [],
   chat_content_not_found: [],
   manual_llm_request_not_found: [],
   preparation_receipt_not_found: [],

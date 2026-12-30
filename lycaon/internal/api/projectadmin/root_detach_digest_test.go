@@ -468,8 +468,8 @@ func TestDeleteProjectHalfFailedStopThenCancelAdmitsLostWorkAndSkipsFolderNote(t
 	if !errors.As(delErr, &failure) {
 		t.Fatalf("deleteProject err = %v, want *projectremoval.Failure", delErr)
 	}
-	if failure.Code != projectremoval.FailureCodeProjectRemovalCanceled {
-		t.Fatalf("failure code = %q, want %q", failure.Code, projectremoval.FailureCodeProjectRemovalCanceled)
+	if failure.Code != wire.ApiErrorCodeProjectRemovalCanceled {
+		t.Fatalf("failure code = %q, want %q", failure.Code, wire.ApiErrorCodeProjectRemovalCanceled)
 	}
 	if !strings.Contains(failure.Message, "may already have been stopped") {
 		t.Fatalf("failure message = %q, want admission that work may already have been stopped", failure.Message)
