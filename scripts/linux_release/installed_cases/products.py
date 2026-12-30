@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import stat
 
 from ..installed_evidence import GuestMarker
@@ -11,15 +12,28 @@ from .process import run
 from .records import retain
 from ..campaign.runtime import PROCESS_STREAMS
 
-SCANNER_EXPECTED_FINDINGS = {
-    "main.rs": 1,
-    "app.vue": 1,
-    "run.ps1": 1,
-    "safe.html": 0,
-    "ignored.vue": 0,
-    "data.proto": 0,
-    ".semgrepignore": 0,
-}
+GO_SCANNER_FIXTURES = Path(__file__).resolve().parents[3] / "lycaon/internal/scan/installed/fixtures.go"
+_FIXTURE_ROW_RE = re.compile(
+    r'^\s*\{\s*"([^"]+)"\s*,\s*"(?:\\.|[^"\\])*"\s*,\s*"([^"]*)"\s*,\s*(\d+)\s*\}\s*,\s*$',
+    re.MULTILINE,
+)
+
+
+def load_scanner_expected_findings(path: Path = GO_SCANNER_FIXTURES) -> dict[str, int]:
+    """Derive expected finding counts directly from the Go installed-scanner fixture contract."""
+    text = path.read_text(encoding="utf-8")
+    block_match = re.search(r"var\s+fixtures\s*=\s*\[\]fixture\s*\{(.*?)\n\}", text, re.DOTALL)
+    if not block_match:
+        raise ValueError(f"missing fixtures table in {path}")
+    expected: dict[str, int] = {}
+    for filename, rule, _line in _FIXTURE_ROW_RE.findall(block_match.group(1)):
+        expected[filename] = 1 if rule else 0
+    if not expected:
+        raise ValueError(f"no fixture entries parsed from {path}")
+    return expected
+
+
+SCANNER_EXPECTED_FINDINGS = load_scanner_expected_findings()
 SCANNER_FILES = set(SCANNER_EXPECTED_FINDINGS)
 PROBES = {
     ("documents", "pinned-scanner-execution"): ("scan", "engines", "verify-installed"),
