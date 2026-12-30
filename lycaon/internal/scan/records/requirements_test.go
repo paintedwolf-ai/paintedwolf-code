@@ -50,10 +50,12 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	)
 	provider := answerProvider(nil, answerPass{id: "pass-1", state: "settled", wanted: []string{"osv"}, scans: []api.CodeScan{scan}})
 	provider.ScannedDigest = func(_ context.Context, _, _, path string) string { return textfile.StringSHA256(scanned[path]) }
+	reads := map[string]int{}
 	readers := &recordrelations.Readers{}
 	provider.BindRoot(readers, scanrecords.RootScope{
 		Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: answerRoot, Audience: "coord",
 		CurrentFile: func(_ context.Context, path string) (string, string, error) {
+			reads[path]++
 			body, err := os.ReadFile(filepath.Join(root, path))
 			return string(body), textfile.SHA256(body), err
 		},
@@ -68,6 +70,10 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	}
 	const packages = "SELECT rule_id, ecosystem, package_name, package_version, line IS NULL, artifact_current FROM scan_findings ORDER BY rule_id"
 	const requirements = "SELECT fingerprint, requirement, version FROM finding_requirements ORDER BY 1, 2"
+	ask("historical names", "SELECT package_name FROM scan_findings ORDER BY rule_id", "example.org/lib\nshared\nshared")
+	if len(reads) != 0 {
+		t.Fatalf("listing recorded names opened live files: %v", reads)
+	}
 	ask("packages", packages, "osv:go|go|example.org/lib|1.2.3|1|1\nosv:locked|npm|shared|1.0.0|1|1\nosv:unread|npm|shared|1.0.0|1|1")
 	ask("requirements", requirements, "locked|left|1.0.0")
 	_, gaps, err := readers.FindingRequirements(t.Context(), recordrelations.Request{})
@@ -77,6 +83,7 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	}
 
 	// A change between the two reads of one join affects only the next statement.
+	clear(reads)
 	ctx := recordrelations.WithStatementScope(t.Context())
 	defer recordrelations.StatementScopeFrom(ctx).Close()
 	_, _, err = readers.ScanFindings(ctx, recordrelations.Request{})
@@ -86,6 +93,9 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	testutil.FailErr(t, "remove", os.Remove(filepath.Join(root, "old/package-lock.json")))
 	pinned, _, err := readers.FindingRequirements(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "requirements of the pinned files", err)
+	if reads["package-lock.json"] != 1 {
+		t.Errorf("per-statement reads = %v", reads)
+	}
 	if len(pinned) != 1 || pinned[0].Requirement != "left" {
 		t.Errorf("requirements changed inside the statement: %v", pinned)
 	}

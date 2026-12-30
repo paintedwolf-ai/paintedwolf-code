@@ -320,7 +320,7 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, req recor
 	return scans, incomplete, err
 }
 
-func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req recordrelations.Request, files *artifactView) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -330,6 +330,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		return nil, nil, err
 	}
 	var rows []recordrelations.ScanFindingsRow
+	fingerprint, _ := req.Equal["fingerprint"].(string)
 	for _, s := range targetScans {
 		scanRev := s.SourceSnapshotID
 		if scanRev == "" {
@@ -337,6 +338,9 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 		}
 		digests := map[string]string{}
 		for _, f := range s.Findings {
+			if fingerprint != "" && f.Fingerprints.Primary != fingerprint {
+				continue
+			}
 			sev := normalizeSeverity(f.Level)
 			state := "open"
 			kind := string(scanfindings.FindingKind(f))
@@ -407,7 +411,6 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 				EndLine:          int64Ptr(endLine),
 				EndColumn:        int64Ptr(endCol),
 				ArtifactDigest:   stringPtr(artifactDigest),
-				ArtifactCurrent:  files.current(ctx, path, artifactDigest),
 				ScanRevision:     stringPtr(scanRev),
 				Dataflow:         marshalJSONPtr(f.Dataflow),
 				Summary:          f.Message,

@@ -253,13 +253,20 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 		return p.readScanRuns(ctx, scope, req)
 	}
-	artifacts := newArtifactViews(scope.CurrentFile)
+	artifacts := &artifactViews{read: scope.CurrentFile}
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
-		return p.readScanFindings(ctx, scope, req, artifacts.view(ctx))
+		rows, gaps, err := p.readScanFindings(ctx, scope, req)
+		if err == nil && req.Reads("artifact_current") {
+			files := artifacts.view(ctx)
+			for i := range rows {
+				rows[i].ArtifactCurrent = files.current(ctx, rows[i])
+			}
+		}
+		return rows, gaps, err
 	}
 	readers.FindingRequirements = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.FindingRequirementsRow, []recordrelations.Incomplete, error) {
 		files := artifacts.view(ctx)
-		findings, gaps, err := p.readScanFindings(ctx, scope, req, files)
+		findings, gaps, err := p.readScanFindings(ctx, scope, req)
 		if err != nil {
 			return nil, nil, err
 		}

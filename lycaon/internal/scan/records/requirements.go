@@ -16,10 +16,6 @@ type artifactViews struct {
 	views sync.Map
 }
 
-func newArtifactViews(read func(context.Context, string) (string, string, error)) *artifactViews {
-	return &artifactViews{read: read}
-}
-
 func (v *artifactViews) view(ctx context.Context) *artifactView {
 	view := &artifactView{read: v.read}
 	stmt := recordrelations.StatementScopeFrom(ctx)
@@ -58,18 +54,18 @@ func (v *artifactView) file(ctx context.Context, path string) artifact {
 	return load.(func() artifact)()
 }
 
-func (v *artifactView) current(ctx context.Context, path, scanned string) *int64 {
-	if scanned == "" || v.read == nil {
+func (v *artifactView) current(ctx context.Context, f recordrelations.ScanFindingsRow) *int64 {
+	if f.Path == nil || f.ArtifactDigest == nil || v.read == nil {
 		return nil
 	}
-	file := v.file(ctx, path)
+	file := v.file(ctx, *f.Path)
 	switch {
 	case errors.Is(file.err, fs.ErrNotExist):
 		return new(int64)
 	case file.err != nil || file.digest == "":
 		return nil
 	default:
-		return new(boolInt64(file.digest == scanned))
+		return new(boolInt64(file.digest == *f.ArtifactDigest))
 	}
 }
 
@@ -79,6 +75,7 @@ func (v *artifactView) requirements(ctx context.Context, findings []recordrelati
 		if f.PackageName == nil || f.Path == nil || !lockfile.Reads(*f.Path) {
 			continue
 		}
+		f.ArtifactCurrent = v.current(ctx, f)
 		if f.ArtifactCurrent != nil && *f.ArtifactCurrent == 0 {
 			continue
 		}
