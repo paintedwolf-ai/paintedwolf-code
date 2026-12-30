@@ -485,6 +485,7 @@ relations:
         overlap_reserved: "another live worker also changed this file; reserved for you and both versions will be compared at landing"
       columns:
         path: agent
+        root_id: host
         task_id: host
         leg_label: host
       operations:
