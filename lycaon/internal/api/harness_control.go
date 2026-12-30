@@ -317,7 +317,7 @@ func (s *HarnessControl) handleHarnessReviewLoopVerdict(w http.ResponseWriter, r
 	})
 }
 
-// handleHarnessAskUserLastResponse peeks the last answer the model was given.
+// handleHarnessAskUserLastResponse distinguishes waiting answers from recorded decisions.
 func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	if sessionID == "" {
@@ -329,6 +329,7 @@ func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter,
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	recorded := len(msgs)
 	if s.Workflow != nil && s.Workflow.Asks != nil {
 		waiting, err := s.Workflow.Asks.UndeliveredAnswers(r.Context(), sessionID)
 		if err != nil {
@@ -346,10 +347,14 @@ func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter,
 		if err := json.Unmarshal([]byte(msg.Content), &body); err != nil || body.Status != "answered" {
 			continue
 		}
+		source := "person_decision"
+		if i >= recorded {
+			source = "waiting"
+		}
 		httpio.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"present":       true,
-			"source":        "person_decision",
+			"source":        source,
 			"phase_id":      body.PhaseID,
 			"response":      body.Response,
 			"choices":       body.Choices,
