@@ -7,18 +7,18 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_local_listen, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_connect_ports, paintedwolf.refused_listen_ports, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_local_listen, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_connect_ports, paintedwolf.refused_listen_any_port, paintedwolf.refused_listen_ports, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
 when: >-
-  paintedwolf.confine_applied && (size(paintedwolf.refused_connect_ports) > 0 || size(paintedwolf.refused_listen_ports) > 0) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
+  paintedwolf.confine_applied && (size(paintedwolf.refused_connect_ports) > 0 || size(paintedwolf.refused_listen_ports) > 0 || paintedwolf.refused_listen_any_port) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
 message: a listener or direct connection was withheld during this invocation
-what: In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %} a listener on port {{ paintedwolf.refused_listen_ports }}{% if paintedwolf.refused_connect_ports %} and{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}.
-cause: 'Listening and direct connections are separate capabilities.{% if paintedwolf.refused_listen_ports %} A listener without `local_listen` for its port is refused or kept inside the sandbox, where only this command''s processes reach it.{% endif %}{% if paintedwolf.refused_connect_ports %} A refused connection is reported by port only, not by address.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'
+what: 'In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %}{% if paintedwolf.refused_listen_any_port %} listeners on port {{ paintedwolf.refused_listen_ports }} and on any free port{% else %} a listener on port {{ paintedwolf.refused_listen_ports }}{% endif %}{% else %}{% if paintedwolf.refused_listen_any_port %} a listener on any free port{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %}{% if paintedwolf.refused_listen_ports %} and{% else %}{% if paintedwolf.refused_listen_any_port %} and{% endif %}{% endif %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}.'
+cause: 'Listening and direct connections are separate capabilities.{% if paintedwolf.refused_listen_ports %} A listener without `local_listen` for its port is refused or kept inside the sandbox, where only this command''s processes reach it.{% else %}{% if paintedwolf.refused_listen_any_port %} A listener without `local_listen` for its port is refused or kept inside the sandbox, where only this command''s processes reach it.{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %} A refused connection is reported by port only, not by address.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'
 why: '{% if paintedwolf.process_running %}The process kept running after this refusal, so the refusal alone does not show that the job failed.{% endif %}'
-fix: '{% if paintedwolf.process_running %}{{ paintedwolf.next_steps }} Do not start replacement work while this job is running. {% endif %}{% if paintedwolf.missing_capability_local_listen %}{% if paintedwolf.refused_listen_ports %}For a still-needed listener, submit only remaining work with `capability_request.local_listen` declaring the exact port from {{ paintedwolf.refused_listen_ports }}. Preserve completed effects.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.process_running %}{{ paintedwolf.next_steps }} Do not start replacement work while this job is running. {% endif %}{% if paintedwolf.missing_capability_local_listen %}{% if paintedwolf.refused_listen_ports %}{% if paintedwolf.refused_listen_any_port %}For still-needed listeners, submit only remaining work with `capability_request.local_listen` declaring the exact port from {{ paintedwolf.refused_listen_ports }}, or `capability_request.local_listen: {}` for any free port. Preserve completed effects.{% else %}For a still-needed listener, submit only remaining work with `capability_request.local_listen` declaring the exact port from {{ paintedwolf.refused_listen_ports }}. Preserve completed effects.{% endif %}{% else %}{% if paintedwolf.refused_listen_any_port %}For a still-needed listener on any free port, submit only remaining work with `capability_request.local_listen: {}`. Preserve completed effects.{% endif %}{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: database_client
@@ -37,4 +37,22 @@ x-paintedwolf-scenarios:
       can_command_output: true
       refused_listen_ports:
         - '8080'
+      tool_args: {}
+  - id: ephemeral_port_listener
+    vars:
+      tool: command
+      failed_stages:
+        - go test ./...
+      refused_listen_any_port: true
+      missing_capability_local_listen: true
+      tool_args: {}
+  - id: named_and_ephemeral_listeners
+    vars:
+      tool: command
+      failed_stages:
+        - go test ./...
+      refused_listen_ports:
+        - '8080'
+      refused_listen_any_port: true
+      missing_capability_local_listen: true
       tool_args: {}

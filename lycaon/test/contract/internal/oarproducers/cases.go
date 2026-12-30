@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -99,6 +100,11 @@ func dependsOnSurface(refs map[string]bool) bool {
 	return false
 }
 
+// Each refusal kind produces one consistent set of recovery facts.
+var systemFacts = []string{
+	"paintedwolf.system_refusal_kind", "paintedwolf.refused_by_file_permissions", "paintedwolf.refused_by_system_protection",
+}
+
 // producerFacts are facts the producer itself establishes from the session,
 // the invocation, the rejection (GuardContext.DeriveToolClassFacts derives
 // the tool classes) or the doom-loop counts; they move only through the cell,
@@ -127,7 +133,8 @@ var confineFacts = []string{
 	"paintedwolf.failed_stages", "paintedwolf.process_running", "paintedwolf.settled_processes",
 	"paintedwolf.refused_credential_store_paths", "paintedwolf.refused_socket_paths",
 	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
-	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_signals",
+	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
+	"paintedwolf.refused_signals", "paintedwolf.refused_nested_sandbox_processes",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
 	"paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
@@ -151,8 +158,10 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 	{{Operation: "file-read-data", Target: "/opt/r", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/opt", Layer: confine.FloorReadConfigured}},
 	{{Operation: "file-read-data", Target: "/home/u/.ssh/id_rsa", Process: "cat", Count: 1, Recovery: confine.RecoverCredentialStore, Grant: "/home/u/.ssh/id_rsa", Layer: confine.FloorReadCredentialStore}},
 	{{Operation: "host-service", Target: "docker", Process: "docker", Count: 1, Recovery: confine.RecoverHostExecution}},
+	{{Operation: "forbidden-sandbox-reinit", Target: "", Process: "Helper", Count: 1, Recovery: confine.RecoverNestedSandbox}},
 	{{Operation: "net-connect", Target: "remote:127.0.0.1:5432", Process: "nc", Count: 1, Recovery: confine.RecoverOutboundPort}},
 	{{Operation: "net-bind", Target: "local:127.0.0.1:8080", Process: "node", Count: 1, Recovery: confine.RecoverLocalListen}},
+	{{Operation: "net-bind", Target: "local:127.0.0.1:0", Process: "node", Count: 1, Recovery: confine.RecoverLocalListen}},
 	{{Operation: "signal", Target: "SIGTERM", Process: "kill", Count: 1, Recovery: confine.RecoverProcessControl}},
 	{{Operation: "unix-connect", Target: "/var/run/docker.sock", Process: "socat", Count: 1, Recovery: confine.RecoverSocketPath, Grant: "/var/run/docker.sock"}},
 	{{Operation: "network-outbound", Target: "/tmp/scratch/own.sock", Process: "nc", Count: 1, Recovery: confine.RecoverSocketPath, Grant: "/tmp/scratch/own.sock", OwnSocketReferenceAvailable: true, OwnSocketReference: "{{paintedwolf-socket:/tmp/scratch/own.sock}}"}},
@@ -273,6 +282,7 @@ type CaseProducer struct {
 	// sshCauses is every declared SSH failure cause other than none.
 	sshCauses     []confine.SSHFailureCause
 	outsideRoutes []any
+	systemKinds   []any
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -327,6 +337,13 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		return nil, err
 	}
 	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
+	kinds, err := enumvalues.Of[osrefusal.Kind]()
+	if err != nil {
+		return nil, err
+	}
+	for _, kind := range kinds {
+		p.systemKinds = append(p.systemKinds, kind)
+	}
 	routes, err := enumvalues.Of[oar.PythonOutsideReadRoute]()
 	if err != nil {
 		return nil, err
@@ -470,6 +487,9 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		knobs = append(knobs, p.surfaceKnob(sources))
 	}
 	knobs = append(knobs, modeKnob(p.cells[recipient][0].Mode))
+	if reads(sources, systemFacts...) {
+		knobs = append(knobs, casegen.Knob{Name: "system_kind", Facts: systemFacts, Values: p.systemKinds})
+	}
 	switch entry.kind {
 	case entryRejected:
 		if recipient == RecipientUnscoped {
@@ -659,7 +679,7 @@ func modeKnob(base api.SessionMode) casegen.Knob {
 // factKnob is a typed input for fact: occurrence data or the GuardContext
 // field its producer sets. Producer-established facts have none.
 func (p *CaseProducer) factKnob(prefix, fact string, sources []string, base any) (casegen.Knob, bool) {
-	if producerFacts[fact] || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
+	if producerFacts[fact] || slices.Contains(systemFacts, fact) || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
 		return casegen.Knob{}, false
 	}
 	lits := literals(fact, sources...)
@@ -798,9 +818,15 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 		case confine.RecoverOutboundPort:
 			out = append(out, "paintedwolf.refused_connect_ports")
 		case confine.RecoverLocalListen:
-			out = append(out, "paintedwolf.refused_listen_ports")
+			if strings.HasSuffix(r.Target, ":0") {
+				out = append(out, "paintedwolf.refused_listen_any_port")
+			} else {
+				out = append(out, "paintedwolf.refused_listen_ports")
+			}
 		case confine.RecoverProcessControl:
 			out = append(out, "paintedwolf.refused_signals")
+		case confine.RecoverNestedSandbox:
+			out = append(out, "paintedwolf.refused_nested_sandbox_processes")
 		case confine.RecoverHostExecution:
 			out = append(out, "paintedwolf.unsandboxed_refusals")
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
@@ -855,6 +881,7 @@ type occurrence struct {
 	data                  map[string]any
 	fields                []fieldValue
 	confine               confine.Observation
+	system                *osrefusal.Refusal
 	refusals              []int
 	doomCount             int
 	doomCode              string
@@ -907,6 +934,13 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.cell.SurfaceID = v.(string)
 		case name == "mode":
 			o.cell.Mode = v.(api.SessionMode)
+		case name == "system_kind":
+			ref := osrefusal.Refusal{Kind: v.(osrefusal.Kind), Path: "/work/file"}
+			if rule.Anchor == oar.AnchorToolRejected {
+				maps.Copy(o.data, ref.Facts())
+			} else if ref.Kind != osrefusal.KindNone {
+				o.system = &ref
+			}
 		case name == "confine.applied":
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
@@ -1113,6 +1147,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 		}
 		facts := SnapshotFacts(o.snapshot)
 		facts.Confine = o.confine
+		facts.SystemRefusal = o.system
 		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{

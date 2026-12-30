@@ -126,7 +126,9 @@ Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by hos
 
 ### Denials are legible
 
-Refusals are attributed from structured observations, never command prose: launch errors, broker markers and kernel reports. macOS tags each deny rule and reads tagged reports from the unified log. On Linux the seccomp supervisor reports refused socket calls and protected-name changes; other filesystem refusals have no readable stream, so Linux actions report `sandbox_refusal_witness: incomplete`. Each refusal names the capability that would admit it. An empty list is never evidence that nothing was refused.
+Sandbox refusals come from launch errors, broker markers and kernel reports. macOS uses tagged deny rules and attributes untagged sandbox initialization refusals by process lineage. Linux reports refused socket calls and protected-name changes through seccomp. Other Linux filesystem refusals have no readable stream, so Linux actions report `sandbox_refusal_witness: incomplete`. An empty list never proves that nothing was refused.
+
+Native operations report operating system refusals separately. File permissions and system protection are named only when errno, file flags or mount flags establish the cause. Otherwise the cause stays unknown. Before offering to create a missing path, the host checks the parent with the effective rights of the running process. An approval cannot override the operating system.
 
 ### Platform coverage
 

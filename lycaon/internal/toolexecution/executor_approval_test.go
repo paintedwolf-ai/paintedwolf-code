@@ -53,12 +53,12 @@ func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*
 	}, nil
 }
 
-func (*countingApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*countingApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (*countingApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*countingApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (*countingApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
 func (*countingApprovalGate) GrantCovers(hitl.ProposedAction) bool                { return false }

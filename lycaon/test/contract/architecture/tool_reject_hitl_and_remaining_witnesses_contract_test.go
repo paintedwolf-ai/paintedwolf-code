@@ -32,12 +32,12 @@ func (g batch6StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (
 	return g.result, nil
 }
 
-func (g batch6StubApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (g batch6StubApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (g batch6StubApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (g batch6StubApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (g batch6StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {

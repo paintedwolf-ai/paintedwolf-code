@@ -62,7 +62,8 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	var body bytes.Buffer
 	var sink io.Writer = hash
 	if !exceedsPromoteTextLimit(info.Size()) {
-		body.Grow(int(info.Size()))
+		// An existing empty file must stay distinct from a missing one.
+		body.Grow(max(1, int(info.Size())))
 		sink = io.MultiWriter(hash, &body)
 	}
 	size, err := io.Copy(sink, io.LimitReader(file, info.Size()+1))

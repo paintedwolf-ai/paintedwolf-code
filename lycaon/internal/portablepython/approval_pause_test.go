@@ -51,12 +51,12 @@ func (*pythonPauseApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) 
 	return nil
 }
 
-func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)      { return false, nil }

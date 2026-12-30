@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
 	"mvdan.cc/sh/v3/pattern"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Boolean nodes short-circuit before reaching predicates or actions.
@@ -47,7 +48,7 @@ func (n *findNode) eval(r *findRun, e entry) (bool, error) {
 		var err error
 		e, err = r.walker.inspect(e)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				return false, nil
 			}
 			return false, err
@@ -458,7 +459,7 @@ func (r *findRun) newerTest(key, value string) (*findNode, error) {
 		}
 		err = statErr
 	}
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, value, err); ok {
 		inv.fail(false, "'%s': %s", value, reason)
 		return nil, errFindAbort
 	}
@@ -491,7 +492,7 @@ func (r *findRun) empty(e entry) (bool, error) {
 		}
 		names, err := r.walker.directoryNames(e)
 		if err != nil {
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				r.inv.fail(false, "'%s': %s", e.display, reason)
 				return false, nil
 			}

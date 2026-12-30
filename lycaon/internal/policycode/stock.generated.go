@@ -636,6 +636,8 @@ var stock = map[string]Code{
 	"SYNTH_HANDLE_NOT_IN_LEGS":                         {"SYNTH_HANDLE_NOT_IN_LEGS", api.ToolResultUiVisibilityBenign},
 	"SYNTH_NO_NEW_EVIDENCE":                            {"SYNTH_NO_NEW_EVIDENCE", api.ToolResultUiVisibilityBenign},
 	"SYNTH_URL_NOT_OBSERVED":                           {"SYNTH_URL_NOT_OBSERVED", api.ToolResultUiVisibilityBenign},
+	"SYSTEM_PATH_REFUSED":                              {"SYSTEM_PATH_REFUSED", api.ToolResultUiVisibilityBenign},
+	"SYSTEM_PATH_UNAVAILABLE":                          {"SYSTEM_PATH_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"TASK_DECISION_PENDING":                            {"TASK_DECISION_PENDING", api.ToolResultUiVisibilityBenign},
 	"TASK_MAX_TOOL_LOOPS_INVALID":                      {"TASK_MAX_TOOL_LOOPS_INVALID", api.ToolResultUiVisibilityBenign},
 	"TASK_REVIEW_FRESH_WORKSPACE_REQUIRED":             {"TASK_REVIEW_FRESH_WORKSPACE_REQUIRED", api.ToolResultUiVisibilityBenign},

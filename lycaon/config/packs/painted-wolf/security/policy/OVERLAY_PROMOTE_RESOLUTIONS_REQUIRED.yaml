@@ -3,17 +3,17 @@ id: OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker]
+requires_facts: [paintedwolf.whole_file_count, paintedwolf.large_file_choices, paintedwolf.opaque_file_choices, paintedwolf.unread_file_choices, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} on `{{ paintedwolf.path }}`{% endif %}: at least one conflict path is missing merged content'
+message: '{% if paintedwolf.whole_file_count %}The requested resolution cannot be applied to every file{% else %}{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} on `{{ paintedwolf.path }}`{% endif %}: at least one conflict path is missing merged content{% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} for `{{ paintedwolf.path }}`{% endif %}'
-cause: 'Landing was asked for on conflicting changes without resolutions, or a conflict path was left out.'
-why: The host cannot guess merged content — the coordinator must supply explicit primary patches after reading preview hunks or spill_path
-fix: '{{ paintedwolf.next_steps }} For overlapping_edit pass resolutions=[{path, hunks}] back-to-front; for line_shift pass [{path, content}] from primary + branch_delta / spill.'
-instead: 'Preview first, then give tier-appropriate resolutions for every conflict path, then promote.'
+cause: '{% if paintedwolf.whole_file_count %}{% if paintedwolf.large_file_choices %}A version exceeds the text limit. Available actions for each path are {{ paintedwolf.large_file_choices }}. {% endif %}{% if paintedwolf.opaque_file_choices %}A version is binary or cannot be decoded. Available actions for each path are {{ paintedwolf.opaque_file_choices }}. {% endif %}{% if paintedwolf.unread_file_choices %}A version could not be read. Available actions for each path are {{ paintedwolf.unread_file_choices }}.{% endif %}{% else %}Landing was asked for on conflicting changes without resolutions, or a conflict path was left out.{% endif %}'
+why: '{% if paintedwolf.whole_file_count %}The host cannot compare lines across all versions of these files.{% else %}The host cannot guess merged content — the coordinator must supply explicit primary patches after reading preview hunks or spill_path{% endif %}'
+fix: '{% if paintedwolf.whole_file_count %}{{ paintedwolf.next_steps }} Choose an action shown for each affected path. Check the preview for any other conflicts.{% else %}{{ paintedwolf.next_steps }} For overlapping_edit pass resolutions=[{path, hunks}] back-to-front; for line_shift pass [{path, content}] from primary + branch_delta / spill.{% endif %}'
+instead: '{% if paintedwolf.whole_file_count %}Preserve the current project file if you cannot verify the replacement.{% else %}Preview first, then give tier-appropriate resolutions for every conflict path, then promote.{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -24,3 +24,11 @@ x-paintedwolf-scenarios:
       overlay_id: result-resolve
       worker: parser-fix
       path: internal/auth/login.go
+  - id: mixed_files
+    vars:
+      overlay_id: result-resolve
+      worker: parser-fix
+      whole_file_count: 3
+      large_file_choices: ['"data.csv" (keep_ours, drop, keep_theirs)']
+      opaque_file_choices: ['"image.png" (keep_ours, drop, keep_theirs)']
+      unread_file_choices: ['"report.txt" (keep_ours, drop)']

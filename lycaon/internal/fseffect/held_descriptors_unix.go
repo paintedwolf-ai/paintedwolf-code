@@ -82,7 +82,7 @@ type openedParent struct {
 type targetAt struct{ parent *openedParent }
 
 func openRoot(path string) (*openedRoot, error) {
-	return openRootFlags(path, unix.O_RDONLY)
+	return openRootFlags(path, metadataOpenFlags(true))
 }
 
 func openRootFlags(path string, accessFlags int) (*openedRoot, error) {
@@ -217,7 +217,7 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 		}
 		created := false
 		nextFD, openErr := unix.Openat(currentFD, component,
-			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+			metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		if openErr != nil && create && errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
@@ -228,7 +228,7 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 				return nil, fmt.Errorf("create effect directory %q: %w", component, mkdirErr)
 			}
 			nextFD, openErr = unix.Openat(currentFD, component,
-				unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+				metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		}
 		if openErr != nil {
 			closeCurrent()
@@ -240,7 +240,7 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 			return nil, &fs.PathError{Op: "open effect directory", Path: component, Err: openErr}
 		}
 		if created {
-			if syncErr := fsyncFD(currentFD); syncErr != nil {
+			if syncErr := syncParentFD(currentFD); syncErr != nil {
 				_ = unix.Close(nextFD)
 				closeCurrent()
 				root.close()

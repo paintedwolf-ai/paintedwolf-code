@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -28,7 +27,7 @@ var ErrSimulatedCrash = errors.New("simulated process crash")
 // that the companion transaction has already crossed its durable commit point.
 type FileUpdate struct {
 	LockRoot  string
-	Target    string
+	Target    fseffect.Location
 	Mode      os.FileMode
 	DirMode   os.FileMode
 	Apply     func() error
@@ -68,7 +67,7 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 	}
 	defer releaseFile()
 
-	before, existed, err := readCatalogFile(target)
+	before, existed, err := readCatalogFile(update.Target)
 	if err != nil {
 		return fmt.Errorf("catalog transaction snapshot: %w", err)
 	}
@@ -76,7 +75,7 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 		if errors.Is(err, ErrSimulatedCrash) {
 			return err
 		}
-		fileRollbackErr := restoreCatalogFile(target, before, existed, update.Mode, update.DirMode)
+		fileRollbackErr := restoreCatalogFile(update.Target, before, existed, update.Mode, update.DirMode)
 		var sideRollbackErr error
 		if fileRollbackErr == nil && update.Rollback != nil {
 			sideRollbackErr = update.Rollback()
@@ -98,7 +97,7 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 			if errors.Is(err, ErrSimulatedCrash) {
 				return err
 			}
-			return rollbackPublishedUpdate(err, update, target, before, existed)
+			return rollbackPublishedUpdate(err, update, before, existed)
 		}
 	}
 	if update.Validate != nil {
@@ -109,14 +108,14 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 			if update.Committed != nil && update.Committed() {
 				return err
 			}
-			return rollbackPublishedUpdate(err, update, target, before, existed)
+			return rollbackPublishedUpdate(err, update, before, existed)
 		}
 	}
 	return nil
 }
 
-func rollbackPublishedUpdate(cause error, update FileUpdate, target string, before []byte, existed bool) error {
-	fileRollbackErr := restoreCatalogFile(target, before, existed, update.Mode, update.DirMode)
+func rollbackPublishedUpdate(cause error, update FileUpdate, before []byte, existed bool) error {
+	fileRollbackErr := restoreCatalogFile(update.Target, before, existed, update.Mode, update.DirMode)
 	var sideRollbackErr error
 	if fileRollbackErr == nil && update.Rollback != nil {
 		sideRollbackErr = update.Rollback()
@@ -150,7 +149,10 @@ func validateFileUpdate(update FileUpdate) (target, lockRoot string, err error) 
 	if update.Apply == nil {
 		return "", "", fmt.Errorf("catalog transaction apply function is required")
 	}
-	target, lockRoot, err = cleanTransactionPaths(update.Target, update.LockRoot)
+	if update.Target.Root == "" || !filepath.IsLocal(update.Target.Rel) {
+		return "", "", fseffect.ErrInvalidPath
+	}
+	target, lockRoot, err = cleanTransactionPaths(filepath.Join(update.Target.Root, update.Target.Rel), update.LockRoot)
 	if err != nil {
 		return "", "", err
 	}
@@ -170,23 +172,6 @@ func cleanTransactionPaths(target, lockRoot string) (string, string, error) {
 		return "", "", fmt.Errorf("catalog transaction lock root is required")
 	}
 	return filepath.Clean(absTarget), filepath.Clean(absLockRoot), nil
-}
-
-// ReadFile reads target's current bytes while holding the same process and
-// cross-process locks UpdateFile holds during Apply/Publish/Validate, so a
-// reader can never observe a write mid-apply or a row about to be rolled
-// back. existed is false when target does not exist (data is nil then).
-func ReadFile(ctx context.Context, lockRoot, target string) (data []byte, existed bool, err error) {
-	cleanTarget, _, cleanErr := cleanTransactionPaths(target, lockRoot)
-	if cleanErr != nil {
-		return nil, false, cleanErr
-	}
-	err = WithLock(ctx, lockRoot, cleanTarget, func() error {
-		var readErr error
-		data, existed, readErr = readCatalogFile(cleanTarget)
-		return readErr
-	})
-	return data, existed, err
 }
 
 // WithLock executes fn while holding the same process and cross-process locks
@@ -274,29 +259,24 @@ func acquireCatalogFileLock(ctx context.Context, lockRoot, target string) (func(
 	}
 }
 
-func readCatalogFile(target string) ([]byte, bool, error) {
-	file, err := fseffect.OpenRead(fseffect.PathLocation(target))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, err
+func readCatalogFile(target fseffect.Location) ([]byte, bool, error) {
+	body, err := fseffect.ReadRegular(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
 	}
-	defer func() { _ = file.Close() }()
-	body, err := io.ReadAll(file)
-	return body, true, err
+	return body, err == nil, err
 }
 
-func restoreCatalogFile(target string, before []byte, existed bool, mode, dirMode os.FileMode) error {
+func restoreCatalogFile(target fseffect.Location, before []byte, existed bool, mode, dirMode os.FileMode) error {
 	if !existed {
-		err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(target)})
+		err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: target})
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(target),
+		Location: target,
 		Source:   bytes.NewReader(before),
 		Mode:     mode,
 		DirMode:  dirMode,

@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 
@@ -16,8 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// ApprovalPlanInvalid reports a malformed host approval plan.
-
 func (e *Approvals) rejectApprovalErr(
 	ctx context.Context,
 	tool, profileID string,
@@ -27,8 +24,7 @@ func (e *Approvals) rejectApprovalErr(
 	if err == nil {
 		return nil
 	}
-	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
 	return err

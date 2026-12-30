@@ -48,6 +48,7 @@ export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettl
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
   approval_capacity_exceeded: [],
+  approval_setup_failed: [],
   source_view_not_found: ["notice_rail_suppressed", "source_view_moved", "source_view_reopen"],
   source_view_revision_changed: ["source_view_moved", "source_view_retryable"],
   source_view_capacity: ["source_interest_backoff"],

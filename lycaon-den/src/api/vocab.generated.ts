@@ -444,6 +444,7 @@ export const AGENT_WORKER_DRAFT_STATE = {
 
 export const API_ERROR_CODE = {
   APPROVAL_CAPACITY_EXCEEDED: "approval_capacity_exceeded",
+  APPROVAL_SETUP_FAILED: "approval_setup_failed",
   SOURCE_VIEW_NOT_FOUND: "source_view_not_found",
   SOURCE_VIEW_REVISION_CHANGED: "source_view_revision_changed",
   SOURCE_VIEW_CAPACITY: "source_view_capacity",

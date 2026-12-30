@@ -153,13 +153,9 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			return out, fmt.Errorf("requested write root is not a directory")
 		}
 	}
-	var creations []hitl.ApprovedWriteRootCreation
-	if len(pathSubject.Create) > 0 {
-		var createErr error
-		creations, createErr = hitl.ApprovedCreationsForSubject(pathSubject)
-		if createErr != nil && in.CreateDirectory {
-			return out, createErr
-		}
+	creations, createErr := hitl.ApprovedCreationsForSubject(pathSubject)
+	if createErr != nil {
+		return out, createErr
 	}
 	// The posture decides whether declared authority needs a prompt.
 	target := &gate.FileTarget{

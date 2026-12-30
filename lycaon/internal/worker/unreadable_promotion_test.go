@@ -498,7 +498,7 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 
 	t.Run("keep_both content and hunks succeed just below limit and refuse above with bounded memory", func(t *testing.T) {
 		ctx := t.Context()
-		belowLines := strings.Repeat("project\n", promoteConflictMaxFileBytes/8-2)
+		belowLines := "project\n" + strings.Repeat("z", promoteConflictMaxFileBytes-10) + "\n"
 		for _, mode := range []string{"content", "hunks"} {
 			t.Run("below_"+mode, func(t *testing.T) {
 				primary := t.TempDir()

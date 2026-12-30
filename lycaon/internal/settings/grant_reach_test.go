@@ -206,7 +206,7 @@ func checkCategoryReach(
 		gotCovered = len(g.PortGrants("", actionProjectID)) == 1
 	case hitl.ApprovalGrantCategorySecret:
 		fp := secretmatch.SecretFingerprint("sha256:secret-fp")
-		recipients := []secretmatch.Recipient{{ID: "dest-1", Surface: secretmatch.SurfaceModel, Label: "Destination 1"}}
+		recipients := []secretmatch.Recipient{{ID: "dest-1", Surface: secretmatch.SurfaceModel, Label: "Destination 1", Kind: secretmatch.DestinationModelProvider}}
 		store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 		testutil.FailErr(t, "NewApprovalStoreAt", err)
 		_, err = store.UpsertGlobalGrant(ApprovalGrant{

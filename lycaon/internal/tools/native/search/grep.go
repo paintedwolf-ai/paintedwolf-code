@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/textsearch"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type grepMode int
@@ -277,7 +278,7 @@ func (r *grepRun) patternFile(field commandprogram.Field) ([]byte, error) {
 		return nil, nil
 	}
 	content, err := r.inv.capture(bound)
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, field.Value, err); ok {
 		r.inv.fail(false, "%s: %s", field.Value, reason)
 		return nil, errUsage
 	}

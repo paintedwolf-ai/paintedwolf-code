@@ -34,11 +34,11 @@ func (coveringHostResourceGate) ReadHolds(context.Context, hitl.ProposedAction) 
 func (coveringHostResourceGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{}, nil
 }
-func (coveringHostResourceGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (coveringHostResourceGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
-func (coveringHostResourceGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (coveringHostResourceGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (coveringHostResourceGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)      { return false, nil }
 func (coveringHostResourceGate) GrantCovers(hitl.ProposedAction) bool             { return false }

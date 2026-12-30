@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 var errQuietMatch = errors.New("quiet match")
@@ -116,7 +117,7 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 	}
 	e, err := r.walker.operand(operand, true)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err); ok {
 			if err := r.flushFiles(); err != nil {
 				return err
 			}
@@ -168,7 +169,7 @@ func (r *grepRun) walk(dir entry, ancestors map[[2]uint64]bool) error {
 	children, release, err := r.walker.children(dir, r.follow)
 	defer release()
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, displayOr(dir.display), err); ok {
 			if err := r.flushFiles(); err != nil {
 				return err
 			}
@@ -258,7 +259,7 @@ func (r *grepRun) searchUnpruned(e entry, names, walked bool) error {
 	checkBinary := r.rg && walked && r.selection.unrestricted < 3 && r.binaryMode != "text"
 	streamed, pin, err := r.inv.openWalkedPinnedStream(e, r.walker)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 			r.inv.fail(r.quietErrors, "%s: %s", e.display, reason)
 			return nil
 		}

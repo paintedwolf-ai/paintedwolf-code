@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // treeRun is one tree invocation: a listing over the search walk, with the
@@ -120,7 +121,7 @@ func (r *treeRun) root(operand string) (treeNode, error) {
 	e, err := r.walker.operand(operand, false)
 	node := treeNode{e: e, display: operand}
 	if err != nil {
-		if _, ok := ordinary(err); !ok {
+		if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, operand, err); !ok {
 			return node, err
 		}
 		r.inv.status = max(r.inv.status, 2)
@@ -146,7 +147,7 @@ func (r *treeRun) list(dir entry, display string, depth int) ([]treeNode, bool, 
 	children, release, err := r.walker.children(dir, false)
 	defer release()
 	if err != nil {
-		if _, ok := ordinary(err); ok {
+		if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, display, err); ok {
 			return nil, true, nil
 		}
 		return nil, false, err

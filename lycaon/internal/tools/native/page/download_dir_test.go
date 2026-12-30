@@ -149,16 +149,16 @@ func TestFailedDriveNamesItsDownloads(t *testing.T) {
 // that something about it is uncertain. The two causes read differently.
 func TestCaptureSaysWhatIsUncertainAboutASavedDownload(t *testing.T) {
 	hints := map[string]bool{}
-	for publication, uncertain := range map[fseffect.PublicationState]bool{
-		fseffect.PublicationReplaced: true, fseffect.PublicationDurable: true, fseffect.PublicationVerified: false,
-	} {
-		saved := browser.DownloadRecord{State: browser.DownloadCompleted, Path: "/saved/report.txt", Publication: publication}
-		got := capturedDownloads(t.Context(), []browser.DownloadRecord{saved})[0]
-		if got.State != browser.DownloadCompleted || got.Path != saved.Path || got.Refusal != "" || (got.Hint != "") != uncertain {
-			t.Errorf("publication %d reported as %+v", publication, got)
-		}
-		if uncertain {
-			hints[got.Hint] = true
+	for _, publication := range []fseffect.PublicationState{fseffect.PublicationReplaced, fseffect.PublicationDurable} {
+		for _, verified := range []bool{false, true} {
+			saved := browser.DownloadRecord{State: browser.DownloadCompleted, Path: "/saved/report.txt", Publication: publication, Verified: verified}
+			got := capturedDownloads(t.Context(), []browser.DownloadRecord{saved})[0]
+			if got.State != browser.DownloadCompleted || got.Path != saved.Path || got.Refusal != "" || got.Failure != "" || (got.Hint != "") == verified {
+				t.Errorf("publication %d verified %t reported as %+v", publication, verified, got)
+			}
+			if !verified {
+				hints[got.Hint] = true
+			}
 		}
 	}
 	partial := browser.DownloadRecord{State: browser.DownloadPending, Path: "/saved/report.txt", Publication: fseffect.PublicationIncomplete, Failure: errors.New("no space left")}

@@ -12,8 +12,6 @@ const (
 	PublicationReplaced
 	// PublicationDurable additionally observes successful directory synchronization.
 	PublicationDurable
-	// PublicationVerified additionally confirms the committed bytes and digest.
-	PublicationVerified
 	// PublicationIncomplete means part of the content stands at the destination
 	// name of a volume without exclusive renames. The file stays, because
 	// another program may have written to it.
@@ -22,7 +20,7 @@ const (
 
 // Committed reports whether the publication crossed its irreversible rename.
 func (s PublicationState) Committed() bool {
-	return s >= PublicationReplaced && s <= PublicationVerified
+	return s >= PublicationReplaced && s <= PublicationDurable
 }
 
 // PublicationError carries the observed result when synchronization fails after a rename.

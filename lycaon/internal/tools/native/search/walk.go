@@ -282,7 +282,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 		}
 		child, err := opened.BindChild(name)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, joinDisplay(dir.display, name), err); ok {
 				continue
 			}
 			return nil, err
@@ -294,7 +294,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 		w.work.relative++
 		st, err := opened.StatBoundChild(child, name)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, joinDisplay(dir.display, name), err); ok {
 				continue // removed between listing and inspection
 			}
 			return nil, err
@@ -308,7 +308,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 			w.work.metadata++
 			target, found, err := opened.LookupChildFollowed(child)
 			if err != nil {
-				if reason, ok := ordinary(err); ok {
+				if reason, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, display, err); ok {
 					w.inv.fail(false, "'%s': %s", display, reason)
 					continue
 				}
