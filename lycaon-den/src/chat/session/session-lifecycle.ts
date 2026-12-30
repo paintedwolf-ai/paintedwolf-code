@@ -35,10 +35,13 @@ import {
 } from "./session-chrome.ts";
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
 import {
+  finishInFlightPrompt,
+  hasPromptArrived,
   isClearPromptRefusal,
   retainPromptRetry,
   sendPromptWithReceiptRetry,
-  takePromptRetryRequest,
+  takeRetainedPromptRetry,
+  trackInFlightPrompt,
 } from "../send/prompt-receipt-retry.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
 import { pendingPromptKind } from "../send/pending-sends.ts";
@@ -565,7 +568,6 @@ export async function sendChatPrompt(
     return { consumed: "text-only" };
   }
 
-  const admission = beginSessionModeAdmission(appStore, sessionId, opts?.mode);
   const draftContent = {
     text: trimmed,
     attachments: attachmentParts.length > 0 ? attachmentParts : undefined,
@@ -579,21 +581,25 @@ export async function sendChatPrompt(
     recovery: opts?.recovery,
     recovery_continuation_id: opts?.recoveryContinuationId,
   });
-  const retryIdentity = takePromptRetryRequest(
+  const retainedRetry = takeRetainedPromptRetry(appStore, sessionId, promptFingerprint);
+  const reused = Boolean(retainedRetry);
+  const admission = beginSessionModeAdmission(
     appStore,
     sessionId,
-    promptFingerprint,
-    (freshOperationId) => ({
-      operation_id: freshOperationId,
+    retainedRetry ? retainedRetry.request.mode : opts?.mode,
+  );
+  const promptRequest = retainedRetry
+    ? retainedRetry.request
+    : {
+      operation_id: crypto.randomUUID(),
       ...(admission.mode && { mode: admission.mode }),
       recovery: opts?.recovery,
       recovery_continuation_id: opts?.recoveryContinuationId,
       ...draftContent,
-    }),
-  );
-  const promptRequest = retryIdentity.request;
+    };
   // The host echoes the operation id as the user message id.
   const operationId = promptRequest.operation_id;
+  trackInFlightPrompt(appStore, sessionId, operationId);
   let settleObserved: ((outcome: PromptSubmissionOutcome) => void) | null = null;
   if (currentSubmissionListener) {
     let settled = false;
@@ -620,19 +626,40 @@ export async function sendChatPrompt(
     state: "sending",
   });
   const submission = reservePromptSubmission(appStore, sessionId);
-  const requirePendingSubmission = () => {
+  const checkPendingSubmission = (): "ready" | "arrived" => {
+    if (hasPromptArrived(appStore, sessionId, operationId)) return "arrived";
     if (submission.canceled() || !appStore.state.pendingSends[sessionId]?.some(
       (entry) => entry.operationId === operationId,
     )) throw new DOMException("Prompt was canceled before submission.", "AbortError");
+    return "ready";
   };
 
   let client: LycaonClient | undefined;
   let reachedSendPrompt = false;
   let definiteHostOutcome = false;
+  const completeAsArrived = () => {
+    admission.confirm();
+    appStore.actions.removePendingSends(sessionId, [operationId]);
+    if (isSameBackend()) appStore.actions.releasePromptSubmission(sessionId, operationId);
+    settleObserved?.({
+      kind: "accepted",
+      sessionId,
+      operationId,
+      messageId: operationId,
+    });
+    if (client && isSameBackend()) {
+      void refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(
+        () => undefined,
+      );
+    }
+  };
   try {
     opts?.onPendingSend?.(kind === "queued_prompt" ? "queue" : "transcript");
     await submission.ready;
-    requirePendingSubmission();
+    if (checkPendingSubmission() === "arrived") {
+      completeAsArrived();
+      return;
+    }
     client = await prepareSend();
     requirePreparedClient(client);
     backendRead = beginSessionSnapshotRead(appStore, sessionId);
@@ -640,7 +667,10 @@ export async function sendChatPrompt(
       shouldApply: () => isSameBackend() && opts?.shouldSend?.(client!) !== false,
     });
     requirePreparedClient(client);
-    requirePendingSubmission();
+    if (checkPendingSubmission() === "arrived") {
+      completeAsArrived();
+      return;
+    }
     if (!isSameBackend()) throw new DOMException("Backend connection changed.", "AbortError");
     appStore.actions.holdPromptSubmission(sessionId, operationId);
 
@@ -651,9 +681,16 @@ export async function sendChatPrompt(
     const accepted = await sendPromptWithReceiptRetry(
       () => client!.sendPrompt(sessionId, promptRequest),
       operationId,
-      () => isSameBackend() && opts?.shouldSend?.(client!) !== false,
+      () =>
+        isSameBackend() &&
+        opts?.shouldSend?.(client!) !== false &&
+        !hasPromptArrived(appStore, sessionId, operationId),
     );
     if (!isSameBackend()) {
+      if (hasPromptArrived(appStore, sessionId, operationId)) {
+        completeAsArrived();
+        return;
+      }
       retainPromptRetry(appStore, sessionId, {
         projectId,
         fingerprint: promptFingerprint,
@@ -690,6 +727,20 @@ export async function sendChatPrompt(
     // Completed receipts require no admission hold.
     if (accepted.status === "complete") {
       appStore.actions.releasePromptSubmission(sessionId, operationId);
+      if (reused) {
+        appStore.actions.removePendingSends(sessionId, [operationId]);
+        reporter.publish({ message: "This message had already arrived" });
+        settleObserved?.({
+          kind: "accepted",
+          sessionId,
+          operationId,
+          messageId: accepted.message_id,
+        });
+        void refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(
+          () => undefined,
+        );
+        return;
+      }
     } else {
       appStore.actions.admitPromptSubmission(
         sessionId,
@@ -712,9 +763,13 @@ export async function sendChatPrompt(
       () => undefined,
     );
   } catch (err) {
+    if (hasPromptArrived(appStore, sessionId, operationId)) {
+      completeAsArrived();
+      return;
+    }
     if (
       (reachedSendPrompt && !definiteHostOutcome && !isClearPromptRefusal(err)) ||
-      (!reachedSendPrompt && retryIdentity.reused)
+      (!reachedSendPrompt && reused)
     ) {
       retainPromptRetry(appStore, sessionId, {
         projectId,
@@ -736,6 +791,7 @@ export async function sendChatPrompt(
     }
     throw err;
   } finally {
+    finishInFlightPrompt(appStore, sessionId, operationId);
     settleObserved?.({
       kind: "rejected",
       sessionId,

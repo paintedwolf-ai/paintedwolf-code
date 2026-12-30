@@ -1110,4 +1110,260 @@ describe("sendChatPrompt", () => {
     expect(host.stored.size).toBe(2);
     expect(host.requests[3]!.req.operation_id).toBe(sess1OpId);
   });
+
+  it("treats a failed send as accepted with no error or kept id when its echo already arrived", async () => {
+    const notices = createNoticeStore();
+    bindAppConnection(connectionServicesFixture({ notices }));
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const host = idempotentHost();
+    const inFlight = deferred<Awaited<ReturnType<LycaonClient["sendPrompt"]>>>();
+    let firstAttempt = true;
+    const client = promptClient({
+      sendPrompt: vi.fn((sessionId: string, req: PromptRequest) => {
+        host.admit(sessionId, req);
+        if (firstAttempt) {
+          firstAttempt = false;
+          return inFlight.promise;
+        }
+        return Promise.resolve({
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        });
+      }),
+    });
+
+    const sending = sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+    );
+    await vi.waitFor(() => expect(host.requests).toHaveLength(1));
+
+    const firstOpId = host.requests[0]!.req.operation_id;
+    applyMessageEvent(appStore, {
+      session_id: "sess-1",
+      message: userRow(firstOpId, "continue", 1),
+    } as Parameters<typeof applyMessageEvent>[1]);
+
+    inFlight.reject(new BackendTransportError(new TypeError("Load failed"), "reachable"));
+    await expect(sending).resolves.toBeUndefined();
+
+    expect(host.requests).toHaveLength(1);
+    expect(selectSessionNotices(notices.index(), "sess-1")).toHaveLength(0);
+    expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();
+    expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toBeUndefined();
+
+    // Nothing was kept: sending the same text again starts a fresh prompt.
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+    );
+    expect(host.stored.size).toBe(2);
+    expect(host.requests[1]!.req.operation_id).not.toBe(firstOpId);
+  });
+
+  it("treats a waiting resend as accepted when its echo arrives before submission", async () => {
+    const notices = createNoticeStore();
+    bindAppConnection(connectionServicesFixture({ notices }));
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const host = idempotentHost();
+    let remainingFailures = 2;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (sessionId: string, req: PromptRequest) => {
+        host.admit(sessionId, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    const firstOpId = host.requests[0]!.req.operation_id;
+    const prepared = deferred<LycaonClient>();
+    const resending = sendChatPrompt(
+      appStore, stalledRecents(), () => prepared.promise,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+    );
+
+    // Echo arrives while the resend is still waiting on pre-send preparation.
+    applyMessageEvent(appStore, {
+      session_id: "sess-1",
+      message: userRow(firstOpId, "continue", 1),
+    } as Parameters<typeof applyMessageEvent>[1]);
+
+    prepared.resolve(client);
+    await expect(resending).resolves.toBeUndefined();
+
+    expect(host.requests).toHaveLength(2);
+    expect(host.stored.size).toBe(1);
+    expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();
+    expect(selectSessionNotices(notices.index(), "sess-1")).toHaveLength(1);
+  });
+
+  it("remembers an echo for a closed chat so resending later starts a new prompt", async () => {
+    resetComposerDraftsForTests();
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const host = idempotentHost();
+    let remainingFailures = 2;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (sessionId: string, req: PromptRequest) => {
+        host.admit(sessionId, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    const firstOpId = host.requests[0]!.req.operation_id;
+    setComposerDraft("sess-1", "continue");
+
+    // User switches away so sess-1 is not currently open when the echo arrives.
+    appStore.actions.setCurrentSession({ ...idle, id: "sess-2" });
+    applyMessageEvent(appStore, {
+      session_id: "sess-1",
+      message: userRow(firstOpId, "continue", 1),
+    } as Parameters<typeof applyMessageEvent>[1]);
+
+    expect(composerDraftForSession("sess-1")).toBe("");
+
+    // Return to sess-1 without loading its transcript and send "continue" again.
+    appStore.actions.setCurrentSession(idle);
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+    );
+
+    expect(host.stored.size).toBe(2);
+    expect(host.requests[2]!.req.operation_id).not.toBe(firstOpId);
+  });
+
+  it("notices when a resend replays already-completed work instead of showing it as newly sent", async () => {
+    const notices = createNoticeStore();
+    bindAppConnection(connectionServicesFixture({ notices }));
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const host = idempotentHost();
+    let remainingFailures = 2;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (sessionId: string, req: PromptRequest) => {
+        host.admit(sessionId, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "complete" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "continue",
+    );
+
+    expect(host.stored.size).toBe(1);
+    expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();
+    expect(
+      selectSessionNotices(notices.index(), "sess-1").some(
+        (n) => n.message === "This message had already arrived",
+      ),
+    ).toBe(true);
+  });
+
+  it("admits and confirms the kept request's mode when draft mode changed in between", async () => {
+    syncChatPrefsFromSnapshot();
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ ...idle, started: false });
+    setDraftSessionMode(appStore, "sess-1", "ask");
+    const host = idempotentHost();
+    let remainingFailures = 2;
+    let started = false;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (sessionId: string, req: PromptRequest) => {
+        host.admit(sessionId, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        started = true;
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+      getSession: vi.fn(async () => ({ ...idle, mode: started ? "ask" as const : "agent" as const, started })),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Explain this module",
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    // User switches the draft mode before resending the unchanged prompt.
+    setDraftSessionMode(appStore, "sess-1", "agent");
+    const prepared = deferred<LycaonClient>();
+    const resending = sendChatPrompt(
+      appStore, stalledRecents(), () => prepared.promise,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Explain this module",
+    );
+
+    // While pending, the admitted mode reflects the kept request ("ask"), not "agent".
+    expect(sessionModeView(appStore, "sess-1")).toMatchObject({
+      mode: "ask",
+      admissionPending: true,
+    });
+
+    prepared.resolve(client);
+    await resending;
+
+    expect(host.stored.size).toBe(1);
+    expect(host.requests[2]!.req.mode).toBe("ask");
+    expect(appStore.state.currentSession).toMatchObject({ mode: "ask", started: true });
+  });
 });
