@@ -1884,15 +1884,15 @@
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
     "OVERLAY_PROMOTE_BLOCKED": {
-      "branch_instruction": "Keep the saved result, clear what stands in the way, and land it again instead of discarding or repeating the work.",
+      "branch_instruction": "If the block needs attention, tell the user what prevented landing.",
       "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is kept, but destination state blocked landing"
+      "emit": "rule:overlay_promote",
+      "summary": "The worker result is saved but could not be landed."
     },
     "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE": {
       "branch_instruction": "Reject the unusable result and run a fresh worker round instead of retrying landing.",
       "category": "recoverable",
-      "emit": "guard:coordinator",
+      "emit": "rule:overlay_promote",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint"
     },
     "OVERLAY_PROMOTE_CONFLICT": {
@@ -1904,13 +1904,13 @@
     "OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED": {
       "branch_instruction": "Do not retry landing against an unauthorized Git directory.",
       "category": "blocked",
-      "emit": "guard:coordinator",
+      "emit": "rule:overlay_promote",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory"
     },
     "OVERLAY_PROMOTE_GIT_REF_CONFLICT": {
       "branch_instruction": "Check the destination Git refs, preview the result again, then land it.",
       "category": "recoverable",
-      "emit": "guard:coordinator",
+      "emit": "rule:overlay_promote",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} hit a destination Git ref conflict"
     },
     "OVERLAY_PROMOTE_NOT_FOUND": {
@@ -1934,7 +1934,7 @@
     "OVERLAY_PROMOTE_PREVIEW_STALE": {
       "branch_instruction": "Preview the result again against the current project state, then land it.",
       "category": "recoverable",
-      "emit": "guard:coordinator",
+      "emit": "rule:overlay_promote",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview"
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
