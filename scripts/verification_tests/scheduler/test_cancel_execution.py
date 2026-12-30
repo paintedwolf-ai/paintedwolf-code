@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import verification_cancel as cancel
+from verification_lifecycle import cancel
 import verification_lifecycle.custody as custody
 from verification_state import read_state
 from verification_tests import support
