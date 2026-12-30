@@ -314,7 +314,7 @@ func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 	})
 	canonical := seedBoundaryRows(t, sqlStore2, sess2.ID, abandoned)
 	reader2 := compactionReader{transcript: svc2.transcriptStore, compaction: svc2.compactionStore}
-	orig, coveredOrd, coveredID, _, _, err := reader2.loadPage(t.Context(), sess2, svc2.compactionConfig(t.Context(), sess2), false)
+	orig, coveredOrd, coveredID, _, _, err := reader2.loadPage(t.Context(), sess2, requireHistoryBudget(t, svc2, sess2), false)
 	testutil.FailErr(t, "load abandoned page", err)
 	closing := canonical[len(canonical)-1]
 	if coveredOrd != closing.Ord || coveredID != closing.ID {
@@ -357,7 +357,7 @@ func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(
 				Tool: "read", ToolCallID: "second-c2", AssistantMessageID: "second-asst", Content: "res-c2", Outcome: api.ToolResultOutcomeCompleted}},
 		})
 		reader := compactionReader{transcript: svc.transcriptStore, compaction: svc.compactionStore}
-		orig, coveredOrd, coveredID, _, _, err := reader.loadPage(t.Context(), sess, svc.compactionConfig(t.Context(), sess), false)
+		orig, coveredOrd, coveredID, _, _, err := reader.loadPage(t.Context(), sess, requireHistoryBudget(t, svc, sess), false)
 		testutil.FailErr(t, "load page", err)
 		wantLast := canonical[len(canonical)-1]
 		if coveredOrd != wantLast.Ord || coveredID != wantLast.ID {
@@ -557,7 +557,7 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	testutil.FailErr(t, "put legacy partial parallel view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, view))
 	sess.CompactionGeneration = 1
 	reader := compactionReader{transcript: svc.transcriptStore, compaction: svc.compactionStore}
-	_, _, _, sourceSeq, _, err := reader.loadPage(t.Context(), sess, svc.compactionConfig(t.Context(), sess), false)
+	_, _, _, sourceSeq, _, err := reader.loadPage(t.Context(), sess, requireHistoryBudget(t, svc, sess), false)
 	testutil.FailErr(t, "load repaired coverage", err)
 	if sourceSeq != edited.Seq {
 		t.Fatalf("repaired source revision %d lost summarized edit %d", sourceSeq, edited.Seq)

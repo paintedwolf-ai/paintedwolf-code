@@ -234,7 +234,7 @@ func (f *attemptFixture) awaitProvider(t *testing.T) {
 	ctx := t.Context()
 	go func() { drained <- f.svc.Runner.WaitContext(ctx) }()
 	if err := testutil.WaitForStart(t, "synthesis provider", f.provider.entered, drained); err != nil {
-		cfg := f.svc.compactionConfig(t.Context(), f.sess)
+		cfg := requireHistoryBudget(t, f.svc, f.sess)
 		t.Fatalf("%v (window=%d trigger=%d target=%d calls=%d)", err, cfg.ModelContextWindow, cfg.CompactionTriggerTokens(), cfg.TargetTokens, f.provider.count())
 	}
 }
@@ -261,7 +261,7 @@ func (f *attemptFixture) budget(t *testing.T) string {
 	t.Helper()
 	sess, err := f.sqlStore.Sessions.Get(t.Context(), f.sess.ID)
 	testutil.FailErr(t, "read session", err)
-	cfg := f.svc.compactionConfig(t.Context(), sess)
+	cfg := requireHistoryBudget(t, f.svc, sess)
 	return fmt.Sprintf("window %d, trigger %d, hard ceiling %d, target %d, unobserved reserve %d, provider calls %d",
 		cfg.ModelContextWindow, cfg.CompactionTriggerTokens(), cfg.HardCeilingTokens, cfg.TargetTokens,
 		f.svc.BudgetTokens(t.Context(), sess, 0), f.provider.count())

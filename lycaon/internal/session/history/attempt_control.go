@@ -48,7 +48,11 @@ func (c attemptController) key(ctx context.Context, sess *api.Session, sc *compa
 		}
 		info.SettingsRoots = paths
 	}
-	revision, err := compaction.AttemptRevision(ctx, sc.WithConfig(c.m.compactionConfig(ctx, sess)), info)
+	cfg, err := c.m.compactionConfig(ctx, sess)
+	if err != nil {
+		return "", err
+	}
+	revision, err := compaction.AttemptRevision(ctx, sc.WithConfig(cfg), info)
 	if err != nil {
 		return "", err
 	}

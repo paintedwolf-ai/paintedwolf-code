@@ -42,7 +42,7 @@ func seedEnrichmentFixture(t *testing.T, cfg compaction.CompactionConfig) (*Serv
 	}
 	record := &messageview.Continuation{
 		Format:     messageview.ContinuationFormat,
-		Window:     svc.compactionConfig(t.Context(), sess).ModelContextWindow,
+		Window:     requireHistoryBudget(t, svc, sess).ModelContextWindow,
 		ThroughOrd: last.Ord,
 		Sources:    sources,
 		Reason:     messageview.ContinuationReasonReferencesOnly,

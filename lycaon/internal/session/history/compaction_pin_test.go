@@ -44,3 +44,12 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 		t.Fatal("summary relevance frame lost original instruction or attachment boundaries")
 	}
 }
+
+func requireHistoryBudget(t *testing.T, svc *Service, sess *api.Session) compaction.CompactionConfig {
+	t.Helper()
+	cfg, err := svc.compactionConfig(t.Context(), sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}

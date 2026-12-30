@@ -39,7 +39,11 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 		}
 		providerID, model := m.Model(ctx, sess)
 		ns, nsKnown := m.Limits.ProviderNamespace(providerID)
-		out, meta, changed, err := sc.WithConfig(m.compactionConfig(ctx, sess)).CompactToolWireIfOversized(ctx, compaction.SessionInfo{
+		cfg, err := m.compactionConfig(ctx, sess)
+		if err != nil {
+			return in, nil
+		}
+		out, meta, changed, err := sc.WithConfig(cfg).CompactToolWireIfOversized(ctx, compaction.SessionInfo{
 			ID:                     sess.ID,
 			ProviderID:             providerID,
 			Model:                  model,

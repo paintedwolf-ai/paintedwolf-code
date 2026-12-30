@@ -64,7 +64,10 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 		return false, false, nil
 	}
 	reader := compactionReader{transcript: m.transcriptStore, compaction: m.compactionStore}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return false, false, nil
+	}
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := reader.loadPage(ctx, sess, cfg, false)
 	if err != nil {
 		return false, false, nil
@@ -181,8 +184,12 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 	if err != nil {
 		return
 	}
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return
+	}
 	info.PriorContinuation = snapshot.Continuation
-	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), info, nil, snapshot)
+	m.continuationEnricher().schedule(ctx, sc.WithConfig(cfg), info, nil, snapshot)
 }
 
 func effectivePriorContinuation(view *store.CompactionView, pending *store.PendingCompactionEnrichment) *messageview.Continuation {
@@ -323,6 +330,10 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 	if err != nil {
 		return compaction.SessionInfo{}, err
 	}
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
 	info := compaction.SessionInfo{
 		ID:                   sess.ID,
 		AgentType:            sess.AgentType,
@@ -339,7 +350,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		Attempts:             m.compactionStore,
 		Model:                sess.Model,
 		ProviderID:           sess.ProviderID,
-		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
+		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(cfg), m.cutoffs.heldWorkingSet(sess.ID)),
 	}
 	info.ReadSource = func(ctx context.Context, messageID string) (api.Message, bool, error) {
 		row, err := m.transcriptStore.GetMessage(ctx, sess.ID, messageID)
@@ -423,9 +434,15 @@ func (m *Service) SessionContext(ctx context.Context, sessionID string) (api.Ses
 	if err != nil {
 		return api.SessionContextResponse{}, err
 	}
-	_, report := m.Assemble(ctx, sess, history, "")
+	_, report, err := m.Assemble(ctx, sess, history, "")
+	if err != nil {
+		return api.SessionContextResponse{}, err
+	}
 	est := m.BudgetTokens(ctx, sess, report.TokensAfter)
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return api.SessionContextResponse{}, err
+	}
 	remaining := 0
 	if m.Compactor != nil {
 		remaining = compaction.BudgetRemaining(cfg.TargetTokens, est)
@@ -438,9 +455,9 @@ func (m *Service) SessionContext(ctx context.Context, sessionID string) (api.Ses
 	}, nil
 }
 
-func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) compaction.CompactionConfig {
+func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error) {
 	if m == nil {
-		return compaction.DefaultCompactionConfig()
+		return compaction.DefaultCompactionConfig(), nil
 	}
 	if m.Limits == nil || sess == nil {
 		cfg := compaction.DefaultCompactionConfig()
@@ -450,16 +467,20 @@ func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) compa
 		if sess != nil && sess.IsWorkerChild() {
 			cfg = compaction.WorkerChildCompactionConfig(cfg)
 		}
-		return cfg
+		return cfg, nil
+	}
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return compaction.CompactionConfig{}, err
 	}
 	resolved := *sess
 	resolved.ProviderID, resolved.Model = m.Model(ctx, sess)
 	cfg, err := m.Limits.Compaction(ctx, &resolved)
 	if err != nil {
-		return compaction.CompactionConfig{}
+		return compaction.CompactionConfig{}, err
 	}
 	if sess.IsWorkerChild() {
 		cfg = compaction.WorkerChildCompactionConfig(cfg)
 	}
-	return cfg
+	return cfg, nil
 }

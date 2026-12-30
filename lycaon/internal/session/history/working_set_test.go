@@ -53,7 +53,7 @@ func seedTurn(t *testing.T, sqlStore *store.Repositories, sessionID string, exch
 // so the projection reads it as current rather than as a narrower receiver's.
 func publishCoverage(t *testing.T, svc *Service, sqlStore *store.Repositories, sess *api.Session, canonical []api.Message, covered, summarized int64) {
 	t.Helper()
-	sessionID, window := sess.ID, svc.compactionConfig(t.Context(), sess).ModelContextWindow
+	sessionID, window := sess.ID, requireHistoryBudget(t, svc, sess).ModelContextWindow
 	messages := []api.Message{
 		{ID: "checkpoint", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, CompactionCheckpoint: true, Content: "checkpoint"},
 		{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "summary"}}},
@@ -423,7 +423,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		unknown := modelinfo.DefaultModelContextWindows().FallbackTrueWindow * compaction.DefaultCompactionConfig().LiveBudgetPct / 100
 		for _, tc := range []struct{ window, live int }{{0, unknown}, {providerWindow, 196608}, {32768, 24576}} {
 			feed.window = tc.window
-			cfg := svc.compactionConfig(t.Context(), sess)
+			cfg := requireHistoryBudget(t, svc, sess)
 			if cfg.ModelContextWindow != tc.live || cfg.HardCeilingTokens != tc.live*85/100 {
 				t.Fatalf("window %d: live %d hard %d, want %d", tc.window, cfg.ModelContextWindow, cfg.HardCeilingTokens, tc.live)
 			}
@@ -438,7 +438,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		if !ok || view.Continuation == nil {
 			t.Fatal("fixture published no continuation")
 		}
-		if want := svc.compactionConfig(t.Context(), sess).ModelContextWindow; view.Continuation.Window != want || want != 49152 {
+		if want := requireHistoryBudget(t, svc, sess).ModelContextWindow; view.Continuation.Window != want || want != 49152 {
 			t.Fatalf("view window %d, live config %d", view.Continuation.Window, want)
 		}
 	})
@@ -450,7 +450,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		t.Run("replay stays under the ceiling on "+tc.name, func(t *testing.T) {
 			svc, sqlStore, sess := setup(t, true)
 			feed.window = tc.window
-			hard := svc.compactionConfig(t.Context(), sess).HardCeilingTokens
+			hard := requireHistoryBudget(t, svc, sess).HardCeilingTokens
 			seedTurn(t, sqlStore, sess.ID, 300, strings.Repeat("recorded observation ", 150))
 			frame := strings.Repeat("Standing instructions. ", 400)
 			for step := range 4 {
@@ -479,7 +479,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		seedTurn(t, sqlStore, sess.ID, 1, huge)
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		hard := svc.compactionConfig(t.Context(), sess).HardCeilingTokens
+		hard := requireHistoryBudget(t, svc, sess).HardCeilingTokens
 		fitted, err := svc.FitRequest(t.Context(), sess, history, requestForWithRecall(t, sess, frame, history), feedBudgets{feed}, nil)
 		testutil.FailErr(t, "bounded representation", err)
 		if input := modelcall.EstimateRequestInput(fitted); input > hard {

@@ -449,8 +449,8 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		t.Helper()
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), nil)
-		start, workMark, workDim, _ := svc.cutoffs.holdWorkingSetMark(key, sess.ID, history, activeTurnAllocation(svc.compactionConfig(t.Context(), sess)))
+		key := svc.cutoffKey(t.Context(), sess, requireHistoryBudget(t, svc, sess), nil)
+		start, workMark, workDim, _ := svc.cutoffs.holdWorkingSetMark(key, sess.ID, history, activeTurnAllocation(requireHistoryBudget(t, svc, sess)))
 		tailMark, tailDim := svc.cutoffs.peekTailMark(key, sess.ID, history)
 		cur := buildHistoryCutState(requestBuild{
 			key:             key,

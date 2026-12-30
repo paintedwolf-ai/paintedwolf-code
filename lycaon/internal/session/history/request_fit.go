@@ -148,7 +148,10 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	if !preview && policies != nil {
 		policyGroups = policies.PolicyMessageGroups(req.Messages)
 	}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return modelcall.CompletionRequest{}, nil, err
+	}
 	provider, model := m.Model(ctx, sess)
 	if model != "" {
 		req.Model = model

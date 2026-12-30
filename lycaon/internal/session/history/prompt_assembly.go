@@ -9,10 +9,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, promptassembly.Report) {
+func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, promptassembly.Report, error) {
 	resolvedSess := sess
 	if sess != nil {
-		if projectDir, err := m.Workspace.ActivePath(ctx, sess); err == nil && projectDir != "" {
+		projectDir, err := m.Workspace.ActivePath(ctx, sess)
+		if err != nil {
+			return nil, promptassembly.Report{}, err
+		}
+		if projectDir != "" {
 			copy := *sess
 			copy.WorkspacePath = projectDir
 			resolvedSess = &copy
@@ -22,7 +26,11 @@ func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api
 		SurfaceID: surfaceID,
 	}
 	if m != nil {
-		deps.CompactionConfig = m.compactionConfig(ctx, sess)
+		var err error
+		deps.CompactionConfig, err = m.compactionConfig(ctx, sess)
+		if err != nil {
+			return nil, promptassembly.Report{}, err
+		}
 	} else {
 		deps.CompactionConfig = compaction.DefaultCompactionConfig()
 	}
@@ -30,11 +38,12 @@ func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api
 		deps.CompactionConfig = compaction.WorkerChildCompactionConfig(deps.CompactionConfig)
 	}
 	if len(history) == 0 {
-		return history, promptassembly.Report{}
+		return history, promptassembly.Report{}, nil
 	}
 	history = m.ApplyView(ctx, resolvedSess, history)
 	deps.CompactionViewApplied = true
-	return promptassembly.Assemble(resolvedSess, history, deps)
+	assembled, report := promptassembly.Assemble(resolvedSess, history, deps)
+	return assembled, report, nil
 }
 
 // Reload loads canonical messages and returns the dieted projection.
@@ -49,6 +58,6 @@ func (m *Service) Reload(ctx context.Context, sessionID string, sess *api.Sessio
 	if err != nil {
 		return nil, err
 	}
-	assembled, _ := m.Assemble(ctx, sess, msgs, surfaceID)
-	return assembled, nil
+	assembled, _, err := m.Assemble(ctx, sess, msgs, surfaceID)
+	return assembled, err
 }

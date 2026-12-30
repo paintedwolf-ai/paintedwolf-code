@@ -43,7 +43,10 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 		return compaction.CompactionReport{}, err
 	}
 	reader := compactionReader{transcript: m.transcriptStore, compaction: m.compactionStore}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, _, err := reader.loadPage(ctx, sess, cfg, true)
 	if err != nil {
 		return compaction.CompactionReport{}, err
