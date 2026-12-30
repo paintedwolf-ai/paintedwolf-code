@@ -7,6 +7,19 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
+// RecordKey identifies a record or relation read within a folder.
+type RecordKey struct {
+	Relation string
+	RootID   string
+	RecordID string
+}
+
+func (k RecordKey) clearedBy(credited RecordKey) bool {
+	return k.Relation == credited.Relation &&
+		k.RootID == credited.RootID &&
+		(k.RecordID == "" || k.RecordID == credited.RecordID)
+}
+
 // UncreditedRecordEntry captures structured provenance for an evidence-bearing
 // record relation read that did not earn delivery credit.
 type UncreditedRecordEntry struct {
@@ -23,6 +36,10 @@ type UncreditedRecordEntry struct {
 	ProgramID     string
 	CommandHandle string
 	Turn          int
+}
+
+func (e UncreditedRecordEntry) key() RecordKey {
+	return RecordKey{Relation: e.Relation, RootID: e.RootID, RecordID: e.RecordID}
 }
 
 // ResolvedUncreditedCitation is the scoped uncredited-read explanation bound
@@ -66,6 +83,7 @@ func RecordUncreditedRecord(sessionID string, entry UncreditedRecordEntry) {
 	if sessionID == "" || entry.Relation == "" || entry.Reason == "" {
 		return
 	}
+	entry.RootID = strings.TrimSpace(entry.RootID)
 	entry.ProgramID = strings.TrimSpace(entry.ProgramID)
 	entry.CommandHandle = strings.TrimSpace(entry.CommandHandle)
 	uncreditedRecords.mu.Lock()
@@ -81,11 +99,11 @@ func RecordUncreditedRecord(sessionID string, entry UncreditedRecordEntry) {
 		}
 		list = kept
 	}
+	entryKey := entry.key()
 	for i := range list {
 		if list[i].Turn == entry.Turn &&
 			list[i].ProgramID == entry.ProgramID &&
-			list[i].Relation == entry.Relation &&
-			list[i].RecordID == entry.RecordID {
+			list[i].key() == entryKey {
 			if entry.CommandHandle == "" {
 				entry.CommandHandle = list[i].CommandHandle
 			}
@@ -116,12 +134,13 @@ func BindUncreditedCommandHandle(sessionID, programID, handle string) {
 	}
 }
 
-// RecordCreditedRecord clears matching uncredited entries for relation/recordID
-// in sessionID after a credited delivery commits, so a later successful read
-// cannot be blamed by an earlier uncredited attempt.
-func RecordCreditedRecord(sessionID, relation, recordID string) {
+// RecordCreditedRecord clears matching uncredited entries for key in sessionID
+// after a credited delivery commits, so a later successful read in one folder
+// clears only that folder's earlier uncredited attempt.
+func RecordCreditedRecord(sessionID string, key RecordKey) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || relation == "" {
+	key.RootID = strings.TrimSpace(key.RootID)
+	if sessionID == "" || key.Relation == "" {
 		return
 	}
 	uncreditedRecords.mu.Lock()
@@ -132,7 +151,7 @@ func RecordCreditedRecord(sessionID, relation, recordID string) {
 	}
 	kept := list[:0]
 	for _, e := range list {
-		if e.Relation == relation && (e.RecordID == "" || e.RecordID == recordID) {
+		if e.key().clearedBy(key) {
 			continue
 		}
 		kept = append(kept, e)
@@ -173,8 +192,7 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 	}
 
 	type matchKey struct {
-		relation      string
-		recordID      string
+		key           RecordKey
 		commandHandle string
 		reason        string
 	}
@@ -182,8 +200,7 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 	var matched []UncreditedRecordEntry
 	addMatch := func(e UncreditedRecordEntry) {
 		k := matchKey{
-			relation:      e.Relation,
-			recordID:      e.RecordID,
+			key:           e.key(),
 			commandHandle: strings.ToLower(e.CommandHandle),
 			reason:        e.Reason,
 		}

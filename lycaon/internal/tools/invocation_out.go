@@ -160,6 +160,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	case MergeStageFailed:
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
 		o.Facts = o.Facts.WithPythonOutsidePaths(child.Facts.PythonOutsidePaths)
+		o.Facts = o.Facts.WithLostVersion(child.Facts.LostVersion)
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
@@ -268,7 +269,7 @@ func (o *ToolInvocationOut) addEmittedRecordPin(pin EmittedRecordPin) {
 		return
 	}
 	for _, seen := range o.RecordDeliveries.Emitted {
-		if seen.SourceID == pin.SourceID {
+		if seen.SourceID == pin.SourceID && seen.RootID == pin.RootID {
 			return
 		}
 	}

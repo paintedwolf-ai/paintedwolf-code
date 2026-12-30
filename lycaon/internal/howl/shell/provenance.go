@@ -147,7 +147,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	if db == "main" && s.tracing != nil {
 		used := map[string]bool{}
 		for o := range plan.Reads {
-			if (o.DB == "main" || o.DB == "") && s.policy.Object(o.DB, o.Name).Kind == schema.Graph {
+			if o.DB == "main" && s.policy.Object(o.DB, o.Name).Kind == schema.Graph {
 				used[o.Name] = true
 			}
 		}

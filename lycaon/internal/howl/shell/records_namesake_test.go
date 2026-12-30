@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -92,5 +93,142 @@ func TestATableOfAnAttachedFolderNamedLikeARecordRelation(t *testing.T) {
 	}
 	if _, _, err := runSQL(t, b, nil, "relation", "root.db", attachRecords+attachPeer+"CREATE TABLE copied AS SELECT count(*) AS n FROM messages"); Kind(err) != RecordsCopyRefused {
 		t.Errorf("records first: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+	}
+}
+
+// A statement that earns no credit names the folder whose database served the
+// relation: the named one, or the first in SQLite's order that serves it. It makes
+// no difference whether the statement reads a column.
+func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
+	readers := copyTestReaders()
+	readers.SourceChanges = func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go"}}, nil, nil
+	}
+	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec", readers), newCopyFixtureBroker(t, "root-B", "rec", readers)}
+	for _, folder := range []*copyFixtureBroker{b.own, b.peer} {
+		_, _, err := runSQL(t, folder, nil, "create", "root.db", "CREATE TABLE notes(n)")
+		testutil.FailErr(t, "create "+folder.rootID, err)
+	}
+	// SQLite connects a stored database's relation on its first use, so whether
+	// both folders serve it depends on the statements before.
+	const attachPeer = "ATTACH 'peer.db' AS peer; "
+	const bothUsed = attachPeer + "SELECT count(*) FROM main.source_changes; SELECT count(*) FROM peer.source_changes; "
+	for _, c := range []struct{ name, first, attach, table, column, want string }{
+		{"one folder", "root.db", "", "source_changes", "path", "root-A"},
+		{"one folder, named", "root.db", "", "main.source_changes", "path", "root-A"},
+		{"both serve it", "root.db", attachPeer, "source_changes", "path", "root-A"},
+		{"both serve it, first named", "root.db", attachPeer, "main.source_changes", "path", "root-A"},
+		{"both serve it, second named", "root.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"both used before", "root.db", bothUsed, "source_changes", "path", "root-A"},
+		{"both used before, first named", "root.db", bothUsed, "main.source_changes", "path", "root-A"},
+		{"both used before, second named", "root.db", bothUsed, "peer.source_changes", "path", "root-B"},
+		{"the first serves it", "root.db", attachRecords, "source_changes", "path", "root-A"},
+		{"the second serves it", "records.db", attachPeer, "source_changes", "path", "root-B"},
+		{"the second serves it, named", "records.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"records, second", "root.db", attachRecords, "messages", "body", "rec"},
+		{"records, second, named", "root.db", attachRecords, "records.messages", "body", "rec"},
+		{"records, between two folders", "root.db", attachRecords + attachPeer, "messages", "body", "rec"},
+		{"records, first", "records.db", attachPeer, "messages", "body", "rec"},
+		{"the user's own TEMP table", "records.db", "CREATE TEMP TABLE messages(body); ", "messages", "body", ""},
+		{"the user's own TEMP table beside a folder", "root.db", attachRecords + "CREATE TEMP TABLE messages(body); ", "messages", "body", ""},
+	} {
+		for _, read := range []string{"count(*)", "count(" + c.column + ")"} {
+			res, _, err := runSQL(t, b, nil, c.name+read, c.first, c.attach+"SELECT "+read+" FROM "+c.table)
+			testutil.FailErr(t, c.name, err)
+			var got []string
+			for _, uncredited := range res.UncreditedRecordReads[strings.Count(c.attach, "SELECT"):] {
+				got = append(got, uncredited.Root)
+			}
+			if strings.Join(got, ",") != c.want || (c.want != "") != (len(got) == 1) {
+				t.Errorf("%s, %s: folders %q, want %q", c.name, read, got, c.want)
+			}
+		}
+	}
+}
+
+// A name without a database is refused exactly when the name with the database
+// SQLite finds it in is refused, whether or not the read names a column.
+func TestAnUnqualifiedNameIsAdmittedAsTheOneItMeans(t *testing.T) {
+	readers := copyTestReaders()
+	readers.SourceChanges = func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go"}}, nil, nil
+	}
+	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec", readers), newCopyFixtureBroker(t, "root-B", "rec", readers)}
+	_, _, err := runSQL(t, b.own, nil, "create", "root.db", "CREATE TABLE notes(n)")
+	testutil.FailErr(t, "create own", err)
+	_, _, err = runSQL(t, b.peer, nil, "create", "root.db", "CREATE TABLE messages(body TEXT); INSERT INTO messages VALUES('own')")
+	testutil.FailErr(t, "create the folder's own table", err)
+	const attachPeer = "ATTACH 'peer.db' AS peer; "
+	reaches := map[string]*recordrelations.Reach{
+		"unscoped":     nil,
+		"session only": {Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}, CommandExecution: true},
+		"root only":    {Kinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}, CommandExecution: true},
+	}
+	for _, c := range []struct{ name, first, attach, table, column, place string }{
+		{"record, attached", "root.db", attachRecords + attachPeer, "messages", "body", "records"},
+		{"record, first", "records.db", attachPeer, "messages", "body", "main"},
+		{"the folder's own table before the record", "root.db", attachPeer + attachRecords, "messages", "body", "peer"},
+		{"folder, first", "root.db", attachRecords + attachPeer, "source_changes", "path", "main"},
+		{"folder, attached", "records.db", attachPeer, "source_changes", "path", "peer"},
+		{"coverage of a folder", "root.db", attachRecords + attachPeer, "coverage", "relation", "main"},
+		{"coverage of the records", "records.db", attachPeer, "coverage", "relation", "main"},
+		{"TEMP table over the record", "root.db", attachRecords + "CREATE TEMP TABLE messages(body TEXT); ", "messages", "body", "temp"},
+		{"TEMP view over the record", "root.db", attachRecords + "CREATE TEMP VIEW messages AS SELECT DISTINCT n AS body FROM notes; ", "messages", "body", "temp"},
+		{"record attached later", "root.db", attachPeer + "SELECT count(*) FROM messages; " + attachRecords, "messages", "body", "peer"},
+	} {
+		outcomes := map[ErrorKind]bool{}
+		for reach, allowed := range reaches {
+			b.own.reach, b.peer.reach = allowed, allowed
+			for _, read := range []string{"SELECT " + c.column + " FROM %", "SELECT count(*) FROM %", "SELECT EXISTS(SELECT 1 FROM %)"} {
+				ask := func(table string) (string, ErrorKind) {
+					_, out, err := runSQL(t, b, nil, "ask", c.first, c.attach+strings.ReplaceAll(read, "%", table))
+					if err != nil && Kind(err) != RecordsNotAvailable {
+						t.Errorf("%s, %s, %s of %s: %v", c.name, reach, read, table, err)
+					}
+					return out, Kind(err)
+				}
+				named, namedKind := ask(c.place + "." + c.table)
+				bare, bareKind := ask(c.table)
+				if bareKind != namedKind || bare != named {
+					t.Errorf("%s, %s, %s: unnamed %q (%q), named %q (%q)", c.name, reach, read, bare, bareKind, named, namedKind)
+				}
+				outcomes[namedKind] = true
+			}
+		}
+		if c.table != "coverage" && (c.place == "main" || c.place == "records") && len(outcomes) != 2 {
+			t.Errorf("%s: outcomes %v, want a read that is refused and one that is not", c.name, outcomes)
+		}
+	}
+}
+
+// A view or a WITH table with a relation's name is the user's own, also where
+// none of its columns is read and SQLite names no database for it.
+func TestAViewOrWithTableNamedLikeARecordRelationIsTheUsersOwn(t *testing.T) {
+	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders()), newCopyFixtureBroker(t, "root-B", "rec-actor-1", copyTestReaders())}
+	_, _, err := runSQL(t, b.peer, nil, "create", "root.db", "CREATE TABLE notes(n); INSERT INTO notes VALUES(1),(1),(2); CREATE VIEW messages AS SELECT DISTINCT n FROM notes")
+	testutil.FailErr(t, "create the folder's own view", err)
+	withheld := &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}, CommandExecution: true}
+	b.own.reach, b.peer.reach = withheld, withheld
+	const attach = attachRecords + "ATTACH 'peer.db' AS peer; "
+	for _, c := range []struct{ sql, want string }{
+		{"SELECT count(*) FROM peer.messages", "2\n"},
+		{"SELECT count(*) FROM peer.messages WHERE EXISTS(SELECT 1 FROM peer.messages)", "2\n"},
+		{"CREATE TABLE counted AS SELECT count(*) AS n FROM peer.messages; SELECT n FROM counted; DROP TABLE counted", "2\n"},
+		{"WITH messages AS (SELECT DISTINCT n FROM peer.notes) SELECT count(*) FROM messages", "2\n"},
+		{"WITH RECURSIVE a(n) AS (SELECT 1), messages(n) AS MATERIALIZED (SELECT n FROM peer.notes) SELECT count(*) FROM messages", "3\n"},
+	} {
+		if _, out, err := runSQL(t, b, nil, "own "+c.sql, "root.db", attach+c.sql); err != nil || out != c.want {
+			t.Errorf("%s: out=%q err=%v, want %q", c.sql, out, err, c.want)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT count(*) FROM messages",
+		"SELECT count(*) FROM messages, peer.messages AS own",
+		"WITH messages AS (SELECT count(*) FROM records.messages) SELECT count(*) FROM messages",
+		"SELECT (WITH messages AS (SELECT 1) SELECT count(*) FROM messages) FROM messages",
+	} {
+		if _, out, err := runSQL(t, b, nil, "relation", "root.db", attach+sql); Kind(err) != RecordsNotAvailable {
+			t.Errorf("%s: out=%q err=%v, want %q", sql, out, err, RecordsNotAvailable)
+		}
 	}
 }

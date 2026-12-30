@@ -218,6 +218,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlocked)
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
+	m.ToolContext.SetWorkers(m.WorkerRecords)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
 	})

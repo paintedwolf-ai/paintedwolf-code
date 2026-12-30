@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,8 +30,10 @@ type Transcript interface {
 type Projects interface {
 	Get(context.Context, string) (*project.Project, error)
 }
+
+// Workers lists a session's workers, including those that have not started.
 type Workers interface {
-	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
+	Workers(ctx context.Context, actor workerrecords.Actor) ([]workerrecords.Worker, error)
 }
 
 // Service binds invocation context to structured session and source facts.

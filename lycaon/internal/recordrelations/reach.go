@@ -329,7 +329,7 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) ([]Read
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
 	if r.Topology.withoutRows(meta) != "" {
-		return nil
+		return nil, nil
 	}
 	width, _ := r.Topology.Width(rel, scopeVal)
 	out := make([]ReadRow, 0, len(rows))

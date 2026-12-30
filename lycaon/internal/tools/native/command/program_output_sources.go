@@ -461,9 +461,22 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		emitted = append(emitted, out.RecordDeliveries.Emitted...)
 		existing = append(existing, out.RecordDeliveries.Uncredited...)
 	})
+	emittedRoots := map[string][]string{}
+	for _, pin := range emitted {
+		emittedRoots[pin.SourceID] = append(emittedRoots[pin.SourceID], pin.RootID)
+	}
 	for sourceID := range creditedRecords {
-		if relName, id, ok := evidence.ParseRecordSourcePin(sourceID); ok {
-			evidence.RecordCreditedRecord(sessionID, relName, id)
+		relName, id, ok := evidence.ParseRecordSourcePin(sourceID)
+		if !ok {
+			continue
+		}
+		roots := emittedRoots[sourceID]
+		if len(roots) == 0 {
+			evidence.RecordCreditedRecord(sessionID, evidence.RecordKey{Relation: relName, RecordID: id})
+			continue
+		}
+		for _, rootID := range roots {
+			evidence.RecordCreditedRecord(sessionID, evidence.RecordKey{Relation: relName, RootID: rootID, RecordID: id})
 		}
 	}
 	recordUncredited := func(read tools.UncreditedRecordRead) {
@@ -479,8 +492,9 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			Turn:         turn,
 		})
 	}
+	type relationRoot struct{ relation, rootID string }
 	seenUncredited := map[string]bool{}
-	cutPinRelations := map[string]bool{}
+	cutPinRelations := map[relationRoot]bool{}
 	for _, pin := range emitted {
 		if creditedRecords[pin.SourceID] {
 			continue
@@ -491,7 +505,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		}
 		seenUncredited[pin.SourceID] = true
 		if reason == "cut" {
-			cutPinRelations[pin.Relation] = true
+			cutPinRelations[relationRoot{relation: pin.Relation, rootID: pin.RootID}] = true
 		}
 		read := tools.UncreditedRecordRead{
 			Relation:     pin.Relation,
@@ -505,7 +519,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		recordUncredited(read)
 	}
 	for _, u := range existing {
-		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[u.Relation] {
+		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[relationRoot{relation: u.Relation, rootID: u.RootID}] {
 			continue
 		}
 		recordUncredited(u)

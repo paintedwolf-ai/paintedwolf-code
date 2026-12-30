@@ -41,9 +41,11 @@ type workspaceReply struct {
 	Columns    []string `json:"columns,omitempty"`
 	Done       bool     `json:"done,omitempty"`
 	// Incomplete marks rows that a record source could not fully cover.
-	Incomplete bool     `json:"incomplete,omitempty"`
-	Names      []string `json:"names,omitempty"`
-	Kind       string   `json:"kind,omitempty"`
+	Incomplete bool `json:"incomplete,omitempty"`
+	// IncompleteReasons names why, when a record reader said so.
+	IncompleteReasons []string `json:"incomplete_reasons,omitempty"`
+	Names             []string `json:"names,omitempty"`
+	Kind              string   `json:"kind,omitempty"`
 
 	page workspacePage
 }
@@ -56,7 +58,7 @@ type workspacePage struct {
 }
 
 func (r workspaceReply) pageEnd() ([]byte, error) {
-	if !r.Done && !r.Incomplete {
+	if !r.Done && !r.Incomplete && len(r.IncompleteReasons) == 0 {
 		return []byte("]}"), nil
 	}
 	meta, err := json.Marshal(r)
@@ -67,14 +69,14 @@ func (r workspaceReply) pageEnd() ([]byte, error) {
 	return append([]byte("],"), meta[1:]...), nil
 }
 
-func (r *workspaceReply) addRow(row []byte, incomplete bool, limit int) (bool, error) {
+func (r *workspaceReply) addRow(row []byte, incomplete bool, reasons []string, limit int) (bool, error) {
 	p := &r.page
 	if p.data == nil {
 		p.data = []byte(`{"rows":[`)
 	}
 	// Size this step without marking the reply. Only the final cursor
 	// coverage, including any spill or end step, determines its warning.
-	step := workspaceReply{Done: row == nil, Incomplete: incomplete}
+	step := workspaceReply{Done: row == nil, Incomplete: incomplete, IncompleteReasons: reasons}
 	end, err := step.pageEnd()
 	if err != nil {
 		return false, err

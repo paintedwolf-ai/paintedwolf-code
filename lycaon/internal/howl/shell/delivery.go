@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -11,11 +12,11 @@ import (
 // claim work that is later rolled back. Hold only this output until commit.
 // Normal SELECT output retains direct backpressure and first-row cancellation.
 type pendingOutput struct {
-	data     []byte
-	mappings []toolcontract.StreamSourceMapping
-	deps     proof
-	release  func()
-	rows     int
+	data    []byte
+	sources rowSources
+	deps    proof
+	release func()
+	rows    int
 }
 
 // Both limits cover what the caller received and what waits for commit.
@@ -38,17 +39,25 @@ func (s *session) countRows(rows int) {
 	}
 }
 
-func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
+// rowSources ties delivered bytes to the records they came from and to the
+// root whose database served them.
+type rowSources struct {
+	root     string
+	mappings []toolcontract.StreamSourceMapping
+}
+
+func (s *session) hold(ctx context.Context, deps proof, b []byte, sources rowSources) error {
 	// Account for the slice, reservation and frame alongside the bytes.
 	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(len(b)+192))
 	if err != nil {
 		return err
 	}
+	sources.mappings = slices.Clone(sources.mappings)
 	s.pending = append(s.pending, pendingOutput{
-		data:     bytes.Clone(b),
-		mappings: append([]toolcontract.StreamSourceMapping(nil), mappings...),
-		deps:     deps,
-		release:  release,
+		data:    bytes.Clone(b),
+		sources: sources,
+		deps:    deps,
+		release: release,
 	})
 	s.output.held.bytes += len(b)
 	return nil
@@ -75,7 +84,7 @@ func (s *session) flush(ctx context.Context) error {
 	defer s.discard(0)
 	for i := range s.pending {
 		packet := s.unhold(i)
-		if err := s.emit(ctx, packet.deps, packet.data, packet.mappings); err != nil {
+		if err := s.emit(ctx, packet.deps, packet.data, packet.sources); err != nil {
 			return err
 		}
 		s.output.delivered.rows += packet.rows
