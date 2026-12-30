@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitargv"
@@ -100,10 +101,10 @@ func (r StashResult) Applied(action string) bool {
 	return false
 }
 
-// StoreCommands list the lost entries again.
+// StoreCommands restores older entries first because each store prepends.
 func (r StashResult) StoreCommands() []string {
 	commands := make([]string, 0, len(r.Lost))
-	for _, entry := range r.Lost {
+	for _, entry := range slices.Backward(r.Lost) {
 		command := "git stash store "
 		if entry.Subject != "" {
 			command += "-m " + QuoteWords([]string{entry.Subject}) + " "

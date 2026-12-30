@@ -79,7 +79,7 @@ message: >-
   Git could not save the working changes in a stash. Check for unresolved conflicts and repository access.
   {%- endif %}
   {%- endif %}
-suggested_action: >-
+suggested_action: |-
   {% if reason == "ignored_files_in_the_way" -%}
   Move them to a place that Git ignores as well, then try again.
   {%- elif observation == "rehearsal" -%}
@@ -90,7 +90,6 @@ suggested_action: >-
   Resolve the conflicts in your working tree, then drop the stash entry once you no longer need it.
   {%- elif restore -%}
   Check the stash list before restoring missing entries.{% if completed_step == "apply" %} Do not apply the changes again.{% endif %}
-  {% for command in restore %}{{ command }}{% if not forloop.Last %}{{ "\n" }}{% endif %}{% endfor %}
   {%- elif action == "pop" and completed_step == "apply" -%}
   Review your working tree and refresh the stash list. Do not apply the changes again.
   {%- elif stash_step == "partly_applied" or stash_step == "applied" -%}
@@ -103,7 +102,8 @@ suggested_action: >-
   Review your working tree and resolve any conflicts before retrying.
   {%- else -%}
   Review the files and resolve repository errors before retrying.
-  {%- endif %}
+  {%- endif %}{% for command in restore %}
+  {{ command }}{% endfor %}
 scenarios:
   - id: ignored_files_in_the_way
     vars:

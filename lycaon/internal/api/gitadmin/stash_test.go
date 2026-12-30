@@ -423,7 +423,6 @@ func TestRenderedRecoveryRestoresMissingStashes(t *testing.T) {
 		t.Fatalf("stashes before loss: %+v", lost)
 	}
 	runGitCmd(t, dir, "stash", "clear")
-	slices.Reverse(lost)
 	h := &Handler{responses: &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()}}
 	w := httptest.NewRecorder()
 	res := git.OperationResult{Status: git.OperationFailed, Attempted: true, AfterObserved: true, Stash: git.StashResult{Lost: lost, Step: git.StashDropped}}
@@ -438,12 +437,12 @@ func TestRenderedRecoveryRestoresMissingStashes(t *testing.T) {
 	for _, line := range lines {
 		cmd := exec.CommandContext(t.Context(), "sh", "-c", line)
 		cmd.Dir = dir
+		cmd.Env = append(lyexec.InheritedEnviron(), "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
 		out, err := cmd.CombinedOutput()
 		testutil.FailErr(t, "restore stash: "+string(out), err)
 	}
 	after, err := mgr.ListStashes(t.Context(), dir, 0, 3)
 	testutil.FailErr(t, "read restored entries", err)
-	slices.Reverse(lost)
 	if !slices.Equal(after, lost) {
 		t.Fatalf("recovered %+v, want %+v", after, lost)
 	}
