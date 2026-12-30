@@ -1,12 +1,17 @@
 package promptsource
 
 import (
+	"context"
 	"crypto/sha256"
 	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
+	oarcore "github.com/lycaon/lycaon/internal/oar/core"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
@@ -14,15 +19,34 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type stubBatchState struct{}
+
+func (stubBatchState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
+	return surface.ImplementSessionState{}
+}
+
+type recordingBatchWorkflow struct {
+	events []batch.Event
+}
+
+func (w *recordingBatchWorkflow) ApplyCoordinatorBatchEvent(_ context.Context, _ string, ev batch.Event, _ int) error {
+	w.events = append(w.events, ev)
+	return nil
+}
+
 func TestToolResultsRequireSuccessfulStructuredDispatchForEnqueueFeedback(t *testing.T) {
-	results := &ToolResults{Batch: batchcontrol.New(nil, nil, nil, nil, nil)}
-	session := &api.Session{ID: "session"}
+	sessionStore := storetest.New(t, "project-1")
+	session, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project-1")
+	testutil.FailErr(t, "create session", err)
+
 	for _, tc := range []struct {
 		name, tool string
 		succeeded  bool
@@ -36,6 +60,11 @@ func TestToolResultsRequireSuccessfulStructuredDispatchForEnqueueFeedback(t *tes
 		{"different operation", "read", true, &api.WorkerDispatch{WorkerID: "worker-1"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			wf := &recordingBatchWorkflow{}
+			bc := batchcontrol.New(sessionStore.Sessions, sessionStore.Transcript, stubBatchState{}, nil, nil)
+			bc.SetWorkflow(wf)
+			results := &ToolResults{Batch: bc}
+
 			out := &tools.ToolInvocationOut{Dispatch: tc.dispatch, Facts: guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)}
 			output := "worker-1 was queued"
 			got := results.AfterTool(t.Context(), session, tc.tool, map[string]any{"agent_type": "implementer"}, output, tc.succeeded, out)
@@ -46,11 +75,17 @@ func TestToolResultsRequireSuccessfulStructuredDispatchForEnqueueFeedback(t *tes
 				if out.Completion != nil {
 					t.Fatalf("unconfirmed enqueue published completion: %+v", out.Completion)
 				}
+				if len(wf.events) != 0 {
+					t.Fatalf("unconfirmed enqueue advanced batch: %+v", wf.events)
+				}
 				return
 			}
 			want := &api.ToolCompletion{Operation: "worker_dispatch", State: "enqueued", ResourceKind: "worker", ResourceID: "worker-1"}
 			if !reflect.DeepEqual(out.Completion, want) {
 				t.Fatalf("completion=%+v, want %+v", out.Completion, want)
+			}
+			if len(wf.events) != 1 || wf.events[0] != batch.EventWriterTaskEnqueued {
+				t.Fatalf("confirmed dispatch batch events = %+v, want [%v]", wf.events, batch.EventWriterTaskEnqueued)
 			}
 		})
 	}
@@ -73,12 +108,35 @@ func TestToolResultsWithoutSessionOrRuntimePreserveProducerFacts(t *testing.T) {
 }
 
 func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *testing.T) {
-	results := &ToolResults{Policy: &policyfacts.Service{}, Enricher: &guidance.ToolOutputEnricher{}}
+	rs := oar.NewRuleSet([]*oar.Rule{{
+		SpecVersion: "1.0",
+		ID:          "TEST_PARKED_POST_POLICY",
+		Kind:        oar.KindPolicy,
+		Anchor:      oar.AnchorToolPost,
+		When:        `tool == "command"`,
+		Effect:      oarcore.EffectWarn,
+		Enforcement: "enforce",
+		OnError:     "fail_closed",
+		Message:     "parked post-policy advisory",
+	}})
+	pipeline := oar.NewGuardPipeline(rs, nil, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolPost)
+
+	results := &ToolResults{
+		Policy:   &policyfacts.Service{Pipeline: pipeline},
+		Enricher: &guidance.ToolOutputEnricher{},
+	}
 	facts := guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	completion := &api.ToolCompletion{Operation: "command", State: "parked", ResourceKind: "wait", ResourceID: "lease-1"}
 	output, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
-	if output != "waiting for program" || !reflect.DeepEqual(got, facts) {
-		t.Fatalf("parked result changed: %q %+v", output, got)
+	if output != "waiting for program" {
+		t.Fatalf("parked result unexpectedly ran completion enrichment: %q", output)
+	}
+	if !got.HasCode(policycode.ToolOutputTruncated) {
+		t.Fatalf("parked result lost producer fact: %+v", got)
+	}
+	if !got.HasCode(policycode.Code("TEST_PARKED_POST_POLICY")) {
+		t.Fatalf("parked result skipped post-tool policy pipeline: %+v", got)
 	}
 }
 
