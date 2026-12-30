@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -354,7 +355,7 @@ func TestDatabaseReadGrownFileReturnsRevoked(t *testing.T) {
 		Memory:   m,
 		Capture: func(_ context.Context, _ string) (string, func(), error) {
 			if grew {
-				return "", nil, graph.ErrLimit
+				return strings.Repeat("x", graph.MaxFileBytes+1), func() {}, nil
 			}
 			return "x = 1\n", func() {}, nil
 		},
@@ -371,4 +372,72 @@ func TestDatabaseReadGrownFileReturnsRevoked(t *testing.T) {
 	if !errors.Is(err, graph.ErrRevoked) || errors.Is(err, graph.ErrLimit) || got != nil {
 		t.Fatalf("Read after file grew past limit = (%q, %v), want (nil, graph.ErrRevoked)", got, err)
 	}
+}
+
+func TestDatabaseReadPreservesFixedLimitAndCallerCancel(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "fixed.py")
+	testutil.FailErr(t, "write initial file", os.WriteFile(path, []byte("x = 1\n"), 0o600))
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	boundary := testfixture.Boundary(t)
+	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
+	testutil.FailErr(t, "scope", err)
+	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+	testutil.FailErr(t, "budget", err)
+
+	t.Run("fixed_limit_not_turned_into_revoked", func(t *testing.T) {
+		failWithLimit := false
+		view := &DatabaseView{
+			Root:     tc.Source.Roots[0],
+			Tools:    tc,
+			Scope:    scope,
+			Boundary: boundary,
+			Memory:   m,
+			Capture: func(_ context.Context, _ string) (string, func(), error) {
+				if failWithLimit {
+					return "", nil, graph.ErrLimit
+				}
+				return "x = 1\n", func() {}, nil
+			},
+		}
+		defer view.Close()
+
+		files, err := view.Files(t.Context())
+		testutil.FailErr(t, "initial files", err)
+		failWithLimit = true
+		got, err := view.Read(t.Context(), files[0])
+		if !errors.Is(err, graph.ErrLimit) || errors.Is(err, graph.ErrRevoked) || got != nil {
+			t.Fatalf("Read on fixed limit = (%q, %v), want (nil, graph.ErrLimit)", got, err)
+		}
+	})
+
+	t.Run("caller_cancel_precedes_grown_file_revoked", func(t *testing.T) {
+		readCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cancelOnCapture := false
+		view := &DatabaseView{
+			Root:     tc.Source.Roots[0],
+			Tools:    tc,
+			Scope:    scope,
+			Boundary: boundary,
+			Memory:   m,
+			Capture: func(_ context.Context, _ string) (string, func(), error) {
+				if cancelOnCapture {
+					cancel()
+					return strings.Repeat("x", graph.MaxFileBytes+1), func() {}, nil
+				}
+				return "x = 1\n", func() {}, nil
+			},
+		}
+		defer view.Close()
+
+		files, err := view.Files(t.Context())
+		testutil.FailErr(t, "initial files", err)
+		cancelOnCapture = true
+		got, err := view.Read(readCtx, files[0])
+		if !errors.Is(err, context.Canceled) || errors.Is(err, graph.ErrRevoked) || got != nil {
+			t.Fatalf("Read after caller cancel = (%q, %v), want (nil, context.Canceled)", got, err)
+		}
+	})
 }

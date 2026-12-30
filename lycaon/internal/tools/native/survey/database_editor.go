@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+var errCapturedFileTooLarge = errors.New("captured file exceeds graph limit")
+
 type databaseCapture struct {
 	file    graph.File
 	text    string
@@ -169,6 +171,9 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 	source.file.Size = int64(len(source.text))
 	if source.file.Size > graph.MaxFileBytes {
 		source.close()
+		if draft.ID == "" {
+			return databaseCapture{}, errors.Join(graph.ErrLimit, errCapturedFileTooLarge)
+		}
 		return databaseCapture{}, graph.ErrLimit
 	}
 	return source, nil
