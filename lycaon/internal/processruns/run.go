@@ -92,6 +92,16 @@ type End struct {
 	At       time.Time
 }
 
+func (e End) owed() bool {
+	switch {
+	case e.Returned, e.SubState == SubStateUnavailable, e.Reason == ReasonSessionEnded:
+		return false
+	case e.Reason == ReasonStoppedByAgent:
+		return e.UnshownRefusals > 0
+	}
+	return true
+}
+
 // Exited ends a run that finished on its own.
 func Exited(succeeded bool) End {
 	outcome := OutcomeFailed
