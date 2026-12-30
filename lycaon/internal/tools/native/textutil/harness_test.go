@@ -118,12 +118,23 @@ type harness struct {
 	publication commandprogram.OutputPublication
 }
 
+type observedReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (o *observedReader) Read(p []byte) (int, error) {
+	o.reads++
+	return o.r.Read(p)
+}
+
 type run struct {
 	stdout, stderr string
 	result         toolcontract.ProducerResult
 	err            error
 	argv           commandprogram.Fields
 	execution      string
+	stdinReads     int
 }
 
 func newHarness(t *testing.T) *harness {
@@ -186,7 +197,8 @@ func (h *harness) runWith(ports Ports, source, stdin string) run {
 	argv := request.Argv
 	builtins := h.owners.Builtins(ports)
 	var stdout, stderr bytes.Buffer
-	result, err := builtins[argv[0].Value].Invoke(h.t.Context(), request, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(stdin)), Output: &stdout, Error: &stderr})
+	in := &observedReader{r: strings.NewReader(stdin)}
+	result, err := builtins[argv[0].Value].Invoke(h.t.Context(), request, commandprogram.Streams{Input: io.NopCloser(in), Output: &stdout, Error: &stderr})
 	release()
 	if validation := result.Validate(); validation != nil {
 		h.t.Fatalf("%s settled an invalid producer result %+v: %v", source, result, validation)
@@ -194,7 +206,7 @@ func (h *harness) runWith(ports Ports, source, stdin string) run {
 	if used := ports.Memory.InUse().Working; used != 0 {
 		h.t.Fatalf("%s retained %d bytes of working memory", source, used)
 	}
-	return run{stdout: stdout.String(), stderr: stderr.String(), result: result, err: err, argv: argv, execution: request.Invocation.Identity.ExecutionID}
+	return run{stdout: stdout.String(), stderr: stderr.String(), result: result, err: err, argv: argv, execution: request.Invocation.Identity.ExecutionID, stdinReads: in.reads}
 }
 
 // bind owns the actual parsed command and its expansion frame.
