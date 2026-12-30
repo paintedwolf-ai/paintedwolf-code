@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,10 +13,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func assertClassificationValid(t *testing.T, registry, name string, c SourceClassification) {
@@ -25,45 +31,94 @@ func assertClassificationValid(t *testing.T, registry, name string, c SourceClas
 	}
 }
 
+func captureRealCoordinatorRequest(t *testing.T, agentsMD, planStep string) (string, modelcall.CompletionRequest) {
+	t.Helper()
+	project := t.TempDir()
+	testutil.FailErr(t, "write AGENTS.md", os.WriteFile(filepath.Join(project, "AGENTS.md"), []byte(agentsMD), 0o644))
+	script := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "", Text: "acknowledged"}}}
+	h := wiring.BuildForTest(t, wiring.WithRecordedScript(script))
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, project)
+	testutil.FailErr(t, "create session", err)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	_, err = h.Workflows.Manager.Ambient.EnsureSessionWorkflow(t.Context(), sess.ID)
+	testutil.FailErr(t, "bind session workflow", err)
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
+	_, err = h.ToolRegistry.Run(t.Context(), "update_progress", map[string]any{
+		"replace": []any{map[string]any{"label": planStep, "state": "pending"}},
+	}, tc)
+	testutil.FailErr(t, "seed progress", err)
+	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "inspect policy and progress")
+	testutil.FailErr(t, "prompt", err)
+	for _, req := range h.Recording.AllRequests() {
+		if req.Debug.SessionID == sess.ID && req.Debug.ProducerKind == modelcall.ProducerCoordinator {
+			return sess.ID, req
+		}
+	}
+	t.Fatalf("no coordinator request recorded for session %s", sess.ID)
+	return "", modelcall.CompletionRequest{}
+}
+
 func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 	t.Run("actual assembly emissions require declared classification, placement, and observed value change", func(t *testing.T) {
-		baseMsgs := []api.Message{
-			{Role: api.MessageRoleSystem, Content: "core standing v1"},
-			{ID: "agents_md", Role: api.MessageRoleSystem, Content: "root agents v1", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{ID: "h1", Role: api.MessageRoleUser, Content: "history row", Ord: 1, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-			{ID: "command_jobs_inject", Role: api.MessageRoleSystem, Content: "jobs v1"},
-			{ID: "turn_state_inject", Role: api.MessageRoleSystem, Content: "turn v1"},
-		}
-		mutatedMsgs := append([]api.Message(nil), baseMsgs...)
-		mutatedMsgs[0].Content = "core standing v2"
-		mutatedMsgs[3].Content = "jobs v2"
-		mutatedMsgs[4].Content = "turn v2"
+		sessA, reqA := captureRealCoordinatorRequest(t, "# Policy Alpha\nFollow rule alpha.\n", "Plan alpha step")
+		sessB, reqB := captureRealCoordinatorRequest(t, "# Policy Beta\nFollow rule beta.\n", "Plan beta step")
 
-		baseProv := modelcall.BuildPromptProvenance(baseMsgs, nil, "s1", "coord", "rev1")
-		mutProv := modelcall.BuildPromptProvenance(mutatedMsgs, nil, "s1", "coord", "rev2")
+		baseProv := modelcall.BuildPromptProvenance(reqA.Messages, reqA.Tools, sessA, "coordinator", "rev1")
+		mutProv := modelcall.BuildPromptProvenance(reqB.Messages, reqB.Tools, sessB, "coordinator", "rev2")
 		exercised := map[string]bool{
-			"standing:system_prompt":   true,
-			"tail:command_jobs_inject": true,
-			"tail:turn_state_inject":   true,
+			modelcall.StandingSystemPromptSourceID: true,
+			"history:agents_md":                    true,
+			"tail:" + hostmarker.TurnStateBlockID:  true,
 		}
-		testutil.FailErr(t, "verify emitted assembly sources", VerifyEmittedAssemblySources(baseProv, mutProv, exercised))
+		testutil.FailErr(t, "verify real emitted assembly sources", VerifyEmittedAssemblySources(baseProv, mutProv, reqA.Messages, reqB.Messages, exercised))
 
-		// Negative 1: undeclared emission must fail by name.
-		undeclaredMsgs := append(append([]api.Message(nil), mutatedMsgs...), api.Message{
+		// Negative 1: undeclared named emission must fail by name.
+		undeclaredMsgs := append(append([]api.Message(nil), reqB.Messages...), api.Message{
 			ID:      "sneaky_unclassified_tail",
 			Role:    api.MessageRoleSystem,
 			Content: "unclassified dynamic block",
 		})
-		undeclaredProv := modelcall.BuildPromptProvenance(undeclaredMsgs, nil, "s1", "coord", "rev3")
-		err := VerifyEmittedAssemblySources(baseProv, undeclaredProv, exercised)
+		undeclaredProv := modelcall.BuildPromptProvenance(undeclaredMsgs, reqB.Tools, sessB, "coordinator", "rev3")
+		err := VerifyEmittedAssemblySources(baseProv, undeclaredProv, reqA.Messages, undeclaredMsgs, exercised)
 		if err == nil || !strings.Contains(err.Error(), "tail:sneaky_unclassified_tail") {
-			t.Fatalf("undeclared emission must fail by name, got: %v", err)
+			t.Fatalf("undeclared named emission must fail by name, got: %v", err)
 		}
 
-		// Negative 2: disabled fixture (no observed value change) must fail by name.
-		disabledExercised := map[string]bool{"standing:agents_md": true}
-		err = VerifyEmittedAssemblySources(baseProv, mutProv, disabledExercised)
-		if err == nil || !strings.Contains(err.Error(), "standing:agents_md") {
+		// Negative 2: undeclared ID-less block must fail rather than matching a positional fallback.
+		idlessMsgs := append(append([]api.Message(nil), reqB.Messages...), api.Message{
+			Role:    api.MessageRoleSystem,
+			Content: "unclassified idless tail block",
+		})
+		idlessProv := modelcall.BuildPromptProvenance(idlessMsgs, reqB.Tools, sessB, "coordinator", "rev4")
+		err = VerifyEmittedAssemblySources(baseProv, idlessProv, reqA.Messages, idlessMsgs, exercised)
+		if err == nil || !strings.Contains(err.Error(), "tail:system:") {
+			t.Fatalf("undeclared id-less emission must fail, got: %v", err)
+		}
+
+		// Negative 3: exercised source missing from both sides must fail by name.
+		stripAgentsMD := func(in []api.Message) []api.Message {
+			out := make([]api.Message, 0, len(in))
+			for _, m := range in {
+				if m.RequestAssembly.Role == requestframe.ProjectGuidance {
+					continue
+				}
+				out = append(out, m)
+			}
+			return out
+		}
+		noAgentsA := stripAgentsMD(reqA.Messages)
+		noAgentsB := stripAgentsMD(reqB.Messages)
+		noAgentsProvA := modelcall.BuildPromptProvenance(noAgentsA, reqA.Tools, sessA, "coordinator", "rev5")
+		noAgentsProvB := modelcall.BuildPromptProvenance(noAgentsB, reqB.Tools, sessB, "coordinator", "rev6")
+		err = VerifyEmittedAssemblySources(noAgentsProvA, noAgentsProvB, noAgentsA, noAgentsB, exercised)
+		if err == nil || !strings.Contains(err.Error(), "history:agents_md") {
+			t.Fatalf("missing exercised source on both sides must fail by name, got: %v", err)
+		}
+
+		// Negative 4: disabled fixture (no observed value change) must fail by name.
+		disabledExercised := map[string]bool{"history:agents_md": true}
+		err = VerifyEmittedAssemblySources(baseProv, baseProv, reqA.Messages, reqA.Messages, disabledExercised)
+		if err == nil || !strings.Contains(err.Error(), "history:agents_md") {
 			t.Fatalf("disabled activation fixture must fail by name, got: %v", err)
 		}
 	})
@@ -159,37 +214,103 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 	})
 }
 
+// discoverSessionProducerKinds reads the registeredSessionProducers registry
+// across the entire internal/llm/modelcall package, resolving string constants
+// and identifier references rather than parsing a single file's literal consts.
 func discoverSessionProducerKinds(t *testing.T) []modelcall.SessionProducerKind {
 	t.Helper()
-	path := filepath.Join(configlayout.FindModuleRoot(), "internal", "llm", "modelcall", "producer_kind.go")
+	dir := filepath.Join(configlayout.FindModuleRoot(), "internal", "llm", "modelcall")
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
-	testutil.FailErr(t, "parse producer_kind.go", err)
-	var out []modelcall.SessionProducerKind
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
+	pkgs, err := parser.ParseDir(fset, dir, func(info os.FileInfo) bool {
+		return !strings.HasSuffix(info.Name(), "_test.go")
+	}, 0)
+	testutil.FailErr(t, "parse modelcall package", err)
+	pkg, ok := pkgs["modelcall"]
+	if !ok {
+		t.Fatalf("modelcall package not found in %s", dir)
+	}
+
+	constExprs := map[string]ast.Expr{}
+	var registryLit *ast.CompositeLit
+	for _, file := range pkg.Files {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
 			if !ok {
 				continue
 			}
-			ident, ok := vs.Type.(*ast.Ident)
-			if !ok || ident.Name != "SessionProducerKind" {
-				continue
-			}
-			for _, val := range vs.Values {
-				lit, ok := val.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
 					continue
 				}
-				unquoted, err := strconv.Unquote(lit.Value)
-				testutil.FailErr(t, "unquote SessionProducerKind", err)
-				out = append(out, modelcall.SessionProducerKind(unquoted))
+				switch gen.Tok {
+				case token.CONST:
+					for i, name := range vs.Names {
+						if i < len(vs.Values) {
+							constExprs[name.Name] = vs.Values[i]
+						}
+					}
+				case token.VAR:
+					for i, name := range vs.Names {
+						if name.Name == "registeredSessionProducers" && i < len(vs.Values) {
+							if lit, ok := vs.Values[i].(*ast.CompositeLit); ok {
+								registryLit = lit
+							}
+						}
+					}
+				}
 			}
 		}
+	}
+	if registryLit == nil {
+		t.Fatalf("registeredSessionProducers slice not found in %s", dir)
+	}
+
+	var resolveString func(expr ast.Expr, depth int) (string, bool)
+	resolveString = func(expr ast.Expr, depth int) (string, bool) {
+		if depth > 16 || expr == nil {
+			return "", false
+		}
+		switch e := expr.(type) {
+		case *ast.BasicLit:
+			if e.Kind == token.STRING {
+				s, err := strconv.Unquote(e.Value)
+				return s, err == nil
+			}
+		case *ast.Ident:
+			return resolveString(constExprs[e.Name], depth+1)
+		case *ast.ParenExpr:
+			return resolveString(e.X, depth+1)
+		case *ast.CallExpr:
+			if len(e.Args) == 1 {
+				return resolveString(e.Args[0], depth+1)
+			}
+		}
+		return "", false
+	}
+
+	var out []modelcall.SessionProducerKind
+	for _, elt := range registryLit.Elts {
+		specLit, ok := elt.(*ast.CompositeLit)
+		if !ok {
+			t.Fatalf("unexpected non-composite element in registeredSessionProducers: %T", elt)
+		}
+		var kindExpr ast.Expr
+		for _, field := range specLit.Elts {
+			kv, ok := field.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Kind" {
+				kindExpr = kv.Value
+				break
+			}
+		}
+		val, ok := resolveString(kindExpr, 0)
+		if !ok || val == "" {
+			t.Fatalf("could not resolve registeredSessionProducers Kind expression: %#v", kindExpr)
+		}
+		out = append(out, modelcall.SessionProducerKind(val))
 	}
 	return out
 }
