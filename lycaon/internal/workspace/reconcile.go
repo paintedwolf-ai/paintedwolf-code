@@ -65,7 +65,6 @@ func ReconcileStaleSandboxes(
 		}
 		if blockedErr != nil {
 			blocked = append(blocked, blockedErr)
-			continue
 		}
 		if didRemove {
 			removed++
@@ -127,7 +126,7 @@ func reconcileStaleSandboxCandidate(
 	}
 	metadata, err := sweepFolder(ctx, stateRoot, locks, dir.root, settle, eligible)
 	if err != nil {
-		return false, err, nil
+		return metadata == metadataGone, err, nil
 	}
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil
@@ -140,14 +139,16 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func sweepFolder(ctx context.Context, stateRoot string, locks *exclusiveBranch, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
+func sweepFolder(ctx context.Context, stateRoot string, locks *exclusiveBranch, root string, settle SandboxSettler, eligible func() (bool, error)) (metadata metadataResult, resultErr error) {
+	var losses releaseLosses
+	defer losses.finish(&resultErr)
 	result, err := releaseFolder(ctx, stateRoot, locks.project, settle, &Binding{
 		Root: root,
 		ID:   BranchName(root),
 		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
 			return eligible()
 		},
-	})
+	}, &losses)
 	// A published copy stays by policy. Read failures and incomplete
 	// releases still need attention from the caller of the sweep.
 	if errors.Is(err, errPublishedCopy) {

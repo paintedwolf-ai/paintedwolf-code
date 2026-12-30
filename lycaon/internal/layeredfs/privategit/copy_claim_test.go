@@ -63,7 +63,8 @@ func claimCopy(t *testing.T, ctx context.Context, source string) (string, claim.
 		return "", state, err
 	}
 	t.Cleanup(func() {
-		testutil.FailErr(t, "release claimed copy", coordinator.ReleaseWorkerView(context.Background(), req.Identity.ViewID, nil))
+		_, err := coordinator.ReleaseWorkerView(context.Background(), req.Identity.ViewID, nil)
+		testutil.FailErr(t, "release claimed copy", err)
 	})
 	if state.Readiness != claim.StateReady {
 		t.Fatalf("copy never became ready: %+v", state)

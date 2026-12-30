@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"sync"
 	"time"
 
@@ -282,13 +283,15 @@ func (e *stabilityEngine) FlushView(
 		}
 	}
 	e.mu.Unlock()
+	var errs []error
 	for _, hk := range keys {
 		if err := ctx.Err(); err != nil {
-			return err
+			errs = append(errs, err)
+			break
 		}
 		if err := flushPendingKey(e, core, handles, fault, hk); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

@@ -108,7 +108,7 @@ func checkCopyRestore(t *testing.T, project string, placed, clone bool) {
 			t.Fatalf("capture without %s: %v", part.Name(), err)
 		}
 	}
-	testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil))
+	testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil).Report())
 	restored := t.TempDir()
 	_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: restored, ArchivePath: archive, SchemaVersion: db.SchemaVersion})
 	testutil.FailErr(t, "stage", err)
@@ -183,7 +183,7 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			_, err = backup.Create(ctx, opts, archive1)
 			testutil.FailErr(t, "first backup", err)
 
-			testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil))
+			testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil).Report())
 			restored := t.TempDir()
 			_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: restored, ArchivePath: archive1, SchemaVersion: db.SchemaVersion})
 			testutil.FailErr(t, "stage first backup", err)

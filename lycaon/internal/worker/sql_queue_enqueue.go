@@ -289,7 +289,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID, reason string, res
 	return q.finalizeCanceled(ctx, jobID, reason, result)
 }
 
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
+func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) (resultErr error) {
 	// Read the workspace before the cancel clears it.
 	task, ok, err := q.store.readTask(ctx, jobID)
 	if err != nil {
@@ -303,13 +303,18 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 		return nil
 	}
 	var kept keptChanges
+	var settlement workspace.RuntimeSettlement
+	defer func() {
+		settlement.Err = resultErr
+		resultErr = settlement.Report()
+	}()
 	save := func() error {
 		inspected := false
-		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		settlement = q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		})
-		if err == nil && !inspected && task.WorkspaceRoot != "" {
+		if settlement.Err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
 			if kindErr != nil {
 				kept = holdUnreadableRound(kindErr)
@@ -321,7 +326,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 			}
 		}
-		return err
+		return settlement.Err
 	}
 	if task.WorkspaceRoot != "" {
 		if err := workspace.WithExclusiveBranch(task.WorkspaceStateRoot, task.WorkspaceRoot, save); err != nil {

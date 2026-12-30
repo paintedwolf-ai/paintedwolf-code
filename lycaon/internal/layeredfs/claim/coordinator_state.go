@@ -71,7 +71,7 @@ func (c *Coordinator) RecordCheckpointFailure(
 
 // ReleaseWorkerView settles the claimed view and only then drops its retention claim and metadata.
 // A view that fails settlement stays in custody and reports recovery required; call again to retry.
-func (c *Coordinator) ReleaseWorkerView(ctx context.Context, viewID string, retention RetentionRegistrar) error {
+func (c *Coordinator) ReleaseWorkerView(ctx context.Context, viewID string, retention RetentionRegistrar) (adapter.ReleaseReceipt, error) {
 	c.mu.Lock()
 	cv, active := c.views[viewID]
 	pending, inCustody := c.unsettled[viewID]
@@ -88,10 +88,10 @@ func (c *Coordinator) ReleaseWorkerView(ctx context.Context, viewID string, rete
 		identity = cv.Identity
 		pending = &unsettledView{adapter: cv.Adapter, privateGit: cv.privateGit, metaPath: cv.metaPath, retentionClaimID: cv.RetentionClaimID}
 	default:
-		return nil
+		return adapter.ReleaseReceipt{}, nil
 	}
 	if pending.adapter == nil {
-		return fmt.Errorf("%w: view %q has no adapter to settle", ErrSettlementUnresolved, viewID)
+		return adapter.ReleaseReceipt{}, fmt.Errorf("%w: view %q has no adapter to settle", ErrSettlementUnresolved, viewID)
 	}
 	err := c.settleView(ctx, identity, pending, retention)
 	c.mu.Lock()
@@ -99,13 +99,13 @@ func (c *Coordinator) ReleaseWorkerView(ctx context.Context, viewID string, rete
 	if err == nil {
 		delete(c.views, viewID)
 		delete(c.failedSnapshots, viewID)
-		return nil
+		return pending.receipt, nil
 	}
 	if active {
 		cv.State.Readiness = StateRecoveryRequired
 		cv.State.Notice = WorkspaceNotice{Severity: SeverityError, ReasonCode: adapter.ReasonCleanupFailed, Diagnostic: err.Error()}
 	}
-	return err
+	return pending.receipt, err
 }
 
 // ForgetSettledView drops the record of a view that another path settled through its adapter.

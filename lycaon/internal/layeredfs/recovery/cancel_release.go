@@ -81,30 +81,32 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 		return nil, err
 	}
 
-	if err := settleMountAndAdapterRelease(ctx, c, req, viewID, backingDir, hasIdent, ident); err != nil {
+	receipt, err := settleMountAndAdapterRelease(ctx, c, req, viewID, backingDir, hasIdent, ident)
+	if err != nil {
 		return nil, err
+	}
+	result := &CancelReleaseResult{
+		WorkerID:              req.WorkerID,
+		ViewID:                viewID,
+		CapturedCheckpoint:    captured,
+		PreservedCheckpointID: j.LastPublishedCheckpointID,
+		QuarantinedWork:       quarantined,
+		ReleaseReceipt:        receipt,
+		SettledProcesses:      procRec,
 	}
 
 	if c.cfg.GitManager != nil {
 		_ = c.cfg.GitManager.ReleaseView(viewID)
 	}
 	if err := errors.Join(c.ReleaseClaim("claim-view-"+viewID), forgetSettledView(c, req.WorkerID, viewID)); err != nil {
-		return nil, err
+		return result, err
 	}
 
 	if err := c.RecordTransition(req.WorkerID, viewID, PhaseRelease, StateCommitted, j.LastPublishedCheckpointID, "cancel_and_release", nil, false); err != nil {
-		return nil, err
+		return result, err
 	}
 
-	return &CancelReleaseResult{
-		WorkerID:              req.WorkerID,
-		ViewID:                viewID,
-		CapturedCheckpoint:    captured,
-		PreservedCheckpointID: j.LastPublishedCheckpointID,
-		QuarantinedWork:       quarantined,
-		ReleaseReceipt:        adapter.ReleaseReceipt{ViewID: viewID, Settled: true},
-		SettledProcesses:      procRec,
-	}, nil
+	return result, nil
 }
 
 func captureOrPreserveBeforeRelease(
@@ -193,26 +195,28 @@ func settleMountAndAdapterRelease(
 	viewID, backingDir string,
 	hasIdent bool,
 	ident MountIdentityRecord,
-) error {
+) (adapter.ReleaseReceipt, error) {
 	if req.Adapter != nil {
 		relRec, rErr := req.Adapter.Release(ctx, viewID)
 		if rErr == nil && relRec.Settled {
-			return nil
+			return relRec, nil
 		}
 		if relRec.ReasonCode != adapter.ReasonViewNotFound {
-			return recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
+			return adapter.ReleaseReceipt{}, recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
 				"adapter release did not settle handles or mount", rErr)
 		}
 	} else if req.View != nil && req.View.Core != nil {
 		if err := req.View.Core.ReleaseView(); err != nil && !errors.Is(err, layeredfs.ErrViewReleased) {
-			return recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
+			return adapter.ReleaseReceipt{}, recordUnresolvedSettlement(c, req.WorkerID, viewID, backingDir, nil, true, nil,
 				"core view release failed to settle", err)
 		}
 	}
 	if hasIdent {
-		return settleRecordedMount(ctx, c, ident)
+		if err := settleRecordedMount(ctx, c, ident); err != nil {
+			return adapter.ReleaseReceipt{}, err
+		}
 	}
-	return nil
+	return adapter.ReleaseReceipt{ViewID: viewID, Settled: true}, nil
 }
 
 // recordUnresolvedSettlement keeps the identity record and adds a durable claim, so eviction,

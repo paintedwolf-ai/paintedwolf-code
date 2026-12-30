@@ -18,8 +18,10 @@ var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 
 // WorkerRuntimeSettler proves a worker's view and writers are gone before cancellation commits.
 type WorkerRuntimeSettler interface {
-	SettleBranchRuntime(ctx context.Context, root string, publish func()) error
+	SettleBranchRuntime(ctx context.Context, root string, publish func()) workspace.RuntimeSettlement
 }
+
+var _ WorkerRuntimeSettler = (*workspace.Manager)(nil)
 
 // CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
 type CanceledWorkRetainer interface {
@@ -46,30 +48,32 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 
 // settleCanceledRuntime runs on every cancellation path because each one finishes here. On
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func()) error {
+func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func()) workspace.RuntimeSettlement {
 	task, ok, err := b.store.readTask(ctx, jobID)
 	if err != nil {
-		return err
+		return workspace.RuntimeSettlement{Err: err}
 	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return nil
+		return workspace.RuntimeSettlement{}
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
+	var settlement workspace.RuntimeSettlement
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish); err != nil {
-			return err
+		settlement = settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish)
+		if settlement.Err != nil {
+			return settlement
 		}
 	} else {
 		publish()
 	}
-	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return err
+	if settlement.Err = workspace.RefuseMountedBranch(task.WorkspaceRoot); settlement.Err != nil {
+		return settlement
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+		settlement.Err = retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
 	}
-	return nil
+	return settlement
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -90,6 +91,72 @@ func TestFailedSettlementKeepsTheBranchAndItsMetadataInCustody(t *testing.T) {
 	}
 	if _, live := consumer.LookupBranchEngine(binding.Root); live {
 		t.Fatal("settled destroy left the engine registered")
+	}
+}
+
+type writeLossMount struct {
+	*adaptertest.Mounted
+	released string
+}
+
+func (a *writeLossMount) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	receipt, err := a.Mounted.Release(ctx, viewID)
+	if err == nil && receipt.Settled {
+		a.released = viewID
+		receipt.Diagnostic = "root primary lost unstable writes: disk full"
+		receipt.LostWrites = []string{receipt.Diagnostic}
+	}
+	return receipt, err
+}
+
+func TestDestroyReportsLostWritesWhileCompletingRelease(t *testing.T) {
+	manager, selector := fixtureMountedManager(t, nil)
+	mount := &writeLossMount{Mounted: selector.LinuxAdapter.(*adaptertest.Mounted)}
+	selector.LinuxAdapter = mount
+	binding, _, err := manager.CreateWorkerBranch(t.Context(), singleRoot(t), "primary", "job-lost-writes")
+	testutil.FailErr(t, "create mounted branch", err)
+	if binding.View == nil || !mount.IsViewActive(binding.View.ViewID) {
+		t.Fatal("worker did not acquire a mounted view")
+	}
+	coord, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "load recovery coordinator", err)
+	_, err = coord.LoadWorkerJournal(binding.ID)
+	testutil.FailErr(t, "load live worker journal", err)
+	references := 0
+	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
+			return false, errors.New("missing proof for the worker's backing storage")
+		}
+		references++
+		return true, nil
+	}
+	err = manager.DestroyWorkerWorkspace(t.Context(), binding)
+	if mount.released != binding.View.ViewID || mount.IsViewActive(binding.View.ViewID) || references != 1 {
+		t.Fatalf("released view=%q references=%d destroy=%v", mount.released, references, err)
+	}
+	if _, live := consumer.LookupBranchEngine(binding.Root); live {
+		t.Fatal("released view still has an engine")
+	}
+	for _, path := range []string{binding.Root, enginepaths.MetaDirForBranchRoot(binding.Root)} {
+		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("settled release retained %s: %v", path, statErr)
+		}
+	}
+	if _, journalErr := coord.LoadWorkerJournal(binding.ID); !errors.Is(journalErr, fs.ErrNotExist) {
+		t.Fatalf("settled worker journal: %v", journalErr)
+	}
+	claims, claimErr := coord.ListClaims()
+	testutil.FailErr(t, "read remaining claims", claimErr)
+	for _, retained := range claims {
+		if retained.WorkerID == binding.ID {
+			t.Fatalf("settled worker still held by %+v", retained)
+		}
+	}
+	var blocked *workspace.SettlementError
+	var loss *adapter.ReleaseWriteLossError
+	if !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || loss.AdapterID != mount.ID() || len(loss.Details) != 1 ||
+		errors.As(err, &blocked) || errors.Is(err, claim.ErrSettlementUnresolved) {
+		t.Fatalf("destroy = %v, want a reported write loss after settlement", err)
 	}
 }
 

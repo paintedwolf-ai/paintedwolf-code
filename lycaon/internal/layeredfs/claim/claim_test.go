@@ -183,7 +183,7 @@ func TestThreeRootMountedClaimOperationCountIdentical1kVs2MAndZeroLowerReadDir(t
 			},
 		})
 		testutil.FailErr(t, "claim "+label, err)
-		defer func() { _ = coord.ReleaseWorkerView(context.Background(), cv.Identity.ViewID, ret) }()
+		defer func() { _, _ = coord.ReleaseWorkerView(context.Background(), cv.Identity.ViewID, ret) }()
 
 		if snap.Readiness != StateReady || !cv.Metadata.Adapter.PendingGitInit {
 			t.Fatalf("%s: expected ready mounted view with lazy git init, got %+v", label, snap)
@@ -222,7 +222,7 @@ func TestConcurrentWorkerClaimsIndependentIdentitiesMountsJournalsAndCancellatio
 		Hooks:    ClaimHooks{Retention: ret, VerifyConfinement: passingConfinement},
 	})
 	testutil.FailErr(t, "claim worker-0", err)
-	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "view-0", ret) }()
+	defer func() { _, _ = coord.ReleaseWorkerView(context.Background(), "view-0", ret) }()
 
 	var wg sync.WaitGroup
 	var cvA, cvC *ClaimedView
@@ -271,8 +271,8 @@ func TestConcurrentWorkerClaimsIndependentIdentitiesMountsJournalsAndCancellatio
 	testutil.FailErr(t, "worker-A claim", errA)
 	testutil.FailErr(t, "worker-C claim", errC)
 	defer func() {
-		_ = coord.ReleaseWorkerView(context.Background(), "view-A", ret)
-		_ = coord.ReleaseWorkerView(context.Background(), "view-C", ret)
+		_, _ = coord.ReleaseWorkerView(context.Background(), "view-A", ret)
+		_, _ = coord.ReleaseWorkerView(context.Background(), "view-C", ret)
 	}()
 	if !errors.Is(errB, context.Canceled) {
 		t.Fatalf("expected worker-B to fail with context.Canceled, got %v", errB)
@@ -339,7 +339,8 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 	}
 
 	failUnmount = false
-	testutil.FailErr(t, "retry settlement", coord.ReleaseWorkerView(t.Context(), "v", retention))
+	_, err = coord.ReleaseWorkerView(t.Context(), "v", retention)
+	testutil.FailErr(t, "retry settlement", err)
 	if coord.SettlementUnresolved("v") || retention.activeCountForView("v") != 0 {
 		t.Fatalf("retried settlement left custody: unresolved=%v retention=%d", coord.SettlementUnresolved("v"), retention.activeCountForView("v"))
 	}
@@ -347,7 +348,7 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 	claimed, _, err := coord.claim(t.Context(), request(ClaimHooks{VerifyConfinement: passingConfinement}))
 	testutil.FailErr(t, "claim after settlement", err)
 	failUnmount = true
-	if err := coord.ReleaseWorkerView(t.Context(), "v", retention); !errors.Is(err, ErrSettlementUnresolved) {
+	if _, err := coord.ReleaseWorkerView(t.Context(), "v", retention); !errors.Is(err, ErrSettlementUnresolved) {
 		t.Fatalf("failed release must report unresolved settlement, got %v", err)
 	}
 	if _, statErr := os.Stat(metaPath); statErr != nil {
@@ -360,7 +361,8 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 		t.Fatalf("failed release dropped retention: %d", retention.activeCountForView("v"))
 	}
 	failUnmount = false
-	testutil.FailErr(t, "retry release", coord.ReleaseWorkerView(t.Context(), "v", retention))
+	_, err = coord.ReleaseWorkerView(t.Context(), "v", retention)
+	testutil.FailErr(t, "retry release", err)
 	if _, statErr := os.Stat(metaPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("settled release kept metadata: %v", statErr)
 	}
