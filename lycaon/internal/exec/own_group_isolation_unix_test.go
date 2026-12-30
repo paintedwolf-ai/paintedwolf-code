@@ -4,8 +4,8 @@ package exec
 
 import (
 	"context"
+	"io"
 	"os/exec"
-	"syscall"
 	"testing"
 	"time"
 
@@ -14,12 +14,23 @@ import (
 )
 
 func TestOwnedCancellationPreservesAnUnrelatedProcess(t *testing.T) {
-	unrelated := exec.Command("sleep", "30")
+	unrelated := exec.Command("cat")
+	stdin, err := unrelated.StdinPipe()
+	testutil.FailErr(t, "unrelated stdin pipe", err)
+	stdout, err := unrelated.StdoutPipe()
+	testutil.FailErr(t, "unrelated stdout pipe", err)
 	if err := unrelated.Start(); err != nil {
 		testutil.FailErr(t, "start unrelated process fixture", err)
 	}
-	defer func() { _ = unrelated.Process.Kill(); _ = unrelated.Wait() }()
-	before, ok := osprocess.StartTime(unrelated.Process.Pid)
+	reaped := false
+	defer func() {
+		_ = stdin.Close()
+		if !reaped {
+			_ = unrelated.Process.Kill()
+			_ = unrelated.Wait()
+		}
+	}()
+	unrelatedInc, ok := osprocess.IncarnationOf(unrelated.Process.Pid)
 	if !ok {
 		t.Fatal("unrelated fixture identity unavailable")
 	}
@@ -36,8 +47,34 @@ func TestOwnedCancellationPreservesAnUnrelatedProcess(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal("owned process exited before cancellation")
 	}
-	after, current := osprocess.StartTime(unrelated.Process.Pid)
-	if !current || before != after || syscall.Kill(unrelated.Process.Pid, 0) != nil {
-		t.Fatal("owned cancellation affected unrelated fixture process")
+	if got := osprocess.StateOf(unrelatedInc); got != osprocess.StateRunning {
+		t.Fatalf("unrelated fixture state after cancellation = %v, want StateRunning", got)
 	}
+	const probe = "still-responsive\n"
+	_, err = io.WriteString(stdin, probe)
+	testutil.FailErr(t, "write probe to unrelated process", err)
+	testutil.FailErr(t, "close unrelated stdin", stdin.Close())
+
+	replyCh := make(chan struct {
+		data []byte
+		err  error
+	}, 1)
+	go func() {
+		data, readErr := io.ReadAll(stdout)
+		replyCh <- struct {
+			data []byte
+			err  error
+		}{data: data, err: readErr}
+	}()
+	select {
+	case reply := <-replyCh:
+		testutil.FailErr(t, "read probe reply from unrelated process", reply.err)
+		if string(reply.data) != probe {
+			t.Fatalf("unrelated fixture reply = %q, want %q", string(reply.data), probe)
+		}
+	case <-t.Context().Done():
+		t.Fatal("unrelated fixture did not reply after owned cancellation")
+	}
+	reaped = true
+	testutil.FailErr(t, "unrelated fixture clean exit", unrelated.Wait())
 }
