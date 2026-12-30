@@ -244,6 +244,15 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
+	if req.Mode.IsDir() {
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "dir:moved",
+			},
+		}, nil
+	}
 	f, err := fseffect.OpenRead(to.Location)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
@@ -377,7 +386,28 @@ func checkLocationRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		return nil
+	}
+	if base.DiskSHA256 == "" {
 		return nil
 	}
 	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})

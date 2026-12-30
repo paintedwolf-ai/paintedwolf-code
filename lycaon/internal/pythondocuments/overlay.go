@@ -43,7 +43,11 @@ type overlayNode struct {
 	contentModified    bool
 	unlinked           bool
 	openReadHandles    int
+	lazyHostTarget     *pythonruntime.CanonicalTarget
 	originTarget       *pythonruntime.CanonicalTarget
+	movedNode          *overlayNode
+	replacedMove       *overlayNode
+	afterNodes         []*overlayNode
 	mutationSeq        uint64
 	parentOpID         string
 	writeOriginFrame   *pythonruntime.DeclaredFrame

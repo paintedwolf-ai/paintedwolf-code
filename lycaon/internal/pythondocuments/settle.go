@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"sort"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -14,6 +13,8 @@ import (
 type survivingMutation struct {
 	key              CanonicalKey
 	seq              uint64
+	node             *overlayNode
+	afterNodes       []*overlayNode
 	op               string // a pythonruntime workspace operation or "set_times"
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
@@ -21,6 +22,7 @@ type survivingMutation struct {
 	hasModifiedBytes bool
 	mode             fs.FileMode
 	isDir            bool
+	forceAbsentBase  bool
 	afterChild       *int64
 	accessTime       *time.Time
 	modifyTime       *time.Time
@@ -153,6 +155,19 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		if m.source != nil {
 			delete(a.overlay, a.canonicalKey(*m.source))
 		}
+		if m.op == pythonruntime.WorkspaceMove && m.isDir {
+			for k, n := range a.overlay {
+				if !isDescendantKey(k, m.key) {
+					continue
+				}
+				n.mu.Lock()
+				staleLazy := n.lazyHostTarget != nil && !n.contentModified && !n.metadataModified && n.originTarget == nil && !n.createdInOverlay
+				n.mu.Unlock()
+				if staleLazy {
+					delete(a.overlay, k)
+				}
+			}
+		}
 		a.mu.Unlock()
 	}
 
@@ -166,6 +181,7 @@ func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, b
 	m := survivingMutation{
 		key:              key,
 		seq:              n.metadataSeq,
+		node:             n,
 		op:               "set_times",
 		target:           n.target,
 		isDir:            n.kind == nodeDir,
@@ -192,12 +208,13 @@ func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, b
 }
 
 func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
-	// Identify host source paths subsumed by a surviving move so we do not
-	// emit a redundant delete alongside PublishMove.
-	subsumedSources := make(map[CanonicalKey]bool)
+	// Identify non-tombstone nodes surviving in the overlay so a rename
+	// tombstone linked directly to its moved node is skipped even if a parent
+	// folder rename later relocates the tombstone.
+	survivingNodes := make(map[*overlayNode]bool, len(a.overlay))
 	for _, n := range a.overlay {
-		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[a.canonicalKey(*n.originTarget)] = true
+		if n.kind != nodeTombstone {
+			survivingNodes[n] = true
 		}
 	}
 
@@ -212,6 +229,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		data := append([]byte(nil), n.data...)
 		mode := n.mode
 		origin := n.originTarget
+		movedNode := n.movedNode
+		replacedMove := n.replacedMove
+		afterNodes := append([]*overlayNode(nil), n.afterNodes...)
 		modified := n.contentModified
 		seq := n.mutationSeq
 		times, setTimes := n.timeMutationLocked(k)
@@ -224,12 +244,14 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 
 		switch kind {
 		case nodeTombstone:
-			if subsumedSources[k] {
+			if movedNode != nil && survivingNodes[movedNode] {
 				continue
 			}
 			out = append(out, survivingMutation{
 				key:              k,
 				seq:              seq,
+				node:             n,
+				afterNodes:       afterNodes,
 				op:               pythonruntime.WorkspaceDelete,
 				target:           target,
 				isDir:            mode&fs.ModeDir != 0,
@@ -243,6 +265,8 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
+					node:             n,
+					afterNodes:       afterNodes,
 					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
@@ -257,13 +281,17 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				if modeExplicit {
 					mkdirMode = mode.Perm()
 				}
+				forceAbsent := replacedMove != nil && survivingNodes[replacedMove]
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
+					node:             n,
+					afterNodes:       afterNodes,
 					op:               pythonruntime.WorkspaceMkdir,
 					target:           target,
 					mode:             mkdirMode,
 					isDir:            true,
+					forceAbsentBase:  forceAbsent,
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
@@ -275,6 +303,8 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
+					node:             n,
+					afterNodes:       afterNodes,
 					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
@@ -286,18 +316,24 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					flushCloseFrame:  fcFrame,
 				})
 			} else if modified || created {
+				forceAbsent := replacedMove != nil && survivingNodes[replacedMove]
 				op := pythonruntime.WorkspaceWrite
-				if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
+				if forceAbsent {
+					op = pythonruntime.WorkspaceCreate
+				} else if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
 					op = pythonruntime.WorkspaceCreate
 				}
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
+					node:             n,
+					afterNodes:       afterNodes,
 					op:               op,
 					target:           target,
 					data:             data,
 					hasModifiedBytes: true,
 					mode:             mode,
+					forceAbsentBase:  forceAbsent,
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
@@ -309,15 +345,94 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		}
 	}
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].directoryTimes() != out[j].directoryTimes() {
-			return out[j].directoryTimes()
+	return orderSurvivingMutations(out)
+}
+
+func mutationLess(a, b survivingMutation) bool {
+	if a.directoryTimes() != b.directoryTimes() {
+		return b.directoryTimes()
+	}
+	if a.seq != b.seq {
+		return a.seq < b.seq
+	}
+	return a.key.RelPath < b.key.RelPath
+}
+
+// orderSurvivingMutations orders mutations by recorded move dependencies first
+// and falls back to (non-dir-times, sequence, relpath) among ready items.
+func orderSurvivingMutations(in []survivingMutation) []survivingMutation {
+	n := len(in)
+	if n <= 1 {
+		return in
+	}
+	primaryByNode := make(map[*overlayNode]int, n)
+	for i, m := range in {
+		if m.node != nil && m.op != "set_times" {
+			primaryByNode[m.node] = i
 		}
-		if out[i].seq != out[j].seq {
-			return out[i].seq < out[j].seq
+	}
+	edges := make([][]int, n)
+	inDeg := make([]int, n)
+	seenEdge := make(map[[2]int]bool)
+	addEdge := func(from, to int) {
+		if from == to {
+			return
 		}
-		return out[i].key.RelPath < out[j].key.RelPath
-	})
+		key := [2]int{from, to}
+		if seenEdge[key] {
+			return
+		}
+		seenEdge[key] = true
+		edges[from] = append(edges[from], to)
+		inDeg[to]++
+	}
+	for i, m := range in {
+		for _, dep := range m.afterNodes {
+			if depIdx, ok := primaryByNode[dep]; ok {
+				addEdge(depIdx, i)
+			}
+		}
+		if m.op == "set_times" && m.node != nil {
+			if primIdx, ok := primaryByNode[m.node]; ok {
+				addEdge(primIdx, i)
+			}
+			for j, other := range in {
+				if other.op == pythonruntime.WorkspaceMove && other.isDir && isDescendantKey(m.key, other.key) {
+					addEdge(j, i)
+				}
+			}
+		}
+	}
+
+	out := make([]survivingMutation, 0, n)
+	done := make([]bool, n)
+	for len(out) < n {
+		best := -1
+		for i := 0; i < n; i++ {
+			if done[i] || inDeg[i] != 0 {
+				continue
+			}
+			if best == -1 || mutationLess(in[i], in[best]) {
+				best = i
+			}
+		}
+		if best == -1 {
+			// Fallback if a cycle ever occurred: pick lowest remaining by natural order.
+			for i := 0; i < n; i++ {
+				if done[i] {
+					continue
+				}
+				if best == -1 || mutationLess(in[i], in[best]) {
+					best = i
+				}
+			}
+		}
+		done[best] = true
+		out = append(out, in[best])
+		for _, next := range edges[best] {
+			inDeg[next]--
+		}
+	}
 	return out
 }
 
@@ -330,6 +445,9 @@ func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) Docu
 
 func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
 	baseRev := a.pins.pinnedBase(m.target)
+	if m.forceAbsentBase {
+		baseRev = absentDocumentRevision(m.target)
+	}
 	if m.afterChild != nil {
 		baseRev.ModTimeUnixNano = *m.afterChild
 	}

@@ -165,6 +165,18 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		a.overlay[k] = node
 	}
 
+	if inOverlay && node.lazyHostTarget != nil {
+		snap, statErr := a.pinHostStateLocked(ctx, *node.lazyHostTarget, PinOriginStat)
+		if statErr != pythonruntime.ErrnoSuccess {
+			return statErr
+		}
+		if pin, ok := a.pins.Get(*node.lazyHostTarget); ok {
+			a.pins.PinEarliest(node.target, pin.BaseRevision, pin.Origin)
+		} else {
+			a.pins.PinEarliest(node.target, snap.Revision, PinOriginStat)
+		}
+	}
+
 	if node.kind == nodeSymlink && !followSymlinks {
 		return pythonruntime.ErrnoEINVAL
 	}
