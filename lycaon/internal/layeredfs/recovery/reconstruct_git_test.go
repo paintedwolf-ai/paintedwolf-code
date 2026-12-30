@@ -201,3 +201,72 @@ func commitOnBranch(t *testing.T, exec *privategit.GitExecutor, branch, file str
 	testutil.FailErr(t, "rev-parse "+branch, err)
 	return strings.TrimSpace(oid)
 }
+
+func TestApplyCheckpointToViewReportsFileRestoreFailure(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	eagerAdp := adapter.NewEagerCopyAdapter()
+	view, err := eagerAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-rc13-file-err",
+		WorkerID:   "worker-rc13-file-err",
+		BackingDir: filepath.Join(fx.baseDir, "backing-rc13-file-err"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare materialized view", err)
+	defer func() { _, _ = eagerAdp.Release(context.Background(), view.ViewID) }()
+
+	// Place a non-directory blocker where ensureParentDirsInCore must create "blocked"
+	// so restoring "blocked/child.txt" cannot create its parent directory.
+	matDir := view.Roots[0].WorkspacePath
+	testutil.FailErr(t, "write parent blocker", os.WriteFile(filepath.Join(matDir, "blocked"), []byte("not-a-dir"), 0o600))
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "blocked"}, []byte("not-a-dir"), 0o600)
+	testutil.FailErr(t, "seed core blocker", err)
+
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-rc13-file-err",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "blocked/child.txt"},
+				Kind: layeredfs.EntryDirectory,
+			},
+		},
+	}
+	err = fx.coord.ApplyCheckpointToView(ctx, view, manifest)
+	if err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("ApplyCheckpointToView with blocked parent dir = %v, want error naming blocked", err)
+	}
+}
+
+func TestApplyCheckpointToViewReportsGitHeadRestoreFailure(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:         "view-rc13-git-err",
+		WorkerID:       "worker-rc13-git-err",
+		BackingDir:     filepath.Join(fx.baseDir, "backing-rc13-git-err"),
+		RuntimeDir:     filepath.Join(fx.baseDir, "runtime"),
+		GitInterceptor: fx.gitMgr,
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare mounted view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
+
+	// An invalid symbolic HeadRef causes git symbolic-ref HEAD to fail.
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-rc13-git-err",
+		PrivateGit: checkpoint.PrivateGitSnapshot{
+			HeadRef: "refs/heads/invalid..branch",
+		},
+	}
+	err = fx.coord.ApplyCheckpointToView(ctx, view, manifest)
+	if err == nil || !strings.Contains(err.Error(), "symbolic-ref") {
+		t.Fatalf("ApplyCheckpointToView with invalid HeadRef = %v, want symbolic-ref error", err)
+	}
+}
