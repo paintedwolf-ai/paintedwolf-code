@@ -314,13 +314,13 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          longStdout,
 			Stderr:          longStderr,
 		}
-		svc.finalizeResponse(t.Context(), ToolRequest{
+		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
 			SessionID: "sess-long-err",
 			CallID:    "call-long-err",
 			Actor:     "agent",
 			View:      "workspace",
 			Code:      "import sys; sys.stderr.write('x'*90)",
-		}, resp, time.Now().UTC(), nil, nil)
+		}}, resp, time.Now().UTC())
 
 		if resp.RetainedStdoutArtifactID == "" || resp.RetainedStderrArtifactID == "" {
 			t.Fatalf("expected both retained artifact IDs, got stdout=%q stderr=%q", resp.RetainedStdoutArtifactID, resp.RetainedStderrArtifactID)
@@ -377,12 +377,12 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          "0123456789abcdef",
 			Stderr:          "fedcba9876543210",
 		}
-		svc.finalizeResponse(t.Context(), ToolRequest{
+		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
 			SessionID: "sess-persist-err",
 			CallID:    "call-persist-err",
 			Actor:     "agent",
 			View:      "workspace",
-		}, resp, time.Now().UTC(), nil, nil)
+		}}, resp, time.Now().UTC())
 
 		records := handler.snapshot()
 		if len(records) != 2 {

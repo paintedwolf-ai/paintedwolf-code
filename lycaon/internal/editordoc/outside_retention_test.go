@@ -157,7 +157,7 @@ func TestClosingLastOutsideTabReleasesInSeparateTransactions(t *testing.T) {
 	defer func() { _ = seedTx.Rollback() }()
 	_, err = seedTx.ExecContext(ctx, `
 		INSERT INTO source_operations (id, project_id, origin, cause, session_id, capture_quality, started_ts, committed_ts)
-		VALUES ('extra-op', ?, 'agent', 'seed', NULL, 'exact', ?, ?)`, p.ID, now, now)
+		VALUES ('extra-op', ?, 'agent', 'seed', '', 'exact', ?, ?)`, p.ID, now, now)
 	testutil.FailErr(t, "insert source operation", err)
 	for i := range 300 {
 		fid := fmt.Sprintf("extra-file-%04d", i)
