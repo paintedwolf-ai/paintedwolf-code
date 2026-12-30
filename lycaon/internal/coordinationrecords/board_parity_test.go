@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,7 +24,6 @@ type stubWorkerSource struct {
 	tasks        []api.WorkerTask
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
-	roundChanges map[string]workerstate.ResultChange
 	messages     map[string][]workerrecords.Message
 	touches      *workerworkspace.TouchLedger
 	reservations []api.BoardReservationEntry
@@ -40,18 +38,8 @@ func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.Worke
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
-func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, map[string]workerstate.ResultChange, error) {
-	changes := make(map[string]workerstate.ResultChange, len(s.rounds[workerID]))
-	for _, r := range s.rounds[workerID] {
-		if r.ResultID != "" {
-			if c, ok := s.roundChanges[r.ResultID]; ok {
-				changes[r.ResultID] = c
-			} else if r.CheckpointID != "" {
-				changes[r.ResultID] = workerstate.ResultChangeOpen
-			}
-		}
-	}
-	return s.rounds[workerID], s.messages[workerID], changes, nil
+func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
+	return s.rounds[workerID], s.messages[workerID], nil
 }
 func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {
 	if s.touches == nil {
@@ -103,7 +91,7 @@ func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelation
 		if ai != nil && *ai != *aj {
 			return *ai < *aj
 		}
-		ui, uj := derefStr(out[i].UpdatedAt), derefStr(out[j].UpdatedAt)
+		ui, uj := out[i].UpdatedAt, out[j].UpdatedAt
 		if ui != uj {
 			return ui > uj
 		}
@@ -558,15 +546,8 @@ func (s testOverlayGapSource) OverlayPaths(_ context.Context, _, _, _ string) ([
 	return s.entries, nil, nil
 }
 
-func derefStr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
-	// 1. Workers: missing CreatedAt/UpdatedAt/ClosedAt stay NULL (never guessed),
+	// 1. Workers: missing dates stay absent (never guessed),
 	// unknown state gets NULL attention_rank (never idle's rank), and unnamed-ID
 	// worker produces an unreadable gap.
 	wSrc := &stubWorkerSource{
@@ -590,11 +571,11 @@ func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 	for _, r := range wRows {
 		byID[r.WorkerId] = r
 	}
-	if u := byID["w-unknown"]; u.AttentionRank != nil || u.StartedAt != nil || u.UpdatedAt != nil || u.EndedAt != nil {
-		t.Fatalf("w-unknown = %+v, want nil attention_rank/started_at/updated_at/ended_at", u)
+	if u := byID["w-unknown"]; u.AttentionRank != nil || u.StartedAt != "" || u.UpdatedAt != "" || u.EndedAt != nil {
+		t.Fatalf("w-unknown = %+v, want no attention rank or dates", u)
 	}
-	if c := byID["w-closed"]; c.StartedAt != nil || c.EndedAt != nil || c.UpdatedAt == nil {
-		t.Fatalf("w-closed = %+v, want nil started_at/ended_at and non-nil updated_at", c)
+	if c := byID["w-closed"]; c.StartedAt != "" || c.EndedAt != nil || c.UpdatedAt != "2026-12-22T00:00:00Z" {
+		t.Fatalf("w-closed = %+v, want only the recorded update date", c)
 	}
 
 	// 2. WorkerReports: ReportEvaluated reflects stored Result.ReportEvaluated,
