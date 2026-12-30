@@ -249,6 +249,7 @@ func fillHealth(ctx context.Context, res *Result, language string, src []byte, r
 	if doc != nil {
 		scripts = doc.Scripts
 	}
+	var diagnostics []syntaxhealth.Diagnostic
 	judge := func(language string, src []byte, report syntaxhealth.Report, at repomap.EmbeddedRegion) {
 		if report.Status == "" && report.Failure == nil {
 			report = syntaxhealth.Analyze(ctx, language, "", src, tsparse.Analysis)
@@ -261,12 +262,18 @@ func fillHealth(ctx context.Context, res *Result, language string, src []byte, r
 		}
 		clean := report.Status == syntaxhealth.StatusClean && (res.Parses == nil || *res.Parses)
 		res.Parses = &clean
-		for _, diagnostic := range outlineSyntaxDiagnostics(report.Diagnostics) {
+		for _, diagnostic := range report.Diagnostics {
 			if diagnostic.Row == 1 {
 				diagnostic.Col += at.Column
 			}
+			if diagnostic.EndRow == 1 {
+				diagnostic.EndCol += at.Column
+			}
 			diagnostic.Row += at.Row
-			res.Errors = append(res.Errors, diagnostic)
+			diagnostic.EndRow += at.Row
+			diagnostic.StartByte += at.Start
+			diagnostic.EndByte += at.Start
+			diagnostics = append(diagnostics, diagnostic)
 		}
 	}
 	judge(language, src, rootHealth, repomap.EmbeddedRegion{})
@@ -276,6 +283,10 @@ func fillHealth(ctx context.Context, res *Result, language string, src []byte, r
 			continue
 		}
 		judge(script.Region.Language, src[script.Region.Start:script.Region.End], script.Document.Health, script.Region)
+	}
+	if len(diagnostics) > 0 {
+		selected, _ := syntaxhealth.SelectDiagnostics(diagnostics)
+		res.Errors = outlineSyntaxDiagnostics(selected)
 	}
 }
 

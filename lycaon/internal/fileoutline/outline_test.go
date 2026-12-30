@@ -224,3 +224,18 @@ func TestBuildCSSOutlineAndSyntaxHealth(t *testing.T) {
 		t.Fatalf("unexpected CSS symbols: %+v", out.Symbols)
 	}
 }
+
+func TestPageUsesOneDiagnosticLimitAcrossEmbeddedScripts(t *testing.T) {
+	const broken = "<script>const x = ;</script>\n"
+	for _, count := range []int{1, 19, 20, 27} {
+		got := fileoutline.AnalyzeText(t.Context(), "page.html", []byte(strings.Repeat(broken, count)))
+		if got.Parses == nil || *got.Parses || len(got.Errors) != min(count, 20) {
+			t.Fatalf("%d broken scripts, parses=%v diagnostics=%v", count, got.Parses, got.Errors)
+		}
+		for i, diagnostic := range got.Errors {
+			if diagnostic.Row != i+1 || diagnostic.Col <= len("<script>") {
+				t.Fatalf("page error %d at %d:%d", i, diagnostic.Row, diagnostic.Col)
+			}
+		}
+	}
+}

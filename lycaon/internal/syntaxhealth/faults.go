@@ -160,6 +160,13 @@ func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Languag
 			Snippet: snippet, Kind: item.kind, NodeType: item.node.Type(language),
 		})
 	}
+	out, truncated := SelectDiagnostics(all)
+	return out, truncated || len(faults) >= maxCollectedFaults
+}
+
+// SelectDiagnostics keeps the most local error per line within one document's
+// limit, including errors in embedded scripts. It reorders all in place.
+func SelectDiagnostics(all []Diagnostic) ([]Diagnostic, bool) {
 	sort.SliceStable(all, func(i, j int) bool {
 		leftSpan := all[i].EndByte - all[i].StartByte
 		rightSpan := all[j].EndByte - all[j].StartByte
@@ -172,7 +179,7 @@ func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Languag
 		return leftSpan < rightSpan
 	})
 	all = dedupeDiagnosticRows(all)
-	truncated := len(all) > maxDiagnostics || len(faults) >= maxCollectedFaults
+	truncated := len(all) > maxDiagnostics
 	if len(all) > maxDiagnostics {
 		all = all[:maxDiagnostics]
 	}
