@@ -5,6 +5,7 @@ import { TypographySettings } from "./TypographySettings.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { For, Show, createEffect, createSignal, untrack } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import {
   diffCollapsedPref,
   diffWordWrapPref,
@@ -142,6 +143,29 @@ export function GeneralSettingsPanel(props: Props) {
     syncLayoutFromSnapshot();
     setInitialized(true);
   });
+
+  const testNotificationOp = new LatestOperation();
+
+  const runTestNotification = async () => {
+    const token = testNotificationOp.begin();
+    try {
+      const permission = await ensureNotificationPermission();
+      if (!token.isCurrent()) return;
+      recordNotificationPermission(permission);
+      if (permission !== "granted") {
+        recordNotificationDelivery(null);
+        return;
+      }
+      const outcome = await sendNotification({
+        title: NOTIFICATION_PRODUCT_TITLE,
+        body: "Finished — test notification",
+      });
+      if (!token.isCurrent()) return;
+      recordNotificationDelivery(outcome);
+    } finally {
+      token.finish();
+    }
+  };
 
   return (
     <div class="den-settings-editor" data-testid="general-settings-panel">
@@ -546,19 +570,7 @@ export function GeneralSettingsPanel(props: Props) {
             data-testid="notifications-send-test"
             disabled={!initialized()}
             onClick={() => {
-              void (async () => {
-                const permission = await ensureNotificationPermission();
-                recordNotificationPermission(permission);
-                if (permission !== "granted") {
-                  recordNotificationDelivery(null);
-                  return;
-                }
-                const outcome = await sendNotification({
-                  title: NOTIFICATION_PRODUCT_TITLE,
-                  body: "Finished — test notification",
-                });
-                recordNotificationDelivery(outcome);
-              })();
+              void runTestNotification();
             }}
           >
             {settingLabel("test-notification")}

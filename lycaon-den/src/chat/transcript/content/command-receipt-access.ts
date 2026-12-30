@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { CommandReceiptDocumentPage } from "../../../api/types.ts";
 import { isApiErrorCode } from "../../../api/http.ts";
@@ -99,14 +100,24 @@ export async function openCommandReceiptAccess(options: {
   };
   const rows = () => segments().reduce((sum, segment) => sum + segment.total, 0);
   const revision = () => segments().map(segment => segment.revision).join(":");
+  const refreshOp = new LatestOperation();
   const refresh = async (signal: AbortSignal) => {
     const startedAt = ++updateOrder;
-    const next = await bootstrap(signal);
-    setSegments(current => current.map((value, index) => {
-      if (segmentUpdatedAt[index]! > startedAt) return value;
-      segmentUpdatedAt[index] = startedAt;
-      return next[index]!;
-    }));
+    const token = refreshOp.begin();
+    try {
+      const next = await bootstrap(signal);
+      if (token.isCurrent()) {
+        setSegments(current => current.map((value, index) => {
+          if (segmentUpdatedAt[index]! > startedAt) return value;
+          segmentUpdatedAt[index] = startedAt;
+          return next[index]!;
+        }));
+      }
+    } catch (err) {
+      if (token.isCurrent()) throw err;
+    } finally {
+      token.finish();
+    }
   };
   /** Runs a whole-document read on one revision, restarting once if the receipt changes. */
   const consistent = async <T,>(run: () => Promise<T>, signal: AbortSignal): Promise<T> => {
@@ -153,8 +164,13 @@ export async function openCommandReceiptAccess(options: {
       if (!changed(cause)) throw cause;
       // An unpinned read cannot be refused and carries the revision it read.
       const askedAt = ++updateOrder;
-      page = await fetchPage(segment.scopes, window, signal);
-      adopt(at, page, askedAt);
+      const token = refreshOp.begin();
+      try {
+        page = await fetchPage(segment.scopes, window, signal);
+        if (token.isCurrent()) adopt(at, page, askedAt);
+      } finally {
+        token.finish();
+      }
     }
     return page.rows.map(row => documentRow(start + row.index, row.text));
   };

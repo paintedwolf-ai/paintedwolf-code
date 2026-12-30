@@ -64,6 +64,7 @@ export interface SourceHistoryClient {
       includeOutsideChanges?: boolean;
       /** False leaves the person's own writes out of the range. */
       markUserEdits?: boolean;
+      bypassSharedRead?: boolean;
     },
   ): Promise<SourceWalkResponse>;
   listProjectSourceVersions(
@@ -212,6 +213,7 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
           include_outside_changes: opts?.includeOutsideChanges ? "true" : undefined,
           mark_user_edits: opts?.markUserEdits === false ? "false" : undefined,
         })}`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
       ),
     listProjectSourceVersions: (projectId, target, opts) =>
       j(

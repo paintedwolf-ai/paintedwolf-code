@@ -663,4 +663,27 @@ describe("TabBar in a stage title bar", () => {
     expect(screen.getByTestId("tab-git").getAttribute("aria-controls")).toBe(conversationPanel.id);
     expect(screen.getByTestId("stage-tab-git").getAttribute("aria-controls")).toBe(stagePanel.id);
   });
+
+  it("ignores a late layout measurement frame after rapid close", () => {
+    stubResizeObserver();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    const onPanelHeightChange = vi.fn();
+    render(() => <TabBar tabs={tabs} onPanelHeightChange={onPanelHeightChange} />);
+    click(screen.getByTestId("tab-progress"));
+    const clip = mockOpenPanelHeight(180);
+    click(screen.getByTestId("tab-progress"));
+    onPanelHeightChange.mockClear();
+
+    while (frames.length > 0) {
+      const next = frames.shift()!;
+      next(16);
+    }
+
+    expect(onPanelHeightChange).not.toHaveBeenCalled();
+    expect(clip.style.height).toBe("0px");
+  });
 });
