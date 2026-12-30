@@ -47,3 +47,68 @@ func TestFixtureShapeIsClosed(t *testing.T) {
 	testutil.FailErr(t, "runner", err)
 	testutil.FailErr(t, "run hints-only fixture", runner.RunFixture(t.Context(), fx))
 }
+
+func TestFixtureWholeNumbersPreserveInt64Max(t *testing.T) {
+	ensureCatalog(t)
+	raw := `{
+		"id": "int64-max",
+		"rule": {
+			"spec_version": "1.0",
+			"id": "BIG_INT",
+			"kind": "policy",
+			"on": "tool.pre_invoke",
+			"selector": {},
+			"requires_facts": ["test.big"],
+			"when": "test.big == 9223372036854775807",
+			"effect": "block"
+		},
+		"input": {
+			"anchor": "tool.pre_invoke",
+			"facts": {"tool": "read", "test.big": 9223372036854775807},
+			"host_facts": {"test.big": "int"}
+		},
+		"expected": {"decision": "block"}
+	}`
+	fx, err := decodeFixture([]byte(raw))
+	testutil.FailErr(t, "decode int64-max fixture", err)
+	runner, err := NewConformanceRunner("")
+	testutil.FailErr(t, "runner", err)
+	testutil.FailErr(t, "run int64-max fixture", runner.RunFixture(t.Context(), fx))
+}
+
+func TestFixtureMalformedExpectedValuesAreRefused(t *testing.T) {
+	ensureCatalog(t)
+	const baseRule = `"rule":{"spec_version":"1.0","id":"R","kind":"policy","on":"tool.pre_invoke","selector":{},"when":"tool == \"read\"","effect":"block","what":"blocked"}`
+	const baseInput = `"input":{"anchor":"tool.pre_invoke","facts":{"tool":"read"}}`
+
+	// Accepted control with valid copy object.
+	validRaw := `{"id":"valid",` + baseRule + `,` + baseInput + `,"expected":{"decision":"block","copy":{"what":"blocked"}}}`
+	validFx, err := decodeFixture([]byte(validRaw))
+	testutil.FailErr(t, "decode valid fixture", err)
+	runner, err := NewConformanceRunner("")
+	testutil.FailErr(t, "runner", err)
+	testutil.FailErr(t, "run valid fixture", runner.RunFixture(t.Context(), validFx))
+
+	for name, expectedJSON := range map[string]string{
+		"copy string":          `{"decision":"block","copy":"wrong"}`,
+		"counters string":      `{"decision":"block","counters":"wrong"}`,
+		"counters numeric map": `{"decision":"block","counters":{"R":1}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx, decErr := decodeFixture([]byte(`{"id":"bad",` + baseRule + `,` + baseInput + `,"expected":` + expectedJSON + `}`))
+			testutil.FailErr(t, "decode malformed expected fixture", decErr)
+			if runErr := runner.RunFixture(t.Context(), fx); runErr == nil {
+				t.Fatalf("%s: malformed expected value silently passed", name)
+			}
+		})
+	}
+
+	t.Run("null error expectation", func(t *testing.T) {
+		badRule := `{"id":"bad-err","rule":{"spec_version":"1.0","id":"R","kind":"nonsense","on":"tool.pre_invoke","when":"true","effect":"block"},` + baseInput + `,"expected":{"error":null}}`
+		fx, decErr := decodeFixture([]byte(badRule))
+		testutil.FailErr(t, "decode null error fixture", decErr)
+		if runErr := runner.RunFixture(t.Context(), fx); runErr == nil {
+			t.Fatal("expected.error = null silently accepted a prepare failure")
+		}
+	})
+}

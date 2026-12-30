@@ -137,12 +137,31 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 				out = append(out, loadErrorResults(dir, err)...)
 				continue
 			}
+			matchedFiles := make(map[string]bool, len(dir.files))
 			for _, rule := range rs.All() {
-				if len(dir.only) > 0 && !dir.only[rule.ID] {
+				cleanSource := filepath.Clean(rule.Source)
+				if len(dir.files) > 0 && !dir.files[cleanSource] {
 					unselected = append(unselected, rule)
 					continue
 				}
+				matchedFiles[cleanSource] = true
 				admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
+			}
+			if len(dir.files) > 0 {
+				missing := make([]string, 0)
+				for file := range dir.files {
+					if !matchedFiles[file] {
+						missing = append(missing, file)
+					}
+				}
+				sort.Strings(missing)
+				for _, file := range missing {
+					out = append(out, RuleCheckResult{
+						Path:   file,
+						Code:   RuleCheckLoadError,
+						Detail: "named rule file produced no rule",
+					})
+				}
 			}
 		}
 	}
@@ -283,7 +302,6 @@ func fixtureTargetsUnselectedSibling(fx ConformanceFixture, admitted, corpus *Ad
 type ruleCheckDir struct {
 	dir   string
 	label string
-	only  map[string]bool
 	files map[string]bool
 }
 
@@ -304,7 +322,6 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []fixtureFileRef, error)
 			cleanDir := filepath.Clean(path)
 			if i, exists := dirIndex[cleanDir]; exists {
 				// Whole directory selection subsumes any prior file selections.
-				dirs[i].only = nil
 				dirs[i].files = nil
 				dirs[i].label = path
 			} else {
@@ -322,10 +339,8 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []fixtureFileRef, error)
 		case ".yaml", ".yml":
 			cleanDir := filepath.Clean(filepath.Dir(path))
 			cleanFile := filepath.Clean(path)
-			code := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 			if i, exists := dirIndex[cleanDir]; exists {
-				if dirs[i].only != nil {
-					dirs[i].only[code] = true
+				if dirs[i].files != nil {
 					dirs[i].files[cleanFile] = true
 				}
 			} else {
@@ -333,7 +348,6 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []fixtureFileRef, error)
 				dirs = append(dirs, ruleCheckDir{
 					dir:   cleanDir,
 					label: path,
-					only:  map[string]bool{code: true},
 					files: map[string]bool{cleanFile: true},
 				})
 			}
@@ -375,7 +389,8 @@ func discoverFixtureFiles(dir string) []string {
 func dedupeFixtureFiles(in []fixtureFileRef) []fixtureFileRef {
 	byPath := make(map[string]bool, len(in))
 	for _, ref := range in {
-		byPath[ref.path] = byPath[ref.path] || ref.explicit
+		clean := filepath.Clean(ref.path)
+		byPath[clean] = byPath[clean] || ref.explicit
 	}
 	paths := make([]string, 0, len(byPath))
 	for p := range byPath {
@@ -405,7 +420,7 @@ func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
 			ruleID = fields[len(fields)-1]
 			path = strings.Join(fields[:len(fields)-1], " ")
 		}
-		if len(dir.only) > 0 && !dir.only[ruleID] && !dir.files[filepath.Clean(path)] {
+		if len(dir.files) > 0 && !dir.files[filepath.Clean(path)] {
 			continue
 		}
 		out = append(out, RuleCheckResult{
