@@ -158,6 +158,7 @@ func (s *Views) publishSourceView(view *sourceView) {
 	unchanged := publication == view.published
 	if !unchanged {
 		view.published = publication
+		view.announced = [2]wire.SourceView{view.announced[1], snapshot}
 	}
 	view.mu.Unlock()
 	if unchanged {

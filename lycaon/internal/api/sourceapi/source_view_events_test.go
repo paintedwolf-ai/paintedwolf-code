@@ -84,7 +84,11 @@ checkUnchanged:
 			var event wire.SourceViewEvent
 			testutil.FailErr(t, "decode source view event", json.Unmarshal(envelope.Data, &event))
 			if event.ViewID == created.ID {
-				t.Fatalf("unchanged snapshot announced: %+v", event)
+				view.mu.Lock()
+				states, err := json.Marshal(view.announced)
+				view.mu.Unlock()
+				testutil.FailErr(t, "marshal announced snapshots", err)
+				t.Fatalf("unchanged snapshot announced: %+v, states %s", event, states)
 			}
 		default:
 			break checkUnchanged

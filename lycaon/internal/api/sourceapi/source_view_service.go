@@ -73,6 +73,7 @@ type sourceView struct {
 	notifier       *pagedview.Notifier
 	// published is the last announced snapshot; only notifier delivery writes it.
 	published          [sha256.Size]byte
+	announced          [2]wire.SourceView
 	projectionRevision string
 	descriptorBytes    int64
 	trimDescriptor     func(int64) error
