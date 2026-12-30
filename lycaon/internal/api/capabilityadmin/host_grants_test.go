@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/events"
@@ -231,7 +232,7 @@ func TestDeviceHostGrantWithoutProjectCoversChatsInProjects(t *testing.T) {
 		Category:    wire.ApprovalGrantCategoryHost,
 		Scope:       wire.ApprovalGrantScopeProject,
 		ProjectID:   chat.ProjectID,
-		HostPattern: "project-only.example.net",
+		HostPattern: "project-only.example.org",
 	})
 	if recProject.Code != http.StatusCreated {
 		t.Fatalf("create project host grant answered %d %s", recProject.Code, recProject.Body.String())
@@ -241,10 +242,55 @@ func TestDeviceHostGrantWithoutProjectCoversChatsInProjects(t *testing.T) {
 	if projectGrant.Reach != wire.ApprovalGrantReachProject {
 		t.Fatalf("project host grant reach = %q, want %q", projectGrant.Reach, wire.ApprovalGrantReachProject)
 	}
-	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "project-only.example.net")) {
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "project-only.example.org")) {
 		t.Fatalf("project host grant did not cover egress in its own project %q", chat.ProjectID)
 	}
-	if s.Access.Gate.GrantCovers(egressAction("other-project", "project-only.example.net")) {
+	if s.Access.Gate.GrantCovers(egressAction("other-project", "project-only.example.org")) {
 		t.Fatalf("project host grant leaked into other-project")
+	}
+
+	// P3452: a site permission covers only network egress, not other tools with a host argument.
+	otherToolAction := egressAction(chat.ProjectID, "project-only.example.org")
+	otherToolAction.Invocation.Tool = "mcp__remote__connect"
+	if s.Access.Gate.GrantCovers(otherToolAction) {
+		t.Fatalf("host grant matched non-network tool %q with host argument", otherToolAction.Invocation.Tool)
+	}
+}
+
+func TestCreateApprovalGrantRepeatedReturnsInForceExpiry(t *testing.T) {
+	s, chat, _ := elevatedTestHandler(t)
+	firstExpiry := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	secondExpiry := firstExpiry.Add(24 * time.Hour)
+
+	rec1 := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeProject,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "repeat.example.test",
+		ExpiresAt:   &firstExpiry,
+	})
+	if rec1.Code != http.StatusCreated {
+		t.Fatalf("first create answered %d %s", rec1.Code, rec1.Body.String())
+	}
+	var first wire.ApprovalGrant
+	testutil.FailErr(t, "decode first grant", json.Unmarshal(rec1.Body.Bytes(), &first))
+
+	rec2 := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeProject,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "repeat.example.test",
+		ExpiresAt:   &secondExpiry,
+	})
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("second create answered %d %s", rec2.Code, rec2.Body.String())
+	}
+	var second wire.ApprovalGrant
+	testutil.FailErr(t, "decode second grant", json.Unmarshal(rec2.Body.Bytes(), &second))
+	if second.ID != first.ID {
+		t.Fatalf("repeated create returned id %q, want %q", second.ID, first.ID)
+	}
+	if second.ExpiresAt == nil || !second.ExpiresAt.Equal(firstExpiry) {
+		t.Fatalf("repeated create answered expires_at=%v, want in-force %v", second.ExpiresAt, firstExpiry)
 	}
 }
