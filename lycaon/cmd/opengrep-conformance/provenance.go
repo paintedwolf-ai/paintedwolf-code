@@ -26,8 +26,12 @@ func validateHeldOutProject(project projectCase, units map[string]bool, sources 
 	if err := validateProjectProvenance(project); err != nil {
 		return err
 	}
+	canonicalOrigin, err := canonicalOriginURL(p.Origin)
+	if err != nil {
+		return fmt.Errorf("%s: %w", project.Name, err)
+	}
 	sourceKey := [2]string{
-		strings.TrimRight(strings.TrimSpace(p.Origin), "/"),
+		canonicalOrigin,
 		strings.ToLower(strings.TrimSpace(p.Revision)),
 	}
 	if sources[sourceKey] {
@@ -38,11 +42,20 @@ func validateHeldOutProject(project projectCase, units map[string]bool, sources 
 	return nil
 }
 
+func canonicalOriginURL(raw string) (string, error) {
+	origin, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil {
+		return "", fmt.Errorf("provenance origin must be an HTTPS source URL")
+	}
+	origin.Scheme = strings.ToLower(origin.Scheme)
+	origin.Host = strings.ToLower(origin.Host)
+	return strings.TrimRight(origin.String(), "/"), nil
+}
+
 func validateProjectProvenance(project projectCase) error {
 	p := project.Provenance
-	origin, err := url.Parse(p.Origin)
-	if err != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil {
-		return fmt.Errorf("%s: provenance origin must be an HTTPS source URL", project.Name)
+	if _, err := canonicalOriginURL(p.Origin); err != nil {
+		return fmt.Errorf("%s: %w", project.Name, err)
 	}
 	if _, err := hex.DecodeString(p.Revision); err != nil || (len(p.Revision) != 40 && len(p.Revision) != 64) {
 		return fmt.Errorf("%s: provenance requires an immutable source revision", project.Name)
