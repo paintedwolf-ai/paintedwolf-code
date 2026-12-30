@@ -67,7 +67,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		BlueprintContent: func(_ context.Context, projectDir, relPath string) (string, error) {
 			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
 		},
-		StripTitle: guidance.StripHostBlocks,
+		StripTitle:              guidance.StripHostBlocks,
 		PlanCloseout:            deps.PlanCloseout,
 		SourceVerifyPassed:      deps.SourceVerifyPassed,
 		DeliveryReported:        deps.DeliveryReported,

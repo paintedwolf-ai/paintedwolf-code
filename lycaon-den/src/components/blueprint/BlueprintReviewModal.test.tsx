@@ -95,6 +95,7 @@ describe("BlueprintReviewModal", () => {
         rootId: "root-1",
         path: BLUEPRINT_PATH,
         initialMarkdownView: "preview",
+        literalHtml: "all",
       },
     });
     const props = filesViewProps.mock.calls[0]?.[0] as {
@@ -102,7 +103,7 @@ describe("BlueprintReviewModal", () => {
     };
     expect(
       props.document.previewSource("---\nstatus: draft\n---\n# Goal"),
-    ).toBe("# Goal");
+    ).toBe("```yaml\n---\nstatus: draft\n---\n```\n\n# Goal");
   });
 
   it("requires a bound blueprint file", () => {

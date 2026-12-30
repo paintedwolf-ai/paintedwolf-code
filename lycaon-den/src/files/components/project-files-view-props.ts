@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot } from "../../api/types.ts";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { type FileTabWindowDrag, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -42,6 +43,7 @@ export type ProjectFilesViewProps = {
     path: string;
     initialMarkdownView?: "code" | "preview";
     previewSource?: (source: string) => string;
+    literalHtml?: LiteralHtmlMode;
     onSessionChange?: (session: ProjectFileDocumentSession | null) => void;
   };
 };

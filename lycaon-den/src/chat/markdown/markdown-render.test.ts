@@ -827,4 +827,44 @@ describe("literal HTML comment handling", () => {
     expect(ordinaryMarkup).toContain("&lt;div&gt;ordinary&lt;/div&gt;");
     expect(ordinaryMarkup).toContain("<strong>bold</strong>");
   });
+
+  it("renders all HTML including comments, unclosed comments, --!>, hidden elements, script, style, and <br> literally when literalHtml is all", () => {
+    const standardComment = renderMarkdownHtml(
+      'before <!-- lycaon:tasks [{"id":"second"}] --> after',
+      { literalHtml: "all" },
+    );
+    expect(standardComment).toContain("&lt;!-- lycaon:tasks");
+    expect(standardComment).toContain("second");
+
+    const unclosed = renderMarkdownHtml(
+      "<!-- unclosed block\nhidden payload",
+      { literalHtml: "all" },
+    );
+    expect(unclosed).toContain("&lt;!-- unclosed block");
+    expect(unclosed).toContain("hidden payload");
+
+    const bangCloser = renderMarkdownHtml(
+      "<!-- bang closed --!>\n\nafter",
+      { literalHtml: "all" },
+    );
+    expect(bangCloser).toContain("&lt;!-- bang closed --!&gt;");
+    expect(bangCloser).toContain("after");
+
+    const inlineBangCloser = renderMarkdownHtml(
+      "lead <!-- inline bang --!> tail",
+      { literalHtml: "all" },
+    );
+    expect(inlineBangCloser).toContain("inline bang");
+
+    const hiddenAndTags = renderMarkdownHtml(
+      '<div hidden>secret</div>\n\n<script>alert(1)</script>\n\n<style>p{display:none}</style>\n\nline1<br>line2',
+      { literalHtml: "all" },
+    );
+    expect(hiddenAndTags).toContain("&lt;div hidden&gt;secret&lt;/div&gt;");
+    expect(hiddenAndTags).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(hiddenAndTags).toContain("&lt;style&gt;p{display:none}&lt;/style&gt;");
+    expect(hiddenAndTags).toContain("line1&lt;br&gt;line2");
+    expect(hiddenAndTags).not.toContain("<br>");
+    expect(hiddenAndTags).not.toContain("<script>");
+  });
 });

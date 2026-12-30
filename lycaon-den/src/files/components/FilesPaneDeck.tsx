@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScanEvent, ProjectRoot } from "../../api/types.ts";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { SurfaceDeck } from "../../components/primitives/SurfaceDeck.tsx";
 import { beginRenameCard } from "../../components/source/inline-edit/run-editor-action.ts";
@@ -47,7 +48,11 @@ export function FilesPaneDeck(props: {
   client: LycaonClient | null;
   roots: ProjectRoot[];
   scanUpdate: Pick<CodeScanEvent, "scan_id" | "status"> | undefined;
-  document?: { initialMarkdownView?: "code" | "preview"; previewSource?: (source: string) => string };
+  document?: {
+    initialMarkdownView?: "code" | "preview";
+    previewSource?: (source: string) => string;
+    literalHtml?: LiteralHtmlMode;
+  };
   onRevealInTranscript?: (target: TranscriptRevealTarget) => void;
   activePane: string | null;
   onDisplayedChange: (pane: string | null) => void;
@@ -233,6 +238,7 @@ export function FilesPaneDeck(props: {
                           props.document?.initialMarkdownView
                         }
                         previewSource={props.document?.previewSource}
+                        literalHtml={props.document?.literalHtml}
                         saving={props.documents.saving()}
                         saveError={props.saveError}
                         conflict={buf.diverged}
