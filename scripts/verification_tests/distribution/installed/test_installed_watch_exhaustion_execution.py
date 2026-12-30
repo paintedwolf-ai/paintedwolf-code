@@ -37,6 +37,12 @@ class _FakeAPI:
             status = 200 if not self._created else self._health_during
             return {'status': status, 'body': {'status': 'ok'}}
         if method == 'POST' and path == '/v1/projects':
+            allowed = {'name', 'roots', 'draft'}
+            if not isinstance(payload, dict) or set(payload) - allowed:
+                return {'status': 400, 'body': {'error': 'unknown field in CreateProjectRequest'}}
+            roots = payload.get('roots')
+            if not isinstance(roots, list) or not roots or not all(isinstance(r, dict) and isinstance(r.get('path'), str) for r in roots):
+                return {'status': 400, 'body': {'error': 'roots required'}}
             self._created = True
             return {'status': 201, 'body': {'id': 'proj-1'}}
         if method == 'GET' and path == '/v1/projects/proj-1/source/workspace':
