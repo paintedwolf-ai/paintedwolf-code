@@ -155,8 +155,76 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 	}
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
 	testutil.FailErr(t, "list settlements", err)
-	if len(settlements) != 1 || settlements[0].ExecutionState != "unstarted" || settlements[0].ObservedVerdict != "" || settlements[0].RefusalCode != "CAPABILITY_REFUSED" {
-		t.Fatalf("expected 1 idempotent unstarted settlement, got %+v", settlements)
+	if len(settlements) != 1 || settlements[0].ExecutionState != "unstarted" || settlements[0].ObservedVerdict != "" || settlements[0].RefusalCode != "CAPABILITY_REFUSED" || settlements[0].ObjectiveDecision != "" {
+		t.Fatalf("expected 1 idempotent unstarted settlement with empty objective decision, got %+v", settlements)
+	}
+}
+
+func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
+	storeDB := testdbfixture.Open(t, "settlement-attempt-decision.db")
+	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
+	store := progress.NewSQLStore(storeDB)
+	recorder := invocation.NewSQLRecorder(storeDB)
+	bindings := recorder.VerificationBindings()
+
+	const checkerSrc = "tox -e full"
+	mutation, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Run full gate"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
+			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
+		},
+	})
+	testutil.FailErr(t, "prepare mutation", err)
+	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	testutil.FailErr(t, "apply mutation", err)
+	obj := added.Snapshot.Rows[0].Verification.Objective
+	declared := added.Snapshot.Rows[0].Verification.DeclaredAt
+
+	failObs := progress.VerificationObservation{
+		ReceiptID: "child-fail-1", Objective: obj, Method: "child_exit",
+		Selector: "full", Observed: "255", Executed: true,
+	}
+	failedSnap, err := store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
+		CurrentArtifact: obj.Artifact, Observation: &failObs,
+	})
+	testutil.FailErr(t, "record initial failure", err)
+	if failedSnap.Snapshot.Rows[0].Verification.Decision.Status != "failed" {
+		t.Fatalf("expected failed decision, got %+v", failedSnap.Snapshot.Rows[0].Verification.Decision)
+	}
+
+	// A later exact attempt whose current source identity is unavailable evaluates to
+	// unverified; progress preserves the earlier failed decision for child-fail-1, so
+	// this attempt's settlement must record an empty ObjectiveDecision.
+	seedMatchedChildForTest(t, storeDB, declared, checkerSrc, "prog-unverified", "rec-unverified", "call-unverified", "child-unverified")
+	settler := Settler{Recorder: recorder, ProgressStore: store}
+	binding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-unverified", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-unverified", ToolName: "command",
+		RunDisposition: "exact", Objective: obj, DeclaredAt: declared,
+	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-1"
+	tc.Identity.ToolCallID = "call-unverified"
+	tc.Turn.UserIntentID = "turn-1"
+	tc.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-unverified", ProgramID: "prog-unverified", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-1",
+		},
+	}
+	testutil.FailErr(t, "settle unverified attempt", settler.SettleProgram(t.Context(), &binding, checkerSrc, tc, TerminalOutcome{ProgramID: "prog-unverified", State: "completed", Status: 0}))
+
+	reloaded, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress", err)
+	if reloaded.Rows[0].Verification.Decision.Status != "failed" || reloaded.Rows[0].Verification.Decision.ReceiptID != "child-fail-1" {
+		t.Fatalf("expected earlier failed decision preserved for child-fail-1, got %+v", reloaded.Rows[0].Verification.Decision)
+	}
+	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements", err)
+	if len(settlements) != 1 || settlements[0].ChildReceiptID != "child-unverified" || settlements[0].ObjectiveDecision != "" {
+		t.Fatalf("expected settlement for child-unverified with empty objective decision, got %+v", settlements)
 	}
 }
 
