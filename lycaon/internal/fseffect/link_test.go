@@ -1,6 +1,7 @@
 package fseffect
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,11 +54,11 @@ func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 		t.Fatalf("expected os.ErrExist without Replace, got %v", err)
 	}
 
-	// Overwrite both a.txt and b.txt with new inodes, then restore a.txt from retained link.
-	_, err := Replace(ReplaceRequest{Location: srcLoc, Mode: 0o600, Source: os.NewFile(0, "")})
-	_ = err
-	testutil.FailErr(t, "overwrite a.txt", os.WriteFile(origPath, []byte("v2\n"), 0o600))
-	testutil.FailErr(t, "overwrite b.txt", os.WriteFile(peerPath, []byte("v2\n"), 0o600))
+	// Overwrite both a.txt and b.txt with new inodes, then restore from retained link.
+	_, err := Replace(ReplaceRequest{Location: srcLoc, Mode: 0o600, Source: bytes.NewReader([]byte("v2\n"))})
+	testutil.FailErr(t, "replace a.txt", err)
+	_, err = Replace(ReplaceRequest{Location: Location{Root: root, Rel: "b.txt"}, Mode: 0o600, Source: bytes.NewReader([]byte("v2\n"))})
+	testutil.FailErr(t, "replace b.txt", err)
 
 	testutil.FailErr(t, "restore a.txt from retained link", HardLink(HardLinkRequest{
 		Source:   retainLoc,
@@ -75,6 +76,13 @@ func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 	testutil.FailErr(t, "lstat b.txt", err)
 	if !os.SameFile(infoA, infoB) {
 		t.Fatal("expected restored a.txt and b.txt to share retained inode")
+	}
+	gotA, err := os.ReadFile(origPath)
+	testutil.FailErr(t, "read restored a.txt", err)
+	gotB, err := os.ReadFile(peerPath)
+	testutil.FailErr(t, "read restored b.txt", err)
+	if string(gotA) != "v1\n" || string(gotB) != "v1\n" {
+		t.Fatalf("restored content = (%q, %q), want (\"v1\\n\", \"v1\\n\")", gotA, gotB)
 	}
 
 	// Refuses symlink source.
