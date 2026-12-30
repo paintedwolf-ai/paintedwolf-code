@@ -107,6 +107,8 @@ type unixGuard struct {
 	settledCount int
 	// record names a process to whoever settles its folder later.
 	record func(osprocess.Incarnation) error
+	// supervisorExit observes the unreaped child once for both Cancel and Wait.
+	supervisorExit func() bool
 	// supervisorEnd reads what a supervisor's own end left running.
 	supervisorEnd func() error
 	// end is the session's one end. Programs that outlived its whole time limit do
@@ -155,9 +157,20 @@ func (g *unixGuard) configure(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setsid = true
 	cmd.SysProcAttr.Setpgid = false
 	g.awaitingLaunch = commandSupervisor(cmd)
-	// Cancellation terminates the entire session the leader started.
+	if g.awaitingLaunch {
+		g.supervisorExit = sync.OnceValue(func() bool {
+			return cmd.Process != nil && g.ops.awaitExit(cmd.Process.Pid)
+		})
+	}
 	cmd.Cancel = func() error {
 		g.terminate(cmd)
+		// Returning arms os/exec's WaitDelay, which kills a live supervisor
+		// even while it is reporting survivors. Keep that backstop only if
+		// we cannot confirm delivery or observe the exit. Wait joins Cancel,
+		// so we can wait for the kernel here, never for cmd.Wait.
+		if g.supervisorExit != nil && g.confirmEnding(cmd, nil) {
+			g.supervisorExit()
+		}
 		return nil
 	}
 }
@@ -252,7 +265,12 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	if cmd == nil {
 		return nil
 	}
-	exited := cmd.Process != nil && g.ops.awaitExit(cmd.Process.Pid)
+	var exited bool
+	if g.supervisorExit != nil {
+		exited = g.supervisorExit()
+	} else if cmd.Process != nil {
+		exited = g.ops.awaitExit(cmd.Process.Pid)
+	}
 	g.mu.Lock()
 	g.snapshotMembersLocked(cmd)
 	if exited {
