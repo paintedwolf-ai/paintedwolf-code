@@ -34,6 +34,34 @@ func TestComposeFitsTheGridInsideTheEdgeBudget(t *testing.T) {
 	if b.Dx() > 2048 || b.Dy() > 2048 || b.Dx() < 1500 {
 		t.Fatalf("sheet is %dx%d", b.Dx(), b.Dy())
 	}
+
+	// 33 frames of 1004x393 in 4 columns previously rounded up to 2051px height.
+	for _, tc := range []struct {
+		name      string
+		count     int
+		w, h      int
+		cols, max int
+	}{
+		{"33_wide_4cols", 33, 1004, 393, 4, 2048},
+		{"17_tall_3cols", 17, 400, 900, 3, 1024},
+		{"25_square_5cols", 25, 600, 600, 5, 1600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := solidFrame(tc.w, tc.h, color.RGBA{R: 80, G: 120, B: 160, A: 255})
+			grid := make([]Cell, tc.count)
+			for i := range grid {
+				grid[i] = Cell{Image: f, Label: "frame"}
+			}
+			encoded, err := Compose(grid, Options{MaxEdge: tc.max, Columns: tc.cols})
+			testutil.FailErr(t, "Compose "+tc.name, err)
+			decoded, err := png.Decode(bytes.NewReader(encoded))
+			testutil.FailErr(t, "png.Decode "+tc.name, err)
+			db := decoded.Bounds()
+			if db.Dx() > tc.max || db.Dy() > tc.max {
+				t.Fatalf("%s sheet = %dx%d, exceeds MaxEdge %d", tc.name, db.Dx(), db.Dy(), tc.max)
+			}
+		})
+	}
 }
 
 func TestComposeNeverEnlargesSmallFrames(t *testing.T) {
