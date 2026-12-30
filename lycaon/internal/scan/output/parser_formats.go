@@ -29,6 +29,9 @@ func (sarifParser) Parse(raw []byte) (*Result, error) {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		return nil, fmt.Errorf("sarif: %w", err)
 	}
+	if report.Runs == nil {
+		return nil, fmt.Errorf("sarif: missing required runs array")
+	}
 	result := &Result{
 		Categories: []api.ScanCategory{api.ScanCategorySecurity},
 	}
