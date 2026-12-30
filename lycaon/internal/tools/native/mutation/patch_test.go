@@ -376,3 +376,22 @@ func TestPatchCatalogExampleRunsInItsFixtureCorpus(t *testing.T) {
 	}
 	t.Fatal("patch has no catalog entry")
 }
+
+func TestPatchDryRunDoesNotSaveOpenDrafts(t *testing.T) {
+	h := newHarness(t, map[string]string{"f.txt": tenLines})
+	h.tc.Source.EditorDocuments = heldOverOutsideChange{held: "f.txt"}
+
+	dry := h.run(twoHunkDiff, "patch", "--dry-run", "-p1")
+	if dry.err != nil || dry.result.Status != 0 {
+		t.Fatalf("patch --dry-run saved drafts or failed: status=%d err=%v stderr=%q", dry.result.Status, dry.err, dry.stderr)
+	}
+	if h.read("f.txt") != tenLines {
+		t.Fatalf("patch --dry-run modified f.txt: %q", h.read("f.txt"))
+	}
+
+	// Contrast: a real patch run still attempts to save the open draft and hits the conflict.
+	real := h.run(twoHunkDiff, "patch", "-p1")
+	if real.err == nil {
+		t.Fatal("real patch run bypassed draft save on conflicting open document")
+	}
+}
