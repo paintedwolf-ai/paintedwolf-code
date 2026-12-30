@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -169,7 +168,7 @@ func (i programPublicationIntent) reserveCustody(ctx context.Context, q *db.Quer
 func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, programID string) error {
 	s := ev.core
 	key := db.GetProgramPublicationParams{SessionID: sessionID, ProgramID: programID}
-	rtx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	rtx, err := s.db.BeginReadTx(ctx)
 	if err != nil {
 		return err
 	}

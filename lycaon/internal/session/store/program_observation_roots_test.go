@@ -1,11 +1,15 @@
 package store
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -114,5 +118,36 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 	if rec := read("@vendor/payload.tar"); !rec.UntrustedContent {
 		t.Fatal("reading @vendor/payload.tar must carry its download custody")
+	}
+}
+
+type originsWithoutWriter struct{ db.ReadHandle }
+
+func (originsWithoutWriter) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) {
+	return nil, errors.New("writer unavailable")
+}
+
+func TestOriginReadersSeePendingAndCommittedFilesWithoutAWriter(t *testing.T) {
+	st, sess, root, _, _ := custodyRootsFixture(t)
+	ctx := t.Context()
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: root}
+	change := evidence.ProgramHTTPProvenance{
+		DirectWriteID: "save", Tool: "python",
+		Origins: []evidence.FileOrigin{{Path: "out", External: true, URLs: []string{}}},
+	}
+	read := NewSQL(originsWithoutWriter{st.core.db})
+	testutil.FailErr(t, "announce file", st.Evidence.RecordProgramPublicationFallback(ctx, target, change))
+	for _, pending := range []bool{true, false} {
+		if !pending {
+			_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, change)
+			testutil.FailErr(t, "publish file", err)
+		}
+		version, err := read.Evidence.EvidenceVersion(ctx, sess.ID)
+		testutil.FailErr(t, "load version without a writer", err)
+		origins, err := read.Evidence.ExternalCustody(ctx, sess.ID, root, "")
+		testutil.FailErr(t, "load origins without a writer", err)
+		if version.HasStaged != pending || !origins.Of("out", nil).Held || origins.Of("sibling", nil).Held {
+			t.Fatalf("pending=%t, version=%+v file=%+v sibling=%+v", pending, version, origins.Of("out", nil), origins.Of("sibling", nil))
+		}
 	}
 }
