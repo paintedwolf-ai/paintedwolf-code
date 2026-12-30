@@ -113,6 +113,7 @@ func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.Wo
 	}
 	return names.Handle, nil
 }
+
 func workerNameArg(args map[string]any) (string, error) {
 	raw, ok := args["name"]
 	if !ok || raw == nil {

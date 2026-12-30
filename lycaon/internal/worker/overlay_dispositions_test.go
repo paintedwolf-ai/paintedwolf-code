@@ -1135,7 +1135,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 
 		err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
 		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
-		if rej.Data["root_label"] != "foreign" || rej.Data["path"] != filepath.Clean(secondDir) {
+		if rej.Data["root_label"] != "foreign" || rej.Data["path"] != filepath.Clean(secondDir) || rej.Data["requested_path"] != otherDir {
 			t.Fatalf("mismatch data = %+v", rej.Data)
 		}
 
@@ -1145,7 +1145,10 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			},
 		}
 		err = detached.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
-		overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		if rej.Data["requested_path"] != "" {
+			t.Fatalf("detached folder has a replacement: %+v", rej.Data)
+		}
 
 		errored := &MergeService{
 			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
@@ -1192,27 +1195,20 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}); err == nil {
 			t.Fatal("expected workerWorkspaceRoots to reject entry missing id")
 		}
-		converted, err := workerWorkspaceRoots([]projectroot.RootRef{
-			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
-		})
-		testutil.FailErr(t, "workerWorkspaceRoots valid", err)
-		if len(converted) != 1 || converted[0].ID != "r1" || converted[0].Path != realDir {
-			t.Fatalf("workerWorkspaceRoots = %+v", converted)
+		original := []projectroot.RootRef{
+			{ID: "r1", Label: "repo", Variable: "main", Path: realDir, IsPrimary: true},
+			{ID: "r2", Label: "external", Variable: "data", Path: secondDir, External: true},
+			{ID: "r3", Path: otherDir, Outside: true},
 		}
-		if got := rootRefsFromTask(nil); got != nil {
-			t.Fatalf("rootRefsFromTask(nil) = %+v, want nil", got)
+		converted, err := workerWorkspaceRoots(original)
+		testutil.FailErr(t, "capture workspace", err)
+		task := &api.WorkerTask{WorkspaceRoots: converted, WorkspaceRootID: "r1", WorkspacePath: realDir}
+		if refs := TaskRootRefs(ctx, task, nil); !reflect.DeepEqual(refs, original) {
+			t.Fatalf("restored folders changed roles or paths: %+v", refs)
 		}
-		if refs := rootRefsFromTask([]api.WorkerJobRoot{
-			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
-			{ID: "r2", Path: " "},
-		}); refs != nil {
-			t.Fatalf("rootRefsFromTask with incomplete entry = %+v, want nil", refs)
-		}
-		refs := rootRefsFromTask([]api.WorkerJobRoot{
-			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
-		})
-		if len(refs) != 1 || refs[0].ID != "r1" || refs[0].Path != realDir {
-			t.Fatalf("rootRefsFromTask = %+v", refs)
+		task.WorkspaceRoots[1].Path = " "
+		if refs := TaskRootRefs(ctx, task, nil); refs != nil {
+			t.Fatalf("incomplete record fell back to a partial workspace: %+v", refs)
 		}
 	})
 }

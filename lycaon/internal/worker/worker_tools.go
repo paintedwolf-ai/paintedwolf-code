@@ -412,26 +412,19 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 	var mismatch *workerlane.WorkspaceMismatchError
 	switch {
 	case errors.As(err, &mismatch):
-		reason := ""
-		switch {
-		case mismatch.Err != nil && mismatch.BaseResultID != "":
-			reason = fmt.Sprintf("base result %q workspace folders are unknown or unreadable (%v)", mismatch.BaseResultID, mismatch.Err)
-		case mismatch.Err != nil:
-			reason = fmt.Sprintf("lane workspace metadata could not be read (%v); start a new worker to continue", mismatch.Err)
-		case mismatch.BaseResultID != "" && mismatch.RequestedPath != "":
-			reason = fmt.Sprintf("worker builds on unlanded base result %q while chat now uses %q", mismatch.BaseResultID, mismatch.RequestedPath)
-		case mismatch.BaseResultID != "":
-			reason = fmt.Sprintf("worker builds on unlanded base result %q", mismatch.BaseResultID)
-		case mismatch.RequestedPath != "":
-			reason = fmt.Sprintf("chat now uses %q", mismatch.RequestedPath)
+		status := ""
+		if mismatch.Err != nil {
+			status = "unavailable"
 		}
 		return &toolrejection.ToolReject{
 			Code: policycode.WorkerLaneWorkspaceMismatch, BeforeEffect: true,
 			Data: map[string]any{
-				"worker":     worker,
-				"root_label": mismatch.LaneLabel,
-				"path":       mismatch.LanePath,
-				"reason":     reason,
+				"worker":          worker,
+				"root_label":      mismatch.LaneLabel,
+				"path":            mismatch.LanePath,
+				"requested_path":  mismatch.RequestedPath,
+				"base_overlay_id": mismatch.BaseResultID,
+				"root_status":     status,
 			},
 		}
 	case errors.As(err, &stale):

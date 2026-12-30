@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,8 +33,11 @@ func TaskRootRefs(ctx context.Context, task *api.WorkerTask, projects ProjectSto
 		}
 		return roots
 	}
-	if refs := rootRefsFromTask(task.WorkspaceRoots); len(refs) > 0 {
-		return refs
+	if len(task.WorkspaceRoots) > 0 {
+		if jobstate.ValidateWorkspaceRoots(task.WorkspaceRoots) != nil {
+			return nil
+		}
+		return jobstate.RootRefs(task.WorkspaceRoots)
 	}
 	if strings.TrimSpace(task.ParentSessionID) == "" && projects != nil && strings.TrimSpace(task.ProjectID) != "" {
 		p, err := projects.Get(ctx, task.ProjectID)
@@ -63,39 +65,15 @@ func workerWorkspaceRoots(refs []projectroot.RootRef) ([]api.WorkerJobRoot, erro
 	}
 	out := make([]api.WorkerJobRoot, 0, len(refs))
 	for _, r := range refs {
-		out = append(out, api.WorkerJobRoot{
-			ID:        strings.TrimSpace(r.ID),
-			Label:     r.Label,
-			Variable:  r.Variable,
-			Path:      strings.TrimSpace(r.Path),
-			IsPrimary: r.IsPrimary,
-			External:  r.External,
-			Outside:   r.Outside,
-		})
+		root := api.WorkerJobRoot(r)
+		root.ID = strings.TrimSpace(root.ID)
+		root.Path = strings.TrimSpace(root.Path)
+		out = append(out, root)
 	}
 	if err := jobstate.ValidateWorkspaceRoots(out); err != nil {
 		return nil, err
 	}
 	return out, nil
-}
-
-func rootRefsFromTask(roots []api.WorkerJobRoot) []projectroot.RootRef {
-	if len(roots) == 0 || jobstate.ValidateWorkspaceRoots(roots) != nil {
-		return nil
-	}
-	out := make([]projectroot.RootRef, 0, len(roots))
-	for _, r := range roots {
-		out = append(out, projectroot.RootRef{
-			ID:        strings.TrimSpace(r.ID),
-			Label:     r.Label,
-			Variable:  r.Variable,
-			Path:      strings.TrimSpace(r.Path),
-			IsPrimary: r.IsPrimary,
-			External:  r.External,
-			Outside:   r.Outside,
-		})
-	}
-	return out
 }
 
 func (s *MergeService) validatePromoteTargets(
@@ -143,36 +121,23 @@ func (s *MergeService) validatePromoteTargets(
 		return nil
 	}
 	chatRoots, err := s.SessionRoots(ctx, task.ParentSessionID)
-	if err != nil {
+	if err != nil || len(chatRoots) == 0 {
 		touchedPath, touchedLabel := workerlane.FirstNonOutsideRoot(touched)
 		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 			"job_id":      overlayID,
 			"path":        touchedPath,
 			"root_label":  touchedLabel,
 			"root_status": "unavailable",
-			"reason":      err.Error(),
 		})
 	}
-	if len(chatRoots) == 0 {
-		touchedPath, touchedLabel := workerlane.FirstNonOutsideRoot(touched)
-		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
-			"job_id":      overlayID,
-			"path":        touchedPath,
-			"root_label":  touchedLabel,
-			"root_status": "unavailable",
-			"reason":      "chat has no resolved workspace folders",
-		})
-	}
-	if mismatch, currentPath, ok := firstPromoteRootMismatch(touched, chatRoots); ok {
-		reason := "that folder is no longer attached to this chat"
-		if currentPath != "" {
-			reason = fmt.Sprintf("chat currently points to %q instead", currentPath)
-		}
+	// Extra chat folders do not affect this result. Only a changed or
+	// detached target from the touched set blocks landing.
+	if equal, mismatch, current := workerlane.SameRootSet(touched, chatRoots); !equal && mismatch.ID != "" {
 		return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, map[string]any{
-			"job_id":     overlayID,
-			"path":       filepath.Clean(strings.TrimSpace(mismatch.Path)),
-			"root_label": workerlane.RootLabel(mismatch),
-			"reason":     reason,
+			"job_id":         overlayID,
+			"path":           filepath.Clean(strings.TrimSpace(mismatch.Path)),
+			"root_label":     workerlane.RootLabel(mismatch),
+			"requested_path": current.Path,
 		})
 	}
 	return nil
@@ -259,26 +224,4 @@ func promoteRootKey(r projectroot.RootRef) string {
 		return id
 	}
 	return filepath.Clean(strings.TrimSpace(r.Path))
-}
-
-func firstPromoteRootMismatch(touched, current []projectroot.RootRef) (projectroot.RootRef, string, bool) {
-	byID := make(map[string]string, len(current))
-	for _, r := range current {
-		if !r.Outside && strings.TrimSpace(r.ID) != "" && strings.TrimSpace(r.Path) != "" {
-			byID[r.ID] = workerlane.CanonicalRootPath(r.Path)
-		}
-	}
-	for _, r := range touched {
-		if r.Outside || strings.TrimSpace(r.ID) == "" || strings.TrimSpace(r.Path) == "" {
-			continue
-		}
-		want, ok := byID[r.ID]
-		if !ok {
-			return r, "", true
-		}
-		if workerlane.CanonicalRootPath(r.Path) != want {
-			return r, want, true
-		}
-	}
-	return projectroot.RootRef{}, "", false
 }

@@ -1,7 +1,8 @@
 package jobstate
 
 import (
-	"strings"
+	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -18,10 +19,23 @@ func TestFromRowRejectsMalformedWorkspaceRootsJSON(t *testing.T) {
 			ID:                 "job-bad-roots",
 			WorkspaceRootsJson: "{}",
 		})
-		if err == nil || !strings.Contains(err.Error(), "workspace roots") {
+		var shape *json.UnmarshalTypeError
+		if !errors.As(err, &shape) {
 			t.Fatalf("FromRow(malformed workspace_roots_json) = %v, want workspace roots error", err)
 		}
 	})
+
+	for _, raw := range []string{"null", "[]", `[{"id":"a","path":"/a"}]`, `[{"id":"a","path":"/a","is_primary":true},{"id":"a","path":"/b"}]`} {
+		job := db.WorkerJobs{ID: "job-invalid", WorkspaceRootsJson: raw, ParentSessionID: db.NullString("owner")}
+		if task, err := reader.ForClaim(ctx, sqlDB, job); !errors.Is(err, ErrUnreadableAssignment) || task != nil {
+			t.Fatalf("invalid folders %s allowed a fallback task: %+v, %v", raw, task, err)
+		}
+		task, err := reader.FromRow(ctx, sqlDB, job)
+		stop, damaged, err := ReadableForStop(task, err)
+		if err != nil || !damaged || stop == nil || stop.ID != job.ID || stop.ParentSessionID != "owner" {
+			t.Fatalf("job with invalid folders %s cannot be stopped: %+v, %v", raw, stop, err)
+		}
+	}
 
 	t.Run("valid array populates WorkspaceRoots", func(t *testing.T) {
 		task, err := reader.FromRow(ctx, sqlDB, db.WorkerJobs{

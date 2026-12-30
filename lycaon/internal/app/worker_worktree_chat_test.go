@@ -1132,9 +1132,8 @@ func testWorktreeChatDamagedLaneMetadataRefuses(t *testing.T) {
 
 	_, instrErr := f.instructWorker(t, "dmg-worker", 1, "call-dmg-r2", "continue after damaged lane")
 	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
-	reason, _ := rej.Data["reason"].(string)
-	if !strings.Contains(reason, "start a new worker") {
-		t.Errorf("damaged lane reject reason = %q, want guidance to start a new worker", reason)
+	if rej.Data["root_status"] != "unavailable" || rej.Data["requested_path"] != f.wtPath {
+		t.Errorf("damaged lane refusal = %+v", rej.Data)
 	}
 }
 
@@ -1195,12 +1194,11 @@ func testWorktreeChatStackedZeroEditSwitchRefusesUnlandedBase(t *testing.T) {
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	_ = f.completeAndHandle(t, c1)
 
-	_ = f.switchChatToWorktreeB(t, "sun")
+	wtB := f.switchChatToWorktreeB(t, "sun")
 	_, instrErr := f.instructWorker(t, "stacked-unlanded", 1, "call-sun-r2", "try round 2 in B")
 	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
-	reason, _ := rej.Data["reason"].(string)
-	if !strings.Contains(reason, baseHandle) {
-		t.Errorf("reject reason = %q, want unlanded base handle %q", reason, baseHandle)
+	if rej.Data["base_overlay_id"] != baseHandle || rej.Data["requested_path"] != wtB || rej.Data["root_status"] != "" {
+		t.Errorf("unlanded base refusal = %+v", rej.Data)
 	}
 }
 
@@ -1538,9 +1536,8 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 	if gotPath, _ := rej.Data["path"].(string); gotPath != f.wtPath {
 		t.Errorf("reject path = %q, want checkout A %q", gotPath, f.wtPath)
 	}
-	reason, _ := rej.Data["reason"].(string)
-	if !strings.Contains(reason, baseHandle) || !strings.Contains(reason, wtB) {
-		t.Errorf("reject reason = %q, want base handle %q and checkout B %q", reason, baseHandle, wtB)
+	if rej.Data["base_overlay_id"] != baseHandle || rej.Data["requested_path"] != wtB {
+		t.Errorf("base in a different folder refusal = %+v", rej.Data)
 	}
 	if fileExists(filepath.Join(wtB, "base-only.txt")) {
 		t.Fatalf("checkout B was modified by refused stacked dispatch")
@@ -1643,7 +1640,7 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 		"brief":      worktreeBrief("legacy base with unknown folders"),
 	})
 	rejUnknown := requireWorktreeRejectCode(t, legUnknownErr, policycode.WorkerLaneWorkspaceMismatch)
-	if r, _ := rejUnknown.Data["reason"].(string); !strings.Contains(r, "unknown") {
-		t.Errorf("unknown-folder reject reason = %q, want unknown explanation", r)
+	if rejUnknown.Data["root_status"] != "unavailable" || rejUnknown.Data["base_overlay_id"] != legacyHandle {
+		t.Errorf("unknown folder refusal = %+v", rejUnknown.Data)
 	}
 }

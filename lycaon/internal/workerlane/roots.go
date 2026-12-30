@@ -1,22 +1,21 @@
 package workerlane
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SameRootSet reports whether a and b describe the same non-outside workspace
 // folders (comparing canonicalized paths per root ID). When they differ, it
-// returns the first differing pair (fromA, fromB).
+// returns the first differing pair in a, or a zero first root for additions only.
 func SameRootSet(a, b []projectroot.RootRef) (bool, projectroot.RootRef, projectroot.RootRef) {
 	mapOf := func(roots []projectroot.RootRef) map[string]projectroot.RootRef {
 		out := make(map[string]projectroot.RootRef, len(roots))
@@ -105,16 +104,6 @@ func CanonicalRootPath(p string) string {
 }
 
 func workspaceMismatchForFacts(laneRoots, requested []projectroot.RootRef, facts Facts) *WorkspaceMismatchError {
-	_, diffLane, diffReq := SameRootSet(laneRoots, requested)
-	lanePath, laneLabel := FirstNonOutsideRoot(laneRoots)
-	if strings.TrimSpace(diffLane.Path) != "" {
-		lanePath = filepath.Clean(strings.TrimSpace(diffLane.Path))
-		laneLabel = RootLabel(diffLane)
-	}
-	reqPath, _ := FirstNonOutsideRoot(requested)
-	if strings.TrimSpace(diffReq.Path) != "" {
-		reqPath = filepath.Clean(strings.TrimSpace(diffReq.Path))
-	}
 	baseID := ""
 	var mismatchErr error
 	if facts.HasUnlandedBase() || facts.BaseState == BaseStateUnknown {
@@ -123,13 +112,9 @@ func workspaceMismatchForFacts(laneRoots, requested []projectroot.RootRef, facts
 	if facts.BaseState == BaseStateUnknown && facts.BaseUnknownReason != "" {
 		mismatchErr = fmt.Errorf("%w: %s", ErrStackedBaseUnavailable, facts.BaseUnknownReason)
 	}
-	return &WorkspaceMismatchError{
-		LanePath:      lanePath,
-		LaneLabel:     laneLabel,
-		RequestedPath: reqPath,
-		BaseResultID:  baseID,
-		Err:           mismatchErr,
-	}
+	mismatch := workspaceMismatchForCheckpoint(baseID, laneRoots, requested)
+	mismatch.Err = mismatchErr
+	return mismatch
 }
 
 func workspaceMismatchForReadErr(branchRoot string, requested []projectroot.RootRef, err error) *WorkspaceMismatchError {
@@ -173,41 +158,12 @@ func workspaceMismatchForCheckpointErr(resultID string, requested []projectroot.
 // back to the job's branch folder record on disk for older jobs without
 // workspace_roots_json. Unknown or unreadable metadata returns an error.
 func resolveFolderSource(src workerrecords.FolderSource) ([]projectroot.RootRef, error) {
-	if raw := strings.TrimSpace(src.RootsJSON); raw != "" {
-		var saved []api.WorkerJobRoot
-		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
-			return nil, fmt.Errorf("recorded workspace folders unreadable: %w", err)
-		}
-		if len(saved) == 0 {
-			return nil, fmt.Errorf("recorded workspace folders are empty")
-		}
-		out := make([]projectroot.RootRef, 0, len(saved))
-		seen := make(map[string]struct{}, len(saved))
-		primaries := 0
-		for i, r := range saved {
-			id := strings.TrimSpace(r.ID)
-			p := strings.TrimSpace(r.Path)
-			if id == "" || p == "" {
-				return nil, fmt.Errorf("recorded workspace folder %d missing id or path", i)
-			}
-			if _, dup := seen[id]; dup {
-				return nil, fmt.Errorf("recorded workspace folders have duplicate id %q", id)
-			}
-			seen[id] = struct{}{}
-			if r.IsPrimary {
-				primaries++
-			}
-			out = append(out, projectroot.RootRef{
-				ID:        id,
-				Label:     strings.TrimSpace(r.Label),
-				Path:      filepath.Clean(p),
-				IsPrimary: r.IsPrimary,
-			})
-		}
-		if primaries != 1 {
-			return nil, fmt.Errorf("recorded workspace folders must name one primary folder, got %d", primaries)
-		}
-		return out, nil
+	saved, err := jobstate.DecodeWorkspaceRoots(src.RootsJSON)
+	if err != nil {
+		return nil, fmt.Errorf("recorded workspace folders unreadable: %w", err)
+	}
+	if len(saved) > 0 {
+		return jobstate.RootRefs(saved), nil
 	}
 	branchRoot := resolveBranchRootForSource(src)
 	if branchRoot == "" {

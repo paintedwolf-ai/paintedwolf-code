@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -246,7 +245,8 @@ func TestAdmitReviewerViewFollowsSubjectFolders(t *testing.T) {
 			Roots:        rootsB,
 			ActiveRootID: "r1",
 		})
-		if err == nil || !strings.Contains(err.Error(), "gone") {
+		var missing *os.PathError
+		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != goneDir {
 			t.Fatalf("Admit(review of gone folder) = %v, want error naming gone folders", err)
 		}
 	})
