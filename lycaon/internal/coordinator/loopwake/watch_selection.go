@@ -176,7 +176,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 					Deadline:      until,
 					UntilComplete: request.UntilComplete,
 					Conditions:    request.Conditions,
-					LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...),
+					LoopbackPorts: request.probePorts,
 					Reason:        request.Reason,
 				},
 			})

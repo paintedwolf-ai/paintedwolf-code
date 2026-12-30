@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -137,15 +138,6 @@ func leaseAccess(lease awaitstore.Lease) readiness.Access {
 			SessionID: lease.SessionID, RootSessionID: lease.RootSessionID, ProjectID: lease.ProjectID,
 			ProjectDir: lease.ProjectDir, ToolCallID: lease.ToolCallID, Image: "wait",
 		},
-		Loopback: func(port uint16) bool { return portCovered(lease.LoopbackPorts, port) },
+		Loopback: func(port uint16) bool { return slices.Contains(lease.LoopbackPorts, port) },
 	}
-}
-
-func portCovered(ports []uint16, port uint16) bool {
-	for _, allowed := range ports {
-		if allowed == port {
-			return true
-		}
-	}
-	return false
 }

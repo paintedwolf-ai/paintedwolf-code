@@ -23,6 +23,7 @@ const (
 
 // parkRequest is one call parking its turn on the session's wait lease.
 type parkRequest struct {
+	probePorts      []uint16
 	operation       string
 	reason          string
 	until           time.Time
@@ -46,7 +47,7 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 			SessionID: sessionID, RootSessionID: rootSessionID(tctx), ProjectID: tctx.Identity.ProjectID,
 			ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, WorkerJobID: tctx.Identity.WorkerJobID,
 			ProfileID: tctx.Identity.Agent, Deadline: request.until, UntilComplete: request.untilComplete, Conditions: request.conditions,
-			LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...), Reason: request.reason,
+			LoopbackPorts: request.probePorts, Reason: request.reason,
 		}
 		err := l.endings.arm(sessionID, func() (armed bool, err error) {
 			if request.generationGuard != nil {
