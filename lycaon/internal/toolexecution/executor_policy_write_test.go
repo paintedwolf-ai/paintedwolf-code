@@ -784,3 +784,68 @@ func TestPromoteOverlayWithWriteAskRuleAsksOnceShowingSuppliedContent(t *testing
 		}
 	})
 }
+
+type observedSkips struct {
+	files fixedSkips
+	calls int
+	err   error
+}
+
+func (s *observedSkips) List(context.Context, string, time.Time) ([]hitl.ContentReviewSkip, error) {
+	s.calls++
+	return s.files, s.err
+}
+
+func TestFolderReviewExceptionsStayWithTheirFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "src")
+	testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
+	review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+	testutil.FailErr(t, "create policy", err)
+	testutil.FailErr(t, "write rules", review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: "src/*.go"}}}))
+	var skips fixedSkips
+	for _, name := range []string{"a.go", "b.go"} {
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, name), []byte("package src"), 0o600))
+		skips = append(skips, hitl.ContentReviewSkip{ContentReviewTarget: hitl.ContentReviewTarget{RootID: "root", Path: "src/" + name}})
+	}
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"}}
+	placer := tools.NewFilePlacer(tc)
+	change := tools.FileChange{Path: dir, Folder: true}
+	for _, test := range []struct {
+		name                                    string
+		exceptions                              fixedSkips
+		broken, interrupted, workflow, required bool
+	}{
+		{name: "one sibling", exceptions: skips[:1], required: true},
+		{name: "both siblings", exceptions: skips},
+		{name: "interrupted walk", exceptions: skips, interrupted: true, required: true},
+		{name: "partial exception list", exceptions: skips, broken: true, required: true},
+		{name: "workflow first", exceptions: skips, workflow: true, required: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := &observedSkips{files: test.exceptions}
+			if test.broken {
+				source.err = errors.New("interrupted list")
+			}
+			svc := &toolhost.ContentApplyService{Review: review, Skips: source}
+			wantName, wantCalls := "", 1
+			if test.workflow {
+				svc.Workflow = workflowReview{review: &workflowdef.PhaseContentReview{}}
+				wantName, wantCalls = "Release", 0
+			}
+			walk, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if test.interrupted {
+				cancel()
+			}
+			var action hitl.ProposedAction
+			action.Scope = hitl.ActionScope{ProjectID: "project", ProjectDir: root, Folders: tc.Source.Roots}
+			action.Invocation.Places = []projectroot.FilePlaces{placer.OfChange(walk, change, dir), {Own: placer.Of(filepath.Join(root, "notes"))}}
+			name, required, err := svc.ReviewNeedForChanges(t.Context(), "delete", action, []tools.FileChange{change, {Path: filepath.Join(root, "notes")}})
+			testutil.FailErr(t, "review folder", err)
+			if name != wantName || required != test.required || source.calls != wantCalls {
+				t.Fatalf("workflow %q required %t reads %d, want %q %t %d", name, required, source.calls, wantName, test.required, wantCalls)
+			}
+		})
+	}
+}

@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore } from "../../../store/settings-store.ts";
@@ -98,5 +99,68 @@ describe("edit review drafts", () => {
     await waitFor(() => expect(screen.queryByTestId("edit-review-skips")).toBeNull());
     expect(deleteReviewSkip).toHaveBeenCalledExactlyOnceWith("skip-1", project.id);
     view.unmount();
+  });
+});
+
+describe("removing project review exceptions", () => {
+  function setup() {
+    const first = wireProject("/one", "first");
+    const second = wireProject("/two", "second");
+    const projects = mockProjectsStore([first, second]);
+    const [project, setProject] = createSignal(first.id);
+    const store = createSettingsStore();
+    const review = {
+      scope: "project" as const,
+      review_paths: [],
+      owned_review_paths: [],
+      inherited_review_paths: [],
+      skips: [{ id: "a", path: "a.go" }, { id: "b", path: "b.go" }],
+      revision: "old",
+      merged_from: ["project"],
+    };
+    store.actions.setReview(review);
+    const replies = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+    const client = {
+      deleteReviewSkip: (id: string) => new Promise<void>((resolve, reject) => {
+        replies.set(id, { resolve, reject });
+      }),
+      getReviewSettings: async () => ({ ...review, skips: [] }),
+    };
+    const view = render(() => <EditReviewSettingsPanel alwaysProjectScope projectId={project()}
+      client={client as never} settingsStore={store} appStore={createAppStore()} projects={projects} />);
+    flush();
+    const buttons = within(screen.getByTestId("edit-review-skips")).getAllByRole("button");
+    for (const button of buttons) fireEvent.click(button);
+    expect([...replies.keys()]).toEqual(["a", "b"]);
+    return { store, review, replies, view, switchProject: () => setProject(second.id) };
+  }
+
+  it("removes only each confirmed file from the current revision, even in reverse order", async () => {
+    const { store, review, replies, view } = setup();
+    store.actions.setReview({ ...review, revision: "edited", owned_review_paths: [{ path: "new/**" }] });
+    replies.get("b")!.resolve();
+    await waitFor(() => expect(store.state.review?.skips).toEqual([review.skips[0]]));
+    replies.get("a")!.resolve();
+    await waitFor(() => expect(screen.queryByTestId("edit-review-skips")).toBeNull());
+    expect(store.state.review?.revision).toBe("edited");
+    expect(store.state.review?.owned_review_paths).toEqual([{ path: "new/**" }]);
+    view.unmount();
+  });
+
+  it.each(["switch", "unmount"])("ignores both a success and an error after %s", async (event) => {
+    const { store, review, replies, view, switchProject } = setup();
+    if (event === "switch") switchProject();
+    else view.unmount();
+    const next = { ...review, revision: "next" };
+    store.actions.setReview(next);
+    flush();
+    replies.get("b")!.resolve();
+    replies.get("a")!.reject(new Error("old project"));
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(store.state.review).toEqual(next);
+    expect(store.state.error).toBeUndefined();
+    if (event === "switch") view.unmount();
   });
 });

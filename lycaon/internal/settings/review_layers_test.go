@@ -104,3 +104,38 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 		t.Fatalf("stale PutScoped overwrote concurrent update:\nbefore:\n%s\nafter:\n%s", afterConcurrentBytes, afterRejectedBytes)
 	}
 }
+
+func TestReviewSettingsFollowDeviceChangesOutsideTheEditor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review.yaml")
+	project := t.TempDir()
+	store, err := NewReviewStoreAt(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	before, err := store.Snapshot(llm.SettingsScopeGlobal, "")
+	if err != nil {
+		t.Fatalf("read initial revision: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("review_paths:\n  - path: external/**\n"), 0o600); err != nil {
+		t.Fatalf("write external rules: %v", err)
+	}
+	snap, err := store.Snapshot(llm.SettingsScopeProject, project)
+	if err != nil {
+		t.Fatalf("read inherited revision: %v", err)
+	}
+	if !snap.Effective.MatchesReviewPath("write", project, "external/file") || !store.Get(llm.SettingsScopeProject, project).MatchesReviewPath("write", project, "external/file") {
+		t.Fatal("edited device rule was not applied")
+	}
+	if err := store.PutScoped(llm.SettingsScopeGlobal, "", ReviewConfig{}, before.Revision); !errors.Is(err, ErrReviewRevisionConflict) {
+		t.Fatalf("stale write returned %v", err)
+	}
+	if err := os.WriteFile(path, []byte("review_paths: ["), 0o600); err != nil {
+		t.Fatalf("break external rules: %v", err)
+	}
+	if !store.Get(llm.SettingsScopeProject, project).MatchesReviewPath("write", project, "other/file") {
+		t.Fatal("unreadable device rule allowed write")
+	}
+	if _, err := store.Snapshot(llm.SettingsScopeGlobal, ""); err == nil {
+		t.Fatal("unreadable device rules appeared editable")
+	}
+}
