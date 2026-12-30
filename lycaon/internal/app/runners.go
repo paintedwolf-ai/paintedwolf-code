@@ -51,6 +51,7 @@ type serveRunner struct {
 
 var serveRunners = []serveRunner{
 	{name: "boot-recovery"},
+	{name: "workflow-deferred-recovery"},
 	{name: "store-coupled-reconcile", afterIntegrity: true},
 	{name: "wal-checkpointer"},
 	{name: "store-maintenance"},

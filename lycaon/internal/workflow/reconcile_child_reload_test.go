@@ -337,24 +337,28 @@ func TestRecoverOpenRunsReconcilesHealthyChildAfterTransientErrorAndRetriesInBac
 			t.Fatalf("child at boot = %q, want running", childAtBoot.Status)
 		}
 
-		// Once storage recovers after startup, background retry settles the child automatically.
+		// Once storage recovers after startup, the background recovery runner settles the child.
+		runnerDone := make(chan error, 1)
+		go func() {
+			runnerDone <- mgr.Children.RunDeferredRecoveries(ctx)
+		}()
 		fault.clear()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			childNow, err := wfStore.Runs.Get(ctx, childID)
-			testutil.FailErr(t, "poll child status", err)
-			if childNow.Status == api.WorkflowRunStatusPaused && childNow.PauseReason == PauseReasonRecoveryHeld {
-				parentNow, pErr := wfStore.Runs.Get(ctx, parentID)
-				testutil.FailErr(t, "get parent after background settle", pErr)
-				if parentNow.Status != api.WorkflowRunStatusPausedOnChild {
-					t.Fatalf("parent after background settle = %q, want paused_on_child", parentNow.Status)
-				}
-				return
-			}
-			time.Sleep(15 * time.Millisecond)
+		select {
+		case err := <-runnerDone:
+			testutil.FailErr(t, "RunDeferredRecoveries", err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("RunDeferredRecoveries did not finish after storage recovered")
 		}
-		childNow, _ := wfStore.Runs.Get(ctx, childID)
-		t.Fatalf("child status after background retry = (%q, %q), want (paused, %q)", childNow.Status, childNow.PauseReason, PauseReasonRecoveryHeld)
+		childNow, err := wfStore.Runs.Get(ctx, childID)
+		testutil.FailErr(t, "get child after background settle", err)
+		if childNow.Status != api.WorkflowRunStatusPaused || childNow.PauseReason != PauseReasonRecoveryHeld {
+			t.Fatalf("child status after background retry = (%q, %q), want (paused, %q)", childNow.Status, childNow.PauseReason, PauseReasonRecoveryHeld)
+		}
+		parentNow, pErr := wfStore.Runs.Get(ctx, parentID)
+		testutil.FailErr(t, "get parent after background settle", pErr)
+		if parentNow.Status != api.WorkflowRunStatusPausedOnChild {
+			t.Fatalf("parent after background settle = %q, want paused_on_child", parentNow.Status)
+		}
 	})
 
 	t.Run("undecodable child row is held immediately without retry", func(t *testing.T) {

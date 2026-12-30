@@ -31,6 +31,12 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 	}
 	byName := make(map[string]registration, len(serveRunnerOrder))
 	byName["boot-recovery"] = registration{run: b.runServeRecovery, mode: runnerStartupOnce}
+	if b.workflows != nil && b.workflows.Manager != nil && b.workflows.Manager.Children != nil {
+		byName["workflow-deferred-recovery"] = registration{
+			run:  b.workflows.Manager.Children.RunDeferredRecoveries,
+			mode: runnerBackgroundOnce,
+		}
+	}
 	if b.storage.Projects != nil && b.storage.Directory != "" {
 		byName["store-coupled-reconcile"] = registration{run: func(ctx context.Context) error {
 			if err := reconcileStoreCoupledStorage(b, ctx); err != nil {

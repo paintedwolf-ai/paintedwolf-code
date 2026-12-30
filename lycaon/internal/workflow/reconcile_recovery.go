@@ -180,18 +180,32 @@ func waitRecoveryBackoff(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func (m *Children) retryDeferredRecoveries(ctx context.Context, items []deferredChildRecovery) {
-	pending := append([]deferredChildRecovery(nil), items...)
+// RunDeferredRecoveries retries child recoveries deferred by RecoverOpenRuns
+// with growing backoff up to one minute until every child settles or ctx ends.
+func (m *Children) RunDeferredRecoveries(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	m.deferredRecoveryMu.Lock()
+	pending := m.deferredRecovery
+	m.deferredRecovery = nil
+	m.deferredRecoveryMu.Unlock()
+	if len(pending) == 0 {
+		return nil
+	}
 	delay := childReloadInitialDelay * (1 << childReloadStartupRetries)
 	for len(pending) > 0 {
 		if !waitRecoveryBackoff(ctx, delay) {
-			return
+			return ctx.Err()
 		}
 		var remaining []deferredChildRecovery
 		for i := range pending {
 			if !m.tryReloadAndReconcileChild(ctx, &pending[i].parent, pending[i].childID, pending[i].initialErr, nil) {
 				remaining = append(remaining, pending[i])
+				continue
 			}
+			slog.InfoContext(ctx, "workflow recovery settled deferred child reload",
+				"parent_run_id", pending[i].parent.ID, "child_run_id", pending[i].childID)
 		}
 		pending = remaining
 		if delay < childReloadMaxBackoff {
@@ -201,6 +215,7 @@ func (m *Children) retryDeferredRecoveries(ctx context.Context, items []deferred
 			}
 		}
 	}
+	return nil
 }
 
 // RecoverOpenRuns reconciles every open workflow run at startup, holding any
@@ -275,7 +290,9 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 	}
 	reconcileList(running)
 	if len(deferred) > 0 {
-		go m.retryDeferredRecoveries(ctx, deferred)
+		m.deferredRecoveryMu.Lock()
+		m.deferredRecovery = append(m.deferredRecovery, deferred...)
+		m.deferredRecoveryMu.Unlock()
 	}
 	pausedHolding, err := m.Runs.ListPausedHoldingWorkers(ctx)
 	if err != nil {
