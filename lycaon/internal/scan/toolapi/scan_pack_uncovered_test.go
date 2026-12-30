@@ -2,7 +2,6 @@ package toolapi_test
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -81,16 +80,11 @@ func TestFullPassReceiptReportsIncompleteCoverageForUncoveredFolder(t *testing.T
 			if got["coverage_status"] != string(api.ScanCoveragePartial) {
 				t.Fatalf("coverage_status = %v, want %q (receipt=%s)", got["coverage_status"], api.ScanCoveragePartial, raw)
 			}
-			msg, _ := got["message"].(string)
-			if strings.Contains(strings.ToLower(msg), "scan complete with zero findings") {
-				t.Fatalf("message falsely claims complete with zero findings: %q", msg)
-			}
-			if !strings.Contains(msg, "root-b") || !strings.Contains(msg, string(api.ScanCategorySAST)) {
-				t.Fatalf("message %q must name uncovered root root-b and category %s", msg, api.ScanCategorySAST)
-			}
-			uncovered, ok := got["uncovered_roots"].([]any)
-			if !ok || len(uncovered) != 1 {
-				t.Fatalf("uncovered_roots = %#v, want 1 entry for root-b (receipt=%s)", got["uncovered_roots"], raw)
+			var receipt scantoolapi.ScanPackToolResult
+			testutil.FailErr(t, "read uncovered folders", json.Unmarshal([]byte(raw), &receipt))
+			if len(receipt.UncoveredRoots) != 1 || receipt.UncoveredRoots[0].RootID != "root-b" ||
+				len(receipt.UncoveredRoots[0].MissingCategories) != 1 || receipt.UncoveredRoots[0].MissingCategories[0] != api.ScanCategorySAST {
+				t.Fatalf("coverage gaps = %+v", receipt.UncoveredRoots)
 			}
 			if len(tc.findings) > 0 {
 				if fc, _ := got["findings_count"].(float64); int(fc) != len(tc.findings) {

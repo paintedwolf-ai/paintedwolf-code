@@ -2,39 +2,42 @@ package workercontext
 
 import (
 	"context"
+	"slices"
 	"strings"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/bundledhint"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-var scanInspectionTools = toolcontract.ScanInspectionTools()
-
 func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, projectDir, workflowRunID string, list scan.WorkerScanLister) (inject.WorkerLegContext, error) {
-	if list == nil || strings.TrimSpace(projectDir) == "" || !holdsAny(out.LegTools, scanInspectionTools) {
+	if list == nil || strings.TrimSpace(projectDir) == "" {
 		return out, nil
 	}
+	var readers []string
+	for _, name := range toolcontract.ScanInspectionTools() {
+		if slices.Contains(out.LegTools, name) {
+			readers = append(readers, name)
+		}
+	}
+	if len(readers) == 0 {
+		return out, nil
+	}
+	var lines []string
+	var err error
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
-		lines, err := scan.WorkflowWorkerScanDigest(ctx, list, workflowRunID)
-		if err != nil {
-			return out, err
-		}
-		out.ScanDigest = lines
-		return out, nil
+		lines, err = scan.WorkflowWorkerScanDigest(ctx, list, workflowRunID)
+	} else {
+		lines, err = scan.WorkerScanDigest(ctx, list, projectDir)
 	}
-	out.ScanDigest = scan.WorkerScanDigest(ctx, list, projectDir, time.Now().UTC())
+	if err != nil || len(lines) == 0 {
+		return out, err
+	}
+	heading := bundledhint.Message(ctx, policycode.ScanWorkerEvidence.String(), map[string]any{
+		"scan_inspection_tools": strings.Join(readers, ", "),
+	})
+	out.ScanDigest = append([]string{heading}, lines...)
 	return out, nil
-}
-
-func holdsAny(tools, want []string) bool {
-	for _, t := range tools {
-		for _, w := range want {
-			if t == w {
-				return true
-			}
-		}
-	}
-	return false
 }

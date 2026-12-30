@@ -492,6 +492,8 @@ var (
 	ScanPassNotFound                            = Code{"SCAN_PASS_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ScanProjectDirHost                          = Code{"SCAN_PROJECT_DIR_HOST", api.ToolResultUiVisibilityBenign}
 	ScanQueryAccountingInactive                 = Code{"SCAN_QUERY_ACCOUNTING_INACTIVE", api.ToolResultUiVisibilityBenign}
+	ScanReceipt                                 = Code{"SCAN_RECEIPT", api.ToolResultUiVisibilityBenign}
+	ScanWorkerEvidence                          = Code{"SCAN_WORKER_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SecretGenerateInvalid                       = Code{"SECRET_GENERATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SecretRedactedReceipt                       = Code{"SECRET_REDACTED_RECEIPT", api.ToolResultUiVisibilityBenign}
 	SecretReferenceAgentUseExpired              = Code{"SECRET_REFERENCE_AGENT_USE_EXPIRED", api.ToolResultUiVisibilityBenign}

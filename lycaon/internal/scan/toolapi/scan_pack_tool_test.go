@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -77,9 +76,6 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 	}
 	if len(payload.ScanIDs) != 3 {
 		t.Fatalf("scan_ids = %v, want 3 engines", payload.ScanIDs)
-	}
-	if !strings.Contains(payload.Message, "scan_done condition") {
-		t.Fatalf("message = %q want scan_done condition hint", payload.Message)
 	}
 
 	out, err = toolReg.Run(context.Background(), "scan_pack", map[string]any{

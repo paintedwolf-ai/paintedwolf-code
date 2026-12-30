@@ -88,7 +88,7 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 		return "", err
 	}
 	out.SelectionUnread = options.selectionFault
-	return encodeScanPackResult(out)
+	return encodeScanPackResult(ctx, out, options)
 }
 
 // Include unstarted members; aggregate results only after every member finishes.
@@ -108,7 +108,6 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		SelectionUnread: options.selectionFault,
 	}
 	var (
-		missing               []string
 		records               []*api.CodeScan
 		anyFailed             bool
 		anyWithheld           = omitted
@@ -128,7 +127,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				RootID: rootID, ScannerID: member.ScannerID, Status: api.CodeScanStatusPending, PassPhase: member.Phase,
 			})
 		case api.FullPassMemberNotStarted:
-			missing = append(missing, member.ScannerID)
+			anyFailed = true
 			out.PerScan = append(out.PerScan, ScanPackPerScan{
 				RootID: rootID, ScannerID: member.ScannerID, Status: api.CodeScanStatusCanceled, PassPhase: member.Phase,
 			})
@@ -178,40 +177,20 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	out.DetailsUnavailable = anyDetailsUnavailable
 	if !scopedPass.Finished() {
 		out.Status = api.CodeScanStatusPending
-		if options.waitTimedOut {
-			out.WaitTimedOut = true
-			out.Message = "scan wait timed out; the full pass continues in the background. Wait with a scan_done condition, then call scan_summary with this pass_id. Do not re-run scan_pack for the same scope."
-		} else {
-			out.Message = "full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition, then call scan_summary with this pass_id for its scan_ids and cross-engine aggregate. Do not re-run scan_pack for the same scope."
-		}
-		return encodeScanPackResult(out)
+		out.WaitTimedOut = options.waitTimedOut
+		return encodeScanPackResult(ctx, out, options)
 	}
 	out.UncoveredRoots = uncoveredPassRoots(scopedPass.RequiredRoots)
 	scopedCoverage := scopedPass.Coverage()
 	if options.scope.Enforced {
 		scopedCoverage = coverageOfScopedScans(records, scopedPass.RequiredRoots, anyWithheld)
 	}
-	switch {
-	case len(missing) > 0:
+	out.CoverageStatus = scopedCoverage
+	if anyFailed {
 		out.Status = api.CodeScanStatusFailed
-		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
-		if len(out.UncoveredRoots) > 0 {
-			out.Message = fmt.Sprintf("one or more scanners did not start, so this pass covers less than was requested (%s); read per_scan and uncovered_roots", formatUncoveredRoots(out.UncoveredRoots))
-		} else {
-			out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
-		}
-	case anyFailed:
-		out.Status = api.CodeScanStatusFailed
-		out.CoverageStatus = scopedCoverage
 		out.Error = errMsg
-		if len(out.UncoveredRoots) > 0 {
-			out.Message = fmt.Sprintf("one or more scanners failed (%s); read per_scan error fields and uncovered_roots", formatUncoveredRoots(out.UncoveredRoots))
-		} else {
-			out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
-		}
-	default:
+	} else {
 		out.Status = api.CodeScanStatusComplete
-		out.CoverageStatus = scopedCoverage
 		storeForPaths := v.Reads
 		if options.scanPaths != nil {
 			storeForPaths = nil
@@ -219,9 +198,8 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		if err := populateScanPackAggregate(ctx, storeForPaths, records, rootIDs, options, &out); err != nil {
 			return "", err
 		}
-		out.Message = finishedPackCompleteMessage(out, out.CoverageStatus != api.ScanCoverageComplete, len(out.ScanIDs))
 	}
-	return encodeScanPackResult(out)
+	return encodeScanPackResult(ctx, out, options)
 }
 
 func scanDetailsUnavailable(rec *api.CodeScan, counts scanfindings.ScanCounts) bool {
@@ -265,22 +243,6 @@ func populateScanPackAggregate(
 	return nil
 }
 
-func finishedPackCompleteMessage(out ScanPackToolResult, incompleteCoverage bool, engineCount int) string {
-	if out.Withheld || out.DetailsUnavailable {
-		return ""
-	}
-	if incompleteCoverage {
-		if len(out.UncoveredRoots) > 0 {
-			return fmt.Sprintf("scan finished with incomplete coverage (%s): %s; review per_scan and uncovered_roots", out.CoverageStatus, formatUncoveredRoots(out.UncoveredRoots))
-		}
-		return "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and use scan_summary with view=full for diagnostic locations"
-	}
-	if out.FindingsCount == 0 {
-		return "scan complete with zero findings"
-	}
-	return fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to scan_query", out.FindingsCount, out.FindingsStored, engineCount)
-}
-
 func (v ResultViews) hydrateTerminalScanFindings(ctx context.Context, records []*api.CodeScan) ([]*api.CodeScan, error) {
 	if v.Reads == nil {
 		return records, nil
@@ -321,18 +283,6 @@ func uncoveredPassRoots(roots []scanbase.RequiredRoot) []ScanPackUncoveredRoot {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
 	return out
-}
-
-func formatUncoveredRoots(roots []ScanPackUncoveredRoot) string {
-	parts := make([]string, 0, len(roots))
-	for _, root := range roots {
-		cats := make([]string, 0, len(root.MissingCategories))
-		for _, c := range root.MissingCategories {
-			cats = append(cats, string(c))
-		}
-		parts = append(parts, fmt.Sprintf("root %s had no scanner for %s", root.RootID, strings.Join(cats, ", ")))
-	}
-	return strings.Join(parts, "; ")
 }
 
 // waitForFullPass blocks until the pass finishes or ctx ends and returns its latest state.
@@ -491,18 +441,11 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 	switch {
 	case anyRunning:
 		out.Status = api.CodeScanStatusPending
-		if options.waitTimedOut {
-			out.WaitTimedOut = true
-			out.Message = "scan wait timed out; scans continue in the background. Wait with a scan_done condition, then pass this exact scan_ids array to scan_summary or scan_query. Do not re-run scan_pack for the same scope."
-		} else {
-			out.Message = "scan enqueued; wait with a scan_done condition parks until it finishes, then pass this exact scan_ids array to scan_summary or scan_query for a cross-engine aggregate. Do not re-run scan_pack for the same scope."
-		}
+		out.WaitTimedOut = options.waitTimedOut
 	case anyFailed:
 		out.Status = api.CodeScanStatusFailed
-		out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
 	default:
 		out.Status = api.CodeScanStatusComplete
-		out.Message = finishedPackCompleteMessage(out, packHasIncompleteCoverage(perScan), len(scanIDs))
 	}
 	return out, nil
 }
@@ -603,7 +546,8 @@ func scanPackIdentity(scanIDs []string) string {
 	return fmt.Sprintf("pack:%x", hash[:8])
 }
 
-func encodeScanPackResult(out ScanPackToolResult) (string, error) {
+func encodeScanPackResult(ctx context.Context, out ScanPackToolResult, options ReceiptOptions) (string, error) {
+	out.Message = out.guidance(ctx, options.full)
 	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", err
