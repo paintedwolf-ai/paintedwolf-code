@@ -550,7 +550,7 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 	seenJobs := map[string]bool{}
 	for i := range 5 {
 		opID := fmt.Sprintf("instruct_worker:coord:call-%d", i+1)
-		kind, raw, ok, err := f.records.Operation(ctx, f.coord, opID)
+		kind, raw, ok, err := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: opID})
 		testutil.FailErr(t, "read operation "+opID, err)
 		if !ok || kind != "admit_round" {
 			t.Fatalf("operation %s = (ok=%v, kind=%q), want admit_round", opID, ok, kind)
@@ -652,7 +652,7 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 	if len(w2Rounds) != 2 {
 		t.Fatalf("failed affordance read created an unobserved round on w2: rounds=%d, want 2", len(w2Rounds))
 	}
-	if _, _, exists, err := f.records.Operation(ctx, f.coord, "instruct_worker:coord:call-unreadable"); err != nil || exists {
+	if _, _, exists, err := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: "instruct_worker:coord:call-unreadable"}); err != nil || exists {
 		t.Fatalf("unreadable call must not record a worker operation: exists=%v err=%v", exists, err)
 	}
 }
