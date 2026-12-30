@@ -62,6 +62,7 @@ type Publication interface {
 
 type Plans interface {
 	ResolvePlanForStart(context.Context, api.StartWorkflowRunRequest, string, string, string, string, string) (string, error)
+	ConsumePendingPlanForStart(context.Context, string, string)
 	SyncTranscriptForRun(context.Context, *api.WorkflowRun, bool) error
 }
 type Approvals interface {
