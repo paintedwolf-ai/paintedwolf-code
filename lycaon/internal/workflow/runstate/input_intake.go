@@ -79,7 +79,7 @@ func LatchIntakeKey(vars map[string]any, key string) (map[string]any, error) {
 
 func SetIntakeDecision(vars map[string]any, key, choice string) map[string]any {
 	vars = SetHostVar(vars, "intake."+key, choice)
-	return SetDecisionChoice(vars, key, choice, "")
+	return SetDecisionChoice(vars, key, choice)
 }
 
 func ApplyIntakeResponse(vars map[string]any, def workflowdef.PhaseDef, phaseID, response string) (map[string]any, error) {

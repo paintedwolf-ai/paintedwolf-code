@@ -76,7 +76,7 @@ func StampHitlConsulted(vars map[string]any, currentPhase string) map[string]any
 	return vars
 }
 
-func SetDecisionChoice(vars map[string]any, phaseID, choice, comment string) map[string]any {
+func SetDecisionChoice(vars map[string]any, phaseID, choice string) map[string]any {
 	vars = CloneVars(vars)
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
@@ -88,7 +88,6 @@ func SetDecisionChoice(vars map[string]any, phaseID, choice, comment string) map
 		entry = map[string]any{}
 	}
 	entry["choice"] = choice
-	entry["comment"] = strings.TrimSpace(comment)
 	entry["pending"] = false
 	bucket[phaseID] = entry
 	return vars
@@ -230,6 +229,9 @@ func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	}
 	vars = CloneVars(vars)
 	vars[marker] = true
+	if messageID != "" {
+		vars[announcementMessageIDVar(phaseID)] = messageID
+	}
 	return vars, &msg
 }
 
@@ -264,6 +266,10 @@ func PhaseEntryStatus(vars map[string]any) PhaseEntryGate {
 // PhaseEntryAllowedForVars reports whether a run may begin or run phase work.
 func PhaseEntryAllowedForVars(vars map[string]any) bool {
 	return PhaseEntryStatus(vars) == PhaseEntryAllowed
+}
+
+func announcementMessageIDVar(phaseID string) string {
+	return "feedback_announced_message_id:" + phaseID
 }
 
 func RequestPhaseActive(vars map[string]any) bool {

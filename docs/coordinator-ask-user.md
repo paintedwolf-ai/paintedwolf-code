@@ -48,7 +48,7 @@ A run executing under an inherited Blueprint approval may not ask at all, and th
 
 ## Answer channel
 
-The host gives a text or choice answer to the model in a message of its own with the identity and purpose of the request; it is not a message the person typed. Den may make submission feel like a reply, but it submits the request's identity instead of asking the host to infer that later prose is an answer. That makes retries idempotent and leaves everything the model has read as it was sent. A question that a rewind removed takes its answer with it. The message carries option ids or text and the answer time; the coordinator branches on ids and treats free text as user-authority content.
+The host gives a text or choice answer to the model in a message of its own with the identity and purpose of the request; it is not a message the person typed. Den may make submission feel like a reply, but it submits the request's identity instead of asking the host to infer that later prose is an answer. That makes retries idempotent and leaves everything the model has read as it was sent. A question that a rewind removed takes its answer with it. An answer to a question that a workflow asks takes the same way and names the question, because the model did not ask it. The message carries option ids or text and the answer time; the coordinator branches on ids and treats free text as user-authority content.
 
 ### Protected secret responses
 
@@ -58,7 +58,7 @@ A secret answer never becomes ordinary feedback. Den sends the raw value to a de
 
 - One admitted ask creates one durable request and one deterministic transcript projection.
 - The coordinator parks immediately after admission.
-- Text and choice answers return through the original tool call; a secret answer returns only its managed reference.
+- Text and choice answers reach the model in a message of their own, whole and once; a secret answer brings only its managed reference.
 - Raw secret values never enter feedback, workflow variables, events, transcripts or tool results.
 - Workers relay human dependencies through the coordinator, and an inherited Blueprint approval forbids the ask.
 - Artifacts select review, compare is explicit, and review and compare choices are host-composed.

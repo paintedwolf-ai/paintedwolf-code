@@ -17,10 +17,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AskUserAnswerBody is what the model reads as the answer to its ask_user call.
+// AskUserAnswerBody is what the model reads as a person's answer. Prompt is the
+// question of a workflow, which no call of the model holds.
 type AskUserAnswerBody struct {
 	Status   string   `json:"status"`
 	PhaseID  string   `json:"phase_id"`
+	Prompt   string   `json:"prompt,omitempty"`
 	Response string   `json:"response"`
 	Variable string   `json:"variable,omitempty"`
 	Usage    string   `json:"usage,omitempty"`
@@ -45,7 +47,7 @@ func (a *answeredAsks) add(sessionID string, ask runstate.CoordinatorAsk) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	asks, read := a.chats[sessionID]
-	if read && !slices.ContainsFunc(asks, func(known runstate.CoordinatorAsk) bool { return known.RunID == ask.RunID && known.ID == ask.ID }) {
+	if read && !slices.ContainsFunc(asks, func(known runstate.CoordinatorAsk) bool { return answerMessageID(known) == answerMessageID(ask) }) {
 		a.chats[sessionID] = append(asks, ask)
 	}
 }
@@ -106,25 +108,35 @@ func (m *Asks) answeredInRuns(ctx context.Context, sessionID string) ([]runstate
 			if err != nil {
 				return nil, fmt.Errorf("read answers of workflow run %s: %w", run.ID, err)
 			}
-			asks = append(asks, runstate.AnsweredCoordinatorAsks(vars)...)
+			asks = append(asks, runstate.AnsweredAsks(vars)...)
 		}
 		if cursor = page.NextCursor; cursor == "" {
 			break
 		}
 	}
-	asks = slices.DeleteFunc(asks, func(ask runstate.CoordinatorAsk) bool { return ask.ToolCallID == "" })
 	slices.SortStableFunc(asks, func(a, b runstate.CoordinatorAsk) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return asks, nil
 }
 
-// answerWaits reports whether the chat still holds the question and the model
-// has no answer to it: neither in a message of its own, nor in a call's result
-// that was recorded with it.
+// answerWaits reports whether the chat still holds the question, as the card of
+// a workflow or the call of the model, and the model has no answer to it:
+// neither in a message of its own nor in a call's result recorded with it.
 func (m *Asks) answerWaits(ctx context.Context, sessionID string, ask runstate.CoordinatorAsk) (bool, error) {
 	if _, err := m.TranscriptStore.GetMessage(ctx, sessionID, answerMessageID(ask)); err == nil {
 		return false, nil
 	} else if !errors.Is(err, store.ErrMessageNotFound) {
 		return false, err
+	}
+	if ask.ToolCallID == "" {
+		cardID := ask.CardMessageID
+		if cardID == "" {
+			cardID = runstate.AnnouncementMessageID(ask.RunID, ask.ID)
+		}
+		_, err := m.TranscriptStore.GetMessage(ctx, sessionID, cardID)
+		if errors.Is(err, store.ErrMessageNotFound) {
+			return false, nil
+		}
+		return err == nil, err
 	}
 	id, err := m.TranscriptStore.ToolResultMessageID(ctx, sessionID, ask.ToolCallID)
 	if errors.Is(err, store.ErrMessageNotFound) {
@@ -143,7 +155,12 @@ func (m *Asks) answerWaits(ctx context.Context, sessionID string, ask runstate.C
 }
 
 func answerMessageID(ask runstate.CoordinatorAsk) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("ask-answer:"+ask.RunID+":"+ask.ID)).String()
+	key := "ask-answer:" + ask.RunID + ":" + ask.ID
+	if ask.ToolCallID == "" {
+		// A phase that is entered again asks again under the same ID.
+		key += ":" + ask.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
 func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
@@ -151,6 +168,9 @@ func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
 		Status: string(runstate.CoordinatorAskAnswered), PhaseID: ask.ID, Response: ask.Response, Variable: ask.SecretVariable,
 		Choices: append([]string(nil), ask.Choices...), ResponseType: ask.AnswerType,
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy, OffMenu: answeredAskOffMenu(ask),
+	}
+	if ask.ToolCallID == "" {
+		body.Prompt = ask.Prompt
 	}
 	if ask.SecretVariable != "" {
 		body.Usage = secretcap.Usage(ask.SecretVariable, nil).AnyTool
