@@ -7,11 +7,26 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/fssync"
+	"golang.org/x/sys/unix"
 )
 
 // fsyncFD flushes a held descriptor under the process durability policy.
 func fsyncFD(fd int) error {
-	return fssync.FD(fd)
+	err := fssync.FD(fd)
+	if !errors.Is(err, unix.EBADF) {
+		return err
+	}
+	// Traversal descriptors (O_PATH / O_SEARCH) cannot be fsynced directly;
+	// reopen "." read-only when the directory allows reading.
+	rfd, openErr := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if openErr != nil {
+		if errors.Is(openErr, unix.EACCES) || errors.Is(openErr, unix.EPERM) {
+			return nil
+		}
+		return openErr
+	}
+	defer func() { _ = unix.Close(rfd) }()
+	return fssync.FD(rfd)
 }
 
 // SyncDirectory flushes a staged directory after its children have been written.
