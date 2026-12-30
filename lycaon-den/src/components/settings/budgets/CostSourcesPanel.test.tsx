@@ -293,7 +293,7 @@ describe("CostSourcesPanel", () => {
 
       await waitFor(() => {
         const list = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
-        expect(list.some((n) => (n.detail ?? n.title).includes("save failed after leaving"))).toBe(true);
+        expect(list.some((n) => (n.message || n.title).includes("save failed after leaving"))).toBe(true);
       });
       expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
     } finally {

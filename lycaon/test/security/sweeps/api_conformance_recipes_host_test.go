@@ -1183,7 +1183,7 @@ func hostRecipeCancelProjectRemoval(ctx context.Context, s *conformanceSweep, _ 
 	if err != nil {
 		return successInputs{}, err
 	}
-	release, err := s.host.Server.Project.Removal.MutationGate.BeginRuntime(projectID)
+	release, err := s.host.Server.Admin.Project.Removal.MutationGate.BeginRuntime(projectID)
 	if err != nil {
 		return successInputs{}, err
 	}
