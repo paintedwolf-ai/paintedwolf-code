@@ -3,6 +3,7 @@ package repoinfo
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -106,7 +107,12 @@ func summarizeBrief(full *Brief) *Brief {
 	}
 	out := cloneBrief(full)
 	if len(out.Layout.Files) > 0 {
-		out.Layout = api.RepoLayout{TopLevel: layoutTopLevelNames(out.Layout)}
+		names := layoutTopLevelNames(out.Layout)
+		if out.FileCount >= 1 && out.FileCount <= packboard.TinyMaxFiles {
+			out.Layout = api.RepoLayout{Files: names}
+		} else {
+			out.Layout = api.RepoLayout{TopLevel: names}
+		}
 	}
 	if len(out.Languages) > 3 {
 		out.Languages = out.Languages[:3]
@@ -131,6 +137,7 @@ func layoutTopLevelNames(layout api.RepoLayout) []string {
 	for name := range seen {
 		out = append(out, name)
 	}
+	slices.Sort(out)
 	if len(out) > 8 {
 		out = out[:8]
 	}
