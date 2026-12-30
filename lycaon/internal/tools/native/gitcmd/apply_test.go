@@ -654,3 +654,131 @@ func TestApplyIndexRefusesConflictedPathBeforeWritingWorkTree(t *testing.T) {
 		t.Fatalf("worktree c.txt was modified before refusing conflicted path: got %q, want %q", got, "base\n")
 	}
 }
+
+func TestApplyIndexFileFolderReplacementAndForeignStage(t *testing.T) {
+	t.Parallel()
+	t.Run("new_file_replaces_tracked_folder", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("d/a", "nested\n")
+		h.git("add", "--", "d/a")
+		testutil.FailErr(t, "remove worktree d", os.RemoveAll(filepath.Join(h.root, "d")))
+
+		var indexChanges []tools.FileChange
+		h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+			for _, ch := range changes {
+				if ch.Preview.Target == tools.FileChangeTargetIndex {
+					indexChanges = append(indexChanges, ch)
+				}
+			}
+			return nil
+		}
+		patch := "diff --git a/d b/d\nnew file mode 100644\n--- /dev/null\n+++ b/d\n@@ -0,0 +1 @@\n+file-at-d\n"
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		testutil.FailErr(t, "git apply --index file replacing folder", r.err)
+		if r.result.Status != 0 {
+			t.Fatalf("status=%d stderr=%q", r.result.Status, r.stderr)
+		}
+		if h.read("d") != "file-at-d\n" {
+			t.Fatalf("worktree d = %q, want file-at-d\\n", h.read("d"))
+		}
+		if got := h.git("show", ":d"); got != "file-at-d\n" {
+			t.Fatalf("index :d = %q, want file-at-d\\n", got)
+		}
+		if rem := h.git("ls-files", "--", "d/a"); rem != "" {
+			t.Fatalf("d/a still in index: %q", rem)
+		}
+		sawVanished := false
+		for _, ch := range indexChanges {
+			if filepath.ToSlash(ch.Preview.Path) == "d/a" || strings.HasSuffix(filepath.ToSlash(ch.Path), "/d/a") {
+				if ch.Preview.Operation == "delete" {
+					sawVanished = true
+				}
+			}
+		}
+		if !sawVanished {
+			t.Fatalf("vanished d/a not shown for approval: %+v", indexChanges)
+		}
+	})
+
+	t.Run("new_child_replaces_tracked_file", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("d", "tracked-file\n")
+		h.git("add", "--", "d")
+		testutil.FailErr(t, "remove worktree file d", os.Remove(filepath.Join(h.root, "d")))
+		testutil.FailErr(t, "mkdir worktree d", os.MkdirAll(filepath.Join(h.root, "d"), 0o755))
+
+		var indexChanges []tools.FileChange
+		h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+			for _, ch := range changes {
+				if ch.Preview.Target == tools.FileChangeTargetIndex {
+					indexChanges = append(indexChanges, ch)
+				}
+			}
+			return nil
+		}
+		patch := "diff --git a/d/a b/d/a\nnew file mode 100644\n--- /dev/null\n+++ b/d/a\n@@ -0,0 +1 @@\n+child-at-d-a\n"
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		testutil.FailErr(t, "git apply --index child replacing file", r.err)
+		if r.result.Status != 0 {
+			t.Fatalf("status=%d stderr=%q", r.result.Status, r.stderr)
+		}
+		if h.read("d/a") != "child-at-d-a\n" {
+			t.Fatalf("worktree d/a = %q, want child-at-d-a\\n", h.read("d/a"))
+		}
+		if got := h.git("show", ":d/a"); got != "child-at-d-a\n" {
+			t.Fatalf("index :d/a = %q, want child-at-d-a\\n", got)
+		}
+		if rem := h.git("ls-files", "--", "d"); strings.Contains(rem, "\nd\n") || rem == "d\n" {
+			t.Fatalf("old parent file d still in index: %q", rem)
+		}
+		sawVanished := false
+		for _, ch := range indexChanges {
+			if filepath.ToSlash(ch.Preview.Path) == "d" || strings.HasSuffix(filepath.ToSlash(ch.Path), "/d") {
+				if ch.Preview.Operation == "delete" {
+					sawVanished = true
+				}
+			}
+		}
+		if !sawVanished {
+			t.Fatalf("vanished parent file d not shown for approval: %+v", indexChanges)
+		}
+	})
+
+	t.Run("foreign_stage_between_read_and_stage_reports_next_step", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("e.txt", "base\n")
+		h.git("add", "--", "e.txt")
+
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "e.txt", "foreign-staged-apply\n")
+			}
+			return nil
+		}
+		patch := "diff --git a/e.txt b/e.txt\n--- a/e.txt\n+++ b/e.txt\n@@ -1 +1 @@\n-base\n+patched\n"
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		if r.err == nil && r.result.Status == 0 {
+			t.Fatalf("git apply --index succeeded over foreign staged change: stderr=%q", r.stderr)
+		}
+		if got := h.git("show", ":e.txt"); got != "foreign-staged-apply\n" {
+			t.Fatalf("foreign staged e.txt lost: got %q", got)
+		}
+		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr = %q, want working-tree-written warning", r.stderr)
+		}
+		if !strings.Contains(r.stderr, "git add") || !strings.Contains(r.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want next-step guidance naming git add / git restore", r.stderr)
+		}
+	})
+}

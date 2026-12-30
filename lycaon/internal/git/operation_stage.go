@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -184,7 +185,7 @@ func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir stri
 		Mode:     0o600,
 	}); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return nil, 1, fmt.Errorf("unable to lock git index: %s already exists; another Git command is running or was interrupted: %w", lockPath, err)
+			return nil, 1, fmt.Errorf("unable to lock git index: %s already exists; another Git command is running or was interrupted — wait for it to finish, or remove %s when no Git process is running: %w", lockPath, lockPath, err)
 		}
 		return nil, 1, fmt.Errorf("lock git index %s: %w", lockPath, err)
 	}
@@ -253,6 +254,49 @@ func resolveGitIndexPath(ctx context.Context, dir string, opts gitexec.Opts) (st
 		return filepath.Clean(rel), nil
 	}
 	return filepath.Join(dir, rel), nil
+}
+
+// ReadStageScope reads every index record in the stage scope of paths: each
+// exact path, every entry below it, and every ancestor file that a stage of
+// paths would displace. Callers capture this slice when computing their stage
+// request and pass it verbatim as OperationRequest.ExpectedEntries.
+func ReadStageScope(ctx context.Context, root string, paths ...string) ([]ExpectedIndexEntry, error) {
+	if len(paths) == 0 {
+		return []ExpectedIndexEntry{}, nil
+	}
+	idx, err := readStageScopeIndex(ctx, root, hermeticOpts(0), paths)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ExpectedIndexEntry, 0, len(idx))
+	for k, v := range idx {
+		out = append(out, ExpectedIndexEntry{
+			Path:     k.path,
+			Stage:    k.stage,
+			Mode:     operationIndexModeString(v.mode),
+			ObjectID: v.oid,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Stage < out[j].Stage
+	})
+	return out, nil
+}
+
+func operationIndexModeString(mode os.FileMode) string {
+	switch {
+	case mode&os.ModeSymlink != 0:
+		return "120000"
+	case mode&os.ModeDir != 0:
+		return "160000"
+	case mode&0o111 != 0:
+		return "100755"
+	default:
+		return "100644"
+	}
 }
 
 func readStageScopeIndex(ctx context.Context, dir string, opts gitexec.Opts, paths []string) (operationIndex, error) {

@@ -505,3 +505,116 @@ func TestRemoveRefusesAFileThatChangedDuringReview(t *testing.T) {
 		})
 	}
 }
+
+func TestMoveOntoTrackedFolderShowsVanishedIndexEntriesForApproval(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	h.write("src.txt", "moved-body\n")
+	h.write("t/x", "vanishing-body\n")
+	h.git("add", "--", "src.txt", "t/x")
+	// Remove t/ from the working tree while t/x remains tracked in the index.
+	testutil.FailErr(t, "remove worktree t", os.RemoveAll(filepath.Join(h.root, "t")))
+
+	var indexChanges []tools.FileChange
+	h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, ch := range changes {
+			if ch.Preview.Target == tools.FileChangeTargetIndex {
+				indexChanges = append(indexChanges, ch)
+			}
+		}
+		return nil
+	}
+
+	got := h.exec("git", "mv", "--", "src.txt", "t")
+	testutil.FailErr(t, "git mv onto tracked folder", got.err)
+	if got.result.Status != 0 {
+		t.Fatalf("git mv status=%d stderr=%q", got.result.Status, got.stderr)
+	}
+	if h.read("t") != "moved-body\n" {
+		t.Fatalf("worktree t = %q, want moved-body\\n", h.read("t"))
+	}
+	if gotIdx := h.git("show", ":t"); gotIdx != "moved-body\n" {
+		t.Fatalf("index :t = %q, want moved-body\\n", gotIdx)
+	}
+	if rem := h.git("ls-files", "--", "t/x"); rem != "" {
+		t.Fatalf("t/x still in index: %q", rem)
+	}
+	sawVanished := false
+	for _, ch := range indexChanges {
+		if filepath.ToSlash(ch.Preview.Path) == "t/x" || strings.HasSuffix(filepath.ToSlash(ch.Path), "/t/x") {
+			if ch.Preview.Operation == "delete" {
+				sawVanished = true
+			}
+		}
+	}
+	if !sawVanished {
+		t.Fatalf("vanished index entry t/x was not shown as delete in FileChangeReview: %+v", indexChanges)
+	}
+}
+
+func TestMoveAndRemoveRefuseForeignIndexChangeBetweenReadAndStage(t *testing.T) {
+	t.Parallel()
+	t.Run("mv", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("mvsrc.txt", "original\n")
+		h.git("add", "--", "mvsrc.txt")
+		h.git("commit", "-q", "-m", "add mvsrc")
+
+		// Let the worktree move review (call 1) succeed; stage a foreign change
+		// during the index stage review (call 2), after the worktree move landed.
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "mvsrc.txt", "foreign-staged-mv\n")
+			}
+			return nil
+		}
+		got := h.exec("git", "mv", "--", "mvsrc.txt", "mvdst.txt")
+		if got.err == nil && got.result.Status == 0 {
+			t.Fatalf("git mv succeeded over foreign staged change: stdout=%q stderr=%q", got.stdout, got.stderr)
+		}
+		if gotIdx := h.git("show", ":mvsrc.txt"); gotIdx != "foreign-staged-mv\n" {
+			t.Fatalf("foreign staged mvsrc.txt lost: got %q", gotIdx)
+		}
+		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)
+		}
+		if !strings.Contains(got.stderr, "git add") || !strings.Contains(got.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want next-step guidance naming git add / git restore", got.stderr)
+		}
+	})
+
+	t.Run("rm", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("rmsrc.txt", "original\n")
+		h.git("add", "--", "rmsrc.txt")
+		h.git("commit", "-q", "-m", "add rmsrc")
+
+		// Let the worktree delete review (call 1) succeed; stage a foreign change
+		// during the index stage review (call 2), after the worktree delete landed.
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "rmsrc.txt", "foreign-staged-rm\n")
+			}
+			return nil
+		}
+		got := h.exec("git", "rm", "--", "rmsrc.txt")
+		if got.err == nil && got.result.Status == 0 {
+			t.Fatalf("git rm succeeded over foreign staged change: stdout=%q stderr=%q", got.stdout, got.stderr)
+		}
+		if gotIdx := h.git("show", ":rmsrc.txt"); gotIdx != "foreign-staged-rm\n" {
+			t.Fatalf("foreign staged rmsrc.txt lost: got %q", gotIdx)
+		}
+		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)
+		}
+		if !strings.Contains(got.stderr, "git add") || !strings.Contains(got.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want next-step guidance naming git add / git restore", got.stderr)
+		}
+	})
+}
