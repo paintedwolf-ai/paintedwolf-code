@@ -35,18 +35,28 @@ func publishSourceRequest(hub events.ReplayHub, request fileops.Request) {
 
 type sourceRequestProjectKey struct{}
 
-// DurableHandler returns the journaled HTTP handler for a durable source
-// operation ID, using the same operation-to-handler mapping as retry dispatch.
-func (s *Mutations) DurableHandler(operationID string) http.HandlerFunc {
-	operation, handler, ok := s.sourceRequestOperation(operationID)
-	if !ok {
-		panic(fmt.Sprintf("sourceapi: operation %q is not a durable source operation", operationID))
-	}
-	return s.SourceRequestHandler(operation, handler)
+type durableSourceOperation struct {
+	operation Operation
+	handler   http.HandlerFunc
 }
 
+// SourceRequestHandler wraps a durable source mutation handler for HTTP
+// registration and records the operation-to-handler mapping for retry dispatch.
 func (s *Mutations) SourceRequestHandler(operation Operation, next http.HandlerFunc) http.HandlerFunc {
+	s.registerDurableOperation(operation, next)
 	return func(w http.ResponseWriter, r *http.Request) { s.startSourceRequest(w, r, operation, next, false) }
+}
+
+func (s *Mutations) registerDurableOperation(operation Operation, handler http.HandlerFunc) {
+	if operation.ID == "" || handler == nil {
+		panic("sourceapi: durable source operation requires an operation ID and handler")
+	}
+	s.durableMu.Lock()
+	defer s.durableMu.Unlock()
+	if s.durableHandlers == nil {
+		s.durableHandlers = make(map[string]durableSourceOperation)
+	}
+	s.durableHandlers[operation.ID] = durableSourceOperation{operation: operation, handler: handler}
 }
 
 func (s *Mutations) startSourceRequest(w http.ResponseWriter, r *http.Request, operation Operation, next http.HandlerFunc, retry bool) {
@@ -264,22 +274,13 @@ func (w *sourceResponse) Write(body []byte) (int, error) {
 }
 
 func (s *Mutations) sourceRequestOperation(id string) (Operation, http.HandlerFunc, bool) {
-	switch id {
-	case s.operations.DeleteProjectSource.ID:
-		return s.operations.DeleteProjectSource, s.HandleDeleteProjectSource, true
-	case s.operations.RenameProjectSource.ID:
-		return s.operations.RenameProjectSource, s.HandleRenameProjectSource, true
-	case s.operations.CopyProjectSource.ID:
-		return s.operations.CopyProjectSource, s.HandleCopyProjectSource, true
-	case s.operations.CreateProjectSourceEntry.ID:
-		return s.operations.CreateProjectSourceEntry, s.HandleCreateProjectSourceEntry, true
-	case s.operations.UndoProjectSourceHistory.ID:
-		return s.operations.UndoProjectSourceHistory, s.HandleUndoProjectSourceHistory, true
-	case s.operations.RedoProjectSourceHistory.ID:
-		return s.operations.RedoProjectSourceHistory, s.HandleRedoProjectSourceHistory, true
-	default:
+	s.durableMu.RLock()
+	entry, ok := s.durableHandlers[id]
+	s.durableMu.RUnlock()
+	if !ok {
 		return Operation{}, nil, false
 	}
+	return entry.operation, entry.handler, true
 }
 
 func (s *Mutations) writeSourceRequestError(w http.ResponseWriter, r *http.Request, err error) {
