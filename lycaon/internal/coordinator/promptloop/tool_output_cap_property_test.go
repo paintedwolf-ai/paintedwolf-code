@@ -227,21 +227,28 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 					raw += "\n"
 				}
 				got := loop.Batch.fitToolOutput(t.Context(), sess, "command", map[string]any{}, raw, true, toolOutputFraming{frameSource: frameSource})
+				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), raw) {
+					t.Fatal("raw result not preserved in spill")
+				}
+				if delta <= 128 {
+					if got.reject == nil || got.reject.Code != policycode.ToolResultTooLarge {
+						t.Fatal("accepted a result without room for its complete spill notice")
+					}
+					return
+				}
 				if got.reject != nil {
 					t.Fatalf("unexpected reject at cap=%d: %+v", maxCap, got.reject)
 				}
 				run := toolInvocation{content: got.content, facts: got.facts}
 				msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-1", Name: "command"}, "asst-1", api.MessageOriginRetrieval, &run)
+				run.presentation(msg.Origin, "command").frame(&msg)
 				if !utf8.ValidString(msg.Content) {
 					t.Fatalf("emitted framed content is invalid UTF-8")
 				}
-				if len(msg.Content) > maxCap {
+				if len(msg.Content)+len(run.facts.HostNote) > maxCap {
 					t.Fatalf("emitted framed content len=%d exceeds cap=%d (overhead=%d)", len(msg.Content), maxCap, overhead)
 				}
 				assertValidClosedDatamarkFrame(t, msg.Content)
-				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), raw) {
-					t.Fatalf("full raw payload was not preserved in spill artifact")
-				}
 			})
 		}
 	}
@@ -263,7 +270,8 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 		}
 		run := toolInvocation{content: got.content, facts: got.facts}
 		msg := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, api.ToolCall{ID: "tc-2", Name: "command"}, "asst-2", api.MessageOriginRetrieval, &run)
-		if len(msg.Content) > maxCap {
+		run.presentation(msg.Origin, "command").frame(&msg)
+		if len(msg.Content)+len(run.facts.HostNote) > maxCap {
 			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
 		}
 		assertValidClosedDatamarkFrame(t, msg.Content)
@@ -494,6 +502,7 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		msg.Content = tagged
 		msg.ToolResult.Content = tagged
 		msg.EvidenceHandles = []string{"command#9999"}
+		testutil.FailErr(t, "finalize command result", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, tc.Name, &msg, run.facts.HostNote))
 		gotBytes := toolWireProjectionBytes(msg)
 		if gotBytes > capBytes {
 			t.Fatalf("cap=%d projected wire bytes = %d exceeds cap", capBytes, gotBytes)
@@ -714,7 +723,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 				saved = body
 				return "read#1", body, nil
 			}
-			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.facts.HostNote, nil))
+			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.presentation(msg.Origin, call.Name), nil))
 			prefix := "[read#1]\n" + saved
 			notes, ok := strings.CutPrefix(msg.Content, prefix)
 			if !ok || notes != run.facts.HostNote || !strings.Contains(notes, pending) || !result.Facts.RenderedCode(policycode.RepoMapEmpty) ||

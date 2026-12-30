@@ -161,10 +161,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	toolCtx tools.ToolContext,
 	run *toolInvocation,
 ) (singleToolOutcome, bool) {
-	frameSource := ""
-	if toolOrigin.IsExternallyAuthored() {
-		frameSource = retrievalSourceLabel(tc.Name, run.captures.retrievedFrom)
-	}
+	frameSource := run.presentation(toolOrigin, tc.Name).source
 	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
 	if tooloutput.IsOverlayPromoteTool(tc.Name) {
 		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
@@ -182,6 +179,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	probe.Deps.DesignateProjectCover = nil
 	measureProjected := func(candidate toolInvocation) int {
 		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
+		candidate.presentation(toolOrigin, tc.Name).frame(&probeMsg)
 		if probeMsg.ToolResult != nil {
 			status := api.InvocationStatusCompleted
 			if candidate.facts.Resolution() == api.ToolResultOutcomeRejected {

@@ -30,7 +30,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.hostNote, st); err != nil {
+	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, st); err != nil {
 		return history, err
 	}
 	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
@@ -52,19 +52,20 @@ func (l *toolBatch) enrichToolRow(
 	stored *api.Message,
 	transient **api.Message,
 	handleEligible bool,
-	hostNote string,
+	view toolPresentation,
 	st *promptLoopTurnState,
 ) error {
-	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible); err != nil {
+	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view); err != nil {
 		return err
 	}
 	st.stateDeliveryCoverage(stored)
 	l.compactToolWireOnCommit(ctx, sess, toolName, stored)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, hostNote); err != nil {
+	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, view.note); err != nil {
 		return err
 	}
 	if transient != nil && *transient != nil {
-		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, hostNote); err != nil {
+		view.frame(*transient)
+		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, view.note); err != nil {
 			return err
 		}
 	}
@@ -159,7 +160,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
 	commit.st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.hostNote, commit.st); err != nil {
+	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, commit.st); err != nil {
 		return err
 	}
 	rows, transients := []api.Message{stored}, []*api.Message{transient}
@@ -221,7 +222,7 @@ func stampCommitOrderTS(msg *api.Message, last *time.Time) {
 }
 
 // tagToolHandleOnCommit persists the evidence record and stamps the host handle on the tool result.
-func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool) error {
+func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, view toolPresentation) error {
 	if msg == nil {
 		return nil
 	}
@@ -229,6 +230,7 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 		return l.tagProgramObservation(ctx, sessionID, toolName, msg)
 	}
 	if !eligible {
+		view.frame(msg)
 		return nil
 	}
 	content := msg.Content
@@ -250,15 +252,18 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 	}
 	content = patchedContent
 	if handle == "" {
+		view.frame(msg)
 		return nil
 	}
 	// Re-stamp artifact_id after evidence rewrites the JSON.
 	if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
 		content = visual.StampArtifactID(content, msg.ToolResult.Visual.ID)
 	}
-	msg.Content = guidance.PrependHandleTag(content, handle)
+	msg.Content = content
+	view.frame(msg)
+	msg.Content = guidance.PrependHandleTag(msg.Content, handle)
 	if msg.ToolResult != nil {
-		msg.ToolResult.Content = guidance.PrependHandleTag(content, handle)
+		msg.ToolResult.Content = msg.Content
 		if msg.ToolResult.Visual != nil {
 			msg.ToolResult.Visual.EvidenceHandle = handle
 		}

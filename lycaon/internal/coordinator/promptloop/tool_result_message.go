@@ -28,6 +28,30 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// toolPresentation keeps host additions out of the tool body until delivery.
+type toolPresentation struct {
+	note   string
+	source string
+}
+
+func (run toolInvocation) presentation(origin api.MessageOrigin, tool string) toolPresentation {
+	view := toolPresentation{note: run.facts.HostNote}
+	if origin.IsExternallyAuthored() {
+		view.source = retrievalSourceLabel(tool, run.captures.retrievedFrom)
+	}
+	return view
+}
+
+func (view toolPresentation) frame(msg *api.Message) {
+	if msg == nil || view.source == "" || datamark.Framed(msg.Content) {
+		return
+	}
+	msg.Content = datamark.Frame(view.source, msg.Content, time.Now().UTC())
+	if msg.ToolResult != nil {
+		msg.ToolResult.Content = msg.Content
+	}
+}
+
 func (l *toolInvocations) composeToolResultMessage(
 	ctx context.Context,
 	sess *api.Session,
@@ -59,11 +83,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		}
 		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, rootSessionID, sessionID, call.Name, run.content, result, run.captures)
 	}
-	// Metadata can rewrite content, so provenance framing comes last.
 	content := run.content
-	if origin.IsExternallyAuthored() && !datamark.Framed(content) {
-		content = datamark.Frame(retrievalSourceLabel(call.Name, run.captures.retrievedFrom), content, time.Now().UTC())
-	}
 	if result != nil {
 		result.Content = content
 	}
