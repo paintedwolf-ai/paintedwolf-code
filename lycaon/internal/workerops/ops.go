@@ -371,25 +371,43 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		}
 	}
 	// The lane carried earlier pending changes into this result; they wait with it.
+	items := make([]workerrecords.ChangeItem, 0, len(carried)+1)
+	jobIDs := make([]string, 0, len(carried)+1)
 	for _, r := range carried {
-		if _, err := s.shelveOne(ctx, actor, workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID}, r.ResultID, r.JobID, reason); err != nil {
-			return workerrecords.Disposition{}, err
+		carriedOp := workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID}
+		items = append(items, workerrecords.ChangeItem{
+			Op:       carriedOp,
+			ResultID: r.ResultID,
+			Change: workerrecords.Change{
+				State:              workerrecords.ChangeShelved,
+				ShelveReason:       reason,
+				AccountOperationID: carriedOp.ID + ":account",
+			},
+		})
+		if r.JobID != "" {
+			jobIDs = append(jobIDs, r.JobID)
 		}
 	}
-	return s.shelveOne(ctx, actor, op, ref.ResultID, ref.JobID, reason)
-}
-
-func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{
-		State:              workerrecords.ChangeShelved,
-		ShelveReason:       reason,
-		AccountOperationID: op.ID + ":account",
+	items = append(items, workerrecords.ChangeItem{
+		Op:       op,
+		ResultID: ref.ResultID,
+		Change: workerrecords.Change{
+			State:              workerrecords.ChangeShelved,
+			ShelveReason:       reason,
+			AccountOperationID: op.ID + ":account",
+		},
 	})
+	if ref.JobID != "" {
+		jobIDs = append(jobIDs, ref.JobID)
+	}
+	dispositions, err := s.Reader.Records.SetChanges(ctx, actor, items)
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
-	s.accounted(actor.SessionID, jobID)
-	return d, nil
+	if s.Accounted != nil && len(jobIDs) > 0 {
+		s.Accounted(actor.SessionID, jobIDs)
+	}
+	return dispositions[len(dispositions)-1], nil
 }
 
 // MaxHistoryRounds bounds how many rounds one worker_history page carries.
