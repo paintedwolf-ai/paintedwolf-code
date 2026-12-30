@@ -749,7 +749,6 @@ describe("ReviewLens", () => {
       const listProjectSourceSeen = vi
         .fn()
         .mockResolvedValueOnce({ files: [seenFile], next_cursor: "cursor-1" })
-        .mockResolvedValueOnce({ files: [], next_cursor: "cursor-1" })
         .mockResolvedValue({ files: [], next_cursor: undefined });
       const withdrawProjectSourcePresentation = vi.fn().mockResolvedValue(undefined);
       render(() => (
