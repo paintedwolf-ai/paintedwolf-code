@@ -48,6 +48,14 @@ describe("generated vocabulary groupings", () => {
     for (const status of Object.keys(vocab.WORKFLOW_RUN_STATUS_GROUPS) as (keyof typeof vocab.WORKFLOW_RUN_STATUS_GROUPS)[]) {
       expect(canArmCatalogWorkflow({ status } as WorkflowRun)).toBe(vocab.isWorkflowRunStatusTerminal(status));
     }
+
+    for (const status of Object.keys(vocab.CHECKPOINT_STATUS_GROUPS) as (keyof typeof vocab.CHECKPOINT_STATUS_GROUPS)[]) {
+      expect(vocab.isCheckpointStatusOpen(status)).not.toBe(vocab.isCheckpointStatusTerminal(status));
+    }
+    for (const unknown of [undefined, "", "__unknown_status__"]) {
+      expect(vocab.isCheckpointStatusOpen(unknown)).toBe(false);
+      expect(vocab.isCheckpointStatusTerminal(unknown)).toBe(false);
+    }
   });
 
   it("keeps exhaustive Den union tables total over every declared member", () => {
