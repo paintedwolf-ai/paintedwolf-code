@@ -112,6 +112,59 @@ class ReplayEval(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "command"):
             replay_eval.score([example], MissingToolEngine(), c, {"command": 10}, None, "consensus", timed=False)
 
+    def test_calibrate_skill_preload_enforces_margin_and_ceiling(self):
+        import calibrate
+        roster = ["alpha", "beta"]
+        # Case 1: top score 3.5 is close to runner-up 3.4 (gap 0.1 < margin 0.3) -> must NOT preload.
+        # Case 2: top score 3.6 leads runner-up 3.0 (gap 0.6 >= margin 0.3) and is relevant -> preloads.
+        skill_rows = [
+            ([3.5, 3.4], set()),        # wrong if preloaded, but blocked by margin 0.3
+            ([3.6, 3.0], {"alpha"}),    # right and passes margin 0.3
+        ]
+        chosen = calibrate.choose_skill_preload_at(roster, skill_rows, margin=0.3, min_precision=0.9)
+        self.assertIsNotNone(chosen)
+        count, thr, precision = chosen
+        self.assertEqual(count, 1)
+        self.assertAlmostEqual(precision, 1.0)
+        self.assertLessEqual(thr, 3.6)
+
+        # Top score above ceiling (4.5 > 4.0) must not preload.
+        chosen_over = calibrate.choose_skill_preload_at(roster, [([4.5, 1.0], {"alpha"})], margin=0.3, min_precision=0.9)
+        self.assertIsNone(chosen_over)
+
+    def test_gguf_export_rejects_unquantized_float_type_change(self):
+        import sys
+        from pathlib import Path
+        custom_dir = str(Path(__file__).resolve().parent / "custom_model")
+        if custom_dir not in sys.path:
+            sys.path.insert(0, custom_dir)
+        import gguf_export
+        before = {
+            "sha256": "a" * 64,
+            "metadata": {"general.architecture": "llama"},
+            "tensors": {"w": {"shape": [4, 4], "type": "GGMLQuantizationType.F16", "sha256": "1" * 64}},
+        }
+        float_only = {
+            "sha256": "b" * 64,
+            "metadata": {"general.architecture": "llama"},
+            "tensors": {"w": {"shape": [4, 4], "type": "GGMLQuantizationType.F32", "sha256": "2" * 64}},
+        }
+        with self.assertRaisesRegex(ValueError, "unquantized"):
+            gguf_export.verify_quantized_tensors(before, float_only)
+        real_quant = {
+            "sha256": "c" * 64,
+            "metadata": {"general.architecture": "llama"},
+            "tensors": {"w": {"shape": [4, 4], "type": "GGMLQuantizationType.Q4_K", "sha256": "3" * 64}},
+        }
+        gguf_export.verify_quantized_tensors(before, real_quant)
+
+    def test_train_multilabel_unlabeled_row_does_not_count_as_correct(self):
+        import train
+        # Zero-weight multi-label row must not contribute to correct or total count.
+        self.assertEqual(train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [0.0, 0.0]), (0, 0))
+        self.assertEqual(train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (1, 1))
+        self.assertEqual(train.score_multilabel_row([-1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

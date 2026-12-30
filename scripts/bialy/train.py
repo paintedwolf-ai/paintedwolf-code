@@ -357,6 +357,14 @@ def batch_loss(logits, b, device):
     return pooled_loss(rows, options)
 
 
+def score_multilabel_row(logits_row, target_row, weight_row):
+    """Return (correct_inc, total_inc) for one multi-label row; unlabeled rows contribute (0, 0)."""
+    labeled = [(logit > 0, target == 1) for logit, target, weight in zip(logits_row, target_row, weight_row) if weight > 0]
+    if not labeled:
+        return 0, 0
+    return (1 if all(pred == truth for pred, truth in labeled) else 0), 1
+
+
 def evaluate(model, loader, device, select):
     """Loss per family (per option for multi families, per row otherwise) and the pooled
     loss over the `select` families, which picks the checkpoint; accuracy per kind, where a multi
@@ -386,8 +394,8 @@ def evaluate(model, loader, device, select):
             turn_options.append(options[turn])
             single = labels >= 0
             turn_labeled += int((turn & (single | (options > 0))).sum().item())
-            n += len(labels)
             if single.any():
+                n += int(single.sum().item())
                 pred = logits[single].argmax(-1)
                 hits = pred == labels[single]
                 correct += hits.sum().item()
@@ -409,7 +417,9 @@ def evaluate(model, loader, device, select):
                     m["fp"] += int(((pred == 1) & (target == 0) & weight).sum())
                     m["fn"] += int(((pred == 0) & (target == 1) & weight).sum())
                     m["tn"] += int(((pred == 0) & (target == 0) & weight).sum())
-                correct += int(((pred == target) & weight).sum() == weight.sum())
+                if weight.any():
+                    n += 1
+                    correct += int(((pred == target) & weight).sum() == weight.sum())
     names = {v: k for k, v in QTYPES.items()}
     by_type = {names[t]: round(c / max(m, 1), 3) for t, (c, m) in per_type.items() if m}
     if within_one[1]:
