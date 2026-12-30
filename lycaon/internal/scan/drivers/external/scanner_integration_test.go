@@ -83,7 +83,39 @@ func TestExternalScannerRunsEverySelectedPath(t *testing.T) {
 			testutil.FailErr(t, "create scan target", err)
 		}
 	}
-	script := filepath.Join(root, "internal", "scan", "testdata", "fake-sarif-scanner.sh")
+	// Target-aware fake scanner: records each invoked target argument and emits
+	// a SARIF finding whose URI names that specific target, so scanning one
+	// path twice instead of both src/a and src/b fails.
+	scriptDir := t.TempDir()
+	invocationsFile := filepath.Join(scriptDir, "invocations.txt")
+	script := filepath.Join(scriptDir, "target-aware-sarif.sh")
+	body := `#!/usr/bin/env bash
+set -euo pipefail
+target="$1"
+printf '%s\n' "$target" >> "` + invocationsFile + `"
+rel="${target#` + projectDir + `/}"
+cat <<EOF
+{
+  "version": "2.1.0",
+  "runs": [{
+    "tool": {"driver": {"name": "targettool", "semanticVersion": "1.0.0"}},
+    "results": [{
+      "ruleId": "target-hit",
+      "level": "error",
+      "message": {"text": "hit in ${rel}"},
+      "locations": [{
+        "physicalLocation": {
+          "artifactLocation": {"uri": "${rel}/finding.go"},
+          "region": {"startLine": 1}
+        }
+      }]
+    }]
+  }]
+}
+EOF
+`
+	testutil.FailErr(t, "write target-aware scanner", os.WriteFile(script, []byte(body), 0o755))
+
 	entry := scancatalog.ScannerEntry{
 		ID: "path-aware", Driver: scancatalog.DriverExternal, Engine: "fake",
 		ScopeKind: string(scancatalog.ScopeSourceDriver), Categories: []string{"sast", "security"},
@@ -98,11 +130,24 @@ func TestExternalScannerRunsEverySelectedPath(t *testing.T) {
 	if result.FindingsCount != 2 || len(result.Findings) != 2 {
 		t.Fatalf("findings = %d/%d want one result per target", result.FindingsCount, len(result.Findings))
 	}
+	seenURIs := map[string]int{}
 	for _, finding := range result.Findings {
 		if finding.Properties == nil || finding.Properties.Lycaon == nil ||
 			finding.Properties.Lycaon.Kind != api.FindingKindSAST {
 			t.Fatalf("finding classification = %#v", finding.Properties)
 		}
+		if len(finding.Locations) > 0 {
+			seenURIs[finding.Locations[0].URI]++
+		}
+	}
+	if seenURIs["src/a/finding.go"] != 1 || seenURIs["src/b/finding.go"] != 1 {
+		t.Fatalf("finding URIs = %v, want src/a/finding.go and src/b/finding.go once each", seenURIs)
+	}
+	invRaw, err := os.ReadFile(invocationsFile)
+	testutil.FailErr(t, "read invocations", err)
+	lines := strings.Split(strings.TrimSpace(string(invRaw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("scanner invoked %d times (%v), want 2", len(lines), lines)
 	}
 }
 

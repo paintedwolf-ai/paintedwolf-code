@@ -8,7 +8,10 @@ import (
 )
 
 func TestPrimaryFingerprintStable(t *testing.T) {
-	f := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
+	// Independent compatibility vector for sha256("opengrep|sast|opengrep:test|src/a.go|10|")[:16].
+	const wantVector = "e0d0afe51e3d4105"
+
+	baseOpts := scanfindings.FindingBuildOpts{
 		DriverID: "opengrep",
 		RuleID:   "opengrep:test",
 		Level:    api.FindingLevelHigh,
@@ -18,10 +21,44 @@ func TestPrimaryFingerprintStable(t *testing.T) {
 			URI:       "src/a.go",
 			StartLine: 10,
 		}},
-	})
-	want := scanfindings.PrimaryFingerprint("opengrep", api.FindingKindSAST, "opengrep:test", "src/a.go", 10, "")
-	if f.Fingerprints.Primary != want {
-		t.Fatalf("primary = %q want %q", f.Fingerprints.Primary, want)
+	}
+	base := scanfindings.BuildSecurityFinding(baseOpts)
+	if base.Fingerprints.Primary != wantVector {
+		t.Fatalf("primary = %q want %q", base.Fingerprints.Primary, wantVector)
+	}
+
+	// Non-contributing fields must not alter the primary fingerprint.
+	nonContrib := baseOpts
+	nonContrib.Message = "different wording"
+	nonContrib.Level = api.FindingLevelLow
+	if got := scanfindings.BuildSecurityFinding(nonContrib).Fingerprints.Primary; got != wantVector {
+		t.Fatalf("non-contributing change altered primary: got %q want %q", got, wantVector)
+	}
+
+	// Each contributing dimension must alter the primary fingerprint.
+	mutations := []struct {
+		name   string
+		mutate func(*scanfindings.FindingBuildOpts)
+	}{
+		{"driver_id", func(o *scanfindings.FindingBuildOpts) { o.DriverID = "semgrep" }},
+		{"kind", func(o *scanfindings.FindingBuildOpts) { o.Kind = api.FindingKindSecret }},
+		{"rule_id", func(o *scanfindings.FindingBuildOpts) { o.RuleID = "opengrep:other" }},
+		{"uri", func(o *scanfindings.FindingBuildOpts) {
+			o.Locations = []api.SecurityFindingLocation{{URI: "src/b.go", StartLine: 10}}
+		}},
+		{"start_line", func(o *scanfindings.FindingBuildOpts) {
+			o.Locations = []api.SecurityFindingLocation{{URI: "src/a.go", StartLine: 11}}
+		}},
+		{"osv_id", func(o *scanfindings.FindingBuildOpts) {
+			o.Advisory = &api.AdvisoryRef{OSVID: "CVE-2026-0001"}
+		}},
+	}
+	for _, tc := range mutations {
+		opts := baseOpts
+		tc.mutate(&opts)
+		if got := scanfindings.BuildSecurityFinding(opts).Fingerprints.Primary; got == wantVector {
+			t.Fatalf("changing %s did not change primary fingerprint (%q)", tc.name, got)
+		}
 	}
 }
 
