@@ -55,7 +55,7 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 		return nil, runstate.ErrBlueprintApprovalConflict
 	}
 	if _, err := workerplan.ParseBlueprintLegs(bp); err != nil {
-		return nil, runstate.ErrHumanApprovalNotReady
+		return nil, err
 	}
 	matched, err := m.Records.BlueprintApprovalMatches(ctx, target.ProjectID, target.BlueprintPath, target.ID, expectedRevision, digest)
 	if err != nil {

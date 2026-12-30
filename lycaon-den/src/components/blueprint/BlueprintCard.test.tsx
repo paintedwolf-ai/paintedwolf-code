@@ -1,7 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
-import type { BlueprintMeta } from "../../api/types.ts";
+import type { BlueprintMeta, BlueprintTask } from "../../api/types.ts";
 import { blueprintCardViewFromMeta } from "../../blueprint/blueprint-card-view.ts";
 import { BlueprintCard } from "./BlueprintCard.tsx";
 
@@ -21,6 +21,10 @@ function meta(overrides: Partial<BlueprintMeta> = {}): BlueprintMeta {
   };
 }
 
+const DEFAULT_TASKS: readonly BlueprintTask[] = [
+  { id: "plan-1", title: "Worker leg", files: ["**/*"], default: true },
+];
+
 function renderCard(
   planMeta: BlueprintMeta = meta(),
   content: string = "## Goal\n\nShip it",
@@ -38,6 +42,7 @@ function renderCard(
       view={blueprintCardViewFromMeta(planMeta)}
       blueprintName={planMeta.blueprint_title}
       content={content}
+      tasks={DEFAULT_TASKS}
       loading={false}
       warning={null}
       choiceTransitions={[
@@ -188,6 +193,7 @@ describe("BlueprintCard", () => {
         view={view}
         blueprintName="Plan"
         content={content()}
+        tasks={DEFAULT_TASKS}
         loading={content() === null}
         warning={null}
         onRevise={vi.fn()}

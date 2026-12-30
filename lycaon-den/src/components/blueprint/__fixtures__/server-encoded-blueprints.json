@@ -1,0 +1,77 @@
+{
+  "default": {
+    "id": "bp-default",
+    "project_id": "project-1",
+    "title": "Default plan",
+    "path": ".paintedwolf/blueprints/default.md",
+    "content": "# Default plan\n\n## Goal\n\nNo task block.\n",
+    "display_content": "# Default plan\n\n## Goal\n\nNo task block.\n",
+    "content_digest": "3877270fb8a45ad00ebeecf2a391e3c685d84ef938afb0e54d45739077f8cbae",
+    "tasks": [
+      {
+        "id": "plan-1",
+        "title": "Worker leg",
+        "files": [
+          "**/*"
+        ],
+        "default": true
+      }
+    ],
+    "status": "draft",
+    "version": 1,
+    "updated_at": "2026-12-30T00:00:00Z"
+  },
+  "explicit": {
+    "id": "bp-explicit",
+    "project_id": "project-1",
+    "title": "Explicit tasks plan",
+    "path": ".paintedwolf/blueprints/explicit.md",
+    "content": "# Explicit tasks plan — résumé\n\n## Goal\n\nShip it.\n\n\u003c!-- lycaon:tasks [{\"id\":\"t1\",\"title\":\"Update parser\",\"files\":[\"pkg/a.go\"],\"verify\":[\"go test ./pkg/...\"]},{\"id\":\"t2\",\"title\":\"Wire UI\",\"files\":[\"ui/b.tsx\"],\"depends_on\":[\"t1\"]}] --\u003e\n",
+    "display_content": "# Explicit tasks plan — résumé\n\n## Goal\n\nShip it.\n\n\n",
+    "content_digest": "85022ceb2d5540e5ab284a51acb33089d71e8995c7f11d1333260034bd2a7d5c",
+    "tasks": [
+      {
+        "id": "t1",
+        "title": "Update parser",
+        "files": [
+          "pkg/a.go"
+        ],
+        "verify": [
+          "go test ./pkg/..."
+        ],
+        "default": false
+      },
+      {
+        "id": "t2",
+        "title": "Wire UI",
+        "files": [
+          "ui/b.tsx"
+        ],
+        "depends_on": [
+          "t1"
+        ],
+        "default": false
+      }
+    ],
+    "status": "draft",
+    "version": 1,
+    "updated_at": "2026-12-30T00:00:00Z"
+  },
+  "refused": {
+    "id": "bp-refused",
+    "project_id": "project-1",
+    "title": "Refused plan",
+    "path": ".paintedwolf/blueprints/refused.md",
+    "content": "# Refused plan\n\n## Goal\n\nCycle.\n\n\u003c!-- lycaon:tasks [{\"id\":\"a\",\"title\":\"A\",\"files\":[\"a.go\"],\"depends_on\":[\"b\"]},{\"id\":\"b\",\"title\":\"B\",\"files\":[\"b.go\"],\"depends_on\":[\"a\"]}] --\u003e\n",
+    "display_content": "# Refused plan\n\n## Goal\n\nCycle.\n\n\n",
+    "content_digest": "b0593e5dfaf8c7076c7c402b292de50a48444f365ecb9dd80e126e9559f3e9fb",
+    "tasks_error": {
+      "reason": "dependency_cycle",
+      "task": "a",
+      "message": "Task dependency cycle involving \"a\"."
+    },
+    "status": "draft",
+    "version": 1,
+    "updated_at": "2026-12-30T00:00:00Z"
+  }
+}

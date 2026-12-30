@@ -1,8 +1,14 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
-import type { BlueprintMeta, BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
+import type {
+  Blueprint,
+  BlueprintMeta,
+  BlueprintTask,
+  BlueprintTasksError,
+} from "../../api/types.ts";
 import { blueprintCardViewFromMeta } from "../../blueprint/blueprint-card-view.ts";
-import { blueprintPreviewSource } from "../../blueprint/blueprint-workspace-modal.ts";
 import { BlueprintCard } from "./BlueprintCard.tsx";
 import { BlueprintReviewModal } from "./BlueprintReviewModal.tsx";
 
@@ -39,8 +45,10 @@ function cardMeta(overrides: Partial<BlueprintMeta> = {}): BlueprintMeta {
 
 function renderCardWithTasks(opts: {
   content: string;
+  displayContent?: string | null;
   tasks?: readonly BlueprintTask[] | null;
   tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
   loading?: boolean;
 }) {
   const onApprove = vi.fn();
@@ -50,8 +58,10 @@ function renderCardWithTasks(opts: {
       view={blueprintCardViewFromMeta(cardMeta())}
       blueprintName="Server tasks plan"
       content={opts.content}
+      displayContent={opts.displayContent}
       tasks={opts.tasks}
       tasksError={opts.tasksError}
+      tasksMissing={opts.tasksMissing}
       loading={opts.loading ?? false}
       warning={null}
       onRevise={vi.fn()}
@@ -88,8 +98,6 @@ describe("P3402 server-driven blueprint task rendering", () => {
     expect(screen.getByTestId("blueprint-task-t1-verify").textContent).toContain("go test ./pkg/...");
     expect(screen.getByTestId("blueprint-task-t2-files").textContent).toContain("b.go");
     expect(screen.getByTestId("blueprint-task-t2-files").textContent).not.toContain("a.go");
-    // Markdown preview strips the raw tasks block.
-    expect(blueprintPreviewSource(content)).not.toContain("<!-- lycaon:tasks");
   });
 
   it("shows the default task for all four empty forms as one task that may change all files", () => {
@@ -182,9 +190,16 @@ describe("P3402 server-driven blueprint task rendering", () => {
   });
 
   it("shows server tasks in BlueprintReviewModal in both preview and code views and blocks approval when refused or stale", () => {
-    const roots = [{ id: "root-1", name: "repo", path: "/repo", is_primary: true }] as Parameters<
-      typeof BlueprintReviewModal
-    >[0]["roots"];
+    const roots = [
+      {
+        id: "root-1",
+        label: "repo",
+        path: "/repo",
+        is_primary: true,
+        added_at: "2026-12-30T00:00:00Z",
+        kind: "attached" as const,
+      },
+    ];
 
     const { unmount } = render(() => (
       <BlueprintReviewModal
@@ -248,5 +263,119 @@ describe("P3402 server-driven blueprint task rendering", () => {
     ));
     expect(screen.getByTestId("blueprint-tasks-error").textContent).toContain("overlapping write paths");
     expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("blocks approval with a clear message when an answer has neither tasks nor tasks_error", () => {
+    const { onApprove, unmount } = renderCardWithTasks({
+      content: "# Legacy server\n\n## Goal\n\nNo tasks field.\n",
+      tasks: null,
+      tasksError: null,
+    });
+    expect(screen.getByTestId("blueprint-tasks-missing").textContent).toMatch(
+      /tasks are unavailable/i,
+    );
+    const cardApprove = screen.getByTestId("blueprint-approve") as HTMLButtonElement;
+    expect(cardApprove.disabled).toBe(true);
+    cardApprove.click();
+    expect(onApprove).not.toHaveBeenCalled();
+    unmount();
+
+    const roots = [
+      {
+        id: "root-1",
+        label: "repo",
+        path: "/repo",
+        is_primary: true,
+        added_at: "2026-12-30T00:00:00Z",
+        kind: "attached" as const,
+      },
+    ];
+    const onModalApprove = vi.fn();
+    render(() => (
+      <BlueprintReviewModal
+        reviewOpen
+        initialView="preview"
+        selectedBlueprintPath=".paintedwolf/blueprints/plan.md"
+        blueprintName="Plan"
+        projectId="proj-1"
+        appStore={{} as Parameters<typeof BlueprintReviewModal>[0]["appStore"]}
+        roots={roots}
+        error={null}
+        warning={null}
+        tasks={null}
+        tasksError={null}
+        awaitingApproval
+        canApprove
+        changed={false}
+        choiceTransitions={[]}
+        onClose={vi.fn()}
+        onOpenInFiles={vi.fn()}
+        onDocumentSessionChange={vi.fn()}
+        onApprove={onModalApprove}
+        onChoiceTransition={vi.fn()}
+        onRequestChanges={vi.fn()}
+      />
+    ));
+    expect(screen.getByTestId("blueprint-tasks-missing").textContent).toMatch(
+      /tasks are unavailable/i,
+    );
+    const modalApprove = screen.getByTestId("blueprint-review-approve") as HTMLButtonElement;
+    expect(modalApprove.disabled).toBe(true);
+    modalApprove.click();
+    expect(onModalApprove).not.toHaveBeenCalled();
+  });
+
+  it("decodes real Go-encoded Blueprint JSON answers and uses host display_content without client block search", () => {
+    const raw = readFileSync(
+      resolve(__dirname, "__fixtures__/server-encoded-blueprints.json"),
+      "utf8",
+    );
+    const wire = JSON.parse(raw) as {
+      explicit: Blueprint;
+      default: Blueprint;
+      refused: Blueprint;
+    };
+
+    // Valid plan: Go omitted tasks_error completely and stripped the read block in display_content.
+    expect("tasks_error" in wire.explicit).toBe(false);
+    expect(wire.explicit.display_content).toBeDefined();
+    expect(wire.explicit.display_content).not.toContain("<!-- lycaon:tasks");
+    expect(wire.explicit.display_content).toContain("résumé");
+
+    const explicitCard = renderCardWithTasks({
+      content: wire.explicit.content,
+      displayContent: wire.explicit.display_content,
+      tasks: wire.explicit.tasks,
+      tasksError: wire.explicit.tasks_error ?? null,
+    });
+    expect(screen.getByTestId("blueprint-task-t1").textContent).toContain("Update parser");
+    expect(screen.getByTestId("blueprint-task-t2-depends-on").textContent).toContain("t1");
+    expect((screen.getByTestId("blueprint-approve") as HTMLButtonElement).disabled).toBe(false);
+    explicitCard.unmount();
+
+    // Default plan: Go omitted tasks_error and synthesized one default task.
+    expect("tasks_error" in wire.default).toBe(false);
+    const defaultCard = renderCardWithTasks({
+      content: wire.default.content,
+      displayContent: wire.default.display_content,
+      tasks: wire.default.tasks,
+      tasksError: wire.default.tasks_error ?? null,
+    });
+    expect(screen.getByTestId("blueprint-tasks-heading").textContent).toContain("1 default");
+    expect((screen.getByTestId("blueprint-approve") as HTMLButtonElement).disabled).toBe(false);
+    defaultCard.unmount();
+
+    // Refused plan: Go encoded tasks_error and omitted tasks; approval is disabled.
+    expect("tasks" in wire.refused).toBe(false);
+    expect(wire.refused.tasks_error?.reason).toBe("dependency_cycle");
+    const refusedCard = renderCardWithTasks({
+      content: wire.refused.content,
+      displayContent: wire.refused.display_content,
+      tasks: wire.refused.tasks ?? null,
+      tasksError: wire.refused.tasks_error ?? null,
+    });
+    expect(screen.getByTestId("blueprint-tasks-error").textContent).toContain("dependency cycle");
+    expect((screen.getByTestId("blueprint-approve") as HTMLButtonElement).disabled).toBe(true);
+    refusedCard.unmount();
   });
 });

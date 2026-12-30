@@ -293,8 +293,11 @@ export function ChatView(props: ChatViewProps) {
           blueprintName={blueprint.name()}
           error={blueprint.error()}
           warning={blueprint.warning()}
+          serverContent={blueprint.reviewServerContent()}
+          displayContent={blueprint.reviewDisplayContent()}
           tasks={blueprint.reviewTasks()}
           tasksError={blueprint.reviewTasksError()}
+          tasksMissing={blueprint.reviewTasksMissing()}
           tasksLoading={blueprint.reviewTasksLoading()}
           tasksStale={blueprint.reviewTasksStale()}
           projectId={props.projectId}

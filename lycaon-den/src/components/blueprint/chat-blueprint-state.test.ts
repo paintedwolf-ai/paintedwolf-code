@@ -250,6 +250,8 @@ describe("createChatBlueprintState", () => {
       path: BLUEPRINT_PATH,
       title: "Plan",
       content,
+      display_content: content,
+      tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
       status: "draft",
       version: 1,
       updated_at: "2025-01-01T00:00:00Z",
@@ -387,7 +389,7 @@ describe("createChatBlueprintState", () => {
     dispose();
   });
 
-  it("falls back to the dirty Files buffer when the modal save cannot finish", async () => {
+  it("blocks approval while the Files buffer has unsaved edits until saved and reloaded", async () => {
     resetProjectFilesForTests();
     const key = openFilesBuffer("project-1", {
       rootId: "root-1",
@@ -427,6 +429,7 @@ describe("createChatBlueprintState", () => {
       sizeBytes: 11,
     });
     applyFilesBufferDraft("project-1", key, "# Edited\n");
+    let serverContent = "# Original\n";
     const order: string[] = [];
     const host = new DocumentFixture("# Original\n", { path: BLUEPRINT_PATH, base_sha256: "sha-before" });
     const client = stubClient({
@@ -437,10 +440,12 @@ describe("createChatBlueprintState", () => {
       createEditorDocumentSnapshot: async () => host.snapshot(),
       saveEditorDocument: vi.fn(async () => {
         order.push("save");
-        host.wire.base_content = host.text.toString();
+        const savedText = host.text.toString();
+        host.wire.base_content = savedText;
         host.wire.base_sha256 = "sha-after";
         host.wire.dirty = false;
         host.wire.revision++;
+        serverContent = savedText;
         return host.snapshot();
       }),
       listBlueprints: listBlueprintAtPath(),
@@ -448,7 +453,9 @@ describe("createChatBlueprintState", () => {
         id: "bp-1",
         path: BLUEPRINT_PATH,
         title: "Plan",
-        content: "# Edited\n",
+        content: serverContent,
+        display_content: serverContent,
+        tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
         status: "draft",
         updated_at: "2025-01-01T00:00:00Z",
       })),
@@ -457,6 +464,7 @@ describe("createChatBlueprintState", () => {
         return {};
       }),
     });
+    mocks.client = client;
     const appStore = minimalStore({
       currentSession: {
         id: "sess-1",
@@ -475,32 +483,95 @@ describe("createChatBlueprintState", () => {
         ],
       },
     ] as Project[];
+    const errors: unknown[] = [];
     const { state, dispose } = createBlueprintState({
       appStore,
       projects,
       clientOrThrow: () => client,
-      withWorkflow: (fn) => void fn().catch(() => undefined),
+      withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
     });
 
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Original\n"));
     connectFilesEditorDocuments("project-1", () => client, () => "sess-1");
     await resolveEditorDocument("project-1", projectFilesState("project-1").byKey[key]!);
     editorReplica("document-1")!.replaceLocal("# Edited\n");
     applyFilesBufferDraft("project-1", key, "# Edited\n");
 
-    // A failed modal save must NOT be retried via saveProjectFileDocument into approval.
-    const modalSave = vi.fn(async () => false);
-    state.setDocumentSession({ save: modalSave });
+    // Unsaved draft blocks approval and never saves-and-approves in one click.
+    expect(state.reviewTasksStale()).toBe(true);
+    expect(state.reviewCanApprove()).toBe(false);
+    expect(state.reviewApprovalDecision()).toEqual({
+      allowed: false,
+      reason: "unsaved_draft",
+      message: "Tasks do not match the current blueprint text. Save or reload before approving.",
+    });
     state.approve();
-    await vi.waitFor(() => expect(modalSave).toHaveBeenCalledOnce());
-    await Promise.resolve();
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(String(errors[0])).toContain("Save or reload before approving");
     expect(order).toEqual([]);
     expect(client.approveBlueprint).not.toHaveBeenCalled();
 
-    // When no modal documentSession is mounted, approve flushes the dirty Files buffer before approving.
-    state.setDocumentSession(null);
+    // Explicit save + server reload refreshes tasks and re-enables approval.
+    expect(await state.savePendingEdits()).toBe(true);
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Edited\n"));
+    expect(state.reviewTasksStale()).toBe(false);
+    expect(state.reviewCanApprove()).toBe(true);
     state.approve();
-    await vi.waitFor(() => expect(client.approveBlueprint).toHaveBeenCalled());
+    await vi.waitFor(() => expect(client.approveBlueprint).toHaveBeenCalledOnce());
     expect(order.slice(0, 2)).toEqual(["save", "approve"]);
+    dispose();
+  });
+
+  it("blocks approval when the server response omits both tasks and tasks_error", async () => {
+    const approveBlueprint = vi.fn(async () => ({}));
+    const client = stubClient({
+      listBlueprints: listBlueprintAtPath(),
+      getBlueprint: vi.fn(async () => ({
+        id: "bp-1",
+        path: BLUEPRINT_PATH,
+        title: "Legacy plan",
+        content: "# Legacy\n",
+        status: "draft",
+        updated_at: "2025-01-01T00:00:00Z",
+      })),
+      approveBlueprint,
+    });
+    mocks.client = client;
+    const errors: unknown[] = [];
+    const { state, dispose } = createBlueprintState({
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+      projects: [
+        {
+          id: "project-1",
+          roots: [{ id: "root-1", path: "/repo", is_primary: true }],
+        },
+      ] as Project[],
+      clientOrThrow: () => client,
+      withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
+    });
+
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Legacy\n"));
+    expect(state.blueprintTasksMissingFor(BLUEPRINT_PATH)).toBe(true);
+    expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("blocked");
+    expect(state.inlineApprovalDecisionFor(BLUEPRINT_PATH)).toMatchObject({
+      allowed: false,
+      reason: "tasks_missing",
+    });
+    expect(state.reviewCanApprove()).toBe(false);
+    expect(state.reviewApprovalDecision()).toMatchObject({
+      allowed: false,
+      reason: "tasks_missing",
+    });
+
+    state.approve(BLUEPRINT_PATH, { reviewedContent: "# Legacy\n" });
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(String(errors[0])).toMatch(/tasks are unavailable/i);
+    expect(approveBlueprint).not.toHaveBeenCalled();
     dispose();
   });
 
@@ -522,11 +593,14 @@ describe("createChatBlueprintState", () => {
       listBlueprints: listBlueprintAtPath(),
       getBlueprint: vi.fn(async () => {
         getCount++;
+        const content = getCount === 1 ? "# Plan A\n" : "# Plan B\n";
         return {
           id: "bp-1",
           path: BLUEPRINT_PATH,
           title: "Plan",
-          content: getCount === 1 ? "# Plan A\n" : "# Plan B\n",
+          content,
+          display_content: content,
+          tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
           status: "draft",
           updated_at: "2025-01-01T00:00:00Z",
         };
@@ -559,7 +633,7 @@ describe("createChatBlueprintState", () => {
 
     await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan A\n"));
     flush(() => state.openReview());
-    state.approve();
+    state.approve(BLUEPRINT_PATH, { reviewedContent: "# Plan A\n" });
     await vi.waitFor(() => expect(errors).toHaveLength(1));
     expect(errors[0]).not.toBeInstanceOf(LycaonApiError);
     expect(setWorkflowState).toHaveBeenCalledWith(

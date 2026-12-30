@@ -11,6 +11,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -114,5 +115,40 @@ func TestApprovePlanPlainApprovalAndReplay(t *testing.T) {
 	testutil.FailErr(t, "ApprovePlan replay", err)
 	if replayed.ID != approved.ID || replayed.CurrentPhase != "execute" || replayed.Revision != approved.Revision {
 		t.Fatalf("replayed run = (%q, rev %d), want (execute, rev %d)", replayed.CurrentPhase, replayed.Revision, approved.Revision)
+	}
+}
+
+func TestApprovePlanRefusesInvalidTasksWithGraphReason(t *testing.T) {
+	ctx := t.Context()
+	mgr, repositories, run, projectDir, planFile := newApprovalDigestFixture(t)
+	brokenPlan := "# Broken plan\n\n## Goal\n\nHas a dependency cycle.\n\n<!-- lycaon:tasks " +
+		`[{"id":"a","title":"A","files":["a.go"],"depends_on":["b"]},{"id":"b","title":"B","files":["b.go"],"depends_on":["a"]}]` +
+		" -->\n"
+	testutil.FailErr(t, "write broken plan", os.WriteFile(planFile, []byte(brokenPlan), 0o644))
+	reviewedDigest := workflowdef.HashBlueprintContent(brokenPlan)
+
+	callerCtx := workflowCaller(t, repositories)
+	_, err := mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, reviewedDigest)
+	if err == nil {
+		t.Fatal("ApprovePlan err = nil, want tasks GraphError")
+	}
+	if errors.Is(err, runstate.ErrHumanApprovalNotReady) {
+		t.Fatalf("ApprovePlan err = %v, must return tasks reason rather than ErrHumanApprovalNotReady", err)
+	}
+	var graphErr *workerplan.GraphError
+	if !errors.As(err, &graphErr) {
+		t.Fatalf("ApprovePlan err = %T (%v), want *workerplan.GraphError", err, err)
+	}
+	if graphErr.Reason != "dependency_cycle" {
+		t.Fatalf("graphErr.Reason = %q, want dependency_cycle", graphErr.Reason)
+	}
+	if graphErr.Message() == "" {
+		t.Fatal("graphErr.Message() = empty, want human-readable tasks refusal reason")
+	}
+
+	got, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload run after refused tasks", err)
+	if got.CurrentPhase != "approve" || got.Revision != run.Revision {
+		t.Fatalf("run after refused tasks = (%q, rev %d), want (approve, rev %d)", got.CurrentPhase, got.Revision, run.Revision)
 	}
 }

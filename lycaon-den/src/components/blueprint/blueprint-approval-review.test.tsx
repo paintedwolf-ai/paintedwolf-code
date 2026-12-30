@@ -151,6 +151,8 @@ class SyntheticBlueprintHost {
       path: BLUEPRINT_PATH,
       title: this.title,
       content: this.content,
+      display_content: this.content,
+      tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
       status: "draft",
       version: 1,
       updated_at: "2026-12-28T00:00:00Z",
@@ -341,6 +343,8 @@ describe("blueprint approval review binding", () => {
           view={blueprintCardViewFromMeta(makeMeta())}
           blueprintName="Plan A"
           content={state.blueprintContentFor(BLUEPRINT_PATH) ?? PLAN_A}
+          tasks={state.blueprintTasksFor(BLUEPRINT_PATH)}
+          tasksError={state.blueprintTasksErrorFor(BLUEPRINT_PATH)}
           loading={state.blueprintLoadingFor(BLUEPRINT_PATH)}
           warning={state.blueprintWarningFor(BLUEPRINT_PATH)}
           onRevise={() => {}}
@@ -434,8 +438,12 @@ describe("blueprint approval review binding", () => {
           roots={SYNTHETIC_PROJECTS[0]!.roots}
           error={state.error()}
           warning={state.warning()}
+          tasks={state.reviewTasks()}
+          tasksError={state.reviewTasksError()}
+          tasksLoading={state.reviewTasksLoading()}
+          tasksStale={state.reviewTasksStale()}
           awaitingApproval={state.awaitingApproval()}
-          canApprove={state.canApprove()}
+          canApprove={state.reviewCanApprove()}
           changed={state.blueprintChangedWarning()}
           choiceTransitions={[]}
           onClose={() => state.closeReview()}
@@ -464,11 +472,13 @@ describe("blueprint approval review binding", () => {
     );
     await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_B));
 
-    screen.getByTestId("blueprint-review-approve").click();
+    expect(state.reviewTasksStale()).toBe(true);
+    expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(true);
+    state.approve();
     await waitFor(() => expect(errors).toHaveLength(1));
 
-    // Must hash modal surface's A (causing host conflict), NOT the newer cache entry B!
-    expect(host.submittedDigests).toEqual([sha256(PLAN_A)]);
+    // Must refuse stale surface A before sending B unseen.
+    expect(host.submittedDigests).toEqual([]);
     expect(host.approvedContent).toBeNull();
     expect(host.run.current_phase).toBe("approve");
   });
@@ -502,6 +512,8 @@ describe("blueprint approval review binding", () => {
           view={blueprintCardViewFromMeta(makeMeta())}
           blueprintName="Plan A"
           content={state.blueprintContentFor(BLUEPRINT_PATH) ?? PLAN_A}
+          tasks={state.blueprintTasksFor(BLUEPRINT_PATH)}
+          tasksError={state.blueprintTasksErrorFor(BLUEPRINT_PATH)}
           loading={false}
           warning={null}
           onRevise={() => {}}
@@ -523,7 +535,7 @@ describe("blueprint approval review binding", () => {
     expect(host.run.current_phase).toBe("execute");
   });
 
-  it("approves deliberate edits confirmed by save, aborts on failed save, and preserves dirty edits on conflict", async () => {
+  it("blocks approval on dirty edits, preserves edits on failed save, and approves only after save and reload", async () => {
     const host = new SyntheticBlueprintHost();
     const docHost = new DocumentFixture(PLAN_A, { path: BLUEPRINT_PATH, base_sha256: sha256(PLAN_A) });
     let failSave = true;
@@ -589,8 +601,12 @@ describe("blueprint approval review binding", () => {
           roots={SYNTHETIC_PROJECTS[0]!.roots}
           error={state.error()}
           warning={state.warning()}
+          tasks={state.reviewTasks()}
+          tasksError={state.reviewTasksError()}
+          tasksLoading={state.reviewTasksLoading()}
+          tasksStale={state.reviewTasksStale()}
           awaitingApproval={state.awaitingApproval()}
-          canApprove={state.canApprove()}
+          canApprove={state.reviewCanApprove()}
           changed={state.blueprintChangedWarning()}
           choiceTransitions={[]}
           onClose={() => state.closeReview()}
@@ -603,34 +619,47 @@ describe("blueprint approval review binding", () => {
       );
     });
 
+    await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_A));
     flush(() => state.openReview({ view: "code" }));
     await waitFor(() => expect(screen.getByTestId("blueprint-review-approve")).toBeTruthy());
 
-    // 1. Failed save aborts without approving and preserves dirty content.
-    screen.getByTestId("blueprint-review-approve").click();
-    await waitFor(() => expect(state.error()).not.toBeNull());
+    // 1. Dirty draft disables approve and never saves-and-approves in one click.
+    expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("blueprint-tasks-loading").textContent).toBe(
+      "Tasks do not match the current blueprint text. Save or reload before approving.",
+    );
+    state.approve();
+    await waitFor(() => expect(errors).toHaveLength(1));
     expect(host.approveCalls).toBe(0);
     expect(projectFilesState("project-1").byKey[key]?.dirty).toBe(true);
-    expect(editorReplica("document-1")!.history.state.doc.toString()).toBe(PLAN_EDITED);
-    expect(state.reviewOpen()).toBe(true);
 
-    // 2. Conflict after save: host swaps to B -> rejected, review stays open, local dirty edits preserved.
+    // 2. Failed explicit save preserves dirty content and keeps approval blocked.
+    expect(await state.savePendingEdits()).toBe(false);
+    expect(state.error()).not.toBeNull();
+    expect(projectFilesState("project-1").byKey[key]?.dirty).toBe(true);
+    expect(editorReplica("document-1")!.history.state.doc.toString()).toBe(PLAN_EDITED);
+
+    // 3. Conflict after save: host swaps to B -> buffer (PLAN_EDITED) != server read (PLAN_B) -> stays blocked.
     failSave = false;
     swapHostAfterSave = true;
-    screen.getByTestId("blueprint-review-approve").click();
-    await waitFor(() => expect(errors).toHaveLength(1));
+    expect(await state.savePendingEdits()).toBe(true);
+    await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_B));
+    expect(state.reviewTasksStale()).toBe(true);
+    expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(true);
     expect(host.approvedContent).toBeNull();
-    expect(host.submittedDigests).toEqual([sha256(PLAN_EDITED)]);
     expect(state.reviewOpen()).toBe(true);
 
-    // Subsequent local dirty edit after conflict is preserved and not overwritten by conflict refresh.
+    // 4. Subsequent edit + clean save + matching reload enables approve and approves planEditedAgain.
     const planEditedAgain = `${PLAN_EDITED}\n- Follow-up step\n`;
     editorReplica("document-1")!.replaceLocal(planEditedAgain);
     applyFilesBufferDraft("project-1", key, planEditedAgain);
     expect(projectFilesState("project-1").byKey[key]?.dirty).toBe(true);
-
-    // 3. Successful save without external overwrite: approves deliberate edit planEditedAgain.
     swapHostAfterSave = false;
+    expect(await state.savePendingEdits()).toBe(true);
+    await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(planEditedAgain));
+    expect(state.reviewTasksStale()).toBe(false);
+    expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(false);
+
     screen.getByTestId("blueprint-review-approve").click();
     await waitFor(() => expect(host.approvedContent).toBe(planEditedAgain));
     expect(host.approvedDigest).toBe(sha256(planEditedAgain));
@@ -899,6 +928,8 @@ describe("blueprint approval review binding", () => {
         path: BLUEPRINT_PATH,
         title: "Plan B",
         content: PLAN_B,
+        display_content: PLAN_B,
+        tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
         status: "draft",
         version: 1,
         updated_at: "2026-12-28T00:00:00Z",
@@ -911,6 +942,8 @@ describe("blueprint approval review binding", () => {
         path: BLUEPRINT_PATH,
         title: "Plan A",
         content: PLAN_A,
+        display_content: PLAN_A,
+        tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
         status: "draft",
         version: 1,
         updated_at: "2026-12-28T00:00:00Z",
@@ -1000,6 +1033,8 @@ describe("blueprint approval review binding", () => {
           view={blueprintCardViewFromMeta(makeMeta())}
           blueprintName="Plan A"
           content={PLAN_A}
+          tasks={state.blueprintTasksFor(BLUEPRINT_PATH)}
+          tasksError={state.blueprintTasksErrorFor(BLUEPRINT_PATH)}
           loading={false}
           warning={null}
           onRevise={() => {}}
@@ -1019,8 +1054,7 @@ describe("blueprint approval review binding", () => {
     expect(host.submittedDigests).toEqual([sha256(PLAN_A)]);
     expect(projectFilesState("project-1").byKey[key]?.dirty).toBe(true);
 
-    // 2. Modal deliberate save of B, where newer C arrives on the buffer after save before continuation:
-    // MUST NOT approve C unseen.
+    // 2. Modal with dirty Files buffer B refuses approval without saving or substituting dirty B/C.
     host.approvedContent = null;
     host.approvedDigest = null;
     host.submittedDigests = [];
@@ -1029,7 +1063,7 @@ describe("blueprint approval review binding", () => {
     flush(() => state.openReview({ view: "code" }));
     state.approve();
     await waitFor(() => expect(errors).toHaveLength(1));
-    expect(savedBodies).toEqual([PLAN_B]);
+    expect(savedBodies).toEqual([]);
     expect(host.submittedDigests).toEqual([]);
     expect(host.approvedContent).toBeNull();
     expect(state.reviewOpen()).toBe(true);
@@ -1128,13 +1162,12 @@ describe("blueprint approval review binding", () => {
     try {
       await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_A));
       state.setDocumentSession({ save: () => saveGate.promise });
-      state.approve();
+      const savePromise = state.savePendingEdits();
 
       // Switch to project-2 while documentSession.save() is pending, then fail save (false).
       setCurrentProjectId("project-2");
       saveGate.resolve(false);
-      await Promise.resolve();
-      await Promise.resolve();
+      expect(await savePromise).toBe(false);
 
       // Switched scope MUST NOT save project-2's dirty buffer and MUST NOT approve.
       expect(saveCalls).toEqual([]);

@@ -1,6 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import type { BlueprintTask } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { overlayRel } from "../../platform/files/overlay-dir.ts";
 import { BlueprintReviewModal } from "./BlueprintReviewModal.tsx";
@@ -31,6 +32,10 @@ const roots = [
   },
 ] as Parameters<typeof BlueprintReviewModal>[0]["roots"];
 
+const DEFAULT_TASKS: readonly BlueprintTask[] = [
+  { id: "plan-1", title: "Worker leg", files: ["**/*"], default: true },
+];
+
 function renderModal(overrides: Overrides = {}) {
   const onClose = vi.fn();
   const onOpenInFiles = vi.fn();
@@ -49,6 +54,7 @@ function renderModal(overrides: Overrides = {}) {
       roots={roots}
       error={null}
       warning={null}
+      tasks={DEFAULT_TASKS}
       awaitingApproval
       canApprove
       changed={false}

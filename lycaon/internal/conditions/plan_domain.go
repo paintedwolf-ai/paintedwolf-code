@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -101,7 +101,7 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool, error) {
 }
 
 func validatePlanTasks(content string) bool {
-	legs, err := workerplan.ParseBlueprintLegs(&api.Blueprint{Content: content})
+	legs, err := plantasks.ParseBlueprintLegs(&api.Blueprint{Content: content}, nil)
 	if err != nil || len(legs) == 0 || legs[0].Default {
 		return false
 	}

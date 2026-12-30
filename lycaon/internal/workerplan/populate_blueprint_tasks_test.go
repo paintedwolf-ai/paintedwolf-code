@@ -2,8 +2,11 @@ package workerplan_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -173,6 +176,120 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 		}
 		if bp.TasksError == nil || bp.TasksError.Reason != "dependency_cycle" || bp.TasksError.Message == "" {
 			t.Fatalf("tasks_error = %+v, want dependency_cycle with message", bp.TasksError)
+		}
+	})
+}
+
+func wireFixtureBlueprints() map[string]*api.Blueprint {
+	updatedAt := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	explicit := &api.Blueprint{
+		ID:        "bp-explicit",
+		ProjectID: "project-1",
+		Title:     "Explicit tasks plan",
+		Path:      ".paintedwolf/blueprints/explicit.md",
+		Content: "# Explicit tasks plan — résumé\n\n## Goal\n\nShip it.\n\n<!-- lycaon:tasks " +
+			`[{"id":"t1","title":"Update parser","files":["pkg/a.go"],"verify":["go test ./pkg/..."]},{"id":"t2","title":"Wire UI","files":["ui/b.tsx"],"depends_on":["t1"]}]` +
+			" -->\n",
+		Status:    api.BlueprintStatusDraft,
+		Version:   1,
+		UpdatedAt: updatedAt,
+	}
+	workerplan.PopulateBlueprintTasks(explicit)
+
+	defaultPlan := &api.Blueprint{
+		ID:        "bp-default",
+		ProjectID: "project-1",
+		Title:     "Default plan",
+		Path:      ".paintedwolf/blueprints/default.md",
+		Content:   "# Default plan\n\n## Goal\n\nNo task block.\n",
+		Status:    api.BlueprintStatusDraft,
+		Version:   1,
+		UpdatedAt: updatedAt,
+	}
+	workerplan.PopulateBlueprintTasks(defaultPlan)
+
+	refused := &api.Blueprint{
+		ID:        "bp-refused",
+		ProjectID: "project-1",
+		Title:     "Refused plan",
+		Path:      ".paintedwolf/blueprints/refused.md",
+		Content: "# Refused plan\n\n## Goal\n\nCycle.\n\n<!-- lycaon:tasks " +
+			`[{"id":"a","title":"A","files":["a.go"],"depends_on":["b"]},{"id":"b","title":"B","files":["b.go"],"depends_on":["a"]}]` +
+			" -->\n",
+		Status:    api.BlueprintStatusDraft,
+		Version:   1,
+		UpdatedAt: updatedAt,
+	}
+	workerplan.PopulateBlueprintTasks(refused)
+
+	return map[string]*api.Blueprint{
+		"explicit": explicit,
+		"default":  defaultPlan,
+		"refused":  refused,
+	}
+}
+
+func TestPopulateBlueprintTasksEncodedJSON(t *testing.T) {
+	fixtures := wireFixtureBlueprints()
+
+	t.Run("valid plan omits tasks_error key and strips server-read block from display_content", func(t *testing.T) {
+		rawBytes, err := json.Marshal(fixtures["explicit"])
+		if err != nil {
+			t.Fatalf("json.Marshal: %v", err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(rawBytes, &obj); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
+		if _, exists := obj["tasks_error"]; exists {
+			t.Fatalf("valid plan JSON unexpectedly contains tasks_error: %s", string(rawBytes))
+		}
+		if _, exists := obj["tasks"]; !exists {
+			t.Fatalf("valid plan JSON missing tasks: %s", string(rawBytes))
+		}
+		display, ok := obj["display_content"].(string)
+		if !ok {
+			t.Fatalf("valid plan JSON missing display_content: %s", string(rawBytes))
+		}
+		if strings.Contains(display, "<!-- lycaon:tasks") {
+			t.Fatalf("display_content still contains tasks block: %q", display)
+		}
+		if !strings.Contains(display, "résumé") || !strings.Contains(display, "Ship it.") {
+			t.Fatalf("display_content lost non-ASCII/body text: %q", display)
+		}
+	})
+
+	t.Run("refused plan encodes tasks_error and omits tasks", func(t *testing.T) {
+		rawBytes, err := json.Marshal(fixtures["refused"])
+		if err != nil {
+			t.Fatalf("json.Marshal: %v", err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(rawBytes, &obj); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
+		if _, exists := obj["tasks"]; exists {
+			t.Fatalf("refused plan JSON unexpectedly contains tasks: %s", string(rawBytes))
+		}
+		tasksErr, ok := obj["tasks_error"].(map[string]any)
+		if !ok || tasksErr["reason"] != "dependency_cycle" {
+			t.Fatalf("refused plan tasks_error = %#v, want dependency_cycle", obj["tasks_error"])
+		}
+	})
+
+	t.Run("matches Den wire fixture byte-for-byte", func(t *testing.T) {
+		encoded, err := json.MarshalIndent(fixtures, "", "  ")
+		if err != nil {
+			t.Fatalf("json.MarshalIndent: %v", err)
+		}
+		encoded = append(encoded, '\n')
+		fixturePath := filepath.Join("..", "..", "..", "lycaon-den", "src", "components", "blueprint", "__fixtures__", "server-encoded-blueprints.json")
+		got, err := os.ReadFile(fixturePath)
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", fixturePath, err)
+		}
+		if string(got) != string(encoded) {
+			t.Fatalf("Den wire fixture %s drifted from Go json.Marshal output.\nwant:\n%s\ngot:\n%s", fixturePath, string(encoded), string(got))
 		}
 	})
 }
