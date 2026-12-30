@@ -573,7 +573,7 @@ func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
 			testutil.FailErr(t, "record checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 			_, err = NewSQLStore(f.sqlDB).SetWorkerWorkspace(ctx, id, branch, baseline)
 			testutil.FailErr(t, "bind worker", err)
-			testutil.FailErr(t, "pending", f.svcs.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: id, Status: api.WorkerMergeStatusPending}}))
+			testdbseed.SetWorkerMergeStatus(t, f.sqlDB, id, api.WorkerMergeStatusPending)
 			testutil.FailErr(t, "diverge primary", os.WriteFile(primaryFile, []byte("trunk\n"), 0644))
 			if _, err := f.merge.PreviewForSession(ctx, f.parent, id, "summary", []string{qualified + " "}); err == nil {
 				t.Fatal("selected another file after removing part of its name")
@@ -655,7 +655,7 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 					bindRecoveryCheckpoint(t, branch, f.primary, store, "sealed")
 					_, err = NewSQLStore(f.sqlDB).SetWorkerWorkspace(ctx, id, branch, baseline)
 					testutil.FailErr(t, "bind worker", err)
-					testutil.FailErr(t, "pending", f.svcs.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: id, Status: api.WorkerMergeStatusPending}}))
+					testdbseed.SetWorkerMergeStatus(t, f.sqlDB, id, api.WorkerMergeStatusPending)
 					if syntax == "superseded" {
 						_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte("package app\nfunc Later() {}\n"), 0644)
 						testutil.FailErr(t, "later work", err)

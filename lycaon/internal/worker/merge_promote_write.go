@@ -66,7 +66,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		result, ok := byPath[path]
 		if !ok {
 			if plan.live != nil {
-				plan.noop = true
+				plan.noop = !plan.live.entryOnly || !plan.live.workerEntry.kind.IsDir() || plan.live.projectEntry.exists
 				plans = append(plans, plan)
 			}
 			continue
@@ -148,6 +148,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 }
 
 type promoteFinishInput struct {
+	roots []projectroot.RootRef
 	tx *promoteTransaction
 	bound *boundCheckpointPlan
 	sessionID     string

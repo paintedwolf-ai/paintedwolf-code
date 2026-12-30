@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -83,7 +84,9 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		}
 		roots[path.RootID] = rootDir
 		change := checkpoint.PlannedChange{Path: path, Action: checkpoint.ActionDelete}
-		if plan.targetExists {
+		if plan.live != nil && plan.live.entryOnly && plan.live.workerEntry.kind.IsDir() {
+			change.Action, change.Mode = checkpoint.ActionMkdir, plan.live.workerEntry.perm
+		} else if plan.targetExists {
 			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
 			if change.MergedBytes == nil {
 				change.MergedBytes = []byte{}
@@ -172,6 +175,9 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 }
 
 func (in promoteFinishInput) verifyLanding(ctx context.Context, roots []projectroot.RootRef) error {
+	if !slices.Equal(roots, in.roots) {
+		return checkpoint.ErrStalePreviewTargetChanged
+	}
 	id, err := promotionCheckpointID(ctx, in.task, nil)
 	if err != nil {
 		return err

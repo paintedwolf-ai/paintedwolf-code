@@ -210,7 +210,7 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 					return
 				}
 				unknown := out.UnknownOverlap
-				if unknown == nil || !slices.Equal(unknown.Workers, []string{"ambiguous", "broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapOverlayIDs, []string{"r-overlap"}) || len(out.PathStatus) != 1 || !slices.Equal(out.PathStatus[0].OverlapOverlayIDs, out.OverlapOverlayIDs) {
+				if unknown == nil || !slices.Equal(unknown.Workers, []string{"broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapOverlayIDs, []string{"r-overlap", "r-space"}) || len(out.PathStatus) != 1 || !slices.Equal(out.PathStatus[0].OverlapOverlayIDs, out.OverlapOverlayIDs) {
 					t.Errorf("unknown %+v overlaps %v statuses %+v", unknown, out.OverlapOverlayIDs, out.PathStatus)
 				}
 			}
@@ -220,6 +220,13 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 			out, err := svc.PromoteOverlay(t.Context(), jobs.chosen.ParentSessionID, jobs.chosen.ID, api.PromoteOverlayInput{})
 			if stage == "sibling" {
 				check(out, err)
+				assertFileContent(t, file, "chosen")
+				return
+			}
+			if stage == "pending" {
+				if err != nil || out.UnknownOverlap == nil || !out.UnknownOverlap.ListUnread || len(out.OverlapOverlayIDs) != 0 || out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("unread listing: status %s, unknown %+v, err %v", out.Status, out.UnknownOverlap, err)
+				}
 				assertFileContent(t, file, "chosen")
 				return
 			}
@@ -284,7 +291,7 @@ func TestPromotionFinishesOnlyTheClaimedWork(t *testing.T) {
 					input.Resolutions = []api.WorkerPromoteResolution{{Path: "edit.txt", Action: api.WorkerPromoteResolutionActionDrop}}
 				}
 				out, err := svc.PromoteOverlay(t.Context(), task.ParentSessionID, task.ID, input)
-				if err == nil || !store.claimed || dirs.released != "" || out.Status == api.WorkerMergeStatusMerged {
+				if (err == nil && (action != "empty" || !slices.Equal(out.CleanPaths, []string{"added.txt"}))) || !store.claimed || dirs.released != "" || out.Status == api.WorkerMergeStatusMerged {
 					t.Fatalf("claim %v, released %q, status %q, error %v", store.claimed, dirs.released, out.Status, err)
 				}
 				if change == "rollback blocked" {
@@ -333,7 +340,7 @@ func TestPromoteProjectEntries(t *testing.T) {
 			}
 			baseline := map[string]testbaseline.File{"edit.txt": {Content: original}}
 			if scenario != "both deleted" {
-				testutil.FailErr(t, "seed project", os.WriteFile(path, []byte(original), 0644))
+				testutil.FailErr(t, "seed project", os.WriteFile(path, []byte(original), 0600))
 			}
 			deletion := scenario == "delete empty" || scenario == "both deleted"
 			if !deletion {
