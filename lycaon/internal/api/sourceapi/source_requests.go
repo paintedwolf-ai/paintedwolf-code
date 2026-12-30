@@ -167,20 +167,21 @@ func recordTerminalFirstAnswer(ctx context.Context, run *fileops.Run) (fileops.F
 	return run.RecordFirstAnswer(ctx, fileops.FirstAnswerResult)
 }
 
-// sourceRequestBody is the request body a journaled operation carries, for
-// strict decoding before admission; a bodyless delete carries none.
-func (s *Mutations) sourceRequestBody(operationID string) (any, bool) {
+// sourceRequestBody is the request body a journaled operation carries, along
+// with its admission byte limit, for strict decoding before admission; a
+// bodyless delete carries none.
+func (s *Mutations) sourceRequestBody(operationID string) (any, int64, bool) {
 	switch operationID {
 	case s.operations.CreateProjectSourceEntry.ID:
-		return new(wire.CreateProjectSourceEntryRequest), true
+		return new(wire.CreateProjectSourceEntryRequest), httpio.SourceJSONBodyLimit(), true
 	case s.operations.RenameProjectSource.ID:
-		return new(wire.RenameProjectSourceRequest), true
+		return new(wire.RenameProjectSourceRequest), httpio.MaxJSONBody, true
 	case s.operations.CopyProjectSource.ID:
-		return new(wire.CopyProjectSourceRequest), true
+		return new(wire.CopyProjectSourceRequest), httpio.MaxJSONBody, true
 	case s.operations.UndoProjectSourceHistory.ID, s.operations.RedoProjectSourceHistory.ID:
-		return new(wire.SourceHistoryMutationRequest), true
+		return new(wire.SourceHistoryMutationRequest), httpio.MaxJSONBody, true
 	default:
-		return nil, false
+		return nil, 0, false
 	}
 }
 
@@ -188,7 +189,7 @@ func (s *Mutations) sourceRequestBody(operationID string) (any, bool) {
 // journals: its body strictly against the operation's schema, and its
 // operation_id, from the body or, for a bodyless delete, the query.
 func (s *Mutations) admitSourceRequestBody(w http.ResponseWriter, r *http.Request, operation Operation) ([]byte, string, bool) {
-	dst, carriesBody := s.sourceRequestBody(operation.ID)
+	dst, limit, carriesBody := s.sourceRequestBody(operation.ID)
 	if !carriesBody {
 		id, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("operation_id")))
 		if err != nil {
@@ -201,7 +202,7 @@ func (s *Mutations) admitSourceRequestBody(w http.ResponseWriter, r *http.Reques
 		s.responses.DecodeError(w, r, err)
 		return nil, "", false
 	}
-	body, err := httpio.ReadAllBody(w, r)
+	body, err := httpio.ReadAllBodyLimit(w, r, limit)
 	if err != nil {
 		s.responses.DecodeError(w, r, err)
 		return nil, "", false
@@ -327,11 +328,11 @@ func (s *Mutations) committedFileOutcome(job fileops.Request, raw json.RawMessag
 	case s.operations.DeleteProjectSource.ID:
 		return fileops.Outcome{Status: http.StatusNoContent}, nil
 	case s.operations.CreateProjectSourceEntry.ID:
-		var value struct{ Path string }
+		var value projectsource.SourceEntryCreateResult
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return fileops.Outcome{}, err
 		}
-		result = wire.ProjectSourceEntryCreatedResponse{Path: value.Path}
+		result = projectSourceEntryCreatedResponse(value)
 		status = http.StatusCreated
 	case s.operations.CopyProjectSource.ID, s.operations.RenameProjectSource.ID:
 		var value projectsource.SourceLifecycleResult

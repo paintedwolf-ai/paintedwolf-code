@@ -3583,10 +3583,11 @@ type CreateProjectRootInput struct {
 	IsPrimary *bool  `json:"is_primary,omitempty"`
 }
 
-// CreateProjectSourceEntryRequest In-app creation of one new, empty project file or folder. Missing parent
+// CreateProjectSourceEntryRequest In-app creation of one new project file or folder. Missing parent
 // folders are created along the way, so a nested path needs no separate
-// call per level. A new file starts empty — its content arrives through
-// PUT /source like any later edit.
+// call per level. A new file starts empty when content is omitted, or
+// carries initial text content and encoding bounded to the 4 MiB encoded
+// file limit, matching PUT /source.
 type CreateProjectSourceEntryRequest struct {
 	// Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict.
 	OperationID string `json:"operation_id"`
@@ -7556,7 +7557,7 @@ type ProjectSourceEntryCreatedResponse struct {
 	// Lowercase hex SHA-256 of the created file bytes (omitted for folders)
 	SHA256 string `json:"sha256,omitempty"`
 	// Size in bytes of the created file (omitted for folders)
-	SizeBytes int64 `json:"size_bytes,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // ProjectSourceLifecycleResponse Canonical address a rename or copy landed on.
