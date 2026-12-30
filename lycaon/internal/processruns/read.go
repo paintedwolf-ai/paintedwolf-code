@@ -30,6 +30,8 @@ type Live struct {
 	// LastWrite is on the host's monotonic clock, and nil before the program
 	// writes.
 	LastWrite *time.Duration
+	// Refusals is nil when reports of them were lost.
+	Refusals *int
 	// End is the end of a job whose terminal record could not be written.
 	End *End
 }

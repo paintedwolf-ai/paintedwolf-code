@@ -63,10 +63,9 @@ type ProgramJobResult struct {
 	ProgramReceipt *ProgramReceipt
 	// Observation is how the program ended. The job has its refusals and Git
 	// transports from the stages.
-	Observation         *confine.Observation
-	FinishedAt          time.Time
-	ExitAlreadyObserved bool
-	EndReturned         bool
+	Observation *confine.Observation
+	FinishedAt  time.Time
+	EndReturned bool
 	// PersonWait includes any waits before the registry took over the job.
 	PersonWait     *time.Duration
 	ReleaseNotices func()
@@ -139,9 +138,6 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 			publish: func() {
 				r.jobs.noteStopLocked(proc, err)
 				proc.activityState = settled.ActivityState
-				if settled.ExitAlreadyObserved {
-					proc.exitObservationLocked().Observe()
-				}
 				proc.unstarted = settled.ProgramStop.Unstarted
 				proc.resources.programStop = settled.ProgramStop
 				proc.resources.releaseNotices = settled.ReleaseNotices

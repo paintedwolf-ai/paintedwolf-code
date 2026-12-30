@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 	"sync"
-
-	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // branchLifecycleEntry coordinates in-process branch preparation and
@@ -23,8 +21,8 @@ type branchLifecycleEntry struct {
 
 var branchLifecycle = struct {
 	mu      sync.Mutex
-	entries map[enginepaths.BranchName]*branchLifecycleEntry
-}{entries: make(map[enginepaths.BranchName]*branchLifecycleEntry)}
+	entries map[string]*branchLifecycleEntry
+}{entries: make(map[string]*branchLifecycleEntry)}
 
 func (e *branchLifecycleEntry) notify() {
 	if e.changed != nil {
@@ -40,19 +38,19 @@ func (e *branchLifecycleEntry) waitChan() <-chan struct{} {
 	return e.changed
 }
 
-func cleanupBranchLifecycleEntry(name enginepaths.BranchName, e *branchLifecycleEntry) {
+func cleanupBranchLifecycleEntry(jobID string, e *branchLifecycleEntry) {
 	if e.prepCount == 0 && !e.reconciling && e.waiters == 0 {
-		delete(branchLifecycle.entries, name)
+		delete(branchLifecycle.entries, jobID)
 	}
 }
 
-// AcquireBranchPreparation guards name (both its branch tree and metadata)
+// AcquireBranchPreparation guards jobID (both its branch tree and metadata)
 // against concurrent reconciliation from the first visible provision step
-// through durable publication. Nested calls for the same name within a
+// through durable publication. Nested calls for the same jobID within a
 // preparation flow succeed without blocking.
-func AcquireBranchPreparation(ctx context.Context, name enginepaths.BranchName) (func(), error) {
-	name = enginepaths.BranchName(strings.TrimSpace(string(name)))
-	if name == "" {
+func AcquireBranchPreparation(ctx context.Context, jobID string) (func(), error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
 		return func() {}, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -60,10 +58,10 @@ func AcquireBranchPreparation(ctx context.Context, name enginepaths.BranchName) 
 	}
 	branchLifecycle.mu.Lock()
 	for {
-		entry := branchLifecycle.entries[name]
+		entry := branchLifecycle.entries[jobID]
 		if entry == nil {
 			entry = &branchLifecycleEntry{}
-			branchLifecycle.entries[name] = entry
+			branchLifecycle.entries[jobID] = entry
 		}
 		if !entry.reconciling {
 			entry.prepCount++
@@ -74,7 +72,7 @@ func AcquireBranchPreparation(ctx context.Context, name enginepaths.BranchName) 
 					branchLifecycle.mu.Lock()
 					entry.prepCount--
 					entry.notify()
-					cleanupBranchLifecycleEntry(name, entry)
+					cleanupBranchLifecycleEntry(jobID, entry)
 					branchLifecycle.mu.Unlock()
 				})
 			}, nil
@@ -87,21 +85,21 @@ func AcquireBranchPreparation(ctx context.Context, name enginepaths.BranchName) 
 		case <-ctx.Done():
 			branchLifecycle.mu.Lock()
 			entry.waiters--
-			cleanupBranchLifecycleEntry(name, entry)
+			cleanupBranchLifecycleEntry(jobID, entry)
 			branchLifecycle.mu.Unlock()
 			return nil, ctx.Err()
 		}
 		branchLifecycle.mu.Lock()
 		entry.waiters--
-		cleanupBranchLifecycleEntry(name, entry)
+		cleanupBranchLifecycleEntry(jobID, entry)
 	}
 }
 
-// acquireBranchReconcile waits for any in-flight preparation of name to finish
-// and acquires exclusive reconciliation ownership for name.
-func acquireBranchReconcile(ctx context.Context, name enginepaths.BranchName) (func(), error) {
-	name = enginepaths.BranchName(strings.TrimSpace(string(name)))
-	if name == "" {
+// acquireBranchReconcile waits for any in-flight preparation of jobID to finish
+// and acquires exclusive reconciliation ownership for jobID.
+func acquireBranchReconcile(ctx context.Context, jobID string) (func(), error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
 		return func() {}, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -109,10 +107,10 @@ func acquireBranchReconcile(ctx context.Context, name enginepaths.BranchName) (f
 	}
 	branchLifecycle.mu.Lock()
 	for {
-		entry := branchLifecycle.entries[name]
+		entry := branchLifecycle.entries[jobID]
 		if entry == nil {
 			entry = &branchLifecycleEntry{}
-			branchLifecycle.entries[name] = entry
+			branchLifecycle.entries[jobID] = entry
 		}
 		if entry.prepCount == 0 && !entry.reconciling {
 			entry.reconciling = true
@@ -123,7 +121,7 @@ func acquireBranchReconcile(ctx context.Context, name enginepaths.BranchName) (f
 					branchLifecycle.mu.Lock()
 					entry.reconciling = false
 					entry.notify()
-					cleanupBranchLifecycleEntry(name, entry)
+					cleanupBranchLifecycleEntry(jobID, entry)
 					branchLifecycle.mu.Unlock()
 				})
 			}, nil
@@ -136,12 +134,12 @@ func acquireBranchReconcile(ctx context.Context, name enginepaths.BranchName) (f
 		case <-ctx.Done():
 			branchLifecycle.mu.Lock()
 			entry.waiters--
-			cleanupBranchLifecycleEntry(name, entry)
+			cleanupBranchLifecycleEntry(jobID, entry)
 			branchLifecycle.mu.Unlock()
 			return nil, ctx.Err()
 		}
 		branchLifecycle.mu.Lock()
 		entry.waiters--
-		cleanupBranchLifecycleEntry(name, entry)
+		cleanupBranchLifecycleEntry(jobID, entry)
 	}
 }

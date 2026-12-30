@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -151,10 +150,10 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 func PrepareViewGitOperation(
 	ctx context.Context,
 	rootOrBranchDir string,
-	branch enginepaths.BranchName,
+	workerID string,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
-	mgr, view, ok, lErr := lookupActiveView(rootOrBranchDir, string(branch))
+	mgr, view, ok, lErr := lookupActiveView(rootOrBranchDir, workerID)
 	if lErr != nil {
 		return "", noop, true, lErr
 	}
@@ -169,11 +168,11 @@ func PrepareManagerViewOperation(
 	ctx context.Context,
 	mgr *Manager,
 	rootOrBranchDir string,
-	branch enginepaths.BranchName,
+	workerID string,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
 	if mgr != nil {
-		matched, ok, lErr := lookupManagerView(mgr, rootOrBranchDir, string(branch))
+		matched, ok, lErr := lookupManagerView(mgr, rootOrBranchDir, workerID)
 		if lErr != nil {
 			return "", noop, true, lErr
 		}
@@ -181,7 +180,7 @@ func PrepareManagerViewOperation(
 			return prepareManagedViewOperation(ctx, mgr, matched)
 		}
 	}
-	return PrepareViewGitOperation(ctx, rootOrBranchDir, branch)
+	return PrepareViewGitOperation(ctx, rootOrBranchDir, workerID)
 }
 
 // WorkerViewFolder names the folder a worker's Git runs in, once PrepareManagerViewOperation has

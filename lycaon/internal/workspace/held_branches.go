@@ -78,24 +78,31 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 	if err := endBranchWriters(ctx, root); err != nil {
 		return err
 	}
-	view, mounted, err := recordedViewForBranch(m.branchRoot, root)
+	jobID := BranchName(root)
+	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	view, mounted, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, nil)
 	if err != nil {
 		return err
 	}
-	if coord := m.recoveryCoordinator(); coord != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if coord != nil {
 		if mounted {
 			if err := coord.AdoptRecordedView(view); err != nil {
 				return err
 			}
 		}
-		report := coord.RecoverWorkerRuntime(ctx, BranchName(root))
+		report := coord.RecoverWorkerRuntime(ctx, jobID)
 		if !report.Deletable() {
 			return &recovery.RuntimeBlockedError{Report: report}
 		}
 		logWorkerRecovery(ctx, report)
 	}
 	if mounted {
-		return markBranchNeedsRebuild(root)
+		return markBranchNeedsRebuild(m.stateRoot, root)
 	}
-	return m.offerMaterializedBranch(ctx, root)
+	meta, err := readJobMetaFromRoot(m.stateRoot, root)
+	if err != nil {
+		return err
+	}
+	m.offerMaterializedBranch(root, jobID, meta)
+	return nil
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -316,7 +317,7 @@ type InvocationSource struct {
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
-	RecordViewProcess func(pid int) error
+	RecordViewProcess func(osprocess.Incarnation) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.
 	WorkerViewBoundary func() confine.ViewBoundary
 	// WorkerBaselinePath is the manifest sealed when the branch was prepared.
