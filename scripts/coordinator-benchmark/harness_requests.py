@@ -76,7 +76,7 @@ def source_write_request(*, operation_id: str, root_id: str, path: str, content:
 
 def open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:
     return app.request(
-        f"/v1/projects/{project_id}/editor-documents",
+        f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
         editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
     )
 

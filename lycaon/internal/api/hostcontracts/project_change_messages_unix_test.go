@@ -186,7 +186,7 @@ func TestUnsavedTextOutlivesTheSaveOfItsProject(t *testing.T) {
 		testutil.FailErr(t, "read the document", json.Unmarshal(w.Body.Bytes(), &got))
 		return got
 	}
-	opened := call(http.MethodPost, documents, wire.OpenEditorDocumentRequest{
+	opened := call(http.MethodPost, documents+"?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "idea.txt", RootID: b.project.Roots[0].ID, ClientID: "window",
 	}, http.StatusCreated)
 	document := documents + "/" + opened.ID

@@ -354,7 +354,7 @@ func TestWorktreeQualificationPreFeatureStoreUpgradeAndRestart(t *testing.T) {
 			t.Fatalf("restarted session binding mismatch: %+v", boundView)
 		}
 
-		dirtyDoc := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+corpusProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
+		dirtyDoc := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+corpusProjectID+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 			ClientID: "upgrade-verify-win",
 			RootID:   corpusRootID,
 			Path:     "editor-fixture.txt",
@@ -363,7 +363,7 @@ func TestWorktreeQualificationPreFeatureStoreUpgradeAndRestart(t *testing.T) {
 			t.Fatalf("migrated dirty editor document lost identity or draft: %+v", dirtyDoc)
 		}
 
-		cleanDoc := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+corpusProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
+		cleanDoc := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+corpusProjectID+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 			ClientID: "upgrade-verify-win",
 			RootID:   corpusRootID,
 			Path:     "README.md",
@@ -372,7 +372,7 @@ func TestWorktreeQualificationPreFeatureStoreUpgradeAndRestart(t *testing.T) {
 			t.Fatalf("migrated clean editor document mismatch: %+v", cleanDoc)
 		}
 
-		outsideDoc := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+corpusProjectID+"/editor-documents", wire.OpenEditorDocumentRequest{
+		outsideDoc := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+corpusProjectID+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 			ClientID: "upgrade-verify-win",
 			FileID:   capturedOutside.FileID,
 		}, http.StatusCreated)

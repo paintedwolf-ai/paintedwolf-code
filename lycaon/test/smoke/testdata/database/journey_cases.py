@@ -131,7 +131,7 @@ def editor_add(script, client, den, session, url, root_id, path, before):
     """Add a function through the editor document owner: draft, then save."""
     after = before + "func Added() {}\n"
     documents = url + "/editor-documents"
-    document = client.request(documents, dict(root_id=root_id, path=path.name, client_id=EDITOR))
+    document = client.request(documents + "?checkout_target=project", dict(root_id=root_id, path=path.name, client_id=EDITOR))
     require(not document["dirty"] and document["base_sha256"] == sha256(before.encode()).hexdigest(),
             "editor opened a different base")
     drafted = client.request(f"{documents}/{document['id']}", dict(

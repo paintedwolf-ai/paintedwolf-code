@@ -96,7 +96,7 @@ class CF08SidecarRunner:
         if not base_sha:
             return False
         self._transport.request(
-            f"/v1/projects/{project_id}/source",
+            f"/v1/projects/{project_id}/source?checkout_target=project",
             source_write_request(
                 operation_id=str(uuid.uuid4()), path=rel_path, root_id=root_id, content=new_text, encoding=enc,
                 base_sha256=base_sha,
@@ -750,7 +750,7 @@ class CF08SidecarRunner:
             # 2. Verify open draft documents reconciled per contract (reopen preserves identity and updates base_sha256).
             for rel_path in open_drafts:
                 doc_after = self._transport.request(
-                    f"/v1/projects/{pid}/editor-documents",
+                    f"/v1/projects/{pid}/editor-documents?checkout_target=project",
                     editor_open_request(root_id=rid, path=rel_path, client_id="cfs-driver"),
                     method="POST",
                 )
@@ -797,7 +797,7 @@ class CF08SidecarRunner:
                     return False, f"missing pre-replace version for {rel}: {versions}"
 
                 restore_resp = self._transport.request(
-                    f"/v1/projects/{pid}/source/versions/{before_ver['id']}/restore",
+                    f"/v1/projects/{pid}/source/versions/{before_ver['id']}/restore?checkout_target=project",
                     source_restore_request(
                         operation_id=str(uuid.uuid4()), file_id=file_id,
                         root_id=rid, path=rel, base={"state": "content", "sha256": ref.after_sha256},

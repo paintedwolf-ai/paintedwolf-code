@@ -38,7 +38,7 @@ def _http_json(app, method, path, payload=None):
 
 
 def _open_doc(app, pid, root_id, rel_path, client_id='witness-client'):
-    return _http_json(app, 'POST', f'/v1/projects/{pid}/editor-documents', editor_open_request(
+    return _http_json(app, 'POST', f'/v1/projects/{pid}/editor-documents?checkout_target=project', editor_open_request(
         root_id=root_id,
         path=rel_path,
         client_id=client_id,

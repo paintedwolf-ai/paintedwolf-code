@@ -57,3 +57,15 @@ func TestValidateSourceComparisonIntentAcceptsDeclaredModesAndRejectsUnknown(t *
 		}
 	}
 }
+
+func TestUnavailableWorkingSideNeverReadsMainCheckout(t *testing.T) {
+	sha := "deadbeef"
+	side := unavailableWorkingSide("root-nested", "a.txt", &sha)
+	if side.Availability != wire.SourceContentAvailabilityUnavailable || side.Content != "" {
+		t.Fatalf("unavailableWorkingSide = %+v, want unavailable empty content", side)
+	}
+	before := unavailableWorkingSide("root-nested", "a.txt", nil)
+	if before.Availability != wire.SourceContentAvailabilityUnavailable || before.Content != "" {
+		t.Fatalf("unavailable before side = %+v, want unavailable empty content", before)
+	}
+}

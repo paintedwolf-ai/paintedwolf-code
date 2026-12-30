@@ -16,7 +16,7 @@ from harness_requests import editor_open_request, project_removal_request, secre
 def evidence_visible(app, project, root, path, expected):
     route = f"/v1/projects/{project}/editor-documents"
     client = "removal-" + uuid4().hex
-    doc = _api(app, route, (200, 201), editor_open_request(root_id=root, path=path.name, client_id=client))
+    doc = _api(app, route + "?checkout_target=project", (200, 201), editor_open_request(root_id=root, path=path.name, client_id=client))
     observed = route + "/" + doc["id"] + "/observe"
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:

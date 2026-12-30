@@ -21,10 +21,11 @@ import (
 )
 
 var (
-	ErrInvalidWorktreeID      = errors.New("worktree_id must be a valid UUID")
-	ErrConflictingWorktreeIDs = errors.New("multiple worktree_id values address the same repository")
-	ErrInvalidCheckoutTarget  = errors.New("checkout_target must be \"project\"")
-	ErrMissingCheckoutTarget  = errors.New("checkout_target=project or worktree_id is required for file writes")
+	ErrInvalidWorktreeID         = errors.New("worktree_id must be a valid UUID")
+	ErrConflictingWorktreeIDs    = errors.New("multiple worktree_id values address the same repository")
+	ErrInvalidCheckoutTarget     = errors.New("checkout_target must be \"project\"")
+	ErrConflictingCheckoutTarget = errors.New("checkout_target cannot be combined with worktree_id")
+	ErrMissingCheckoutTarget     = errors.New("checkout_target=project or worktree_id is required for file writes")
 )
 
 const CheckoutTargetProject = "project"
@@ -109,6 +110,9 @@ func ResolveProjectWithCheckoutScope(storeReader Sessions, ctx context.Context, 
 	worktreeIDs, err := cleanWorktreeIDs(rawWorktreeIDs)
 	if err != nil {
 		return SessionProject{}, err
+	}
+	if checkoutTarget != "" && len(worktreeIDs) > 0 {
+		return SessionProject{}, ErrConflictingCheckoutTarget
 	}
 	if requireExplicit && len(worktreeIDs) == 0 && checkoutTarget == "" {
 		return SessionProject{}, ErrMissingCheckoutTarget
@@ -295,6 +299,8 @@ func writeSessionProjectError(responses *httpio.Responder, w http.ResponseWriter
 		responses.InvalidQueryParam(w, "worktree_id", "cannot select multiple checkouts for the same repository")
 	case errors.Is(err, ErrInvalidCheckoutTarget):
 		responses.InvalidQueryParam(w, "checkout_target", "must be \"project\"")
+	case errors.Is(err, ErrConflictingCheckoutTarget):
+		responses.InvalidQueryParam(w, "checkout_target", "cannot be combined with worktree_id")
 	case errors.Is(err, ErrMissingCheckoutTarget):
 		responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "This file operation did not specify a checkout target; perform it again.")
 	case errors.Is(err, worktrees.ErrCheckoutNotFound):
