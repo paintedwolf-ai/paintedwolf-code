@@ -1891,6 +1891,18 @@ host_facts:
  - name: paintedwolf.conflict_paths
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.whole_file_count
+   type: int
+   diagnostic: true
+ - name: paintedwolf.large_file_choices
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.opaque_file_choices
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.unread_file_choices
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.shared_file_paths
    type: list<string>
    diagnostic: true
