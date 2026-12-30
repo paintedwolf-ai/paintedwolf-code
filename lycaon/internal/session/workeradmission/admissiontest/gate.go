@@ -10,8 +10,8 @@ import (
 // Allow admits both participants in a round.
 func Allow() *workeradmission.Coordination {
 	return &workeradmission.Coordination{
-		CallerProfile: func(context.Context, string) (string,error) { return "coordinator",nil },
-		AgentProfile: func(string) (string,error) { return "worker",nil },
-		Allows: func(context.Context,string,string,bool) (bool,bool) { return true,true },
+		CallerProfile: func(context.Context, string) (string, error) { return "coordinator", nil },
+		AgentProfile:  func(string) (string, error) { return "worker", nil },
+		Allows:        func(context.Context, string, string, bool) (bool, bool) { return true, true },
 	}
 }

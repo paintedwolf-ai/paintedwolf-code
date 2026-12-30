@@ -1,12 +1,12 @@
 package workerops
 
 import (
- "github.com/lycaon/lycaon/internal/session/workeradmission"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"log/slog"
 	"slices"
 	"strings"
@@ -79,9 +79,9 @@ func (r *Refusal) Error() string {
 // Instruction is what the coordinator sends.
 type Instruction struct {
 	CallerProfile string
-	Worker       string
-	Instructions string
-	AskMode      bool
+	Worker        string
+	Instructions  string
+	AskMode       bool
 	// Goal replaces the worker's charter with a charter of this goal.
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
@@ -148,8 +148,8 @@ var (
 // Service carries out coordinator operations on workers.
 type Service struct {
 	Coordination *workeradmission.Coordination
-	Reader Reader
-	Agents AgentLane
+	Reader       Reader
+	Agents       AgentLane
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
@@ -242,7 +242,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		in.AgentType = ""
 	}
 	agent := w.AgentType
-	if in.AgentType != "" { agent = in.AgentType }
+	if in.AgentType != "" {
+		agent = in.AgentType
+	}
 	if err := s.Coordination.Check(ctx, "instruct_worker", actor.SessionID, in.CallerProfile, agent); err != nil {
 		return Receipt{}, err
 	}
@@ -279,7 +281,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			ExistingWorkerID: w.ID,
 			RoundSpec: workerrecords.RoundSpec{
 				StartedBy: api.WorkerRoundStartedByInstruction,
-				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+				JobID:     jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 				ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
 			},
 			InsertJob:   hooks.Insert,

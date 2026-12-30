@@ -3,9 +3,9 @@
 package orchestration_test
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"os"
 	"path/filepath"
 	"sync"

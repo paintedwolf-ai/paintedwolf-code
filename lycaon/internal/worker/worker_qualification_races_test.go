@@ -1,10 +1,10 @@
 package worker
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -178,7 +178,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 				return ls.Readiness(ctx, prep.PreparationRef)
 			},
 		},
-		Agents:     prompts.AgentMutationCapable,
+		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 

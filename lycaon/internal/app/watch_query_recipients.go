@@ -167,7 +167,9 @@ func (r *watchRecipients) reach(ctx context.Context, sess *wire.Session, profile
 	if r.manager != nil {
 		tc.Host.CoordinationOpen = func(ctx context.Context) (bool, error) {
 			bound, err := r.toolContext(ctx, sess, route, profileID)
-			if err != nil || bound.Host.CoordinationOpen == nil { return false, err }
+			if err != nil || bound.Host.CoordinationOpen == nil {
+				return false, err
+			}
 			return bound.Host.CoordinationOpen(ctx)
 		}
 	}
@@ -257,7 +259,9 @@ func (r *watchRecipients) open(ctx context.Context, route queryengine.RouteConte
 	}
 	profile := r.profile(sess, route)
 	tc, err := r.toolContext(ctx, sess, route, profile)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	tc.Source.ReadOnly = true
 	if tc.Host.Databases == nil {
 		if tc.Host.DatabaseFault != nil {
@@ -310,5 +314,5 @@ func (r *watchRecipients) toolContext(ctx context.Context, sess *wire.Session, r
 	if tc, err = manager.Workers.Workspaces.Observe(ctx, sess, tc); err != nil {
 		return tools.ToolContext{}, watchAuthorityError("worker workspace", err)
 	}
-	return tc,nil
+	return tc, nil
 }

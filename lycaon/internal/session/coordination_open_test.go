@@ -1,12 +1,10 @@
 package session_test
 
 import (
-	
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	
-	
+
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"

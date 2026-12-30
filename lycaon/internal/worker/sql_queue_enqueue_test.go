@@ -1,12 +1,12 @@
 package worker
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"path/filepath"
 	"sync/atomic"
 	"testing"

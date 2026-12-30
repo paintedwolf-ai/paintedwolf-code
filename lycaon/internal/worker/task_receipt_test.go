@@ -1,10 +1,10 @@
 package worker_test
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"strings"
 	"testing"
 	"time"
@@ -233,8 +233,8 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	q := services.Queue
 	q.SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
 	ops := &workerops.Service{Coordination: admissiontest.Allow(),
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
-		Agents:     prompts.AgentMutationCapable,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
+		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	now := timelayout.Format(time.Now().UTC())

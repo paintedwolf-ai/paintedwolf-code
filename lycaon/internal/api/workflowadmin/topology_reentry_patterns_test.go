@@ -1,10 +1,10 @@
 package workflowadmin_test
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"log/slog"
 	"maps"
 	"strings"

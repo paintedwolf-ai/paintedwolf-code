@@ -1,10 +1,10 @@
 package wiring_test
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"os"
 	"path/filepath"
 	"slices"

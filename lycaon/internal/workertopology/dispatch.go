@@ -57,7 +57,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 
 	if err := r.Coordination.Check(ctx, "topology_dispatch", batchCopy.SessionID, "", unitCopy.AgentType); err != nil {
-		return nil,err
+		return nil, err
 	}
 	stored, err := r.Queue.EnqueueWithTx(ctx, batchCopy.ProjectID, buildDispatchTask(batchCopy, unitCopy), func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
 		res, err := r.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{

@@ -28,7 +28,7 @@ import (
 
 // TaskToolDeps wires the native task spawn tool.
 type TaskToolDeps struct {
-	Coordination *workeradmission.Coordination
+	Coordination     *workeradmission.Coordination
 	Queue            WorkerQueue
 	Agents           orchestration.AgentRegistry
 	Workers          WorkersConfig
@@ -105,7 +105,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			}
 		}
 		if err := deps.Coordination.Check(ctx, "task", tctx.Identity.SessionID, tctx.ProfileID(), agentType); err != nil {
-			return "",err
+			return "", err
 		}
 		brief, err := taskbrief.Planned(identity.Charter, args)
 		if err != nil {

@@ -102,29 +102,37 @@ func TestWebResearchBundledProfileRecordsContract(t *testing.T) {
 }
 
 func TestCoordinationUsesTheInvokingProfileAndTheNextWorkersOwnProfile(t *testing.T) {
-	for _, callerThen := range []bool{false,true} {
-		for _, callerNow := range []bool{false,true} {
-			for _, workerNow := range []bool{false,true} {
+	for _, callerThen := range []bool{false, true} {
+		for _, callerNow := range []bool{false, true} {
+			for _, workerNow := range []bool{false, true} {
 				profile := func(id string, coordination bool) ToolProfile {
-					p := ToolProfile{ID:id,Records:[]recordrelations.Kind{recordrelations.SessionKind}}
-					if coordination { p.Records=append(p.Records,recordrelations.CoordinationKind) }
+					p := ToolProfile{ID: id, Records: []recordrelations.Kind{recordrelations.SessionKind}}
+					if coordination {
+						p.Records = append(p.Records, recordrelations.CoordinationKind)
+					}
 					return p
 				}
-				b := NewBoundary(Config{},nil)
+				b := NewBoundary(Config{}, nil)
 				live := callerThen
 				b.SetProfileSource(func(_ context.Context, session string) []ToolProfile {
-					if session!="parent" { return nil }
-					return []ToolProfile{profile("caller",live),profile("worker",workerNow)}
+					if session != "parent" {
+						return nil
+					}
+					return []ToolProfile{profile("caller", live), profile("worker", workerNow)}
 				})
-				ctx,err:=b.WithToolProfileSnapshot(WithSessionID(t.Context(),"parent"),"caller")
-				if err!=nil { t.Fatal(err) }
-				live=callerNow
-				caller,knownCaller:=b.CoordinationAllowed(ctx,"parent","caller",false)
-				worker,knownWorker:=b.CoordinationAllowed(ctx,"parent","worker",true)
-				if !knownCaller || !knownWorker || caller!=(callerThen && callerNow) || worker!=workerNow {
-					t.Errorf("caller %v to %v, worker %v: got caller %v/%v worker %v/%v",callerThen,callerNow,workerNow,caller,knownCaller,worker,knownWorker)
+				ctx, err := b.WithToolProfileSnapshot(WithSessionID(t.Context(), "parent"), "caller")
+				if err != nil {
+					t.Fatal(err)
 				}
-				if _,known:=b.CoordinationAllowed(ctx,"other","caller",false);known {t.Error("invocation authorized another session")}
+				live = callerNow
+				caller, knownCaller := b.CoordinationAllowed(ctx, "parent", "caller", false)
+				worker, knownWorker := b.CoordinationAllowed(ctx, "parent", "worker", true)
+				if !knownCaller || !knownWorker || caller != (callerThen && callerNow) || worker != workerNow {
+					t.Errorf("caller %v to %v, worker %v: got caller %v/%v worker %v/%v", callerThen, callerNow, workerNow, caller, knownCaller, worker, knownWorker)
+				}
+				if _, known := b.CoordinationAllowed(ctx, "other", "caller", false); known {
+					t.Error("invocation authorized another session")
+				}
 			}
 		}
 	}

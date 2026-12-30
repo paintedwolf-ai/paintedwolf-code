@@ -1,8 +1,8 @@
 package orchestration_test
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"slices"
 	"sync"
 	"testing"

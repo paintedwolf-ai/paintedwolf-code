@@ -1,11 +1,11 @@
 package worker
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1172,7 +1172,7 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 				f := newWorkerToolsFixture(t)
 				queue := &refusingQueue{SQLQueue: f.queue, refuse: after.refuse}
 				f.ops.Held = queue
-				deps := TaskToolDeps{Coordination: admissiontest.Allow(),Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+				deps := TaskToolDeps{Coordination: admissiontest.Allow(), Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 					Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}
 				if call.receipts {
 					deps.TaskReceipt = f.queue.reads.TaskReceipt

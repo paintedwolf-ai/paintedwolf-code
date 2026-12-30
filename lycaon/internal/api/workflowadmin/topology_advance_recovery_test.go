@@ -1,9 +1,9 @@
 package workflowadmin_test
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"strings"
 	"sync"
 	"testing"

@@ -227,7 +227,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
-		Coordination: b.workerRuntime.Topology.Coordination,
+		Coordination:     b.workerRuntime.Topology.Coordination,
 		Reader:           b.boards.WorkerReader(),
 		Agents:           prompts.AgentMutationCapable,
 		Accounted:        b.boards.ReleaseAccounted,

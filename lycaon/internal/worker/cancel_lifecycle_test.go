@@ -1,9 +1,9 @@
 package worker
 
 import (
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -304,7 +304,7 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 					}
 				}
 			}
-			replay := accountReplayedReview(ctx, TaskToolDeps{Coordination: admissiontest.Allow(),WorkerRecords: f.records}, tools.ToolContext{}, "first")
+			replay := accountReplayedReview(ctx, TaskToolDeps{Coordination: admissiontest.Allow(), WorkerRecords: f.records}, tools.ToolContext{}, "first")
 			req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 			got, err := q.ClaimNext(ctx, req)
 			testutil.FailErr(t, "claim healthy job", err)

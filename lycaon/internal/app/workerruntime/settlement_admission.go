@@ -1,9 +1,9 @@
 package workerruntime
 
 import (
- "github.com/lycaon/lycaon/internal/policycode"
- "github.com/lycaon/lycaon/internal/toolrejection"
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/worker"
@@ -39,11 +39,11 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 	if err != nil {
 		return "", err
 	}
-	if err := r.Topology.Coordination.Check(ctx,"settlement",req.ParentSessionID,"",w.AgentType); err != nil {
+	if err := r.Topology.Coordination.Check(ctx, "settlement", req.ParentSessionID, "", w.AgentType); err != nil {
 		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.CoordinationRecordsProfileRequired {
-			return wire.WorkerRoundNextRefusedCoordinationProfileRequired,nil
+			return wire.WorkerRoundNextRefusedCoordinationProfileRequired, nil
 		}
-		return "",err
+		return "", err
 	}
 	outcome, err := r.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 		Actor:      actor,
