@@ -521,6 +521,55 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 		t.Fatalf("read after full local write must not inherit stale external custody: %+v", rec2)
 	}
 
+	// Clean session: external custody without a URL still marks an exact minted
+	// highlight record untrusted when read into model context.
+	s3, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "Create clean highlight session", err)
+	untrusted3, err := store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
+	testutil.FailErr(t, "SessionUntrustedContentResult clean start", err)
+	if untrusted3 {
+		t.Fatal("clean session started marked untrusted")
+	}
+	_, _, err = store.Evidence.CommitEvidenceToolResult(
+		ctx, s3.ID, dir, "http_request",
+		map[string]any{"response_path": "nameless.txt"},
+		`{"status":200,"response_path":"nameless.txt","written":true}`,
+	)
+	testutil.FailErr(t, "download nameless.txt without URL", err)
+	untrusted3, err = store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
+	testutil.FailErr(t, "SessionUntrustedContentResult after nameless download", err)
+	if untrusted3 {
+		t.Fatal("download without read must not mark untrusted")
+	}
+	_, _, err = store.Evidence.CommitEvidenceToolResult(
+		ctx, s3.ID, dir, "read",
+		map[string]any{"path": "nameless.txt"},
+		`{"mode":"outline","path":"nameless.txt","highlights":[{"path":"nameless.txt","line":1,"content":"external highlight body"}]}`,
+	)
+	testutil.FailErr(t, "commit read highlight on nameless.txt", err)
+	untrusted3, err = store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
+	testutil.FailErr(t, "SessionUntrustedContentResult after highlight read", err)
+	if !untrusted3 {
+		t.Fatal("highlight from external-custody file without URL must mark session untrusted")
+	}
+	ev3, err := store.Evidence.LoadLedger(ctx, s3.ID)
+	testutil.FailErr(t, "LoadLedger for nameless highlight", err)
+	foundHighlight := false
+	for _, rec := range ev3.Handles {
+		if rec.Kind == "read" && !rec.Survey && len(rec.Body) > 0 && rec.Body[0] == "external highlight body" {
+			foundHighlight = true
+			if !rec.UntrustedContent {
+				t.Fatalf("exact highlight record %s not marked UntrustedContent: %+v", rec.Handle, rec)
+			}
+			if urls := evidence.ObservedURLsForRecord(rec); len(urls) != 0 {
+				t.Fatalf("highlight without URL unexpectedly had URLs: %v", urls)
+			}
+		}
+	}
+	if !foundHighlight {
+		t.Fatalf("missing minted highlight record in ledger: %+v", ev3.Handles)
+	}
+
 	// Rows without custody are skipped, not retained.
 	// buildMetadataLedgerFromRows.
 	rows, err := store.core.queries.ListEvidenceRecords(ctx, sess.ID)

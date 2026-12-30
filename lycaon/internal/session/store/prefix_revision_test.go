@@ -225,12 +225,21 @@ func assertIndexedPrefixQueryPlans(t *testing.T, ctx context.Context, database *
 	testutil.FailErr(t, "bound row", err)
 	_, err = queries.GetLatestMessageSeq(ctx, sessID)
 	testutil.FailErr(t, "latest seq", err)
-	_, err = queries.ListMessageOrdsChangedSince(ctx, db.ListMessageOrdsChangedSinceParams{
-		SessionID: sessID, SinceSeq: 100, MaxRows: maxBoundedSuffixRows,
-	})
-	testutil.FailErr(t, "ords changed since", err)
+	_, err = originMutatedSince(ctx, queries, sessID, 100, 50)
+	testutil.FailErr(t, "originMutatedSince", err)
 	if len(recorder.calls) != 5 {
 		t.Fatalf("recorded %d prefix queries, want 5", len(recorder.calls))
+	}
+	lastCall := recorder.calls[len(recorder.calls)-1]
+	foundMaxRows := false
+	for _, arg := range lastCall.args {
+		if v, ok := arg.(int64); ok && v == maxBoundedSuffixRows {
+			foundMaxRows = true
+			break
+		}
+	}
+	if !foundMaxRows {
+		t.Fatalf("originMutatedSince query args %v did not bind production MaxRows=%d", lastCall.args, maxBoundedSuffixRows)
 	}
 	for _, call := range recorder.calls {
 		assertSingleIndexedPlan(t, ctx, database, call.query, call.args...)

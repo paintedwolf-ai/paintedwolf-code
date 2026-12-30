@@ -432,6 +432,37 @@ func TestCancelQueuedPromptSubmissionsIsOneAtomicBatch(t *testing.T) {
 			t.Fatalf("submission %s status = %s, want canceled", id, row.Status)
 		}
 	}
+
+	// Failure on the second cancel must roll back the first so neither is canceled.
+	rollbackIDs := []string{uuid.NewString(), uuid.NewString()}
+	for _, id := range rollbackIDs {
+		_, _, err := sessions.Submissions.PutPromptSubmission(ctx, PromptSubmission{
+			ID: id, SessionID: sess.ID, ProjectID: sess.ProjectID, InputDigest: id,
+			InputJSON: `{}`, Origin: PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
+		})
+		testutil.FailErr(t, "put rollback submission", err)
+	}
+	_, err = database.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_submission_cancel
+		BEFORE UPDATE ON prompt_submissions
+		WHEN NEW.id = '`+rollbackIDs[1]+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated second cancel failure');
+		END;
+	`)
+	testutil.FailErr(t, "install rollback trigger", err)
+	if err := sessions.Submissions.CancelQueuedPromptSubmissions(ctx, rollbackIDs); err == nil {
+		t.Fatal("CancelQueuedPromptSubmissions succeeded despite trigger failure on second submission")
+	}
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_second_submission_cancel;`)
+	testutil.FailErr(t, "drop rollback trigger", err)
+	for _, id := range rollbackIDs {
+		row, err := sessions.Submissions.GetPromptSubmission(ctx, id)
+		testutil.FailErr(t, "get rolled-back submission", err)
+		if row.Status != PromptSubmissionQueued {
+			t.Fatalf("submission %s status = %s after failed batch cancel, want queued (rolled back)", id, row.Status)
+		}
+	}
 }
 
 func TestUpdateQueuedPromptSubmissionInputsIsOneAtomicBatch(t *testing.T) {
