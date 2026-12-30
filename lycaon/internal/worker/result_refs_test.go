@@ -104,7 +104,7 @@ func TestUnreadSiblingNamesStayBoundedAndCounted(t *testing.T) {
 		for i := 0; i < MaxOverlayHandleList+3; i++ {
 			gap.Workers = append(gap.Workers, fmt.Sprintf("%d-%s", i, strings.Repeat("x", size)))
 		}
-		out := api.WorkerMergeResult{Mode: "preview", ResultHandle: "selected", UnknownOverlap: gap}
+		out := api.WorkerMergeResult{Mode: "preview", ResultHandle: "selected", UnknownOverlap: gap, SpillHostDir: t.TempDir()}
 		summary, err := ProjectOverlayToolResult(out)
 		testutil.FailErr(t, "project gaps", err)
 		raw, err := json.Marshal(summary)
