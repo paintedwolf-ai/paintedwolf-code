@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/native/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
 func TestReadOpenedWithMarksWriteDuringReadUnstable(t *testing.T) {
