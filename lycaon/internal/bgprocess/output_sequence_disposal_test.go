@@ -123,6 +123,10 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 
 			// While the running job has not yet ended, disposal has not completed.
 			assertDrainPending(t, disposeDone)
+			window := reg.Output.Window(sessionID, map[string]bool{}, reg.jobs.lastOutput()[sessionID])
+			if window.Last != 0 {
+				t.Errorf("read beyond unknown job in drain at sequence %d", window.Last)
+			}
 
 			// Let the running job end; disposal must finish and release the sequence.
 			close(release)

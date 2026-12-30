@@ -174,8 +174,8 @@ func (r *Output) Window(sessionID string, known map[string]bool, last uint64) Ou
 			window.Last = min(window.Last, first-1)
 		}
 	}
-	for handle, proc := range r.jobs.sessions[sessionID] {
-		if proc.kind != processKindPTY && proc.buffer.sequence == sequence {
+	for handle, proc := range r.jobs.ownedProcessesLocked(sessionID) {
+		if proc.buffer != nil && proc.buffer.sequence == sequence {
 			limit(handle, proc.buffer.first)
 		}
 	}

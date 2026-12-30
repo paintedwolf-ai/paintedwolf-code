@@ -143,7 +143,8 @@ func (r *Terminal) startPTY(
 			cancel:    cancel,
 		},
 		processIOState: processIOState{
-			buffer:        r.Output.newBuffer(sessionID),
+			// Terminals have their own cursor and no process task row.
+			buffer:        newRingBuffer(r.ringBufferBytes, &outputSequence{}, r.Output.mono),
 			ptyOutputDone: make(chan struct{}),
 			eventCtx:      detached,
 			screen:        newPTYScreen(int(size.Cols), int(size.Rows)),
