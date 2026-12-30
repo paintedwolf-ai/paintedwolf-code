@@ -312,6 +312,7 @@ func TestTaskStartPostCommitReceiptReadFailureStillReturnsStartedWorker(t *testi
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		TaskReceipt: func(ctx context.Context, sessionID, callID string) (*api.WorkerTask, error) {
 			if receiptCalls.Add(1) == 1 {
 				return f.queue.reads.TaskReceipt(ctx, sessionID, callID)
@@ -480,6 +481,7 @@ func TestTaskStartReplayedInsideQueueWithoutSubsequentReadsStillIdentifiesWorker
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		TaskReceipt: func(context.Context, string, string) (*api.WorkerTask, error) {
 			if receiptCalls.Add(1) == 1 {
 				return nil, nil
