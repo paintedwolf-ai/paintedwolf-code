@@ -370,48 +370,6 @@ type probeNode struct {
 	Error    string            `json:"error,omitempty"`
 }
 
-func probeElements(page *rod.Page, selectors, styleKeys []string) ([]MeasuredElement, error) {
-	raw, err := page.Eval(`(sels, props) => {
-      const out = [];
-      for (const sel of sels) {
-        let nodes;
-        try { nodes = document.querySelectorAll(sel); }
-        catch (e) { out.push({ count: 0, rect: {}, styles: {}, error: String(e && e.message || e) }); continue; }
-        const count = nodes.length;
-        if (count !== 1) {
-          out.push({ count, rect: {}, styles: {} });
-          continue;
-        }
-        const el = nodes[0];
-        const r = el.getBoundingClientRect();
-        const cs = getComputedStyle(el);
-		const rendered = r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.visibility !== "collapse" && Number.parseFloat(cs.opacity || "1") > 0;
-        const styles = {};
-        for (const p of props) {
-          styles[p] = cs.getPropertyValue(p) || cs[p] || "";
-        }
-        out.push({
-          count,
-		  rendered,
-          rect: {
-            x: r.x, y: r.y, width: r.width, height: r.height,
-            top: r.top, right: r.right, bottom: r.bottom, left: r.left,
-          },
-          styles,
-        });
-      }
-      return out;
-    }`, selectors, styleKeys)
-	if err != nil {
-		return nil, fmt.Errorf("probe elements: %w", err)
-	}
-	var nodes []probeNode
-	if err := raw.Value.Unmarshal(&nodes); err != nil {
-		return nil, fmt.Errorf("decode probe: %w", err)
-	}
-	return measuredProbeNodes(selectors, nodes)
-}
-
 func measuredProbeNodes(selectors []string, nodes []probeNode) ([]MeasuredElement, error) {
 	if len(nodes) != len(selectors) {
 		return nil, fmt.Errorf("probe length mismatch: got %d want %d", len(nodes), len(selectors))
