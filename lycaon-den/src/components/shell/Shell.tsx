@@ -120,6 +120,7 @@ export function Shell(props: ShellProps) {
     stageColumnOccupied: () => showStageColumn(),
     presentedStageId: () => presentedStageColumn().stageId,
     sessionDrawerOpen: () => sessionDrawer.drawerContent() !== null,
+    splitColumns: () => splitColumns(),
   });
   const { windowNavUserCollapsed, windowNavCollapsed, navAutomaticallyCollapsed, navSlotWidthCss, showConversation, hideConversation, contextHidden, revealConversation, splitFitClaim, conversationHidden, stageIsLeading, stageEdges} = panes;
 

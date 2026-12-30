@@ -5,6 +5,9 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { resetLayoutForTests } from "../../layout/layout-test-support.ts";
 import { commitPreferences, currentPreferences, syncLayoutFromSnapshot } from "../../layout/layout-preferences.ts";
 import { setLayoutViewportWidth } from "../../shell/workspace-layout.ts";
+import type { ReplaceProjectViewRequest } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { offerViewFacet, startViewReporter } from "../../shell/view-report.ts";
 import { createShellPaneVisibility } from "./shell-pane-visibility.ts";
 
 vi.mock("../../platform/windows/window-chrome.ts", async (importOriginal) => ({
@@ -227,5 +230,45 @@ describe("explicit navigation and responsive fit", () => {
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       expect(currentPreferences().navCollapsed).toBe(false);
     } finally { dispose(); }
+  });
+
+  it("hides reported stage views when a narrow window hides the stage column and restores them when widened", async () => {
+    vi.useFakeTimers();
+    const calls: Array<[string, ReplaceProjectViewRequest]> = [];
+    const client = stubClient({
+      replaceProjectView: vi.fn(async (projectId: string, req: ReplaceProjectViewRequest) => {
+        calls.push([projectId, req]);
+      }),
+    });
+    const stopReporter = startViewReporter(() => client);
+    const { dispose } = panes("standard", "context-first", false, {
+      navCollapsed: true, splitLive: true, stageOccupied: true, viewportWidth: 2400,
+    });
+    const disposeOffer = createRoot((end) => {
+      offerViewFacet(() => "proj-1", () => ({ folder: { root_id: "r", path: "src" } }));
+      return end;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls.at(-1)?.[0]).toBe("proj-1");
+      expect(calls.at(-1)?.[1].folder).toEqual({ root_id: "r", path: "src" });
+
+      // Narrow the window below the split floor so the stage column is hidden.
+      flush(() => setLayoutViewportWidth(600));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls.at(-1)?.[0]).toBe("proj-1");
+      expect(calls.at(-1)?.[1].folder).toBeNull();
+
+      // Widen the window again so the stage column is visible and reported once more.
+      flush(() => setLayoutViewportWidth(2400));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls.at(-1)?.[0]).toBe("proj-1");
+      expect(calls.at(-1)?.[1].folder).toEqual({ root_id: "r", path: "src" });
+    } finally {
+      disposeOffer();
+      dispose();
+      stopReporter();
+      vi.useRealTimers();
+    }
   });
 });
