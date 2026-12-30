@@ -269,8 +269,8 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	}
 	if len(ready) > 0 {
 		q.NotifyRunnable()
-		for _, jobID := range ready {
-			q.notifyHeldByPause(ctx, jobID)
+		for _, job := range ready {
+			q.notifyHeldByPause(ctx, job.WorkerJobID)
 		}
 	}
 	return len(ready), nil
