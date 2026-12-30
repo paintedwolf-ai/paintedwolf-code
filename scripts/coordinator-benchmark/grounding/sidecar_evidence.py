@@ -373,12 +373,20 @@ def _derive_actual_range_and_numbering(
             if s >= 1 and e >= s:
                 tag_ranges.append(LineRange(s, e))
 
-    # Extract candidate source lines (excluding standalone delivery tag lines)
-    body_lines = [
+    # Extract candidate source lines (excluding standalone delivery tag lines and leading/trailing
+    # blank padding, while retaining interior blank source lines).
+    raw_lines = [
         ln
         for ln in delivered_text.splitlines()
-        if ln.strip() and not _DELIVERY_TAG_RE.fullmatch(ln.strip())
+        if not _DELIVERY_TAG_RE.fullmatch(ln.strip())
     ]
+    start_idx = 0
+    while start_idx < len(raw_lines) and not raw_lines[start_idx].strip():
+        start_idx += 1
+    end_idx = len(raw_lines)
+    while end_idx > start_idx and not raw_lines[end_idx - 1].strip():
+        end_idx -= 1
+    body_lines = raw_lines[start_idx:end_idx]
     printed_nums: list[int] = []
     stripped_lines: list[str] = []
     for ln in body_lines:
