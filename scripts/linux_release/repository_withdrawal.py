@@ -64,6 +64,8 @@ def retained_generations(read, directory, *, enumerate_prefixes=None, storage_pr
         if number > MAX_GENERATIONS or not re.fullmatch("[a-f0-9]{64}", selected):
             raise ValueError("retained generation enumeration exceeds its count or identity bound")
         receipt = read(prefix + "generation.json", directory)
+        if receipt is None:
+            continue
         if not isinstance(receipt, dict):
             raise ValueError("retained generation manifest is unavailable")
         raw = encoded(receipt)

@@ -65,7 +65,7 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
         # An empty withdrawal generation offers no version, so a retry stays possible.
         if receipt["packages"] and read(storage_prefix + "/" + version_marker(receipt).as_posix(), work) is not None:
             raise ValueError("a withdrawn repository version cannot be offered again")
-        for source in sorted(generation.iterdir()):
+        for source in sorted(generation.iterdir(), key=lambda path: (path.name == "generation.json", path.name)):
             relative = "generations/" + identity + "/" + source.name
             upload(storage_prefix + "/" + relative, source)
             verify_public(origin + "/" + relative, source)

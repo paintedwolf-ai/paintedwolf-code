@@ -145,8 +145,12 @@ def public_bytes(url: str, source: Path, mutable=False, *, expected_identity=Non
             request = urllib.request.Request(url, headers={"Cache-Control": "no-cache, no-store",
                                                            "User-Agent": "painted-wolf-release/1"})
             with urllib.request.urlopen(request, timeout=30) as response:
-                control = response.headers.get("Cache-Control", "").lower()
-                if (mutable and "no-store" not in control) or (not mutable and "immutable" not in control):
+                directives = {
+                    part.strip().lower()
+                    for part in response.headers.get("Cache-Control", "").split(",")
+                    if part.strip()
+                }
+                if (mutable and "no-store" not in directives) or (not mutable and "immutable" not in directives):
                     raise ValueError("repository public cache policy differs from its object role")
                 value, measured = hashlib.sha256(), 0
                 while chunk := response.read(1 << 20):
