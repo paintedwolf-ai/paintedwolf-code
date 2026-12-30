@@ -40,17 +40,20 @@ function isErrorTypeName(name) {
 function isErrorTyped(services, node) {
   if (!services?.program || !services.getTypeAtLocation) return false;
   try {
-    const type = services.getTypeAtLocation(node);
-    const parts = type.isUnion?.() ? type.types : [type];
-    return parts.some((part) => {
-      const symbol = part.getSymbol?.() ?? part.aliasSymbol;
+    const check = (type) => {
+      if (!type) return false;
+      if (type.isUnion?.() || type.isIntersection?.()) {
+        return type.types.some(check);
+      }
+      const symbol = type.getSymbol?.() ?? type.aliasSymbol;
       if (symbol && isErrorTypeName(symbol.name)) return true;
-      const bases = part.getBaseTypes?.() ?? [];
+      const bases = type.getBaseTypes?.() ?? [];
       return bases.some((base) => {
         const baseSym = base.getSymbol?.();
         return baseSym && isErrorTypeName(baseSym.name);
       });
-    });
+    };
+    return check(services.getTypeAtLocation(node));
   } catch {
     return false;
   }
