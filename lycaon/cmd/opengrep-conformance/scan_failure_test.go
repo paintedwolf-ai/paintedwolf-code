@@ -3,9 +3,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan/opengrep"
@@ -54,5 +57,43 @@ func TestFailedProjectRetainsMeasurements(t *testing.T) {
 				t.Fatalf("failed report was adjudicated as a successful scan: %+v", measurement)
 			}
 		})
+	}
+}
+
+func TestValidateHeldOutProjectDeduplicatesOriginHostCase(t *testing.T) {
+	untuned := false
+	src := "sink(source())\n"
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(src)))
+	rev := strings.Repeat("a", 40)
+
+	makeProject := func(name, unit, origin string) projectCase {
+		return projectCase{
+			Name:         name,
+			Language:     "javascript",
+			Framework:    "express",
+			Families:     []string{"xss"},
+			Adjudication: "reviewed",
+			Files:        map[string]string{"app.js": src},
+			Provenance: &projectProvenance{
+				Origin:        origin,
+				Revision:      rev,
+				License:       "MIT",
+				SamplingUnit:  unit,
+				Adjudicator:   "reviewer",
+				UsedForTuning: &untuned,
+				SourceSHA256:  map[string]string{"app.js": digest},
+			},
+		}
+	}
+
+	units := map[string]bool{}
+	sources := map[[2]string]bool{}
+	testutil.FailErr(t, "first held-out project", validateHeldOutProject(
+		makeProject("first", "unit-1", "https://example.com/org/repo"), units, sources,
+	))
+	if err := validateHeldOutProject(
+		makeProject("second", "unit-2", "https://EXAMPLE.COM/org/repo/"), units, sources,
+	); err == nil || !strings.Contains(err.Error(), "duplicate held-out project origin") {
+		t.Fatalf("case-differing origin host err = %v, want duplicate origin error", err)
 	}
 }
