@@ -21,8 +21,9 @@ const conditionSources = "../conditions"
 // value of the type they look it up as. A name can be a value in one place and
 // hold other variables in another.
 type runVariables struct {
-	values  map[string]any
-	buckets map[string]bool
+	values   map[string]any
+	buckets  map[string]bool
+	prefixes map[string]any
 }
 
 // namedVariables reads the names from the conditions' own lookups: every call
@@ -49,7 +50,7 @@ func namedVariables(t *testing.T) runVariables {
 			}
 		}
 	}
-	names := runVariables{values: map[string]any{}, buckets: map[string]bool{}}
+	names := runVariables{values: map[string]any{}, buckets: map[string]bool{}, prefixes: map[string]any{}}
 	for _, file := range files {
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
@@ -61,10 +62,23 @@ func namedVariables(t *testing.T) runVariables {
 				return true
 			}
 			for _, arg := range call.Args[1:] {
-				if literal, ok := arg.(*ast.BasicLit); ok && literal.Kind == token.STRING {
-					path, err := strconv.Unquote(literal.Value)
-					testutil.FailErr(t, "read variable name", err)
-					names.add(path, lookups[callee.Name])
+				switch expr := arg.(type) {
+				case *ast.BasicLit:
+					if expr.Kind == token.STRING {
+						path, err := strconv.Unquote(expr.Value)
+						testutil.FailErr(t, "read variable name", err)
+						names.add(path, lookups[callee.Name])
+					}
+				case *ast.BinaryExpr:
+					if expr.Op == token.ADD {
+						if lit, ok := expr.X.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+							prefix, err := strconv.Unquote(lit.Value)
+							testutil.FailErr(t, "read variable prefix", err)
+							if prefix != "" {
+								names.prefixes[prefix] = lookups[callee.Name]
+							}
+						}
+					}
 				}
 			}
 			return true
@@ -118,13 +132,38 @@ func (v runVariables) add(path string, value any) {
 }
 
 // sets returns the variables a condition is tried with: none, all, each alone,
-// and all but each. The condition, its argument and the phase name variables too.
+// and all but each. The condition, its argument, composed prefixes, and the
+// phase name variables too.
 func (v runVariables) sets(id, phase string) []map[string]any {
-	named := runVariables{values: maps.Clone(v.values), buckets: v.buckets}
+	named := runVariables{
+		values:   maps.Clone(v.values),
+		buckets:  maps.Clone(v.buckets),
+		prefixes: v.prefixes,
+	}
 	_, argument, _ := strings.Cut(id, ":")
-	for _, name := range []string{id, argument, phase} {
-		if name != "" && v.values[name] == nil && !v.buckets[name] {
+	argKey, _, _ := strings.Cut(argument, ",")
+	argKey = strings.TrimSpace(argKey)
+	for _, name := range []string{id, argument, argKey, phase} {
+		if name == "" {
+			continue
+		}
+		if named.values[name] == nil && !named.buckets[name] {
 			named.values[name] = true
+		}
+	}
+	for _, bucketKey := range []string{argKey, phase} {
+		if bucketKey != "" {
+			named.buckets[bucketKey] = true
+		}
+	}
+	for prefix, val := range v.prefixes {
+		if val == (bucket{}) {
+			continue
+		}
+		for _, suffix := range []string{argument, argKey, phase} {
+			if suffix != "" {
+				named.values[prefix+suffix] = val
+			}
 		}
 	}
 	all := maps.Clone(named.values)
@@ -141,8 +180,9 @@ func (v runVariables) sets(id, phase string) []map[string]any {
 	return sets
 }
 
-// variables builds a run's variables from the names kept. A bucket holds every
-// other kept value, so a name is found wherever a condition looks for it.
+// variables builds a run's variables from the names kept. Buckets hold both
+// leaf values and one nested bucket level so multi-level lookups (such as
+// user_feedback[phase][field]) are exercised alongside top-level keys.
 func (v runVariables) variables(keep func(string) bool) map[string]any {
 	values := map[string]any{}
 	for name, value := range v.values {
@@ -150,10 +190,16 @@ func (v runVariables) variables(keep func(string) bool) map[string]any {
 			values[name] = value
 		}
 	}
+	inner := maps.Clone(values)
+	for name := range v.buckets {
+		if keep(name) || len(values) == 1 {
+			inner[name] = maps.Clone(values)
+		}
+	}
 	vars := maps.Clone(values)
 	for name := range v.buckets {
 		if keep(name) || len(values) == 1 {
-			vars[name] = maps.Clone(values)
+			vars[name] = maps.Clone(inner)
 		}
 	}
 	return vars
