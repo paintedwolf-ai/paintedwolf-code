@@ -342,6 +342,7 @@ func (c *Controller) SnapshotForSession(ctx context.Context, sessionID string) [
 	c.mu.Lock()
 	out := make([]api.PreviewAttachment, 0)
 	projectIDs := make([]string, 0)
+	pages := make([]*rod.Page, 0)
 	for _, st := range c.pages {
 		if st.sessionID != sessionID && st.parentSessionID != sessionID {
 			continue
@@ -355,17 +356,22 @@ func (c *Controller) SnapshotForSession(ctx context.Context, sessionID string) [
 			ParentSessionID:    st.parentSessionID,
 			Idle:               &idle,
 		}
+		var page *rod.Page
 		if st.held != nil {
 			attachment.URL = st.held.TargetURL
 			attachment.Width = st.held.Width
 			attachment.Height = st.held.Height
-			attachment.Title = pageTitle(st.held.Page)
+			page = st.held.Page
 		}
 		out = append(out, attachment)
 		projectIDs = append(projectIDs, st.projectID)
+		pages = append(pages, page)
 	}
 	c.mu.Unlock()
 	for i := range out {
+		if pages[i] != nil {
+			out[i].Title = pageTitle(pages[i])
+		}
 		projected, ok := c.projectMetadata(
 			ctx, projectIDs[i], out[i].SessionID, out[i].ParentSessionID,
 			api.PreviewEvent{URL: out[i].URL, Title: out[i].Title},

@@ -6,6 +6,7 @@ package gitlease
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -50,14 +51,14 @@ func CloneSource(ctx context.Context, runDir, source string) (string, func(), er
 	if !ok {
 		return source, func() {}, nil
 	}
+	if !strings.HasPrefix(strings.TrimSpace(source), "file://") {
+		// Preserve exact local path bytes (including leading or trailing spaces)
+		// so a folder named "repo " never aliases its neighbor "repo".
+		path = source
+	}
 	resolved := source
 	if !filepath.IsAbs(path) {
-		if runDir != "" {
-			path = filepath.Join(runDir, path)
-		}
-		if abs, err := filepath.Abs(path); err == nil {
-			path = abs
-		}
+		path = resolveLocalClonePath(runDir, path)
 		resolved = path
 	}
 	key, err := repositoryKey(ctx, path)
@@ -73,6 +74,41 @@ func CloneSource(ctx context.Context, runDir, source string) (string, func(), er
 		return "", nil, err
 	}
 	return resolved, release, nil
+}
+
+// resolveLocalClonePath resolves a relative clone source against runDir without
+// lexically collapsing symlinks before ".." onto a different repository.
+func resolveLocalClonePath(runDir, path string) string {
+	uncleaned := path
+	if runDir != "" {
+		if strings.HasSuffix(runDir, string(os.PathSeparator)) {
+			uncleaned = runDir + path
+		} else {
+			uncleaned = runDir + string(os.PathSeparator) + path
+		}
+	}
+	lexical := path
+	if runDir != "" {
+		lexical = filepath.Join(runDir, path)
+	}
+	if abs, err := filepath.Abs(lexical); err == nil {
+		lexical = abs
+	}
+	evalUncleaned, errU := filepath.EvalSymlinks(uncleaned)
+	evalLexical, errL := filepath.EvalSymlinks(lexical)
+	if errU == nil {
+		if errL == nil && evalUncleaned == evalLexical {
+			return lexical
+		}
+		if abs, err := filepath.Abs(evalUncleaned); err == nil {
+			return abs
+		}
+		return evalUncleaned
+	}
+	if errL == nil {
+		return uncleaned
+	}
+	return lexical
 }
 
 // acquire expects a canonical repository or destination key.

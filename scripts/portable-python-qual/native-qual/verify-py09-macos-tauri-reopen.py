@@ -391,6 +391,13 @@ def main():
     engine_root = Path(args.engine_root).resolve()
     repo_root = Path(args.repo_root).resolve()
     out_dir = Path(args.out_dir).resolve()
+    if out_dir.exists():
+        if not out_dir.is_dir():
+            raise SystemExit(f"error: --out-dir is not a directory: {out_dir}")
+        if any(out_dir.iterdir()):
+            raise SystemExit(
+                f"error: --out-dir must be empty so prior qualification artifacts cannot be reused: {out_dir}"
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     scratch = Path(tempfile.mkdtemp(prefix="py09-native-tauri-")).resolve()
