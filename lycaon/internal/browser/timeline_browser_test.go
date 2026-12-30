@@ -124,8 +124,12 @@ func TestMeasureReportsWhetherThePointerCanReachEachElement(t *testing.T) {
 <button id="ok">Reachable</button>
 <button id="covered">Covered</button>
 <div id="scrim" style="position:fixed;top:40px;left:0;width:300px;height:40px"></div>
-<div id="list" style="height:60px;overflow:hidden"><div style="height:200px"></div><button id="clipped">Clipped</button></div>`)
-	out, err := MeasureHeld(t.Context(), held, "page-1", MeasureRequest{Selectors: []string{"#ok", "#covered", "#clipped"}})
+<div id="list" style="height:60px;overflow:hidden"><div style="height:200px"></div><button id="clipped">Clipped</button></div>
+<button id="hidden" style="display:none">Hidden</button>
+<button id="offscreen" style="position:fixed;left:2000px;top:0;width:80px;height:40px">Offscreen</button>`)
+	out, err := MeasureHeld(t.Context(), held, "page-1", MeasureRequest{
+		Selectors: []string{"#ok", "#covered", "#clipped", "#hidden", "#offscreen"},
+	})
 	testutil.FailErr(t, "measure", err)
 	states := map[string]PointerReach{}
 	for _, el := range out.Elements {
@@ -140,6 +144,12 @@ func TestMeasureReportsWhetherThePointerCanReachEachElement(t *testing.T) {
 	if c := states["#clipped"]; c.State != ReachClipped || c.ClippedBy == nil || c.ClippedBy.ID != "list" {
 		t.Fatalf("#clipped = %+v", c)
 	}
+	if c := states["#hidden"]; c.State != ReachNotRendered {
+		t.Fatalf("#hidden = %+v, want %q", c, ReachNotRendered)
+	}
+	if c := states["#offscreen"]; c.State != ReachOutsideViewport {
+		t.Fatalf("#offscreen = %+v, want %q", c, ReachOutsideViewport)
+	}
 	blocked := map[string]bool{}
 	for _, r := range out.Relations {
 		if r.Kind == "pointer_blocked" {
@@ -149,4 +159,58 @@ func TestMeasureReportsWhetherThePointerCanReachEachElement(t *testing.T) {
 	if !blocked["#covered"] || !blocked["#clipped"] || blocked["#ok"] {
 		t.Fatalf("pointer_blocked relations = %v", blocked)
 	}
+}
+
+func TestApplyPointerReachRequiresExactCorrespondence(t *testing.T) {
+	base := func() []MeasuredElement {
+		return []MeasuredElement{
+			{Selector: "#a"},
+			{Selector: "#b"},
+			{Selector: "#c"},
+		}
+	}
+	t.Run("accepts exact match including not_rendered and outside_viewport", func(t *testing.T) {
+		els := base()
+		replies := []reachEntry{
+			{Selector: "#a", Reach: PointerReach{State: ReachReceives, PointsReceiving: 5}},
+			{Selector: "#b", Reach: PointerReach{State: ReachNotRendered}},
+			{Selector: "#c", Reach: PointerReach{State: ReachOutsideViewport}},
+		}
+		testutil.FailErr(t, "applyPointerReach", applyPointerReach(els, replies))
+		if els[0].Reach.State != ReachReceives || els[1].Reach.State != ReachNotRendered || els[2].Reach.State != ReachOutsideViewport {
+			t.Fatalf("unexpected bound reach states: %+v", els)
+		}
+	})
+	t.Run("rejects short reply list", func(t *testing.T) {
+		els := base()
+		err := applyPointerReach(els, []reachEntry{
+			{Selector: "#a", Reach: PointerReach{State: ReachReceives}},
+			{Selector: "#b", Reach: PointerReach{State: ReachNotRendered}},
+		})
+		if err == nil {
+			t.Fatal("expected error for short pointer reach reply")
+		}
+	})
+	t.Run("rejects permuted selectors", func(t *testing.T) {
+		els := base()
+		err := applyPointerReach(els, []reachEntry{
+			{Selector: "#a", Reach: PointerReach{State: ReachReceives}},
+			{Selector: "#c", Reach: PointerReach{State: ReachOutsideViewport}},
+			{Selector: "#b", Reach: PointerReach{State: ReachNotRendered}},
+		})
+		if err == nil {
+			t.Fatal("expected error for permuted pointer reach reply")
+		}
+	})
+	t.Run("rejects missing reach state", func(t *testing.T) {
+		els := base()
+		err := applyPointerReach(els, []reachEntry{
+			{Selector: "#a", Reach: PointerReach{State: ReachReceives}},
+			{Selector: "#b", Reach: PointerReach{}},
+			{Selector: "#c", Reach: PointerReach{State: ReachOutsideViewport}},
+		})
+		if err == nil {
+			t.Fatal("expected error for empty pointer reach state")
+		}
+	})
 }
