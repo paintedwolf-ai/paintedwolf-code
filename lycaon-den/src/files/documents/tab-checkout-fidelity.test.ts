@@ -110,6 +110,20 @@ it.each([["main", "linked"], ["linked", "main"]])("loads a restored %s tab while
   } finally { f.dispose(); }
 });
 
+it.each([["main", "linked"], ["linked", "main"]])("rejects a non-document read from the displayed %s workspace for a %s tab", async (shown, tab) => {
+  const f = fixture(workspace(shown));
+  f.getProjectSource.mockResolvedValueOnce(controllerSource("wrong checkout", {
+    path, file_id: "stable-" + shown, workspace_id: shown, writable: false,
+  }));
+  try {
+    openFilesBuffer(project, { ...address, branchId: branch(tab), worktreeId: tab });
+    await f.load();
+    expect(filesBufferText(f.buffer())).toBe("");
+    expect(f.buffer().loadError).toBe("Source read returned a different checkout.");
+    expect(f.refresh).not.toHaveBeenCalled();
+  } finally { f.dispose(); }
+});
+
 it.each(["main", "linked"])("rejects a stale answer for the displayed %s checkout", async id => {
   const f = fixture(workspace(id), true);
   try {
@@ -125,7 +139,7 @@ it("opens a displayed file with both repositories in the workspace", async () =>
   try {
     openFilesBuffer(project, address);
     await f.load();
-    expect(f.openEditorDocument.mock.calls[0]?.[3]).toEqual(["linked", "second"]);
+    expect(f.openEditorDocument.mock.calls[0]?.[3]).toEqual({ worktreeId: ["linked", "second"] });
     expect(f.getProjectSource.mock.calls[0]?.[2]?.worktreeId).toEqual(["linked", "second"]);
     expect(f.refresh).not.toHaveBeenCalled();
     expect(filesBufferText(f.buffer())).toBe("text in linked");

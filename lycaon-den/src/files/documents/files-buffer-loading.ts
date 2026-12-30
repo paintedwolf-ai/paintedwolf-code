@@ -1,6 +1,6 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, isDisplayedRootCheckout, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, branchIdForWorktree, bufferCheckoutWorktreeId, isDisplayedRootCheckout, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
 import { DocumentCapacityError, type DocumentReservation } from "../documents/document-residency.ts";
 import { onCleanup } from "solid-js";
@@ -122,17 +122,25 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           releaseOpened();
           throw new Error("Source read returned the wrong workspace kind.");
         }
-        if (!isWorker && opened.document && buf.branchId !== undefined && (opened.document.branch_id ?? "") !== buf.branchId) {
+        const expectedBranchId = buf.branchId ?? (buf.worktreeId ? branchIdForWorktree(projectId(), buf.rootId, buf.worktreeId) : undefined);
+        if (!isWorker && opened.document && expectedBranchId !== undefined && (opened.document.branch_id ?? "") !== expectedBranchId) {
           releaseOpened();
           throw new Error("The opened document belongs to a different checkout.");
         }
-        if (!isWorker && isDisplayedRootCheckout(projectId(), buf) && res.workspace_id !== filesWorkspaceId()) {
-          const matches = opened.document && await matchesDocumentWorkspace(c, projectId(), buf, opened.document);
-          if (!isCurrent()) { releaseOpened(); return; }
-          if (!matches) {
-            refreshProjectWorkspace(res.workspace_id);
-            releaseOpened();
-            return;
+        if (!isWorker && isDisplayedRootCheckout(projectId(), buf)) {
+          if (res.workspace_id !== filesWorkspaceId()) {
+            const matches = opened.document && await matchesDocumentWorkspace(c, projectId(), buf, opened.document);
+            if (!isCurrent()) { releaseOpened(); return; }
+            if (!matches) {
+              refreshProjectWorkspace(res.workspace_id);
+              releaseOpened();
+              return;
+            }
+          }
+        } else if (!isWorker && !opened.document) {
+          const displayedWs = filesWorkspaceId();
+          if ((displayedWs && res.workspace_id === displayedWs) || (buf.workspaceId && res.workspace_id !== buf.workspaceId)) {
+            throw new Error("Source read returned a different checkout.");
           }
         }
         flushFilesDraftSyncFor(projectId(), bufferKey);
