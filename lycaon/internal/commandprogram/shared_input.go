@@ -25,26 +25,29 @@ type OSFileInput interface {
 // copier goroutine so every subsequent reader in the scope shares the same
 // kernel read offset.
 type sharedInput struct {
-	mu          sync.Mutex
-	src         io.Reader
-	closeSrc    func() error
-	osRead      *os.File
-	osWrite     *os.File
-	scopeCtx    context.Context
-	cancel      context.CancelFunc
-	copierDone  chan struct{}
-	copyErr     error
-	closed      bool
-	activeReads int
-	srcClosed   bool
-	srcCloseErr error
+	mu              sync.Mutex
+	src             io.Reader
+	srcContextAware bool
+	closeSrc        func() error
+	osRead          *os.File
+	osWrite         *os.File
+	scopeCtx        context.Context
+	cancel          context.CancelFunc
+	copierDone      chan struct{}
+	copierInRead    bool
+	copyErr         error
+	closed          bool
+	activeReads     int
+	srcClosed       bool
+	srcCloseErr     error
 }
 
 func newSharedInput(src io.Reader, closeSrc func() error) *sharedInput {
 	if src == nil {
 		src = NullInput()
 	}
-	return &sharedInput{src: src, closeSrc: closeSrc}
+	_, ctxAware := src.(contextInput)
+	return &sharedInput{src: src, srcContextAware: ctxAware, closeSrc: closeSrc}
 }
 
 func (s *sharedInput) closeOSWrite() {
@@ -212,10 +215,17 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 		}()
 		var buf [32 << 10]byte
 		for {
-			if copyCtx.Err() != nil {
+			s.mu.Lock()
+			if s.closed || copyCtx.Err() != nil {
+				s.mu.Unlock()
 				return
 			}
+			s.copierInRead = true
+			s.mu.Unlock()
 			n, rerr := readContext(copyCtx, src, buf[:])
+			s.mu.Lock()
+			s.copierInRead = false
+			s.mu.Unlock()
 			if n > 0 {
 				if _, werr := writeAll(w, buf[:n]); werr != nil {
 					// Early consumer closure (EPIPE) or scope close (os.ErrClosed) is not a source error.
@@ -246,8 +256,10 @@ func (s *sharedInput) sourceErr() error {
 
 // closeScope ends the scope's input: cancels any copier, closes both ends of
 // the OS pipe (waking any blocked write even if a surviving descendant holds
-// the read end open), and closes the underlying source only once no active
-// reader remains. It never waits on a silent producer.
+// the read end open), and closes the underlying source once no active reader
+// remains. It waits for the copier only when the copier can be woken
+// immediately (context-aware sources or a copier not blocked inside a plain
+// Read), so it never waits on a silent producer.
 func (s *sharedInput) closeScope() error {
 	s.mu.Lock()
 	if s.closed {
@@ -258,6 +270,7 @@ func (s *sharedInput) closeScope() error {
 	osRead := s.osRead
 	cancel := s.cancel
 	copierDone := s.copierDone
+	waitCopier := copierDone != nil && (s.srcContextAware || !s.copierInRead)
 	closeNow := s.activeReads == 0 && !s.srcClosed
 	var closeSrc func() error
 	if closeNow {
@@ -280,7 +293,7 @@ func (s *sharedInput) closeScope() error {
 		}
 		return err
 	}
-	if copierDone != nil {
+	if waitCopier {
 		<-copierDone
 	}
 	s.mu.Lock()
