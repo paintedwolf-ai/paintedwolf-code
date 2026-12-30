@@ -306,11 +306,10 @@ func TestApprovedHostWriteLeavesNothingOnDiskUntilWriteAndWhenCancelled(t *testi
 		Primary: api.GateOutsideRootsWrite,
 		File:    &gate.FileTarget{Path: destination, Mode: gate.ModeWrite, OutsideRoots: true},
 	}
-	plan, err := hitl.CompileApprovalPlan(hitl.CheckpointRequest{
-		ProposedAction: &action,
-		Decision:       decision,
-	})
-	testutil.FailErr(t, "compile host write approval plan", err)
+	subject, err := pathgrant.FileToolSubject("write", destination, pathgrant.AccessWrite, nil)
+	testutil.FailErr(t, "select host write subject", err)
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action, hitl.WithPathDecision(decision))
+	testutil.FailErr(t, "build host write approval plan", err)
 	option, ok := plan.Option(plan.RecommendedOptionID)
 	if !ok {
 		t.Fatalf("missing recommended option %q", plan.RecommendedOptionID)

@@ -66,7 +66,11 @@ func TestPathAccessPlanChecksCreationWithoutRecordingHostWriteCreation(t *testin
 	subject, err := pathgrant.FileToolSubject("write", destination, pathgrant.AccessWrite, nil)
 	testutil.FailErr(t, "select file", err)
 
-	plan, err := PathAccessPlan([]pathgrant.Subject{subject}, ProposedAction{})
+	action := ProposedAction{
+		Invocation: ActionInvocation{Tool: "write", Files: []string{destination}},
+		Scope:      ActionScope{SessionID: "chat"},
+	}
+	plan, err := PathAccessPlan([]pathgrant.Subject{subject}, action)
 	testutil.FailErr(t, "PathAccessPlan without WithPathCreations", err)
 	if len(plan.PathSubjects) != 1 || len(plan.PathSubjects[0].Create) != 1 || plan.PathSubjects[0].Create[0] != subject.Path {
 		t.Fatalf("plan subjects = %+v, want Create=[%q]", plan.PathSubjects, subject.Path)
@@ -84,7 +88,7 @@ func TestPathAccessPlanChecksCreationWithoutRecordingHostWriteCreation(t *testin
 
 	entries, err := ApprovedCreationsForSubject(subject)
 	testutil.FailErr(t, "ApprovedCreationsForSubject", err)
-	withCreations, err := PathAccessPlan([]pathgrant.Subject{subject}, ProposedAction{}, WithPathCreations(subject.Path, entries))
+	withCreations, err := PathAccessPlan([]pathgrant.Subject{subject}, action, WithPathCreations(subject.Path, entries))
 	testutil.FailErr(t, "PathAccessPlan with WithPathCreations", err)
 	rec, ok := withCreations.Option(withCreations.RecommendedOptionID)
 	if !ok || len(rec.Authority) != 1 || len(rec.Authority[0].CreateDirectories) != 1 || rec.Authority[0].CreateDirectories[0].Path != subject.Path {
