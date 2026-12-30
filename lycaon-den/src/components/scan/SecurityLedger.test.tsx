@@ -257,6 +257,34 @@ describe("Security ledger", () => {
     expect(screen.getByTestId("ledger-selection").textContent).toContain("2 selected");
   });
 
+  it("carries selected findings across two pages in one action payload", async () => {
+    const page1 = [entry({ rule: "page1-rule", path: "a.go", start_line: 1 })];
+    const page2 = [entry({ rule: "page2-rule", path: "b.go", start_line: 2 })];
+    client.queryProjectFindings.mockImplementation(async (_projectId: string, query?: { cursor?: string }) =>
+      query?.cursor === "cursor-page-2"
+        ? { ...ledgerPage(page2), total_match: 2, next_cursor: "" }
+        : { ...ledgerPage(page1), total_match: 2, next_cursor: "cursor-page-2" },
+    );
+    addFindingsToChat.mockResolvedValue({ ok: true });
+    renderStage();
+    await screen.findByTestId("ledger-rows");
+
+    // Select page 1 finding.
+    fireEvent.click(screen.getByTestId("ledger-select-all"));
+    expect(screen.getByTestId("ledger-selection").textContent).toContain("1 selected");
+
+    // Advance to page 2 and select page 2 finding as well.
+    fireEvent.click(screen.getByTestId("ledger-pager-next"));
+    await vi.waitFor(() => expect(screen.getByTestId("ledger-rows").textContent).toContain("page2-rule"));
+    fireEvent.click(screen.getByTestId("ledger-select-all"));
+    expect(screen.getByTestId("ledger-selection").textContent).toContain("2 selected");
+
+    fireEvent.click(await screen.findByTestId("ledger-selection-add-to-chat"));
+    await vi.waitFor(() =>
+      expect(addFindingsToChat).toHaveBeenCalledWith("proj-1", [page1[0], page2[0]]),
+    );
+  });
+
   it("opens on the project rather than a run", async () => {
     renderStage();
     await screen.findByTestId("ledger-rows");
