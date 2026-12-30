@@ -640,6 +640,20 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 	return i, err
 }
 
+const hasWorkerOutcomeDelivery = `-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+)
+`
+
+func (q *Queries) HasWorkerOutcomeDelivery(ctx context.Context, workerJobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerOutcomeDelivery, workerJobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertCanceledWorkerResult = `-- name: InsertCanceledWorkerResult :exec
 INSERT INTO worker_results (
     id, worker_job_id, worker_attempt_id, status, result_json, error, failure_json, created_at
