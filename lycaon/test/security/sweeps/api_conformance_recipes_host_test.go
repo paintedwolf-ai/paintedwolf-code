@@ -97,7 +97,7 @@ var hostRecipes = map[string]successRecipe{
 
 	// Project removal read/cancel; its create runs in the host-wide stage.
 	"getProjectRemoval":    {prepare: hostRecipeGetProjectRemoval},
-	"cancelProjectRemoval": {prepare: hostRecipeGetProjectRemoval},
+	"cancelProjectRemoval": {prepare: hostRecipeCancelProjectRemoval},
 }
 
 func hostRecipeT(s *conformanceSweep) (*testing.T, error) {
@@ -1161,6 +1161,44 @@ func hostRecipeGetProjectRemoval(ctx context.Context, s *conformanceSweep, _ *co
 		return successInputs{}, err
 	}
 	projectID, operationID, _ := strings.Cut(key, "\x00")
+	return successInputs{params: map[string]string{"id": projectID, "operation_id": operationID}}, nil
+}
+
+func hostRecipeCancelProjectRemoval(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	t, err := hostRecipeT(s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	dir := s.host.ProjectDir(t, hostRecipeID("conformance-removal-cancel"))
+	body, err := json.Marshal(map[string]any{"roots": []any{map[string]any{"path": dir}}})
+	if err != nil {
+		return successInputs{}, err
+	}
+	created, err := s.prerequisite(ctx, "createProject", successInputs{body: body, contentType: "application/json"})
+	if err != nil {
+		return successInputs{}, err
+	}
+	projectID, _ := created["id"].(string)
+	in, err := hostRecipeRemovalRequest(ctx, s, projectID)
+	if err != nil {
+		return successInputs{}, err
+	}
+	release, err := s.host.Server.Project.Removal.MutationGate.BeginRuntime(projectID)
+	if err != nil {
+		return successInputs{}, err
+	}
+	t.Cleanup(release)
+	in.fields["force"] = true
+	body, err = json.Marshal(in.fields)
+	if err != nil {
+		return successInputs{}, err
+	}
+	if _, err := s.prerequisite(ctx, "createProjectRemoval", successInputs{
+		params: in.params, body: body, contentType: "application/json",
+	}); err != nil {
+		return successInputs{}, err
+	}
+	operationID, _ := in.fields["operation_id"].(string)
 	return successInputs{params: map[string]string{"id": projectID, "operation_id": operationID}}, nil
 }
 
