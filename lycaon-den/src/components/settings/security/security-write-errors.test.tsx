@@ -43,9 +43,8 @@ const trustFixture: TrustSettingsResponse = {
     {
       id: "agents_md",
       label: "AGENTS.md",
-      description: "Allow repository AGENTS.md files.",
+      group: "steering",
       enabled: false,
-      default_enabled: false,
     },
   ],
 };

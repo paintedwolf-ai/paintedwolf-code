@@ -32,7 +32,8 @@ const pricingFixture: SettingsPricingResponse = {
     {
       id: "models_dev",
       label: "models.dev",
-      description: "Bundled pricing.",
+      kind: "bundled",
+      enabled: true,
       status: "ok",
     },
   ],
