@@ -221,6 +221,17 @@ type FileOrigin struct {
 	ObservedCustodySeqs map[string]int `json:",omitempty"`
 }
 
+// IsExternal reports whether o records content from outside the workspace,
+// with or without a named address.
+func (o FileOrigin) IsExternal() bool {
+	return o.External || len(o.URLs) > 0
+}
+
+// Content returns o's external content state.
+func (o FileOrigin) Content() ExternalContent {
+	return ExternalContent{Held: o.IsExternal(), URLs: slices.Clone(o.URLs)}
+}
+
 // BuildProgramProvenanceRecordsForSession constructs the ledger records of one
 // command program for sessionID, stamping CoversUpTo on local ("no origin")
 // records from ObservedCustodySeqs[sessionID] so readers never let them cover

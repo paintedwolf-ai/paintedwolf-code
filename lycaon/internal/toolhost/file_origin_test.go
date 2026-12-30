@@ -458,7 +458,7 @@ func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]str
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
-		if urls := slices.Sorted(slices.Values(custody.Of(path))); strings.Join(urls, " ") != origin {
+		if urls := slices.Sorted(slices.Values(custody.Of(path).URLs)); strings.Join(urls, " ") != origin {
 			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
 		}
 	}
@@ -524,4 +524,124 @@ func projectFiles(t *testing.T, dir string) map[string]string {
 		return err
 	}))
 	return files
+}
+
+func assertFileExternalContent(t *testing.T, f *programtest.Fixture, want map[string]evidence.ExternalContent) {
+	t.Helper()
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
+	testutil.FailErr(t, "read the origins", err)
+	for path, expected := range want {
+		got := custody.Of(path)
+		gotURLs := slices.Sorted(slices.Values(got.URLs))
+		wantURLs := slices.Sorted(slices.Values(expected.URLs))
+		if got.Held != expected.Held || !slices.Equal(gotURLs, wantURLs) {
+			t.Errorf("external content of %s = %+v, want %+v", path, got, expected)
+		}
+	}
+}
+
+// Through the real operands of mv and cp, files and folders carrying outside
+// content keep their mark both with a known address and without one, including
+// files written before a later operand fails.
+func TestMoveAndCopyRealOperandsPreserveExternalContentWithAndWithoutURL(t *testing.T) {
+	for _, variant := range []struct {
+		name    string
+		content evidence.ExternalContent
+	}{
+		{name: "with_url", content: evidence.ExternalContent{Held: true, URLs: []string{pageURL}}},
+		{name: "without_url", content: evidence.ExternalContent{Held: true}},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			seed := func(t *testing.T) *programtest.Fixture {
+				t.Helper()
+				f := originFixture(t)
+				testutil.FailErr(t, "mkdir marked", os.Mkdir(filepath.Join(f.Dir, "marked"), 0o700))
+				testutil.FailErr(t, "write marked/ext.txt", os.WriteFile(filepath.Join(f.Dir, "marked", "ext.txt"), []byte("ext\n"), 0o600))
+				testutil.FailErr(t, "write marked/clean.txt", os.WriteFile(filepath.Join(f.Dir, "marked", "clean.txt"), []byte("clean\n"), 0o600))
+				testutil.FailErr(t, "write src.txt", os.WriteFile(filepath.Join(f.Dir, "src.txt"), []byte("src\n"), 0o600))
+				_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
+					SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
+				}, evidence.ProgramHTTPProvenance{
+					Origins: []evidence.FileOrigin{
+						{Path: "src.txt", External: variant.content.Held, URLs: variant.content.URLs},
+						{Path: "marked/ext.txt", External: variant.content.Held, URLs: variant.content.URLs},
+					},
+				})
+				testutil.FailErr(t, "record origins", err)
+				return f
+			}
+
+			local := evidence.ExternalContent{}
+			marked := variant.content
+
+			for _, tc := range []struct {
+				name       string
+				command    string
+				wantStatus int
+				want       map[string]evidence.ExternalContent
+			}{
+				{
+					name:    "mv_file_to_file",
+					command: `mv src.txt moved.txt`,
+					want:    map[string]evidence.ExternalContent{"moved.txt": marked, "src.txt": local},
+				},
+				{
+					name:    "cp_file_to_file",
+					command: `cp src.txt copied.txt`,
+					want:    map[string]evidence.ExternalContent{"copied.txt": marked, "src.txt": marked},
+				},
+				{
+					name:    "mv_file_into_folder",
+					command: `mv src.txt shelf`,
+					want:    map[string]evidence.ExternalContent{"shelf/src.txt": marked, "src.txt": local, "shelf": local},
+				},
+				{
+					name:    "cp_file_into_folder",
+					command: `cp src.txt shelf`,
+					want:    map[string]evidence.ExternalContent{"shelf/src.txt": marked, "src.txt": marked, "shelf": local},
+				},
+				{
+					name:    "mv_folder_with_marked_files",
+					command: `mv marked moved_dir`,
+					want: map[string]evidence.ExternalContent{
+						"moved_dir/ext.txt":   marked,
+						"moved_dir/clean.txt": local,
+						"marked/ext.txt":      local,
+					},
+				},
+				{
+					name:    "cp_folder_with_marked_files",
+					command: `cp -r marked copied_dir`,
+					want: map[string]evidence.ExternalContent{
+						"copied_dir/ext.txt":   marked,
+						"copied_dir/clean.txt": local,
+						"marked/ext.txt":       marked,
+					},
+				},
+				{
+					name:       "mv_multi_operand_partial_failure",
+					command:    `mv src.txt missing.txt shelf`,
+					wantStatus: 1,
+					want:       map[string]evidence.ExternalContent{"shelf/src.txt": marked, "src.txt": local},
+				},
+				{
+					name:       "cp_multi_operand_partial_failure",
+					command:    `cp src.txt missing.txt shelf`,
+					wantStatus: 1,
+					want:       map[string]evidence.ExternalContent{"shelf/src.txt": marked, "src.txt": marked},
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					f := seed(t)
+					raw, err := f.Call(t, t.Context(), tc.command)
+					testutil.FailErr(t, "run "+tc.command, err)
+					out := decodeProgramOutcome(t, raw)
+					if out.Status != tc.wantStatus {
+						t.Fatalf("%s: status = %d, want %d (stderr=%q)", tc.command, out.Status, tc.wantStatus, out.Stderr)
+					}
+					assertFileExternalContent(t, f, tc.want)
+				})
+			}
+		})
+	}
 }

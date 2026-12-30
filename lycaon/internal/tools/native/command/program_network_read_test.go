@@ -37,7 +37,7 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 	urls := []string{"https://pypi.example.test:443"}
 
 	quiet := run.beginOpTracker()
-	quiet.addOrigins(urls)
+	quiet.addOrigins(evidence.ExternalContentFrom(urls...))
 	run.finishOpTracker(t.Context(), quiet, outputStreamClass{topLevel: true}, false, outputStreamClass{topLevel: true}, false)
 	if run.provenance.directExternalOutput {
 		t.Fatal("a stage that wrote nothing marked the output")
@@ -45,15 +45,15 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 
 	saved := run.normalizeProvenancePath(filepath.Join(root, "out.txt"))
 	redirected := run.beginOpTracker()
-	redirected.addOrigins(urls)
+	redirected.addOrigins(evidence.ExternalContentFrom(urls...))
 	redirect := &trackedStagedOutput{run: run, path: saved}
 	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
-	if !slices.Equal(redirect.urls, urls) {
-		t.Fatalf("redirected output custody = %v", redirect.urls)
+	if !slices.Equal(redirect.content.URLs, urls) {
+		t.Fatalf("redirected output custody = %v", redirect.content)
 	}
 
 	direct := run.beginOpTracker()
-	direct.addOrigins(urls)
+	direct.addOrigins(evidence.ExternalContentFrom(urls...))
 	run.finishOpTracker(t.Context(), direct, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 	if !run.provenance.directExternalOutput || !slices.Equal(run.provenance.externalURLs, urls) {
 		t.Fatalf("written output not marked: %+v", run.provenance.externalURLs)

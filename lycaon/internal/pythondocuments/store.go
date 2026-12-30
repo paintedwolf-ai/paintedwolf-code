@@ -166,6 +166,7 @@ type PublishWriteRequest struct {
 	Bytes               []byte
 	Mode                fs.FileMode
 	Create              bool
+	OriginExternal      bool
 	OriginURLs          []string
 	HasOriginURLs       bool
 	PreservedOriginPath string
@@ -189,6 +190,7 @@ type PublishMoveRequest struct {
 	HasModifiedBytes    bool
 	Bytes               []byte
 	Mode                fs.FileMode
+	OriginExternal      bool
 	OriginURLs          []string
 	HasOriginURLs       bool
 	PreservedOriginPath string

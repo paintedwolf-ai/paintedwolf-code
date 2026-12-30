@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -49,7 +50,7 @@ type overlayNode struct {
 	flushCloseFrame    *pythonruntime.DeclaredFrame
 	hostPath           string
 	keptHostContent    bool
-	originURLs         []string
+	origin             evidence.ExternalContent
 	originTracked      bool
 }
 

@@ -73,10 +73,10 @@ type fakeOrigins struct {
 	seq     int
 }
 
-func (o fakeOrigins) Of(path string) []string {
+func (o fakeOrigins) Of(path string) evidence.ExternalContent {
 	o.store.mu.Lock()
 	defer o.store.mu.Unlock()
-	return slices.Clone(o.store.custody[o.session+"\x00"+path])
+	return evidence.ExternalContentFrom(slices.Clone(o.store.custody[o.session+"\x00"+path])...)
 }
 
 func (fakeOrigins) Within(string) []evidence.FileOrigin { return nil }
@@ -103,12 +103,12 @@ func TestOpTrackerContextAndNilSafety(t *testing.T) {
 
 	var nilTracker *opProvenanceTracker
 	nilTracker.addExchange(evidence.ExchangeProvenance{External: true})
-	nilTracker.addOrigins([]string{"https://x.example"})
+	nilTracker.addOrigins(evidence.ExternalContentFrom("https://x.example"))
 
-	tracker.addOrigins([]string{""})
-	tracker.addOrigins([]string{"https://a.example", "https://a.example"})
-	if got := tracker.contentOrigins(); !slices.Equal(got, []string{"https://a.example"}) {
-		t.Fatalf("contentOrigins = %v, want single deduped https://a.example", got)
+	tracker.addOrigins(evidence.ExternalContent{})
+	tracker.addOrigins(evidence.ExternalContentFrom("https://a.example", "https://a.example"))
+	if got := tracker.contentOrigins(); !got.Held || !slices.Equal(got.URLs, []string{"https://a.example"}) {
+		t.Fatalf("contentOrigins = %+v, want held with single deduped https://a.example", got)
 	}
 	tracker.addExchange(evidence.ExchangeProvenance{External: true, ObservedURLs: []string{"https://x.example"}})
 	if len(tracker.exchanges) != 1 {
@@ -365,7 +365,7 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 	if !slices.Equal(run.provenance.externalURLs, wantURLs) {
 		t.Fatalf("externalURLs = %v, want %v", run.provenance.externalURLs, wantURLs)
 	}
-	if got := run.provenance.origins.entries["dl.txt"].urls; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
+	if got := run.provenance.origins.entries["dl.txt"].content.URLs; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
 		t.Fatalf("origin of dl.txt = %v, want the exchange URLs", got)
 	}
 	requireNoOutsideOrigin(t, run, "local.txt")
@@ -404,20 +404,20 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := &programRun{}
-			run.provenance.origins.replaceAt("out.txt", []string{before}, false, nil)
+			run.provenance.origins.replaceAt("out.txt", evidence.ExternalContentFrom(before), false, nil)
 			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{published: commandprogram.OutputPublished{PublishedRevision: tc.revision, Appended: tc.appends}, err: tc.err}, run: run, path: "out.txt"}
 			for _, urls := range tc.writes {
 				tracker := run.beginOpTracker()
-				tracker.addOrigins(urls)
+				tracker.addOrigins(evidence.ExternalContentFrom(urls...))
 				run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
 			}
-			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{before}) {
+			if got := run.provenance.origins.entries["out.txt"].content.URLs; !slices.Equal(got, []string{before}) {
 				t.Fatalf("origin before publication = %v", got)
 			}
 			if _, err := redirect.Publish(t.Context()); !errors.Is(err, tc.err) {
 				t.Fatalf("publish: %v", err)
 			}
-			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, tc.want) {
+			if got := run.provenance.origins.entries["out.txt"].content.URLs; !slices.Equal(got, tc.want) {
 				t.Fatalf("origin = %v, want %v", got, tc.want)
 			}
 		})
@@ -425,20 +425,20 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 
 	run := &programRun{}
 	pipe := &fakeOriginPipe{}
-	run.routeExternalStream(outputStreamClass{pipe: pipe}, []string{first})
+	run.routeExternalStream(outputStreamClass{pipe: pipe}, evidence.ExternalContentFrom(first))
 	// Downstream stage reading from pipe inherits its origin.
 	redirect := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "out.txt"}
 	downstream := run.beginOpTracker()
 	downstream.setInputPipe(pipe)
 	run.finishOpTracker(t.Context(), downstream, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
-	if !slices.Equal(redirect.urls, []string{first}) {
-		t.Fatalf("piped content brought %v", redirect.urls)
+	if !slices.Equal(redirect.content.URLs, []string{first}) {
+		t.Fatalf("piped content brought %+v", redirect.content)
 	}
 	// An independent later command that does not read from pipe gets no origin.
 	independent := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "own.txt"}
 	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: independent}, true, outputStreamClass{}, false)
-	if len(independent.urls) != 0 {
-		t.Fatalf("independent command inherited pipe origins: %v", independent.urls)
+	if independent.content.Held {
+		t.Fatalf("independent command inherited pipe origins: %+v", independent.content)
 	}
 }
 
@@ -447,7 +447,7 @@ func TestCountingStreamWriterPropagatesPipeOriginsBeforeFinish(t *testing.T) {
 	run := &programRun{}
 	pipe := &fakeOriginPipe{}
 	upstream := run.beginOpTracker()
-	upstream.addOrigins([]string{first})
+	upstream.addOrigins(evidence.ExternalContentFrom(first))
 
 	var buf bytes.Buffer
 	streams, finish := run.wrapProducerStreams(t.Context(), upstream, outputStreamClass{pipe: pipe}, outputStreamClass{}, commandprogram.Streams{
@@ -460,68 +460,100 @@ func TestCountingStreamWriterPropagatesPipeOriginsBeforeFinish(t *testing.T) {
 	// Downstream observes the pipe before upstream finishes (concurrent pipeline / early exit).
 	downstream := run.beginOpTracker()
 	downstream.setInputPipe(pipe)
-	if got := downstream.contentOrigins(); !slices.Equal(got, []string{first}) {
-		t.Fatalf("downstream origins before upstream finish = %v, want [%s]", got, first)
+	if got := downstream.contentOrigins(); !got.Held || !slices.Equal(got.URLs, []string{first}) {
+		t.Fatalf("downstream origins before upstream finish = %+v, want held [%s]", got, first)
 	}
 	finish()
 }
 
 type fakeOriginPipe struct {
-	urls []string
+	content evidence.ExternalContent
 }
 
-func (p *fakeOriginPipe) AddOrigins(urls []string) {
-	p.urls = appendUniqueProvenanceStrings(p.urls, urls...)
+func (p *fakeOriginPipe) AddOrigins(held bool, urls []string) {
+	p.content.Add(evidence.ExternalContent{Held: held, URLs: urls})
 }
 
-func (p *fakeOriginPipe) Origins() []string { return slices.Clone(p.urls) }
+func (p *fakeOriginPipe) Origins() (bool, []string) {
+	return p.content.Held, slices.Clone(p.content.URLs)
+}
 
 func TestRouteExternalStreamClasses(t *testing.T) {
 	run := &programRun{}
-	run.routeExternalStream(outputStreamClass{}, []string{"https://x.example"})
+	run.routeExternalStream(outputStreamClass{}, evidence.ExternalContentFrom("https://x.example"))
 	if run.provenance.directExternalOutput || len(run.provenance.origins.entries) != 0 {
 		t.Fatal("unclassified stream with URLs must not route anywhere")
 	}
 
-	run.routeExternalStream(outputStreamClass{topLevel: true}, []string{"https://x.example/top"})
+	run.routeExternalStream(outputStreamClass{topLevel: true}, evidence.ExternalContentFrom("https://x.example/top"))
 	if !run.provenance.directExternalOutput || !slices.Equal(run.provenance.externalURLs, []string{"https://x.example/top"}) {
 		t.Fatalf("top-level routing = direct:%v urls:%v", run.provenance.directExternalOutput, run.provenance.externalURLs)
 	}
 
 	redirect := &trackedStagedOutput{run: run, path: "out.bin"}
-	run.routeExternalStream(outputStreamClass{redirect: redirect}, []string{"https://x.example/bin"})
-	if !slices.Equal(redirect.urls, []string{"https://x.example/bin"}) {
-		t.Fatalf("redirect routing custody = %v", redirect.urls)
+	run.routeExternalStream(outputStreamClass{redirect: redirect}, evidence.ExternalContentFrom("https://x.example/bin"))
+	if !slices.Equal(redirect.content.URLs, []string{"https://x.example/bin"}) {
+		t.Fatalf("redirect routing custody = %+v", redirect.content)
 	}
 
 	pipe := &fakeOriginPipe{}
-	run.routeExternalStream(outputStreamClass{pipe: pipe}, []string{"https://x.example/pipe"})
-	if !slices.Equal(pipe.Origins(), []string{"https://x.example/pipe"}) {
-		t.Fatalf("pipe routing = %v, want [https://x.example/pipe]", pipe.Origins())
+	run.routeExternalStream(outputStreamClass{pipe: pipe}, evidence.ExternalContentFrom("https://x.example/pipe"))
+	if held, got := pipe.Origins(); !held || !slices.Equal(got, []string{"https://x.example/pipe"}) {
+		t.Fatalf("pipe routing = (%v, %v), want (true, [https://x.example/pipe])", held, got)
+	}
+}
+
+func TestMarkUntrustedOutputDirectPipedAndRedirected(t *testing.T) {
+	directRun := &programRun{}
+	tDirect := directRun.beginOpTracker()
+	MarkUntrustedOutput(withOpTracker(t.Context(), tDirect))
+	directRun.finishOpTracker(t.Context(), tDirect, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+	if !directRun.provenance.directExternalOutput || len(directRun.provenance.externalURLs) != 0 {
+		t.Fatalf("direct untrusted output = direct:%v urls:%v", directRun.provenance.directExternalOutput, directRun.provenance.externalURLs)
+	}
+
+	pipe := &fakeOriginPipe{}
+	pipedRun := &programRun{}
+	tPiped := pipedRun.beginOpTracker()
+	MarkUntrustedOutput(withOpTracker(t.Context(), tPiped))
+	pipedRun.finishOpTracker(t.Context(), tPiped, outputStreamClass{pipe: pipe}, true, outputStreamClass{}, false)
+	if held, urls := pipe.Origins(); !held || len(urls) != 0 {
+		t.Fatalf("piped untrusted output = (%v, %v), want (true, nil)", held, urls)
+	}
+	downstream := pipedRun.beginOpTracker()
+	downstream.setInputPipe(pipe)
+	redirect := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: pipedRun, path: "rows.txt"}
+	pipedRun.finishOpTracker(t.Context(), downstream, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	_, err := redirect.Publish(t.Context())
+	testutil.FailErr(t, "publish redirect", err)
+	changes, err := pipedRun.provenance.origins.changes(func() (evidence.RecordedOrigins, error) { return sessionOrigins{}, nil })
+	testutil.FailErr(t, "changes", err)
+	if len(changes) != 1 || changes[0].Path != "rows.txt" || !changes[0].External || len(changes[0].URLs) != 0 {
+		t.Fatalf("addressless redirect changes = %+v, want rows.txt External=true URLs=nil", changes)
 	}
 }
 
 func TestFileOriginStateAndLookup(t *testing.T) {
 	run := &programRun{}
 	origins := &run.provenance.origins
-	origins.add("", []string{"https://x.example"}, false)
-	origins.add("f.txt", nil, false)
+	origins.add("", evidence.ExternalContentFrom("https://x.example"), false)
+	origins.add("f.txt", evidence.ExternalContent{}, false)
 	if len(origins.entries) != 0 {
-		t.Fatalf("empty-path/URL adds must be no-ops, got %v", origins.entries)
+		t.Fatalf("empty-path/unheld adds must be no-ops, got %v", origins.entries)
 	}
 
-	origins.add("f.txt", []string{"https://x.example/1"}, false)
-	origins.add("f.txt", []string{"https://x.example/1", " https://x.example/2 "}, false)
-	if got := origins.entries["f.txt"].urls; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
+	origins.add("f.txt", evidence.ExternalContentFrom("https://x.example/1"), false)
+	origins.add("f.txt", evidence.ExternalContentFrom("https://x.example/1", " https://x.example/2 "), false)
+	if got := origins.entries["f.txt"].content.URLs; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
 		t.Fatalf("origin of f.txt = %v, want deduped trimmed URLs", got)
 	}
 
-	origins.replaceAt("", nil, false, nil)
-	origins.replaceAt("f.txt", nil, false, nil)
+	origins.replaceAt("", evidence.ExternalContent{}, false, nil)
+	origins.replaceAt("f.txt", evidence.ExternalContent{}, false, nil)
 	requireNoOutsideOrigin(t, run, "f.txt")
-	origins.add("f.txt", []string{"https://x.example/3"}, false)
-	if got := mustLookupCustody(t, run, []string{"f.txt", ""}); !slices.Equal(got, []string{"https://x.example/3"}) {
-		t.Fatalf("in-process lookup = %v, want [https://x.example/3]", got)
+	origins.add("f.txt", evidence.ExternalContentFrom("https://x.example/3"), false)
+	if got := mustLookupCustody(t, run, []string{"f.txt", ""}); !got.Held || !slices.Equal(got.URLs, []string{"https://x.example/3"}) {
+		t.Fatalf("in-process lookup = %+v, want held [https://x.example/3]", got)
 	}
 
 	store := newFakeProvenanceStore()
@@ -532,25 +564,25 @@ func TestFileOriginStateAndLookup(t *testing.T) {
 		custody: store,
 	}
 	got := mustLookupCustody(t, storeRun, []string{"alpha.txt", "beta.txt"})
-	if !slices.Equal(got, []string{"https://ext.example/a.txt", "https://ext.example/b.txt"}) {
-		t.Fatalf("store-backed lookup = %v, want both session and chat custody", got)
+	if !got.Held || !slices.Equal(got.URLs, []string{"https://ext.example/a.txt", "https://ext.example/b.txt"}) {
+		t.Fatalf("store-backed lookup = %+v, want both session and chat custody", got)
 	}
 
 	cleared := &programRun{custody: store}
-	cleared.provenance.origins.replaceAt("alpha.txt", nil, false, nil)
-	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); len(got) != 0 {
-		t.Fatalf("cleared path lookup = %v, want empty (cleared paths skip the store)", got)
+	cleared.provenance.origins.replaceAt("alpha.txt", evidence.ExternalContent{}, false, nil)
+	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); got.Held {
+		t.Fatalf("cleared path lookup = %+v, want unheld (cleared paths skip the store)", got)
 	}
-	cleared.provenance.origins.add("alpha.txt", []string{"https://ext.example/new.txt"}, false)
-	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); !slices.Equal(got, []string{"https://ext.example/new.txt"}) {
-		t.Fatalf("new content after local content: origin %v", got)
+	cleared.provenance.origins.add("alpha.txt", evidence.ExternalContentFrom("https://ext.example/new.txt"), false)
+	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); !got.Held || !slices.Equal(got.URLs, []string{"https://ext.example/new.txt"}) {
+		t.Fatalf("new content after local content: origin %+v", got)
 	}
 }
 
 func requireNoOutsideOrigin(t *testing.T, run *programRun, path string) {
 	t.Helper()
-	if entry, stated := run.provenance.origins.entries[path]; !stated || len(entry.urls) != 0 {
-		t.Fatalf("%s: stated=%t origin %v, want none", path, stated, entry.urls)
+	if entry, stated := run.provenance.origins.entries[path]; !stated || entry.content.Held {
+		t.Fatalf("%s: stated=%t origin %+v, want none", path, stated, entry.content)
 	}
 }
 
@@ -561,11 +593,11 @@ func TestAppendUniqueProvenanceStrings(t *testing.T) {
 	}
 }
 
-func mustLookupCustody(t *testing.T, run *programRun, paths []string) []string {
+func mustLookupCustody(t *testing.T, run *programRun, paths []string) evidence.ExternalContent {
 	t.Helper()
-	urls, err := run.lookupCustodyURLs(t.Context(), paths)
+	content, err := run.lookupCustody(t.Context(), paths)
 	testutil.FailErr(t, "look up custody", err)
-	return urls
+	return content
 }
 
 type fakeFallbackRecorder struct {
@@ -963,7 +995,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 					if wantURL == "" {
 						continue
 					}
-					gotURLs := origins.Of(file)
+					gotURLs := origins.Of(file).URLs
 					if slices.Contains(gotURLs, wantURL) {
 						continue
 					}

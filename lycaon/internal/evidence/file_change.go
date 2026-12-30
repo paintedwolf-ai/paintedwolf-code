@@ -12,9 +12,10 @@ type FileChange struct {
 	// Program says that a program gave Path its content, which may be of all
 	// that the operation has read and received so far.
 	Program bool
-	// URLs and HasURLs carry origins already captured when the content was written.
-	URLs    []string
-	HasURLs bool
+	// URLs, External, and HasURLs carry origins already captured when the content was written.
+	URLs     []string
+	External bool
+	HasURLs  bool
 	// Folder says that Path is a folder, and that the change holds for everything
 	// in it that has none of its own.
 	Folder bool
@@ -35,16 +36,16 @@ type contentOriginsReaderKey struct{}
 
 // WithContentOriginsReader attaches a reader of the operation's current
 // content origins so writers can snapshot them at the exact moment of writing.
-func WithContentOriginsReader(ctx context.Context, read func() []string) context.Context {
+func WithContentOriginsReader(ctx context.Context, read func() ExternalContent) context.Context {
 	return context.WithValue(ctx, contentOriginsReaderKey{}, read)
 }
 
 // CurrentContentOrigins returns the origins known to the operation at this moment.
-func CurrentContentOrigins(ctx context.Context) []string {
-	if read, ok := ctx.Value(contentOriginsReaderKey{}).(func() []string); ok && read != nil {
+func CurrentContentOrigins(ctx context.Context) ExternalContent {
+	if read, ok := ctx.Value(contentOriginsReaderKey{}).(func() ExternalContent); ok && read != nil {
 		return read()
 	}
-	return nil
+	return ExternalContent{}
 }
 
 // WithFileChangeObserver attaches the recorder of file origins to ctx.
@@ -91,8 +92,8 @@ type CustodyVersion struct {
 
 // RecordedOrigins is what earlier commands recorded about where files came from.
 type RecordedOrigins interface {
-	// Of returns the outside addresses that a file came from.
-	Of(path string) []string
+	// Of returns the outside content (held state and any addresses) that a file came from.
+	Of(path string) ExternalContent
 	// Within lists the files and folders inside a folder that were recorded by
 	// themselves, by their path in that folder.
 	Within(folder string) []FileOrigin
@@ -111,8 +112,8 @@ func (l LedgerOrigins) MaxCustodySeq() int {
 	return l.Ledger.MaxCustodySeq()
 }
 
-func (l LedgerOrigins) Of(path string) []string {
-	return ExternalCustody(l.Ledger, []string{CustodyKey(l.Roots, path)}).URLs
+func (l LedgerOrigins) Of(path string) ExternalContent {
+	return ExternalCustody(l.Ledger, []string{CustodyKey(l.Roots, path)})
 }
 
 func (l LedgerOrigins) Within(folder string) []FileOrigin {
@@ -126,9 +127,12 @@ func (l LedgerOrigins) Within(folder string) []FileOrigin {
 		file, isFile := l.Ledger.latestCustody(key, false)
 		tree, isFolder := l.Ledger.latestCustody(key, true)
 		if isFile || isFolder {
+			content := ExternalCustody(l.Ledger, []string{key})
 			origins = append(origins, FileOrigin{
-				Path: inside, Folder: isFolder && (!isFile || tree.Custody.Seq > file.Custody.Seq),
-				URLs: ExternalCustody(l.Ledger, []string{key}).URLs,
+				Path:     inside,
+				Folder:   isFolder && (!isFile || tree.Custody.Seq > file.Custody.Seq),
+				External: content.Held,
+				URLs:     content.URLs,
 			})
 		}
 	}

@@ -104,7 +104,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	beforeRaw := stage.mutation.Before
 	res, err := stage.Commit(ctx, d.tctx)
 	if res.Publication.Committed() {
-		change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, Program: !req.HasOriginURLs, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
+		change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
 		if req.PreservedOriginPath != "" {
 			change.From = []string{req.PreservedOriginPath}
 		}
@@ -239,6 +239,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			Bytes:               req.Bytes,
 			Mode:                req.Mode,
 			Create:              req.TargetBaseRevision.Absent,
+			OriginExternal:      req.OriginExternal,
 			OriginURLs:          req.OriginURLs,
 			HasOriginURLs:       req.HasOriginURLs,
 			PreservedOriginPath: req.PreservedOriginPath,

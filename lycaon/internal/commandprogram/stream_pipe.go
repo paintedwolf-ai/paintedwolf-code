@@ -50,8 +50,9 @@ type BytePipe struct {
 	digest        hash.Hash
 	completion    StreamCompletion
 	terminalError error
-	mapping       pipeMappings
-	origins       []string
+	mapping         pipeMappings
+	originsExternal bool
+	origins         []string
 }
 
 // pipeMappings holds the producer's source mappings in stream coordinates.
@@ -229,13 +230,14 @@ func (p *BytePipe) CloseConsumer() error {
 	return nil
 }
 
-// AddOrigins records external origin URLs carried by bytes written into this pipe.
-func (p *BytePipe) AddOrigins(urls []string) {
-	if len(urls) == 0 {
+// AddOrigins records external origin state carried by bytes written into this pipe.
+func (p *BytePipe) AddOrigins(held bool, urls []string) {
+	if !held && len(urls) == 0 {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.originsExternal = true
 	for _, u := range urls {
 		if u == "" {
 			continue
@@ -253,16 +255,19 @@ func (p *BytePipe) AddOrigins(urls []string) {
 	}
 }
 
-// Origins returns the external origin URLs carried by this pipe.
-func (p *BytePipe) Origins() []string {
+// Origins returns whether this pipe carries external content and any origin URLs.
+func (p *BytePipe) Origins() (bool, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.origins) == 0 {
-		return nil
+	if !p.originsExternal && len(p.origins) == 0 {
+		return false, nil
 	}
-	out := make([]string, len(p.origins))
-	copy(out, p.origins)
-	return out
+	var out []string
+	if len(p.origins) > 0 {
+		out = make([]string, len(p.origins))
+		copy(out, p.origins)
+	}
+	return true, out
 }
 
 // ConsumerClosed reports whether the downstream consumer closed this pipe.
@@ -303,8 +308,8 @@ func (c pipeConsumer) InputReady() bool {
 }
 func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
 
-// Origins returns the external origin URLs carried by this pipe.
-func (c pipeConsumer) Origins() []string { return c.pipe.Origins() }
+// Origins returns whether this pipe carries external content and any origin URLs.
+func (c pipeConsumer) Origins() (bool, []string) { return c.pipe.Origins() }
 
 // SettledSourceMappings implements MappedInput.
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
