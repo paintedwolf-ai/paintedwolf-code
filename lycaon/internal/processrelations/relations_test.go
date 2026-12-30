@@ -2,7 +2,6 @@ package processrelations
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"maps"
@@ -62,16 +61,7 @@ func (f fixture) readers(session string) *recordrelations.Readers {
 }
 
 func (f fixture) source(session string) Source {
-	return Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(processruns.Moment) error) error {
-		at, err := f.jobs.Moment(ctx, func() (*sql.Tx, error) {
-			return f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = at.Tx.Rollback() }()
-		return read(at)
-	}}
+	return Source{SessionID: session, Jobs: f.jobs, Database: f.database}
 }
 
 func (f fixture) run(t *testing.T, writes ...string) string {

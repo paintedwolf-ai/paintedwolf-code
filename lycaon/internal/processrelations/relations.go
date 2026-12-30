@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -19,8 +20,7 @@ import (
 type Source struct {
 	SessionID string
 	Jobs      *bgprocess.Registry
-	// Snapshot runs a read in one transaction of the main database.
-	Snapshot func(context.Context, func(processruns.Moment) error) error
+	Database  db.Handle
 }
 
 // Bind attaches the relations this source reads.
@@ -69,6 +69,9 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 	if err != nil {
 		return nil, nil, err
 	}
+	// The statement may have pinned its database before later jobs started.
+	got.Tasks = slices.DeleteFunc(got.Tasks, func(job bgprocess.OutputTask) bool { return !seen.known[job.ID] })
+	got.Rows = slices.DeleteFunc(got.Rows, func(row bgprocess.OutputRow) bool { return !seen.known[row.TaskID] })
 	epoch, ok := req.Equal["epoch"].(string)
 	if ok && epoch != got.Epoch {
 		// Only the host start that wrote an epoch held it.
@@ -196,7 +199,7 @@ func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement)
 		var gaps []recordrelations.Incomplete
 		var retained []string
 		for _, task := range seen.confinements {
-			if len(wanted) > 0 && !slices.Contains(wanted, task.TaskID) {
+			if !seen.known[task.TaskID] || len(wanted) > 0 && !slices.Contains(wanted, task.TaskID) {
 				continue
 			}
 			retained = append(retained, task.TaskID)

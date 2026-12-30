@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/processrelations"
-	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -74,14 +72,7 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 	processrelations.Bind(readers, processrelations.Source{
 		SessionID: tctx.Identity.SessionID,
 		Jobs:      processes.Background,
-		Snapshot: func(ctx context.Context, read func(processruns.Moment) error) error {
-			at, err := processes.Background.Moment(ctx, func() (*sql.Tx, error) { return r.database.BeginReadTx(ctx) })
-			if err != nil {
-				return err
-			}
-			defer func() { _ = at.Tx.Rollback() }()
-			return read(at)
-		},
+		Database:  r.database,
 	})
 }
 

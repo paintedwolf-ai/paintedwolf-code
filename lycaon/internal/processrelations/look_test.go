@@ -2,6 +2,7 @@ package processrelations
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -135,14 +136,13 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
 	})
 	source := f.source("session")
-	read, refusals := source.Snapshot, 1
-	source.Snapshot = func(ctx context.Context, fn func(processruns.Moment) error) error {
+	refusals := 1
+	source.Database = &atSnapshot{Store: f.database, before: func() {
 		refusals++
 		lease.mu.Lock()
 		lease.refusals = refused(refusals)
 		lease.mu.Unlock()
-		return read(ctx, fn)
-	}
+	}}
 	readers := &recordrelations.Readers{}
 	Bind(readers, source)
 	statement := recordrelations.WithStatementScope(t.Context())
@@ -184,4 +184,50 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	t.Cleanup(end)
 	return end
+}
+
+type atSnapshot struct {
+	*db.Store
+	before func()
+}
+
+func (a *atSnapshot) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	a.before()
+	return a.Store.BeginReadTx(ctx)
+}
+
+func TestCommandRowsShareAnEarlierReadersTransaction(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	first := f.run(t, "first\n")
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	tx, owned, err := db.PinReadSnapshot(ctx, f.database)
+	testutil.FailErr(t, "pin first relation", err)
+	if owned {
+		t.Fatal("a statement reader owns the pinned transaction")
+	}
+	second := f.run(t, "second\n")
+	readers := f.readers("session")
+	for _, check := range []struct {
+		ctx context.Context
+		ids []string
+	}{{ctx, []string{first}}, {t.Context(), []string{first, second}}} {
+		details, _, err := readers.ProcessDetails(check.ctx, recordrelations.Request{})
+		testutil.FailErr(t, "read details", err)
+		rows, _, err := readers.Output(check.ctx, recordrelations.Request{})
+		testutil.FailErr(t, "read output", err)
+		if len(details) != len(check.ids) || len(rows) != len(check.ids) {
+			t.Fatalf("want %v, got details %+v, output %+v", check.ids, details, rows)
+		}
+		for i, id := range check.ids {
+			if !slices.ContainsFunc(details, func(row recordrelations.ProcessDetailsRow) bool { return row.Id == id }) || rows[i].TaskId != id {
+				t.Fatalf("want %s, got details %+v, output %s", id, details, rows[i].TaskId)
+			}
+		}
+	}
+	var count int
+	testutil.FailErr(t, "read again", tx.QueryRowContext(ctx, "SELECT count(*) FROM process_runs").Scan(&count))
+	if count != 1 {
+		t.Fatalf("first reader now sees %d runs", count)
+	}
 }
