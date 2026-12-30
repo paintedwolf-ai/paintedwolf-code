@@ -362,8 +362,10 @@ func TestAllFourAuthorityKindsInstallAndRollback(t *testing.T) {
 }
 
 func TestMigratedOldShapeApprovalsReplaySameAuthority(t *testing.T) {
-	root := pathgrant.Canonical(t.TempDir())
-	readFile := filepath.Join(root, "secret.pem")
+	writeRoot := pathgrant.Canonical(t.TempDir())
+	readDir := pathgrant.Canonical(t.TempDir())
+	readFile := filepath.Join(readDir, "secret.pem")
+	grantedDir := pathgrant.Canonical(t.TempDir())
 	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "replay.db"))
 	testutil.FailErr(t, "open replay db", err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -390,17 +392,170 @@ CREATE TABLE approval_operations (
 `)
 	testutil.FailErr(t, "create replay schema", err)
 
+	type isolatedEnv struct {
+		gate      *settings.RuleApprovalGate
+		pathRT    *grantedpath.Runtime
+		listenRT  *approvalstate.SandboxPortGrantRuntime
+		connRT    *approvalstate.SandboxPortGrantRuntime
+		dipRT     *approvalstate.DirectIPCapabilityRuntime
+		installer *Installation
+	}
+	newIsolatedEnv := func() isolatedEnv {
+		gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+		pathRT := grantedpath.NewRuntime()
+		pathRT.SetPathGrantsSource(gate.PathGrants)
+		listenRT := approvalstate.NewSandboxPortGrantRuntime()
+		listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
+		connRT := approvalstate.NewSandboxPortGrantRuntime()
+		connRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionConnect)
+		dipRT := approvalstate.NewDirectIPCapabilityRuntime()
+		dipRT.SetGrantStore(gate)
+		return isolatedEnv{
+			gate:      gate,
+			pathRT:    pathRT,
+			listenRT:  listenRT,
+			connRT:    connRT,
+			dipRT:     dipRT,
+			installer: &Installation{Gate: gate, authorityMu: &sync.Mutex{}},
+		}
+	}
+
 	oldOps := []struct {
 		cpID, optJSON string
+		assertBefore  func(t *testing.T, e isolatedEnv)
+		assertAfter   func(t *testing.T, e isolatedEnv)
 	}{
-		{"op-wr", fmt.Sprintf(`{"id":"wr","authority":[{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":"g-wr","scope":"chat","predicate":{"category":"write_root","pattern":%q}}}]}`, root, root)},
-		{"op-rp", fmt.Sprintf(`{"id":"rp","authority":[{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":"g-rp","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}]}`, readFile, readFile)},
-		{"op-gp", fmt.Sprintf(`{"id":"gp","authority":[{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":"g-gp","scope":"chat","predicate":{"category":"path","pattern":%q}}}]}`, root, root)},
-		{"op-listen", `{"id":"listen","authority":[{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8080],"grant":{"id":"g-listen","scope":"chat","predicate":{"category":"local_listen","pattern":"8080"}}}]}`},
-		{"op-conn", `{"id":"conn","authority":[{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[9090],"grant":{"id":"g-conn","scope":"chat","predicate":{"category":"loopback_connect","pattern":"9090"}}}]}`},
-		{"op-dip", `{"id":"dip","authority":[{"kind":"direct_ip_chat","chat_session_id":"chat-1","grant":{"id":"g-dip","scope":"chat","predicate":{"category":"direct_ip","pattern":"roots:direct"}},"direct_ip_lease":{"ActionDigest":"a1","RequestDigest":"r1","ConfinementDigest":"c1","ChatConfinementDigest":"roots:direct"}}]}`},
-		{"op-dip-once", `{"id":"dip-once","authority":[{"kind":"direct_ip_permit","session_id":"chat-1","tool_call_id":"call-1","action_digest":"a2","direct_ip_lease":{"ActionDigest":"a2","RequestDigest":"r2","ConfinementDigest":"c2"}}]}`},
-		{"op-gen", `{"id":"gen","authority":[{"kind":"generic_grant","grant":{"id":"g-gen","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"host","pattern":"api.example.com"}}}]}`},
+		{
+			cpID:    "op-wr",
+			optJSON: fmt.Sprintf(`{"id":"wr","authority":[{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":"g-wr","scope":"chat","predicate":{"category":"write_root","pattern":%q}}}]}`, writeRoot, writeRoot),
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if _, ok := e.pathRT.Covers("chat-1", "", filepath.Join(writeRoot, "a.txt"), grantedpath.ModeWrite); ok {
+					t.Fatal("write_root covered before replay")
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if _, ok := e.pathRT.Covers("chat-1", "", filepath.Join(writeRoot, "a.txt"), grantedpath.ModeWrite); !ok {
+					t.Fatal("replayed write_root_chat did not grant write coverage")
+				}
+				if _, ok := e.pathRT.Covers("chat-1", "", readFile, grantedpath.ModeRead); ok {
+					t.Fatal("replayed write_root_chat leaked coverage to separate readFile")
+				}
+			},
+		},
+		{
+			cpID:    "op-rp",
+			optJSON: fmt.Sprintf(`{"id":"rp","authority":[{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":"g-rp","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}]}`, readFile, readFile),
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if _, ok := e.pathRT.Covers("chat-1", "", readFile, grantedpath.ModeRead); ok {
+					t.Fatal("read_path covered before replay")
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if _, ok := e.pathRT.Covers("chat-1", "", readFile, grantedpath.ModeRead); !ok {
+					t.Fatal("replayed read_path_chat did not grant read coverage")
+				}
+				if _, ok := e.pathRT.Covers("chat-1", "", readFile, grantedpath.ModeWrite); ok {
+					t.Fatal("replayed read_path_chat unexpectedly granted write coverage")
+				}
+			},
+		},
+		{
+			cpID:    "op-gp",
+			optJSON: fmt.Sprintf(`{"id":"gp","authority":[{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":"g-gp","scope":"chat","predicate":{"category":"path","pattern":%q}}}]}`, grantedDir, grantedDir),
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if _, ok := e.pathRT.Covers("chat-1", "", filepath.Join(grantedDir, "doc.txt"), grantedpath.ModeRead); ok {
+					t.Fatal("granted_path covered before replay")
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if _, ok := e.pathRT.Covers("chat-1", "", filepath.Join(grantedDir, "doc.txt"), grantedpath.ModeRead); !ok {
+					t.Fatal("replayed granted_path did not grant read tree coverage")
+				}
+				if _, ok := e.pathRT.Covers("chat-1", "", filepath.Join(grantedDir, "doc.txt"), grantedpath.ModeWrite); ok {
+					t.Fatal("replayed read-only granted_path unexpectedly granted write coverage")
+				}
+			},
+		},
+		{
+			cpID:    "op-listen",
+			optJSON: `{"id":"listen","authority":[{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8080],"grant":{"id":"g-listen","scope":"chat","predicate":{"category":"local_listen","pattern":"8080"}}}]}`,
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if ok, ports := e.listenRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+					t.Fatalf("listen ports before replay = (%v, %v), want none", ok, ports)
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if ok, ports := e.listenRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8080 {
+					t.Fatalf("replayed local_listen_chat ports = (%v, %v), want [8080]", ok, ports)
+				}
+				if ok, ports := e.connRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+					t.Fatalf("replayed local_listen_chat leaked connect ports = (%v, %v)", ok, ports)
+				}
+			},
+		},
+		{
+			cpID:    "op-conn",
+			optJSON: `{"id":"conn","authority":[{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[9090],"grant":{"id":"g-conn","scope":"chat","predicate":{"category":"loopback_connect","pattern":"9090"}}}]}`,
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if ok, ports := e.connRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+					t.Fatalf("connect ports before replay = (%v, %v), want none", ok, ports)
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if ok, ports := e.connRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 9090 {
+					t.Fatalf("replayed loopback_connect_chat ports = (%v, %v), want [9090]", ok, ports)
+				}
+				if ok, ports := e.listenRT.SessionPorts("chat-1"); ok || len(ports) != 0 {
+					t.Fatalf("replayed loopback_connect_chat leaked listen ports = (%v, %v)", ok, ports)
+				}
+			},
+		},
+		{
+			cpID:    "op-dip",
+			optJSON: `{"id":"dip","authority":[{"kind":"direct_ip_chat","chat_session_id":"chat-1","grant":{"id":"g-dip","scope":"chat","predicate":{"category":"direct_ip","pattern":"roots:direct"}},"direct_ip_lease":{"ActionDigest":"a1","RequestDigest":"r1","ConfinementDigest":"c1","ChatConfinementDigest":"roots:direct"}}]}`,
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if e.dipRT.LeaseCovers("chat-1", hitl.DirectIPLease{ActionDigest: "a1", RequestDigest: "r1", ConfinementDigest: "c1", ChatConfinementDigest: "roots:direct"}) {
+					t.Fatal("direct_ip_chat covered before replay")
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if !e.dipRT.LeaseCovers("chat-1", hitl.DirectIPLease{ActionDigest: "a1", RequestDigest: "r1", ConfinementDigest: "c1", ChatConfinementDigest: "roots:direct"}) {
+					t.Fatal("replayed direct_ip_chat did not cover its lease")
+				}
+			},
+		},
+		{
+			cpID:    "op-dip-once",
+			optJSON: `{"id":"dip-once","authority":[{"kind":"direct_ip_permit","session_id":"chat-1","tool_call_id":"call-1","action_digest":"a2","direct_ip_lease":{"ActionDigest":"a2","RequestDigest":"r2","ConfinementDigest":"c2"}}]}`,
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if e.dipRT.Authorized(hitl.EffectPermitIdentity{SessionID: "chat-1", ToolCallID: "call-1"}, "a2") {
+					t.Fatal("direct_ip_permit authorized before replay")
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				if !e.dipRT.Authorized(hitl.EffectPermitIdentity{SessionID: "chat-1", ToolCallID: "call-1"}, "a2") {
+					t.Fatal("replayed direct_ip_permit did not authorize its once permit")
+				}
+			},
+		},
+		{
+			cpID:    "op-gen",
+			optJSON: `{"id":"gen","authority":[{"kind":"generic_grant","grant":{"id":"g-gen","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"host","pattern":"api.example.com"}}}]}`,
+			assertBefore: func(t *testing.T, e isolatedEnv) {
+				if grants := e.gate.ListGrants("chat-1"); len(grants) != 0 {
+					t.Fatalf("chat grants before replay = %+v, want empty", grants)
+				}
+			},
+			assertAfter: func(t *testing.T, e isolatedEnv) {
+				grants := e.gate.ListGrants("chat-1")
+				if len(grants) != 1 || grants[0].ID != "g-gen" {
+					t.Fatalf("replayed generic_grant list = %+v, want [g-gen]", grants)
+				}
+				if grants[0].Predicate.Category != hitl.ApprovalGrantCategoryHost || grants[0].Predicate.Pattern != "api.example.com" {
+					t.Fatalf("replayed generic_grant = %+v, want host/api.example.com", grants[0])
+				}
+			},
+		},
 	}
 	for _, op := range oldOps {
 		_, err := database.Exec(`INSERT INTO approval_operations (checkpoint_id, session_id, option_id, option_json, status) VALUES (?, 'chat-1', ?, ?, 'committed')`,
@@ -413,45 +568,20 @@ CREATE TABLE approval_operations (
 	testutil.FailErr(t, "apply authority-kinds", migrations.AuthorityKinds().Apply(t.Context(), tx))
 	testutil.FailErr(t, "commit migration", tx.Commit())
 
-	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	pathRT := grantedpath.NewRuntime()
-	pathRT.SetPathGrantsSource(gate.PathGrants)
-	listenRT := approvalstate.NewSandboxPortGrantRuntime()
-	listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
-	connRT := approvalstate.NewSandboxPortGrantRuntime()
-	connRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionConnect)
-	dipRT := approvalstate.NewDirectIPCapabilityRuntime()
-	dipRT.SetGrantStore(gate)
-	installer := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
-
 	for _, op := range oldOps {
-		var rewritten string
-		testutil.FailErr(t, "read "+op.cpID, database.QueryRow(`SELECT option_json FROM approval_operations WHERE checkpoint_id = ?`, op.cpID).Scan(&rewritten))
-		var opt hitl.ApprovalOption
-		testutil.FailErr(t, "decode "+op.cpID, json.Unmarshal([]byte(rewritten), &opt))
-		if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant {
-			t.Fatalf("%s: rewritten authority = %+v, want single grant", op.cpID, opt.Authority)
-		}
-		_, err := installer.InstallApprovalOption(t.Context(), op.cpID, opt)
-		testutil.FailErr(t, "replay "+op.cpID, err)
-	}
-
-	if _, ok := pathRT.Covers("chat-1", "", filepath.Join(root, "a.txt"), grantedpath.ModeWrite); !ok {
-		t.Fatal("replayed write_root_chat did not grant write coverage")
-	}
-	if _, ok := pathRT.Covers("chat-1", "", readFile, grantedpath.ModeRead); !ok {
-		t.Fatal("replayed read_path_chat did not grant read coverage")
-	}
-	if ok, ports := listenRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8080 {
-		t.Fatalf("replayed local_listen_chat ports = (%v, %v), want [8080]", ok, ports)
-	}
-	if ok, ports := connRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 9090 {
-		t.Fatalf("replayed loopback_connect_chat ports = (%v, %v), want [9090]", ok, ports)
-	}
-	if !dipRT.LeaseCovers("chat-1", hitl.DirectIPLease{ActionDigest: "a1", RequestDigest: "r1", ConfinementDigest: "c1", ChatConfinementDigest: "roots:direct"}) {
-		t.Fatal("replayed direct_ip_chat did not cover its lease")
-	}
-	if !dipRT.Authorized(hitl.EffectPermitIdentity{SessionID: "chat-1", ToolCallID: "call-1"}, "a2") {
-		t.Fatal("replayed direct_ip_permit did not authorize its once permit")
+		t.Run(op.cpID, func(t *testing.T) {
+			var rewritten string
+			testutil.FailErr(t, "read "+op.cpID, database.QueryRow(`SELECT option_json FROM approval_operations WHERE checkpoint_id = ?`, op.cpID).Scan(&rewritten))
+			var opt hitl.ApprovalOption
+			testutil.FailErr(t, "decode "+op.cpID, json.Unmarshal([]byte(rewritten), &opt))
+			if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant {
+				t.Fatalf("%s: rewritten authority = %+v, want single grant", op.cpID, opt.Authority)
+			}
+			env := newIsolatedEnv()
+			op.assertBefore(t, env)
+			_, err := env.installer.InstallApprovalOption(t.Context(), op.cpID, opt)
+			testutil.FailErr(t, "replay "+op.cpID, err)
+			op.assertAfter(t, env)
+		})
 	}
 }
