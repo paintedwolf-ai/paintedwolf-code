@@ -503,9 +503,8 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       scope: JSON.stringify([deps.sessionId(), blueprintRun()?.id, path]),
       approval: awaitingApproval(),
       revision: deps.catalogRun()?.ui?.plan_revision_at ?? "",
-      path,
     };
-  }, ({ scope, approval, revision, path }) => untrack(() => {
+  }, ({ scope, approval, revision }) => untrack(() => {
     if (scope !== lastBlueprintScope) {
       lastBlueprintScope = scope;
       lastBlueprintRevision = "";

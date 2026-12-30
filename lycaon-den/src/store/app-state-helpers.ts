@@ -1,61 +1,25 @@
-import type {
-  BlueprintInfo,
-  Checkpoint,
-  Message,
-  QueueDraft,
-  Session,
-  TranscriptWindow,
-  TurnClock,
-  TurnLoad,
-  WorkerTask,
-  WorkflowCatalog,
-  WorkflowRun,
-} from "../api/types.ts";
-import type { TranscriptRow } from "../chat/transcript/transcript-rows.ts";
-
-export interface SnapshotApplyDraft {
-  currentSession: Session | undefined;
-  queueDraft: QueueDraft | undefined;
-  transcript: TranscriptWindow | undefined;
-  messages: Message[];
-  transcriptToolCallRows: TranscriptRow[];
-  transcriptSessionId: string | undefined;
-  transcriptWatermark: string | undefined;
-  turnClocks: Record<string, TurnClock>;
-  turnLoads: Record<string, TurnLoad>;
-  activeWorkflowRun: WorkflowRun | undefined;
-  workflowRuns: WorkflowRun[];
-  workflowCatalog: WorkflowCatalog | undefined;
-  blueprints: BlueprintInfo[];
-  pendingCheckpoints: Checkpoint[];
-  contextUsage: unknown;
-  workers: WorkerTask[];
-  workerTranscripts: Record<string, { window: TranscriptWindow; rows: TranscriptRow[]; hydrated: boolean }>;
-}
+import type { AppState } from "./app-state-model.ts";
 
 export function applySessionSnapshotToDraft(
-  draft: SnapshotApplyDraft,
+  draft: AppState,
   params: {
     sessionId: string;
-    nextSession: Session | undefined;
-    queueDraft: QueueDraft | undefined;
-    transcript: TranscriptWindow | undefined;
-    messages: Message[];
-    transcriptToolCallRows: TranscriptRow[];
-    transcriptWatermark: string | undefined;
-    turnClocks: Record<string, TurnClock>;
-    turnLoads: Record<string, TurnLoad>;
-    activeWorkflowRun: WorkflowRun | undefined;
-    workflowRuns: WorkflowRun[];
-    workflowCatalog: WorkflowCatalog | undefined;
-    blueprints: BlueprintInfo[];
-    pendingCheckpoints: Checkpoint[];
-    workers: WorkerTask[];
+    nextSession: AppState["currentSession"];
+    queueDraft: AppState["queueDraft"];
+    transcript: AppState["transcript"];
+    messages: AppState["messages"];
+    transcriptToolCallRows: AppState["transcriptToolCallRows"];
+    transcriptWatermark: AppState["transcriptWatermark"];
+    turnClocks: AppState["turnClocks"];
+    turnLoads: AppState["turnLoads"];
+    activeWorkflowRun: AppState["activeWorkflowRun"];
+    workflowRuns: AppState["workflowRuns"];
+    workflowCatalog: AppState["workflowCatalog"];
+    blueprints: AppState["blueprints"];
+    pendingCheckpoints: AppState["pendingCheckpoints"];
+    workers: AppState["workers"];
     droppedWorkerTranscriptKeys: string[];
-    workerTranscriptEntries: readonly (readonly [
-      string,
-      { window: TranscriptWindow; rows: TranscriptRow[]; hydrated: boolean },
-    ])[];
+    workerTranscriptEntries: readonly (readonly [string, AppState["workerTranscripts"][string]])[];
   },
 ): void {
   draft.currentSession = params.nextSession;
