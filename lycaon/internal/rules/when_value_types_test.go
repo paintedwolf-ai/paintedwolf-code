@@ -130,7 +130,7 @@ func TestPostureRulesResolveOnlyDeclaredPostures(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"posture_is:", "posture_is:unknown", "posture_is_unknown"} {
-		if err := validateProjectRules(reg, []RuleDefinition{{When: "not " + name, Code: "EXAMPLE"}}); err == nil {
+		if err := validateProjectRule(reg, RuleDefinition{When: "not " + name, Code: "EXAMPLE"}); err == nil {
 			t.Errorf("project rule accepted %s", name)
 		}
 		if _, err := reg.Evaluate(name, conditions.EvalContext{}); !conditions.IsUnknownCondition(err) {

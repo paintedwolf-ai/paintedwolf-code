@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -116,11 +117,8 @@ func (o *ProjectRulesOverlay) loadStable(rootPaths []string) (ProjectRules, stri
 		if err != nil {
 			return ProjectRules{}, "", err
 		}
-		rules, err := loadProjectRulesFromOverlayRoots(rootPaths)
+		rules, err := o.loadProjectRulesFromOverlayRoots(rootPaths)
 		if err != nil {
-			return ProjectRules{}, "", err
-		}
-		if err := validateProjectRules(o.registry, rules.Rules); err != nil {
 			return ProjectRules{}, "", err
 		}
 		after, err := currentRulesFingerprint(rootPaths)
@@ -233,14 +231,14 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-func loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) {
+func (o *ProjectRulesOverlay) loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) {
 	var merged []RuleDefinition
 	for _, rootPath := range rootPaths {
 		rootPath = strings.TrimSpace(rootPath)
 		if rootPath == "" {
 			continue
 		}
-		cfg, err := loadProjectRulesFromDir(rootPath)
+		cfg, err := o.loadProjectRulesFromDir(rootPath)
 		if err != nil {
 			return ProjectRules{}, err
 		}
@@ -249,7 +247,7 @@ func loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) 
 	return ProjectRules{Rules: merged}, nil
 }
 
-func loadProjectRulesFromDir(projectDir string) (ProjectRules, error) {
+func (o *ProjectRulesOverlay) loadProjectRulesFromDir(projectDir string) (ProjectRules, error) {
 	dir := ProjectRulesDir(projectDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -269,11 +267,23 @@ func loadProjectRulesFromDir(projectDir string) (ProjectRules, error) {
 
 	var merged []RuleDefinition
 	for _, name := range files {
-		cfg, err := loadProjectRulesFile(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		cfg, err := loadProjectRulesFile(path)
 		if err != nil {
-			return ProjectRules{}, fmt.Errorf("%s: %w", name, err)
+			return ProjectRules{}, fmt.Errorf("%s: %w", path, err)
 		}
-		merged = mergeProjectRuleDefinitions(merged, cfg.Rules)
+		valid := cfg.Rules[:0]
+		for i, rule := range cfg.Rules {
+			if err := validateProjectRule(o.registry, rule); err != nil {
+				if !errors.Is(err, conditions.ErrUnknownPosture) {
+					return ProjectRules{}, fmt.Errorf("%s rule %d: %w", path, i+1, err)
+				}
+				slog.Warn("Rejected project rule", "file", path, "rule", i+1, "error", err)
+				continue
+			}
+			valid = append(valid, rule)
+		}
+		merged = mergeProjectRuleDefinitions(merged, valid)
 	}
 	return ProjectRules{Rules: merged}, nil
 }
@@ -339,19 +349,11 @@ func mergeProjectRuleDefinitions(base, overlay []RuleDefinition) []RuleDefinitio
 	return out
 }
 
-func validateProjectRules(reg *conditions.ConditionRegistry, defs []RuleDefinition) error {
-	for i, def := range defs {
-		if def.When == "" {
-			return fmt.Errorf("rule %d: when is required", i)
-		}
-		if def.Code == "" {
-			return fmt.Errorf("rule %d: code is required", i)
-		}
-		if err := ValidateWhenExpr(reg, def.When); err != nil {
-			return fmt.Errorf("rule %d (%s): %w", i, def.Code, err)
-		}
+func validateProjectRule(reg *conditions.ConditionRegistry, def RuleDefinition) error {
+	if def.Code == "" {
+		return fmt.Errorf("code is required")
 	}
-	return nil
+	return ValidateWhenExpr(reg, def.When)
 }
 
 func cloneProjectRules(in ProjectRules) ProjectRules {

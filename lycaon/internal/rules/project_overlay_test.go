@@ -271,3 +271,40 @@ func writeProjectRule(t *testing.T, rootDir, message string) {
 		testutil.FailErr(t, "write file", err)
 	}
 }
+
+func TestProjectPostureRefusalPreservesSiblingRulesAndReloads(t *testing.T) {
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
+	catalog, declared := projectDeclaringCatalog()
+	overlay := rules.NewProjectRulesOverlay(reg, catalog)
+	dir := t.TempDir()
+	root := rules.ProjectRulesDir(dir)
+	testutil.FailErr(t, "create rule directory", os.MkdirAll(root, 0o755))
+	write := func(expr string) {
+		data := "rules:\n  - when: " + expr + "\n    code: FIRST\n  - when: tool_is_write\n    code: " + projectDeclaredCode + "\n"
+		testutil.FailErr(t, "write project rules", os.WriteFile(filepath.Join(root, "site.yaml"), []byte(data), 0o644))
+	}
+	check := func(tool string, allow bool, code policycode.Code) {
+		t.Helper()
+		out, err := overlay.Evaluate(reg, rules.EvalContext{EvalContext: conditions.EvalContext{
+			SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: tool, ProjectDir: dir,
+		}})
+		testutil.FailErr(t, "evaluate rules", err)
+		if out.Allowed != allow || out.Code != code {
+			t.Fatalf("%s: got %+v, want allowed=%v code=%v", tool, out, allow, code)
+		}
+	}
+	for _, expr := range []string{"not posture_is:spce", "not posture_is_spce"} {
+		write(expr)
+		testutil.FailErr(t, "load valid siblings", overlay.WarmOverlays([]string{dir}))
+		check("write", false, declared)
+		check("read_path", true, policycode.Code{})
+		write("not posture_is:spec")
+		check("read_path", false, policycode.ApprovalRuleDenied)
+	}
+	write("posture_is:spce or unknown_condition")
+	if err := overlay.WarmOverlays([]string{dir}); !conditions.IsUnknownCondition(err) || errors.Is(err, conditions.ErrUnknownPosture) {
+		t.Fatalf("unrelated unknown predicate must still block loading: %v", err)
+	}
+}
