@@ -22,31 +22,26 @@ from .admission import STORE_PATH, closure_projection, derivation_projection, in
 def _classify_nix_failure(subcommand: str, stderr: str) -> str:
     lower = stderr.lower()
     if (
-        "not enough signatures" in lower
-        or "lacks a signature" in lower
-        or "is untrusted" in lower
-        or ("signature" in lower and ("invalid" in lower or "untrusted" in lower or "missing" in lower))
+        "is untrusted" in lower
+        or "lacks a signature by a trusted key" in lower
+        or "not enough signatures" in lower
     ):
         return "nix-untrusted-signature"
     if (
-        "hash mismatch" in lower
+        "does not exist in binary cache" in lower
+        or "' is not valid" in lower
+    ):
+        return "nix-missing-object"
+    if (
+        "input compression not recognized" in lower
+        or "hash mismatch" in lower
         or "size mismatch" in lower
         or "corrupt" in lower
         or "invalid nar" in lower
         or "unexpected end-of-file" in lower
         or "decompressing" in lower
-        or ("xz" in lower and "error" in lower)
     ):
         return "nix-corrupt-content"
-    if (
-        "does not exist" in lower
-        or "no such file" in lower
-        or "is not valid" in lower
-        or "cannot find" in lower
-        or "missing" in lower
-        or "404" in lower
-    ):
-        return "nix-missing-object"
     return f"nix-{subcommand}-failed"
 
 

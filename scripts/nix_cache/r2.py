@@ -232,10 +232,10 @@ class R2Transport:
 
     def recover_lock(self, previous_operation: str):
         if not re.fullmatch(r"[a-f0-9]{32}", previous_operation):
-            raise RefusalError("lock-recovery-operation-mismatch", "cache lock recovery requires its exact previous operation")
+            raise ValueError("cache lock recovery requires its exact previous operation")
         previous = self._read(LOCK)
         if previous is None or previous[0] != json.dumps({"schema_version": 1, "operation": previous_operation}, sort_keys=True).encode():
-            raise ValueError("cache lock no longer belongs to the selected interrupted operation")
+            raise RefusalError("lock-recovery-operation-mismatch", "cache lock no longer belongs to the selected interrupted operation")
         with tempfile.TemporaryDirectory(prefix="nix-cache-recovery-") as directory:
             path = Path(directory) / "lock"
             path.write_bytes(b'{"schema_version": 1, "state": "free"}')

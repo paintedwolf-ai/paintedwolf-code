@@ -1,5 +1,6 @@
 """Cache rehearsal rejects altered closure bytes and untrusted substitution."""
 
+import base64
 from contextlib import contextmanager
 from io import StringIO
 import json
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.nix_cache import rehearsal, rehearsal_transport
+from scripts.nix_cache import admission, rehearsal, rehearsal_transport
 from scripts.rehearsal_refusal import RefusalError
 
 
@@ -139,6 +140,44 @@ class NixCacheRehearsalEdges(unittest.TestCase):
             "invalid",
             expected="nix-untrusted-signature",
         )
+
+    def test_real_admission_refusal_reasons(self):
+        rehearsal_key = "paintedwolf-rehearsal-1:" + base64.b64encode(bytes(32)).decode()
+        request = {
+            "schema_version": 1,
+            "mode": "production",
+            "version": "1.0.0",
+            "application_commit": "a" * 40,
+            "flake_lock_sha256": "b" * 64,
+            "system": "x86_64-linux",
+            "outputs": [OUTPUT],
+            "cache_prefix": "nix-cache",
+        }
+        rehearsal_policy = {"schema_version": 1, "mode": "rehearsal", "public_keys": [rehearsal_key]}
+        with self.assertRaises(RefusalError) as mode_err:
+            admission.validate_request(request, rehearsal_policy)
+        self.assertEqual(mode_err.exception.reason, "trust-policy-mode-mismatch")
+
+        prod_policy_with_rehearsal_key = {"schema_version": 1, "mode": "production", "public_keys": [rehearsal_key]}
+        with self.assertRaises(RefusalError) as key_err:
+            admission.validate_request(request, prod_policy_with_rehearsal_key)
+        self.assertEqual(key_err.exception.reason, "rehearsal-key-in-production")
+
+        derivation_path = OUTPUT + ".drv"
+        closure = {OUTPUT: {"derivation": derivation_path}}
+        derivation_doc = {
+            "version": 4,
+            "derivations": {
+                Path(derivation_path).name: {
+                    "version": 4,
+                    "system": "aarch64-linux",
+                    "outputs": {"out": {"path": OUTPUT}},
+                }
+            },
+        }
+        with self.assertRaises(RefusalError) as sys_err:
+            admission.derivation_projection(derivation_doc, closure, request)
+        self.assertEqual(sys_err.exception.reason, "derivation-system-mismatch")
 
 
 if __name__ == "__main__":
