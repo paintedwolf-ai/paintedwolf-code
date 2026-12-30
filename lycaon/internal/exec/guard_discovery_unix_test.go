@@ -8,8 +8,10 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,8 +41,34 @@ func startBystanderProcess(t *testing.T) (*exec.Cmd, osprocess.Incarnation) {
 // TestBindingAndSignalPathsProtectReusedPIDOutsideSession verifies session and
 // incarnation agreement at both binding and signal delivery across every path:
 // snapshotBeforeReap, scanSessionLocked/signalLocked, the reaper, and
-// post-binding signal delivery on a PID whose session no longer matches.
+// post-binding signal delivery on a registered member versus a reused PID.
 func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
+	recordDeliveredSignals := func(table *processTable) func() []osprocess.Incarnation {
+		var (
+			mu       sync.Mutex
+			signaled []osprocess.Incarnation
+		)
+		base := table.signalProcess
+		table.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+			err := base(inc, sig)
+			if err == nil {
+				mu.Lock()
+				signaled = append(signaled, inc)
+				mu.Unlock()
+			}
+			return err
+		}
+		return func() []osprocess.Incarnation {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]osprocess.Incarnation(nil), signaled...)
+		}
+	}
+
+	containsPID := func(list []osprocess.Incarnation, pid int) bool {
+		return slices.ContainsFunc(list, func(inc osprocess.Incarnation) bool { return inc.PID == pid })
+	}
+
 	t.Run("snapshotBeforeReap rejects reused PID outside session", func(t *testing.T) {
 		bystander, bystanderInc := startBystanderProcess(t)
 
@@ -59,14 +87,15 @@ func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
 		// Simulate PID reuse between enumeration and binding: session listing
 		// reports bystander's PID, which belongs to bystander's own session.
 		g.ops.sessionMembers = listing(bystander.Process.Pid)
+		signaled := recordDeliveredSignals(&g.ops.processTable)
 
 		testutil.FailErr(t, "guard wait", g.wait(cmd))
 		if slices.Contains(g.snapshot, bystanderInc) {
 			t.Fatalf("snapshotBeforeReap bound reused PID outside session: %+v", g.snapshot)
 		}
 		g.kill(cmd)
-		if !bystanderInc.Alive() {
-			t.Fatal("reused PID outside session was killed after snapshotBeforeReap")
+		if containsPID(signaled(), bystanderInc.PID) {
+			t.Fatalf("reused PID outside session was signaled after snapshotBeforeReap: %+v", signaled())
 		}
 	})
 
@@ -90,6 +119,7 @@ func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
 		}()
 
 		g.ops.sessionMembers = listing(bystander.Process.Pid)
+		signaled := recordDeliveredSignals(&g.ops.processTable)
 
 		g.mu.Lock()
 		members := g.scanSessionLocked(g.leader)
@@ -99,13 +129,14 @@ func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
 		}
 
 		g.terminate(cmd)
-		if !bystanderInc.Alive() {
-			t.Fatal("reused PID outside session was killed by signalLocked")
+		if containsPID(signaled(), bystanderInc.PID) {
+			t.Fatalf("reused PID outside session was signaled by signalLocked: %+v", signaled())
 		}
 	})
 
-	t.Run("reaper scan and signals reject reused PID outside session", func(t *testing.T) {
+	t.Run("reaper stops registered member in another session and spares reused PID", func(t *testing.T) {
 		bystander, bystanderInc := startBystanderProcess(t)
+		_, registeredInc := startBystanderProcess(t)
 
 		leaderCmd := exec.Command("cat")
 		leaderCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -125,26 +156,35 @@ func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
 		}
 
 		ops := defaultReaperOps()
+		ops.stopPoll = func(time.Duration) {}
 		ops.sessionMembers = listing(bystander.Process.Pid)
+		signaled := recordDeliveredSignals(&ops.processTable)
 
 		discovered, _ := scanSession(leaderInc.PID, leaderInc, ops.processTable)
 		if slices.Contains(discovered, bystanderInc) {
 			t.Fatalf("reaper scan bound reused PID outside session: %+v", discovered)
 		}
 
-		// Also verify reapWithOps spares bystander even if listed in sessionMembers
-		// or passed as a member registration whose session does not match leaderInc.PID.
-		lines := fmt.Sprintf("+g%d:%d\n+m%d:%d:%d\n",
+		// A registered member with the same start time is stopped even after
+		// moving to another session; a reused PID with an older start time is spared.
+		reusedInc := osprocess.Incarnation{PID: bystanderInc.PID, Start: bystanderInc.Start - 1}
+		lines := fmt.Sprintf("+g%d:%d\n+m%d:%d:%d\n+m%d:%d:%d\n",
 			leaderInc.PID, leaderInc.Start,
-			leaderInc.PID, bystanderInc.PID, bystanderInc.Start)
+			leaderInc.PID, reusedInc.PID, reusedInc.Start,
+			leaderInc.PID, registeredInc.PID, registeredInc.Start)
 		reapWithOps(strings.NewReader(lines), ops)
-		if !bystanderInc.Alive() {
-			t.Fatal("reaper killed bystander outside session despite matching incarnation")
+		got := signaled()
+		if !slices.Contains(got, registeredInc) {
+			t.Fatalf("reaper did not signal registered member %+v; signaled=%+v", registeredInc, got)
+		}
+		if containsPID(got, bystanderInc.PID) {
+			t.Fatalf("reaper signaled reused PID %d despite older registered start time; signaled=%+v", bystanderInc.PID, got)
 		}
 	})
 
-	t.Run("guard signal path rejects pre-recorded member outside session", func(t *testing.T) {
-		bystander, bystanderInc := startBystanderProcess(t)
+	t.Run("guard signal path stops registered member in another session and spares reused PID", func(t *testing.T) {
+		_, bystanderInc := startBystanderProcess(t)
+		_, registeredInc := startBystanderProcess(t)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -159,17 +199,21 @@ func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
 		testutil.FailErr(t, "onStarted", g.onStarted(cmd))
 		testutil.FailErr(t, "guard wait", g.wait(cmd))
 
-		// Even if bystander's exact (PID, Start) is in snapshot, signal delivery
-		// must require session agreement and spare bystander.
+		reusedInc := osprocess.Incarnation{PID: bystanderInc.PID, Start: bystanderInc.Start - 1}
 		g.mu.Lock()
-		g.snapshot = appendIncarnation(g.snapshot, bystanderInc)
+		g.snapshot = appendIncarnation(g.snapshot, reusedInc)
+		g.snapshot = appendIncarnation(g.snapshot, registeredInc)
 		g.mu.Unlock()
 		g.ops.sessionMembers = listing()
+		signaled := recordDeliveredSignals(&g.ops.processTable)
 
 		g.kill(cmd)
-		if !bystanderInc.Alive() {
-			t.Fatalf("guard killed bystander (pid=%d) outside session %d despite matching incarnation",
-				bystander.Process.Pid, g.leader.PID)
+		got := signaled()
+		if !slices.Contains(got, registeredInc) {
+			t.Fatalf("guard did not signal registered member %+v; signaled=%+v", registeredInc, got)
+		}
+		if containsPID(got, bystanderInc.PID) {
+			t.Fatalf("guard signaled reused PID %d despite older start time; signaled=%+v", bystanderInc.PID, got)
 		}
 	})
 }
