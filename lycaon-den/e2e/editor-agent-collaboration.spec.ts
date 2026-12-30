@@ -36,7 +36,7 @@ webE2e("agent commands read the person's unsaved text and edit it while they kee
   const editor = page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content");
   await expect(editor).toBeEditable({ timeout: 15_000 });
   await typeAtBoundary(editor, "Home", "Unsaved person 🐺");
-  const documentUrl = `/v1/projects/${project.id}/editor-documents`;
+  const documentUrl = `/v1/projects/${project.id}/editor-documents?checkout_target=project`;
   const readDocument = () => apiJson<EditorDocument>(request, "POST", documentUrl,
     { path: "shared.txt", root_id: project.roots[0]!.id, client_id: "fixture-observer" });
   await expect.poll(async () => documentText(await readDocument())).toContain("Unsaved person 🐺");

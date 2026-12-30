@@ -185,18 +185,21 @@ export function resolveBufferWriteTarget(
   return resolveRootWriteTarget(projectId, buffer.rootId);
 }
 
+export const UNKNOWN_CHECKOUT_WRITE_ERROR =
+  "The folder's checkout is not known yet. Refresh and try again.";
+
 /** Converts an explicit worktree selector into a CheckoutWriteTarget, or resolves the root's checkout. */
 export function checkoutWriteTargetFor(
   projectId: string,
   rootId: string,
   explicitWorktreeId?: string | readonly string[],
-): CheckoutWriteTarget {
+): CheckoutWriteTarget | null {
   const single = singleCheckoutWorktreeId(explicitWorktreeId);
   if (single) return { worktreeId: single };
   if (Array.isArray(explicitWorktreeId) && explicitWorktreeId.length > 0) {
     return { worktreeId: explicitWorktreeId };
   }
-  return resolveRootWriteTarget(projectId, rootId) ?? { checkoutTarget: "project" };
+  return resolveRootWriteTarget(projectId, rootId);
 }
 
 /** Short disambiguating label for a buffer's checkout when same-named files are open across checkouts. */

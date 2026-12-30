@@ -1,4 +1,4 @@
-import { checkoutTargetQuery, formatQuery, type CheckoutWriteTarget, type JsonRequester, jsonRequest } from "../http.ts";
+import { optionalCheckoutQuery, formatQuery, type CheckoutWriteTarget, type JsonRequester, jsonRequest } from "../http.ts";
 import { operationPath } from "../operations.generated.ts";
 import type {
   EditorReplicaFrame,
@@ -65,7 +65,7 @@ export function createDocumentsClient(j: JsonRequester): DocumentsClient {
     readEditorDocumentStatuses: (projectId, documentIds) =>
       j(operationPath("readEditorDocumentStatuses", { id: projectId }), { ...jsonRequest("POST", { document_ids: documentIds }), signal: AbortSignal.timeout(30_000) }),
     openEditorDocument: (projectId, req, sessionId, target) =>
-      j(`${operationPath("openEditorDocument", { id: projectId })}${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, { ...jsonRequest("POST", req), signal: AbortSignal.timeout(30_000) }),
+      j(`${operationPath("openEditorDocument", { id: projectId })}${formatQuery({ session_id: sessionId, ...optionalCheckoutQuery(target) })}`, { ...jsonRequest("POST", req), signal: AbortSignal.timeout(30_000) }),
     replaceEditorDocument: (projectId, documentId, req) =>
       j(operationPath("replaceEditorDocument", { id: projectId, document_id: documentId }), { method: "PUT", body: JSON.stringify(req) }),
     submitEditorDocumentUpdate: (projectId, documentId, req) =>

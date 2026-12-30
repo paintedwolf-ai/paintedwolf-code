@@ -8,7 +8,13 @@ import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
 import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
-import { activeProjectWorktreeIds, checkoutWriteTargetFor, linkedCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
+import {
+  activeProjectWorktreeIds,
+  checkoutWriteTargetFor,
+  linkedCheckoutWorktreeId,
+  UNKNOWN_CHECKOUT_WRITE_ERROR,
+  workspaceRootCheckout,
+} from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
   LycaonClient,
@@ -87,7 +93,9 @@ export async function renameSourcePath(
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
     : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => {
       pickedWorktrees = wt;
-      return client.renameProjectSource(projectId, req, sessionId, checkoutWriteTargetFor(projectId, args.rootId, wt));
+      const target = checkoutWriteTargetFor(projectId, args.rootId, wt);
+      if (!target) throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
+      return client.renameProjectSource(projectId, req, sessionId, target);
     });
   const resolvedCheckout: ResolvedRenameCheckout = args.retry
     ? initialCheckout
@@ -117,8 +125,11 @@ export async function copySourcePath(
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const req = { operation_id: crypto.randomUUID(), root_id: args.rootId, from: args.from, to: args.to };
-  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) =>
-    client.copyProjectSource(projectId, req, sessionId, checkoutWriteTargetFor(projectId, args.rootId, wt)));
+  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => {
+    const target = checkoutWriteTargetFor(projectId, args.rootId, wt);
+    if (!target) throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
+    return client.copyProjectSource(projectId, req, sessionId, target);
+  });
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,
@@ -161,14 +172,17 @@ export async function deleteSourcePath(
     if (guard === "cancel") return { ok: false, cancelled: true };
     if (args.retry) await client.retrySourceOperation(projectId, args.operationId);
     else {
-      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) =>
-        client.deleteProjectSource(projectId, args.path, {
+      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => {
+        const target = checkoutWriteTargetFor(projectId, args.rootId, wt);
+        if (!target) throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
+        return client.deleteProjectSource(projectId, args.path, {
           operationId: args.operationId,
           rootId: args.rootId,
           recursive: args.recursive,
           sessionId,
-          ...checkoutWriteTargetFor(projectId, args.rootId, wt),
-        }));
+          ...target,
+        });
+      });
     }
   } catch (err) {
     if (err instanceof SourceOperationStoppedError && err.state === "canceled") return { ok: false, cancelled: true };

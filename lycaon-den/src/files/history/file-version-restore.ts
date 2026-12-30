@@ -21,7 +21,7 @@ import {
   restoreFileVersion,
 } from "../commands/file-mutations.ts";
 import { fileBasename } from "../review/review-model.ts";
-import { resolveBufferWriteTarget } from "../source/files-checkout-scope.ts";
+import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
 import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
@@ -150,7 +150,10 @@ export async function restoreRetainedVersion(args: {
       error: "Reload the working file before restoring.",
     };
   }
-  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer) ?? { checkoutTarget: "project" as const };
+  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer);
+  if (!checkout) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   const result = await restoreFileVersion(
     args.client,
     args.projectId,
@@ -205,7 +208,10 @@ export async function restoreListedCommit(args: {
       error: "Reload the working file before restoring.",
     };
   }
-  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer) ?? { checkoutTarget: "project" as const };
+  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer);
+  if (!checkout) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   const result = await restoreCommitState(
     args.client,
     args.projectId,

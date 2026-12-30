@@ -88,17 +88,22 @@ export type CheckoutWriteTarget =
   | { checkoutTarget: "project"; worktreeId?: undefined };
 
 export function checkoutTargetQuery(
+  target: CheckoutWriteTarget,
+): { worktree_id?: string | readonly string[]; checkout_target?: "project" } {
+  return {
+    worktree_id: target.worktreeId,
+    checkout_target: target.checkoutTarget,
+  };
+}
+
+export function optionalCheckoutQuery(
   target: CheckoutWriteTarget | string | readonly string[] | undefined,
 ): { worktree_id?: string | readonly string[]; checkout_target?: "project" } {
   if (!target) return {};
   if (typeof target === "string" || Array.isArray(target)) {
     return { worktree_id: target };
   }
-  const explicit = target as CheckoutWriteTarget;
-  return {
-    worktree_id: explicit.worktreeId,
-    checkout_target: explicit.checkoutTarget,
-  };
+  return checkoutTargetQuery(target as CheckoutWriteTarget);
 }
 
 /** Builds "?key=val&…" from params, dropping absent and empty values; an array repeats its key once per item. */

@@ -1,9 +1,20 @@
 import { createEffect, createRoot, flush } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorktreeChoiceScope, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { catalogSession } from "../../test/worktree-catalog.ts";
-import { activeProjectWorktreeIds } from "./files-checkout-scope.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { writeFileContent } from "../commands/file-mutations.ts";
+import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
+import { applyProjectSourceHistory } from "../history/project-files-history.ts";
+import { createFileDocumentCommands } from "../documents/file-document-commands.ts";
+import { adoptFilesWorkspaceRoots, projectFilesState } from "../documents/files-buffer-state.ts";
+import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+import {
+  activeProjectWorktreeIds,
+  checkoutWriteTargetFor,
+  UNKNOWN_CHECKOUT_WRITE_ERROR,
+} from "./files-checkout-scope.ts";
 
 describe("picked worktree ids for requests", () => {
   afterEach(() => resetWorktreeInventoryForTests());
@@ -41,5 +52,101 @@ describe("picked worktree ids for requests", () => {
       dispose();
       scope.dispose();
     }
+  });
+
+  it("refuses writes without sending a request when a folder's checkout is unknown", async () => {
+    resetProjectFilesForTests();
+    expect(checkoutWriteTargetFor("proj-unknown", "root-unknown")).toBeNull();
+
+    const replaceSpy = vi.fn();
+    const renameSpy = vi.fn();
+    const undoSpy = vi.fn();
+    const client = stubClient({
+      replaceProjectSource: replaceSpy,
+      renameProjectSource: renameSpy,
+      undoProjectSourceHistory: undoSpy,
+    });
+
+    const putRes = await writeFileContent(client, "proj-unknown", {
+      rootId: "root-unknown",
+      path: "a.ts",
+      content: "next",
+      encoding: "utf-8",
+      baseSha256: "a".repeat(64),
+    });
+    expect(putRes).toEqual({ ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR });
+    expect(replaceSpy).not.toHaveBeenCalled();
+
+    await expect(renameSourcePath(
+      client,
+      "proj-unknown",
+      { rootId: "root-unknown", from: "a.ts", to: "b.ts", isDir: false },
+      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
+    )).rejects.toThrow(UNKNOWN_CHECKOUT_WRITE_ERROR);
+    expect(renameSpy).not.toHaveBeenCalled();
+
+    await expect(applyProjectSourceHistory(
+      client,
+      "proj-unknown",
+      "undo",
+      { id: "h1", root_id: "root-unknown", path: "a.ts", op: "rename", is_dir: false, removes_path: false } as never,
+      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn() },
+    )).rejects.toThrow(UNKNOWN_CHECKOUT_WRITE_ERROR);
+    expect(undoSpy).not.toHaveBeenCalled();
+  });
+
+  it("openCurrentProjectFile keeps the live root checkout when known and never fabricates main checkout when unknown", () => {
+    resetProjectFilesForTests();
+    const commands = createFileDocumentCommands({
+      projectId: () => "proj-open",
+      client: () => null,
+      sourceSessionId: () => undefined,
+      state: () => projectFilesState("proj-open"),
+      versionForBuffer: () => null,
+      refreshScopeMarks: async () => undefined,
+      setSaveError: vi.fn(),
+    });
+    const previewBuf = {
+      key: "preview:r1:a.ts",
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "a.ts",
+      name: "a.ts",
+      source: "git_preview",
+    } as never;
+
+    // Unknown rootMeta: must not fabricate branchId: "".
+    commands.openCurrentProjectFile(previewBuf);
+    const unknownOpened = Object.values(projectFilesState("proj-open").byKey)[0];
+    expect(unknownOpened?.branchId).toBeUndefined();
+
+    // Known linked checkout rootMeta: opens in that chosen checkout.
+    resetProjectFilesForTests();
+    adoptFilesWorkspaceRoots("proj-open", {
+      workspace_id: "ws-wt",
+      roots: [{ id: "r1", label: "repo", path: "/wt", is_primary: true, kind: "attached", branch_id: "worktree:wt-7", worktree_id: "wt-7" }],
+    });
+    commands.openCurrentProjectFile(previewBuf);
+    const knownOpened = Object.values(projectFilesState("proj-open").byKey)[0];
+    expect(knownOpened?.branchId).toBe("worktree:wt-7");
+    expect(knownOpened?.worktreeId).toBe("wt-7");
+  });
+
+  it("openSymbolJumpBuffer preserves linked checkout and worker workspace identity", async () => {
+    resetProjectFilesForTests();
+    const { openSymbolJumpBuffer } = await import("../components/FilesPaneDeck.tsx");
+    const wtKey = openFilesBuffer("proj-sym", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/a.ts",
+      branchId: "worktree:wt-9",
+      worktreeId: "wt-9",
+      intent: "permanent",
+    });
+    const jumpedKey = openSymbolJumpBuffer("proj-sym", wtKey, projectFilesState("proj-sym").byKey[wtKey]!, 42);
+    expect(jumpedKey).toBe(wtKey);
+    expect(projectFilesState("proj-sym").byKey[jumpedKey]?.branchId).toBe("worktree:wt-9");
+    expect(projectFilesState("proj-sym").byKey[jumpedKey]?.worktreeId).toBe("wt-9");
+    expect(projectFilesState("proj-sym").byKey[jumpedKey]?.revealLine).toBe(42);
   });
 });
