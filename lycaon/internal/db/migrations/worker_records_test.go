@@ -107,12 +107,12 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			('del-empty-bound', 'proj-1', 'sess-1', 'bound task', 'active', '', NULL, '.lycaon/plans/bound.md', 'sha-1', '2026-01-01T00:01:00Z'),
 			('del-legs', 'proj-1', 'sess-1', 'planned work', 'active', 'work', 'run-1', '.lycaon/plans/work.md', 'sha-2', '2026-01-01T00:02:00Z');
 
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at, workspace_relpath) VALUES (
 			'job-bound', 'proj-1', 'sess-1', 'child-1', 'implementer', '{"mode":"write"}',
 			'existing brief', 'complete', 'local', NULL, '', '', 'del-empty-bound', NULL,
 			'merged', '2026-01-01T00:01:10Z', '2026-01-01T00:01:20Z', 'job-bound'
 		);
-		INSERT INTO worker_results VALUES ('res-bound', 'job-bound', '2026-01-01T00:01:20Z');
+		INSERT INTO worker_results (id, worker_job_id, created_at) VALUES ('res-bound', 'job-bound', '2026-01-01T00:01:20Z');
 		INSERT INTO landed_changes VALUES ('land-bound', 'job-bound', '2026-01-01T00:01:25Z');
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
 			'job-stacked-wait', 'proj-1', 'sess-1', 'child-2', 'implementer', '{"mode":"write","base_overlay_id":"job-bound"}',
