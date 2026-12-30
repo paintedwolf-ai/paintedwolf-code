@@ -157,14 +157,17 @@ async function settleStreamScroll(host: HTMLElement, frames = 4): Promise<void> 
 
 describe("the chat viewport cannot rest below the transcript", () => {
   it("shows a scrollbar only for range the reader can reach", async () => {
-    const fixture = createStreamFixture({ contentHeight: 400, scrollTop: 0 });
+    const fixture = createStreamFixture({ contentHeight: 1_200, scrollTop: 600 });
+    expect(fixture.tail()).toBe(1_200 - CLIENT_HEIGHT);
+    expect(Math.max(0, fixture.publishedHeight() - CLIENT_HEIGHT)).toBe(1_200 - CLIENT_HEIGHT);
+
+    // Shrinking below viewport height reconciles tail bound back to 0.
+    fixture.setContentHeight(400);
+    fixture.motion.notifyLayoutMutated();
+    await settleStreamScroll(fixture.host, 6);
 
     expect(fixture.tail()).toBe(0);
     expect(Math.max(0, fixture.publishedHeight() - CLIENT_HEIGHT)).toBe(0);
-
-    fixture.scrollNatively(300);
-    await settleStreamScroll(fixture.host, 6);
-
     expect(fixture.host.scrollTop).toBe(0);
     expect(fixture.holdPx()).toBe(0);
     fixture.stop();
