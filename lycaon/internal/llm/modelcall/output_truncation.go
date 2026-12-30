@@ -12,17 +12,13 @@ import (
 
 // LowOutputCeiling reports whether entry's configured max_tokens is below the provider ceiling.
 func LowOutputCeiling(entry modelinfo.Entry) (configured, providerCeiling int, low bool) {
-	if entry.MaxTokens <= 0 {
+	if entry.MaxTokens <= 0 || entry.ProviderMaxTokens <= 0 {
 		return 0, 0, false
 	}
-	ceiling := entry.ProviderMaxTokens
-	if ceiling == 0 && entry.MaxTokens < OrchestrationMaxTokens {
-		ceiling = OrchestrationMaxTokens
+	if entry.ProviderMaxTokens > entry.MaxTokens {
+		return entry.MaxTokens, entry.ProviderMaxTokens, true
 	}
-	if ceiling > entry.MaxTokens {
-		return entry.MaxTokens, ceiling, true
-	}
-	return entry.MaxTokens, ceiling, false
+	return entry.MaxTokens, entry.ProviderMaxTokens, false
 }
 
 // FormatLowOutputCeilingDiagnostic formats a configuration hint for a capped model output ceiling.

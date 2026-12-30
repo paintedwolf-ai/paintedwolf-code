@@ -38,9 +38,6 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
 	ext := strings.ToLower(path.Ext(strings.TrimSpace(urlPath)))
 
-	if _, ok := unsupportedExt[ext]; ok {
-		return mimeUnsupported, "extension"
-	}
 	switch {
 	case ct == "application/zip", ct == "application/x-tar",
 		ct == "application/gzip", ct == "application/x-gzip",
@@ -49,7 +46,7 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		return mimeUnsupported, "content_type"
 	}
 
-	if ct == "image/svg+xml" || ext == ".svg" {
+	if ct == "image/svg+xml" {
 		return mimeTextual, "svg"
 	}
 	if strings.HasPrefix(ct, "text/") ||
@@ -63,9 +60,6 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		ct == "application/x-yaml" {
 		return mimeTextual, "content_type"
 	}
-	if _, ok := textualExt[ext]; ok && (ct == "" || ct == "application/octet-stream") {
-		return mimeTextual, "extension"
-	}
 
 	if strings.HasPrefix(ct, "image/") ||
 		strings.HasPrefix(ct, "font/") ||
@@ -74,12 +68,21 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		ct == "application/vnd.ms-fontobject" {
 		return mimeBinary, "content_type"
 	}
-	if _, ok := binaryExt[ext]; ok {
-		return mimeBinary, "extension"
-	}
 
-	// Undeclared types use bounded content inspection.
+	// Undeclared types use extension hints, then bounded content inspection.
 	if ct == "" || ct == "application/octet-stream" {
+		if _, ok := unsupportedExt[ext]; ok {
+			return mimeUnsupported, "extension"
+		}
+		if ext == ".svg" {
+			return mimeTextual, "svg"
+		}
+		if _, ok := textualExt[ext]; ok {
+			return mimeTextual, "extension"
+		}
+		if _, ok := binaryExt[ext]; ok {
+			return mimeBinary, "extension"
+		}
 		trim := strings.TrimSpace(string(body))
 		if strings.HasPrefix(trim, "<") && looksMostlyText(body) {
 			return mimeTextual, "sniff"
@@ -128,6 +131,24 @@ func looksMostlyText(b []byte) bool {
 // mediaTypeOnly strips parameters from a Content-Type header value.
 func mediaTypeOnly(contentType string) string {
 	return strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+}
+
+// shouldExtractHTML reports whether a response body should be converted from
+// HTML to markdown. Explicit non-HTML types stay literal even when they begin
+// with '<'.
+func shouldExtractHTML(contentType, body string) bool {
+	ct := mediaTypeOnly(contentType)
+	if ct == "text/html" || ct == "application/xhtml+xml" {
+		return true
+	}
+	if ct != "" && ct != "application/octet-stream" {
+		return false
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(body))
+	return strings.HasPrefix(trimmed, "<!doctype html") ||
+		strings.HasPrefix(trimmed, "<html") ||
+		strings.HasPrefix(trimmed, "<head") ||
+		strings.HasPrefix(trimmed, "<body")
 }
 
 const researchAcceptHeader = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8"

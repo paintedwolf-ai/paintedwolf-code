@@ -34,10 +34,11 @@ type Skill struct {
 	Project          bool
 	// UserProvided marks project skills and skills from non-stock packs.
 	UserProvided      bool
-	resourceFS        fs.FS
-	resourceRoot      string
-	resourceHostRoot  string
-	readableResources map[string]struct{}
+	resourceFS         fs.FS
+	resourceRoot       string
+	resourceHostRoot   string
+	readableResources  map[string]struct{}
+	resourcesTruncated bool
 }
 
 const (
@@ -175,6 +176,7 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 	s.resourceFS = fsys
 	s.resourceRoot = root
 	s.resourceHostRoot = hostRoot
+	s.resourcesTruncated = catalog.WalkTruncated
 	s.readableResources = make(map[string]struct{}, len(catalog.Readable))
 	for _, name := range catalog.Readable {
 		s.readableResources[name] = struct{}{}
@@ -216,9 +218,21 @@ func (s Skill) SourcePath(resource string) string {
 		return ""
 	}
 	if _, ok := s.readableResources[resource]; !ok {
-		return ""
+		if !s.resourcesTruncated || !s.hostResourceRegular(resource) {
+			return ""
+		}
 	}
 	return filepath.Join(s.resourceHostRoot, filepath.FromSlash(resource))
+}
+
+func (s Skill) hostResourceRegular(name string) bool {
+	root, err := os.OpenRoot(s.resourceHostRoot)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(name)
+	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
 }
 
 // ReadResource reads one approved skill resource.
@@ -227,13 +241,28 @@ func (s Skill) ReadResource(name string) ([]byte, error) {
 	if !fs.ValidPath(name) || name == "." || path.Base(name) == "SKILL.md" {
 		return nil, fmt.Errorf("resource path is not valid")
 	}
-	if _, ok := s.readableResources[name]; !ok || s.resourceFS == nil {
+	_, listed := s.readableResources[name]
+	if s.resourceFS == nil || (!listed && !s.resourcesTruncated) {
 		return nil, fs.ErrNotExist
 	}
 	var f fs.File
 	var err error
 	if s.resourceHostRoot != "" {
-		f, err = os.OpenInRoot(s.resourceHostRoot, name)
+		root, openErr := os.OpenRoot(s.resourceHostRoot)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer func() { _ = root.Close() }()
+		if !listed {
+			linfo, statErr := root.Lstat(name)
+			if statErr != nil {
+				return nil, statErr
+			}
+			if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+				return nil, fmt.Errorf("resource is not a readable regular file")
+			}
+		}
+		f, err = root.Open(name)
 	} else {
 		full := name
 		if s.resourceRoot != "." {

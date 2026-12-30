@@ -107,3 +107,46 @@ func TestSkillSourcePathUsesBoundResourceCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillReadResourceAndSourcePathBeyondWalkBound(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("s"), 0o644); err != nil {
+		testutil.FailErr(t, "write SKILL.md", err)
+	}
+	assetsDir := filepath.Join(dir, "assets")
+	writeResourceFiles(t, assetsDir, ResourceWalkMax+10)
+
+	beyondRel := "assets/f" + pad3(ResourceWalkMax+5) + ".md"
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
+		testutil.FailErr(t, "write outside", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(assetsDir, "z_link.md")); err != nil {
+		testutil.FailErr(t, "write symlink", err)
+	}
+
+	resourceFS := os.DirFS(dir)
+	catalog := DiscoverBundledResources(resourceFS, ".")
+	if !catalog.WalkTruncated {
+		t.Fatal("expected WalkTruncated when directory exceeds ResourceWalkMax")
+	}
+	sk := Skill{Name: "large-skill"}
+	sk.BindResources(resourceFS, ".", catalog, dir)
+
+	body, err := sk.ReadResource(beyondRel)
+	if err != nil || string(body) != "x" {
+		t.Fatalf("ReadResource(%q) = %q, %v; want %q, nil", beyondRel, body, err, "x")
+	}
+	if got := sk.SourcePath(beyondRel); got != filepath.Join(dir, filepath.FromSlash(beyondRel)) {
+		t.Fatalf("SourcePath(%q) = %q, want %q", beyondRel, got, filepath.Join(dir, filepath.FromSlash(beyondRel)))
+	}
+	if _, err := sk.ReadResource("assets/z_link.md"); err == nil {
+		t.Fatal("ReadResource followed symlink beyond walk bound")
+	}
+	if got := sk.SourcePath("assets/z_link.md"); got != "" {
+		t.Fatalf("SourcePath returned symlink path %q", got)
+	}
+	if _, err := sk.ReadResource("SKILL.md"); err == nil {
+		t.Fatal("ReadResource allowed SKILL.md when walk truncated")
+	}
+}

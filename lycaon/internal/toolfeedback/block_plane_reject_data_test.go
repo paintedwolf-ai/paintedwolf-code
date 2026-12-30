@@ -271,3 +271,37 @@ func TestLaunchTimeAskRefusalReachesItsRuleAsModeDenied(t *testing.T) {
 		t.Fatal("Ask refusal copy ignores launch-time Ask authority")
 	}
 }
+
+func TestApplyToolRejectObservationsDoesNotClassifyMCPByNamePrefix(t *testing.T) {
+	nonMCP := oar.NewGuardContext()
+	nonMCP.ObserveToolCall("mcp_local_helper", nil)
+	ApplyToolRejectObservations(nonMCP, &toolrejection.ToolReject{
+		Code: policycode.ReadPathNotFound,
+		Data: map[string]any{"path": "missing.txt"},
+	})
+	if nonMCP.MCP.MCPErrorCode != "" {
+		t.Fatalf("non-MCP tool with mcp_ prefix set MCPErrorCode = %q, want empty", nonMCP.MCP.MCPErrorCode)
+	}
+
+	cataloged := oar.NewGuardContext()
+	cataloged.ObserveToolCall("custom_alias", nil)
+	cataloged.MCP.MCPServerID = "fixture"
+	ApplyToolRejectObservations(cataloged, &toolrejection.ToolReject{
+		Code: policycode.ToolTimeout,
+		Data: map[string]any{"detail": "timed out"},
+	})
+	if cataloged.MCP.MCPErrorCode != policycode.ToolTimeout.String() || cataloged.MCP.MCPCallOK {
+		t.Fatalf("cataloged MCP tool got code=%q ok=%v, want %q/false", cataloged.MCP.MCPErrorCode, cataloged.MCP.MCPCallOK, policycode.ToolTimeout.String())
+	}
+
+	serverCoded := oar.NewGuardContext()
+	serverCoded.ObserveToolCall("custom_alias", nil)
+	ApplyToolRejectObservations(serverCoded, &toolrejection.ToolReject{
+		Code:          policycode.McpToolError,
+		MCPServerCode: "MCP_SERVER_DENIED",
+		Data:          map[string]any{"detail": "denied"},
+	})
+	if serverCoded.MCP.MCPErrorCode != "MCP_SERVER_DENIED" || serverCoded.ObservedRejectCode != policycode.McpCallFailed {
+		t.Fatalf("server-coded reject got mcpCode=%q rejectCode=%q", serverCoded.MCP.MCPErrorCode, serverCoded.ObservedRejectCode)
+	}
+}

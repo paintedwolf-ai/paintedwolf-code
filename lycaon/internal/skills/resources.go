@@ -38,9 +38,10 @@ func (s Skill) MarkdownResources() []string {
 }
 
 type ResourceCatalog struct {
-	Visible  []string
-	Omitted  int
-	Readable []string
+	Visible       []string
+	Omitted       int
+	Readable      []string
+	WalkTruncated bool
 }
 
 // DiscoverBundledResources builds a bounded resource catalog.
@@ -50,6 +51,7 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 	}
 	var found []string
 	visited := 0
+	walkTruncated := false
 	_ = fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // skip unreadable entry
@@ -59,6 +61,7 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 		}
 		visited++
 		if visited > ResourceWalkMax {
+			walkTruncated = true
 			return fs.SkipAll
 		}
 		info, infoErr := d.Info()
@@ -89,11 +92,12 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 	})
 	sort.Strings(found)
 	if len(found) <= ResourceListMax {
-		return ResourceCatalog{Visible: found, Readable: append([]string(nil), found...)}
+		return ResourceCatalog{Visible: found, Readable: append([]string(nil), found...), WalkTruncated: walkTruncated}
 	}
 	return ResourceCatalog{
-		Visible:  append([]string(nil), found[:ResourceListMax]...),
-		Omitted:  len(found) - ResourceListMax,
-		Readable: found,
+		Visible:       append([]string(nil), found[:ResourceListMax]...),
+		Omitted:       len(found) - ResourceListMax,
+		Readable:      found,
+		WalkTruncated: walkTruncated,
 	}
 }

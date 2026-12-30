@@ -200,7 +200,7 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 		}
 	}
 	// MCP rules branch on the structured machine code.
-	if strings.HasPrefix(strings.TrimSpace(gc.Invocation.Tool), "mcp_") {
+	if gc.MCP.MCPServerID != "" || tr.MCPServerCode != "" || strings.HasPrefix(code.String(), "MCP_") {
 		if mc := tr.MachineErrorCode(); mc != "" {
 			gc.MCP.MCPErrorCode = mc
 			gc.MCP.MCPCallOK = false
