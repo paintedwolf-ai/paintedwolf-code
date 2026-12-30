@@ -77,7 +77,6 @@ func (c *Capture) flushPendingTruncateLocked(ctx context.Context, store *Store, 
 
 func (c *Capture) markTruncatedLocked(ctx context.Context, store *Store, rootID, anchor string) {
 	if err := store.MarkTruncated(ctx, rootID, anchor); err != nil {
-		store.PersistTruncatedMarker(rootID, anchor)
 		if c.pendingTruncate == nil {
 			c.pendingTruncate = make(map[string]map[string]struct{})
 		}

@@ -31,7 +31,6 @@ func TestCheckpointOperationsHonorCancellation(t *testing.T) {
 		"read":         func() error { _, err := checkpoints.Load(canceled, sess.ID, "anchor"); return err },
 		"capture":      func() error { return checkpoints.CapturePreImage(canceled, sess.ID, "anchor", "main.go", "") },
 		"bind":         func() error { return checkpoints.CaptureBlueprintBinding(canceled, sess.ID, "anchor", "plan.md") },
-		"truncate":     func() error { return checkpoints.MarkTruncated(canceled, sess.ID, "anchor") },
 		"drop anchor":  func() error { return checkpoints.DropAnchor(canceled, sess.ID, "anchor") },
 		"drop session": func() error { return checkpoints.DropSession(canceled, sess.ID) },
 	}
@@ -44,6 +43,15 @@ func TestCheckpointOperationsHonorCancellation(t *testing.T) {
 	testutil.FailErr(t, "read checkpoint after canceled mutations", err)
 	if len(manifest.Paths) != 0 || manifest.Truncated || manifest.BlueprintPath != "" {
 		t.Fatalf("canceled operation changed checkpoint: %+v", manifest)
+	}
+	// MarkTruncated still reports context.Canceled, while failing closed by persisting the incomplete marker.
+	if err := checkpoints.MarkTruncated(canceled, sess.ID, "anchor"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("truncate ignored cancellation: %v", err)
+	}
+	manifest, err = checkpoints.Load(t.Context(), sess.ID, "anchor")
+	testutil.FailErr(t, "read checkpoint after canceled truncate", err)
+	if !manifest.Truncated {
+		t.Fatalf("canceled truncate failed to persist incomplete marker: %+v", manifest)
 	}
 	if _, err := checkpoints.Load(t.Context(), sess.ID, "other"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("canceled open published checkpoint: %v", err)
