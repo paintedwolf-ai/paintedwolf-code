@@ -480,7 +480,7 @@ func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
 		t.Fatalf("expected ErrIncompleteScope for empty actor, got %v", err)
 	}
 
-	// Bounds: second artifact fits, third exceeds MaxArtifacts.
+	// The third artifact displaces the first at the count limit.
 	sum2, err := store.Put(ctx, PutRequest{
 		SessionID:   "sess-1",
 		CheckoutID:  "chk-1",
@@ -493,14 +493,12 @@ func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
 	})
 	testutil.FailErr(t, "Put command artifact", err)
 
-	_, err = store.Put(ctx, PutRequest{
+	third, err := store.Put(ctx, PutRequest{
 		SessionID: "sess-1", Actor: "worker-alpha", View: "worktree-alpha",
 		ExecutionID: "exec-art-1", Producer: ProducerPython, Data: []byte("x"),
 	})
-	if !errors.Is(err, ErrArtifactStoreFull) {
-		t.Fatalf("expected ErrArtifactStoreFull, got %v", err)
-	}
-	if !store.Delete(ctx, sum.ArtifactID) || store.TotalBytes() != sum2.ByteLength {
-		t.Fatalf("expected Delete to reclaim bytes")
+	testutil.FailErr(t, "rotate retained output", err)
+	if _, err := store.Get(ctx, ownerScope, sum.ArtifactID); !errors.Is(err, ErrArtifactNotFound) || store.TotalBytes() != sum2.ByteLength+third.ByteLength {
+		t.Fatalf("oldest artifact after rotation: %v, retained %d bytes", err, store.TotalBytes())
 	}
 }

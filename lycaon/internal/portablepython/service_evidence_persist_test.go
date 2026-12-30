@@ -284,9 +284,10 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 		clk := pythonruntime.NewSystemClock()
 		scr := pythonevidence.TestSecretScreener{}
 		retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{
-			Screener:   scr,
-			Now:        clk.Now,
-			StreamPort: port,
+			Screener:     scr,
+			Now:          clk.Now,
+			StreamPort:   port,
+			MaxArtifacts: 2,
 		})
 		svc := &Service{
 			receiptSink:     store,
@@ -306,13 +307,16 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          longStdout,
 			Stderr:          longStderr,
 		}
-		svc.finalizeResponse(t.Context(), ToolRequest{
+		req := ToolRequest{
 			SessionID: "sess-long-err",
 			CallID:    "call-long-err",
 			Actor:     "agent",
 			View:      "workspace",
 			Code:      "import sys; sys.stderr.write('x'*90)",
-		}, resp, time.Now().UTC(), nil, nil)
+		}
+		earlier := &ToolResponse{ExecutionID: "earlier", Stdout: longStdout, Stderr: longStderr}
+		svc.finalizeResponse(t.Context(), req, earlier, time.Now().UTC(), nil, nil)
+		svc.finalizeResponse(t.Context(), req, resp, time.Now().UTC(), nil, nil)
 
 		if resp.RetainedStdoutArtifactID == "" || resp.RetainedStderrArtifactID == "" {
 			t.Fatalf("expected both retained artifact IDs, got stdout=%q stderr=%q", resp.RetainedStdoutArtifactID, resp.RetainedStderrArtifactID)

@@ -130,8 +130,8 @@ func TestRetainedArtifactStoreReservesCountDuringWaitingWriteAndReleasesOnFailur
 		if firstErr != nil {
 			t.Fatalf("first Put err = %v, want nil", firstErr)
 		}
-		if _, err := store.Put(t.Context(), testPutReq("exec-3", "ghi")); !errors.Is(err, ErrArtifactStoreFull) {
-			t.Fatalf("Put after store full err = %v, want ErrArtifactStoreFull", err)
+		if _, err := store.Put(t.Context(), testPutReq("exec-3", "ghi")); err != nil || store.TotalBytes() != 3 {
+			t.Fatalf("replacement: %v, retained %d bytes", err, store.TotalBytes())
 		}
 	})
 }
@@ -184,48 +184,30 @@ func TestRetainedArtifactStoreReservesBytesDuringWaitingWriteAndReleasesOnFailur
 	}
 }
 
-func TestRetainedArtifactStoreEvictForAndDeleteSession(t *testing.T) {
-	ctx := t.Context()
+func TestRetainedOutputReleasesOnlySupersededStreams(t *testing.T) {
+	port := &stubRetainedStreamPort{}
 	store := NewTestRetainedArtifactStore(RetainedArtifactConfig{
-		MaxArtifactBytes: 16,
-		MaxTotalBytes:    20,
-		MaxArtifacts:     2,
+		StreamPort:    port,
+		MaxTotalBytes: 10,
 	})
-	first, err := store.Put(ctx, testPutReq("exec-1", "1234567890"))
-	if err != nil {
-		t.Fatalf("first Put: %v", err)
+	put := func(data string) string {
+		t.Helper()
+		result, err := store.Put(t.Context(), testPutReq("exec", data))
+		if err != nil {
+			t.Fatalf("put retained stream: %v", err)
+		}
+		return result.ArtifactID
 	}
-	second, err := store.Put(ctx, testPutReq("exec-2", "abcdefghij"))
-	if err != nil {
-		t.Fatalf("second Put: %v", err)
+	first, second := put("1234"), put("5678")
+	if _, err := store.Put(t.Context(), testPutReq("exec", "too large to fit")); !errors.Is(err, ErrArtifactStoreFull) || len(port.blobs) != 2 {
+		t.Fatalf("impossible replacement: %v, streams=%v", err, port.blobs)
 	}
-	if _, err := store.Put(ctx, testPutReq("exec-3", "zzzzzzzzzz")); !errors.Is(err, ErrArtifactStoreFull) {
-		t.Fatalf("third Put before eviction = %v, want ErrArtifactStoreFull", err)
+	third := put("abcde")
+	if port.blobs[first] != nil || string(port.blobs[second]) != "5678" || string(port.blobs[third]) != "abcde" {
+		t.Fatalf("replacement lost the wrong streams: %v", port.blobs)
 	}
-	if evicted := store.EvictFor(ctx, 10); evicted != 1 {
-		t.Fatalf("EvictFor evicted = %d, want 1", evicted)
-	}
-	third, err := store.Put(ctx, testPutReq("exec-3", "zzzzzzzzzz"))
-	if err != nil {
-		t.Fatalf("third Put after eviction: %v", err)
-	}
-	if store.TotalBytes() != 20 {
-		t.Fatalf("TotalBytes = %d, want 20", store.TotalBytes())
-	}
-	scope := ViewerScope{Role: RoleCoordinator, SessionID: "sess-1", Actor: "agent", View: "live"}
-	if _, err := store.Get(ctx, scope, first.ArtifactID); !errors.Is(err, ErrArtifactNotFound) {
-		t.Fatalf("evicted first artifact Get = %v, want ErrArtifactNotFound", err)
-	}
-	if _, err := store.Get(ctx, scope, second.ArtifactID); err != nil {
-		t.Fatalf("second artifact Get = %v, want nil", err)
-	}
-	if _, err := store.Get(ctx, scope, third.ArtifactID); err != nil {
-		t.Fatalf("third artifact Get = %v, want nil", err)
-	}
-	if removed := store.DeleteSession(ctx, "sess-1"); removed != 2 {
-		t.Fatalf("DeleteSession removed = %d, want 2", removed)
-	}
-	if store.TotalBytes() != 0 {
-		t.Fatalf("TotalBytes after DeleteSession = %d, want 0", store.TotalBytes())
+	last := put("0123456789")
+	if len(port.blobs) != 1 || string(port.blobs[last]) != "0123456789" || store.TotalBytes() != 10 {
+		t.Fatalf("replacement left streams: %v", port.blobs)
 	}
 }

@@ -276,7 +276,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		if s.retainedStore == nil {
 			return ""
 		}
-		putReq := pythonevidence.PutRequest{
+		summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
 			SessionID:         scope.SessionID,
 			CheckoutID:        req.CheckoutID,
 			Actor:             scope.Actor,
@@ -286,11 +286,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 			Producer:          pythonevidence.ProducerPython,
 			MediaType:         "text/plain",
 			Data:              []byte(text),
-		}
-		summary, err := s.retainedStore.Put(ctx, putReq)
-		if errors.Is(err, pythonevidence.ErrArtifactStoreFull) && s.retainedStore.EvictFor(ctx, int64(len(putReq.Data))) > 0 {
-			summary, err = s.retainedStore.Put(ctx, putReq)
-		}
+		})
 		if err != nil {
 			logPersistErr(ctx, scr, resp.ExecutionID, "retained_"+stream, err)
 			return ""
