@@ -146,7 +146,7 @@ func (d *document) connect(i int, b binding, args []int) {
 	stopPositional := false
 	for pos, j := range args {
 		var param any
-		if !stopPositional && has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
+		if !stopPositional && has("keyword_argument splat_argument list_splat dictionary_splat spread_element", d.unit.nodes[j].Kind) {
 			stopPositional = true
 		}
 		if !stopPositional && pos < fixedCount && (hasSpecialParam || len(args) == len(params)) {
