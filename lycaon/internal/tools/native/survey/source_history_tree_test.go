@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,10 +36,22 @@ type fakeTree struct {
 	source map[string]workspacebaseline.PathComparison
 	// unchanged lists the moves whose bytes kept the baseline's.
 	unchanged map[workspacebaseline.PathMove]bool
+	// moveCandidates records the candidates requested via TreeMovesUnchanged.
+	moveCandidates []workspacebaseline.PathMove
 }
 
-func (f *fakeTree) TreeMovesUnchanged(context.Context, tools.SourceTree, []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error) {
-	return f.unchanged, f.err
+func (f *fakeTree) TreeMovesUnchanged(_ context.Context, _ tools.SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error) {
+	f.moveCandidates = append([]workspacebaseline.PathMove(nil), moves...)
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make(map[workspacebaseline.PathMove]bool, len(moves))
+	for _, m := range moves {
+		if f.unchanged[m] {
+			out[m] = true
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeTree) TreeChanges(_ context.Context, tree tools.SourceTree) ([]workspacebaseline.Change, error) {
@@ -231,6 +244,10 @@ func TestSourceHistoryOverviewACOV21MoveCoversOnlyUnchangedDescendants(t *testin
 		unchanged: map[workspacebaseline.PathMove]bool{same: true},
 	}
 	result := runOverviewCall(t, h.tool, h.workerWith(tree))
+	editedMove := workspacebaseline.PathMove{From: "a/edited.go", To: "c/edited.go"}
+	if !slices.Contains(tree.moveCandidates, same) || !slices.Contains(tree.moveCandidates, editedMove) {
+		t.Fatalf("requested move candidates = %+v, want %+v and %+v", tree.moveCandidates, same, editedMove)
+	}
 	rows := map[string]bool{}
 	for _, row := range result.Files {
 		rows[row.Path] = row.Unrecorded
