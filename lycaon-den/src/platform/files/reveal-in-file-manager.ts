@@ -27,7 +27,6 @@ export function isAbsolutePath(
 export function normalizePathForJail(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
-  preserveWhitespace = false,
 ): string {
   const windows = platform === TAURI_PLATFORM.WINDOWS;
   const p = windows ? path.replace(/\//g, "\\") : path;

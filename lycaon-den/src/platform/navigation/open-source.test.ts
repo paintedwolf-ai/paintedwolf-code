@@ -109,7 +109,7 @@ describe("openSourceLocation", () => {
     const got = await openSourceLocation({
       intent: "transient",
       projectId: "p1",
-      path: "a ",
+      address: displaySourcePath("a "),
     });
 
     expect(got).toEqual({ status: "opened-in-app" });

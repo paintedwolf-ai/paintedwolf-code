@@ -264,8 +264,7 @@ describe("SearchResultGroup selection identity", () => {
       expect(openSourceLocation).toHaveBeenCalledWith(
         expect.objectContaining({
           projectId: "proj-a",
-          rootId: "root-b",
-          path: "src/app.ts",
+          address: { kind: "exact", rootId: "root-b", path: "src/app.ts" },
           line: 7,
         }),
       );

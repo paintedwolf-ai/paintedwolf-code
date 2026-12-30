@@ -70,7 +70,7 @@ export function resolveSearchHitOpenAction(hit: SearchHit): SearchHitOpenAction 
     return { kind: "chat" };
   }
   const projectId = hit.project_id?.trim() ?? "";
-  const path = hit.path?.trim() || undefined;
+  const path = hit.path || undefined;
   const line = hit.line && hit.line > 0 ? hit.line : undefined;
   if (path && projectId) {
     return {

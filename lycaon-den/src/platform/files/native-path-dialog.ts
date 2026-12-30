@@ -31,7 +31,7 @@ export async function nativePathDialog(
       options: { title, target },
     });
     const path = typeof picked?.path === "string" ? picked.path : "";
-    if (!path) return null;
+    if (!path.trim()) return null;
     return { path, grant: picked?.grant ?? null };
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error) {

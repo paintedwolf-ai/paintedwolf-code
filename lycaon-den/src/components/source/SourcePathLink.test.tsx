@@ -461,7 +461,9 @@ describe("SourcePathLink", () => {
     fireEvent.click(screen.getByText("Link A"));
     fireEvent.click(screen.getByText("Link B"));
     await vi.waitFor(() => expect(openSourceLocation).toHaveBeenCalledTimes(1));
-    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "second.ts" }));
+    expect(openSourceLocation).toHaveBeenCalledWith(
+      expect.objectContaining({ address: { kind: "exact", rootId: "r1", path: "second.ts" } }),
+    );
 
     resolveFirst({ entries: [{ name: "first.ts", kind: "file" }] });
     await Promise.resolve();
