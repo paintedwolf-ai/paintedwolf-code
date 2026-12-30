@@ -707,9 +707,9 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 // whether the wake led to a turn or was dropped.
 func TestEndOfARoundIsReportedOnceNothingIsLeftOfIt(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		exhaustCycle   bool
-		turns          bool
+		name         string
+		exhaustCycle bool
+		turns        bool
 	}{
 		{"a turn answers the wake", false, true},
 		{"the wake is dropped", true, false},
