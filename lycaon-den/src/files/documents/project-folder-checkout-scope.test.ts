@@ -331,7 +331,7 @@ describe("project folder checkout scope with host worktree_id", () => {
     expect(popClosedBuffer(PROJECT_ID)).toBeNull();
   });
 
-  it("allows transferring and dragging project-folder tabs that carry the folder worktree_id while blocking linked worktree tabs", async () => {
+  it("allows transferring and dragging project-folder and linked-worktree tabs with checkout identity while blocking worker tabs", async () => {
     adoptProjectFolderRoot();
     const projectKey = openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
@@ -345,6 +345,14 @@ describe("project folder checkout scope with host worktree_id", () => {
       path: "src/main.ts",
       worktreeId: LINKED_WT,
       branchId: `worktree:${LINKED_WT}`,
+      intent: "permanent",
+    });
+    const workerKey = openFilesBuffer(PROJECT_ID, {
+      rootId: ROOT_ID,
+      rootLabel: "repo",
+      path: "src/main.ts",
+      jobId: "job-1",
+      workspaceKey: "worker-ws-1",
       intent: "permanent",
     });
 
@@ -380,7 +388,18 @@ describe("project folder checkout scope with host worktree_id", () => {
         path: "src/main.ts",
       }));
 
-      await expect(peers.openFileInNewWindow(linkedKey)).rejects.toThrow("Linked-worktree files cannot be moved to another window.");
+      openItemWindow.mockClear();
+      await peers.openFileInNewWindow(linkedKey);
+      expect(openItemWindow).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "file",
+        projectId: PROJECT_ID,
+        rootId: ROOT_ID,
+        path: "src/main.ts",
+        worktreeId: LINKED_WT,
+        branchId: `worktree:${LINKED_WT}`,
+      }));
+
+      await expect(peers.openFileInNewWindow(workerKey)).rejects.toThrow("Worker overlay files cannot be moved to another window.");
     } finally {
       disposePeers();
     }
@@ -427,16 +446,68 @@ describe("project folder checkout scope with host worktree_id", () => {
       expect(openInNewWindow).toHaveBeenCalledTimes(1);
       expect(openInNewWindow).toHaveBeenCalledWith(projectKey, expect.anything());
 
-      // Pull off linked-worktree tab -> blocked.
+      // Pull off linked-worktree tab -> opens in new window carrying its checkout identity.
       openInNewWindow.mockClear();
       const downLinked = makePointer("pointerdown", 20, 20);
       Object.defineProperty(downLinked, "currentTarget", { value: target });
       tabDrag.onTabPointerDown(linkedKey, downLinked);
       window.dispatchEvent(makePointer("pointermove", 20, 120));
       window.dispatchEvent(makePointer("pointerup", 20, 120));
+      expect(openInNewWindow).toHaveBeenCalledTimes(1);
+      expect(openInNewWindow).toHaveBeenCalledWith(linkedKey, expect.anything());
+
+      // Pull off worker overlay tab -> blocked.
+      openInNewWindow.mockClear();
+      const downWorker = makePointer("pointerdown", 20, 20);
+      Object.defineProperty(downWorker, "currentTarget", { value: target });
+      tabDrag.onTabPointerDown(workerKey, downWorker);
+      window.dispatchEvent(makePointer("pointermove", 20, 120));
+      window.dispatchEvent(makePointer("pointerup", 20, 120));
       expect(openInNewWindow).not.toHaveBeenCalled();
     } finally {
       disposeDrag();
+    }
+
+    // 3. Peer window opened with a linked-worktree file subject opens the linked checkout buffer.
+    resetProjectFilesForTests();
+    adoptProjectFolderRoot();
+    let disposePeerBoot!: () => void;
+    createRoot((dispose) => {
+      disposePeerBoot = dispose;
+      const project = (id: string) => ({ id, name: "Repo", roots: [{ id: ROOT_ID, path: "/repos/project", label: "repo" }] });
+      return createShellPeerWindows({
+        shell: { state: { activeProjectId: PROJECT_ID }, beginStageSwitch: vi.fn() },
+        appStore: { state: { sidecarStatus: "connected", currentSession: null } },
+        projects: { byId: (id: string) => project(id) },
+        activeProjectId: () => PROJECT_ID,
+        activeProject: () => project(PROJECT_ID),
+        stageAvailable: () => true,
+        projectSessions: { state: { rows: [] } },
+        activeChat: () => null,
+        itemSubject: {
+          kind: "file",
+          projectId: PROJECT_ID,
+          rootId: ROOT_ID,
+          path: "src/main.ts",
+          worktreeId: LINKED_WT,
+          branchId: `worktree:${LINKED_WT}`,
+          viewId: "2",
+        },
+        stageColumnStageId: () => null,
+        placeableStageId: () => null,
+        splitLive: () => false,
+        openStage: vi.fn(),
+      } as unknown as Parameters<typeof createShellPeerWindows>[0]);
+    });
+    flush();
+    await Promise.resolve();
+    try {
+      const opened = Object.values(projectFilesState(PROJECT_ID).byKey);
+      expect(opened).toHaveLength(1);
+      expect(opened[0]?.worktreeId).toBe(LINKED_WT);
+      expect(opened[0]?.branchId).toBe(`worktree:${LINKED_WT}`);
+    } finally {
+      disposePeerBoot();
     }
   });
 

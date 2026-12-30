@@ -79,7 +79,7 @@ func checkWorkerStartRefs(r *invariants.Run, target invariants.Identity, allowed
 				seen++
 				return
 			}
-			r.ReportAt(ref.Pos, f.Site(ref.Pos), "worker job insert %s must go through workerrecords.Store.StartWorkerRound inside EnqueueWithTx", ref.Object)
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "worker job insert %s must go through workerrecords.Store.StartWorkerRound inside EnqueueWithTx", ref.Object)
 		}, target)
 	}
 	if len(allowed) > 0 {

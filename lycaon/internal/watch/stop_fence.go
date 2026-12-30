@@ -79,14 +79,6 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 	return nil
 }
 
-// FenceAndCancelSessions fences sessionIDs durably and reconciles their watches and uncommitted reservations.
-func (s *Store) FenceAndCancelSessions(ctx context.Context, sessionIDs []string) (StopSummary, error) {
-	if err := s.FenceSessions(ctx, sessionIDs); err != nil {
-		return StopSummary{}, err
-	}
-	return s.ReconcileStoppedSessions(ctx, sessionIDs...)
-}
-
 // ReconcileStoppedSessions cancels live watches and uncommitted reservations in stopped sessions.
 func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...string) (StopSummary, error) {
 	if !s.Configured() {

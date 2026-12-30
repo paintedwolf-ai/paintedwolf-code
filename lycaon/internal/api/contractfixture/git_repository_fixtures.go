@@ -179,8 +179,9 @@ func InitDirtyRepo(t *testing.T) string {
 	return dir
 }
 
-func NewGitBoard() *board.SnapshotBuilder {
-	manager := git.NewManager()
+func NewGitBoard(t *testing.T) *board.SnapshotBuilder {
+	t.Helper()
+	manager := git.NewManagerAt(t.TempDir())
 	return &board.SnapshotBuilder{Git: manager, StatusCache: git.NewStatusCache(manager)}
 }
 
@@ -188,7 +189,7 @@ func NewGitServer(t *testing.T, sessions *store.Repositories, reg project.Regist
 	t.Helper()
 	deps := hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Database: sessions.DB(), Store: sessions, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
-		Board: NewGitBoard(), RepoSetCache: git.NewRepoSetCache(git.DefaultStatusCacheTTL)}}
+		Board: NewGitBoard(t), RepoSetCache: git.NewRepoSetCache(git.DefaultStatusCacheTTL)}}
 	for _, opt := range opts {
 		opt(&deps)
 	}

@@ -57,6 +57,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
   let returnFocusEl: HTMLElement | null = null;
   let returnScrollTop: number | null = null;
   let notificationVisit = 0;
+  let chatVisit = 0;
 
   const clearReturnAnchor = () => {
     returnFocusEl = null;
@@ -75,6 +76,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
 
   const observeActiveChat = () => createEffect(() => activeChat()?.sessionId, (sessionId, previous) => {
     if (sessionId === previous) return;
+    chatVisit++;
     untrack(() => flushWorkerTranscriptCoalesce(appStore));
     clearReturnAnchor();
     setDrawerContent(null);
@@ -154,8 +156,12 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
     const startingChat = activeChat();
     const startingProjectId = startingChat?.projectId ?? null;
     const startingSessionId = startingChat?.sessionId ?? null;
+    const startingEpoch = appStore.state.sessionViewEpoch;
+    const startingChatVisit = chatVisit;
     const isLookupCurrent = () => {
       if (visit !== notificationVisit) return false;
+      if (appStore.state.sessionViewEpoch !== startingEpoch) return false;
+      if (chatVisit !== startingChatVisit) return false;
       const current = activeChat();
       return (
         (current?.projectId ?? null) === startingProjectId &&
@@ -269,11 +275,11 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
     if (!projectId) return;
     void (async () => {
       await revealConversation();
-      await navigateFromSearch({
+      const admitted = await navigateFromSearch({
         projectId: projectId, sessionId: target.sessionId,
         reveal: target.workerId || target.checkpointId ? undefined : target.anchor
       });
-      if (activeChat()?.sessionId !== target.sessionId) return;
+      if (!admitted || activeChat()?.sessionId !== target.sessionId) return;
       if (target.checkpointId && pendingCheckpointsForSession(appStore, target.sessionId)
         .some(checkpoint => checkpoint.checkpointId === target.checkpointId)) {
         reviewPendingApproval({ sessionId: target.sessionId, checkpointId: target.checkpointId });

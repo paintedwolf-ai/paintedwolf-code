@@ -16,7 +16,6 @@ type WatchDeliveryRecorder interface {
 	PrepareWatches(ctx context.Context, sess *api.Session, destination inject.WatchDestination) (inject.WatchDelivery, error)
 	CommitWatches(ctx context.Context, sessionID string, delivery inject.WatchDelivery) error
 	ReleaseWatches(ctx context.Context, sessionID string, delivery inject.WatchDelivery) error
-	HasActionableWatches(ctx context.Context, sess *api.Session) (bool, error)
 }
 
 func (e *turnContextAssembler) prepareWatchDelivery(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) error {

@@ -5,6 +5,7 @@ import type { ApprovalRecentAskRow } from "../../../api/types.ts";
 import { gateLabel } from "../../../chat/checkpoint/gate-copy.ts";
 import { refreshApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
 import { SAVED_APPROVALS_COPY } from "../../../settings/security/saved-approvals-copy.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { BreakablePathText } from "./SavedApprovalRows.tsx";
 
@@ -29,13 +30,15 @@ export function RecentAsksStrip(props: Props) {
   const [done, setDone] = createSignal<Record<string, string>>({});
   const [error, setError] = createSignal<string | undefined>();
 
+  const isMounted = createMountedGuard();
   const widen = async (row: ApprovalRecentAskRow) => {
     const pattern = row.host_pattern?.trim();
     if (!pattern) return;
+    const c = props.client;
     setBusy(row.gate);
     setError(undefined);
     try {
-      await props.client.createApprovalGrant({
+      await c.createApprovalGrant({
         category: "host",
         scope: "device",
         host_pattern: pattern,
@@ -43,10 +46,17 @@ export function RecentAsksStrip(props: Props) {
       setDone((prev) => ({ ...prev, [row.gate]: pattern }));
       refreshApprovalGrantsCache();
       void rows.refresh();
-    } catch {
-      setError(SAVED_APPROVALS_COPY.recentWidenError);
+    } catch (err) {
+      reportSettingsWriteError({
+        setting: "Approval grant",
+        message: SAVED_APPROVALS_COPY.recentWidenError,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setError,
+      });
     } finally {
-      setBusy(undefined);
+      if (isMounted()) setBusy(undefined);
     }
   };
 

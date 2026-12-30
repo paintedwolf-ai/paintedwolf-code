@@ -144,15 +144,19 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	}
 	root.clear()
 	snapshot, err := load(m.statement, names)
-	if err != nil {
-		return relation.Snapshot{}, err
-	}
-	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
-		return relation.Snapshot{}, ErrGeneration
-	}
-	release, err := m.reserve(m.statement, root, snapshot)
+	var release func()
 	if errors.Is(err, graph.ErrLimit) {
-		snapshot, release, err = m.shed(root, load, names, snapshot)
+		snapshot, release, err = m.shedLoad(root, load, names)
+	} else if err != nil {
+		return relation.Snapshot{}, err
+	} else {
+		if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
+			return relation.Snapshot{}, ErrGeneration
+		}
+		release, err = m.reserve(m.statement, root, snapshot)
+		if errors.Is(err, graph.ErrLimit) {
+			snapshot, release, err = m.shed(root, load, names, snapshot)
+		}
 	}
 	if err != nil {
 		return relation.Snapshot{}, err

@@ -23,9 +23,6 @@ func TestToolApprovalCoalesceRefusesAChatlessSession(t *testing.T) {
 		if got := rt.NoteJoin(chat, key, "tc-3"); got != 0 {
 			t.Fatalf("NoteJoin(%q) = %d", chat, got)
 		}
-		if got := rt.JoinedCount(chat, key); got != 0 {
-			t.Fatalf("JoinedCount(%q) = %d", chat, got)
-		}
 		if got := rt.JoinedToolCallIDs(chat, key); got != nil {
 			t.Fatalf("JoinedToolCallIDs(%q) = %v", chat, got)
 		}

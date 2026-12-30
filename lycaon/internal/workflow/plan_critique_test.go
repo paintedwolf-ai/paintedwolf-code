@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -141,14 +142,14 @@ func TestPlanApproveReadinessPermitsApprovalWithoutReviewSkip(t *testing.T) {
 	_, err = blueprintMgr.Store.UpdateContent(ctx, testdbseed.DefaultProjectID, run.BlueprintPath, "# Empty\n", blueprint.ContentDigest(bp.Content))
 	testutil.FailErr(t, "clear blueprint", err)
 	varsWithSkip := runstate.SetHostVar(vars, "phase_skipped.review", true)
-	testutil.FailErr(t, "CommitState with review skip", mgr.Store.State.CommitState(ctx, run, projectDir, varsWithSkip))
+	testutil.FailErr(t, "CommitState with review skip", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, varsWithSkip))
 	if _, err := syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run.ID, projectDir); !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
 		t.Fatalf("SyncHumanApproval with invalid stub err = %v want ErrHumanApprovalNotReady", err)
 	}
 
 	// Restore valid stub without phase_skipped.review: approval succeeds and advances to execute.
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
-	testutil.FailErr(t, "CommitState without review skip", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState without review skip", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 	approved, err := syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run.ID, projectDir)
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if approved.CurrentPhase != "execute" {

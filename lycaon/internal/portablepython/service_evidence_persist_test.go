@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
@@ -152,13 +153,17 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 				ExitCode:        0,
 				Stdout:          "ok\n",
 			}
-			svc.finalizeResponse(t.Context(), ToolRequest{
-				SessionID: "sess-1",
-				CallID:    "call-1",
-				Actor:     "agent",
-				View:      "workspace",
-				Code:      "print('ok')",
-			}, resp, time.Now().UTC(), memAdm, memDoc)
+			svc.finalizeResponse(t.Context(), settledRun{
+				req: ToolRequest{
+					SessionID: "sess-1",
+					CallID:    "call-1",
+					Actor:     "agent",
+					View:      "workspace",
+					Code:      "print('ok')",
+				},
+				memAdm: memAdm,
+				memDoc: memDoc,
+			}, resp, time.Now().UTC())
 
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != "ok\n" {
 				t.Fatalf("run result altered on save failure: %+v", resp)
@@ -183,75 +188,210 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 		})
 	}
 
-	t.Run("normal reopen preserves completed run admission and publication", func(t *testing.T) {
-		handler := &capturingLogHandler{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(handler))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+	t.Run("normal reopen preserves completed run admission and publication", assertNormalReopenPreservesCompletedRun)
+}
 
-		dir := t.TempDir()
-		store, err := NewFileReceiptStore(dir)
-		if err != nil {
-			t.Fatalf("NewFileReceiptStore: %v", err)
-		}
-		svc := &Service{
-			receiptSink:     store,
-			screener:        pythonevidence.TestSecretScreener{},
-			clock:           pythonruntime.NewSystemClock(),
-			runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
-		}
-		memAdm := pythonadmission.NewMemoryEvidenceStore()
-		memAdm.RecordAdmission(pythonadmission.AdmissionRecord{
-			ExecutionID: "exec-reopen",
-			OperationID: "op-adm-1",
-		})
-		memDoc := pythondocuments.NewEvidenceLog()
-		memDoc.RecordPublication(pythondocuments.PublicationRecord{
-			ExecutionID: "exec-reopen",
-			OperationID: "op-pub-1",
-			Target:      pythonruntime.CanonicalTarget{RelPath: "out.txt"},
-		})
-		resp := &ToolResponse{
-			ExecutionID:     "exec-reopen",
-			CleanCompletion: true,
-			ExitCode:        0,
-			Stdout:          "hello\n",
-		}
-		svc.finalizeResponse(t.Context(), ToolRequest{
+func assertNormalReopenPreservesCompletedRun(t *testing.T) {
+	t.Helper()
+	handler := &capturingLogHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	dir := t.TempDir()
+	store, err := NewFileReceiptStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileReceiptStore: %v", err)
+	}
+	svc := &Service{
+		receiptSink:     store,
+		screener:        pythonevidence.TestSecretScreener{},
+		clock:           pythonruntime.NewSystemClock(),
+		runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
+	}
+	memAdm := pythonadmission.NewMemoryEvidenceStore()
+	memAdm.RecordAdmission(pythonadmission.AdmissionRecord{
+		ExecutionID: "exec-reopen",
+		OperationID: "op-adm-1",
+	})
+	memDoc := pythondocuments.NewEvidenceLog()
+	memDoc.RecordPublication(pythondocuments.PublicationRecord{
+		ExecutionID: "exec-reopen",
+		OperationID: "op-pub-1",
+		Target:      pythonruntime.CanonicalTarget{RelPath: "out.txt"},
+	})
+	resp := &ToolResponse{
+		ExecutionID:     "exec-reopen",
+		CleanCompletion: true,
+		ExitCode:        0,
+		Stdout:          "hello\n",
+	}
+	svc.finalizeResponse(t.Context(), settledRun{
+		req: ToolRequest{
 			SessionID: "sess-reopen",
 			CallID:    "call-reopen",
 			Actor:     "agent",
 			View:      "workspace",
 			Code:      "print('hello')",
-		}, resp, time.Now().UTC(), memAdm, memDoc)
+		},
+		memAdm: memAdm,
+		memDoc: memDoc,
+	}, resp, time.Now().UTC())
 
-		if len(handler.snapshot()) != 0 {
-			t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
+	if len(handler.snapshot()) != 0 {
+		t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
+	}
+	reopened, err := NewFileReceiptStore(dir)
+	if err != nil {
+		t.Fatalf("reopen NewFileReceiptStore: %v", err)
+	}
+	scope := pythonevidence.ViewerScope{
+		Role:      pythonevidence.RoleCoordinator,
+		SessionID: "sess-reopen",
+		Actor:     "agent",
+		View:      "workspace",
+	}
+	proj, err := reopened.ProjectPersistedForDen("exec-reopen", scope)
+	if err != nil {
+		t.Fatalf("ProjectPersistedForDen after reopen: %v", err)
+	}
+	if !proj.CleanCompletion || proj.ExitCode != 0 {
+		t.Fatalf("reopened projection did not preserve clean completion: %+v", proj)
+	}
+	adms, err := reopened.LoadAdmissionsForScope("exec-reopen", scope)
+	if err != nil || len(adms) != 1 {
+		t.Fatalf("reopened admissions = (%d, %v), want (1, nil)", len(adms), err)
+	}
+	pubs, err := reopened.LoadPublications("exec-reopen")
+	if err != nil || len(pubs) != 1 {
+		t.Fatalf("reopened publications = (%d, %v), want (1, nil)", len(pubs), err)
+	}
+}
+
+type failingRetainedArtifactSink struct {
+	failingReceiptSink
+	failRetained bool
+}
+
+func (s *failingRetainedArtifactSink) PersistRetainedArtifact(_ context.Context, _ pythonevidence.RetainedArtifactSummary) error {
+	if s.failRetained {
+		return errors.New("retained artifact sink error secret=TOPSECRET")
+	}
+	return nil
+}
+
+func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedErrors(t *testing.T) {
+	t.Run("long stderr is readable after store reopen", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := NewFileReceiptStore(dir)
+		if err != nil {
+			t.Fatalf("NewFileReceiptStore: %v", err)
 		}
+		blobs := blobstore.Store{Root: t.TempDir(), Dir: "python-output"}
+		port := NewBlobRetainedStreamPort(blobs)
+		clk := pythonruntime.NewSystemClock()
+		scr := pythonevidence.TestSecretScreener{}
+		retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{
+			Screener:   scr,
+			Now:        clk.Now,
+			StreamPort: port,
+		})
+		svc := &Service{
+			receiptSink:     store,
+			retainedStore:   retained,
+			streamPort:      port,
+			screener:        scr,
+			clock:           clk,
+			inlineBudget:    16,
+			runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
+		}
+		longStdout := strings.Repeat("out-line-", 10)
+		longStderr := strings.Repeat("err-line-", 10)
+		resp := &ToolResponse{
+			ExecutionID:     "exec-long-err",
+			CleanCompletion: true,
+			ExitCode:        1,
+			Stdout:          longStdout,
+			Stderr:          longStderr,
+		}
+		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
+			SessionID: "sess-long-err",
+			CallID:    "call-long-err",
+			Actor:     "agent",
+			View:      "workspace",
+			Code:      "import sys; sys.stderr.write('x'*90)",
+		}}, resp, time.Now().UTC())
+
+		if resp.RetainedStdoutArtifactID == "" || resp.RetainedStderrArtifactID == "" {
+			t.Fatalf("expected both retained artifact IDs, got stdout=%q stderr=%q", resp.RetainedStdoutArtifactID, resp.RetainedStderrArtifactID)
+		}
+
 		reopened, err := NewFileReceiptStore(dir)
 		if err != nil {
 			t.Fatalf("reopen NewFileReceiptStore: %v", err)
 		}
+		reopenedSvc := &Service{
+			receiptSink: reopened,
+			streamPort:  NewBlobRetainedStreamPort(blobs),
+		}
 		scope := pythonevidence.ViewerScope{
 			Role:      pythonevidence.RoleCoordinator,
-			SessionID: "sess-reopen",
+			SessionID: "sess-long-err",
 			Actor:     "agent",
 			View:      "workspace",
 		}
-		proj, err := reopened.ProjectPersistedForDen("exec-reopen", scope)
-		if err != nil {
-			t.Fatalf("ProjectPersistedForDen after reopen: %v", err)
+		gotOut, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), scope, resp.RetainedStdoutArtifactID)
+		if err != nil || string(gotOut) != longStdout {
+			t.Fatalf("reopened stdout = (%q, %v), want (%q, nil)", gotOut, err, longStdout)
 		}
-		if !proj.CleanCompletion || proj.ExitCode != 0 {
-			t.Fatalf("reopened projection did not preserve clean completion: %+v", proj)
+		gotErr, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), scope, resp.RetainedStderrArtifactID)
+		if err != nil || string(gotErr) != longStderr {
+			t.Fatalf("reopened stderr = (%q, %v), want (%q, nil)", gotErr, err, longStderr)
 		}
-		adms, err := reopened.LoadAdmissionsForScope("exec-reopen", scope)
-		if err != nil || len(adms) != 1 {
-			t.Fatalf("reopened admissions = (%d, %v), want (1, nil)", len(adms), err)
+	})
+
+	t.Run("retained artifact persist errors are logged with screened text", func(t *testing.T) {
+		handler := &capturingLogHandler{}
+		prev := slog.Default()
+		slog.SetDefault(slog.New(handler))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
+		clk := pythonruntime.NewSystemClock()
+		scr := redactingScreener{}
+		retained := pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{
+			Screener: scr,
+			Now:      clk.Now,
+		})
+		svc := &Service{
+			receiptSink:     &failingRetainedArtifactSink{failRetained: true},
+			retainedStore:   retained,
+			screener:        scr,
+			clock:           clk,
+			inlineBudget:    8,
+			runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
 		}
-		pubs, err := reopened.LoadPublications("exec-reopen")
-		if err != nil || len(pubs) != 1 {
-			t.Fatalf("reopened publications = (%d, %v), want (1, nil)", len(pubs), err)
+		resp := &ToolResponse{
+			ExecutionID:     "exec-persist-err",
+			CleanCompletion: true,
+			ExitCode:        1,
+			Stdout:          "0123456789abcdef",
+			Stderr:          "fedcba9876543210",
+		}
+		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
+			SessionID: "sess-persist-err",
+			CallID:    "call-persist-err",
+			Actor:     "agent",
+			View:      "workspace",
+		}}, resp, time.Now().UTC())
+
+		records := handler.snapshot()
+		if len(records) != 2 {
+			t.Fatalf("warning log count = %d, want 2 (stdout and stderr retained persist errors): %+v", len(records), records)
+		}
+		for _, rec := range records {
+			if strings.Contains(rec.attrs["error"], "TOPSECRET") {
+				t.Fatalf("retained error leaked raw secret: %+v", rec)
+			}
 		}
 	})
 }

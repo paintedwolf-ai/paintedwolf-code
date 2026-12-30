@@ -136,10 +136,17 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 		} `json:"golden_programs"`
 	}
 	testutil.FailErr(t, "golden contract", json.Unmarshal(catalog.Contracts["golden"], &contract))
+	seenIDs := map[string]bool{}
 	ran := map[string]bool{}
 	for _, golden := range contract.Golden {
+		if seenIDs[golden.ID] {
+			t.Fatalf("duplicate golden program id %q", golden.ID)
+		}
+		seenIDs[golden.ID] = true
 		switch golden.ID {
-		case "brace-expansion", "brace-field-bound", "brace-zero-step", "brace-mixed-range", "here-string", "until-loop", "parameter-assign-default", "parameter-assign-positional":
+		case "brace-expansion", "brace-field-bound", "brace-zero-step", "brace-mixed-range",
+			"here-string", "until-loop", "parameter-assign-default", "parameter-assign-positional",
+			"excluded-brace", "excluded-here-string", "excluded-until", "excluded-parameter-assignment":
 		default:
 			continue
 		}
@@ -162,9 +169,16 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 			if got := decodeProgramOutcome(t, out); got.Status != golden.Expected.Status || got.Stdout != golden.Expected.Stdout {
 				t.Fatalf("golden outcome: %+v", got)
 			}
+			if strings.Contains(golden.Program, "> ./never") {
+				data, readErr := os.ReadFile(filepath.Join(f.Dir, "never"))
+				testutil.FailErr(t, "read published ./never file", readErr)
+				if string(data) != "x" {
+					t.Fatalf("./never content = %q, want %q", string(data), "x")
+				}
+			}
 		})
 	}
-	if len(ran) != 8 {
+	if len(ran) != 12 {
 		t.Fatalf("golden programs exercised: %v", ran)
 	}
 }

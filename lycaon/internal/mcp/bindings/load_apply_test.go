@@ -228,3 +228,38 @@ fields:
 		t.Fatalf("pointer / must not return whole document when empty key is absent, got %v", fields["empty_val"])
 	}
 }
+
+func TestApplyExactLargeIntegerSchemaConstraint(t *testing.T) {
+	raw := []byte(`id: exact_big_int
+provider_id: p
+tool_name: t
+schema:
+  type: object
+  required: [n]
+  properties:
+    n:
+      const: 9007199254740993
+fields:
+  - key: n
+    type: int
+    path: /n
+`)
+	b, err := bindings.LoadBytes("exact_big_int", raw)
+	testutil.FailErr(t, "LoadBytes", err)
+	list := []bindings.Binding{b}
+
+	matched, fields, err := bindings.Apply(list, "p", "t", `{"n":9007199254740993}`)
+	testutil.FailErr(t, "Apply exact 2^53+1", err)
+	if !matched {
+		t.Fatal("expected exact match for 9007199254740993")
+	}
+	if fields["n"] != int64(9007199254740993) {
+		t.Fatalf("n = %v, want int64(9007199254740993)", fields["n"])
+	}
+
+	matched, fields, err = bindings.Apply(list, "p", "t", `{"n":9007199254740992}`)
+	testutil.FailErr(t, "Apply rounded neighbor 2^53", err)
+	if matched || fields != nil {
+		t.Fatalf("rounded neighbor 9007199254740992 must not match const 9007199254740993: matched=%v fields=%v", matched, fields)
+	}
+}
