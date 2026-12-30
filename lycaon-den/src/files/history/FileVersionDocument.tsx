@@ -43,7 +43,17 @@ export function FileVersionDocument(props: FileVersionDocumentProps) {
     projectId: props.projectId,
     sessionId: props.sessionId,
     preview: props.preview,
-    identity: JSON.stringify([props.version()?.source, props.version()?.rootId, props.version()?.path, props.version()?.availability, props.version()?.beforeAvailability]),
+    identity: JSON.stringify([
+      props.version()?.versionId,
+      props.version()?.commit?.commit,
+      props.version()?.source,
+      props.version()?.rootId,
+      props.version()?.path,
+      props.version()?.availability,
+      props.version()?.beforeAvailability,
+      props.version()?.sizeBytes,
+      props.version()?.sha256,
+    ]),
     content: props.version()?.source.kind === "text" && props.comparison() === "current" ? props.currentContent() : null,
   }), { equals: (previous, next) => previous.client === next.client && previous.projectId === next.projectId &&
     previous.sessionId === next.sessionId && previous.preview === next.preview && previous.comparison === next.comparison &&

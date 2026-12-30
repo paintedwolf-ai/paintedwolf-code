@@ -73,6 +73,12 @@ it("publishes retained tabs when an offline window reconnects", async () => {
   setClient(stubClient({ replaceEditorDocumentRetention: publish }));
   await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
   expect(publish.mock.calls[0]).toEqual([project, expect.any(String), ["document-1"], undefined]);
+
+  // Losing and restoring connection with the same retained IDs re-publishes retention.
+  setClient(null);
+  setClient(stubClient({ replaceEditorDocumentRetention: publish }));
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+  expect(publish.mock.calls[1]).toEqual([project, expect.any(String), ["document-1"], undefined]);
 });
 
 it("ignores unknown and prototype map keys without invoking registered callbacks", async () => {

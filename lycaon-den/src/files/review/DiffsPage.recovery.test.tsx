@@ -43,14 +43,16 @@ describe("diffs page recovery, availability, and live turn updates", () => {
     onTestFinished(mockReaderViewport());
     let failA = true;
     const readComparison: ComparisonLoader = async (_projectId, target) => {
-      if ("fileId" in target && target.fileId === "file-a.go" && failA) {
+      const isFileA = "fileId" in target && target.fileId === "file-a.go";
+      if (isFileA && failA) {
         throw new Error("transient read failure for a.go");
       }
+      const text = isFileA ? "recovered-a\n" : "content-b\n";
       return {
         in_range: true,
         location_changed: false,
         before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
-        after: { state: "content", size_bytes: 12, availability: "available", content: "recovered-a\n" },
+        after: { state: "content", size_bytes: text.length, availability: "available", content: text },
       };
     };
     const client = stubFilesClient({
@@ -86,7 +88,9 @@ describe("diffs page recovery, availability, and live turn updates", () => {
 
     const fold = await screen.findByTestId("diffs-page-fold");
     await waitFor(() => {
-      expect(screen.getByTestId("diffs-page").textContent).toContain("recovered-a");
+      const text = screen.getByTestId("diffs-page").textContent ?? "";
+      expect(text).toContain("content-b");
+      expect(text).toContain("transient read failure for a.go");
     });
 
     // Clear the transient fault, collapse all, then expand all: failed file a.go must reload.
@@ -98,8 +102,8 @@ describe("diffs page recovery, availability, and live turn updates", () => {
 
     await waitFor(() => {
       const contents = screen.getByTestId("diffs-page").textContent ?? "";
-      const matches = contents.match(/recovered-a/g) ?? [];
-      expect(matches.length).toBeGreaterThanOrEqual(2);
+      expect(contents).toContain("recovered-a");
+      expect(contents).toContain("content-b");
     });
   });
 
