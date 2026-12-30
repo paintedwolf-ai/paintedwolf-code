@@ -153,17 +153,13 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 				ExitCode:        0,
 				Stdout:          "ok\n",
 			}
-			svc.finalizeResponse(t.Context(), settledRun{
-				req: ToolRequest{
-					SessionID: "sess-1",
-					CallID:    "call-1",
-					Actor:     "agent",
-					View:      "workspace",
-					Code:      "print('ok')",
-				},
-				memAdm: memAdm,
-				memDoc: memDoc,
-			}, resp, time.Now().UTC())
+			svc.finalizeResponse(t.Context(), ToolRequest{
+				SessionID: "sess-1",
+				CallID:    "call-1",
+				Actor:     "agent",
+				View:      "workspace",
+				Code:      "print('ok')",
+			}, resp, time.Now().UTC(), memAdm, memDoc)
 
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != "ok\n" {
 				t.Fatalf("run result altered on save failure: %+v", resp)
