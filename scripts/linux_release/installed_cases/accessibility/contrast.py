@@ -281,19 +281,28 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
             app_def.stop()
 
         _set_high_contrast(session, binding, "true", recoveries)
-        portal_hc = wait_for_portal_boolean(
-            session, "org.gnome.desktop.a11y.interface", "high-contrast", True,
-            "portal-did-not-reflect-high-contrast-toggle",
-        )
-
-        app_hc = a11y.InstalledApp(binding)
+        high_contrast: dict | None = None
+        portal_hc = None
+        high_contrast_unavailable: dict | None = None
         try:
-            with app_hc:
-                witness_hc = a11y.interactive_window(app_hc)
-                with a11y.DesktopUI(app_hc) as ui:
-                    high_contrast = measure_surface_contrast(ui, app_hc.observations.get("session", session))
-        finally:
-            app_hc.stop()
+            portal_hc = wait_for_portal_boolean(
+                session, "org.gnome.desktop.a11y.interface", "high-contrast", True,
+                "portal-did-not-reflect-high-contrast-toggle",
+            )
+
+            app_hc = a11y.InstalledApp(binding)
+            try:
+                with app_hc:
+                    witness_hc = a11y.interactive_window(app_hc)
+                    with a11y.DesktopUI(app_hc) as ui:
+                        high_contrast = measure_surface_contrast(ui, app_hc.observations.get("session", session))
+            finally:
+                app_hc.stop()
+        except CaseUnavailable as error:
+            if default_contrast["aa_fail_count"]:
+                high_contrast_unavailable = {"reason": str(error), **getattr(error, "observations", {})}
+            else:
+                raise
     except BaseException as error:
         primary_error = error
         raise
@@ -325,9 +334,19 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
                 failure.observations = {"contrast_restore_failed": restore_failure}
                 raise failure
 
-    if default_contrast["aa_fail_count"] or high_contrast["aa_fail_count"]:
-        reason = "default-contrast-wcag-threshold-not-met" if default_contrast["aa_fail_count"] else "high-contrast-wcag-threshold-not-met"
-        failure = CaseFailed(reason)
+    if default_contrast["aa_fail_count"]:
+        failure = CaseFailed("default-contrast-wcag-threshold-not-met")
+        failure.observations = {
+            "default_contrast": default_contrast,
+            **({"high_contrast": high_contrast} if high_contrast is not None else {}),
+            **({"high_contrast_unavailable": high_contrast_unavailable} if high_contrast_unavailable is not None else {}),
+            **({"portal_high_contrast": portal_hc} if portal_hc is not None else {}),
+        }
+        raise failure
+    if high_contrast is None:
+        raise CaseUnavailable("high-contrast-measurement-unavailable")
+    if high_contrast["aa_fail_count"]:
+        failure = CaseFailed("high-contrast-wcag-threshold-not-met")
         failure.observations = {
             "default_contrast": default_contrast,
             "high_contrast": high_contrast,

@@ -308,12 +308,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui_adapter.add_keyless_provider_via_ui(app, fixture)
 
-        # remove_provider_via_ui happy + absent paths
+        # remove_provider_via_ui happy (disappears), retained (fails), and absent paths
         ui_rm = MagicMock()
         ui_rm.__enter__.return_value = ui_rm
         ui_rm.click.side_effect = [CaseUnavailable('nope'), None]
+        ui_rm.find.side_effect = CaseUnavailable('gone')
         with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm):
             self.assertTrue(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
+
+        ui_rm_stuck = MagicMock()
+        ui_rm_stuck.__enter__.return_value = ui_rm_stuck
+        ui_rm_stuck.click.return_value = None
+        ui_rm_stuck.find.return_value = MagicMock()
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm_stuck), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 11.0]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            self.assertFalse(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
 
         ui_rm_none = MagicMock()
         ui_rm_none.__enter__.return_value = ui_rm_none

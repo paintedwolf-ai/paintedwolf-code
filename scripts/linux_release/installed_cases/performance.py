@@ -473,17 +473,23 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
         work_snapshot.disable_snapshot(snapshot_settings)
     failures = [{'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned]
     remaining = ['boot-bound-cold-launch']
-    indexed_read = [
+    indexed_started = [
         (index, work)
         for index, work in enumerate(started_work)
-        if work is not None and work_snapshot.waits_read(work)
+        if work is not None
+    ]
+    for index, work in indexed_started:
+        failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
+    indexed_read = [
+        (index, work)
+        for index, work in indexed_started
+        if work_snapshot.waits_read(work)
     ]
     if len(indexed_read) != len(started_work):
         remaining.append('restart-analogs-unread')
     if indexed_read:
         declared = indexed_read[0][1]['gauges']['declared_waits']
         for index, work in indexed_read:
-            failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
             failures.extend(work_snapshot.judge_waits(work['counters'], declared, 'restart', sample_index=index))
         failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for _, work in indexed_read], declared, 'restart'))
     # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.

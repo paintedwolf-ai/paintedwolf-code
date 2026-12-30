@@ -107,13 +107,23 @@ def current_project(ui, project):
     raise CaseUnavailable('live reconnect requires one visible installed desktop frame')
 
 
+TRANSCRIPT_CONTAINER_NAME = 'Conversation'
+
+
 def _visible_conversation_text(ui, deadline: float) -> str:
     frames = [node for _, node in ui.windows(deadline) if node.getRole() == ui.api.ROLE_FRAME]
     if len(frames) != 1:
         raise CaseUnavailable('live reconnect requires one visible installed desktop frame')
+    transcripts = [
+        node for node in ui.descendants(frames[0], deadline)
+        if ui.visible(node) and (getattr(node, 'name', '') or '').strip() == TRANSCRIPT_CONTAINER_NAME
+    ]
+    if len(transcripts) != 1:
+        raise CaseUnavailable('live reconnect requires one visible Conversation transcript container')
+    transcript = transcripts[0]
     chunks: list[str] = []
-    for node in ui.descendants(frames[0], deadline):
-        if not ui.visible(node):
+    for node in ui.descendants(transcript, deadline):
+        if node is transcript or not ui.visible(node):
             continue
         text = ''
         try:
