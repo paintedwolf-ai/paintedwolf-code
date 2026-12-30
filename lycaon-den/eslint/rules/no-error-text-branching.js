@@ -1,4 +1,5 @@
 import path from "node:path";
+import { resolveVariable } from "./ast.js";
 
 const COMPARISONS = new Set(["===", "!==", "==", "!="]);
 const FORBIDDEN_METHODS = new Set(["includes", "startsWith"]);
@@ -70,14 +71,24 @@ export default {
     const relFile = path.relative(DEN_ROOT, context.filename).split(path.sep).join("/");
     const scopes = [];
     const exempted = new Set();
+    const catchVars = new Set();
+    const taintedVars = new Set();
 
     const currentScope = () => scopes[scopes.length - 1];
 
     const isErrorReceiver = (node) => {
       const target = unwrap(node);
       if (!target) return false;
-      const scope = currentScope();
-      if (target.type === "Identifier" && scope?.catchVars.has(target.name)) return true;
+      if (target.type === "Identifier") {
+        const variable = resolveVariable(context.sourceCode, target, target.name);
+        if (variable && catchVars.has(variable)) return true;
+        if (variable && variable.defs.length > 0) {
+          // A bound non-catch variable with an explicit non-Error type (e.g. shadowed parameter `e: { message: string }`)
+          // must not match purely by name heuristic.
+          if (isErrorTyped(services, target)) return true;
+          if (services?.program && services.getTypeAtLocation) return false;
+        }
+      }
       if (isErrorTyped(services, target)) return true;
       if (target.type === "Identifier") {
         return /^(?:err|error|cause|[a-z][A-Za-z0-9]*Error|[a-z][A-Za-z0-9]*Err)$/.test(target.name);
@@ -88,9 +99,9 @@ export default {
     const isErrorTextExpr = (node) => {
       const target = unwrap(node);
       if (!target) return false;
-      const scope = currentScope();
       if (target.type === "Identifier") {
-        return scope?.tainted.has(target.name) ?? false;
+        const variable = resolveVariable(context.sourceCode, target, target.name);
+        return variable !== undefined && taintedVars.has(variable);
       }
       if (target.type === "MemberExpression" && !target.computed && target.property.type === "Identifier" && target.property.name === "message") {
         return isErrorReceiver(target.object);
@@ -135,7 +146,7 @@ export default {
     };
 
     const enterFunction = (node) => {
-      scopes.push({ name: functionName(node), catchVars: new Set(), tainted: new Set() });
+      scopes.push({ name: functionName(node) });
     };
     const exitFunction = () => {
       scopes.pop();
@@ -156,21 +167,23 @@ export default {
       ArrowFunctionExpression: enterFunction,
       "ArrowFunctionExpression:exit": exitFunction,
       CatchClause(node) {
-        const scope = currentScope();
-        if (scope && node.param?.type === "Identifier") {
-          scope.catchVars.add(node.param.name);
+        if (node.param?.type === "Identifier") {
+          for (const v of context.sourceCode.getDeclaredVariables(node)) {
+            if (v.name === node.param.name) catchVars.add(v);
+          }
         }
       },
       VariableDeclarator(node) {
-        const scope = currentScope();
-        if (scope && node.id?.type === "Identifier" && node.init && isErrorTextExpr(node.init)) {
-          scope.tainted.add(node.id.name);
+        if (node.id?.type === "Identifier" && node.init && isErrorTextExpr(node.init)) {
+          for (const v of context.sourceCode.getDeclaredVariables(node)) {
+            if (v.name === node.id.name) taintedVars.add(v);
+          }
         }
       },
       AssignmentExpression(node) {
-        const scope = currentScope();
-        if (scope && node.operator === "=" && node.left?.type === "Identifier" && isErrorTextExpr(node.right)) {
-          scope.tainted.add(node.left.name);
+        if (node.operator === "=" && node.left?.type === "Identifier" && isErrorTextExpr(node.right)) {
+          const variable = resolveVariable(context.sourceCode, node.left, node.left.name);
+          if (variable) taintedVars.add(variable);
         }
       },
       BinaryExpression(node) {
@@ -212,6 +225,10 @@ export const cases = [
   { code: 'export function f() { if (/locked/.test(err.message)) return 1; return 0; }', errors: 1 },
   { code: 'export function f() { switch (err.message) { case "missing": return 1; default: return 0; } }', errors: 1 },
   { code: 'export function f() { try { work(); } catch (e) { if (String(e) === "missing") return 1; } return 0; }', errors: 1 },
+  { code: 'export function f() { try { work(); } catch (e) { const inner = () => String(e) === "missing"; return inner() ? 1 : 0; } return 0; }', errors: 1 },
+  { code: 'export function f() { const msg = err.message; const check = () => msg.includes("timeout"); return check() ? 1 : 0; }', errors: 1 },
+  { code: 'export function f() { try { work(); } catch (e) { const inner = (e: { message: string }) => e.message === "ready"; return inner(notice) ? 1 : 0; } return 0; }', errors: 0 },
+  { code: 'export function f() { const msg = err.message; const inner = () => { const msg = notice.message; return msg === "ready"; }; return inner() ? 1 : 0; }', errors: 0 },
   { code: 'export function f() { if (err.message !== "") return 1; return 0; }', errors: 0 },
   { code: 'export function f() { if (err.code === "not_found") return 1; return 0; }', errors: 0 },
   { code: 'export function f() { if (notice.message === "ready") return 1; return 0; }', errors: 0 },
