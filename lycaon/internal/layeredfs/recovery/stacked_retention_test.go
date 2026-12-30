@@ -269,7 +269,9 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 		BackingDir:                view.BackingDir,
 	})
 
+	verifyCalled := false
 	verify := func(m checkpoint.Manifest) error {
+		verifyCalled = true
 		if m.CheckpointID != "cp-evict-2" {
 			t.Fatalf("unexpected eviction from %s", m.CheckpointID)
 		}
@@ -282,9 +284,8 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 
 	// Publish cp-evict-2 to seal the mutation, then EvictDisposableWorkingMaterial must succeed.
-	if _, err := pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "cp-evict-2"}); err != nil {
-		testutil.FailErr(t, "pub.Publish failed", err)
-	}
+	pubRes2, err := pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "cp-evict-2"})
+	testutil.FailErr(t, "pub.Publish cp-evict-2 failed", err)
 	_ = fx.coord.RecordTransition("worker-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-evict-2", "publish", nil, false)
 
 	_, err = fx.mountedAdp.Release(ctx, view.ViewID)
@@ -294,6 +295,9 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, proof, verify)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
+	}
+	if !verifyCalled {
+		t.Fatal("expected verify callback to be invoked by EvictDisposableWorkingMaterial")
 	}
 
 	// Write an unreferenced blob and an orphaned staged checkpoint; GC must collect them while keeping
@@ -311,10 +315,89 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedCheckpoints, "cp-orphan-tmp") {
 		t.Fatalf("expected orphan blob and staged checkpoint collected, got %+v", gcRep)
 	}
-	for _, e := range pubRes.Manifest.Entries {
-		if e.Final.SHA256 != "" && !slices.Contains(gcRep.RetainedBlobs, e.Final.SHA256) {
-			t.Fatalf("expected referenced blob %s retained", e.Final.SHA256)
+	for _, m := range []checkpoint.Manifest{pubRes.Manifest, pubRes2.Manifest} {
+		for _, e := range m.Entries {
+			if e.Final.SHA256 != "" && !slices.Contains(gcRep.RetainedBlobs, e.Final.SHA256) {
+				t.Fatalf("expected referenced blob %s from %s retained", e.Final.SHA256, m.CheckpointID)
+			}
 		}
+	}
+	gotCP2, err := fx.cpStore.ReadEntryContent("cp-evict-2", qpApp)
+	testutil.FailErr(t, "ReadEntryContent cp-evict-2 after GC", err)
+	if string(gotCP2) != "package main // evict-v2-unsealed\n" {
+		t.Fatalf("cp-evict-2 app.go after GC = %q, want %q", string(gotCP2), "package main // evict-v2-unsealed\n")
+	}
+}
+
+func TestPrepareStackedWorkerViewReleasesOnlyOwnGitLeaseWhenAcquireClaimFails(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	req := fx.prepareRequest("view-parent-lease")
+	req.WorkerID, req.GitInterceptor = "worker-parent-lease", fx.gitMgr
+	view, err := fx.mountedAdp.Prepare(ctx, req)
+	testutil.FailErr(t, "prepare parent view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(ctx, view.ViewID) }()
+
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // parent-git\n"), 0o644)
+	testutil.FailErr(t, "write app.go", err)
+	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-parent", "app.go")
+	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-parent-lease")
+	testutil.FailErr(t, "CaptureCheckpointGitState", err)
+
+	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		Core:             view.Core,
+		Store:            fx.cpStore,
+		WorkerID:         "worker-parent-lease",
+		TaskID:           "t-parent",
+		ProjectID:        "p-parent",
+		SourceGeneration: "g-parent",
+		SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+		Callbacks: checkpoint.BarrierCallbacks{
+			CommitRetention: func(cCtx context.Context, cpID string, blobs, gitObjs []string) error {
+				return fx.coord.CommitCheckpointRetention(cCtx, "worker-parent-lease", cpID, blobs, gitObjs, nil)
+			},
+		},
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+	_, err = pub.Publish(ctx, checkpoint.PublishRequest{
+		CheckpointID: "cp-parent-lease",
+		PrivateGit: checkpoint.PrivateGitSnapshot{
+			HeadRef:         cpGit.HeadSymbolic,
+			Refs:            cpGit.Refs,
+			RetainedObjects: cpGit.Artifact.ReachableOIDs,
+		},
+	})
+	testutil.FailErr(t, "Publish parent", err)
+
+	// Retain a separate lease for an unrelated stacked child; failing child-2 must not touch it.
+	otherLease, err := fx.gitMgr.Store().RetainForStackedChild("other-child", "cp-parent-lease", cpGit.Artifact.ReachableOIDs)
+	testutil.FailErr(t, "RetainForStackedChild other", err)
+	defer func() { _ = fx.gitMgr.Store().ReleaseLease(otherLease) }()
+	leasesBefore := fx.gitMgr.Store().ActiveLeases()
+
+	// Make AcquireClaim fail by blocking writes to the claims directory.
+	claimsDir := filepath.Join(fx.baseDir, "recovery", "claims")
+	testutil.FailErr(t, "mkdir claims dir", os.MkdirAll(claimsDir, 0o700))
+	testutil.FailErr(t, "chmod claims dir 0500", os.Chmod(claimsDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(claimsDir, 0o700) })
+
+	_, err = fx.coord.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
+		ChildWorkerID:      "failing-child",
+		ChildViewID:        "view-failing-child",
+		ParentCheckpointID: "cp-parent-lease",
+		AdapterID:          fx.mountedAdp.ID(),
+		Prepare:            prepareStackedOver(fx.mountedAdp, fx.prepareRequest("view-failing-child"), "failing-child", fx.gitMgr),
+	})
+	if err == nil {
+		t.Fatal("expected PrepareStackedWorkerView to fail when AcquireClaim cannot write")
+	}
+
+	if got := fx.gitMgr.Store().ActiveLeases(); got != leasesBefore {
+		t.Fatalf("ActiveLeases after failed AcquireClaim = %d, want %d (own lease must be released, other child lease kept)", got, leasesBefore)
+	}
+	if _, statErr := os.Stat(filepath.Join(fx.gitMgr.Store().RootDir(), "leases", otherLease+".json")); statErr != nil {
+		t.Fatalf("unrelated child lease %s was disturbed: %v", otherLease, statErr)
 	}
 }
 

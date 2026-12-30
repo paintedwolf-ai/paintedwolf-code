@@ -197,7 +197,9 @@ func TestSameBootSurvivingWriterSettlementAndScopedReconciliation(t *testing.T) 
 		})
 	}
 
-	// 1. Failing process settlement blocks recovery and retains custody.
+	// 1. Failing process settlement blocks recovery and retains custody, targeting only worker-1.
+	rig.settledPIDs = nil
+	rig.settledMountViews = nil
 	_, err = coord.RecoverWorkerView(ctx, recovery.RecoverRequest{
 		WorkerID:   "worker-1",
 		NewViewID:  "view-w1-rec",
@@ -208,16 +210,24 @@ func TestSameBootSurvivingWriterSettlementAndScopedReconciliation(t *testing.T) 
 	if !errors.As(err, &unsettled) || !unsettled.RetainedCustody || !slices.Equal(unsettled.SurvivingPIDs, []int{4101, 4102}) {
 		t.Fatalf("expected UnresolvedSettlementError for surviving writers, got %v", err)
 	}
+	if slices.Contains(rig.settledPIDs, 5201) || slices.Contains(rig.settledMountViews, "view-w2") {
+		t.Fatalf("failing process settlement touched unrelated worker-2: pids=%v views=%v", rig.settledPIDs, rig.settledMountViews)
+	}
 
-	// 2. Failing mount settlement on CancelAndRelease retains custody and blocks premature deletion.
+	// 2. Failing mount settlement on CancelAndRelease retains custody and targets only worker-1.
 	rig.failProcessSettle = false
 	rig.failMountSettle = true
+	rig.settledPIDs = nil
+	rig.settledMountViews = nil
 	_, err = coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 		WorkerID: "worker-1",
 		ViewID:   "view-w1",
 	})
 	if !errors.As(err, &unsettled) || !unsettled.MountBusy || !unsettled.RetainedCustody {
 		t.Fatalf("expected UnresolvedSettlementError for busy mount, got %v", err)
+	}
+	if !slices.Equal(rig.settledPIDs, []int{4101, 4102}) || slices.Contains(rig.settledPIDs, 5201) || slices.Contains(rig.settledMountViews, "view-w2") {
+		t.Fatalf("cancel settlement touched unexpected targets: pids=%v views=%v", rig.settledPIDs, rig.settledMountViews)
 	}
 
 	// 3. Successful settlement touches ONLY worker-1's PIDs and mount, never worker-2 (5201).
@@ -235,7 +245,7 @@ func TestSameBootSurvivingWriterSettlementAndScopedReconciliation(t *testing.T) 
 	}
 	defer func() { _, _ = fx.mountedAdp.Release(ctx, recRes.ViewID) }()
 
-	if slices.Contains(rig.settledPIDs, 5201) || slices.Contains(rig.settledMountViews, "view-w2") {
-		t.Fatalf("reconciliation touched unrelated worker-2: pids=%v views=%v", rig.settledPIDs, rig.settledMountViews)
+	if !slices.Equal(rig.settledPIDs, []int{4101, 4102}) || !slices.Equal(rig.settledMountViews, []string{"view-w1"}) {
+		t.Fatalf("reconciliation targeted wrong worker/view: pids=%v views=%v", rig.settledPIDs, rig.settledMountViews)
 	}
 }

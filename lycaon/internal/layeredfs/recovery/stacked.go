@@ -138,23 +138,29 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		}
 		gitLeaseID = lid
 	}
+	releaseGitLease := func() error {
+		if c.cfg.GitStore == nil || gitLeaseID == "" {
+			return nil
+		}
+		return c.cfg.GitStore.ReleaseLease(gitLeaseID)
+	}
 	claimID := fmt.Sprintf("claim-stacked-%s-%s", req.ChildWorkerID, req.ParentCheckpointID)
 	if err := c.AcquireClaim(RetentionClaim{
 		ClaimID: claimID, Kind: ClaimStackedChild, HolderID: req.ChildWorkerID, WorkerID: req.ChildWorkerID, ViewID: req.ChildViewID,
 		CheckpointIDs: parents.CheckpointIDs, Blobs: blobs, GitObjects: gitObjs,
 	}); err != nil {
-		return nil, err
+		return nil, errors.Join(err, releaseGitLease())
 	}
 	view, err := req.Prepare(ctx, parents)
 	if err != nil {
-		return nil, errors.Join(err, c.ReleaseClaim(claimID))
+		return nil, errors.Join(err, c.ReleaseClaim(claimID), releaseGitLease())
 	}
 	abort := func(cause error) (*StackedWorkerSession, error) {
 		var released error
 		if req.Release != nil {
 			released = req.Release(ctx, view)
 		}
-		return nil, errors.Join(cause, released, c.ReleaseClaim(claimID))
+		return nil, errors.Join(cause, released, c.ReleaseClaim(claimID), releaseGitLease())
 	}
 	if len(manifests) > 0 {
 		if err := applyPrivateGitSnapshotToView(ctx, c, view, req.ChildWorkerID, manifests[0].PrivateGit); err != nil {
