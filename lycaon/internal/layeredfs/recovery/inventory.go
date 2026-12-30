@@ -1,16 +1,38 @@
 package recovery
 
 import (
-	"cmp"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
+func (c *Coordinator) loadCheckpointDroppedPaths(checkpointID string) (map[layeredfs.QualifiedPath]bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cfg.CheckpointStore == nil {
+		return nil, fmt.Errorf("recovery: checkpoint store is required")
+	}
+	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
+	if pErr != nil {
+		return nil, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
+	}
+	if !hasProm || promRec.State != checkpoint.PromotionStateApplied || len(promRec.DroppedPaths) == 0 {
+		return nil, nil
+	}
+	dropped := make(map[layeredfs.QualifiedPath]bool, len(promRec.DroppedPaths))
+	for _, p := range promRec.DroppedPaths {
+		dropped[p] = true
+	}
+	return dropped, nil
+}
 // LoadInventory reads and validates the local-data inventory across all three buckets.
 func (c *Coordinator) LoadInventory() (LocalDataInventory, error) {
 	c.mu.Lock()
@@ -110,20 +132,6 @@ func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWork
 	return listInterruptedRecords(c, workerID)
 }
 
-// InterruptedRecordOfView returns the latest record of the work moved out of one of a worker's views, or nil.
-func (c *Coordinator) InterruptedRecordOfView(workerID, viewID string) (*InterruptedWorkingRecord, error) {
-	records, err := listInterruptedRecords(c, workerID)
-	if err != nil {
-		return nil, err
-	}
-	for i := range slices.Backward(records) {
-		if records[i].ViewID == viewID {
-			return &records[i], nil
-		}
-	}
-	return nil, nil
-}
-
 func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorkingRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -149,7 +157,7 @@ func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorki
 		}
 	}
 	slices.SortFunc(out, func(a, b InterruptedWorkingRecord) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+		return strings.Compare(a.ID, b.ID)
 	})
 	return out, nil
 }

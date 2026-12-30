@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -37,44 +36,38 @@ func preserveInterruptedWorkingStorage(
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, BaseCheckpointID: baseCheckpointID, InterruptedPhase: phase, Diagnostic: diag,
-	}, func() (salvagedWork, error) {
-		return salvageBackingDir(backingDir, knownPaths, op, unknownScope)
+	}, func(staging string) (salvagedWork, error) {
+		paths, inferredOp, inferredUnknown, copiedBytes, err := salvageBackingDir(backingDir, staging, knownPaths, op, unknownScope)
+		return salvagedWork{paths: paths, op: inferredOp, unknownScope: inferredUnknown, bytes: copiedBytes}, err
 	})
 }
 
-// salvagedWork is what a quarantine is to hold, for its content, record and inventory entry.
+// salvagedWork is what filling a quarantine reports for its record and inventory entry.
 type salvagedWork struct {
 	paths        []layeredfs.QualifiedPath
 	op           string
 	unknownScope bool
-	entries      []salvagedEntry
-	// sourceGone says that an earlier salvage already took the source, so its record stands.
-	sourceGone bool
+	bytes        int64
 }
 
-// preserveInQuarantine keeps the listed work of a view in a quarantine and writes its record.
-func preserveInQuarantine(c *Coordinator, rec InterruptedWorkingRecord, list func() (salvagedWork, error)) (*InterruptedWorkingRecord, error) {
+// preserveInQuarantine fills the view's quarantine in staging, promotes it and writes its record.
+func preserveInQuarantine(c *Coordinator, rec InterruptedWorkingRecord, fill func(staging string) (salvagedWork, error)) (*InterruptedWorkingRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	preserved, err := preserveInQuarantineLocked(c, rec, list)
+	preserved, err := preserveInQuarantineLocked(c, rec, fill)
 	if errors.Is(err, syscall.ENOSPC) && c.ReleaseSpaceReserve() {
-		return preserveInQuarantineLocked(c, rec, list)
+		return preserveInQuarantineLocked(c, rec, fill)
 	}
 	return preserved, err
 }
 
-func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, list func() (salvagedWork, error)) (*InterruptedWorkingRecord, error) {
-	work, err := list()
-	if err != nil {
-		return nil, fmt.Errorf("recovery: salvage working storage of %s: %w", rec.ViewID, err)
+func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fill func(staging string) (salvagedWork, error)) (*InterruptedWorkingRecord, error) {
+	// One record per view makes a retried salvage find its finished work. The record lands
+	// last, so a partial quarantine is never reported as preserved.
+	id := fmt.Sprintf("intr-%s-%s", rec.WorkerID, rec.ViewID)
+	if existing, ok, err := loadInterruptedRecordLocked(c, id); err != nil || ok {
+		return existing, err
 	}
-	// A record answers for its content. A retried salvage finds the record that already holds
-	// everything, and work done since then gets a record of its own.
-	id, holding, err := recordHoldingLocked(c, rec.WorkerID, rec.ViewID, work)
-	if err != nil || holding != nil {
-		return holding, err
-	}
-	// The record lands last, so a partial quarantine is never reported as preserved.
 	quarantineDir := filepath.Join(c.interruptedDir, id)
 	staging := quarantineDir + ".staging"
 	if err := os.RemoveAll(staging); err != nil {
@@ -83,7 +76,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, li
 	if err := os.MkdirAll(staging, 0o700); err != nil {
 		return nil, err
 	}
-	kept, err := retainEntries(c, staging, work)
+	work, err := fill(staging)
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return nil, fmt.Errorf("recovery: salvage working storage of %s: %w", rec.ViewID, err)
@@ -108,7 +101,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, li
 		ViewID:       rec.ViewID,
 		CheckpointID: rec.BaseCheckpointID,
 		Path:         quarantineDir,
-		Bytes:        kept,
+		Bytes:        work.bytes,
 		PinnedBy:     []string{rec.WorkerID},
 	}); err != nil {
 		return nil, err
@@ -119,37 +112,8 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, li
 	return &rec, nil
 }
 
-// recordHoldingLocked returns the view's record that already holds the work, or the id of the next one.
-func recordHoldingLocked(c *Coordinator, workerID, viewID string, work salvagedWork) (string, *InterruptedWorkingRecord, error) {
-	base := fmt.Sprintf("intr-%s-%s", workerID, viewID)
-	id := base
-	var latest *InterruptedWorkingRecord
-	for n := 2; ; n++ {
-		existing, ok, err := loadInterruptedRecordLocked(c, id)
-		if err != nil {
-			return "", nil, err
-		}
-		if !ok {
-			break
-		}
-		holds, err := recordHolds(*existing, work)
-		if err != nil {
-			return "", nil, err
-		}
-		if holds {
-			return "", existing, nil
-		}
-		latest = existing
-		id = fmt.Sprintf("%s.%d", base, n)
-	}
-	if work.sourceGone && latest != nil {
-		return "", latest, nil
-	}
-	return id, nil, nil
-}
-
 // syncStagedTree flushes every staged directory, so what the record will name survives the
-// source being deleted. Its copy flushes a staged file.
+// source being deleted. A staged file is flushed by its copy or is the worker's own inode.
 func syncStagedTree(staging string) error {
 	root, err := os.OpenRoot(staging)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -171,7 +135,12 @@ func syncStagedTree(staging string) error {
 	})
 }
 
-func salvageBackingDir(backingDir string, knownPaths []layeredfs.QualifiedPath, op string, unknownScope bool) (salvagedWork, error) {
+func salvageBackingDir(
+	backingDir, quarantineDir string,
+	knownPaths []layeredfs.QualifiedPath,
+	op string,
+	unknownScope bool,
+) ([]layeredfs.QualifiedPath, string, bool, int64, error) {
 	seen := make(map[layeredfs.QualifiedPath]struct{}, len(knownPaths))
 	var out []layeredfs.QualifiedPath
 	addPath := func(qp layeredfs.QualifiedPath) {
@@ -209,24 +178,17 @@ func salvageBackingDir(backingDir string, knownPaths []layeredfs.QualifiedPath, 
 			unknownScope = true
 		}
 	}
-	work := salvagedWork{paths: out, op: op, unknownScope: unknownScope, sourceGone: strings.TrimSpace(backingDir) == ""}
-	if !work.sourceGone {
-		entries, err := listTree(backingDir, "backing")
-		if errors.Is(err, fs.ErrNotExist) && len(entries) == 0 {
-			work.sourceGone = true
-		} else if err != nil {
-			return salvagedWork{}, err
-		}
-		logDir := filepath.Join("backing", "journal")
-		for i := range entries {
-			entries[i].hostLog = entries[i].rel == logDir || strings.HasPrefix(entries[i].rel, logDir+string(filepath.Separator))
-		}
-		work.entries = entries
+	if err := os.MkdirAll(quarantineDir, 0o700); err != nil {
+		return nil, "", false, 0, err
 	}
-	if len(out) == 0 && slices.ContainsFunc(work.entries, func(e salvagedEntry) bool { return e.info.Mode().IsRegular() && e.info.Size() > 0 }) {
-		work.unknownScope = true
+	copiedBytes, err := copyWorkingTree(backingDir, filepath.Join(quarantineDir, "backing"))
+	if err != nil {
+		return nil, "", false, 0, err
 	}
-	return work, nil
+	if len(out) == 0 && (copiedBytes > 0 || unknownScope) {
+		unknownScope = true
+	}
+	return out, op, unknownScope, copiedBytes, nil
 }
 
 func loadInterruptedRecordLocked(c *Coordinator, id string) (*InterruptedWorkingRecord, bool, error) {
@@ -244,14 +206,50 @@ func loadInterruptedRecordLocked(c *Coordinator, id string) (*InterruptedWorking
 	return &rec, true, nil
 }
 
-// copyWorkingFile reads a file even if the worker removed its read permission, and leaves its mode as
-// it was.
+// copyWorkingTree fails on any entry it cannot preserve, so a full disk leaves the source
+// in place and the salvage retryable instead of a quarantine missing content.
+func copyWorkingTree(srcDir, dstDir string) (int64, error) {
+	if strings.TrimSpace(srcDir) == "" {
+		return 0, nil
+	}
+	if _, err := os.Lstat(srcDir); errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	var total int64
+	err := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(srcDir, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dstDir, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, 0o700)
+		case d.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case d.Type().IsRegular():
+			n, err := copyWorkingFile(p, target)
+			total += n
+			return err
+		}
+		return nil
+	})
+	return total, err
+}
+
 func copyWorkingFile(src, dst string) (written int64, err error) {
-	in, closeIn, err := openClosedFile(src)
+	in, err := os.Open(src)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { err = errors.Join(err, closeIn()) }()
+	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
