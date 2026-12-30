@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/testfixture"
 	"golang.org/x/sys/unix"
 )
 

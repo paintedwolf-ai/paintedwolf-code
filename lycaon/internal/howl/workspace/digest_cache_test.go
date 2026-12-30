@@ -37,8 +37,8 @@ func (b *fixedDigestBudget) Reserve(_ context.Context, _ string, n int64) (func(
 
 type digestTestRegistry struct{ inv Inventory }
 
-func (r digestTestRegistry) Snapshot(_ context.Context, _ Scope) (Inventory, error) {
-	return r.inv, nil
+func (r digestTestRegistry) WithInventory(_ context.Context, fn func(Inventory) error) error {
+	return fn(r.inv)
 }
 
 func TestDigestCacheEvictsUnderBudgetAndDrainsOnDirectoryClose(t *testing.T) {
