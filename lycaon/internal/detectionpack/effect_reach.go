@@ -175,7 +175,7 @@ func resolveGoProxyReach(cmd string, args map[string]any, roots []string) (strin
 			return classifyDestination(strings.TrimPrefix(f, "GOPROXY="), roots), true
 		}
 	}
-	if v := argEnv(args, "GOPROXY"); v != "" {
+	if v := argEnvironment(args)["GOPROXY"]; v != "" {
 		return classifyDestination(v, roots), true
 	}
 	return "", false
@@ -426,7 +426,7 @@ func lookupCargoRegistryIndex(name string, args map[string]any, projectDir strin
 			return index
 		}
 	}
-	if home := argEnv(args, toolchain.Get(toolchain.Cargo).HomeEnvironment); home != "" {
+	if home := argEnvironment(args)[toolchain.Get(toolchain.Cargo).HomeEnvironment]; home != "" {
 		homeClean := filepath.Clean(home)
 		if !filepath.IsAbs(homeClean) && strings.TrimSpace(projectDir) != "" {
 			homeClean = filepath.Join(projectDir, homeClean)
@@ -454,7 +454,7 @@ func cargoConfigSearchDirs(args map[string]any, projectDir string, authRoots []s
 	if projectDir != "" && !containsPath(dirs, projectDir) {
 		dirs = append(dirs, projectDir)
 	}
-	if home := argEnv(args, toolchain.Get(toolchain.Cargo).HomeEnvironment); home != "" {
+	if home := argEnvironment(args)[toolchain.Get(toolchain.Cargo).HomeEnvironment]; home != "" {
 		homeParent := filepath.Dir(filepath.Clean(home))
 		if filepath.IsAbs(homeParent) && pathUnderRoots(homeParent, authRoots) && !containsPath(dirs, homeParent) {
 			dirs = append(dirs, homeParent)
@@ -513,39 +513,6 @@ func readCargoRegistryIndex(path, name string, authRoots []string) string {
 		return strings.TrimSpace(reg.Index)
 	}
 	return ""
-}
-
-func argEnv(args map[string]any, key string) string {
-	if args == nil {
-		return ""
-	}
-	if value, ok := stageEnv(args, key); ok {
-		return value
-	}
-	env, _ := args["env"].(map[string]any)
-	if env == nil {
-		// JSON often decodes object values as map[string]string via other paths;
-		// also accept map[string]string if present through typed copies.
-		if envStr, ok := args["env"].(map[string]string); ok {
-			return strings.TrimSpace(envStr[key])
-		}
-		return ""
-	}
-	if v, ok := env[key].(string); ok {
-		return strings.TrimSpace(v)
-	}
-	return ""
-}
-
-// stageEnv reads the environment an installed program is started with, held as
-// parallel names and values.
-func stageEnv(args map[string]any, key string) (string, bool) {
-	names, _ := args["environment_names"].([]string)
-	values, _ := args["environment_values"].([]string)
-	if at := slices.Index(names, key); at >= 0 && at < len(values) {
-		return strings.TrimSpace(values[at]), true
-	}
-	return "", false
 }
 
 func containerPushRef(cmd string) string {

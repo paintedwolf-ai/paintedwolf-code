@@ -186,6 +186,15 @@ func TestEnvironmentEndpointAppliesToTheProgramAndServiceThatReadIt(t *testing.T
 						used = general
 					}
 					got := ResolveEffectReach("command", map[string]any{"command": command, "env": env}, "/project", nil)
+					var names, values []string
+					for key, value := range env {
+						names = append(names, key)
+						values = append(values, value.(string))
+					}
+					stage := ResolveEffectReach("command", map[string]any{"command": command, "environment_names": names, "environment_values": values}, "/project", nil)
+					if stage != got {
+						t.Errorf("%s with %v: installed stage %q, declared %q", command, env, stage, got)
+					}
 					// A remote endpoint for another service may leave the reach unproven.
 					settled := general != remote && storage != remote && identity != remote
 					if (got == EffectReachLocal && used != local) || (got != EffectReachLocal && used == local && settled) {

@@ -112,6 +112,12 @@ func argEnvironment(args map[string]any) map[string]string {
 			out[name] = strings.TrimSpace(value)
 		}
 	}
+	// An installed stage records the actual environment as parallel arrays.
+	names, _ := args["environment_names"].([]string)
+	values, _ := args["environment_values"].([]string)
+	for i := min(len(names), len(values)) - 1; i >= 0; i-- {
+		out[names[i]] = strings.TrimSpace(values[i])
+	}
 	return out
 }
 
