@@ -322,3 +322,70 @@ func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
+	const sessID = "midturn-uncredited-scope"
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "aggregated",
+		DirectQuery:  directQuery,
+		ProgramID:    "prog-mid-1",
+		Turn:         1,
+	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-mid-1", "command#1")
+
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authPrograms := basePrograms.WithRecordRelations(func(string, string) bool { return true })
+	narrowedPrograms := basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" })
+
+	runCase := func(t *testing.T, turn int, programs *toolreach.ProgramTable) map[string]any {
+		t.Helper()
+		var gotData map[string]any
+		var gotCode string
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{
+				EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
+					for code, data := range gc.RejectData {
+						gotCode = code
+						gotData = data
+					}
+					return nil
+				},
+			},
+		})
+		sess := &api.Session{ID: sessID, CurrentTurn: turn}
+		history := []api.Message{
+			{ID: "carrier-1", Role: api.MessageRoleAssistant, Content: "Checked [command#1] before continuing."},
+		}
+		st := &promptLoopTurnState{offeredToolNames: []string{"command"}, turnPrograms: programs}
+		batch := &toolBatch{Context: loop.Context, Closeout: loop.Closeout}
+		_, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
+		testutil.FailErr(t, "publishMidTurnText", err)
+		if gotCode != policycode.MidTurnNoteHandleUnground.String() {
+			t.Fatalf("withheld code = %q, want %q", gotCode, policycode.MidTurnNoteHandleUnground.String())
+		}
+		return gotData
+	}
+
+	// Matching turn + authorized reach attaches both reason and direct query.
+	matched := runCase(t, 1, authPrograms)
+	if matched["citation_uncredited_reason"] != "aggregated" || matched["citation_uncredited_query"] != directQuery {
+		t.Fatalf("matched mid-turn data = %+v, want aggregated + directQuery", matched)
+	}
+
+	// Unavailable relation reach keeps reason only and omits direct query.
+	narrowed := runCase(t, 1, narrowedPrograms)
+	if narrowed["citation_uncredited_reason"] != "aggregated" || narrowed["citation_uncredited_query"] != nil {
+		t.Fatalf("narrowed mid-turn data = %+v, want reason only without query", narrowed)
+	}
+
+	// Foreign turn omits prior turn's uncredited reason.
+	foreign := runCase(t, 2, authPrograms)
+	if _, hasReason := foreign["citation_uncredited_reason"]; hasReason {
+		t.Fatalf("foreign turn mid-turn data should omit citation_uncredited_reason: %+v", foreign)
+	}
+}
