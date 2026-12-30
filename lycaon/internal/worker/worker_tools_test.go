@@ -1104,20 +1104,6 @@ func TestWorkerHistoryIsAccountedByRecordRelations(t *testing.T) {
 	)
 }
 
-// refusingQueue refuses the next start of a held job.
-type refusingQueue struct {
-	*SQLQueue
-	refuse error
-}
-
-func (q *refusingQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
-	if err := q.refuse; err != nil {
-		q.refuse = nil
-		return err
-	}
-	return q.SQLQueue.ReleaseAdmitted(ctx, jobID)
-}
-
 // A repeated call opens no second round, and says that the first one runs or
 // ran only while its job is not canceled.
 func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
@@ -1150,7 +1136,6 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 		f.settleRound(t, "", jobID)
 	}
 	since := map[string]struct {
-		refuse error
 		then   []step
 		want   api.WorkerStatus
 	}{
@@ -1159,14 +1144,12 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 		"it is complete":        {then: []step{claim, complete}, want: api.WorkerStatusComplete},
 		"canceled in line":      {then: []step{cancel}, want: api.WorkerStatusCanceled},
 		"canceled while it ran": {then: []step{claim, cancel}, want: api.WorkerStatusCanceled},
-		"its start was refused": {refuse: errors.New("the queue refused"), want: api.WorkerStatusCanceled},
 	}
 	for name, call := range calls {
 		for event, after := range since {
 			t.Run(name+"/"+event, func(t *testing.T) {
 				f := newWorkerToolsFixture(t)
-				queue := &refusingQueue{SQLQueue: f.queue, refuse: after.refuse}
-				f.ops.Held = queue
+				queue := f.queue
 				deps := TaskToolDeps{Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 					Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}
 				if call.receipts {
@@ -1174,8 +1157,8 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 				}
 				testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
 				f.deliver(t, "job-1")
-				if _, err := f.run(t, call.tool, "call-1", call.args); !errors.Is(err, after.refuse) {
-					t.Fatalf("first call = %v, want %v", err, after.refuse)
+				if _, err := f.run(t, call.tool, "call-1", call.args); err != nil {
+					t.Fatalf("first call = %v", err)
 				}
 				var jobID string
 				testutil.FailErr(t, "find the job", f.db.QueryRowContext(t.Context(), `SELECT id FROM worker_jobs WHERE id != 'job-1'`).Scan(&jobID))

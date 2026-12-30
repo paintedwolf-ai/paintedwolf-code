@@ -61,7 +61,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 		return false, q.Cancel(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
 	"FinishCanceled": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return false, q.FinishCanceled(ctx, jobID, "", &api.WorkerResult{Status: "canceled"})
+		return false, q.FinishCanceled(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
 	"RecoverExpiredClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
 		recovered, err := q.RecoverExpiredClaims(ctx)

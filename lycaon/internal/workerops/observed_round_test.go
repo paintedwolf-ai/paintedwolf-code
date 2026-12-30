@@ -2,7 +2,6 @@ package workerops_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -34,22 +33,6 @@ func newObservedChain(t *testing.T) *observedChain {
 	c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 	c.admit(t, "job-1")
 	return c
-}
-
-// holdAndAdmit atomically queues the held job and admits its round in one tx.
-func (c *observedChain) holdAndAdmit(ctx context.Context, jobID string, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
-	var rec workerrecords.RoundReceipt
-	_, err := c.queue.EnqueueWithRound(ctx, api.WorkerTask{
-		Status: api.WorkerStatusHeld,
-		ID:     jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-		AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-		Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
-	}, func(admitCtx context.Context, tx *sql.Tx, id, target string) error {
-		var aErr error
-		rec, aErr = admit(admitCtx, tx, id, target)
-		return aErr
-	})
-	return rec, err
 }
 
 func (c *observedChain) enqueue(t *testing.T, jobID string, status api.WorkerStatus) {
@@ -176,11 +159,11 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 				observed = 2
 			}
 			tc.drive(t, c)
-			receipt, err := c.instruct(t.Context(), observed, "", func(ctx context.Context, _ workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
+			receipt, err := c.instruct(t.Context(), observed, "", func(ctx context.Context, job workerops.RoundJob, write func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
 				if !tc.starts {
-					return workerrecords.RoundReceipt{}, errors.New("no new round is expected")
+					return api.WorkerTask{}, errors.New("no new round is expected")
 				}
-				return c.holdAndAdmit(ctx, "next", admit)
+				return orderedEnqueuer(c.queue, "next")(ctx, job, write)
 			})
 			stored := c.stored(t)
 			if tc.admits {
@@ -262,9 +245,9 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 			c.settle(t, api.CompletionLegStatusComplete)
 			_, err := c.svc.Instruct(t.Context(), c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
 				Worker: "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-			}, func(ctx context.Context, _ workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
+			}, func(ctx context.Context, job workerops.RoundJob, write func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
 				tc.meantime(t, c)
-				return c.holdAndAdmit(ctx, "queued", admit)
+				return orderedEnqueuer(c.queue, "queued")(ctx, job, write)
 			})
 			job, ok := c.tasks.Get("queued")
 			if tc.refused == nil {
