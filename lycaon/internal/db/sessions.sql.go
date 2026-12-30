@@ -1877,6 +1877,105 @@ func (q *Queries) ListPromptAttachmentReclaimCandidates(ctx context.Context, arg
 	return items, nil
 }
 
+const listQueuedUserPromptSubmissionIDs = `-- name: ListQueuedUserPromptSubmissionIDs :many
+SELECT id FROM prompt_submissions
+WHERE status = 'queued' AND origin = 'user'
+ORDER BY session_id, admission_seq
+`
+
+func (q *Queries) ListQueuedUserPromptSubmissionIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listQueuedUserPromptSubmissionIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedUserPromptSubmissionsBySession = `-- name: ListQueuedUserPromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE session_id = ? AND status = 'queued' AND origin = 'user'
+ORDER BY admission_seq
+`
+
+type ListQueuedUserPromptSubmissionsBySessionRow struct {
+	ID           string         `json:"id"`
+	SessionID    string         `json:"session_id"`
+	AdmissionSeq int64          `json:"admission_seq"`
+	ProjectID    string         `json:"project_id"`
+	InputDigest  string         `json:"input_digest"`
+	InputJson    string         `json:"input_json"`
+	Status       string         `json:"status"`
+	ClaimToken   string         `json:"claim_token"`
+	ResultJson   string         `json:"result_json"`
+	Error        string         `json:"error"`
+	ErrorCode    string         `json:"error_code"`
+	CreatedAt    string         `json:"created_at"`
+	StartedAt    sql.NullString `json:"started_at"`
+	CompletedAt  sql.NullString `json:"completed_at"`
+	Origin       string         `json:"origin"`
+	SubmittedBy  string         `json:"submitted_by"`
+}
+
+func (q *Queries) ListQueuedUserPromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListQueuedUserPromptSubmissionsBySessionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listQueuedUserPromptSubmissionsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQueuedUserPromptSubmissionsBySessionRow
+	for rows.Next() {
+		var i ListQueuedUserPromptSubmissionsBySessionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AdmissionSeq,
+			&i.ProjectID,
+			&i.InputDigest,
+			&i.InputJson,
+			&i.Status,
+			&i.ClaimToken,
+			&i.ResultJson,
+			&i.Error,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Origin,
+			&i.SubmittedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecovery :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
@@ -3628,14 +3727,15 @@ func (q *Queries) RequeueRecoveredPromptSubmissions(ctx context.Context) error {
 	return err
 }
 
-const returnPromptSubmission = `-- name: ReturnPromptSubmission :exec
+const requeueRunningUserPromptSubmissions = `-- name: RequeueRunningUserPromptSubmissions :exec
 UPDATE prompt_submissions
-SET status = 'queued', claim_token = NULL, started_at = NULL
-WHERE id = ? AND status = 'running'
+SET status = 'queued', claim_token = NULL, started_at = NULL,
+    error = '', completed_at = NULL
+WHERE status = 'running' AND origin = 'user'
 `
 
-func (q *Queries) ReturnPromptSubmission(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, returnPromptSubmission, id)
+func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, requeueRunningUserPromptSubmissions)
 	return err
 }
 

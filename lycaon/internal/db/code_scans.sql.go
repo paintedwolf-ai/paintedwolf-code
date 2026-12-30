@@ -1291,6 +1291,33 @@ func (q *Queries) ListPendingTerminalWorkflowScanBindings(ctx context.Context, a
 	return items, nil
 }
 
+const listScanSessionIDs = `-- name: ListScanSessionIDs :many
+SELECT session_id FROM session_scan_bindings WHERE scan_id = ? ORDER BY session_id
+`
+
+func (q *Queries) ListScanSessionIDs(ctx context.Context, scanID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listScanSessionIDs, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScansByCanonicalPath = `-- name: ListScansByCanonicalPath :many
 SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, status, result_json, created_at,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
