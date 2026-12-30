@@ -126,7 +126,7 @@ func TestOnlyAMissingEntryMeansNoRepository(t *testing.T) {
 				if gitrepo.MayHold(checkout) != (expected != none) {
 					t.Errorf("MayHold is %t for %q", gitrepo.MayHold(checkout), expected)
 				}
-				if _, _, err := gitrepo.RepositoryDirs(checkout); part != "entry" && answer(err) != expected {
+				if _, _, err := gitrepo.RepositoryDirs(checkout); answer(err) != expected {
 					t.Errorf("RepositoryDirs answers %q with %v, want %q", answer(err), err, expected)
 				}
 			})
