@@ -214,7 +214,7 @@ func (s Skill) SourcePath(resource string) string {
 	if resource == "" {
 		return filepath.Join(s.resourceHostRoot, "SKILL.md")
 	}
-	if !fs.ValidPath(resource) || resource == "." {
+	if !fs.ValidPath(resource) || resource == "." || path.Base(resource) == "SKILL.md" {
 		return ""
 	}
 	if _, ok := s.readableResources[resource]; !ok {

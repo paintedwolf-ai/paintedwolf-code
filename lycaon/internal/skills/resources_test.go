@@ -149,4 +149,7 @@ func TestSkillReadResourceAndSourcePathBeyondWalkBound(t *testing.T) {
 	if _, err := sk.ReadResource("SKILL.md"); err == nil {
 		t.Fatal("ReadResource allowed SKILL.md when walk truncated")
 	}
+	if got := sk.SourcePath("SKILL.md"); got != "" {
+		t.Fatalf("SourcePath allowed SKILL.md when walk truncated: %q", got)
+	}
 }
