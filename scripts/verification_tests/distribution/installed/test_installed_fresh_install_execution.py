@@ -152,12 +152,56 @@ class InstalledFreshInstallTests(unittest.TestCase):
                 fake_home.mkdir()
                 root = base / 'evidence'
                 root.mkdir()
+                store_dir = base / 'nix-store-target'
+                launcher_file = store_dir / 'bin' / 'painted-wolf-code'
+                launcher_file.parent.mkdir(parents=True)
+                launcher_file.write_text('#!/bin/sh\nexit 0\n')
                 binding = self._nix_binding(kind)
+                store_path = binding['artifact']['identity']['store_path']
+                expected_launcher = store_path + '/bin/painted-wolf-code'
+
+                # Wire per-kind installed command link for kinds that install a command.
+                sys_cmd = base / 'run-current-system' / 'sw' / 'bin' / 'painted-wolf-code'
+                if kind == 'nixos-system':
+                    sys_cmd.parent.mkdir(parents=True)
+                    sys_cmd.symlink_to(expected_launcher)
+                elif kind == 'nix-profile':
+                    cmd = fake_home / '.nix-profile' / 'bin' / 'painted-wolf-code'
+                    cmd.parent.mkdir(parents=True)
+                    cmd.symlink_to(expected_launcher)
+                elif kind == 'home-manager':
+                    cmd = fake_home / '.local' / 'state' / 'nix' / 'profiles' / 'home-manager' / 'home-path' / 'bin' / 'painted-wolf-code'
+                    cmd.parent.mkdir(parents=True)
+                    cmd.symlink_to(expected_launcher)
+
+                real_resolve = Path.resolve
+                def fake_resolve(path_self, strict=False):
+                    if path_self.is_symlink() and str(path_self.readlink()) == expected_launcher:
+                        return Path(expected_launcher)
+                    return real_resolve(path_self, strict=strict)
+
                 with patch.object(Path, 'home', return_value=fake_home), \
+                        patch.object(desktop, 'NIXOS_SYSTEM_COMMAND', sys_cmd), \
+                        patch.object(Path, 'resolve', fake_resolve), \
                         patch.object(desktop, 'InstalledApp', return_value=healthy_app()), \
                         patch.object(desktop, 'interactive_window', return_value=interactive):
                     first = desktop.prepare_first_launch(binding, root)
                 self.assertEqual(first['status'], 'passed')
+                obs = first['observations']
+                self.assertIn('profile_observation', obs)
+                self.assertTrue(obs['profile_observation']['profile']['absent'])
+                self.assertTrue(obs['profile_observation']['webview_profile']['absent'])
+                self.assertIn('observed_at', obs['profile_observation'])
+                self.assertEqual(obs['selected_artifact_identity']['store_path'], store_path)
+                self.assertEqual(obs['nix_installation_observation']['installation'], kind)
+                if kind in ('nixos-system', 'nix-profile', 'home-manager'):
+                    self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'installed-command-link')
+                    self.assertEqual(obs['nix_installation_observation']['resolved_path'], expected_launcher)
+                elif kind == 'nix-package':
+                    self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'direct-store-package-launcher')
+                else:
+                    self.assertEqual(obs['nix_installation_observation']['invocation_act'], 'temporary-nix-run-invocation')
+
                 binding['first_launch_transaction'] = first
                 with patch.object(desktop, 'InstalledApp', side_effect=AssertionError('must not launch again')):
                     result = desktop.execute(binding, 'installation', 'clean-install-and-launch', root)
@@ -165,6 +209,139 @@ class InstalledFreshInstallTests(unittest.TestCase):
                 paths = [item['path'] for item in result['evidence']]
                 self.assertIn('installation/clean-install-and-launch/execution.json', paths)
                 self.assertIn('installation/first-launch-transaction/execution.json', paths)
+
+        # Refused: installed command link missing or pointing to another store path.
+        other_launcher = '/nix/store/' + '0' * 32 + '-other-build/bin/painted-wolf-code'
+        for kind in ('nixos-system', 'nix-profile', 'home-manager'):
+            for mode in ('missing', 'wrong_target'):
+                with self.subTest(installed_link_kind=kind, mode=mode), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    fake_home = base / 'home'
+                    fake_home.mkdir()
+                    root = base / 'evidence'
+                    root.mkdir()
+                    binding = self._nix_binding(kind)
+                    sys_cmd = base / 'run-current-system' / 'sw' / 'bin' / 'painted-wolf-code'
+                    if mode == 'wrong_target':
+                        if kind == 'nixos-system':
+                            target_link = sys_cmd
+                        elif kind == 'nix-profile':
+                            target_link = fake_home / '.nix-profile' / 'bin' / 'painted-wolf-code'
+                        else:
+                            target_link = fake_home / '.local' / 'state' / 'nix' / 'profiles' / 'home-manager' / 'home-path' / 'bin' / 'painted-wolf-code'
+                        target_link.parent.mkdir(parents=True)
+                        target_link.symlink_to(other_launcher)
+
+                    real_resolve = Path.resolve
+                    def fake_resolve_other(path_self, strict=False):
+                        if path_self.is_symlink() and str(path_self.readlink()) == other_launcher:
+                            return Path(other_launcher)
+                        return real_resolve(path_self, strict=strict)
+
+                    with patch.object(Path, 'home', return_value=fake_home), \
+                            patch.object(desktop, 'NIXOS_SYSTEM_COMMAND', sys_cmd), \
+                            patch.object(Path, 'resolve', fake_resolve_other), \
+                            self.assertRaisesRegex(ValueError, 'installed Nix command'):
+                        desktop.prepare_first_launch(binding, root)
+
+        # Campaign-level test through campaign/execution.py:
+        # 1) First execution in a clean guest passes clean-install-and-launch and writes campaign.json.
+        # 2) Second execution in the same guest (profile now present) does NOT abort the campaign:
+        #    campaign.json is written, no first-launch journal is written, clean-install-and-launch is
+        #    unverified with the existing-profile reason, and other cases still run.
+        from linux_release.campaign import execution as campaign_execution
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            fake_home = base / 'home'
+            fake_home.mkdir()
+            catalog = json.loads(CATALOG.read_text())
+            env = copy.deepcopy(catalog['environments'][0])
+            env['architectures'] = ['amd64']
+            env['installations'] = ['deb', 'nix-package']
+            env['qualification']['scaling']['uniform_percent'] = [100, 150]
+            env['qualification']['scaling']['uniform_capabilities'] = []
+            env['qualification']['scaling']['mixed_capabilities'] = []
+            install_cap = copy.deepcopy(next(c for c in catalog['capabilities'] if c['id'] == 'installation'))
+            install_cap['cases'] = ['clean-install-and-launch', 'all-helpers-and-resources']
+            catalog['environments'] = [env]
+            catalog['architectures'] = [a for a in catalog['architectures'] if a['id'] == 'amd64']
+            catalog['installations'] = [i for i in catalog['installations'] if i['id'] in {'deb', 'nix-package'}]
+            catalog['capabilities'] = [install_cap]
+            planned = variants(env, 'installation', {'installation'})
+            variant = planned[0]
+            release = variant['release']
+            snapshot = {
+                'kind': release['snapshot_kind'],
+                'channel': release['channel'],
+                'value': hashlib.sha256(release['id'].encode()).hexdigest(),
+            }
+            binding_template = self._nix_binding('nix-package', environment_id=env['id'], variant_id=variant['id'])
+            final = {'format_version': 1, 'source_commit': 'a' * 40, 'artifacts': [binding_template['artifact']]}
+            facts = {k: 'recorded' for k in catalog['recorded_environment_facts']}
+            env_obs = {
+                'os_release': {'ID': release['os_ids'][0], 'VERSION_ID': release['version_id']},
+                'session': {'Type': variant['display']['protocol']},
+            }
+            variant_obs = {
+                'format_version': 1,
+                'variant': variant,
+                'snapshot': snapshot,
+                'monitors': {'scales_percent': variant['scales_percent']},
+                'factory': None,
+            }
+            other_case_runs = []
+            real_execute_case = campaign_execution.execute_case
+            def spy_execute_case(b, cap, case, r):
+                if (cap, case) == ('installation', 'all-helpers-and-resources'):
+                    other_case_runs.append(case)
+                    return desktop.retain(b, cap, case, r, 'passed', {'checked': True})
+                return real_execute_case(b, cap, case, r)
+
+            def app_creating_profile():
+                app = healthy_app()
+                def enter_side_effect():
+                    (fake_home / '.config/paintedwolf').mkdir(parents=True, exist_ok=True)
+                    return app
+                app.__enter__.side_effect = enter_side_effect
+                return app
+
+            out1 = base / 'run-1'
+            out2 = base / 'run-2'
+            with patch.object(Path, 'home', return_value=fake_home), \
+                    patch.object(campaign_execution, 'current_tree', return_value='d' * 40), \
+                    patch.object(campaign_execution, 'require_owned_guest', return_value={'owned': True}), \
+                    patch.object(campaign_execution, 'bind', side_effect=lambda *a, **kw: copy.deepcopy(binding_template)), \
+                    patch.object(campaign_execution, 'collect', return_value=(facts, copy.deepcopy(env_obs))), \
+                    patch.object(campaign_execution, 'prepare_monitors', return_value={}), \
+                    patch.object(campaign_execution, 'observe', return_value=variant_obs), \
+                    patch.object(campaign_execution, 'execute_case', side_effect=spy_execute_case), \
+                    patch.object(desktop, 'InstalledApp', side_effect=lambda _b: app_creating_profile()), \
+                    patch.object(desktop, 'interactive_window', return_value=interactive):
+                camp1 = campaign_execution.execute(
+                    catalog, final, 'a' * 40, binding_template['artifact']['id'],
+                    base, Path(binding_template['install_root']), env['id'], out1, 'd' * 40,
+                    execution_nonce='c' * 32, variant_id=variant['id'], snapshot=snapshot,
+                )
+                self.assertTrue((out1 / 'campaign.json').is_file())
+                c1_map = {c['id']: c for c in camp1['results'][0]['cases']}
+                self.assertEqual(c1_map['clean-install-and-launch']['status'], 'passed')
+                self.assertEqual(c1_map['all-helpers-and-resources']['status'], 'passed')
+                self.assertTrue((out1 / 'evidence/installation/first-launch-transaction/execution.json').is_file())
+
+                # Second execution in the same guest: profile now exists!
+                camp2 = campaign_execution.execute(
+                    catalog, final, 'a' * 40, binding_template['artifact']['id'],
+                    base, Path(binding_template['install_root']), env['id'], out2, 'd' * 40,
+                    execution_nonce='e' * 32, variant_id=variant['id'], snapshot=snapshot,
+                )
+                self.assertTrue((out2 / 'campaign.json').is_file())
+                self.assertFalse((out2 / 'evidence/installation/first-launch-transaction/execution.json').exists())
+                c2_map = {c['id']: c for c in camp2['results'][0]['cases']}
+                self.assertEqual(c2_map['clean-install-and-launch']['status'], 'unverified')
+                self.assertEqual(c2_map['all-helpers-and-resources']['status'], 'passed')
+                c2_journal = json.loads((out2 / 'evidence/installation/clean-install-and-launch/execution.json').read_text())
+                self.assertIn('profile', c2_journal['observations']['reason'].lower())
+                self.assertEqual(len(other_case_runs), 2)
 
         # Admission accepts a Nix clean-install-and-launch result via AUXILIARY_CASE_JOURNALS with no special path.
         with tempfile.TemporaryDirectory() as directory:
@@ -191,7 +368,17 @@ class InstalledFreshInstallTests(unittest.TestCase):
             variant = planned[0]
             nix_row_meta = next(r for r in expand(catalog) if r['installation'] == 'nix-profile')
             binding = self._nix_binding('nix-profile', environment_id=env['id'], variant_id=variant['id'])
+            expected_launcher = binding['artifact']['identity']['store_path'] + '/bin/painted-wolf-code'
+            profile_cmd = fake_home / '.nix-profile' / 'bin' / 'painted-wolf-code'
+            profile_cmd.parent.mkdir(parents=True)
+            profile_cmd.symlink_to(expected_launcher)
+            real_resolve = Path.resolve
+            def fake_resolve_admit(path_self, strict=False):
+                if path_self.is_symlink() and str(path_self.readlink()) == expected_launcher:
+                    return Path(expected_launcher)
+                return real_resolve(path_self, strict=strict)
             with patch.object(Path, 'home', return_value=fake_home), \
+                    patch.object(Path, 'resolve', fake_resolve_admit), \
                     patch.object(desktop, 'InstalledApp', return_value=healthy_app()), \
                     patch.object(desktop, 'interactive_window', return_value=interactive):
                 first = desktop.prepare_first_launch(binding, root)
@@ -241,9 +428,9 @@ class InstalledFreshInstallTests(unittest.TestCase):
                 (fake_home / existing_rel).mkdir(parents=True)
                 root = base / 'evidence'
                 root.mkdir()
-                binding = self._nix_binding('nix-profile')
+                binding = self._nix_binding('nix-package')
                 with patch.object(Path, 'home', return_value=fake_home), \
-                        self.assertRaisesRegex(ValueError, 'absent product and webview profiles'):
+                        self.assertRaisesRegex(desktop.ExistingProfilePrecludesFirstLaunch, 'absent product and webview profiles'):
                     desktop.prepare_first_launch(binding, root)
 
         # Refused 2: another store path or mismatched NAR hash started.
