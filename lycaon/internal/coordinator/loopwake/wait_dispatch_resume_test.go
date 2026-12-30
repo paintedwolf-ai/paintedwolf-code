@@ -118,7 +118,7 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"worker-a"}}},
 	})
 	testutil.FailErr(t, "arm prior wait on worker-a", err)
-	testutil.FailErr(t, "interrupt prior wait", store.InterruptSession(t.Context(), id, "interrupted"))
+	testutil.FailErr(t, "interrupt prior wait", store.RetireSession(t.Context(), id, "interrupted", "session interruption"))
 
 	loop := NewLoopEngine()
 	loop.SetDeps(busyWaitLoopDeps())
