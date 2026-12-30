@@ -16,7 +16,7 @@ type Props = {
   /** Suppresses the paused state during drag or edit. */
   arranging: boolean;
   onBeginArrange: () => void;
-  onEndArrange: () => void;
+  onEndArrange: (opts?: { discard?: boolean }) => void;
   onSetPaused: (paused: boolean) => void;
   onFireNow: (itemId: string) => void;
   onRemove: (itemId: string) => void | Promise<boolean | void>;
@@ -49,6 +49,7 @@ export function QueuePopover(props: Props) {
   };
   let editSeq = 0;
   let savingEditSeq: number | null = null;
+  let pendingEditId: string | null = null;
   const [dragIndex, setDragIndex] = createSignal<number | null>(null);
   const [dropIndex, setDropIndex] = createSignal<number | null>(null);
 
@@ -93,15 +94,17 @@ export function QueuePopover(props: Props) {
     return "idle";
   };
 
-  const closeEdit = () => {
+  const closeEdit = (opts?: { discard?: boolean }) => {
     if (editingId() == null) return;
     const id = editingId();
     const restore = document.activeElement === editEl;
     editSeq += 1;
     savingEditSeq = null;
+    pendingEditId = null;
     setEditingId(null);
     setDraft("");
-    props.onEndArrange();
+    if (opts?.discard) props.onEndArrange({ discard: true });
+    else props.onEndArrange();
     if (restore) restoreRow(id);
   };
 
@@ -118,10 +121,18 @@ export function QueuePopover(props: Props) {
 
   const startEdit = (item: QueueItem) => {
     if (props.sending) return;
-    if (editingId() === item.id) return;
+    if (editingId() === item.id) {
+      pendingEditId = null;
+      return;
+    }
+    if (editingId() != null && savingEditSeq === editSeq) {
+      pendingEditId = item.id;
+      return;
+    }
     closeEdit();
     editSeq += 1;
     savingEditSeq = null;
+    pendingEditId = null;
     setDraft(item.text);
     setEditingId(item.id);
     props.onBeginArrange();
@@ -139,13 +150,31 @@ export function QueuePopover(props: Props) {
   ) => {
     if (result && typeof (result as Promise<boolean | void>).then === "function") {
       savingEditSeq = seq;
-      void (result as Promise<boolean | void>).then((ok) => {
-        if (savingEditSeq === seq) savingEditSeq = null;
-        if (ok === false) return;
-        if (editingId() !== itemId || editSeq !== seq) return;
-        if (draftText.trim() !== savedValue) return;
-        closeEdit();
-      });
+      void (result as Promise<boolean | void>).then(
+        (ok) => {
+          if (savingEditSeq === seq) savingEditSeq = null;
+          if (ok === false) {
+            if (editSeq === seq) pendingEditId = null;
+            return;
+          }
+          if (editingId() !== itemId || editSeq !== seq) return;
+          if (draftText.trim() !== savedValue) {
+            pendingEditId = null;
+            return;
+          }
+          const nextId = pendingEditId;
+          pendingEditId = null;
+          closeEdit();
+          if (nextId) {
+            const nextItem = props.items.find((it) => it.id === nextId);
+            if (nextItem) startEdit(nextItem);
+          }
+        },
+        () => {
+          if (savingEditSeq === seq) savingEditSeq = null;
+          if (editSeq === seq) pendingEditId = null;
+        },
+      );
       return;
     }
     closeEdit();
@@ -392,7 +421,7 @@ export function QueuePopover(props: Props) {
                                 saveEdit(item());
                               } else if (e.key === "Escape") {
                                 e.preventDefault();
-                                closeEdit();
+                                closeEdit({ discard: true });
                               }
                             }}
                             onBlur={() => saveEdit(item())}

@@ -26,7 +26,7 @@ export type QueueController = {
   arranging: Accessor<boolean>;
   /** Preserves an explicit pause across arrangement holds. */
   beginArrange: () => void;
-  endArrange: () => void;
+  endArrange: (opts?: { discard?: boolean }) => void;
   /** Sets the persistent pause state. */
   setPaused: (paused: boolean) => void;
   fireNow: (itemId: string) => void;
@@ -216,14 +216,17 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     }
   };
 
-  const endArrange = () => {
+  const endArrange = (opts?: { discard?: boolean }) => {
     if (arrangeDepth === 0) return;
     arrangeDepth -= 1;
     if (arrangeDepth > 0) return;
     setArranging(false);
     const cycle = activeArrange;
     activeArrange = undefined;
-    if (cycle) releaseArrangeCycle(cycle);
+    if (cycle) {
+      if (opts?.discard) cycle.mutationFailed = false;
+      releaseArrangeCycle(cycle);
+    }
   };
 
   // Release transient holds when the card unmounts.
@@ -246,6 +249,9 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       // Do not silently replay an edit queued before the cycle's initial hold failed;
       // an explicit retry after the conflict settles runs against the refreshed revision.
       shouldRun: () => !targetCycle || startedAfterHoldFailure || !targetCycle.holdFailed,
+      onSuccess: () => {
+        if (targetCycle) targetCycle.mutationFailed = false;
+      },
       onFailure: () => {
         if (targetCycle) targetCycle.mutationFailed = true;
       },

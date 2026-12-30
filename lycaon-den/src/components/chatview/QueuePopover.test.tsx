@@ -485,4 +485,59 @@ describe("QueuePopover", () => {
     expect(screen.queryByTestId("queue-edit-input")).toBeNull();
     expect(h.onEndArrange).toHaveBeenCalledOnce();
   });
+
+  it("keeps the first editor open when switching rows during a save, staying open on failure or rejection and switching on success", async () => {
+    let settle!: (ok: boolean) => void;
+    let rejectSave!: (err: Error) => void;
+    let mode: "resolve" | "reject" = "reject";
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve, reject) => {
+      settle = resolve;
+      rejectSave = reject;
+    }));
+    render(() => (
+      <QueuePopover items={[item("a", "first"), item("b", "second")]} running={false} paused={false} {...h} />
+    ));
+
+    // Start editing row A and submit an async save.
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input.value = "first edited";
+    fireEvent.input(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(h.onUpdate).toHaveBeenCalledWith("a", "first edited");
+
+    // Click Edit on row B while row A's save is still in flight -> row A stays open.
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first edited");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    // Rejecting the save promise counts as a failure: row A stays open with its text.
+    if (mode === "reject") {
+      rejectSave(new Error("network down"));
+      mode = "resolve";
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first edited");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    // Retry row A and click Edit on row B again; this time save returns false -> still stays on row A.
+    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
+    settle(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first edited");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    // Retry row A and click Edit on row B again; save succeeds -> closes row A and opens row B.
+    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
+    settle(true);
+    await waitFor(() =>
+      expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("second"),
+    );
+    expect(h.onEndArrange).toHaveBeenCalledOnce();
+  });
 });
