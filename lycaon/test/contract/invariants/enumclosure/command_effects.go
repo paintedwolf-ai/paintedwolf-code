@@ -20,6 +20,17 @@ var commandEffectClassesRule = invariants.Invariant{
 		invariants.Func("internal/toolcontract", "AllCommandEffects"),
 	},
 	Check: func(r *invariants.Run) {
+		catalog, err := toolcontract.LanguageV1()
+		r.Must(err)
+		r.Expect(len(catalog.Commands), "commands to bind")
+		spec := catalog.Commands[0]
+		def, err := toolcontract.CatalogCommandOperation(spec, catalog.Language.Limits)
+		r.Must(err)
+		call := toolcontract.OperationInvocation{
+			Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"},
+			ActorID: "actor", SessionID: "s", Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+			SourceUnitID: "source", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest(),
+		}
 		all := toolcontract.AllCommandEffects()
 		seen := map[toolcontract.CommandEffects]string{}
 		for value, c := range stringEnumValues(r, "internal/toolcontract", "CommandEffectClass") {
@@ -34,6 +45,11 @@ var commandEffectClassesRule = invariants.Invariant{
 				r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s and %s share one bit", name, other)
 			}
 			seen[set] = name
+			// Catalog help adds no effects of its own apart from reading.
+			bound, err := toolcontract.BindHelp(def, call, spec.Name, &set)
+			if err != nil || bound.Effects() != set {
+				r.ReportAt(c.Pos(), invariants.ID{Call: "bind", Finding: "child", Key: name}, "binding child effect %s produced %v: %v", name, bound.Effects(), err)
+			}
 			if !all.Allows(set) || (all &^ set).Allows(all) {
 				r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s is not an effect of its own in the full set", name)
 			}
