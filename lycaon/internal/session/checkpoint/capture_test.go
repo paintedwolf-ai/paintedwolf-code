@@ -267,3 +267,21 @@ func TestCheckpointIncompleteMarkSurvivesRestartAfterWriteFailure(t *testing.T) 
 		t.Fatal("incomplete checkpoint lost its truncated mark across restart")
 	}
 }
+
+func TestCheckpointIncompleteMarkSurvivesRestartWhenContextCanceled(t *testing.T) {
+	t.Parallel()
+	store, dir := newTestCheckpointStore(t)
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	capture.MarkIncomplete(canceled, store, "session")
+
+	restartedStore := New(store.stateRoot, dir, store.references)
+	manifest, err := restartedStore.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load after canceled mark and restart", err)
+	if !manifest.Truncated {
+		t.Fatal("incomplete checkpoint lost its truncated mark after canceled context and restart")
+	}
+}

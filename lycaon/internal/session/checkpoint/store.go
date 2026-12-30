@@ -319,7 +319,9 @@ func (s *Store) truncatedMarkerPath(sessionID, anchorMessageID string) (string, 
 	return filepath.Join(dir, truncatedMarkerFile), true
 }
 
-func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
+// PersistTruncatedMarker writes an on-disk incomplete marker so the checkpoint
+// stays marked truncated across a restart even if reference persistence fails.
+func (s *Store) PersistTruncatedMarker(sessionID, anchorMessageID string) {
 	if s == nil {
 		return
 	}
@@ -327,8 +329,13 @@ func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
 	if !ok {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), checkpointDirPerm)
-	_ = os.WriteFile(path, []byte("1\n"), 0o600)
+	if err := os.MkdirAll(filepath.Dir(path), checkpointDirPerm); err != nil {
+		slog.Warn("create checkpoint truncated marker dir", "session_id", sessionID, "anchor_message_id", anchorMessageID, "err", err)
+		return
+	}
+	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+		slog.Warn("write checkpoint truncated marker", "session_id", sessionID, "anchor_message_id", anchorMessageID, "err", err)
+	}
 }
 
 func (s *Store) hasTruncatedMarker(sessionID, anchorMessageID string) bool {
@@ -340,7 +347,10 @@ func (s *Store) hasTruncatedMarker(sessionID, anchorMessageID string) bool {
 		return false
 	}
 	_, err := os.Stat(path)
-	return err == nil
+	if err == nil {
+		return true
+	}
+	return !os.IsNotExist(err)
 }
 
 func (s *Store) clearTruncatedMarker(sessionID, anchorMessageID string) {
@@ -365,7 +375,7 @@ func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID st
 	man, err := s.Load(ctx, sessionID, anchorMessageID)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.persistTruncatedMarker(sessionID, anchorMessageID)
+			s.PersistTruncatedMarker(sessionID, anchorMessageID)
 		}
 		return err
 	}
@@ -375,7 +385,7 @@ func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID st
 	man.Truncated = true
 	if err := s.write(ctx, man); err != nil {
 		if ctx.Err() == nil {
-			s.persistTruncatedMarker(sessionID, anchorMessageID)
+			s.PersistTruncatedMarker(sessionID, anchorMessageID)
 		}
 		return err
 	}
