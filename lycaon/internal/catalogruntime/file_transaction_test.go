@@ -161,3 +161,70 @@ func TestUpdateFileValidationFailureRepublishesPriorGeneration(t *testing.T) {
 		t.Fatalf("rollback body=%q published=%q calls=%d", body, published, publishCalls)
 	}
 }
+
+func TestUpdateFileRollbackKeepsLaterSave(t *testing.T) {
+	t.Run("later save during publish is preserved and reported", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "catalog.yaml")
+		testutil.FailErr(t, "seed catalog", os.WriteFile(target, []byte("before\n"), 0o600))
+		wantErr := errors.New("publish failed")
+		err := UpdateFile(t.Context(), FileUpdate{
+			LockRoot: dir,
+			Target:   target,
+			Mode:     0o600,
+			DirMode:  0o700,
+			Apply: func() error {
+				_, err := fseffect.Replace(fseffect.ReplaceRequest{
+					Location: fseffect.PathLocation(target),
+					Source:   bytes.NewReader([]byte("after\n")),
+					Mode:     0o600,
+					DirMode:  0o700,
+				})
+				return err
+			},
+			Publish: func() error {
+				testutil.FailErr(t, "external later save", os.WriteFile(target, []byte("later-save\n"), 0o600))
+				return wantErr
+			},
+		})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+		if !errors.Is(err, fseffect.ErrPredicateChanged) {
+			t.Fatalf("error = %v, want ErrPredicateChanged conflict", err)
+		}
+		body, readErr := os.ReadFile(target)
+		testutil.FailErr(t, "read catalog", readErr)
+		if string(body) != "later-save\n" {
+			t.Fatalf("rollback overwrote later save: got %q, want %q", body, "later-save\n")
+		}
+	})
+
+	t.Run("failed apply that wrote nothing keeps later save", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "catalog.yaml")
+		testutil.FailErr(t, "seed catalog", os.WriteFile(target, []byte("before\n"), 0o600))
+		applyErr := errors.New("apply refused before write")
+		err := UpdateFile(t.Context(), FileUpdate{
+			LockRoot: dir,
+			Target:   target,
+			Mode:     0o600,
+			DirMode:  0o700,
+			Apply: func() error {
+				testutil.FailErr(t, "external later save", os.WriteFile(target, []byte("later-save\n"), 0o600))
+				return applyErr
+			},
+		})
+		if !errors.Is(err, applyErr) {
+			t.Fatalf("error = %v, want %v", err, applyErr)
+		}
+		if !errors.Is(err, fseffect.ErrPredicateChanged) {
+			t.Fatalf("error = %v, want ErrPredicateChanged conflict", err)
+		}
+		body, readErr := os.ReadFile(target)
+		testutil.FailErr(t, "read catalog", readErr)
+		if string(body) != "later-save\n" {
+			t.Fatalf("rollback after unwritten apply overwrote later save: got %q, want %q", body, "later-save\n")
+		}
+	})
+}

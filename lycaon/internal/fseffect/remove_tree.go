@@ -30,6 +30,10 @@ type TreeRemoval struct {
 	// BeforeFirstUnlink runs after the first entry is verified, while it can
 	// still be restored. A failure stops removal with the tree intact.
 	BeforeFirstUnlink func() error
+	// VerifyBeforeUnlink, when supplied alongside Entries, runs for each entry
+	// (files, symlinks, and directories) after it is verified (and quarantined
+	// for leaves) and before it is unlinked.
+	VerifyBeforeUnlink func(rel string, entry TreeEntry) error
 }
 
 func (r *TreeRemoval) beforeUnlink() error {
