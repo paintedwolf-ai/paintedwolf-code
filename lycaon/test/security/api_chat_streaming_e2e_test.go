@@ -75,22 +75,7 @@ func TestChatStreamingTwoChannelE2E(t *testing.T) {
 	testutil.FailErr(t, "publish post-turn marker", hub.Publish(t.Context(), wire.EventTopicProject, events.PublishKey{Project: project.ID}, map[string]string{
 		"marker": markerID,
 	}))
-	collected := map[string][]wire.EventEnvelope{}
-	for {
-		select {
-		case env, ok := <-hubEvents:
-			if !ok {
-				t.Fatal("project hub stream closed before post-turn marker arrived")
-			}
-			collected[string(env.Topic)] = append(collected[string(env.Topic)], env)
-			if env.Topic == wire.EventTopicProject && strings.Contains(string(env.Data), markerID) {
-				goto drained
-			}
-		case <-t.Context().Done():
-			t.Fatalf("timed out waiting for post-turn marker on project hub (seen=%d topics)", len(collected))
-		}
-	}
-drained:
+	collected := collectHubUntil(t, hubEvents, markerID)
 	hubCancel()
 
 	sessionEnvelopes := collected[string(wire.EventTopicSession)]
@@ -276,24 +261,15 @@ func subscribeProjectEvents(t *testing.T, ctx context.Context, base, projectID s
 	return ch
 }
 
-// collectHubUntil groups envelopes until a predicate matches.
-func collectHubUntil(t *testing.T, ch <-chan wire.EventEnvelope, satisfied func(map[string]int) bool) map[string][]wire.EventEnvelope {
+// collectHubUntil groups envelopes through the post-turn marker.
+func collectHubUntil(t *testing.T, ch <-chan wire.EventEnvelope, markerID string) map[string][]wire.EventEnvelope {
 	t.Helper()
 	out := map[string][]wire.EventEnvelope{}
-	counts := map[string]int{}
 	for {
-		select {
-		case env, ok := <-ch:
-			if !ok {
-				return out
-			}
-			topic := string(env.Topic)
-			out[topic] = append(out[topic], env)
-			counts[topic]++
-			if satisfied(counts) {
-				return out
-			}
-		case <-t.Context().Done():
+		env := testutil.Receive(t, "receive project hub events through the post-turn marker", ch)
+		topic := string(env.Topic)
+		out[topic] = append(out[topic], env)
+		if env.Topic == wire.EventTopicProject && strings.Contains(string(env.Data), markerID) {
 			return out
 		}
 	}
