@@ -17,7 +17,7 @@ func StampArtifactID(content, artifactID string) string {
 	if !ok {
 		return stampArtifactIDLine(content, artifactID)
 	}
-	var root map[string]any
+	var root map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(payload), &root); err != nil {
 		quoted, qerr := json.Marshal(artifactID)
 		if qerr != nil {
