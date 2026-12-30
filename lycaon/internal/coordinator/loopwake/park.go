@@ -247,8 +247,8 @@ func (p *parkedProgram) acceptEvent(event parkedEvent) (bool, error) {
 	default:
 		p.closing = true
 		p.armed.Unlock()
-		_, err := p.finish(event)
-		return err == nil, err
+		won, err := p.finish(event)
+		return won, err
 	}
 }
 
@@ -285,8 +285,10 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		}
 		return won, nil
 	}
+	won := true
 	if store != nil {
-		if _, err := store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner); err != nil {
+		var err error
+		if won, err = store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner); err != nil {
 			slog.Warn("parked program's interrupted wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
 			p.armed.Lock()
 			p.unsettled, p.closing = &event.winner, false
@@ -295,10 +297,10 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		}
 	}
 	p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
-	if event.deliver {
+	if won && event.deliver {
 		p.loop.Deliveries.rememberEndedWait(p.sessionID, event.winner)
 	}
-	return false, nil
+	return won, nil
 }
 
 func (p *parkedProgram) lease() awaitstore.Lease {
@@ -382,17 +384,21 @@ func programWinner(programID string, outcome awaitstore.Outcome, report string) 
 // With deliver set, the session's next turn opens with that result. It reports
 // whether a parked program was live.
 func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionID string, deliver bool) bool {
+	accepted, _ := l.interruptParkedProgramResult(ctx, sessionID, deliver)
+	return accepted
+}
+
+func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, sessionID string, deliver bool) (bool, error) {
 	if l == nil {
-		return false
+		return false, nil
 	}
 	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
 	if !ok {
-		return false
+		return false, nil
 	}
-	accepted, _ := value.(*parkedProgram).acceptEvent(parkedEvent{
+	return value.(*parkedProgram).acceptEvent(parkedEvent{
 		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
 	})
-	return accepted
 }
 
 // WakeParkedWorker ends a parked worker's wait when its round holds an

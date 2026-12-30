@@ -189,11 +189,20 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				}
 				if phaseAdvancedWake(skipIn) && l.Policy != nil {
 					if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
+						if reason == api.WakeReasonLookupFailed {
+							l.Nudges.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
+							return true, true
+						}
 						pending.recordPolicySkip(reason)
 						return true, true
 					}
 				}
-				if l.interruptParkedProgram(ctx, sessionID, true) {
+				interrupted, err := l.interruptParkedProgramResult(ctx, sessionID, true)
+				if err != nil {
+					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+					return true, true
+				}
+				if interrupted {
 					// The wake proceeds; its turn receives the interrupted program's result.
 					return false, false
 				}
