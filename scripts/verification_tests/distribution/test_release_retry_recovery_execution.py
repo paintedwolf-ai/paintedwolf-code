@@ -1017,6 +1017,16 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
                         self.assertEqual(origin.objects, before)
+                for label, bad_marker in (
+                    ("format_version", {**pending, "format_version": 2}),
+                    ("extra_field", {**pending, "unexpected": True}),
+                ):
+                    with self.subTest(malformed_envelope=label):
+                        origin.objects[pending_key] = encoded(bad_marker)
+                        before = dict(origin.objects)
+                        with self.assertRaises(ValueError):
+                            repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                        self.assertEqual(origin.objects, before)
                 origin.objects[pending_key] = encoded(pending)
                 rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
                 repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
@@ -1024,6 +1034,49 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                 self.assertEqual(origin.current(pending_key)["state"], "completed")
                 self.assertEqual(origin.current(pending_key)["plan"]["operation"], "withdraw")
                 self._public_index_offers_version("rpm", origin, identity(empty), identity(offer))
+
+    def test_halt_refuses_corrupt_pending_marker_on_pre_current_abort_and_rereads_before_writes(self):
+        old_dir, offer_dir = self.work / "abort-old", self.work / "abort-offer"
+        old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                           self.inputs, old_dir, "preview", self.catalog, self.private,
+                                           rehearsal=True, package=PACKAGE)
+        offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                             self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        origin.fail_after_put = pending_key
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                      True, transport=origin)
+        origin.fail_after_put = None
+        pending = origin.current(pending_key)
+        self.assertEqual(pending["state"], "pending")
+
+        # Corrupt activation_sha256 or outer envelope must refuse in prepare with zero writes.
+        for label, bad_marker in (
+            ("activation_sha256", {**pending, "plan": {**pending["plan"], "activation_sha256": "0" * 64}}),
+            ("format_version", {**pending, "format_version": 2}),
+            ("extra_field", {**pending, "extra": 1}),
+        ):
+            with self.subTest(pre_current_corrupt=label):
+                origin.objects[pending_key] = encoded(bad_marker)
+                before = dict(origin.objects)
+                with self.assertRaises(ValueError):
+                    repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                self.assertEqual(origin.objects, before)
+
+        # Valid prepare followed by pending drift before apply must refuse before writing tombstones.
+        origin.objects[pending_key] = encoded(pending)
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        origin.objects[pending_key] = encoded({**pending, "plan": {**pending["plan"], "activation_sha256": "f" * 64}})
+        before_apply = dict(origin.objects)
+        with self.assertRaises(ValueError):
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.objects, before_apply)
 
     def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
         for family in ("deb", "rpm", "pacman"):
