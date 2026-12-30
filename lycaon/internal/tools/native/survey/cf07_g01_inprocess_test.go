@@ -228,6 +228,11 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 			if !inv.stale || inv.live {
 				t.Fatalf("instance %d stale_timeout expected stale=true live=false, got stale=%v live=%v", i, inv.stale, inv.live)
 			}
+			wantStale := maps.Clone(wantEntries)
+			wantStale["late_write.txt"] = 1
+			if got := inventoryPaths(t, inv); !maps.Equal(got, wantStale) {
+				t.Fatalf("instance %d stale_timeout inventory mismatch: got=%v want=%v", i, got, wantStale)
+			}
 			summary.StaleMarkedCount++
 		case "cold_warming":
 			if inv.live {
