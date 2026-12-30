@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -218,7 +219,7 @@ func extractAdmissionSignature(resp *portablepython.ToolResponse) []string {
 	}
 	seen := make(map[string]struct{})
 	for _, rec := range resp.AdmissionEvidence.Admissions() {
-		key := string(rec.Family) + ":" + rec.Operation + ":" + rec.Target.RelPath + ":" + string(rec.Decision)
+		key := string(rec.Family) + ":" + rec.Operation + ":" + rec.Target.RootID + ":" + rec.Target.RelPath + ":" + string(rec.Decision)
 		seen[key] = struct{}{}
 	}
 	out := make([]string, 0, len(seen))
@@ -305,11 +306,14 @@ func TestPY09_NativeVsWazeroWASIFileAndStreamParity(t *testing.T) {
 		}
 	}
 
-	// 3. Reached effects parity (admission families & targets).
+	// 3. Reached effects parity (admission families, operations, roots, paths, decisions).
 	nativeAdm := extractAdmissionSignature(nativeResp)
 	wazeroAdm := extractAdmissionSignature(wazeroResp)
 	if len(nativeAdm) == 0 {
 		t.Fatal("expected non-empty reached admission effects on native-aot")
+	}
+	if !slices.Equal(nativeAdm, wazeroAdm) {
+		t.Fatalf("admission signature mismatch between native-aot and %s:\nnative=%v\nwazero=%v", wazeroBackend, nativeAdm, wazeroAdm)
 	}
 	t.Logf("PY09 parity PASS (image=%s): native=%s vs %s=%s; stdout=%d bytes; settled_files=%d; admissions native=%d wazero=%d",
 		nativeSvc.RuntimeManifest().ImageID,

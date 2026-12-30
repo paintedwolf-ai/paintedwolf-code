@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -407,11 +408,12 @@ print("GROUP2_OK")
 		if out.JWTSub != "svc-worker" || out.JWTRole != "reader" || !out.JWTTamperedRejected {
 			t.Fatalf("PyJWT check failed: %+v", out)
 		}
+		emptyVal, hasEmptyVal := out.EnvValues["EMPTY_VAL"]
 		if out.EnvValues["APP_NAME"] != "portable-python" ||
 			out.EnvValues["API_PORT"] != "8443" ||
 			out.EnvValues["MULTILINE_BANNER"] != "line one\nline two\nline three" ||
 			out.EnvValues["QUOTED_COLON"] != "alpha:beta=gamma" ||
-			out.EnvValues["EMPTY_VAL"] != "" {
+			!hasEmptyVal || emptyVal != "" {
 			t.Fatalf("python-dotenv mismatch: %+v", out.EnvValues)
 		}
 	})
@@ -931,6 +933,9 @@ print("GROUP6_OK")
 		dec := xml.NewDecoder(bytes.NewReader(svgBytes))
 		var rootName string
 		var textContent []string
+		seriesValues := map[string][]string{}
+		var seriesStack []string
+		var inValueDesc bool
 		for {
 			tok, err := dec.Token()
 			if errors.Is(err, io.EOF) {
@@ -942,7 +947,11 @@ print("GROUP6_OK")
 				if rootName == "" {
 					rootName = v.Name.Local
 				}
+				var cls string
 				for _, attr := range v.Attr {
+					if attr.Name.Local == "class" {
+						cls = attr.Value
+					}
 					// XML namespaces (xmlns / xmlns:*) are identifiers, not fetched resources.
 					if attr.Name.Space == "xmlns" || attr.Name.Local == "xmlns" {
 						continue
@@ -952,10 +961,36 @@ print("GROUP6_OK")
 						t.Fatalf("pygal SVG contains external resource reference on <%s %s=%q>", v.Name.Local, attr.Name.Local, attr.Value)
 					}
 				}
+				if v.Name.Local == "g" {
+					cur := ""
+					for _, tokClass := range strings.Fields(cls) {
+						if strings.HasPrefix(tokClass, "serie-") {
+							cur = tokClass
+							break
+						}
+					}
+					seriesStack = append(seriesStack, cur)
+				} else if v.Name.Local == "desc" && slices.Contains(strings.Fields(cls), "value") {
+					inValueDesc = true
+				}
+			case xml.EndElement:
+				if v.Name.Local == "g" && len(seriesStack) > 0 {
+					seriesStack = seriesStack[:len(seriesStack)-1]
+				} else if v.Name.Local == "desc" {
+					inValueDesc = false
+				}
 			case xml.CharData:
 				txt := strings.TrimSpace(string(v))
 				if txt != "" {
 					textContent = append(textContent, txt)
+					if inValueDesc {
+						for i := len(seriesStack) - 1; i >= 0; i-- {
+							if seriesStack[i] != "" {
+								seriesValues[seriesStack[i]] = append(seriesValues[seriesStack[i]], txt)
+								break
+							}
+						}
+					}
 				}
 			}
 		}
@@ -967,6 +1002,12 @@ print("GROUP6_OK")
 			if !strings.Contains(joinedSVGText, want) {
 				t.Fatalf("pygal SVG missing expected label/series %q", want)
 			}
+		}
+		if !slices.Equal(seriesValues["serie-0"], []string{"12", "18", "24"}) {
+			t.Fatalf("pygal North (serie-0) values = %v, want [12 18 24]", seriesValues["serie-0"])
+		}
+		if !slices.Equal(seriesValues["serie-1"], []string{"9", "15", "21"}) {
+			t.Fatalf("pygal South (serie-1) values = %v, want [9 15 21]", seriesValues["serie-1"])
 		}
 	})
 
