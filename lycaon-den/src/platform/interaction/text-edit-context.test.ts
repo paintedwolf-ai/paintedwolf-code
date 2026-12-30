@@ -33,6 +33,9 @@ import {
 describe("text-edit-context", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    host.platform = null;
+    host.invoke.mockReset();
+    host.invoke.mockImplementation(async () => undefined);
     window.getSelection()?.removeAllRanges();
   });
 
@@ -308,6 +311,214 @@ describe("text-edit-context", () => {
       host.platform = null;
     }
   });
+
+  it.each(["macos", "linux"] as const)(
+    "pastes into a real CodeMirror editor on %s with and without a selection, and blocks stale edits",
+    async (platform) => {
+      host.platform = platform;
+      host.invoke.mockClear();
+      const hostEl = document.createElement("div");
+      const menuButton = document.createElement("button");
+      document.body.append(hostEl, menuButton);
+      const view = new EditorView({
+        parent: hostEl,
+        state: EditorState.create({
+          doc: "hello world",
+          selection: EditorSelection.range(0, 5),
+        }),
+      });
+
+      function dispatchNativeTextPaste(text: string): boolean {
+        const target = document.activeElement ?? document.body;
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", {
+          value: {
+            types: ["text/plain"],
+            getData: (type: string) => (type === "text/plain" ? text : ""),
+          },
+        });
+        return target.dispatchEvent(event);
+      }
+
+      try {
+        // With an active selection: restores selection and pastes into CodeMirror.
+        const withSelectionSnap = snapshotEditable(view.contentDOM);
+        menuButton.focus();
+        host.invoke.mockImplementationOnce(async () => {
+          dispatchNativeTextPaste("PASTED");
+        });
+        await pasteEditable(withSelectionSnap);
+        expect(host.invoke).toHaveBeenCalledWith("paste_into_focused_view");
+        expect(document.activeElement).toBe(view.contentDOM);
+        expect(view.state.doc.toString()).toBe("PASTED world");
+
+        // Without a selection (collapsed cursor): restores caret and inserts at cursor.
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: "hello world" },
+          selection: EditorSelection.cursor(6),
+        });
+        const cursorSnap = snapshotEditable(view.contentDOM);
+        menuButton.focus();
+        host.invoke.mockClear();
+        host.invoke.mockImplementationOnce(async () => {
+          dispatchNativeTextPaste("NEW ");
+        });
+        await pasteEditable(cursorSnap);
+        expect(host.invoke).toHaveBeenCalledWith("paste_into_focused_view");
+        expect(view.state.doc.toString()).toBe("hello NEW world");
+
+        // Stale document edit while native paste is in flight is still blocked.
+        view.dispatch({ selection: EditorSelection.cursor(0) });
+        const staleSnap = snapshotEditable(view.contentDOM);
+        menuButton.focus();
+        let resolveInvoke!: () => void;
+        let markStarted!: () => void;
+        const started = new Promise<void>((resolve) => { markStarted = resolve; });
+        host.invoke.mockImplementationOnce(
+          () => new Promise<undefined>((resolve) => {
+            resolveInvoke = () => resolve(undefined);
+            markStarted();
+          }),
+        );
+        const pending = pasteEditable(staleSnap);
+        await started;
+        view.dispatch({ changes: { from: 0, to: 0, insert: "!" } });
+        const allowed = dispatchNativeTextPaste("STALE");
+        resolveInvoke();
+        await pending;
+        expect(allowed).toBe(false);
+        expect(view.state.doc.toString()).toBe("!hello NEW world");
+      } finally {
+        view.destroy();
+        host.platform = null;
+      }
+    },
+  );
+
+  it.each(["macos", "linux"] as const)(
+    "allows keyboard paste in another field while native paste is in flight on %s",
+    async (platform) => {
+      host.platform = platform;
+      host.invoke.mockClear();
+      const first = document.createElement("textarea");
+      first.value = "first";
+      const second = document.createElement("textarea");
+      second.value = "second";
+      document.body.append(first, second);
+
+      let firstPastes = 0;
+      let secondPastes = 0;
+      first.addEventListener("paste", (event) => {
+        if (!event.defaultPrevented) firstPastes += 1;
+      });
+      second.addEventListener("paste", (event) => {
+        if (!event.defaultPrevented) secondPastes += 1;
+      });
+
+      try {
+        first.focus();
+        first.setSelectionRange(0, 5);
+        const snap = snapshotEditable(first);
+        let resolveInvoke!: () => void;
+        let markStarted!: () => void;
+        const started = new Promise<void>((resolve) => { markStarted = resolve; });
+        host.invoke.mockImplementationOnce(
+          () => new Promise<undefined>((resolve) => {
+            resolveInvoke = () => resolve(undefined);
+            markStarted();
+          }),
+        );
+
+        const pending = pasteEditable(snap);
+        await started;
+
+        second.focus();
+        second.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "v",
+            code: "KeyV",
+            metaKey: platform === "macos",
+            ctrlKey: platform === "linux",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        const keyboardAllowed = second.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        const misroutedAllowed = second.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+
+        resolveInvoke();
+        await pending;
+
+        expect(keyboardAllowed).toBe(true);
+        expect(misroutedAllowed).toBe(false);
+        expect(firstPastes).toBe(0);
+        expect(secondPastes).toBe(1);
+      } finally {
+        host.platform = null;
+      }
+    },
+  );
+
+  it.each(["macos", "linux"] as const)(
+    "releases the native paste guard on %s when the system call never returns",
+    async (platform) => {
+      vi.useFakeTimers();
+      host.platform = platform;
+      host.invoke.mockClear();
+      const first = document.createElement("textarea");
+      first.value = "first";
+      const second = document.createElement("textarea");
+      second.value = "second";
+      document.body.append(first, second);
+
+      let firstPastes = 0;
+      let secondPastes = 0;
+      first.addEventListener("paste", (event) => {
+        if (!event.defaultPrevented) firstPastes += 1;
+      });
+      second.addEventListener("paste", (event) => {
+        if (!event.defaultPrevented) secondPastes += 1;
+      });
+
+      try {
+        first.focus();
+        first.setSelectionRange(0, 5);
+        const snap = snapshotEditable(first);
+        host.invoke.mockImplementationOnce(() => new Promise<undefined>(() => {}));
+
+        void pasteEditable(snap);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(host.invoke).toHaveBeenCalledWith("paste_into_focused_view");
+
+        await vi.advanceTimersByTimeAsync(1_100);
+
+        second.focus();
+        const secondAllowed = second.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        first.focus();
+        const firstAllowed1 = first.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        const firstAllowed2 = first.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+
+        expect(secondAllowed).toBe(true);
+        expect(firstAllowed1).toBe(true);
+        expect(firstAllowed2).toBe(true);
+        expect(secondPastes).toBe(1);
+        expect(firstPastes).toBe(2);
+      } finally {
+        vi.useRealTimers();
+        host.platform = null;
+      }
+    },
+  );
 
   it("disables mutate paths on read-only inputs", async () => {
     const writeText = vi.fn(async () => undefined);
