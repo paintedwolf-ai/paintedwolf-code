@@ -189,7 +189,7 @@ func knownMissingPhase(err error) bool {
 // approval and gives no work out. It stays where it is.
 func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 	ctx := t.Context()
-	mgr, _, _, _ := testManager(t)
+	mgr, sessions, _, _ := testManager(t)
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"obligationtest@1.0.0": obligationTestManifest()})
 	wireTestObligation(t, mgr, &stubWorkflowObligation{status: api.WorkflowRunObligation{Kind: "scan", Status: api.ObligationStatusPending}})
 	started, err := startRun(ctx, mgr, "sess-1", "obligationtest", "1.0.0")
@@ -200,7 +200,8 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 	manifest, err := mgr.Resolver.ForRun(ctx, run)
 	testutil.FailErr(t, "read workflow", err)
 	run.CurrentPhase = "gone"
-	testutil.FailErr(t, "put the run into another phase", mgr.Store.State.Update(ctx, run))
+	_, err = sessions.DB().ExecContext(ctx, `UPDATE workflow_runs SET current_phase = 'gone' WHERE id = ?`, run.ID)
+	testutil.FailErr(t, "put the run into another phase", err)
 
 	for name, act := range map[string]func() error{
 		"gates without predicates": func() error {
@@ -208,9 +209,9 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 			return err
 		},
 		"advance": func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
-		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, ""); return err },
+		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, "", "expected-digest"); return err },
 		"awaits approval": func() error {
-			_, err := mgr.Approvals.currentPhaseHasHumanApproval(ctx, run)
+			_, err := mgr.Approvals.AwaitsHumanApproval(ctx, run, nil)
 			return err
 		},
 		"planned work": func() error { _, _, err := mgr.Fanout.WorkflowWork(ctx, "sess-1", "leg-1"); return err },
@@ -221,7 +222,7 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 		"open a turn":     func() error { return mgr.Policy.AssertSessionRunnable(ctx, "sess-1") },
 		"settled work":    func() error { return mgr.Obligations.RecordObligationTerminal(ctx, run.ID, "scan") },
 		"stored report":   func() error { _, err := mgr.Reports.RecoverReportDelivery(ctx, run); return err },
-		"entered phases":  func() error { _, err := mgr.Phases.ActivateInitial(ctx, run, manifest, "", false); return err },
+		"entered phases":  func() error { _, err := mgr.Phases.ActivateInitial(ctx, run, manifest, "", false, nil); return err },
 		"board read":      func() error { return mgr.Fanout.RecordBoardOrientReady(ctx, "sess-1", "board") },
 		"finished worker": func() error { return mgr.Fanout.RecordWorkerTerminalProof(ctx, "sess-1", "job-1", "ok") },
 	} {

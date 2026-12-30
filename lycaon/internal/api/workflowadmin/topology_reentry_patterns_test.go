@@ -880,7 +880,7 @@ func TestUpdateUnitOnClosedWorkerReturnsErrTopologyUnitNotFound(t *testing.T) {
 	testutil.FailErr(t, "close worker before UpdateUnit", err)
 
 	unit.Prompt = "updated prompt from InputFrom"
-	err = rt.UpdateUnit(ctx, batch.ID, *unit)
+	err = rt.UpdateUnit(ctx, "update-after-close", batch.ID, *unit)
 	if !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
 		t.Fatalf("UpdateUnit on closed worker err = %v, want errors.Is(ErrTopologyUnitNotFound)", err)
 	}
