@@ -123,13 +123,16 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]*dat
 		if !pinned {
 			_, pinned = added[e.Path]
 		}
+		if !e.IsDir && pinned {
+			return sourcecatalog.WalkContinue
+		}
 		step := sourcecatalog.WalkSkip
 		for _, sel := range complete {
 			if !sel.acceptsEntry(e) || v.admitEntry(sel, e) != sourcecatalog.WalkContinue {
 				continue
 			}
 			step = sourcecatalog.WalkContinue
-			if e.IsDir || pinned {
+			if e.IsDir {
 				break
 			}
 			taken, err := v.takes(ctx, sel, e.Path)
