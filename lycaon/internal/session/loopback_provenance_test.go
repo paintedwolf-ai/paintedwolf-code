@@ -98,7 +98,19 @@ func TestLoopbackOwnershipByLaunchLineage(t *testing.T) {
 	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindThisSession {
 		t.Fatalf("expected api.LoopbackHolderKindThisSession, got %+v", evidence.Holders)
 	}
-	owned, evidence = f.resolver(t.Context()).IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
+	f.sessions[4242] = "nested"
+	resolver := f.resolver(t.Context())
+	resolver.SetHostSources(brokerChats{err: errors.New("session unavailable")}, nil, nil)
+	owned, evidence = resolver.IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
+	if owned || evidence.Method != ProvenanceUnverified || len(evidence.Holders) != 1 || evidence.Holders[0].SessionID != "" {
+		t.Fatalf("unread worker chat: owned=%v evidence=%+v", owned, evidence)
+	}
+	resolver.SetHostSources(brokerChats{worker: &api.Session{ID: "nested", ParentSessionID: "worker", RootSessionID: "chat-1"}}, nil, nil)
+	owned, evidence = resolver.IsSessionOwned(ctx, "chat-1", "/workspace", 9999)
+	if !owned || evidence.Method != ProvenanceLineage {
+		t.Fatalf("worker in this chat: owned=%v evidence=%+v", owned, evidence)
+	}
+	owned, evidence = resolver.IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
 	if owned || evidence.Method != ProvenanceOtherSession {
 		t.Fatalf("another session's listener: owned=%v evidence=%+v", owned, evidence)
 	}

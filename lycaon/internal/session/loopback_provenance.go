@@ -581,9 +581,6 @@ func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context
 
 	if override != nil {
 		if meta, ok := override(ctx, sessionID, lineageID, ownerSubject); ok {
-			if meta.RootSessionID == "" {
-				meta.RootSessionID = meta.SessionID
-			}
 			return meta
 		}
 	}

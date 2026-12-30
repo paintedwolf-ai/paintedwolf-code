@@ -25,8 +25,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func staticCompactionConfig(context.Context, *api.Session) compaction.CompactionConfig {
-	return compaction.DefaultCompactionConfig()
+func staticCompactionConfig(context.Context, *api.Session) (compaction.CompactionConfig, error) {
+	return compaction.DefaultCompactionConfig(), nil
 }
 
 type recordingToolPolicy struct {
