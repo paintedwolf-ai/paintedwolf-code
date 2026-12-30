@@ -340,7 +340,9 @@ func AsToolReject(err error) *ToolReject {
 	}
 	var creation *hitl.CreationError
 	if errors.As(err, &creation) && creation != nil {
-		return &ToolReject{Code: policycode.ApprovalCreationUnavailable, Data: creation.Parent.Facts(), BeforeEffect: true}
+		data := creation.Parent.Facts()
+		data["creation_required"] = true
+		return &ToolReject{Code: policycode.SystemPathUnavailable, Data: data, BeforeEffect: true}
 	}
 	var coded interface{ RejectionCode() policycode.Code }
 	if errors.As(err, &coded) && coded != nil {

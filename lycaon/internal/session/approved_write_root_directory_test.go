@@ -289,8 +289,8 @@ func TestCreationRequiresAUsableParentBeforeAsking(t *testing.T) {
 			}
 			for where, cause := range map[string]error{"offers": offerErr, "compiler": compileErr, "broker": brokerErr} {
 				reject := toolrejection.AsToolReject(cause)
-				if !errors.Is(cause, osrefusal.ErrRefused) || reject == nil || reject.Code != policycode.ApprovalCreationUnavailable ||
-					reject.Data["path"] != parent || reject.Data["system_refusal_kind"] != string(osrefusal.KindFilePermissions) {
+				if !errors.Is(cause, osrefusal.ErrRefused) || reject == nil || reject.Code != policycode.SystemPathUnavailable ||
+					reject.Data["creation_required"] != true || reject.Data["path"] != parent || reject.Data["system_refusal_kind"] != string(osrefusal.KindFilePermissions) {
 					t.Fatalf("%s lost the reason for withholding approval: %v, %+v", where, cause, reject)
 				}
 			}

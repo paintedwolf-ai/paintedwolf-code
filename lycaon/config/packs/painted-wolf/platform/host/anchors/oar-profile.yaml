@@ -343,6 +343,9 @@ host_facts:
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.creation_required
+   type: bool
+   diagnostic: true
  - name: paintedwolf.refused_by_file_permissions
    type: bool
    diagnostic: true
