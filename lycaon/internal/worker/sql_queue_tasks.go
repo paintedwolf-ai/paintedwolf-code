@@ -40,6 +40,10 @@ func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, 
 	return r.store.ListPendingOutcomes(ctx)
 }
 
+func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
+	return r.store.GetPendingOutcome(ctx, jobID)
+}
+
 // ListBySession returns tasks for a project scoped to a coordinator session.
 func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	tasks, err := r.store.ListBySession(ctx, projectID, sessionID, status...)

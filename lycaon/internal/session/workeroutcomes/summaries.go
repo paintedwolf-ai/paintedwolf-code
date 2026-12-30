@@ -34,12 +34,16 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	in.JobID = strings.TrimSpace(in.JobID)
 	in.ChildSessionID = strings.TrimSpace(in.ChildSessionID)
 	in.AgentType = strings.TrimSpace(in.AgentType)
-	if in.JobID == "" || in.ChildSessionID == "" || in.AgentType == "" {
+	if in.JobID == "" || in.AgentType == "" {
 		return "", fmt.Errorf("worker summary identity required")
 	}
-	childMessages, err := m.transcriptStore.GetWorkerJobMessages(ctx, in.ChildSessionID, in.JobID)
-	if err != nil {
-		return "", fmt.Errorf("load worker summary transcript: %w", err)
+	var childMessages []api.Message
+	if in.ChildSessionID != "" {
+		var err error
+		childMessages, err = m.transcriptStore.GetWorkerJobMessages(ctx, in.ChildSessionID, in.JobID)
+		if err != nil {
+			return "", fmt.Errorf("load worker summary transcript: %w", err)
+		}
 	}
 	var task *api.WorkerTask
 	if strings.TrimSpace(in.JobID) != "" && m.tasks != nil {

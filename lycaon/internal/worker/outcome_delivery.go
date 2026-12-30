@@ -305,25 +305,34 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 	return result
 }
 
-// outcomeAlreadyDelivered re-checks under the parent outcome lock whether
-// jobID's outcome was already acknowledged by a concurrent delivery path.
-func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, tasks WorkerTasks, jobID string) (bool, error) {
-	if q == nil {
-		return false, nil
-	}
-	if reads, ok := tasks.(*TaskReads); ok && reads != nil && reads.store != nil {
-		return reads.store.HasOutcomeDelivery(ctx, jobID)
+type pendingOutcomeReader interface {
+	GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error)
+}
+
+type conditionalOutcomeMarker interface {
+	MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error)
+}
+
+// pendingOutcomeUnderLock re-reads the job's current undelivered outcome under
+// the parent outcome lock so delivery never acts on a stale listing snapshot.
+func pendingOutcomeUnderLock(ctx context.Context, tasks WorkerTasks, fallback api.WorkerTask) (PendingOutcome, bool, error) {
+	if reader, ok := tasks.(pendingOutcomeReader); ok && reader != nil {
+		return reader.GetPendingOutcome(ctx, fallback.ID)
 	}
 	pending, err := tasks.ListPendingOutcomes(ctx)
 	if err != nil {
-		return false, err
+		return PendingOutcome{}, false, err
 	}
 	for i := range pending {
-		if pending[i].ID == jobID {
-			return false, nil
+		if pending[i].ID == fallback.ID {
+			kind := OutcomeKindResult
+			if pending[i].Status == api.WorkerStatusHeld && pending[i].HoldReason == string(workerstate.HeldForDecision) {
+				kind = OutcomeKindDecision
+			}
+			return PendingOutcome{Task: pending[i], Kind: kind}, true, nil
 		}
 	}
-	return true, nil
+	return PendingOutcome{}, false, nil
 }
 
 // deliver projects and acknowledges a committed outcome.
@@ -340,43 +349,50 @@ func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) erro
 	if d.recorder == nil {
 		return errors.New("outcome recorder required")
 	}
-	delivered, err := outcomeAlreadyDelivered(ctx, d.queue, d.tasks, task.ID)
+	pending, ok, err := pendingOutcomeUnderLock(ctx, d.tasks, task)
 	if err != nil {
 		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
 	}
-	if delivered {
+	if !ok {
 		return nil
 	}
-	if task.Status == api.WorkerStatusHeld && task.HoldReason != string(workerstate.HeldForDecision) {
-		// Its question was answered after the job was listed: it has work left and no outcome.
-		return nil
-	}
-	switch task.Status {
+	current := pending.Task
+	switch current.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:
-		if err := d.recorder.OnWorkerComplete(ctx, task.ID, committedResult(task.Result)); err != nil {
-			return fmt.Errorf("deliver completion for %s: %w", task.ID, err)
+		if err := d.recorder.OnWorkerComplete(ctx, current.ID, committedResult(current.Result)); err != nil {
+			return fmt.Errorf("deliver completion for %s: %w", current.ID, err)
 		}
 	case api.WorkerStatusFailed:
-		if err := d.recorder.OnWorkerFailed(ctx, task.ID, errors.New(strings.TrimSpace(task.Error))); err != nil {
-			return fmt.Errorf("deliver failure for %s: %w", task.ID, err)
+		if err := d.recorder.OnWorkerFailed(ctx, current.ID, errors.New(strings.TrimSpace(current.Error))); err != nil {
+			return fmt.Errorf("deliver failure for %s: %w", current.ID, err)
 		}
 	case api.WorkerStatusCanceled:
 		result := api.WorkerResult{Status: string(api.WorkerSummaryStatusCanceled), Response: "canceled"}
-		if task.Result != nil {
-			result = *task.Result
+		if current.Result != nil {
+			result = *current.Result
 			result.Status = string(api.WorkerSummaryStatusCanceled)
 		}
-		if err := d.recorder.OnWorkerComplete(ctx, task.ID, result); err != nil {
-			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)
+		if err := d.recorder.OnWorkerComplete(ctx, current.ID, result); err != nil {
+			return fmt.Errorf("deliver cancellation for %s: %w", current.ID, err)
 		}
 	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting:
 		return nil
 	default:
-		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", task.ID, task.Status)
+		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", current.ID, current.Status)
 	}
-	if err := d.queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
-		return fmt.Errorf("acknowledge outcome for %s: %w", task.ID, err)
+	if marker, ok := d.queue.(conditionalOutcomeMarker); ok && marker != nil && pending.ID != "" {
+		marked, err := marker.MarkOutcomeDeliveredFor(ctx, current.ID, pending.Kind, pending.ID)
+		if err != nil {
+			return fmt.Errorf("acknowledge outcome for %s: %w", current.ID, err)
+		}
+		if !marked {
+			return nil
+		}
+	} else {
+		if err := d.queue.MarkOutcomeDelivered(ctx, current.ID); err != nil {
+			return fmt.Errorf("acknowledge outcome for %s: %w", current.ID, err)
+		}
 	}
-	d.recorder.OnOutcomeDelivered(ctx, task)
+	d.recorder.OnOutcomeDelivered(ctx, current)
 	return nil
 }

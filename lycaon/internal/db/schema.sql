@@ -2502,7 +2502,8 @@ CREATE TABLE IF NOT EXISTS worker_results (
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
     error TEXT NOT NULL DEFAULT '',
     failure_json TEXT CHECK (failure_json = '' OR json_valid(failure_json)),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_worker_results_created
@@ -2510,21 +2511,51 @@ CREATE INDEX IF NOT EXISTS idx_worker_results_created
 CREATE INDEX IF NOT EXISTS idx_worker_results_attempt
     ON worker_results(worker_attempt_id);
 
--- Outcome delivery is acknowledged after every recorder succeeds.
-CREATE TABLE IF NOT EXISTS worker_outcome_deliveries (
-    worker_job_id TEXT PRIMARY KEY REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    delivered_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS worker_decisions (
     child_session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
     decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    id TEXT NOT NULL DEFAULT '',
+    delivered_at TEXT
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_decisions_job
     ON worker_decisions(job_id);
+
+-- Current deliverable outcome of each terminal or decision-held worker job.
+-- Missing outcome rows keep outcome_id NULL so readers surface that job as damaged.
+CREATE VIEW IF NOT EXISTS worker_current_outcomes AS
+SELECT
+    wj.id AS worker_job_id,
+    wj.project_id,
+    COALESCE(wj.parent_session_id, '') AS parent_session_id,
+    'result' AS outcome_kind,
+    wr.id AS outcome_id,
+    wr.delivered_at AS delivered_at,
+    wj.completed_at,
+    wj.created_at
+FROM worker_jobs wj
+LEFT JOIN worker_results wr ON wr.worker_job_id = wj.id
+WHERE wj.status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+UNION ALL
+SELECT
+    wj.id AS worker_job_id,
+    wj.project_id,
+    COALESCE(wj.parent_session_id, '') AS parent_session_id,
+    'decision' AS outcome_kind,
+    wd.id AS outcome_id,
+    wd.delivered_at AS delivered_at,
+    wj.completed_at,
+    wj.created_at
+FROM worker_jobs wj
+LEFT JOIN worker_decisions wd ON wd.job_id = wj.id
+WHERE wj.status = 'held'
+  AND wj.hold_reason = 'decision';
 
 -- Inter-agent call path reservations.
 CREATE TABLE IF NOT EXISTS call_reservations (
@@ -6152,16 +6183,11 @@ BEGIN
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_deliveries_insert AFTER INSERT ON worker_outcome_deliveries
+CREATE TRIGGER worker_parent_gen_results_update AFTER UPDATE OF delivered_at ON worker_results
+WHEN OLD.delivered_at IS NOT NEW.delivered_at
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
-END;
-
-CREATE TRIGGER worker_parent_gen_deliveries_delete AFTER DELETE ON worker_outcome_deliveries
-BEGIN
-    UPDATE sessions SET worker_generation = worker_generation + 1
-    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = OLD.worker_job_id);
 END;
 
 CREATE TRIGGER worker_parent_gen_decisions_insert AFTER INSERT ON worker_decisions
@@ -6170,8 +6196,11 @@ BEGIN
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.job_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_decisions_update AFTER UPDATE OF job_id, decision_json ON worker_decisions
-WHEN OLD.job_id IS NOT NEW.job_id OR OLD.decision_json IS NOT NEW.decision_json
+CREATE TRIGGER worker_parent_gen_decisions_update AFTER UPDATE OF id, job_id, decision_json, delivered_at ON worker_decisions
+WHEN OLD.id IS NOT NEW.id
+  OR OLD.job_id IS NOT NEW.job_id
+  OR OLD.decision_json IS NOT NEW.decision_json
+  OR OLD.delivered_at IS NOT NEW.delivered_at
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.job_id);

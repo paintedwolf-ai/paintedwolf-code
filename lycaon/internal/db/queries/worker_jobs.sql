@@ -111,14 +111,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
     JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
     WHERE cur.job_id = worker_jobs.id
-      AND prev_job.status IN (
-          -- codegen:WorkerStatus.terminal:start
-          'complete', 'failed', 'canceled'
-          -- codegen:WorkerStatus.terminal:end
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM worker_outcome_deliveries delivery
-        WHERE delivery.worker_job_id = prev_job.id
+      AND EXISTS (
+        SELECT 1 FROM worker_current_outcomes o
+        WHERE o.worker_job_id = prev_job.id
+          AND o.outcome_kind = 'result'
+          AND o.delivered_at IS NULL
       )
   )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
@@ -185,14 +182,11 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
     JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
     JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
     WHERE cur.job_id = worker_jobs.id
-      AND prev_job.status IN (
-          -- codegen:WorkerStatus.terminal:start
-          'complete', 'failed', 'canceled'
-          -- codegen:WorkerStatus.terminal:end
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM worker_outcome_deliveries delivery
-        WHERE delivery.worker_job_id = prev_job.id
+      AND EXISTS (
+        SELECT 1 FROM worker_current_outcomes o
+        WHERE o.worker_job_id = prev_job.id
+          AND o.outcome_kind = 'result'
+          AND o.delivered_at IS NULL
       )
   )
   AND (CAST(sqlc.arg(max_running) AS INTEGER) <= 0 OR
@@ -510,39 +504,23 @@ WHERE status = 'running' AND lease_expires_at IS NOT NULL
 ORDER BY created_at, id;
 
 -- name: ListPendingWorkerOutcomeIDs :many
-SELECT id FROM worker_jobs
-WHERE (
-    status IN (
-        -- codegen:WorkerStatus.terminal:start
-        'complete', 'failed', 'canceled'
-        -- codegen:WorkerStatus.terminal:end
-    ) OR
-    hold_reason = 'decision'
-)
-  AND NOT EXISTS (
-    SELECT 1 FROM worker_outcome_deliveries delivery
-    WHERE delivery.worker_job_id = worker_jobs.id
-  )
-ORDER BY completed_at, created_at, id
+SELECT worker_job_id FROM worker_current_outcomes
+WHERE delivered_at IS NULL
+ORDER BY completed_at, created_at, worker_job_id
 LIMIT 256;
 
 -- name: ListPendingWorkerOutcomeIDsByParent :many
-SELECT id FROM worker_jobs
+SELECT worker_job_id FROM worker_current_outcomes
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
-  AND (
-    status IN (
-      -- codegen:WorkerStatus.terminal:start
-      'complete', 'failed', 'canceled'
-      -- codegen:WorkerStatus.terminal:end
-    ) OR
-    hold_reason = 'decision'
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM worker_outcome_deliveries delivery
-    WHERE delivery.worker_job_id = worker_jobs.id
-  )
-ORDER BY completed_at, created_at, id;
+  AND delivered_at IS NULL
+ORDER BY completed_at, created_at, worker_job_id;
+
+-- name: GetPendingWorkerOutcome :one
+SELECT worker_job_id, outcome_kind, outcome_id
+FROM worker_current_outcomes
+WHERE worker_job_id = ?
+  AND delivered_at IS NULL;
 
 -- name: ListPendingWorkerOverlayIDsByParent :many
 SELECT id FROM undecided_worker_overlays
@@ -557,17 +535,30 @@ ORDER BY created_at, id;
 
 -- name: HasWorkerOutcomeDelivery :one
 SELECT EXISTS(
-    SELECT 1 FROM worker_outcome_deliveries
+    SELECT 1 FROM worker_current_outcomes
     WHERE worker_job_id = ?
+      AND delivered_at IS NOT NULL
 );
 
--- name: MarkWorkerOutcomeDelivered :exec
-INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
-VALUES (?, ?)
-ON CONFLICT(worker_job_id) DO NOTHING;
+-- name: MarkWorkerResultDelivered :execrows
+UPDATE worker_results
+SET delivered_at = sqlc.arg(delivered_at)
+WHERE worker_job_id = sqlc.arg(worker_job_id)
+  AND id = sqlc.arg(outcome_id)
+  AND delivered_at IS NULL;
 
--- name: ClearWorkerOutcomeDelivery :exec
-DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?;
+-- name: MarkWorkerDecisionDelivered :execrows
+UPDATE worker_decisions
+SET delivered_at = sqlc.arg(delivered_at)
+WHERE job_id = sqlc.arg(worker_job_id)
+  AND id = sqlc.arg(outcome_id)
+  AND delivered_at IS NULL;
+
+-- name: MarkWorkerCurrentOutcomeDelivered :execrows
+UPDATE worker_results
+SET delivered_at = sqlc.arg(delivered_at)
+WHERE worker_job_id = sqlc.arg(worker_job_id)
+  AND delivered_at IS NULL;
 
 -- The ended rounds whose results say that their changes are still in this workspace.
 -- name: ListWorkerJobsWithChangesInWorkspace :many

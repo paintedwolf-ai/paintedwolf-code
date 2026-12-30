@@ -286,9 +286,6 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 			}
 			return nil, &DecisionStateError{JobID: jobID, Status: job.Status}
 		}
-		if err := queries.ClearWorkerOutcomeDelivery(ctx, jobID); err != nil {
-			return nil, err
-		}
 		if err := r.queue.store.jobs.EnqueueJobEventTx(ctx, tx, r.queue.store.outbox, jobID); err != nil {
 			return nil, err
 		}

@@ -123,12 +123,18 @@ func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID
 		return ""
 	}
 	jobID = strings.TrimSpace(jobID)
+	latest := ""
 	for _, tag := range tags {
-		if strings.TrimSpace(tag.WorkerID) == jobID {
-			return strings.TrimSpace(string(tag.Status))
+		if strings.TrimSpace(tag.WorkerID) != jobID {
+			continue
 		}
+		st := strings.TrimSpace(string(tag.Status))
+		if st == "" || st == string(api.WorkerSummaryStatusNeedsDecision) {
+			continue
+		}
+		latest = st
 	}
-	return ""
+	return latest
 }
 
 // EnvelopeForTerminal builds terminal worker identity and digest references;

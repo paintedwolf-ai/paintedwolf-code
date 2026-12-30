@@ -87,10 +87,10 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	testutil.FailErr(t, "insert worker_results", err)
 	gen = assertGenBumped(t, "worker_results INSERT", gen, readParentGen(t, ctx, store, "parent-1"))
 
-	// 7. Outcome delivery consume (worker_outcome_deliveries INSERT).
-	_, err = store.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries(worker_job_id, delivered_at) VALUES('j1', ?)`, now)
-	testutil.FailErr(t, "insert worker_outcome_deliveries", err)
-	gen = assertGenBumped(t, "worker_outcome_deliveries INSERT", gen, readParentGen(t, ctx, store, "parent-1"))
+	// 7. Outcome delivery consume (worker_results UPDATE delivered_at).
+	_, err = store.ExecContext(ctx, `UPDATE worker_results SET delivered_at = ? WHERE worker_job_id = 'j1'`, now)
+	testutil.FailErr(t, "update worker_results delivered_at", err)
+	gen = assertGenBumped(t, "worker_results delivered_at UPDATE", gen, readParentGen(t, ctx, store, "parent-1"))
 
 	// 8. What settlement records about a round, then settlement itself.
 	for _, change := range []struct{ label, query string }{

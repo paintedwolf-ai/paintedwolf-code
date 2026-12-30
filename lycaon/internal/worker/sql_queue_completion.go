@@ -359,3 +359,16 @@ func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 	q.NotifyRunnable()
 	return nil
 }
+
+// MarkOutcomeDeliveredFor records that one specific outcome reached its
+// coordinator, returning false if the outcome was already delivered or replaced.
+func (q *SQLQueue) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error) {
+	marked, err := q.store.MarkOutcomeDeliveredFor(ctx, jobID, kind, outcomeID)
+	if err != nil {
+		return false, err
+	}
+	if marked {
+		q.NotifyRunnable()
+	}
+	return marked, nil
+}

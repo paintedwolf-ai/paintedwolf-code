@@ -37,10 +37,8 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 		testutil.FailErr(t, "commit job", err)
 		_, err = database.ExecContext(ctx, `INSERT INTO worker_attempts(id,worker_job_id,attempt,claim_token,status,started_at) VALUES(?,?,?,?,'succeeded',CURRENT_TIMESTAMP)`, attemptID, ref.JobID, ref.Attempt, uuid.NewString())
 		testutil.FailErr(t, "claim", err)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, ref.ResultID, ref.JobID, attemptID)
+		_, err = database.ExecContext(ctx, `INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at,delivered_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, ref.ResultID, ref.JobID, attemptID)
 		testutil.FailErr(t, "commit result", err)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries(worker_job_id,delivered_at) VALUES(?,CURRENT_TIMESTAMP)`, ref.JobID)
-		testutil.FailErr(t, "record producer delivery", err)
 		workers = append(workers, workeroutcomes.WorkerReading{UnaccountedJobs: []string{ref.JobID}})
 		results = append(results, ref)
 		want[awaitstore.WorkerClaim{JobID: ref.JobID, Attempt: ref.Attempt}] = struct{}{}

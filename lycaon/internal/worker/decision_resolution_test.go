@@ -142,7 +142,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	}
 	var delivered int
 	testutil.FailErr(t, "count stale checkpoint deliveries", database.QueryRowContext(
-		t.Context(), `SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = 'job-1'`,
+		t.Context(), `SELECT COUNT(*) FROM worker_current_outcomes WHERE worker_job_id = 'job-1' AND delivered_at IS NOT NULL`,
 	).Scan(&delivered))
 	if delivered != 0 {
 		t.Fatalf("stale checkpoint deliveries = %d want 0", delivered)
