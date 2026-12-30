@@ -250,6 +250,22 @@ describe("removing a folder", () => {
     expect(f.upsert).toHaveBeenCalledOnce();
   });
 
+  it("remembers which files the person saw when recovering a forced removal", async () => {
+    const f = folders();
+    seams.remove.mockResolvedValueOnce(busyFolder({ overlays: 1, merged_files: ["asked.txt"] }))
+      .mockRejectedValueOnce(new Error("offline"));
+    seams.lookup.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(folderRemoval({ merged_files: ["asked.txt", "later.txt"] }));
+    await expect(f.remove()).rejects.toMatchObject({ kind: "folder_removal_unconfirmed" });
+    await f.remove();
+    expect(f.requests().map(({ force }) => force)).toEqual([false, true]);
+    expect(f.questions()[0]).toContain("asked.txt");
+    expect(seams.notify).toHaveBeenCalledOnce();
+    expect(seams.notify.mock.calls[0]?.[0].message).toContain("later.txt");
+    expect(seams.notify.mock.calls[0]?.[0].message).not.toContain("asked.txt");
+    expect(f.upsert).toHaveBeenCalledOnce();
+  });
+
   it("asks anew when the host never got a forced removal", async () => {
     const f = folders();
     const unknown = new LycaonApiError("Project removal operation not found.", 404, "project_removal_not_found");
