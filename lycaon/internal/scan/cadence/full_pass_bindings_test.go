@@ -278,3 +278,37 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 		t.Fatalf("entry 1 passes after reentry = %+v, want only %s", entry1After, passes[0].ID)
 	}
 }
+
+func TestEnqueueBindsFullPassRequestersAtomically(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "atomic-pass-bind.db")
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run-atomic", "sess-atomic", testdbseed.DefaultProjectID)
+	store := scanbase.NewSQLStore(sqlDB)
+	canonical := t.TempDir()
+	now := newTestClock().Now()
+	const passID = "pass-atomic-1"
+	testutil.FailErr(t, "insert pass", store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+		ID: passID, CanonicalPath: canonical, Scanners: []string{"lycaon-sast"},
+		Trigger: api.ScanTriggerManual, RequestedAt: now,
+	}))
+	testutil.FailErr(t, "bind pass requester", store.FullPasses.BindFullPassRequester(t.Context(), passID, scanbase.FullScanContext{
+		SessionID: "sess-atomic", WorkflowRunID: "run-atomic",
+	}))
+
+	// Insert the scan for passID WITHOUT calling BindFullPassScan afterwards.
+	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
+		ID: "scan-atomic-1", CanonicalPath: canonical, ScannerID: "lycaon-sast",
+		Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status:     api.CodeScanStatusPending, CreatedAt: now, AssessmentID: passID,
+	}, nil, ""))
+
+	bySession, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
+	testutil.FailErr(t, "ListBySessionID", err)
+	if len(bySession) != 1 || bySession[0].ID != "scan-atomic-1" {
+		t.Fatalf("session scans = %+v, want [scan-atomic-1] bound atomically on insert", bySession)
+	}
+	byWorkflow, err := store.Reads.ListByWorkflowRunID(t.Context(), "run-atomic")
+	testutil.FailErr(t, "ListByWorkflowRunID", err)
+	if len(byWorkflow) != 1 || byWorkflow[0].ID != "scan-atomic-1" {
+		t.Fatalf("workflow scans = %+v, want [scan-atomic-1] bound atomically on insert", byWorkflow)
+	}
+}

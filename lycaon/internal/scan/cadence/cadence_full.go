@@ -194,9 +194,13 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 		if len(anyCovered) == 0 {
 			return "", "", fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, bind.Categories)
 		}
-		setRootCoverage(validatedRoots, canonical, members, primaryCovered, anyCovered)
+		wantedCategories := make(map[api.ScanCategory]bool, len(bind.Categories))
+		for _, c := range bind.Categories {
+			wantedCategories[c] = true
+		}
+		setRootCoverage(validatedRoots, canonical, members, primaryCovered, wantedCategories)
 		for _, extra := range additional {
-			setRootCoverage(validatedRoots, extra.path, extra.scanners, extra.covered, anyCovered)
+			setRootCoverage(validatedRoots, extra.path, extra.scanners, extra.covered, wantedCategories)
 		}
 	} else {
 		setRootScanners(validatedRoots, canonical, members)

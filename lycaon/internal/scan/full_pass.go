@@ -517,29 +517,9 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 
 func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID string) error {
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		sessions, err := qtx.ListFullPassSessions(ctx, passID)
+		changed, err := bindFullPassRequestersTx(ctx, qtx, passID, scanID, time.Now().UTC())
 		if err != nil {
 			return err
-		}
-		workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, passID)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		changed := false
-		for _, sessionID := range sessions {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", "", sessionID, now)
-			if err != nil {
-				return err
-			}
-			changed = changed || bound
-		}
-		for _, workflowRunID := range workflowRuns {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", workflowRunID, "", now)
-			if err != nil {
-				return err
-			}
-			changed = changed || bound
 		}
 		if !changed {
 			return nil

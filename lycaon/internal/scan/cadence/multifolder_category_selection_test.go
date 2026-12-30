@@ -216,3 +216,28 @@ func TestExplicitScannerListStaysExact(t *testing.T) {
 		t.Fatalf("explicit RequestFull err = %v, want ErrInvalidScanEngineSelection for sast-a", err)
 	}
 }
+
+func TestRequestedCategoryUncoveredAcrossAllFoldersIsNamedOnEveryRoot(t *testing.T) {
+	f, _ := newPerFolderCategoryFixture(t, map[string][]string{
+		"A": {"sast-a"},
+		"B": {"sast-b"},
+	})
+	pass, err := f.svc.RequestFull(t.Context(), f.dirA, nil, api.ScanTriggerManual, scanbase.FullScanContext{
+		SessionID:           "sess-a",
+		ProjectID:           "proj-two",
+		AdditionalRootPaths: []string{f.dirB},
+		Categories:          []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecret},
+	})
+	testutil.FailErr(t, "RequestFull sast+secret", err)
+	rec, err := f.store.FullPasses.PassRecord(t.Context(), pass.ID)
+	testutil.FailErr(t, "PassRecord", err)
+	for _, path := range []string{f.pathA, f.pathB} {
+		root, ok := scanbase.FrozenRootAt(rec.RequiredRoots, path)
+		if !ok {
+			t.Fatalf("missing frozen root for %s", path)
+		}
+		if len(root.MissingCategories) != 1 || root.MissingCategories[0] != api.ScanCategorySecret {
+			t.Fatalf("root %s MissingCategories = %+v, want [secret]", root.RootID, root.MissingCategories)
+		}
+	}
+}

@@ -122,6 +122,14 @@ func (s *FindingStore) FixedFindingsSince(ctx context.Context, canonicalPath, sc
 	return out, nil
 }
 
+// FixedFindingsSince returns findings fixed by the series at or after since.
+func (s *ReadStore) FixedFindingsSince(ctx context.Context, canonicalPath, scannerID string, since time.Time) ([]api.SecurityFinding, error) {
+	if s == nil {
+		return nil, nil
+	}
+	return (&FindingStore{tx: s.tx}).FixedFindingsSince(ctx, canonicalPath, scannerID, since)
+}
+
 func attachFindingHistory(ctx context.Context, q *db.Queries, canonicalPath, scannerID string, findings []api.SecurityFinding) error {
 	if len(findings) == 0 || strings.TrimSpace(scannerID) == "" {
 		return nil

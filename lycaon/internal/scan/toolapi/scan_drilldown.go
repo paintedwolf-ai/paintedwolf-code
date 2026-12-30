@@ -54,12 +54,17 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 		return "", err
 	}
 	limit := drilldownIntArg(args, "limit", 20)
-	scans, err := coord.List(ctx, []string{projectDir}, limit)
+	if limit <= 0 {
+		limit = 20
+	}
+	scans, err := coord.List(ctx, []string{projectDir}, limit+1)
 	if err != nil {
 		return "", err
 	}
+	truncated := false
 	if scope.Enforced {
-		visible := make([]api.CodeScan, 0, len(scans))
+		rawHasMore := len(scans) > limit
+		visible := make([]api.CodeScan, 0, min(len(scans), limit))
 		for _, sc := range scans {
 			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
 			if err != nil {
@@ -67,6 +72,10 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 			}
 			if !allowed {
 				continue
+			}
+			if len(visible) == limit {
+				truncated = true
+				break
 			}
 			fullRec, err := coord.Get(ctx, sc.ID)
 			if err != nil {
@@ -78,9 +87,17 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 			narrowed, _, _ := scope.NarrowScan(sc, folder)
 			visible = append(visible, narrowed)
 		}
+		if rawHasMore && !truncated {
+			truncated = true
+		}
 		scans = visible
+	} else if len(scans) > limit {
+		truncated = true
+		scans = scans[:limit]
 	}
-	return marshalDrilldownJSON(NewListScansResponse(ctx, scans))
+	resp := NewListScansResponse(ctx, scans)
+	resp.Truncated = truncated
+	return marshalDrilldownJSON(resp)
 }
 
 func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
@@ -159,8 +176,12 @@ func stateFindings(tctx tools.ToolContext, scan api.CodeScan) {
 		return
 	}
 	levels := scan.FindingsByLevel
+	count := scan.FindingsCount
+	if scan.FindingsStored != nil {
+		count = *scan.FindingsStored
+	}
 	tctx.Effects.Out.StateCardFact(api.ActionFact{
-		Kind: api.ActionFactFound, Count: scan.FindingsCount, Noun: "findings",
+		Kind: api.ActionFactFound, Count: count, Noun: "findings",
 		High:   levels[string(api.FindingLevelCritical)] + levels[string(api.FindingLevelHigh)],
 		Medium: levels[string(api.FindingLevelMedium)],
 		Low:    levels[string(api.FindingLevelLow)],
@@ -280,6 +301,11 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		if err != nil {
 			return "", scanbase.MapDrilldownReject(err, rejectFmt)
 		}
+		fixed, err := v.fixedFindingsForRecords(ctx, []*api.CodeScan{rec}, []scanfindings.InventoryScope{folder}, true, req)
+		if err != nil {
+			return "", scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		resp.FixedFindings = fixed
 		return marshalDrilldownJSON(resp)
 	}
 	resp, err := coord.Query(ctx, req)
@@ -376,7 +402,9 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 	if err != nil {
 		return nil, err
 	}
+	var recordFolders []scanfindings.InventoryScope
 	if scope.Enforced {
+		recordFolders = make([]scanfindings.InventoryScope, len(records))
 		for i, rec := range records {
 			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
 			if err != nil {
@@ -385,6 +413,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 			if !allowed {
 				return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": rec.ID}}
 			}
+			recordFolders[i] = folder
 			narrowed, _, _ := scope.NarrowScan(*rec, folder)
 			records[i] = &narrowed
 		}
@@ -400,6 +429,11 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 	packID := scanPackIdentity(scanIDs)
 	req.ScanID = packID
 
+	fixed, err := v.fixedFindingsForRecords(ctx, records, recordFolders, scope.Enforced, req)
+	if err != nil {
+		return nil, err
+	}
+
 	var allTagged []ScanPackFinding
 	for _, folder := range folders {
 		for _, f := range scanbase.FilterAndDedupeFindings(folder.Findings, req) {
@@ -412,20 +446,69 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 	}
 	if len(allTagged) == 0 {
 		return &ScanPackQueryResponse{
-			ScanID:     packID,
-			Guidance:   []ScanPackGuidance{},
-			TotalMatch: 0,
+			ScanID:        packID,
+			Guidance:      []ScanPackGuidance{},
+			TotalMatch:    0,
+			FixedFindings: fixed,
 		}, nil
 	}
 	page := allTagged[start:end]
 	return &ScanPackQueryResponse{
-		ScanID:     packID,
-		Findings:   page,
-		Guidance:   guidanceForTaggedFindings(folders, page),
-		TotalMatch: len(allTagged),
-		Truncated:  truncated,
-		NextCursor: nextCursor,
+		ScanID:        packID,
+		Findings:      page,
+		Guidance:      guidanceForTaggedFindings(folders, page),
+		TotalMatch:    len(allTagged),
+		Truncated:     truncated,
+		NextCursor:    nextCursor,
+		FixedFindings: fixed,
 	}, nil
+}
+
+func (v ResultViews) fixedFindingsForRecords(
+	ctx context.Context,
+	records []*api.CodeScan,
+	recordFolders []scanfindings.InventoryScope,
+	enforced bool,
+	req scanbase.QueryRequest,
+) ([]api.SecurityFinding, error) {
+	if req.FixedSince == nil || v.Reads == nil {
+		return nil, nil
+	}
+	type seriesKey struct {
+		path      string
+		scannerID string
+	}
+	seenSeries := make(map[seriesKey]bool, len(records))
+	seenFingerprints := make(map[string]bool)
+	var out []api.SecurityFinding
+	for i, rec := range records {
+		if rec == nil || rec.CanonicalPath == "" || rec.ScannerID == "" {
+			continue
+		}
+		key := seriesKey{path: rec.CanonicalPath, scannerID: rec.ScannerID}
+		if seenSeries[key] {
+			continue
+		}
+		seenSeries[key] = true
+		fixed, err := v.Reads.FixedFindingsSince(ctx, rec.CanonicalPath, rec.ScannerID, *req.FixedSince)
+		if err != nil {
+			return nil, err
+		}
+		if enforced && i < len(recordFolders) {
+			fixed = recordFolders[i].Findings(fixed)
+		}
+		for _, f := range scanbase.FilterFindings(fixed, req) {
+			dedupeKey := rec.CanonicalPath + "\x00" + rec.ScannerID + "\x00" + f.Fingerprint
+			if f.Fingerprint != "" && seenFingerprints[dedupeKey] {
+				continue
+			}
+			if f.Fingerprint != "" {
+				seenFingerprints[dedupeKey] = true
+			}
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }
 
 func marshalDrilldownJSON(v any) (string, error) {

@@ -317,3 +317,111 @@ func TestScanToolsRefuseMissingOrIncompleteScansWithTypedCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestScanListMarksTruncatedWhenMoreScansExist(t *testing.T) {
+	reg, _, store, projectDir := registerNativeScanTools(t)
+	canonical, err := scanbase.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical", err)
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for i, id := range []string{"scan-1", "scan-2", "scan-3"} {
+		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), wire.CodeScan{
+			ID: id, CanonicalPath: canonical, ScannerID: "lycaon-sca",
+			Categories: []wire.ScanCategory{wire.ScanCategorySCA},
+			Status:     wire.CodeScanStatusComplete, CreatedAt: base.Add(time.Duration(i) * time.Minute),
+		}, nil, ""))
+	}
+	tctx := scanToolContext("sess-1", projectDir)
+	out, err := reg.Run(t.Context(), "scan_list", map[string]any{"limit": 2}, tctx)
+	testutil.FailErr(t, "scan_list limit 2", err)
+	var resp scantoolapi.ListScansResponse
+	testutil.FailErr(t, "decode list", json.Unmarshal([]byte(out), &resp))
+	if resp.Count != 2 || len(resp.Scans) != 2 || !resp.Truncated {
+		t.Fatalf("limit=2 list = count:%d len:%d truncated:%v, want 2/2/true", resp.Count, len(resp.Scans), resp.Truncated)
+	}
+
+	outAll, err := reg.Run(t.Context(), "scan_list", map[string]any{"limit": 5}, tctx)
+	testutil.FailErr(t, "scan_list limit 5", err)
+	var respAll scantoolapi.ListScansResponse
+	testutil.FailErr(t, "decode list all", json.Unmarshal([]byte(outAll), &respAll))
+	if respAll.Count != 3 || respAll.Truncated {
+		t.Fatalf("limit=5 list = count:%d truncated:%v, want 3/false", respAll.Count, respAll.Truncated)
+	}
+}
+
+func TestScanSummaryCardUsesStoredFindingsCount(t *testing.T) {
+	reg, _, store, projectDir := registerNativeScanTools(t)
+	canonical, err := scanbase.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical", err)
+	testutil.FailErr(t, "insert", store.Runs.Insert(t.Context(), wire.CodeScan{
+		ID: "scan-expanded", CanonicalPath: canonical, ScannerID: "lycaon-sast",
+		Categories: []wire.ScanCategory{wire.ScanCategorySAST},
+		Status:     wire.CodeScanStatusPending, CreatedAt: time.Now().UTC(),
+	}, nil, ""))
+	claimed, err := store.Runs.ClaimNext(t.Context(), "worker", time.Minute)
+	testutil.FailErr(t, "claim", err)
+	findings := []wire.SecurityFinding{
+		{RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprint: "fp-1", Message: "a", Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 1}}},
+		{RuleID: "r2", Level: wire.FindingLevelHigh, Fingerprint: "fp-2", Message: "b", Locations: []wire.SecurityFindingLocation{{URI: "b.go", StartLine: 2}}},
+	}
+	won, err := store.Runs.FinalizeCompleteJSON(t.Context(), claimed, []byte(`{"FindingsCount":1}`), findings, nil, wire.ScanCoverageComplete)
+	testutil.FailErr(t, "finalize", err)
+	if !won {
+		t.Fatal("expected completion win")
+	}
+
+	tctx := scanToolContext("sess-1", projectDir)
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
+	_, err = reg.Run(t.Context(), "scan_summary", map[string]any{"scan_ids": []any{"scan-expanded"}}, tctx)
+	testutil.FailErr(t, "scan_summary", err)
+	if len(tctx.Effects.Out.CardFacts) != 1 {
+		t.Fatalf("card facts = %+v, want 1", tctx.Effects.Out.CardFacts)
+	}
+	fact := tctx.Effects.Out.CardFacts[0]
+	if fact.Count != 2 || fact.High != 2 {
+		t.Fatalf("card fact = count:%d high:%d, want 2/2", fact.Count, fact.High)
+	}
+}
+
+func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
+	reg, _, store, projectDir := registerNativeScanTools(t)
+	canonical, err := scanbase.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical", err)
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	runScan := func(id, scanner string, at time.Time, findings []wire.SecurityFinding) {
+		t.Helper()
+		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), wire.CodeScan{
+			ID: id, CanonicalPath: canonical, ScannerID: scanner,
+			Categories: []wire.ScanCategory{wire.ScanCategorySAST},
+			Status:     wire.CodeScanStatusPending, CreatedAt: at,
+			SourceSnapshotID: "snap-" + id,
+		}, nil, ""))
+		claimed, err := store.Runs.ClaimNext(t.Context(), "worker", time.Minute)
+		testutil.FailErr(t, "claim "+id, err)
+		won, err := store.Runs.FinalizeCompleteJSON(t.Context(), claimed, []byte(`{}`), findings, nil, wire.ScanCoverageComplete)
+		testutil.FailErr(t, "finalize "+id, err)
+		if !won {
+			t.Fatalf("finalize %s lost", id)
+		}
+	}
+
+	fixedFinding := wire.SecurityFinding{
+		RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprint: "fp-fixed", Message: "fixed issue",
+		Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 5}},
+	}
+	runScan("scan-sast-1", "lycaon-sast", t0, []wire.SecurityFinding{fixedFinding})
+	runScan("scan-sast-2", "lycaon-sast", t0.Add(time.Minute), nil)
+	runScan("scan-sca-1", "lycaon-sca", t0.Add(2*time.Minute), nil)
+
+	tctx := scanToolContext("sess-1", projectDir)
+	out, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids":    []any{"scan-sast-2", "scan-sca-1"},
+		"fixed_since": t0.Add(-time.Minute).Format(time.RFC3339),
+	}, tctx)
+	testutil.FailErr(t, "scan_query pack fixed_since", err)
+	var resp scantoolapi.ScanPackQueryResponse
+	testutil.FailErr(t, "decode pack query", json.Unmarshal([]byte(out), &resp))
+	if len(resp.FixedFindings) != 1 || resp.FixedFindings[0].Fingerprint != "fp-fixed" {
+		t.Fatalf("pack fixed_findings = %+v, want [fp-fixed]", resp.FixedFindings)
+	}
+}
