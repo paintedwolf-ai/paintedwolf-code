@@ -35,17 +35,18 @@ func (v visibleScans) ListByWorkflowRunID(ctx context.Context, runID string) ([]
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			if narrowed, visibleRow := v.workerEvidence(row, folder); visibleRow {
-				visible = append(visible, narrowed)
-			}
+		if !ok {
+			continue
+		}
+		if narrowed, visibleRow := v.workerEvidence(row, folder); visibleRow {
+			visible = append(visible, narrowed)
 		}
 	}
 	return visible, nil
 }
 
 func (v visibleScans) List(ctx context.Context, paths []string, limit int) ([]api.CodeScan, error) {
-	rows, _, err := v.page(ctx, paths, limit, false)
+	rows, _, err := v.page(ctx, paths, limit, true)
 	return rows, err
 }
 
@@ -61,7 +62,7 @@ func (v visibleScans) workerEvidence(row api.CodeScan, folder AuthorizedFolder) 
 }
 
 // Only another authorized row can establish truncation.
-func (v visibleScans) page(ctx context.Context, paths []string, limit int, checkMore bool) ([]api.CodeScan, bool, error) {
+func (v visibleScans) page(ctx context.Context, paths []string, limit int, worker bool) ([]api.CodeScan, bool, error) {
 	limit = scan.BoundedScanPageLimit(limit)
 	query := scan.PageQuery{Limit: limit}
 	var visible []api.CodeScan
@@ -88,17 +89,22 @@ func (v visibleScans) page(ctx context.Context, paths []string, limit int, check
 			if err != nil {
 				return nil, false, err
 			}
-			if full != nil && !checkMore {
-				if narrowed, ok := v.workerEvidence(*full, folder); ok {
-					visible = append(visible, narrowed)
-					if len(visible) == limit {
-						return visible, false, nil
-					}
-				}
-			} else if full != nil {
-				narrowed, _, _ := v.Scope.NarrowScan(*full, folder)
-				visible = append(visible, *scan.ApplyScanView(&narrowed, "summary"))
+			if full == nil {
+				continue
 			}
+			if worker {
+				narrowed, ok := v.workerEvidence(*full, folder)
+				if !ok {
+					continue
+				}
+				visible = append(visible, narrowed)
+				if len(visible) == limit {
+					return visible, false, nil
+				}
+				continue
+			}
+			narrowed, _, _ := v.Scope.NarrowScan(*full, folder)
+			visible = append(visible, *scan.ApplyScanView(&narrowed, "summary"))
 		}
 		if page.NextCursor == "" {
 			return visible, false, nil

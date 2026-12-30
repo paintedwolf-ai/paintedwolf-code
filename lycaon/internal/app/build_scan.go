@@ -69,8 +69,12 @@ func (b *serveBuilder) wireScan() error {
 		ResolveScope: roots.toolScope,
 	}
 	b.workerRuntime.ContextLoader.Scans = func(ctx context.Context, sess *api.Session) (scanbase.WorkerScanLister, error) {
-		tctx, err := roots.workerScanContext(ctx, sess)
-		if err != nil || tctx.Identity.Agent == "" {
+		profile, err := b.sessions.Manager.Profiles.PromptToolProfile(ctx, sess)
+		if err != nil || profile == "" {
+			return nil, err
+		}
+		tctx, err := b.sessions.Manager.ToolContext.BuildSourceContext(ctx, sess, profile)
+		if err != nil {
 			return nil, err
 		}
 		return views.WorkerScans(ctx, tctx, b.scanning.Coordinator)

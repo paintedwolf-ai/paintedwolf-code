@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workflowAccountingAdapter struct {
@@ -306,19 +305,4 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		})
 	}
 	return scope, nil
-}
-
-func (r scanRoots) workerScanContext(ctx context.Context, sess *api.Session) (tools.ToolContext, error) {
-	profile, err := r.manager.Profiles.PromptToolProfile(ctx, sess)
-	if err != nil || profile == "" {
-		return tools.ToolContext{}, err
-	}
-	refs, err := r.manager.Workspace.Roots(ctx, sess)
-	if err != nil {
-		return tools.ToolContext{}, err
-	}
-	return tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: sess.ProjectID, SessionID: sess.ID, ParentSessionID: sess.ParentSessionID, Agent: profile},
-		Source:   tools.InvocationSource{Roots: refs, ActiveRootID: sess.WorkspaceRootID},
-	}, nil
 }

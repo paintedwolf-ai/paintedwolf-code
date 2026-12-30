@@ -148,7 +148,7 @@ func TestOpeningProjectionsKeepEvidenceAndWarningCounts(t *testing.T) {
 	if row.FindingsCount != 1 || len(row.TopLocations) != 1 || row.TopLocations[0].URI != "src/main.go" || len(row.WarningSummary) != 1 {
 		t.Fatalf("list lost summary facts: %+v", row)
 	}
-	lines, err := WorkerScanDigest(t.Context(), &CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}, root)
+	lines, err := WorkerScanDigest(t.Context(), stubScanLister{scans: page.Scans}, root)
 	testutil.FailErr(t, "worker scan digest", err)
 	if !strings.Contains(strings.Join(lines, "\n"), "src/main.go") {
 		t.Fatalf("worker lost finding locations: %v", lines)

@@ -28,23 +28,6 @@ type stubCoordinator struct {
 	prevByID    map[string]*api.CodeScan
 }
 
-func (s *stubCoordinator) List(_ context.Context, paths []string, limit int) ([]api.CodeScan, error) {
-	want := map[string]bool{}
-	for _, p := range paths {
-		want[p] = true
-	}
-	var out []api.CodeScan
-	for _, sc := range s.scans {
-		if len(want) == 0 || want[sc.CanonicalPath] {
-			out = append(out, sc)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
-}
-
 func (s *stubCoordinator) Get(_ context.Context, id string) (*api.CodeScan, error) {
 	sc, ok := s.scans[id]
 	if !ok {

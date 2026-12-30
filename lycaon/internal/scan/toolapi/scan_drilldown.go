@@ -54,7 +54,7 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 		return "", err
 	}
 	visible := visibleScans{Scope: scope, Coordinator: coord, Passes: v.FullPasses}
-	scans, truncated, err := visible.page(ctx, []string{projectDir}, drilldownIntArg(args, "limit", 20), true)
+	scans, truncated, err := visible.page(ctx, []string{projectDir}, drilldownIntArg(args, "limit", 20), false)
 	if err != nil {
 		return "", err
 	}
