@@ -135,8 +135,10 @@ describe("BudgetsEditor", () => {
     render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
     const input = (await screen.findByTestId("max-iterations")) as HTMLInputElement;
     fireEvent.input(input, { target: { value: "" } });
+    expect(updateLimitsSettings).not.toHaveBeenCalled();
     Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
     fireEvent.input(input, { target: { value: "" } });
+    expect(updateLimitsSettings).not.toHaveBeenCalled();
     Object.defineProperty(input, "validity", { configurable: true, value: { badInput: false } });
     fireEvent.input(input, { target: { value: "640" } });
     await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledWith({ max_iterations: 640 }));

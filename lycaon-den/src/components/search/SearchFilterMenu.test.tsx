@@ -41,6 +41,13 @@ function renderMenu(overrides?: {
 describe("SearchFilterMenu", () => {
   it("keeps result types out of Filter and exposes other facets", () => {
     renderMenu();
+    expect(screen.queryByTestId("search-facet-kind-code")).toBeNull();
+    expect(screen.getByTestId("search-filter-verified-any")).toBeTruthy();
+    expect(screen.getByTestId("search-filter-verified-true")).toBeTruthy();
+    expect(screen.getByTestId("search-filter-verified-false")).toBeTruthy();
+    expect(screen.getByTestId("search-facet-source-tool")).toBeTruthy();
+    expect(screen.getByTestId("search-include-glob")).toBeTruthy();
+    expect(screen.getByTestId("search-exclude-glob")).toBeTruthy();
   });
 
   it("sets verification as one explicit status choice", () => {
