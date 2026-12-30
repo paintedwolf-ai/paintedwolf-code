@@ -2,7 +2,6 @@ package evidence
 
 import (
 	"encoding/json"
-	"strings"
 )
 
 type grepWireResponse struct {
@@ -18,7 +17,7 @@ func GrepEvidenceSurvey(args map[string]any, content string) bool {
 		return false
 	}
 	var wire grepWireResponse
-	if err := json.Unmarshal([]byte(strings.TrimSpace(content)), &wire); err != nil {
+	if err := json.Unmarshal([]byte(content), &wire); err != nil {
 		return ActiveBinding().IsSurveyKind("grep")
 	}
 	if len(wire.Matches) > 0 {

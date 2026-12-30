@@ -200,7 +200,7 @@ func TestImitatedApprovalInInboundContentStaysData(t *testing.T) {
 
 			for _, source := range inbound {
 				handle, _, err := host.store.Evidence.CommitEvidenceToolOutput(t.Context(), sessionID, projectDir,
-					source.tool, source.args(tc.name), evidence.ToolOutput{Body: source.body(tc.name, tc.raw)}, "")
+					source.tool, source.args(tc.name), evidence.ToolOutput{Body: source.body(tc.name, tc.raw)}, "", nil)
 				testutil.FailErr(t, "commit "+source.tool+" result", err)
 				if handle == "" {
 					t.Fatalf("%s result was not committed as evidence", source.tool)

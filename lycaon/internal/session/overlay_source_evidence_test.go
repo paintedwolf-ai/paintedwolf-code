@@ -214,7 +214,7 @@ func TestReadSensitivePathSetsSecretExposure(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 
 	dir := t.TempDir()
-	_, _, err = sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "main.go"}, evidence.ToolOutput{Body: `{"path":"main.go","content":"package main"}`}, "")
+	_, _, err = sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "main.go"}, evidence.ToolOutput{Body: `{"path":"main.go","content":"package main"}`}, "", nil)
 	testutil.FailErr(t, "read main.go", err)
 	exposed, err := sessionStore.Evidence.SessionSecretExposure(ctx, sess.ID)
 	testutil.FailErr(t, "read secret exposure after source read", err)
@@ -222,7 +222,7 @@ func TestReadSensitivePathSetsSecretExposure(t *testing.T) {
 		t.Fatal("reading main.go must not set secret exposure")
 	}
 
-	_, _, err = sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": ".env"}, evidence.ToolOutput{Body: `{"path":".env","content":"KEY=x"}`}, "")
+	_, _, err = sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": ".env"}, evidence.ToolOutput{Body: `{"path":".env","content":"KEY=x"}`}, "", nil)
 	testutil.FailErr(t, "read .env", err)
 	exposed, err = sessionStore.Evidence.SessionSecretExposure(ctx, sess.ID)
 	testutil.FailErr(t, "read secret exposure after credential read", err)

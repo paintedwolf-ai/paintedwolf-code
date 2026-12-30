@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -59,11 +60,20 @@ func (l *toolBatch) enrichToolRow(
 	if transient != nil && *transient != nil {
 		view.mcp = nil
 	}
-	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view); err != nil {
+	limit := l.deliveryLimit(ctx, sess, toolName)
+	check := view.deliveryCheck(limit, stored, transient, st)
+	err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view, check)
+	if errors.Is(err, errDeliveryOverflow) {
+		if transient != nil {
+			*transient = nil
+		}
+		return refuseOversizedRow(stored, limit)
+	}
+	if err != nil {
 		return err
 	}
 	st.stateDeliveryCoverage(stored)
-	l.compactToolWireOnCommit(ctx, sess, toolName, stored)
+	l.compactToolWireOnCommit(ctx, sess, toolName, stored, limit, view.note)
 	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, view.note); err != nil {
 		return err
 	}
@@ -226,12 +236,12 @@ func stampCommitOrderTS(msg *api.Message, last *time.Time) {
 }
 
 // tagToolHandleOnCommit persists the evidence record and stamps the host handle on the tool result.
-func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, view toolPresentation) error {
+func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, view toolPresentation, check evidence.DeliveryCheck) error {
 	if msg == nil {
 		return nil
 	}
 	if msg.ToolResult != nil && msg.ToolResult.CommandProgram != nil {
-		return l.tagProgramObservation(ctx, sessionID, toolName, msg)
+		return l.tagProgramObservation(ctx, sessionID, toolName, msg, check)
 	}
 	if !eligible {
 		view.frame(msg)
@@ -249,7 +259,7 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 			artifactID = msg.ToolResult.Visual.ID
 		}
 		var err error
-		handle, patchedContent, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, evidence.ToolOutput{Body: content, MCP: view.mcp}, artifactID)
+		handle, patchedContent, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, evidence.ToolOutput{Body: content, MCP: view.mcp}, artifactID, check)
 		if err != nil {
 			return fmt.Errorf("record %s evidence: %w", toolName, err)
 		}
@@ -258,6 +268,17 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 	if handle == "" {
 		view.frame(msg)
 		return nil
+	}
+	view.stamp(msg, handle, content)
+	return nil
+}
+
+func (view toolPresentation) stamp(msg *api.Message, handle, content string) {
+	if msg.ToolResult != nil && msg.ToolResult.CommandProgram != nil {
+		msg.EvidenceHandles = append(append([]string(nil), msg.EvidenceHandles...), handle)
+		msg.Content = prependEvidenceHandles(content, msg.EvidenceHandles)
+		msg.ToolResult.Content = msg.Content
+		return
 	}
 	// Re-stamp artifact_id after evidence rewrites the JSON.
 	if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
@@ -274,7 +295,6 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 		// Evidence handles do not change structured outcome fields.
 	}
 	msg.EvidenceHandles = append(append([]string(nil), msg.EvidenceHandles...), handle)
-	return nil
 }
 
 // stampDietFieldsOnCommit sets durable Message diet stamps from machine producers.
@@ -299,7 +319,7 @@ func stampDietFieldsOnCommit(toolName string, msg *api.Message) {
 }
 
 // compactToolWireOnCommit compacts payloads after evidence handles are minted.
-func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Session, toolName string, msg *api.Message) {
+func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Session, toolName string, msg *api.Message, limit int, note string) {
 	if l == nil || msg == nil || l.Tools.Deps.CompactToolWire == nil {
 		return
 	}
@@ -312,6 +332,14 @@ func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Sessi
 		Diet:            msg.Diet,
 		EvidenceHandles: append([]string(nil), msg.EvidenceHandles...),
 	})
+	if meta != nil && limit > 0 {
+		candidate := deliveryCopy(msg)
+		candidate.CompactedChunk = meta
+		candidate.Content = out
+		if !fitsDelivery(candidate, note, limit) {
+			return
+		}
+	}
 	msg.Content = out
 	if msg.ToolResult != nil {
 		msg.ToolResult.Content = out

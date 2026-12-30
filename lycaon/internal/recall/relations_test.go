@@ -49,7 +49,7 @@ func (tr *transcript) bind(top recordrelations.Topology) *recordrelations.Reader
 // deliver records a tool result and appends the message that lists its handle.
 func (tr *transcript) deliver(t *testing.T, sessionID, tool, content string) (messageID, handle string) {
 	t.Helper()
-	handle, patched, err := tr.st.Evidence.CommitEvidenceToolOutput(t.Context(), sessionID, tr.dataDir, tool, map[string]any{"path": "notes.txt"}, evidence.ToolOutput{Body: content}, "")
+	handle, patched, err := tr.st.Evidence.CommitEvidenceToolOutput(t.Context(), sessionID, tr.dataDir, tool, map[string]any{"path": "notes.txt"}, evidence.ToolOutput{Body: content}, "", nil)
 	testutil.FailErr(t, "record "+tool, err)
 	return tr.deliverHandle(t, sessionID, tool, patched, handle), handle
 }

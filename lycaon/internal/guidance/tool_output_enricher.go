@@ -87,7 +87,7 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 	acc.facts.HostNote = ""
 	var toolSpecific bool
 	toolSpecific = e.renderSecretReceiptIfPresent(ctx, in, acc) || toolSpecific
-	toolSpecific = e.renderPeriodHintIfPresent(ctx, acc) || toolSpecific
+	toolSpecific = e.renderPeriodHintIfPresent(ctx, in, acc) || toolSpecific
 	acc.facts.HostNote += post
 	toolSpecific = e.appendRaisedBanners(ctx, in, acc) || toolSpecific
 	toolSpecific = e.appendTUINotDrivenIfNeeded(ctx, in, acc) || toolSpecific
@@ -292,9 +292,8 @@ func AppendOutputBanner(out, code, msg string) string {
 	return out + "\n\n" + block
 }
 
-// renderSecretReceiptIfPresent expands a host receipt marker.
 func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	if e == nil || e.hints == nil || !strings.Contains(acc.body, MarkerSecretReceipt) {
+	if e == nil || e.hints == nil || in.Facts.Redaction == nil {
 		return false
 	}
 
@@ -302,31 +301,18 @@ func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, i
 	if !ok {
 		return false
 	}
-	lines := strings.Split(acc.body, "\n")
-	kept := lines[:0]
-	for _, line := range lines {
-		token, count, parsed := ParseSecretReceiptMarker(line)
-		if !parsed {
-			kept = append(kept, line)
-			continue
-		}
-		data := map[string]any{"receipt_token": token, "tool": in.Tool}
-		what, _, fix := RenderHintFields(ctx, policycode.SecretRedactedReceipt.String(), entry, data, e.nextSteps)
-		acc.facts.HostNote += "\n" + strings.TrimSpace(what+" "+fix) +
-			"\nredacted: " + strconv.Itoa(count) + " · unredact: " + strconv.Quote(token) +
-			"\nCode: " + policycode.SecretRedactedReceipt.String()
-	}
-	if len(kept) == len(lines) {
-		return false
-	}
-	acc.body = strings.Join(kept, "\n")
+	token, count := in.Facts.Redaction.Token, in.Facts.Redaction.Count
+	data := map[string]any{"receipt_token": token, "tool": in.Tool}
+	what, _, fix := RenderHintFields(ctx, policycode.SecretRedactedReceipt.String(), entry, data, e.nextSteps)
+	acc.facts.HostNote += "\n" + strings.TrimSpace(what+" "+fix) +
+		"\nredacted: " + strconv.Itoa(count) + " · unredact: " + strconv.Quote(token) +
+		"\nCode: " + policycode.SecretRedactedReceipt.String()
 	acc.facts = acc.facts.WithRendered(policycode.SecretRedactedReceipt)
 	return true
 }
 
-// renderPeriodHintIfPresent expands a host period marker.
-func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc *enrichAccumulator) bool {
-	if e == nil || e.hints == nil || !strings.Contains(acc.body, MarkerPeriodHint) {
+func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
+	if e == nil || e.hints == nil || in.Facts.QueryYear == "" {
 		return false
 	}
 
@@ -334,21 +320,8 @@ func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc 
 	if !ok {
 		return false
 	}
-	lines := strings.Split(acc.body, "\n")
-	kept := lines[:0]
-	for _, line := range lines {
-		year, parsed := ParsePeriodHintMarker(line)
-		if !parsed {
-			kept = append(kept, line)
-			continue
-		}
-		what, _, fix := RenderHintFields(ctx, policycode.WebSearchYearInQuery.String(), entry, map[string]any{"year": year}, e.nextSteps)
-		acc.facts.HostNote += "\n" + strings.TrimSpace(what+" "+fix) + "\nCode: " + policycode.WebSearchYearInQuery.String()
-	}
-	if len(kept) == len(lines) {
-		return false
-	}
-	acc.body = strings.Join(kept, "\n")
+	what, _, fix := RenderHintFields(ctx, policycode.WebSearchYearInQuery.String(), entry, map[string]any{"year": in.Facts.QueryYear}, e.nextSteps)
+	acc.facts.HostNote += "\n" + strings.TrimSpace(what+" "+fix) + "\nCode: " + policycode.WebSearchYearInQuery.String()
 	acc.facts = acc.facts.WithRendered(policycode.WebSearchYearInQuery)
 	return true
 }

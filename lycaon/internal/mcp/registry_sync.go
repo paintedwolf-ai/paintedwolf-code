@@ -233,7 +233,7 @@ func (r *ToolDiscovery) buildToolDefinition(entry MCPProviderEntry, tool *sdkmcp
 			ToolCallID:    tctx.Identity.ToolCallID,
 		})
 		// Invocation scope selects the project overlay and confinement roots.
-		text, ev, err := r.Calls.CallToolWithEvidence(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args))
+		text, ev, err := r.Calls.callTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args), tctx.Effects.Out)
 		if err == nil && tctx.Effects.Out != nil && ev != nil {
 			tctx.Effects.Out.Retrieval.MCP = ev
 		}

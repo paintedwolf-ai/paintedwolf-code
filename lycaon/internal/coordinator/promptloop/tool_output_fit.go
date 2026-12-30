@@ -194,15 +194,18 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 				SourceRevision:   rev,
 				SourceRootDigest: digest,
 			}
-			// Account for the evidence handle tag prepended during commit enrichment
-			// so the initial fit reserves exact handle + projection overhead cleanly.
 			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {
-				sampleHandle := "command#9999"
-				tagged := guidance.PrependHandleTag(probeMsg.Content, sampleHandle)
-				probeMsg.Content = tagged
-				probeMsg.ToolResult.Content = tagged
-				probeMsg.EvidenceHandles = append(append([]string(nil), probeMsg.EvidenceHandles...), sampleHandle)
+				probeMsg.EvidenceHandles = append(probeMsg.EvidenceHandles, "command#9999")
+				probeMsg.Content = prependEvidenceHandles(probeMsg.Content, probeMsg.EvidenceHandles)
+				probeMsg.ToolResult.Content = probeMsg.Content
+				var state promptLoopTurnState
+				state.noteDeliveryCoverage(candidate.captures.sourceDeliveries)
+				state.stateDeliveryCoverage(&probeMsg)
 			}
+		}
+		probeMsg.Content += candidate.facts.HostNote
+		if probeMsg.ToolResult != nil {
+			probeMsg.ToolResult.Content = probeMsg.Content
 		}
 		return toolWireProjectionBytes(probeMsg)
 	}
@@ -241,7 +244,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		if run.facts.Resolution() == api.ToolResultOutcomeRejected || effectiveMaxBytes <= 0 {
 			return projected
 		}
-		actualWireBytes := measureProjected(*run) + len(run.facts.HostNote)
+		actualWireBytes := measureProjected(*run)
 		if actualWireBytes <= effectiveMaxBytes {
 			return projected
 		}
@@ -263,6 +266,14 @@ func (l *toolBatch) fitMeasuredToolOutput(
 	}
 }
 
+func (l *toolBatch) deliveryLimit(ctx context.Context, sess *api.Session, toolName string) int {
+	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
+	if tooloutput.IsOverlayPromoteTool(toolName) {
+		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
+	}
+	return effectiveMaxBytes
+}
+
 // enforceCommittedToolWireCap verifies a committed tool result still fits
 // within the session's effective wire cap after post-fit handle enrichment.
 // It never byte-cuts structured JSON, never drops all structured JSON while
@@ -273,10 +284,7 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 	if l == nil || stored == nil {
 		return nil
 	}
-	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
-	if tooloutput.IsOverlayPromoteTool(toolName) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
+	effectiveMaxBytes := l.deliveryLimit(ctx, sess, toolName)
 	body := stored.Content
 	if stored.ToolResult != nil && stored.ToolResult.Content != "" {
 		body = stored.ToolResult.Content
@@ -305,6 +313,9 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 			prefix.WriteString(body[:len(body)-len(after)])
 			body = after
 		}
+		if datamark.Framed(body) {
+			break
+		}
 		targetBody := len(body) - excess
 		if targetBody <= 0 {
 			break
@@ -325,8 +336,10 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 		}
 		body = prefix.String() + trimmedBody
 	}
-	// Fail closed: emit a bounded TOOL_RESULT_TOO_LARGE delivery refusal and
-	// verify its final projected wire bytes fit; otherwise propagate an error.
+	return refuseOversizedRow(stored, effectiveMaxBytes)
+}
+
+func refuseOversizedRow(stored *api.Message, effectiveMaxBytes int) error {
 	refusal := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes)
 	stored.Content = refusal
 	if stored.ToolResult != nil {
