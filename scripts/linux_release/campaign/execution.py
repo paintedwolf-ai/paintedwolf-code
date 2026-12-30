@@ -224,6 +224,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise ValueError("fresh native installation failed; retained transaction requires recovery review")
     binding = bind(final, source, artifact_id, file_root, install_root, nix_program)
     binding['execution_nonce'] = execution_nonce
+    binding['environment_id'] = environment_id
+    binding['variant_id'] = variant_id
     execution = evidence.ExecutionBinding(
         format_version=1,
         execution_nonce=execution_nonce,
