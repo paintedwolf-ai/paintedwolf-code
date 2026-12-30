@@ -152,10 +152,10 @@ export const REWIND_HOST_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const EXPIRED_REWIND_MESSAGE =
   "This rewind is older than 24 hours and may have already completed on the host. The original message text cannot be brought back. Reload the chat to see its current state.";
 
-function reloadedPendingRewindMessage(autoSendAfterRewind?: boolean): string {
+function pendingRewindMessage(autoSendAfterRewind?: boolean): string {
   return autoSendAfterRewind
-    ? "A rewind was started before the app reloaded. Confirming will run the rewind if it has not happened yet, restore the message, and send it again."
-    : "A rewind was started before the app reloaded. Confirming will run the rewind if it has not happened yet and restore the message.";
+    ? "A rewind of this chat was started and has not been finished here. Confirming will run the rewind if it has not happened yet, restore the message, and send it again."
+    : "A rewind of this chat was started and has not been finished here. Confirming will run the rewind if it has not happened yet and restore the message.";
 }
 
 /** True when a persisted rewind timestamp is missing, in the future, or at least 24 hours old. */
@@ -190,7 +190,7 @@ function hydratePersistedRewind(
       savedAt: entry.savedAt,
       running: false,
       dialogOpen: false,
-      error: reloadedPendingRewindMessage(entry.autoSendAfterRewind),
+      error: pendingRewindMessage(entry.autoSendAfterRewind),
     };
   }
   return {
@@ -417,8 +417,15 @@ export function reconcileUnfinishedRewindsFromSnapshot(now = Date.now()): void {
   let changed = false;
 
   for (const [sessionId, local] of unfinishedBySession) {
-    if (local.running || local.phase === "draft") continue;
+    if (local.phase === "draft") continue;
     if (!(sessionId in saved)) {
+      if (local.running) {
+        if (local.phase !== "expired_after_reload" && local.autoSendAfterRewind) {
+          unfinishedBySession.set(sessionId, { ...local, autoSendAfterRewind: false });
+          changed = true;
+        }
+        continue;
+      }
       unfinishedBySession.delete(sessionId);
       changed = true;
     }
@@ -427,7 +434,17 @@ export function reconcileUnfinishedRewindsFromSnapshot(now = Date.now()): void {
   for (const [sessionId, entry] of Object.entries(saved)) {
     if (!sessionId || !entry) continue;
     const local = unfinishedBySession.get(sessionId);
-    if (local?.running) continue;
+    if (local?.running) {
+      if (
+        local.target.operationId !== entry.operationId &&
+        local.phase !== "expired_after_reload" &&
+        local.autoSendAfterRewind
+      ) {
+        unfinishedBySession.set(sessionId, { ...local, autoSendAfterRewind: false });
+        changed = true;
+      }
+      continue;
+    }
     if (local && local.target.operationId === entry.operationId) {
       if (isRewindExpired(entry.savedAt, now) && local.phase !== "expired_after_reload") {
         unfinishedBySession.set(sessionId, hydratePersistedRewind(entry, now));
