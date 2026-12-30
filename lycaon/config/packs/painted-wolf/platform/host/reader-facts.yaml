@@ -50,9 +50,6 @@ facts:
   - name: caps.vision
     type: bool
     states: The active model accepts image inputs.
-  - name: card_edit_deferred
-    type: bool
-    states: The surface card holds edit tools as loadable rather than on the floor.
   - name: card_may_dispatch
     type: bool
     states: The surface card can dispatch worker tasks.

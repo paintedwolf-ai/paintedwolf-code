@@ -132,7 +132,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"card_may_edit":            "role_specific",
 	"card_may_run":             "role_specific",
 	"card_may_dispatch":        "role_specific",
-	"card_edit_deferred":       "role_specific",
 	"card_only_tools":          "role_specific",
 	"agent_tools":              "role_specific",
 	"worker_check_ins":         "role_specific",
