@@ -260,8 +260,17 @@ func TestImmutableRevisionBodyIsReusableAcrossGitMirrors(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatalf("reusing immutable body rewrote metadata\nbefore: %s\nafter: %s", before, after)
 	}
-	if _, err := extpacks.DiscoverLockedContent(t.Context(), nil); err != nil {
-		t.Fatalf("discover mirrored lock against reused body: %v", err)
+	found, err := extpacks.DiscoverLockedContent(t.Context(), nil)
+	testutil.FailErr(t, "discover mirrored lock against reused body", err)
+	mirrored := findPack(t, found, "acme/mirrored")
+	if mirrored.OmitReason != "" || mirrored.OmitDetail != "" {
+		t.Fatalf("mirrored pack omitted: reason=%q detail=%q", mirrored.OmitReason, mirrored.OmitDetail)
+	}
+	if mirrored.Locked == nil || second.Install == nil || mirrored.Locked.Revision != second.Install.ResolvedRevision || mirrored.Locked.Revision == "" {
+		t.Fatalf("mirrored lock revision = %+v, want %+v", mirrored.Locked, second.Install)
+	}
+	if len(mirrored.Units) != 1 || mirrored.Units[0].ID != "policy/ACME_HELLO" {
+		t.Fatalf("mirrored units = %+v, want [policy/ACME_HELLO]", mirrored.Units)
 	}
 }
 
