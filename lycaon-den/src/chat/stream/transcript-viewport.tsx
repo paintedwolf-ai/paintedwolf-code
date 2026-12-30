@@ -490,7 +490,10 @@ export function createTranscriptViewportController(opts: {
       view.measureOrigin();
       applyPendingRestore();
       return () => {
-        if (virtualWindow === view) virtualWindow = null;
+        if (virtualWindow === view) {
+          navigation.invalidate();
+          virtualWindow = null;
+        }
       };
     },
     rowsChanged: () => {
@@ -656,6 +659,7 @@ export function createTranscriptViewportController(opts: {
       scheduleSyncStreamScrollFade(target);
     },
     revealAnchor: navigation.revealAnchor,
+    revealSequence: navigation.revealSequence,
     setNavigationDisclosures: navigation.setNavigationDisclosures,
     clearNavigationDisclosures: navigation.clearNavigationDisclosures,
     ensureVisible: navigation.ensureVisible,
