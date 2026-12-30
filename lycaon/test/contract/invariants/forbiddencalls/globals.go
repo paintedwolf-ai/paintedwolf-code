@@ -207,9 +207,6 @@ var retentionAnswers = []invariants.Exemption{
 	// Each held job releases once; idle programs leave the supervisor index.
 	{Key: "internal/tools/native/command/program_supervision.go#jobs", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/stream/hub.go#subs", Reason: "released when its identity is disposed"},
-	{Key: "internal/session/stream/hub.go#sessionMsg", Reason: "released when its identity is disposed"},
-	{Key: "internal/session/stream/hub.go#pending", Reason: "released when its identity is disposed"},
-	{Key: "internal/session/stream/hub.go#timers", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/stream/active.go#bySession", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/stream/active.go#tokens", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/checkpoint/capture.go#bySession", Reason: "released when its identity is disposed"},

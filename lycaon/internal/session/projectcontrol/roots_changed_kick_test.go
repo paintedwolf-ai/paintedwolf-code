@@ -10,12 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -45,7 +45,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 		{ID: "sess-1", ProjectID: created.ID, WorkspaceRootID: created.Roots[0].ID, Status: api.SessionStatusIdle},
 		{ID: "other", ProjectID: "other-project", Status: api.SessionStatusIdle},
 	}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 	svc.SetRootHistory(&history)
 
@@ -151,7 +151,7 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 		{ID: "sess-1", ProjectID: "proj-1", Status: api.SessionStatusIdle},
 		{ID: "other", ProjectID: "proj-2", Status: api.SessionStatusIdle},
 	}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 
 	// Moving between light and balanced does not alter outside-folder write review.
@@ -232,12 +232,12 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 		Status:          api.SessionStatusIdle,
 	}
 	sessions := &detachSessions{sessions: []*api.Session{sess}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 
 	workspace := sessionscope.New(nil)
 	workspace.SetProjects(reg)
-	prof := profiles.New(sessions, nil, workspace)
+	prof := profiles.New(sessions, &sessioncatalog.Service{}, workspace)
 	prof.SetProjects(reg)
 	prof.SetApprovals(approvals)
 	prof.SetPostureObserver(svc.ObserveSessionPosture)
@@ -268,7 +268,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	}
 
 	// Turn 1: device posture is balanced and no repository overlay exists.
-	surface1 := prof.PromptSurface(ctx, sess, nil, hostresources.Snapshot{}, hostresources.Reach{}, true)
+	surface1 := prof.CompileMachine(ctx, sess, "implement").Surface
 	if surface1.Posture != gate.PostureBalanced {
 		t.Fatalf("turn 1 posture = %q want balanced", surface1.Posture)
 	}
@@ -285,7 +285,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	testutil.FailErr(t, "write repository approvals.yaml", os.WriteFile(overlayPath, []byte("approval_posture: strict\n"), 0o600))
 
 	// Turn 2: effective posture reads strict from the repository overlay, updates prompt copy, and queues one notice.
-	surface2 := prof.PromptSurface(ctx, sess, nil, hostresources.Snapshot{}, hostresources.Reach{}, true)
+	surface2 := prof.CompileMachine(ctx, sess, "implement").Surface
 	if surface2.Posture != gate.PostureStrict {
 		t.Fatalf("turn 2 posture = %q want strict", surface2.Posture)
 	}
@@ -304,7 +304,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 
 	// Turn 3: hiding the external selector queues project.posture.changed; reverting before consumption drops it.
 	externalHidden = true
-	_ = prof.PromptSurface(ctx, sess, nil, hostresources.Snapshot{}, hostresources.Reach{}, true)
+	prof.CompileMachine(ctx, sess, "implement")
 	if got := kicks.TakePendingKickIDUnless(sess.ID, nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick after external hidden = %q want coordinator-posture-changed", got)
 	}
@@ -317,9 +317,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 
 	// Toggle true -> false -> true before consumption drops the no-op notice.
 	externalHidden = false
-	_ = prof.PromptSurface(ctx, sess, nil, hostresources.Snapshot{}, hostresources.Reach{}, true)
+	prof.CompileMachine(ctx, sess, "implement")
 	externalHidden = true
-	_ = prof.PromptSurface(ctx, sess, nil, hostresources.Snapshot{}, hostresources.Reach{}, true)
+	prof.CompileMachine(ctx, sess, "implement")
 	if _, ok := kicks.PeekPendingKickID(sess.ID); ok {
 		t.Fatal("reverted external selector visibility left a pending notice")
 	}
@@ -341,7 +341,7 @@ func newRootsKickHarness(t *testing.T, projectID, rootID string) (*Service, *kic
 	sessions := &detachSessions{sessions: []*api.Session{
 		{ID: "sess-1", ProjectID: projectID, WorkspaceRootID: rootID, Status: api.SessionStatusIdle},
 	}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 	svc.SetRootHistory(&history)
 	return svc, kicks, &history

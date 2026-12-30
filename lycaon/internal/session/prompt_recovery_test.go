@@ -229,7 +229,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 				testutil.FailErr(t, "admit before ceiling", err)
 				rows = append(rows, row)
 				if mode != "direct" {
-					manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
+					manager.RewindRuntime.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
 				}
 			}
 			if mode == "linked" {

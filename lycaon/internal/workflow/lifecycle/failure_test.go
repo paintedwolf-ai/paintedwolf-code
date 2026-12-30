@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,7 @@ func TestFailCommitsStructuredTerminalState(t *testing.T) {
 		SessionID: "sess-1", WorkflowID: "plan", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "research",
 	}
-	testutil.FailErr(t, "create run", mgr.Store.State.CreateState(t.Context(), run, projectDir, nil))
+	testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), mgr.Store, run, projectDir, nil))
 
 	failure := api.WorkflowFailure{
 		Code: "TOPOLOGY_STAGE_FAILED", Message: "The workflow topology could not complete.",
@@ -62,13 +63,13 @@ func TestFailedChildReleasesPausedParent(t *testing.T) {
 		SessionID: "sess-1", WorkflowID: "plan", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusPausedOnChild, CurrentPhase: "execute",
 	}
-	testutil.FailErr(t, "create parent", mgr.Store.State.CreateState(t.Context(), parent, projectDir, nil))
+	testutil.FailErr(t, "create parent", runstatetest.Start(t.Context(), mgr.Store, parent, projectDir, nil))
 	child := &api.WorkflowRun{
 		SessionID: "sess-1", WorkflowID: "plan", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", ParentRunID: &parent.ID,
 	}
-	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(t.Context(), child, projectDir, nil))
-	testutil.FailErr(t, "bind child_run.id on parent", mgr.Store.State.UpdateVars(t.Context(), parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
+	testutil.FailErr(t, "create child", runstatetest.Start(t.Context(), mgr.Store, child, projectDir, nil))
+	testutil.FailErr(t, "bind child_run.id on parent", runstatetest.SaveVars(t.Context(), mgr.Store, parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
 
 	_, err := mgr.Controls.Fail(t.Context(), child.ID, api.WorkflowFailure{
 		Code: "TOPOLOGY_STAGE_FAILED", Message: "The workflow topology could not complete.", Stage: "research",
@@ -95,13 +96,13 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 				SessionID: "sess-1", WorkflowID: "plan", WorkflowVersion: "1.0.0",
 				Status: api.WorkflowRunStatusPausedOnChild, CurrentPhase: "execute",
 			}
-			testutil.FailErr(t, "create parent", mgr.Store.State.CreateState(t.Context(), parent, projectDir, nil))
+			testutil.FailErr(t, "create parent", runstatetest.Start(t.Context(), mgr.Store, parent, projectDir, nil))
 			child := &api.WorkflowRun{
 				SessionID: "sess-1", WorkflowID: "plan", WorkflowVersion: "1.0.0",
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", ParentRunID: &parent.ID,
 			}
-			testutil.FailErr(t, "create child", mgr.Store.State.CreateState(t.Context(), child, projectDir, nil))
-			testutil.FailErr(t, "bind child_run.id on parent", mgr.Store.State.UpdateVars(t.Context(), parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
+			testutil.FailErr(t, "create child", runstatetest.Start(t.Context(), mgr.Store, child, projectDir, nil))
+			testutil.FailErr(t, "bind child_run.id on parent", runstatetest.SaveVars(t.Context(), mgr.Store, parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
 
 			now := time.Now().UTC()
 			child.Status = status
@@ -111,7 +112,7 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 					Code: "TOPOLOGY_EXECUTION_FAILED", Message: "The workflow topology could not complete.", Retryable: false,
 				}
 			}
-			testutil.FailErr(t, "commit terminal child", mgr.Store.State.Update(t.Context(), child))
+			testutil.FailErr(t, "commit terminal child", runstatetest.Save(t.Context(), mgr.Store, child))
 			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverOpenRuns(t.Context()))
 
 			resumed, err := mgr.Store.Runs.Get(t.Context(), parent.ID)
@@ -144,7 +145,7 @@ func TestFailRejectsPausedAndPausedOnChildRuns(t *testing.T) {
 				SessionID: "sess-1", WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
 				Status: tc.status, CurrentPhase: "hunt", PauseReason: "user paused",
 			}
-			testutil.FailErr(t, "create run", mgr.Store.State.CreateState(ctx, run, projectDir, nil))
+			testutil.FailErr(t, "create run", runstatetest.Start(ctx, mgr.Store, run, projectDir, nil))
 			_, err := mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{
 				Code: "TOPOLOGY_EXECUTION_FAILED", Message: "step failed", Phase: "hunt",
 			})
@@ -204,7 +205,7 @@ func TestFailReturnsReadErrorAndAllowsBrokenDefinitionKeepingChanges(t *testing.
 			SessionID: "sess-1", WorkflowID: "missing-flow", WorkflowVersion: "9.9.9",
 			Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 		}
-		testutil.FailErr(t, "create run with unavailable definition", mgr.Store.State.CreateState(ctx, run, projectDir, nil))
+		testutil.FailErr(t, "create run with unavailable definition", runstatetest.Start(ctx, mgr.Store, run, projectDir, nil))
 		failed, err := mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{
 			Code: "TOPOLOGY_EXECUTION_FAILED", Message: "step failed", Phase: "work",
 		})

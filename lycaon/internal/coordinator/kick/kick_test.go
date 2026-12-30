@@ -53,15 +53,15 @@ func TestRenderPendingNudgeRetainsKickAcrossRenderFailure(t *testing.T) {
 
 func TestAckPendingNudgeDoesNotConsumeReplacement(t *testing.T) {
 	kicks := &KickEngine{}
-	kicks.QueuePendingText("s1", "first", "kick-1")
-	if id := kicks.TakePendingKickIDUnless("s1", nil); id != "kick-1" {
+	kicks.QueuePendingGuidance("s1", "first", api.ToolFeedback{Code: "kick-1"})
+	if id := kicks.TakePendingKickIDUnless("s1", nil); id != api.RepairSignal(api.ToolFeedback{Code: "kick-1"}) {
 		t.Fatalf("staged id = %q", id)
 	}
 	_, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "s1", CoordinatorKickRenderContext{Reader: kickTestReader(t)})
 	if err != nil || !ok {
 		t.Fatalf("render = ok %v, err %v", ok, err)
 	}
-	kicks.DropKickID("s1", "kick-1")
+	kicks.DropKickID("s1", api.RepairSignal(api.ToolFeedback{Code: "kick-1"}))
 	kicks.QueueEager("s1", "kick-2", nil)
 
 	kicks.AckPendingNudge("s1", lease)
@@ -179,7 +179,7 @@ func TestBuildKickRenderDataPreservesCapturedPromotedPaths(t *testing.T) {
 func TestNilEngineMethodsAreSafe(t *testing.T) {
 	var k *KickEngine
 	k.SetPromptEngine(&stubEngine{})
-	k.QueuePendingText("s", "t", "id")
+	k.QueuePendingGuidance("s", "t", api.ToolFeedback{Code: "id"})
 	k.QueueDeferred("s", "coordinator-gate-blocked")
 	k.QueueEager("s", "worker-task-started", nil)
 	k.ClearPending("s")
@@ -197,18 +197,18 @@ func TestNilEngineMethodsAreSafe(t *testing.T) {
 	}
 }
 
-func TestQueuePendingTextWithKickID(t *testing.T) {
+func TestQueuePendingGuidanceWithKickID(t *testing.T) {
 	k := &KickEngine{}
-	k.QueuePendingText("s1", "  do the thing  ", "  kick-7  ")
+	k.QueuePendingGuidance("s1", "  do the thing  ", api.ToolFeedback{Code: "  kick-7  "})
 
-	if id, ok := k.PeekPendingKickID("s1"); !ok || id != "kick-7" {
-		t.Fatalf("PeekPendingKickID = %q,%v want kick-7", id, ok)
+	if id, ok := k.PeekPendingKickID("s1"); !ok || id != api.RepairSignal(api.ToolFeedback{Code: "kick-7"}) {
+		t.Fatalf("PeekPendingKickID = %q,%v want the guidance signal", id, ok)
 	}
-	if id := k.TakePendingKickIDUnless("s1", nil); id != "kick-7" {
-		t.Fatalf("TakePendingKickIDUnless = %q want kick-7", id)
+	if id := k.TakePendingKickIDUnless("s1", nil); id != api.RepairSignal(api.ToolFeedback{Code: "kick-7"}) {
+		t.Fatalf("TakePendingKickIDUnless = %q want the guidance signal", id)
 	}
-	if id, ok := k.PeekPendingKickID("s1"); !ok || id != "kick-7" {
-		t.Errorf("staged PeekPendingKickID = %q,%v want kick-7", id, ok)
+	if id, ok := k.PeekPendingKickID("s1"); !ok || id != api.RepairSignal(api.ToolFeedback{Code: "kick-7"}) {
+		t.Errorf("staged PeekPendingKickID = %q,%v want the guidance signal", id, ok)
 	}
 	n, _, ok, _ := k.RenderPendingNudge(t.Context(), "s1", CoordinatorKickRenderContext{Reader: kickTestReader(t)})
 	if !ok || n != "do the thing" {
@@ -216,9 +216,9 @@ func TestQueuePendingTextWithKickID(t *testing.T) {
 	}
 }
 
-func TestQueuePendingTextRequiresKickID(t *testing.T) {
+func TestQueuePendingGuidanceRequiresKickID(t *testing.T) {
 	k := &KickEngine{}
-	k.QueuePendingText("s1", "  bare nudge  ", "   ")
+	k.QueuePendingGuidance("s1", "  bare nudge  ", api.ToolFeedback{Code: "   "})
 	if id, ok := k.PeekPendingKickID("s1"); ok || id != "" {
 		t.Errorf("id-less nudge queued as %q,%v", id, ok)
 	}
@@ -250,10 +250,10 @@ func TestRenderPendingNudgeDropsStaleBatchSeq(t *testing.T) {
 	}
 }
 
-func TestQueuePendingTextIgnoresBlankInput(t *testing.T) {
+func TestQueuePendingGuidanceIgnoresBlankInput(t *testing.T) {
 	k := &KickEngine{}
-	k.QueuePendingText("  ", "text", "id")
-	k.QueuePendingText("s1", "   ", "id")
+	k.QueuePendingGuidance("  ", "text", api.ToolFeedback{Code: "id"})
+	k.QueuePendingGuidance("s1", "   ", api.ToolFeedback{Code: "id"})
 	if _, _, ok, _ := k.RenderPendingNudge(t.Context(), "s1", CoordinatorKickRenderContext{Reader: kickTestReader(t)}); ok {
 		t.Errorf("blank session/text should not queue anything")
 	}
@@ -372,7 +372,7 @@ func TestQueueEagerWithoutEngineReturnsRetryableError(t *testing.T) {
 
 func TestClearPendingDropsEverything(t *testing.T) {
 	k := &KickEngine{}
-	k.QueuePendingText("s1", "queued", "kick-1")
+	k.QueuePendingGuidance("s1", "queued", api.ToolFeedback{Code: "kick-1"})
 
 	k.ClearPending("s1")
 	if id, ok := k.PeekPendingKickID("s1"); ok || id != "" {
@@ -531,7 +531,7 @@ func TestDropPendingKicksBeforeBatchSeq(t *testing.T) {
 
 func TestForgetSessionReleasesTheQueueEntryNotJustItsContents(t *testing.T) {
 	k := &KickEngine{}
-	k.QueuePendingText("s1", "nudge", "kick-id")
+	k.QueuePendingGuidance("s1", "nudge", api.ToolFeedback{Code: "kick-id"})
 	if _, ok := k.kickQueues.Load("s1"); !ok {
 		t.Fatal("expected a queue entry after queuing a kick")
 	}
@@ -540,7 +540,7 @@ func TestForgetSessionReleasesTheQueueEntryNotJustItsContents(t *testing.T) {
 		t.Fatal("ForgetSession must delete the map entry, not just clear it")
 	}
 	// Contrast with ClearPending, which leaves the (now-empty) entry resident.
-	k.QueuePendingText("s1", "nudge", "kick-id")
+	k.QueuePendingGuidance("s1", "nudge", api.ToolFeedback{Code: "kick-id"})
 	k.ClearPending("s1")
 	if _, ok := k.kickQueues.Load("s1"); !ok {
 		t.Fatal("ClearPending should leave the (now empty) queue entry resident, for contrast with ForgetSession")

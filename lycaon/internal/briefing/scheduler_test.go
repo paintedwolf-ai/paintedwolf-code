@@ -126,7 +126,7 @@ func TestQueuedWorkExpiresByInjectedClock(t *testing.T) {
 	waiting.Expired = func(context.Context) { close(expired) }
 	_, _ = s.Submit(t.Context(), waiting)
 	clock = clock.Add(policy.QueueWait + time.Second)
-	s.ExpireQueued("p")
+	_, _ = s.Submit(t.Context(), g.job("next", "p", false, policy))
 	receive(t, expired)
 	if joined, err := s.Submit(t.Context(), g.job("waiting", "p", false, policy)); joined || err != nil {
 		t.Fatalf("expired key still held: joined=%v err=%v", joined, err)

@@ -167,7 +167,6 @@ func workflowDomainFixture(v any) *WorkflowDomains {
 	d.Runs, _ = v.(WorkflowRuns)
 	d.Policy, _ = v.(WorkflowPolicy)
 	d.Ambient, _ = v.(WorkflowAmbient)
-	d.Blueprints, _ = v.(WorkflowBlueprints)
 	d.Batch, _ = v.(WorkflowBatch)
 	d.Slash, _ = v.(WorkflowSlash)
 	d.Requests, _ = v.(WorkflowRequests)

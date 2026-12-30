@@ -31,8 +31,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// modelTurn prepares and streams one model request: the offered tools, the request, and its usage.
-
 func (l *modelTurn) runAssistantStreamTurn(
 	ctx context.Context,
 	sessionID string,
@@ -71,7 +69,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 	clearStream := func() {
 		clearActive.Do(func() {
 			if l.Projection.Deps.Streams != nil {
-				l.Projection.Deps.Streams.Finish(ctx, sessionID)
+				l.Projection.Deps.Streams.Finish(sessionID)
 			}
 		})
 	}

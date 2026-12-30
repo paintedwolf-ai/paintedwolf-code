@@ -128,7 +128,6 @@ func openDurableHistoryHarness(t *testing.T, dataDir, dbPath, projectDir string,
 
 func (h *durableHistoryHarness) close(t *testing.T) {
 	t.Helper()
-	h.svc.Wait()
 	testutil.FailErr(t, "wait synthesis before close", h.svc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "close sqlite db", h.sqlDB.Close())
 }
@@ -189,7 +188,6 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 func runPassAndWait(t *testing.T, svc *Service, sessionID string) {
 	t.Helper()
 	svc.runBackgroundCompaction(t.Context(), sessionID)
-	svc.Wait()
 	testutil.FailErr(t, "wait synthesis pass", svc.Runner.WaitContext(t.Context()))
 }
 
@@ -217,7 +215,6 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 	callsBeforeCapture := h.summarizer.synthCalls()
 	loaded, err := h.svc.Load(ctx, sess)
 	testutil.FailErr(t, "load session for outcome", err)
-	h.svc.Wait()
 	testutil.FailErr(t, "wait after outcome load", h.svc.Runner.WaitContext(ctx))
 	if gotCalls := h.summarizer.synthCalls(); gotCalls != callsBeforeCapture {
 		t.Fatalf("outcome Load scheduled %d unexpected synthesis calls", gotCalls-callsBeforeCapture)
@@ -354,7 +351,6 @@ func buildMultiPassReferencesBaseline(t *testing.T, h *durableHistoryHarness, se
 	for step := 0; step < 6; step++ {
 		_, err := h.svc.ForceCompact(t.Context(), sessID)
 		testutil.FailErr(t, fmt.Sprintf("baseline force compact step %d", step+1), err)
-		h.svc.Wait()
 		testutil.FailErr(t, "wait baseline step", h.svc.Runner.WaitContext(t.Context()))
 		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
 		if cont.ThroughOrd >= wantThroughOrd {

@@ -296,6 +296,12 @@ func AsToolReject(err error) *ToolReject {
 	if errors.As(err, &tr) && tr != nil {
 		return tr
 	}
+	var coded interface{ RejectionCode() policycode.Code }
+	if errors.As(err, &coded) && coded != nil {
+		if code := coded.RejectionCode(); !code.IsZero() {
+			return &ToolReject{Code: code, Data: map[string]any{"reason": err.Error()}}
+		}
+	}
 	return nil
 }
 
