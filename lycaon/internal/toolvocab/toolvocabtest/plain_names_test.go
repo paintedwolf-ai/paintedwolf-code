@@ -53,6 +53,63 @@ func TestCheckPlainToolArgsControlAndBoundaries(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("nested properties array items defs and combinators", func(t *testing.T) {
+		nestedSchemas := map[string]map[string]any{
+			"my_tool": {
+				"type": "object",
+				"properties": map[string]any{
+					"nested": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"nested_field": map[string]any{"type": "string"},
+						},
+					},
+					"entries": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"item_field": map[string]any{"type": "integer"},
+							},
+						},
+					},
+				},
+				"$defs": map[string]any{
+					"ref_obj": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"def_field": map[string]any{"type": "boolean"},
+						},
+					},
+				},
+				"definitions": map[string]any{
+					"legacy_obj": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"legacy_def_field": map[string]any{"type": "string"},
+						},
+					},
+				},
+				"oneOf": []any{
+					map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"branch_field": map[string]any{"type": "string"},
+						},
+					},
+				},
+			},
+		}
+		allowed := "Use my_tool nested_field:ok, my_tool item_field=1, my_tool def_field:true, my_tool legacy_def_field=x, and my_tool branch_field:y."
+		if got := toolvocabtest.CheckPlainToolArgs("nested.md", allowed, nestedSchemas); len(got) != 0 {
+			t.Fatalf("expected 0 violations for flattened nested schema fields, got %+v", got)
+		}
+		rejected := toolvocabtest.CheckPlainToolArgs("nested.md", "Avoid my_tool ref_obj:bad and my_tool undeclared_field=1.", nestedSchemas)
+		if len(rejected) != 2 || rejected[0].Field != "ref_obj" || rejected[1].Field != "undeclared_field" {
+			t.Fatalf("expected violations for def name and undeclared field, got %+v", rejected)
+		}
+	})
 }
 
 func TestPlainToolArgsCorpusClean(t *testing.T) {
