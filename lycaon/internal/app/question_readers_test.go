@@ -68,6 +68,9 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, workspace_key, created_at)
 		VALUES ('job-idle-1', ?, 'coord-1', 'child-1', 'implementer', 'complete', 'work', 'work', 'ws-1', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "seed completed unacknowledged job", err)
+	_, err = store.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
+		VALUES ('result-idle-1', 'job-idle-1', 'complete', '{"status":"complete"}', ?)`, now)
+	testutil.FailErr(t, "seed undelivered result", err)
 	reqs, _, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}})
 	testutil.FailErr(t, "read workers_idle before delivery ack", err)
 	if len(reqs) != 1 || reqs[0].State != "open" {
@@ -75,7 +78,7 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 
 	_, err = store.ExecContext(ctx, `
-		INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES ('job-idle-1', ?)`, now)
+		UPDATE worker_results SET delivered_at = ? WHERE worker_job_id = 'job-idle-1'`, now)
 	testutil.FailErr(t, "ack worker outcome delivery", err)
 	reqs, _, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}})
 	testutil.FailErr(t, "read workers_idle after delivery ack", err)

@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -261,6 +262,10 @@ func TestEachSilenceOfARoundIsTold(t *testing.T) {
 	startRound(t, database, api.WorkerTask{ID: "job-1"}, nil)
 	var told []int64
 	h := startRoundHost(t, database, &told)
+	watched := map[string]bool{}
+	h.workers.OnWatchRunning = func(_ context.Context, _, _ string, _ watchkind.WorkerEvent, _, occurrence, _ string) {
+		watched[occurrence] = true
+	}
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	now, progress := started, started
 	rounds := &worker.QuietRounds{
@@ -288,6 +293,9 @@ func TestEachSilenceOfARoundIsTold(t *testing.T) {
 		}
 		now = now.Add(after)
 		rounds.Check(t.Context())
+		if len(watched) != len(step.want) {
+			t.Fatalf("%s sent %d distinct watch occurrences, want %d", step.name, len(watched), len(step.want))
+		}
 		if !slices.Equal(told, step.want) {
 			t.Fatalf("%s: told %v, want %v", step.name, told, step.want)
 		}

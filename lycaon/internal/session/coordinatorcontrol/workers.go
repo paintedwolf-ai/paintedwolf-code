@@ -65,17 +65,17 @@ func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.W
 	if err != nil {
 		return err
 	}
+	occ := noticeSource(facts)
 	fresh, err := m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         strings.TrimSpace(facts.JobID),
 		Round:          facts.RoundOrdinal,
-		SourceRecordID: noticeSource(facts),
+		SourceRecordID: occ,
 	})
 	if err != nil || !fresh {
 		return err
 	}
 	if m.OnWatchRunning != nil {
-		occ := "worker_notice:" + facts.JobID
 		m.OnWatchRunning(ctx, parentID, facts.JobID, watchkind.WorkerEventNotice, "notice", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerRoundNotice(ctx, parentID, facts.JobID, anchor.Envelope{WorkerRoundNotice: &facts})
