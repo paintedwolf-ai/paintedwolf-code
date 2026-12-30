@@ -70,8 +70,9 @@ func TestTurnFailureReportingPreservesUnreportedCauses(t *testing.T) {
 }
 
 func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
-	sessionStore := storetest.New(t, "proj-1")
-	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+	const projectID = "00000000-0000-4000-8000-000000000001"
+	sessionStore := storetest.New(t, projectID)
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, projectID)
 	testutil.FailErr(t, "create session", err)
 	const persistedAnswer = "Persisted assistant closeout answer."
 	testutil.FailErr(t, "append assistant message", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{
@@ -82,7 +83,7 @@ func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
 	}))
 
 	hub := events.NewMemoryHub()
-	stream, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Project: "proj-1", Viewer: testutil.HostOwner()})
+	stream, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Project: projectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe", err)
 	defer unsubscribe()
 
