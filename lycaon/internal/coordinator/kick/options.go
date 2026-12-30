@@ -384,26 +384,12 @@ func WithVars(data map[string]any) KickOption {
 }
 
 func cloneKickMeta(m kickMeta) kickMeta {
-	out := kickMeta{
-		subject:           m.subject,
-		workerDigest:      m.workerDigest,
-		workerAttempt:     m.workerAttempt,
-		evidenceDigest:    m.evidenceDigest,
-		commandCompletion: m.commandCompletion,
-		commandRefusal:    m.commandRefusal,
-		observation:       m.observation,
-		topologyOutput:    m.topologyOutput,
-		scanID:            m.scanID,
-		scanStatus:        m.scanStatus,
-		scanCategories:    m.scanCategories,
-		scanFindingsCount: m.scanFindingsCount,
-		batchSeq:          m.batchSeq,
-		batchSeqSet:       m.batchSeqSet,
-		fanoutPlanText:    m.fanoutPlanText,
-		maxFanoutLegs:     m.maxFanoutLegs,
-		renderTarget:      m.renderTarget,
-		currentRoots:      m.currentRoots,
-	}
+	out := m
+	out.completedAt = nil
+	out.workerRoundNotice = nil
+	out.workerDecisionRequest = nil
+	out.promotedPaths = nil
+	out.vars = nil
 	if m.completedAt != nil {
 		t := m.completedAt.UTC()
 		out.completedAt = &t
