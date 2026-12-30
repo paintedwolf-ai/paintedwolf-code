@@ -8,6 +8,7 @@ steps:
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to inspect progress and observe exit."
     otherwise: "Wait for the existing job's observed exit."
   - program: ["kill", "HANDLE"]
+    complete: true
     pick:
       "1": "paintedwolf.live_command_handles"
     say: "If it cannot continue, request {% if load %}{{ load }}, then {% endif %}{{ call }} once."

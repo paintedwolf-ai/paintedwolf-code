@@ -146,8 +146,8 @@ func noteJobNative(ctx context.Context, args []string) {
 	noteJobProcess(ctx, 0, args)
 }
 
-// BeginProgram prunes finished jobs from prior programs before a new program
-// runs so %1 names the first active or newly started job.
+// BeginProgram releases finished job numbers without renumbering live jobs.
+// Retain finished entries while the registry can still supply their results.
 func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin) (context.Context, error) {
 	if j == nil || j.Registry == nil {
 		return ctx, nil
