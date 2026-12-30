@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -147,10 +146,11 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		if err != nil {
 			return "", nil, err
 		}
-		if isImageMIME(body.ContentType) || isImageExtension(rawURLPath(body.URL)) {
+		class, reason := classifyFetchMIME(body.ContentType, rawURLPath(body.URL), body.Body)
+		if class == mimeVisual {
 			return handleFetchVisual(ctx, a, body)
 		}
-		if class, reason := classifyFetchMIME(body.ContentType, rawURLPath(body.URL), body.Body); class != mimeTextual {
+		if class != mimeTextual {
 			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(body.ContentType), "reason": reason}}
 		}
 		res = fetchTextResult(body)
@@ -171,21 +171,6 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	}
 	noteRetrievedFrom(a.Tctx, res.URL)
 	return FormatFetchResult(res, outline, hit, cached), fetched, nil
-}
-
-func isImageMIME(contentType string) bool {
-	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	return strings.HasPrefix(ct, "image/") || ct == "image/svg+xml"
-}
-
-func isImageExtension(urlPath string) bool {
-	ext := strings.ToLower(path.Ext(strings.TrimSpace(urlPath)))
-	switch ext {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico":
-		return true
-	default:
-		return false
-	}
 }
 
 func mapFetchToolErr(err error) error {

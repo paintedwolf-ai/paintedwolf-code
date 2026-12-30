@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 920 |
+| OAR host facts | 921 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 98 |
 | Reader fact families | 6 |
@@ -490,6 +490,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.max_write_workers` | `int` | `internal/oar.WorkersFacts` (`lycaon/internal/oar/context_facts.go`, `catalog_property`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_WORKER_IN_FLIGHT (copy)` |
 | `paintedwolf.maximum` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_LIMIT_EXCEEDED (copy)`, `COMMAND_OUTPUT_SCREEN_LIMIT (copy)`, `GREP_MATCH_BUDGET (copy)` |
 | `paintedwolf.mcp_definition_changed` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MCP_CONSENT_STATE_UNAVAILABLE (copy)` |
+| `paintedwolf.mcp_outcome_unknown` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MCP_TRANSPORT_UNAVAILABLE (copy)` |
 | `paintedwolf.mcp_probe_in_flight` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MCP_TRANSPORT_UNAVAILABLE (copy)` |
 | `paintedwolf.mcp_tool_removed` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MCP_CONSENT_STATE_UNAVAILABLE (copy)` |
 | `paintedwolf.measure_page_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MEASURE_SELECTOR_EMPTY (copy)`, `MEASURE_SELECTOR_EMPTY (next-steps)` |

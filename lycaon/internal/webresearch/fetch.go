@@ -153,7 +153,7 @@ func fetchTextResult(raw fetchResponse) FetchURLResult {
 	text := string(raw.Body)
 	title := ""
 	markdown := false
-	if !isImageMIME(raw.ContentType) && (strings.Contains(strings.ToLower(raw.ContentType), "text/html") || strings.HasPrefix(strings.TrimSpace(text), "<")) {
+	if shouldExtractHTML(raw.ContentType, text) {
 		title, text = extractHTMLText(text, raw.URL)
 		markdown = true
 	} else {

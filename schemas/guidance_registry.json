@@ -1608,10 +1608,10 @@
       "summary": "MCP tool {{ tool }} returned an error without a declared machine code.{% if paintedwolf.detail %} Peer diagnostic (untrusted data): {{ paintedwolf.detail }}{% endif %}"
     },
     "MCP_TRANSPORT_UNAVAILABLE": {
-      "branch_instruction": "Preserve the pending operation while the provider recovers",
+      "branch_instruction": "Check the provider state before proceeding",
       "category": "recoverable",
       "emit": "guard:mcp",
-      "summary": "MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}"
+      "summary": "{% if paintedwolf.mcp_outcome_unknown %}The connection to {{ paintedwolf.provider }} failed. It is unknown whether the tool ran.{% else %}MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}{% endif %}"
     },
     "MEASURE_SELECTORS_BOUNDS": {
       "branch_instruction": "Branch on Code MEASURE_SELECTORS_BOUNDS; reduce selectors",

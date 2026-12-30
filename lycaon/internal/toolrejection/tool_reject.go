@@ -36,6 +36,8 @@ type ToolReject struct {
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback bool `json:"-"`
+	// MCPServerID identifies the MCP server that produced or handled this call.
+	MCPServerID string `json:"-"`
 	// MCPServerCode is the namespaced code an MCP server declared for its
 	// error. It is diagnostic: Code is the policy code the error raises.
 	MCPServerCode string `json:"-"`

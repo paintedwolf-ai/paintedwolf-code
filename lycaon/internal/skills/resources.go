@@ -1,10 +1,16 @@
 package skills
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // Pack markdown references render through the skill template by default;
@@ -18,52 +24,34 @@ func isPackMarkdownResource(resource string) bool {
 }
 
 // MarkdownResources lists the bundled pack markdown references that render
-// through the skill template, from the skill's readable resource catalog.
-func (s Skill) MarkdownResources() []string {
-	if s.Project {
-		return nil
+// through the skill template.
+func (s Skill) MarkdownResources() ([]string, error) {
+	if s.Project || s.resourceFS == nil || strings.TrimSpace(s.resourceRoot) == "" {
+		return nil, nil
 	}
-	names := make([]string, 0, len(s.readableResources))
-	for name := range s.readableResources {
-		names = append(names, name)
+	// An inventoried template must still be read even if it disappears
+	// before validation. A partial inventory also needs the rest of the tree.
+	out := slices.Clone(s.templates)
+	if !s.ResourcesIncomplete {
+		return out, nil
 	}
-	sort.Strings(names)
-	var out []string
-	for _, name := range names {
-		if isPackMarkdownResource(name) {
-			out = append(out, name)
-		}
+	refsRoot := "references"
+	if s.resourceRoot != "." {
+		refsRoot = path.Join(s.resourceRoot, "references")
 	}
-	return out
-}
-
-type ResourceCatalog struct {
-	Visible  []string
-	Omitted  int
-	Readable []string
-}
-
-// DiscoverBundledResources builds a bounded resource catalog.
-func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
-	if fsys == nil || strings.TrimSpace(root) == "" {
-		return ResourceCatalog{}
-	}
-	var found []string
-	visited := 0
-	_ = fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(s.resourceFS, refsRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil //nolint:nilerr // skip unreadable entry
+			if p == refsRoot && d == nil && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
 		}
-		if path == root {
+		if p == refsRoot {
 			return nil
-		}
-		visited++
-		if visited > ResourceWalkMax {
-			return fs.SkipAll
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
-			return nil //nolint:nilerr // skip unreadable metadata
+			return infoErr
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if d.IsDir() {
@@ -71,29 +59,123 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 			}
 			return nil
 		}
-		if d.IsDir() {
+		if d.IsDir() || !info.Mode().IsRegular() {
 			return nil
 		}
-		if !info.Mode().IsRegular() {
+		rel := p
+		if s.resourceRoot != "." {
+			rel = strings.TrimPrefix(strings.TrimPrefix(p, s.resourceRoot), "/")
+		}
+		if isPackMarkdownResource(rel) {
+			out = append(out, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list references for skill %q: %w", s.Name, err)
+	}
+	sort.Strings(out)
+	return slices.Compact(out), nil
+}
+
+// ResourceCatalog holds the bounded display list shown on skill activation.
+type ResourceCatalog struct {
+	Visible    []string
+	Omitted    int
+	Incomplete bool
+	templates  []string
+}
+
+// DiscoverBundledResources builds the bounded display list for a skill directory.
+func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
+	if fsys == nil || strings.TrimSpace(root) == "" {
+		return ResourceCatalog{}
+	}
+	var found []string
+	incomplete := false
+	visited := 0
+	_ = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
+		if p == root && err == nil {
 			return nil
 		}
-		if d.Name() == "SKILL.md" {
-			return nil
+		visited++
+		if visited > ResourceWalkMax {
+			incomplete = true
+			return fs.SkipAll
 		}
-		rel := strings.TrimPrefix(strings.TrimPrefix(path, root), "/")
-		if rel == "" {
-			return nil
+		var info fs.FileInfo
+		if err == nil {
+			info, err = d.Info()
 		}
-		found = append(found, rel)
+		// Keep the readable siblings. The incomplete catalog has no
+		// exact omission count and cannot stand in for template validation.
+		if err != nil {
+			incomplete = true
+		} else if info.Mode().IsRegular() && d.Name() != "SKILL.md" {
+			if rel := strings.TrimPrefix(p, root+"/"); rel != "" {
+				found = append(found, rel)
+			}
+		}
 		return nil
 	})
 	sort.Strings(found)
-	if len(found) <= ResourceListMax {
-		return ResourceCatalog{Visible: found, Readable: append([]string(nil), found...)}
+	catalog := ResourceCatalog{Incomplete: incomplete, Visible: found}
+	for _, name := range found {
+		if isPackMarkdownResource(name) {
+			catalog.templates = append(catalog.templates, name)
+		}
 	}
-	return ResourceCatalog{
-		Visible:  append([]string(nil), found[:ResourceListMax]...),
-		Omitted:  len(found) - ResourceListMax,
-		Readable: found,
+	if len(found) > ResourceListMax {
+		catalog.Visible = found[:ResourceListMax:ResourceListMax]
+		if !incomplete {
+			catalog.Omitted = len(found) - ResourceListMax
+		}
 	}
+	return catalog
+}
+
+// HostDirFS applies the same descriptor walk to project and installed resources.
+func HostDirFS(dir string) fs.FS {
+	return hostDirFS(dir)
+}
+
+type hostDirFS string
+
+func (d hostDirFS) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	root, err := fseffect.OpenReadRoot(string(d))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	file, _, _, err := root.OpenCanonicalEntry(name)
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+func rejectSymlinkComponents(name string, lstat func(string) (fs.FileInfo, error)) error {
+	if name == "." {
+		return nil
+	}
+	parts := strings.Split(name, "/")
+	prefix := ""
+	for _, part := range parts {
+		if prefix == "" {
+			prefix = part
+		} else {
+			prefix += "/" + part
+		}
+		info, err := lstat(prefix)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("resource path traverses symlink: %s", prefix)
+		}
+	}
+	return nil
 }

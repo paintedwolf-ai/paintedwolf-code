@@ -280,7 +280,11 @@ func registerStockTemplatesInTracker(s *Stock, tracker *hoststate.CoverageTracke
 		if err := tracker.RegisterTemplate("skills/"+sk.Name+"/SKILL.md", sk.Body, pongoplain.Isolated); err != nil {
 			return err
 		}
-		for _, rel := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return walkErr
+		}
+		for _, rel := range refs {
 			resBytes, rErr := sk.ReadResource(rel)
 			if rErr != nil {
 				return rErr
