@@ -274,3 +274,100 @@ func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedCompactionCandidateFailureReachesWaiter(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "marker.txt"), []byte("ok"), 0o600))
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	pin, err := store.retainGeneration(headGeneration, true)
+	testutil.FailErr(t, "retain head", err)
+	defer pin.Release()
+
+	// Hold store.mu so compactCandidate registers its active flight and pauses
+	// at newStructuralCompaction until the waiter joins and candCtx is canceled.
+	store.mu.Lock()
+	candCtx, candCancel := context.WithCancel(t.Context())
+	defer candCancel()
+	candDone := make(chan error, 1)
+	go func() {
+		packed, cerr := store.compaction.compactCandidate(candCtx, store, pin.value)
+		if packed != nil {
+			packed.close()
+		}
+		candDone <- cerr
+	}()
+
+	var flight *compactionFlight
+	testutil.WaitFor(t, "compactCandidate registers active flight", func() bool {
+		store.compaction.mu.Lock()
+		flight = store.compaction.active
+		store.compaction.mu.Unlock()
+		return flight != nil
+	})
+
+	waiterDone := make(chan error, 1)
+	go func() {
+		retPin, werr := store.compaction.await(t.Context(), store, flight)
+		if retPin != nil {
+			retPin.Release()
+		}
+		waiterDone <- werr
+	}()
+
+	candCancel()
+	store.mu.Unlock()
+
+	if cerr := <-candDone; !errors.Is(cerr, context.Canceled) {
+		t.Fatalf("compactCandidate err = %v, want context.Canceled", cerr)
+	}
+	if werr := <-waiterDone; !errors.Is(werr, context.Canceled) {
+		t.Fatalf("waiter on failed compactCandidate err = %v, want context.Canceled", werr)
+	}
+}
+
+func TestSharedCompactionStartPanicClosesFlight(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "marker.txt"), []byte("ok"), 0o600))
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	pin, err := store.retainGeneration(headGeneration, true)
+	testutil.FailErr(t, "retain head", err)
+
+	var c sharedCompaction
+	c.mu.Lock()
+	flight := c.startLocked(t.Context(), nil, pin, false)
+	c.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	retPin, err := c.await(ctx, store, flight)
+	if retPin != nil {
+		retPin.Release()
+	}
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("await after startLocked panic = %v, want compaction failure error", err)
+	}
+	c.mu.Lock()
+	active := c.active
+	c.mu.Unlock()
+	if active != nil {
+		t.Fatal("c.active remained set after startLocked panic")
+	}
+}

@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -136,20 +137,33 @@ func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *
 	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel}
 	c.active = flight
 	go func() {
+		var (
+			gen    int64
+			runErr error
+			done   bool
+		)
 		defer pin.Release()
 		defer cancel()
-		gen, runErr := c.run(flightCtx, s, pin, freezeBeforeCopy)
-		c.mu.Lock()
-		flight.generation = gen
-		flight.err = runErr
-		if gen > c.lastCompacted {
-			c.lastCompacted = gen
-		}
-		if c.active == flight {
-			c.active = nil
-		}
-		close(flight.done)
-		c.mu.Unlock()
+		defer func() {
+			if r := recover(); r != nil {
+				runErr = fmt.Errorf("shared compaction panicked: %v", r)
+			} else if !done && runErr == nil {
+				runErr = errors.New("shared compaction aborted")
+			}
+			c.mu.Lock()
+			flight.generation = gen
+			flight.err = runErr
+			if gen > c.lastCompacted {
+				c.lastCompacted = gen
+			}
+			if c.active == flight {
+				c.active = nil
+			}
+			close(flight.done)
+			c.mu.Unlock()
+		}()
+		gen, runErr = c.run(flightCtx, s, pin, freezeBeforeCopy)
+		done = true
 	}()
 	return flight
 }
@@ -173,7 +187,7 @@ func (c *sharedCompaction) await(ctx context.Context, s *indexStore, flight *com
 	return pin, err
 }
 
-func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, candidate *structuralGeneration) (*structuralGeneration, error) {
+func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, candidate *structuralGeneration) (packed *structuralGeneration, err error) {
 	var flightCtx context.Context
 	var cancel context.CancelFunc
 	var flight *compactionFlight
@@ -198,9 +212,15 @@ func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, 
 		c.mu.Unlock()
 		break
 	}
+	finished := false
 	defer func() {
 		cancel()
+		flightErr := err
+		if !finished && flightErr == nil {
+			flightErr = errors.New("shared compaction aborted")
+		}
 		c.mu.Lock()
+		flight.err = flightErr
 		if c.active == flight {
 			c.active = nil
 		}
@@ -209,17 +229,21 @@ func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, 
 	}()
 	work, err := newStructuralCompaction(flightCtx, s, candidate)
 	if err != nil {
+		finished = true
 		return nil, err
 	}
 	defer work.close()
-	packed, err := work.seal(flightCtx)
+	packed, err = work.seal(flightCtx)
 	if err != nil {
+		finished = true
 		return nil, err
 	}
 	if len(packed.segments) > maxPublishedSegments {
 		packed.close()
+		finished = true
 		return nil, pagedview.ErrBudget
 	}
+	finished = true
 	return packed, nil
 }
 
