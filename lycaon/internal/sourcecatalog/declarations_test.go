@@ -1322,7 +1322,7 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declinde
 		return nil, err
 	}
 	root = cleaned[0]
-	return c.declManager().StoreFor(declarationTree(projectID, root))
+	return c.declManager().StoreFor(context.Background(), declarationTree(projectID, root))
 }
 
 func indexStoreCount(cat *Catalog) int {

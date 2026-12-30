@@ -223,7 +223,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	}
 	// Empty language means parse health is unknown.
 	if outcome.Language != "" && outcome.Failure == nil {
-		fillHealth(ctx, res, outcome.Language, src, doc)
+		fillHealth(ctx, res, outcome.Language, src, outcome.Health, doc)
 	}
 	// Patterns stand in only where no grammar answered.
 	if outcome.Language != "" && outcome.Failure == nil && outcome.Skip.NoTagger == 0 {
@@ -243,13 +243,15 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 }
 
 // fillHealth judges a file with its scripts: it parses when each of them does.
-func fillHealth(ctx context.Context, res *Result, language string, src []byte, doc *repomap.Document) {
+func fillHealth(ctx context.Context, res *Result, language string, src []byte, rootHealth syntaxhealth.Report, doc *repomap.Document) {
 	var scripts []repomap.Script
 	if doc != nil {
 		scripts = doc.Scripts
 	}
-	judge := func(language string, src []byte, at repomap.EmbeddedRegion) {
-		report := syntaxhealth.Analyze(ctx, language, "", src, tsparse.Analysis)
+	judge := func(language string, src []byte, report syntaxhealth.Report, at repomap.EmbeddedRegion) {
+		if report.Status == "" && report.Failure == nil {
+			report = syntaxhealth.Analyze(ctx, language, "", src, tsparse.Analysis)
+		}
 		if report.Failure != nil {
 			res.ParseFailure = report.Failure
 		}
@@ -266,13 +268,13 @@ func fillHealth(ctx context.Context, res *Result, language string, src []byte, d
 			res.Errors = append(res.Errors, diagnostic)
 		}
 	}
-	judge(language, src, repomap.EmbeddedRegion{})
+	judge(language, src, rootHealth, repomap.EmbeddedRegion{})
 	for _, script := range scripts {
 		if script.Document == nil {
 			res.UnreadScripts = append(res.UnreadScripts, script.Region.Row+1)
 			continue
 		}
-		judge(script.Region.Language, src[script.Region.Start:script.Region.End], script.Region)
+		judge(script.Region.Language, src[script.Region.Start:script.Region.End], script.Document.Health, script.Region)
 	}
 }
 

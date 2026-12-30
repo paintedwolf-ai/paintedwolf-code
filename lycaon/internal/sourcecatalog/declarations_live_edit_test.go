@@ -24,6 +24,7 @@ type countingDeclExtractor struct {
 }
 
 func (e *countingDeclExtractor) ParserVersion() string { return "live-edit-v1" }
+func (e *countingDeclExtractor) Provides(string) bool  { return false }
 
 func (e *countingDeclExtractor) ExtractDeclarations(_ context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.mu.Lock()

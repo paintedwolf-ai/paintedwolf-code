@@ -119,7 +119,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 
 	retireDone := make(chan struct{})
 	go func() {
-		testutil.FailErr(t, "release root", mgr.ReleaseRoot(canceledCtx, rootDir))
+		testutil.FailErr(t, "release root", mgr.ReleaseRoot(ctx, rootDir))
 		close(retireDone)
 	}()
 
@@ -274,13 +274,13 @@ func TestAdmissionAsksTheCallerEveryTimeAndThePolicyOnce(t *testing.T) {
 	asked := map[string]int{}
 	leaves := map[string]int{}
 	admit := mgr.admission(Query{
-		Boundary: func(dir string) string {
+		Boundary: Boundary{Identity: "b", Path: func(dir string) string {
 			asked[dir]++
 			if dir == "vendor" {
 				return "boundary"
 			}
 			return ""
-		},
+		}},
 		// The caller allows one file and then revokes.
 		Admits: func(rel string) bool { leaves[rel]++; return len(leaves) == 1 },
 	})
@@ -880,6 +880,7 @@ type parseErrorTestExtractor struct {
 }
 
 func (e *parseErrorTestExtractor) ParserVersion() string { return e.base.ParserVersion() }
+func (e *parseErrorTestExtractor) Provides(string) bool  { return false }
 
 func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
 	if relPath == e.brokenFile {

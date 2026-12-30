@@ -379,7 +379,7 @@ func checkSingleScannerBeforePublish(t *testing.T, h *declHarness) {
 
 func clearPersistedDigest(t *testing.T, h *declHarness) {
 	t.Helper()
-	store, err := h.mgr.StoreFor(declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
+	store, err := h.mgr.StoreFor(t.Context(), declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
 	testutil.FailErr(t, "store for digest clear", err)
 	dbFile := store.File()
 	h.reopenManager(t)

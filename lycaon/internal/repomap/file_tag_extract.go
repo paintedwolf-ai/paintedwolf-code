@@ -3,6 +3,7 @@ package repomap
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 )
@@ -11,6 +12,7 @@ import (
 type FileTagOutcome struct {
 	Tags        []Tag
 	Definitions []DefinitionSpan
+	Health      syntaxhealth.Report
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
@@ -163,7 +165,7 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 
 func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcome {
 	if !f.HasTagger {
-		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
+		return FileTagOutcome{Language: language, Health: f.Health, Skip: SkipStats{NoTagger: 1}}
 	}
 	tags := make([]Tag, 0, len(f.Tags))
 	for _, t := range f.Tags {
@@ -184,6 +186,7 @@ func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcom
 	out := FileTagOutcome{
 		Tags:        tags,
 		Definitions: f.Definitions,
+		Health:      f.Health,
 		Language:    language,
 	}
 	sortTags(out.Tags)

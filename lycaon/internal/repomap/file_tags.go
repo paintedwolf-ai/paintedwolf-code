@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -16,6 +17,7 @@ type Document struct {
 	Tree *gotreesitter.Tree
 	// Definitions are the document's own, without those of its scripts.
 	Definitions []DefinitionSpan
+	Health      syntaxhealth.Report
 	// Scripts are in source order.
 	Scripts []Script
 }
@@ -65,7 +67,7 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 	if parsed.tree == nil {
 		return parsed.facts.FileTags(relHint, entry.Name, src), nil
 	}
-	doc = &Document{Tree: parsed.tree, Definitions: parsed.facts.Definitions}
+	doc = &Document{Tree: parsed.tree, Definitions: parsed.facts.Definitions, Health: parsed.facts.Health}
 	out = parsed.facts.FileTags(relHint, entry.Name, src)
 	regions := EmbeddedRegions(ctx, entry.Name, parsed.tree, src)
 	if len(regions) == 0 {
@@ -88,7 +90,7 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 				doc.Release()
 				return failedTags(entry.Name, read.failure), nil
 			}
-			script.Document = &Document{Tree: read.tree, Definitions: read.facts.Definitions}
+			script.Document = &Document{Tree: read.tree, Definitions: read.facts.Definitions, Health: read.facts.Health}
 			tags := region.fileTags(read.facts.Tags)
 			out.Tags = append(out.Tags, definitionTags(relHint, grammar.Name, tags, lines)...)
 			out.Definitions = append(out.Definitions, definitionSpans(tags)...)

@@ -87,7 +87,7 @@ func providesDecoded(ctx context.Context, relPath string, decoded []byte) bool {
 	}
 	kinds, err := repomap.DefinitionKinds(*entry)
 	return err != nil || slices.ContainsFunc(kinds, func(kind string) bool {
-		category, known := sourceSymbolKind(kind)
+		category, known := SymbolKindOf(kind)
 		return known && category != SourceSymbolKindHeading
 	})
 }
@@ -232,4 +232,11 @@ func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken
 		broken = fmt.Errorf("script at line %d is not read", analysis.UnreadScripts[0])
 	}
 	return symbols, broken, err
+}
+
+func syntaxError(errs []fileoutline.SyntaxDiagnostic) error {
+	if len(errs) > 0 && errs[0].Row > 0 {
+		return fmt.Errorf("syntax error at line %d", errs[0].Row)
+	}
+	return errors.New("syntax error")
 }
