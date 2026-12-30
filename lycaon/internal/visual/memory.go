@@ -242,6 +242,16 @@ func (s *MemoryStore) forget(artifactID string) bool {
 	return removed
 }
 
+func (s *MemoryStore) forgetTree(rootSessionID string) {
+	key := normalizeKey(rootSessionID)
+	if s == nil || key == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.trees, key)
+	s.mu.Unlock()
+}
+
 // StorageUsage reports no durable bytes for the hot cache.
 func (s *MemoryStore) StorageUsage(_ context.Context, _ string) (storageusage.Usage, error) {
 	return storageusage.Usage{Lane: storageusage.LaneArtifacts, Scope: storageusage.ScopeProject}, nil

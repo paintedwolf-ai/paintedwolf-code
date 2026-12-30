@@ -92,6 +92,18 @@ func TestMemoryStoreRefusesOversizedRecordingWithoutEvictingExisting(t *testing.
 	if !res.IsPresent() {
 		t.Fatalf("existing artifact evicted after refused oversized Put: %s", res.Note())
 	}
+
+	// Oversized replacement on an existing ID must also fail without dropping it.
+	_, err = store.Put(t.Context(), root, Entry{
+		Meta:  api.VisualArtifact{ID: kept.ID, Mime: "video/mp4", Source: api.VisualArtifactSourceCapture},
+		Bytes: oversized,
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceeds max bytes") {
+		t.Fatalf("oversized replacement Put err = %v, want exceeds max bytes error", err)
+	}
+	if res := store.Resolve(t.Context(), root, kept.ID); !res.IsPresent() {
+		t.Fatalf("existing artifact evicted after refused oversized replacement Put: %s", res.Note())
+	}
 }
 
 func TestAttachToolResultStripsBytesOnWire(t *testing.T) {
