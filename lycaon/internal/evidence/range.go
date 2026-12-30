@@ -92,6 +92,7 @@ func observedLines(rec Record, path string) []LineRange {
 // ExcerptAnchors returns, in order, the lines at which excerpt begins in the
 // observation of path. A trivially short excerpt anchors nowhere.
 func ExcerptAnchors(rec Record, path, excerpt string) []int {
+	excerpt = strings.TrimSpace(excerpt)
 	if len(excerpt) < EvidenceMinMeaningfulSpan {
 		return nil
 	}
@@ -102,7 +103,14 @@ func ExcerptAnchors(rec Record, path, excerpt string) []int {
 	index := lineContentIndex(rec, path)
 	var out []int
 	for line := range index {
-		if excerptLinesMatchAtAnchor(index, line, want) {
+		if line <= 0 {
+			continue
+		}
+		matches := excerptLinesMatchAtAnchor(index, line, want)
+		if rec.SourceDelivery != nil {
+			matches, _ = verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
+		}
+		if matches {
 			out = append(out, line)
 		}
 	}

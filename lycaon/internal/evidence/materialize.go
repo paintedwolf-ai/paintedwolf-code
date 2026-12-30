@@ -7,13 +7,22 @@ import (
 )
 
 // Span is a line-bounded excerpt within one path, materialized from ledger records.
+// When Handle is set, Materialize reads only that record.
 type Span struct {
+	Handle     string
 	Path       string
 	LineRanges []LineRange
 }
 
 // Materialize returns verbatim body lines for span from the ledger snapshot.
 func Materialize(ledger Ledger, span Span) []string {
+	if handle := strings.TrimSpace(span.Handle); handle != "" {
+		rec, ok := ResolveHandle(ledger, handle)
+		if !ok {
+			return nil
+		}
+		return materializeFromRecord(rec, span.LineRanges)
+	}
 	path := strings.TrimSpace(span.Path)
 	if path == "" || ledger.ByPath == nil {
 		return nil
@@ -22,18 +31,16 @@ func Materialize(ledger Ledger, span Span) []string {
 	if len(handles) == 0 {
 		return nil
 	}
-	var out []string
 	for i := len(handles) - 1; i >= 0; i-- {
 		rec, ok := ledger.Handles[handles[i]]
 		if !ok {
 			continue
 		}
-		lines := materializeFromRecord(rec, span.LineRanges)
-		if len(lines) > 0 {
-			out = append(out, lines...)
+		if lines := materializeFromRecord(rec, span.LineRanges); len(lines) > 0 {
+			return lines
 		}
 	}
-	return out
+	return nil
 }
 
 func materializeFromRecord(rec Record, want []LineRange) []string {
