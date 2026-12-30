@@ -41,8 +41,8 @@ describe("MCP settings failed writes report after unmount", () => {
     });
 
     const { unmount } = render(() => <McpSettingsPanel client={client} />);
-    const toggle = await screen.findByTestId("mcp-toggle-opengrep");
-    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByTestId("mcp-provider-opengrep"));
+    fireEvent.click(await screen.findByTestId("mcp-enable-opengrep"));
 
     unmount();
     pending.reject(new Error("mcp write failed"));
@@ -66,7 +66,8 @@ describe("MCP settings failed writes report after unmount", () => {
       updateMcpProvider: vi.fn().mockRejectedValue(new Error("mcp inline failure")),
     });
     render(() => <McpSettingsPanel client={clientOpen} />);
-    fireEvent.click(await screen.findByTestId("mcp-toggle-opengrep"));
+    fireEvent.click(await screen.findByTestId("mcp-provider-opengrep"));
+    fireEvent.click(await screen.findByTestId("mcp-enable-opengrep"));
 
     await waitFor(() => {
       expect(screen.getByText("mcp inline failure")).toBeTruthy();
