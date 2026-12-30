@@ -133,7 +133,6 @@ func runManagedPython(
 	configure func(*PythonExecutionRequest) error,
 ) (toolcontract.ProducerResult, error) {
 	if runner == nil {
-		writeHostRefusal(streams, cmdName, "", policycode.CommandPlatformUnavailable.String())
 		return refusedResult(policycode.CommandPlatformUnavailable), toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
 			"command": cmdName,
 			"reason":  "portable python runtime is not configured",
