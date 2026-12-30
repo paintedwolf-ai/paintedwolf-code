@@ -67,7 +67,7 @@ func TestToolApprovalCoalesceForgetSession(t *testing.T) {
 
 	_, _, tok, _ := rt.Begin(chat, key)
 	rt.RegisterPending(chat, key, tok, "cp-1", "tc-1")
-	rt.ClearPending(chat, key)
+	rt.ClearPending(chat, key, "cp-1")
 
 	rt.ForgetSession(chat)
 

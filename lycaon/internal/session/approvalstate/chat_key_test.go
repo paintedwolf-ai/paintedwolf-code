@@ -30,7 +30,7 @@ func TestToolApprovalCoalesceRefusesAChatlessSession(t *testing.T) {
 			t.Fatalf("JoinedToolCallIDs(%q) = %v", chat, got)
 		}
 		rt.AbortMint(chat, key, 0)
-		rt.ClearPending(chat, key)
+		rt.ClearPending(chat, key, "cp-1")
 		rt.ForgetSession(chat)
 		for _, other := range chatlessIDs {
 			if _, _, _, err := rt.Begin(other, key); err == nil {

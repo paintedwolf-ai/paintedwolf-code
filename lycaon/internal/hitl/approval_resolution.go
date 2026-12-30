@@ -289,7 +289,7 @@ type ApprovalAuthority struct {
 	checkpoints            checkpointSettlement
 	sessions               *SessionCoupling
 	presence               heldPresence
-	onToolApprovalTerminal func(string, string, api.CheckpointStatus)
+	onToolApprovalTerminal func(string, string, string, api.CheckpointStatus)
 	onToolApprovalRestored func(StoredCheckpoint)
 	// nativeAdmission is the host aggregate ledger that admits restoring native
 	// authority; without it, native rows refuse rather than fall back.

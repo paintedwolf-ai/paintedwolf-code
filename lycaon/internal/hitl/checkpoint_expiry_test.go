@@ -70,7 +70,7 @@ func TestCheckpointExpiryNotifiesToolApprovalTerminal(t *testing.T) {
 	var gotChat, gotKey string
 	var gotStatus api.CheckpointStatus
 	var calls int
-	mgr.Authority.SetToolApprovalTerminalHook(func(chat, key string, status api.CheckpointStatus) {
+	mgr.Authority.SetToolApprovalTerminalHook(func(chat, key, _ string, status api.CheckpointStatus) {
 		calls++
 		gotChat, gotKey, gotStatus = chat, key, status
 	})
@@ -169,7 +169,7 @@ func TestRestorePendingRebuildsCoalescingBeforeExpiry(t *testing.T) {
 		}
 		order <- "restore"
 	})
-	restarted.Authority.SetToolApprovalTerminalHook(func(_, _ string, _ api.CheckpointStatus) { order <- "terminal" })
+	restarted.Authority.SetToolApprovalTerminalHook(func(_, _, _ string, _ api.CheckpointStatus) { order <- "terminal" })
 	testutil.FailErr(t, "restore pending checkpoints", restarted.RestorePending(ctx))
 	if got := <-order; got != "restore" {
 		t.Fatalf("first hook = %q want restore", got)

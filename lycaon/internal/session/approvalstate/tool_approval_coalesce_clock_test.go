@@ -67,7 +67,8 @@ func TestToolApprovalCoalesceTimeoutCountsFromReservationCreation(t *testing.T) 
 	g := rt.guards(mustChatKey(t, chat))
 	oldReady := g.pending[key].ready
 	// Replace reservation 1 directly with reservation 2 created at t=9s, then close oldReady.
-	g.pending[key] = newMintReservation(getNow())
+	res2 := rt.newMintReservationLocked(getNow())
+	g.pending[key] = res2
 	rt.mu.Unlock()
 	closeReady(oldReady)
 
@@ -80,7 +81,9 @@ func TestToolApprovalCoalesceTimeoutCountsFromReservationCreation(t *testing.T) 
 	}
 
 	// Caller B registers reservation 2; Caller C joins cp-b.
-	rt.RegisterPending(chat, key, 0, "cp-b", "tc-b")
+	if !rt.RegisterPending(chat, key, res2.reservationID, "cp-b", "tc-b") {
+		t.Fatal("RegisterPending for reservation 2 failed")
+	}
 	got := <-callerC
 	if got.err != nil || got.action != ToolApprovalCoalesceJoin || got.id != "cp-b" {
 		t.Fatalf("caller C got %+v, want Join cp-b", got)
