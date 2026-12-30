@@ -269,7 +269,7 @@ describe("project folder checkout scope with host worktree_id", () => {
     expect(getFilesEditorView(PROJECT_ID, renamedLinkedKey)).toBe(linkedSharedView);
   });
 
-  it("remembers closed project-folder tabs that carry the folder worktree_id, skips linked worktree tabs, and preserves the remaining closed list", async () => {
+  it("remembers closed project-folder and linked-worktree tabs with their explicit checkout and preserves the remaining closed list", async () => {
     adoptProjectFolderRoot();
     const commands = createFilesTabCommands({
       projectId: () => PROJECT_ID,
@@ -315,14 +315,19 @@ describe("project folder checkout scope with host worktree_id", () => {
     await commands.closeBuffer(linkedKey);
     expect(projectFilesState(PROJECT_ID).order).toEqual([]);
 
-    // First reopen brings back the most recent project-folder tab, not the linked worktree tab.
+    // First reopen brings back the most recent closed tab (linked worktree) with its explicit checkout.
     commands.reopenClosedTab();
-    expect(Object.values(projectFilesState(PROJECT_ID).byKey).map((b) => b.path)).toEqual(["src/second.ts"]);
-    expect(Object.values(projectFilesState(PROJECT_ID).byKey)[0]?.branchId).toBe("");
+    expect(projectFilesState(PROJECT_ID).byKey[linkedKey]?.branchId).toBe(`worktree:${LINKED_WT}`);
+    expect(projectFilesState(PROJECT_ID).byKey[linkedKey]?.worktreeId).toBe(LINKED_WT);
+
+    // Next reopen brings back the project-folder tab for the same path with its empty branchId.
+    commands.reopenClosedTab();
+    expect(projectFilesState(PROJECT_ID).byKey[secondProjectKey]?.branchId).toBe("");
+    expect(projectFilesState(PROJECT_ID).byKey[secondProjectKey]?.worktreeId).toBe(PRIMARY_WT);
 
     // Remaining closed list still contains the earlier project-folder tab and nothing else.
     commands.reopenClosedTab();
-    expect(Object.values(projectFilesState(PROJECT_ID).byKey).map((b) => b.path)).toEqual(["src/second.ts", "src/first.ts"]);
+    expect(projectFilesState(PROJECT_ID).byKey[firstProjectKey]?.path).toBe("src/first.ts");
     expect(popClosedBuffer(PROJECT_ID)).toBeNull();
   });
 

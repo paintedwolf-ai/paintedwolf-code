@@ -29,6 +29,7 @@ import type { createFilesVersionHistory } from "../history/files-version-history
 import { selectedFileVersion } from "../history/files-version-selection.ts";
 import type { createVersionNavigation } from "../history/version-navigation.ts";
 import { scopeChangeKindFor } from "../tree/scope-resolution.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { DiffsPage } from "../review/DiffsPage.tsx";
 import { openGitReviewFile } from "../review/git-review-preview.ts";
 import { walkStepEffectForVersion } from "../walk/walk-model.ts";
@@ -305,7 +306,12 @@ export function FilesPaneDeck(props: {
                         onSaveToActiveCheckout={props.client ? () => void props.documents.saveToActiveCheckout(key) : undefined}
                         onDiscard={() => props.confirmations.requestDiscard(key)}
                         onRejectHunk={(hunk) => void props.restoration.runEditorHunkReject(hunk)}
-                        onRevertFile={() => void props.restoration.runFileRevert(buf.rootId, buf.path)}
+                        onRevertFile={() => {
+                          const checkout = bufferCheckoutWorktreeId(props.projectId, buf, activeProjectWorktreeIds(props.projectId));
+                          void (checkout !== undefined
+                            ? props.restoration.runFileRevert(buf.rootId, buf.path, checkout)
+                            : props.restoration.runFileRevert(buf.rootId, buf.path));
+                        }}
                         onRestoreDeleted={(versionId) => void props.restoration.runDeletedFileRestore(buf, versionId)}
                         onReload={() => {
                           props.confirmations.requestReload(key);

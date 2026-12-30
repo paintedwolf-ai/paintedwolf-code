@@ -22,6 +22,7 @@ import {
   sourceContentIsReadable,
   sourceContentNotice,
 } from "../source/source-content-availability.ts";
+import { singleCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 
 export function historyUnavailableCopy(diff?: SourceComparison | null): string {
   const unavailable = [diff?.before, diff?.after].find(
@@ -67,15 +68,27 @@ export async function planFileRevert(
   | { ok: false; conflict: false; error: string }
 > {
   const name = fileBasename(target.path);
+  const checkoutId = singleCheckoutWorktreeId(target.worktreeId);
+  if (checkoutId === null) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Could not determine a single checkout to revert.",
+    };
+  }
+  const comparisonTarget = target.comparisonTarget ?? {
+    fileId: target.fileId,
+    baseline: target.baseline,
+  };
   let diff: SourceComparison;
   try {
     diff = await client.getProjectSourceComparison(
       projectId,
-      target.comparisonTarget ?? {
-        fileId: target.fileId,
-        baseline: target.baseline,
+      comparisonTarget,
+      {
+        sessionId: target.sessionId,
+        ...(checkoutId ? { worktreeId: checkoutId } : {}),
       },
-      { sessionId: target.sessionId },
     );
   } catch (err) {
     return fileMutationError(err, "Could not load the comparison.");
@@ -110,7 +123,7 @@ export async function planFileRevert(
         path: target.path,
         content: endpoints.before.content,
         encoding: "utf-8",
-        worktreeId: target.worktreeId,
+        worktreeId: checkoutId,
       },
       undoContent: "",
       label: `Reverted ${name}`,
@@ -135,7 +148,7 @@ export async function planFileRevert(
         rootId: target.rootId,
         path: target.path,
         baseSha256: baseSha,
-        worktreeId: target.worktreeId,
+        worktreeId: checkoutId,
       },
       undoContent: endpoints.after.content,
       label: `Reverted ${name}`,
@@ -146,7 +159,7 @@ export async function planFileRevert(
     live = await client.getProjectSource(projectId, target.path, {
       rootId: target.rootId || undefined,
       sessionId: target.sessionId,
-      worktreeId: target.worktreeId,
+      worktreeId: checkoutId,
     });
   } catch (err) {
     return fileMutationError(err, "Could not read the file.");
@@ -165,7 +178,7 @@ export async function planFileRevert(
       content: endpoints.before.content,
       encoding: live.encoding,
       baseSha256: baseSha,
-      worktreeId: target.worktreeId,
+      worktreeId: checkoutId,
     },
     undoContent: live.content ?? endpoints.after.content,
     label: `Reverted ${name}`,
@@ -187,7 +200,7 @@ export async function revertFileToBaseline(
         path: plan.member.path,
         content: plan.undoContent,
         encoding: "utf-8",
-        worktreeId: target.worktreeId,
+        worktreeId: plan.member.worktreeId,
       },
       label: plan.label,
     });

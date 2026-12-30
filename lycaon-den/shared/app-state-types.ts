@@ -364,6 +364,9 @@ export type DenClosedBufferEntry = {
   rootId: string;
   path: string;
   rootLabel?: string;
+  branchId?: string;
+  worktreeId?: string;
+  checkoutLabel?: string;
   viewState?: DenEditorViewStateEntry;
   pinned?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";

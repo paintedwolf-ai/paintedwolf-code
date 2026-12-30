@@ -3,7 +3,7 @@ import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../cha
 import { refreshChatLocations } from "../source/chat-locations.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isOutsideRoot, outsideHostPath, outsideRootId } from "../source/outside-namespace.ts";
-import { rootOpenScope } from "../source/files-checkout-scope.ts";
+import { displayedRootCheckoutWorktreeId, rootOpenScope } from "../source/files-checkout-scope.ts";
 import { fileOpenTarget } from "../source/file-open-target.ts";
 import {
   formatWorkerCopyPath,
@@ -49,7 +49,7 @@ type FileContextDependencies = Pick<FilesScope, "projectId" | "client" | "source
   onOpenInNewWindow: () => ((key?: string) => void | Promise<void>) | undefined;
   onOpenFileInNewWindow: () => ((rootId: string, path: string, title: string) => void | Promise<void>) | undefined;
   openFile: (selection: FilesTreeSelection, intent: BufferOpenIntent) => void;
-  runFileRevert: (rootId: string, path: string) => Promise<void>;
+  runFileRevert: (rootId: string, path: string, worktreeId?: string | readonly string[]) => Promise<void>;
   revealInTree: FilesContextMenuActions["revealInTree"];
   treeReveal: Pick<ReturnType<typeof createFilesTreeReveal>, "action">;
   activeInfoActions: () => { copyPath: () => void; copyRelativePath: () => void; addToChat: () => void } | null;
@@ -241,7 +241,8 @@ export function createFileContextActions(options: FileContextDependencies) {
       );
     },
     revertChangedFile: (rootId, path) => {
-      void options.runFileRevert(rootId, path);
+      const checkout = displayedRootCheckoutWorktreeId(options.projectId(), rootId);
+      void (checkout !== undefined ? options.runFileRevert(rootId, path, checkout) : options.runFileRevert(rootId, path));
     },
     addTabToChat: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
