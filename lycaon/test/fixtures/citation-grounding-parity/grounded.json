@@ -24,7 +24,8 @@
         "path": "src/a.go",
         "line": 1,
         "excerpt": "package a",
-        "verdict": "matched"
+        "verdict": "matched",
+        "openable": false
       }
     ],
     "evidence_records": [
@@ -32,12 +33,13 @@
         "handle": "leg-a:read#1",
         "kind": "read",
         "shape": "file_region",
-        "trust_tier": "structured",
+        "fidelity": "structured",
         "tool": "read",
         "path": "src/a.go",
         "line": 1,
         "excerpt": "1|package a"
       }
-    ]
+    ],
+    "evidence_record_count": 1
   }
 }
