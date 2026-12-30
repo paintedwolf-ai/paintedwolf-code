@@ -163,11 +163,16 @@ type tagParseResult struct {
 	facts TreeFacts
 	// regions are the scripts of a page. The facts are without them.
 	regions  []EmbeddedRegion
+	tree     *gotreesitter.Tree
 	noTagger bool
 	failure  *tsparse.Failure
 }
 
-func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) (result tagParseResult) {
+func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) tagParseResult {
+	return c.tagWithOptions(ctx, entry, src, false)
+}
+
+func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, keepTree bool) (result tagParseResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = tagParseResult{failure: analysisPanic(entry.Name, len(src), recovered)}
@@ -190,17 +195,21 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 	if slot.noTagger {
 		return tagParseResult{noTagger: true}
 	}
-	err := BorrowFacts(ctx, entry, src, func(tree *gotreesitter.Tree, facts TreeFacts) error {
-		result = tagParseResult{facts: facts, regions: embeddedScripts(ctx, entry.Name, tree)}
-		return nil
-	})
-	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
-		return tagParseResult{failure: failure}
-	}
+	read, facts, err := readFacts(ctx, entry, src)
 	if err != nil {
+		read.Release()
 		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
 	}
-	return result
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+		read.Release()
+		return tagParseResult{failure: failure}
+	}
+	regions := EmbeddedRegions(ctx, entry.Name, read.Tree, src)
+	if !keepTree {
+		read.Release()
+		return tagParseResult{facts: facts, regions: regions}
+	}
+	return tagParseResult{facts: facts, regions: regions, tree: read.Tree}
 }
 
 // PrepareGrammar loads a language grammar and compiles its tags query once per

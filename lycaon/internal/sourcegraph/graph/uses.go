@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -237,8 +238,8 @@ func (q *useSearch) importing(files, origins []File) []File {
 		for _, name := range q.layout.moduleNames(origin) {
 			words[lastWord(name)] = true
 		}
-		for pkg, entries := range q.pkgEntries {
-			if slices.ContainsFunc(entries, func(e pkgDeclEntry) bool { return e.file.Path == origin.Path }) {
+		for pkg, entries := range q.packages {
+			if slices.ContainsFunc(entries, func(e decl) bool { return e.file == origin.Path }) {
 				words[lastWord(pkg.name)] = true
 			}
 		}
@@ -283,8 +284,8 @@ func (q *useSearch) search(ctx context.Context, f File) error {
 	if e.data.malformed || len(e.data.gaps) > 0 {
 		q.found.Partial++
 	}
-	names, settled := q.settled(d.document)
-	q.calls(d.document, names, settled)
+	names, settled := q.settled(d)
+	q.calls(d, names, settled)
 	q.mentions(e.data, names, settled)
 	return ctx.Err()
 }
@@ -324,10 +325,10 @@ func (q *useSearch) settled(d *document) ([]string, []bool) {
 func (q *useSearch) calls(d *document, names []string, settled []bool) {
 	u := d.unit
 	for i, n := range u.nodes {
-		if u.unread(i) || !d.callSite(i) {
+		if u.fault(i) || !d.callSite(i) {
 			continue
 		}
-		written := u.calledAs(i).name
+		written := u.calledAsName(i)
 		c := d.callReference(i)
 		named := written != "" && slices.Contains(names, written) ||
 			c.deferred.kind != deferNone && slices.Contains(q.names, lastSegment(c.deferred.name))
@@ -345,7 +346,7 @@ func (q *useSearch) calls(d *document, names []string, settled []bool) {
 // mentions collects the places that say a name and are not yet settled.
 func (q *useSearch) mentions(u *unit, names []string, settled []bool) {
 	for i, n := range u.nodes {
-		if u.first[i] != 0 || settled[i] || u.unread(i) || strings.Contains(n.Kind, "comment") {
+		if u.first[i] != 0 || settled[i] || u.fault(i) || strings.Contains(n.Kind, "comment") {
 			continue
 		}
 		text := u.raw(i)
@@ -365,11 +366,27 @@ func saysWord(text, name string) bool {
 		from += at
 		before, _ := utf8.DecodeLastRuneInString(text[:from])
 		after, _ := utf8.DecodeRuneInString(text[from+len(name):])
-		if !wordRune(before) && !wordRune(after) {
+		if !filefacts.WordRune(before) && !filefacts.WordRune(after) {
 			return true
 		}
 	}
 	return false
+}
+
+func (u *unit) calledAsName(site int) string {
+	_, member := u.receiver(site)
+	leaf := -1
+	if member >= 0 || !u.invokesReceiver(site) && !u.computed(u.callee(site)) {
+		leaf = u.calledName(site)
+	}
+	if leaf < 0 {
+		return ""
+	}
+	name := u.name(leaf)
+	if !has("bash powershell", u.file.Lang) {
+		name = lastSegment(name)
+	}
+	return name
 }
 
 // callUse decides whether a call runs the declaration. A named call is written
@@ -404,7 +421,7 @@ func (q *useSearch) ledToTarget(d *document, c callReference) bool {
 	module, name := ref.module, ref.name
 	for range MaxCandidates {
 		if slices.Contains(q.layout.moduleNames(q.target), module) ||
-			slices.ContainsFunc(q.pkgEntries[namespace{ref.lang, module}], func(e pkgDeclEntry) bool { return e.file.Path == q.target.Path }) {
+			slices.ContainsFunc(q.packages[namespace{ref.lang, module}], func(e decl) bool { return e.file == q.target.Path }) {
 			return true
 		}
 		origins, cert, _ := q.moduleOrigins(ref.lang, module, name)

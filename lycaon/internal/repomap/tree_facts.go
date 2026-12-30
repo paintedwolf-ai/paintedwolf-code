@@ -117,8 +117,8 @@ func (s *taggerSlot) extract(ctx context.Context, name string, read syntaxhealth
 		src = read.Source
 	}
 	w := newTreeWalk(ctx, name, read.Tree, src)
-	tags, unnamed := tagTreeWithQuery(w, s.query, read.Tree)
-	facts := TreeFacts{HasTagger: true, Tags: tags, Health: read.Report, FaultLine: earliest(read.FaultLine, unnamed)}
-	facts.Definitions = definitionSpans(facts.Tags, len(read.Source))
+	tags := tagTreeWithQuery(w, s.query, read.Tree)
+	facts := TreeFacts{HasTagger: true, Tags: tags, Health: read.Report, FaultLine: read.FaultLine}
+	facts.Definitions = definitionSpans(facts.Tags)
 	return facts, tsparse.CancellationFailure(ctx, name, len(read.Source))
 }

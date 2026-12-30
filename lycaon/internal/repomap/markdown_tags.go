@@ -296,7 +296,7 @@ func markdownTags(ctx context.Context, src []byte) tagParseResult {
 	if failure := tsparse.CancellationFailure(ctx, "markdown", len(src)); failure != nil {
 		return tagParseResult{failure: failure}
 	}
-	out.facts.Definitions = definitionSpans(out.facts.Tags, len(src))
+	out.facts.Definitions = definitionSpans(out.facts.Tags)
 	out.facts.HasTagger = true
 	return out
 }
