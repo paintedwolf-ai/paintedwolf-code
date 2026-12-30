@@ -77,6 +77,8 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 	if digest != inputDigest {
 		return nil, ErrOperationConflict
 	}
+	var origRev int64
+	var committedSHA string
 	saved := !publish && held == ""
 	if publish {
 		mutation, err := s.store.Mutation(ctx, in.OperationID)
@@ -97,6 +99,10 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 			}
 		}
 		saved = mutation.Status == MutationComplete
+		origRev = mutation.DraftRevision
+		if saved {
+			committedSHA = mutation.AfterSHA256
+		}
 		if err := s.store.db.QueryRowContext(ctx, `SELECT held_version_id,publication_error FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, d.ID, in.OperationID).Scan(&held, &publicationError); err != nil {
 			return nil, err
 		}
@@ -108,9 +114,14 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 	if err := s.replicaProjection(ctx, current, nil); err != nil {
 		return nil, err
 	}
-	origRev, err := s.originalAgentOperationRevision(ctx, d.ID, in.OperationID)
-	if err != nil {
-		return nil, err
+	if !publish {
+		origRev, err = s.originalAgentOperationRevision(ctx, d.ID, in.OperationID)
+		if err != nil {
+			return nil, err
+		}
+		if saved && current.Revision == origRev {
+			committedSHA = current.BaseSHA256
+		}
 	}
 	result := &AgentEditResult{
 		Document:          s.withParticipants(ctx, current),
@@ -118,6 +129,7 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 		HeldVersionID:     held,
 		Replayed:          true,
 		CommittedRevision: origRev,
+		CommittedSHA256:   committedSHA,
 	}
 	if publicationError != "" {
 		result.PublicationError = errors.New(publicationError)

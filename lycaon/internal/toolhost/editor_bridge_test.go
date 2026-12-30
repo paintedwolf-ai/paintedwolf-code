@@ -418,6 +418,7 @@ func (s *replayingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, ed
 			Document:          *doc,
 			Saved:             true,
 			CommittedRevision: doc.Revision,
+			CommittedSHA256:   doc.BaseSHA256,
 		}
 		return s.applied[edit.OperationID], nil
 	}
@@ -661,6 +662,7 @@ func (s *mergingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit
 			Document:          *doc,
 			Saved:             s.saved,
 			CommittedRevision: doc.Revision,
+			CommittedSHA256:   doc.BaseSHA256,
 		}, nil
 	}
 	return tools.EditorDocumentApplied{}, errors.New("not found")

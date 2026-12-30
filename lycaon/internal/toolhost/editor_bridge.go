@@ -248,7 +248,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 
 	diskSHA := ""
 	if res.Saved {
-		diskSHA = res.Document.BaseSHA256
+		diskSHA = res.CommittedSHA256
 	}
 	revision := pythondocuments.DocumentRevision{
 		RootID:       rootID,

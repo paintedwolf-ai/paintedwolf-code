@@ -43,6 +43,8 @@ type AgentEditResult struct {
 	// CommittedRevision is the document revision produced by OperationID itself,
 	// even when Document reflects later intervening edits on replay.
 	CommittedRevision int64
+	// CommittedSHA256 identifies the file saved by this operation when known.
+	CommittedSHA256 string
 }
 
 // OpenText opens editable source into the shared document, including unsaved

@@ -150,6 +150,8 @@ type EditorDocumentApplied struct {
 	Replayed bool
 	// CommittedRevision is the revision originally produced by this operation.
 	CommittedRevision int64
+	// CommittedSHA256 identifies the file saved by this operation when known.
+	CommittedSHA256 string
 }
 
 // EditorDocumentPreview describes the exact rebased text awaiting acceptance.

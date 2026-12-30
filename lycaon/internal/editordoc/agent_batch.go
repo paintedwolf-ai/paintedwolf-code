@@ -231,11 +231,15 @@ func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *age
 		CommittedRevision: d.Revision,
 	}
 	if item.mutation == nil {
+		if result.Saved {
+			result.CommittedSHA256 = d.BaseSHA256
+		}
 		return result
 	}
 	saved, err := s.finishMutation(ctx, item.project, d, item.mutation)
 	if err == nil {
 		result.Document, result.Saved = saved, true
+		result.CommittedSHA256 = item.mutation.AfterSHA256
 		return result
 	}
 	current, getErr := s.store.Get(ctx, d.ID)

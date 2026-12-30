@@ -50,6 +50,10 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 	if !replay.Replayed {
 		t.Fatalf("expected Replayed=true on replay")
 	}
+	if res1.CommittedSHA256 == "" || res1.CommittedSHA256 != res1.Document.BaseSHA256 ||
+		replay.CommittedSHA256 != res1.CommittedSHA256 || replay.Document.BaseSHA256 == replay.CommittedSHA256 {
+		t.Fatalf("original hash %q, replay %q, current file %q", res1.CommittedSHA256, replay.CommittedSHA256, replay.Document.BaseSHA256)
+	}
 	if replay.CommittedRevision != origRev {
 		t.Fatalf("replay.CommittedRevision=%d, want original %d (current=%d)", replay.CommittedRevision, origRev, replay.Document.Revision)
 	}
@@ -76,7 +80,10 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 	}
 	replay3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
 	testutil.FailErr(t, "replay retained edit3", err)
-	if !replay3.Replayed || replay3.Saved || replay3.HeldVersionID != res3.HeldVersionID || replay3.CommittedRevision != res3.CommittedRevision {
+	if replay3.Saved || replay3.CommittedSHA256 != "" || replay3.HeldVersionID != res3.HeldVersionID {
+		t.Fatalf("replayed draft has a different publication: %+v", replay3)
+	}
+	if !replay3.Replayed || replay3.CommittedRevision != res3.CommittedRevision {
 		t.Fatalf("retained replay got Replayed=%t rev=%d, want true/%d", replay3.Replayed, replay3.CommittedRevision, res3.CommittedRevision)
 	}
 }

@@ -137,6 +137,7 @@ func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied
 		PublicationError:  result.PublicationError,
 		Replayed:          result.Replayed,
 		CommittedRevision: result.CommittedRevision,
+		CommittedSHA256:   result.CommittedSHA256,
 	}, nil
 }
 
