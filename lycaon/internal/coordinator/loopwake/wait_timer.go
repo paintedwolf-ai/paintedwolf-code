@@ -79,7 +79,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		reason:     st.reason,
 		until:      st.until,
 	})
-	l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason, leaseLookupFailed)
+	generation := st.timerGeneration
 	st.mu.Unlock()
 	l.sleep.mu.Unlock()
 
@@ -89,6 +89,12 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	if opened.ActivityID != "" {
 		l.publishWaitLease(ctx, opened)
 	}
+
+	st.mu.Lock()
+	if st.armed && st.timerGeneration == generation && st.activityID == opened.ActivityID {
+		l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason, leaseLookupFailed)
+	}
+	st.mu.Unlock()
 }
 func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string, leaseLookupFailed bool) {
 	if _, ok := waitTriggerSet(st.waitTriggers)[WaitTriggerTimer]; !ok {

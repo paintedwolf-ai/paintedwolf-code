@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,6 +42,7 @@ type wholeSetHarness struct {
 	onRead      func(attempt int)
 	readCount   int
 	resumes     []WaitDelivery
+	admitErrs   []error
 	resumeCh    chan WaitDelivery
 	failureCh   chan RecoveredWaitFailure
 	promptCount atomic.Int32
@@ -86,12 +88,22 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		return h.reading, h.readErr
 	}
 	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		if delivery.Admitted == nil {
+			err := errors.New("missing Admitted callback on WaitDelivery")
+			h.mu.Lock()
+			h.admitErrs = append(h.admitErrs, err)
+			h.mu.Unlock()
+			return nil, err
+		}
+		if err := delivery.Admitted(); err != nil {
+			h.mu.Lock()
+			h.admitErrs = append(h.admitErrs, err)
+			h.mu.Unlock()
+			return nil, err
+		}
 		h.mu.Lock()
 		h.resumes = append(h.resumes, delivery)
 		h.mu.Unlock()
-		if delivery.Admitted != nil {
-			_ = delivery.Admitted()
-		}
 		h.resumeCh <- delivery
 		return &promptresult.Result{}, nil
 	}
@@ -475,13 +487,28 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 		testutil.FailErr(t, "Arm", err)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		select {
-		case delivery := <-h.resumeCh:
-			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
-				t.Fatalf("unexpected recovery delivery: %+v", delivery)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for recovered whole-set delivery")
+		delivery := testutil.Receive(t, "recovered whole-set delivery", h.resumeCh)
+		if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
+			t.Fatalf("unexpected recovery delivery: %+v", delivery)
+		}
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		admitErrs := append([]error(nil), h.admitErrs...)
+		h.mu.Unlock()
+		if len(admitErrs) != 0 {
+			t.Fatalf("delivery admission errors = %v, want none", admitErrs)
+		}
+		if _, pending, err := h.awaitDB.LatestResumeCandidate(t.Context(), h.sessionID); err != nil || pending {
+			t.Fatalf("acknowledged delivery still has pending resume candidate: pending=%v err=%v", pending, err)
+		}
+		// Repeat recovery must not replay an already acknowledged delivery.
+		testutil.FailErr(t, "repeat RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		gotResumes := len(h.resumes)
+		h.mu.Unlock()
+		if gotResumes != 1 {
+			t.Fatalf("resumes after repeat recovery = %d, want 1", gotResumes)
 		}
 	})
 }
@@ -514,13 +541,28 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		testutil.FailErr(t, "Arm", err)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		select {
-		case delivery := <-h.resumeCh:
-			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
-				t.Fatalf("unexpected recovery delivery: %+v", delivery)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for bounded recheck to settle recovered all_workers_idle lease")
+		delivery := testutil.Receive(t, "bounded recheck delivery", h.resumeCh)
+		if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
+			t.Fatalf("unexpected recovery delivery: %+v", delivery)
+		}
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		admitErrs := append([]error(nil), h.admitErrs...)
+		h.mu.Unlock()
+		if len(admitErrs) != 0 {
+			t.Fatalf("delivery admission errors = %v, want none", admitErrs)
+		}
+		if _, pending, err := h.awaitDB.LatestResumeCandidate(t.Context(), h.sessionID); err != nil || pending {
+			t.Fatalf("acknowledged delivery still has pending resume candidate: pending=%v err=%v", pending, err)
+		}
+		// Durable acknowledgment must prevent duplicate replay on repeat recovery.
+		testutil.FailErr(t, "repeat RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		gotResumes := len(h.resumes)
+		h.mu.Unlock()
+		if gotResumes != 1 {
+			t.Fatalf("resumes after repeat recovery = %d, want 1", gotResumes)
 		}
 	})
 

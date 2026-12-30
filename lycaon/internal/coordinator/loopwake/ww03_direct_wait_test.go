@@ -947,13 +947,13 @@ func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
 		t.Fatal("command should still be live after refusal")
 	}
 
-	// Re-arm wait on the still-live command, then publish terminal report before releasing exit (#2713).
+	// Re-arm wait on the still-live command, then stamp publication before releasing exit to the monitor.
 	_, err = reg.Run(t.Context(), "wait", completionWaitArgs(), tctx)
 	testutil.FailErr(t, "re-arm wait while still live", err)
-	processRunning.Store(false)
-	reportPublished.Store(true)
 	pubSeq := seq.Add(1)
 	reportPublishedSeq.Store(pubSeq)
+	reportPublished.Store(true)
+	processRunning.Store(false)
 	loop.Nudges.NudgeProcessFinished(t.Context(), "s1", handle, anchor.Envelope{CommandCompletionDigest: terminalReport})
 
 	testutil.WaitFor(t, "terminal exit delivered", func() bool {
