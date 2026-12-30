@@ -17,6 +17,8 @@ func (s *conformanceSweep) checkAccepted(ctx context.Context, ex conformanceExch
 	switch ex.req.op.ID {
 	case "createProjectRemoval":
 		return s.checkFixtureRemoval(ctx, ex)
+	case "cancelProjectRemoval":
+		return s.checkAcceptedProjectRemovalCancel(ctx, ex)
 	case "promoteProject":
 		return s.checkAcceptedPromotion(ctx, ex)
 	case "createSession", "sendPrompt", "invokeSessionCommand", "cancelWorker", "reserveHomeStart":
@@ -110,6 +112,36 @@ func (s *conformanceSweep) checkFixtureRemoval(ctx context.Context, ex conforman
 		return fmt.Errorf("state=%s failure=%s digest_present=%t documents=%d sessions=%d workers=%d overlays=%d background=%d",
 			result.ProjectState, result.FailureCode, result.DependentsDigest != "",
 			result.Documents, result.Sessions, result.Workers, result.Overlays, len(result.BackgroundProcesses))
+	}
+	return nil
+}
+
+func (s *conformanceSweep) checkAcceptedProjectRemovalCancel(ctx context.Context, ex conformanceExchange) error {
+	projectID := ex.req.params["id"]
+	operationID := ex.req.params["operation_id"]
+	if ex.status != http.StatusAccepted || projectID == "" || operationID == "" {
+		return fmt.Errorf("expected accepted cancelProjectRemoval, status=%d project=%q operation=%q", ex.status, projectID, operationID)
+	}
+	if err := s.host.Server.WaitForBackground(ctx); err != nil {
+		return fmt.Errorf("settle canceled project removal: %w", err)
+	}
+	result, err := s.host.Server.Admin.Project.Removal.Owner.Result(ctx, projectID, operationID)
+	if err != nil {
+		return fmt.Errorf("read settled canceled project removal: %w", err)
+	}
+	if result.OperationID != operationID || result.ProjectID != projectID || result.Progress != nil {
+		return fmt.Errorf("canceled removal did not return its own terminal result: op=%q project=%q active=%t",
+			result.OperationID, result.ProjectID, result.Progress != nil)
+	}
+	wantCode := string(wire.ApiErrorCodeProjectRemovalCanceled)
+	if result.ProjectState != "retained" || result.FailureCode != wantCode {
+		return fmt.Errorf("canceled removal settled as state=%s failure=%s, want retained/%s",
+			result.ProjectState, result.FailureCode, wantCode)
+	}
+	read := s.send(ctx, conformanceRequest{op: s.op("getProject"), probe: "cancel removal completion", params: map[string]string{"id": projectID}})
+	var project wire.Project
+	if read.status != http.StatusOK || json.Unmarshal(read.body, &project) != nil || project.ID != projectID {
+		return fmt.Errorf("canceled removal did not retain project %q (getProject status=%d)", projectID, read.status)
 	}
 	return nil
 }
