@@ -6,9 +6,11 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceWorkspace } from "../../api/types.ts";
 import { at, required } from "../../test/at.ts";
+import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { configureEditorDocuments, resetEditorDocumentsForTests } from "./editor-document.ts";
 import { createBufferLoading } from "./files-buffer-loading.ts";
 import { filesBufferText } from "./files-buffer-state.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
@@ -34,11 +36,12 @@ function workspace(...ids: string[]): SourceWorkspace {
 }
 
 afterEach(() => {
+  resetEditorDocumentsForTests();
   resetProjectFilesForTests();
   resetClosedBufferRingForTests();
 });
 
-function fixture(shown: SourceWorkspace, stale = false) {
+function fixture(shown: SourceWorkspace, stale = false, host?: DocumentFixture) {
   const f = filesControllerFixture(project);
   adoptFilesWorkspaceRoots(project, shown);
   const openEditorDocument = vi.fn<LycaonClient["openEditorDocument"]>()
@@ -50,9 +53,20 @@ function fixture(shown: SourceWorkspace, stale = false) {
       path: requested, file_id: "stable-" + id, workspace_id: stale ? "old" : [...ids].sort().join("+"), writable: false,
     });
   });
-  const client = stubClient({ openEditorDocument, getProjectSource,
+  if (host) openEditorDocument.mockResolvedValue(host.snapshot());
+  const getSourceWorkspace = vi.fn<LycaonClient["getSourceWorkspace"]>(async (_pid, session, id) => {
+    const only = workspace(typeof id === "string" ? id : "main", session ? "second" : "other-main");
+    if (!session) at(only.roots, 1).branch_id = "";
+    return only;
+  });
+  const client = stubClient({ openEditorDocument, getProjectSource, getSourceWorkspace,
+    syncEditorDocument: host?.sync, submitEditorDocumentUpdate: host?.submit,
+    publishEditorDocumentPresence: vi.fn(async () => undefined), leaveEditorDocument: vi.fn(async () => undefined),
     getProjectSourceFormatSettings: vi.fn(async () => ({ path, root_id: "root", sources: [], config_names: [] })),
   });
+  const disconnect = host && configureEditorDocuments(project, () => client, f.scope.sourceSessionId, {
+    get: key => f.state().byKey[key], all: () => Object.values(f.state().byKey),
+  }, () => shown.workspace_id);
   const refresh = vi.fn(() => false);
   const { loader, dispose } = createRoot(dispose => ({
     dispose, loader: createBufferLoading({
@@ -70,7 +84,11 @@ function fixture(shown: SourceWorkspace, stale = false) {
     loader.loadBuffer(buffer());
     await vi.waitFor(() => expect(!buffer().loading || refresh.mock.calls.length > 0).toBe(true));
   };
-  return { buffer, load, tabs, refresh, dispose, openEditorDocument, getProjectSource };
+  return { buffer, load, tabs, refresh, openEditorDocument, getProjectSource, dispose: () => {
+    disconnect?.();
+    dispose();
+    host?.doc.destroy();
+  } };
 }
 
 it.each([["main", "linked"], ["linked", "main"]])("loads a restored %s tab while %s is shown", async (id, shown) => {
@@ -135,5 +153,35 @@ it.each(["legacy", "primary"])("never falls back to the linked checkout for a %s
     expect(f.getProjectSource).not.toHaveBeenCalled();
     expect(f.buffer().loadError).toBeTruthy();
     expect(filesBufferText(f.buffer())).toBe("");
+  } finally { f.dispose(); }
+});
+
+// A document ID restores one branch. The chat's selection for the other repository is absent.
+it.each([
+  { id: "linked", response: "linked+other-main", second: true, outcome: "load" },
+  { id: "main", response: "main+other-main", second: true, outcome: "load" },
+  { id: "linked", response: "old", second: false, outcome: "refresh" },
+  { id: "linked", response: "old", second: true, outcome: "refresh" },
+  { id: "linked", response: "main+other-main", second: true, outcome: "wrong branch" },
+])("restores $id by document ID with workspace $response and second pick $second ($outcome)", async ({ id, response, second, outcome }) => {
+  const host = new DocumentFixture("retained " + id, {
+    id: "retained", project_id: project, root_id: address.rootId, path, workspace_id: response,
+    branch_id: outcome === "wrong branch" ? "" : branch(id),
+  });
+  const f = fixture(second ? workspace(id, "second") : workspace(id), false, host);
+  try {
+    openFilesBuffer(project, { ...address, documentId: host.wire.id, worktreeId: id, branchId: branch(id) });
+    await f.load();
+    expect(f.openEditorDocument.mock.calls[0]?.[1].document_id).toBe(host.wire.id);
+    expect(f.getProjectSource).not.toHaveBeenCalled();
+    if (outcome === "load") {
+      expect(f.refresh).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(filesBufferText(f.buffer())).toBe("retained " + id));
+      expect(f.buffer()).toMatchObject({ documentId: host.wire.id, worktreeId: id, branchId: branch(id) });
+    } else {
+      expect(filesBufferText(f.buffer())).toBe("");
+      if (outcome === "refresh") expect(f.refresh).toHaveBeenCalledExactlyOnceWith(response);
+      else expect(f.buffer().loadError).toBeTruthy();
+    }
   } finally { f.dispose(); }
 });
