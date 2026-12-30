@@ -361,7 +361,7 @@
       "id": "expanded_fields",
       "maximum": 16384,
       "unit": "fields",
-      "scope": "program",
+      "scope": "one dispatch",
       "exceeded": "COMMAND_LIMIT_EXCEEDED",
       "boundary_fixtures": [
         "expanded_fields-at",

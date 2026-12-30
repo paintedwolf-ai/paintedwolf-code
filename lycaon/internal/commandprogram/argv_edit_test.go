@@ -152,3 +152,34 @@ func TestOptionEditStopsAtTheDeclaredEndOfOptions(t *testing.T) {
 		t.Fatalf("dropped = %q %t", dropped, ok)
 	}
 }
+
+func TestDropOptionsConsumesSeparateValueOfClusteredOption(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load catalog", err)
+	var headSpec toolcontract.CommandSpecification
+	for _, spec := range catalog.Commands {
+		if spec.Name == "head" {
+			headSpec = spec
+			break
+		}
+	}
+	if headSpec.Name == "" {
+		t.Fatal("head not found in catalog")
+	}
+	// Separate value after clustered -n must be dropped together with -n, matching attached -qn3.
+	sep, okSep := commandprogram.DropOptions(headSpec, []string{"head", "-qn", "3", "file"}, []string{"-n"})
+	att, okAtt := commandprogram.DropOptions(headSpec, []string{"head", "-qn3", "file"}, []string{"-n"})
+	if !okSep || !okAtt {
+		t.Fatalf("DropOptions failed: sep=(%q, %t) att=(%q, %t)", sep, okSep, att, okAtt)
+	}
+	want := []string{"head", "-q", "file"}
+	if !slices.Equal(sep, want) || !slices.Equal(att, want) {
+		t.Fatalf("DropOptions mismatch: sep=%q att=%q want=%q", sep, att, want)
+	}
+	// Arguments after -- must remain untouched.
+	afterTerm, okTerm := commandprogram.DropOptions(headSpec, []string{"head", "-qn", "3", "--", "-n", "5"}, []string{"-n"})
+	wantTerm := []string{"head", "-q", "--", "-n", "5"}
+	if !okTerm || !slices.Equal(afterTerm, wantTerm) {
+		t.Fatalf("DropOptions with terminator = (%q, %t), want %q", afterTerm, okTerm, wantTerm)
+	}
+}

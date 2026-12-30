@@ -149,3 +149,56 @@ func TestWordExpanderRequiresItsPorts(t *testing.T) {
 		t.Fatalf("empty word = %v %v", fields, err)
 	}
 }
+
+func TestExpansionLimitsApplyAcrossWordsAndProgram(t *testing.T) {
+	limits := expansionLimitsFixture(t)
+
+	t.Run("argv_bytes_across_multiple_words_in_one_command", func(t *testing.T) {
+		f := newEvalFixture(t)
+		chunk := strings.Repeat("a", 120000)
+		f.ports.Environment = append(f.ports.Environment, "V="+chunk)
+		// 9 * 120000 = 1,080,000 > 1,048,576 (argv_bytes), while each word is < argument_bytes (131072).
+		_, err := f.run(t, t.Context(), `: "$V" "$V" "$V" "$V" "$V" "$V" "$V" "$V" "$V"`)
+		var refusal *EvaluationRefusal
+		var expErr *ExpansionError
+		if !errors.As(err, &refusal) || !errors.As(err, &expErr) || expErr.Limit != "argv_bytes" {
+			t.Fatalf("multi-word argv_bytes overflow: err = %v, want argv_bytes refusal", err)
+		}
+	})
+
+	t.Run("expanded_fields_across_words_and_loop_rounds", func(t *testing.T) {
+		f := newEvalFixture(t)
+		half := int(limits.fields/2) + 1
+		f.ports.Environment = append(f.ports.Environment, "V="+strings.Repeat("x ", half))
+		// Two unquoted words in one command: each is half+1 fields (< limit), total > limit.
+		_, err := f.run(t, t.Context(), `: $V $V`)
+		var refusal *EvaluationRefusal
+		var expErr *ExpansionError
+		if !errors.As(err, &refusal) || !errors.As(err, &expErr) || expErr.Limit != "expanded_fields" {
+			t.Fatalf("multi-word expanded_fields overflow: err = %v, want expanded_fields refusal", err)
+		}
+
+		// Across loop rounds, total expanded fields exceed expanded_fields while each dispatch stays within it.
+		f2 := newEvalFixture(t)
+		f2.ports.Environment = append(f2.ports.Environment, "V="+strings.Repeat("x ", half))
+		out, err := f2.run(t, t.Context(), "for i in 1 2 3; do : $V; done; echo done")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("loop exceeding expanded_fields cumulatively failed: out=%+v err=%v", out, err)
+		}
+		if f2.stdout.String() != "done\n" {
+			t.Fatalf("loop stdout = %q, want done\\n", f2.stdout.String())
+		}
+	})
+
+	t.Run("empty_quoted_array_slice_produces_zero_arguments", func(t *testing.T) {
+		f := newEvalFixture(t)
+		out, err := f.run(t, t.Context(), `a=(x); echo "${a[@]:1}" "${a[@]:0:0}"`)
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("out = %+v, err = %v", out, err)
+		}
+		calls := f.log.argv()
+		if len(calls) != 1 || calls[0] != "echo" {
+			t.Fatalf("echo argv = %q, want [echo] with zero arguments", calls)
+		}
+	})
+}
