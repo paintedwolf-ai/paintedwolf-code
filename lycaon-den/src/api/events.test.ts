@@ -893,6 +893,7 @@ describe("subscribeEvents", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(after).toEqual(["", mode === "sorted" ? "" : "1"]);
       expect(settings).toHaveBeenCalledTimes(2);
+      // Without a committed cursor, sorted recovery reconciles and clears seen IDs, so the first message replays once more.
       expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 3 : 1);
       if (mode === "sorted") {
         expect(reconcile).toHaveBeenCalledWith("replay_unavailable");
