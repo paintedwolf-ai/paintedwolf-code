@@ -190,6 +190,125 @@ describe("text-edit-context", () => {
     }
   });
 
+  it.each(["macos", "linux"] as const)("routes native paste only to the intended target on %s and cancels on focus switch or supersession", async (platform) => {
+    host.platform = platform;
+    const first = document.createElement("textarea");
+    first.value = "first";
+    const second = document.createElement("textarea");
+    second.value = "second";
+    document.body.append(first, second);
+
+    let firstPastes = 0;
+    let secondPastes = 0;
+    first.addEventListener("paste", (event) => {
+      if (!event.defaultPrevented) firstPastes += 1;
+    });
+    second.addEventListener("paste", (event) => {
+      if (!event.defaultPrevented) secondPastes += 1;
+    });
+
+    function dispatchFocusedPaste(): boolean {
+      const target = document.activeElement ?? document.body;
+      return target.dispatchEvent(new Event("paste", { bubbles: true, cancelable: true }));
+    }
+
+    try {
+      // Stable target receives one paste event; a duplicate native event is blocked.
+      first.focus();
+      first.setSelectionRange(0, 5);
+      const stableSnap = snapshotEditable(first);
+      host.invoke.mockImplementationOnce(async () => {
+        await Promise.resolve();
+        dispatchFocusedPaste();
+        dispatchFocusedPaste();
+      });
+      await pasteEditable(stableSnap);
+      expect(firstPastes).toBe(1);
+      expect(secondPastes).toBe(0);
+
+      // Switching focus to a second editable before native paste fires prevents paste in both fields.
+      firstPastes = 0;
+      secondPastes = 0;
+      first.focus();
+      first.setSelectionRange(0, 5);
+      const switchedSnap = snapshotEditable(first);
+      let resolveInvoke!: () => void;
+      let markInvokeStarted!: () => void;
+      const invokeStarted = new Promise<void>((resolve) => { markInvokeStarted = resolve; });
+      host.invoke.mockImplementationOnce(
+        () => new Promise<undefined>((resolve) => {
+          resolveInvoke = () => resolve(undefined);
+          markInvokeStarted();
+        }),
+      );
+      const pending = pasteEditable(switchedSnap);
+      await invokeStarted;
+      second.focus();
+      const allowed = dispatchFocusedPaste();
+      resolveInvoke();
+      await pending;
+      expect(allowed).toBe(false);
+      expect(firstPastes).toBe(0);
+      expect(secondPastes).toBe(0);
+
+      // Superseding an in-flight native paste cancels the earlier request and leaves the newer one active.
+      firstPastes = 0;
+      secondPastes = 0;
+      first.focus();
+      first.setSelectionRange(0, 5);
+      const supersededSnap = snapshotEditable(first);
+      let resolveFirst!: () => void;
+      let markFirstStarted!: () => void;
+      const firstStarted = new Promise<void>((resolve) => { markFirstStarted = resolve; });
+      let resolveSecond!: () => void;
+      let markSecondStarted!: () => void;
+      const secondStarted = new Promise<void>((resolve) => { markSecondStarted = resolve; });
+      host.invoke.mockImplementationOnce(
+        () => new Promise<undefined>((resolve) => {
+          resolveFirst = () => resolve(undefined);
+          markFirstStarted();
+        }),
+      );
+      const firstRun = pasteEditable(supersededSnap);
+      await firstStarted;
+
+      second.focus();
+      second.setSelectionRange(0, 6);
+      const newerSnap = snapshotEditable(second);
+      host.invoke.mockImplementationOnce(
+        () => new Promise<undefined>((resolve) => {
+          resolveSecond = () => resolve(undefined);
+          markSecondStarted();
+        }),
+      );
+      const secondRun = pasteEditable(newerSnap);
+      await secondStarted;
+
+      // A late paste targeting the superseded field is rejected, while the active target receives its paste.
+      const staleAllowed = first.dispatchEvent(new Event("paste", { bubbles: true, cancelable: true }));
+      const newerAllowed = dispatchFocusedPaste();
+      resolveFirst();
+      resolveSecond();
+      await Promise.all([firstRun, secondRun]);
+      expect(staleAllowed).toBe(false);
+      expect(newerAllowed).toBe(true);
+      expect(firstPastes).toBe(0);
+      expect(secondPastes).toBe(1);
+
+      // A failing native invoke cleans up its guard so later ordinary pastes still reach the target.
+      secondPastes = 0;
+      second.focus();
+      second.setSelectionRange(0, 6);
+      const failingSnap = snapshotEditable(second);
+      host.invoke.mockRejectedValueOnce(new Error("native paste failed"));
+      await expect(pasteEditable(failingSnap)).rejects.toThrow("native paste failed");
+      expect(dispatchFocusedPaste()).toBe(true);
+      expect(secondPastes).toBe(1);
+    } finally {
+      host.platform = null;
+    }
+  });
+
   it("disables mutate paths on read-only inputs", async () => {
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", {
