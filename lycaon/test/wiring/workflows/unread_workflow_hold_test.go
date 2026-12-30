@@ -56,8 +56,8 @@ func TestTurnHeldByAnUnreadApprovalGoesOnWithTheNextWake(t *testing.T) {
 	if !held.IsCloseoutBlocked() || held.CloseoutBlocked.Code != turnsettlement.WorkflowUnreadCode || held.CloseoutBlocked.Notice == "" {
 		t.Fatalf("held turn = %+v", held)
 	}
-	if status, err := h.Store.Turns.LatestTurnStatus(ctx, sess.ID); err != nil || status != store.TurnStatusComplete {
-		t.Fatalf("held turn is recorded as %s, %v", status, err)
+	if head, err := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID); err != nil || head.Status != store.TurnStatusComplete {
+		t.Fatalf("held turn is recorded as %s, %v", head.Status, err)
 	}
 	current, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "read session", err)
