@@ -269,3 +269,40 @@ describe("review comparison selectors", () => {
     expect(reviewed.has("presentation_after_ordinal")).toBe(false);
   });
 });
+
+describe("cancelProjectRemoval", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends DELETE and decodes the removal result from HTTP 202", async () => {
+    const acceptedBody = {
+      operation_id: "op1",
+      project_id: "p1",
+      project_state: "unknown",
+      cleanup_state: "not_requested",
+      extensions: [],
+      reason: "",
+      failure_code: "",
+      documents: 0,
+      sessions: 0,
+      workers: 0,
+      overlays: 0,
+      progress: { phase: "preparing", completed: 0, total: 1 },
+    };
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        jsonResponse(acceptedBody, 202),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "token",
+    });
+
+    const result = await client.cancelProjectRemoval("p1", "op1");
+    expect(result).toEqual(acceptedBody);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("http://127.0.0.1:8787/v1/projects/p1/removals/op1");
+    expect(init?.method).toBe("DELETE");
+  });
+});

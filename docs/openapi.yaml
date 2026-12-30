@@ -2694,7 +2694,7 @@ paths:
             type: string
             format: uuid
       responses:
-        '200':
+        '202':
           description: Current or settled project removal outcome after cancellation
           content:
             application/json:

@@ -552,8 +552,8 @@ func TestProjectDeleteCoversPreparingChatFolderlessProjectAndMutationGateBusy(t 
 	delW := httptest.NewRecorder()
 	delReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+busyProj.ID+"/removals/"+waitOpID, nil)
 	h.Server.ServeHTTP(delW, delReq)
-	if delW.Code != http.StatusOK {
-		t.Fatalf("DELETE cancel waiting removal status = %d, want 200; body=%s", delW.Code, delW.Body.String())
+	if delW.Code != http.StatusAccepted {
+		t.Fatalf("DELETE cancel waiting removal status = %d, want 202; body=%s", delW.Code, delW.Body.String())
 	}
 
 	deadline := time.Now().Add(10 * time.Second)
@@ -579,7 +579,7 @@ func TestProjectDeleteCoversPreparingChatFolderlessProjectAndMutationGateBusy(t 
 		t.Fatalf("canceled waiting removal = %+v, want retained + project_removal_canceled", settled)
 	}
 
-	// 4. Canceling an already-ended operation returns 409 with "already ended", not 200.
+	// 4. Canceling an already-ended operation returns 409 with "already ended", not 202.
 	delAgainW := httptest.NewRecorder()
 	h.Server.ServeHTTP(delAgainW, AuthedRequest(t, http.MethodDelete, "/v1/projects/"+busyProj.ID+"/removals/"+waitOpID, nil))
 	if delAgainW.Code != http.StatusConflict || !strings.Contains(strings.ToLower(delAgainW.Body.String()), "already ended") {
