@@ -36,9 +36,6 @@ func (c *Coordinator) foldedDrops(id string) (foldedDrops, string, error) {
 }
 
 func (c *Coordinator) indexFoldedDrops(tx *checkpoint.Transaction, plan *StackedPromotionPlan, rec *checkpoint.PromotionJournalRecord) error {
-	if len(rec.DroppedPaths) == 0 {
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	positions := make(map[layeredfs.QualifiedPath]int, len(rec.DroppedPaths))
