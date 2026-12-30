@@ -5,7 +5,7 @@ import { type ShellProps } from "./shell-scope.ts";
 import { createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
 import { createProjectRemoval } from "./project-removal.ts";
 import { createRemovalOperation } from "./removal-operation.ts";
-import { mergedFilesNotice, removalQuestion } from "./removal-question.ts";
+import { removalQuestion } from "./removal-question.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { forgetProjectThumbnail } from "../../home/thumbnail-store.ts";
@@ -168,13 +168,17 @@ export function createProjectLifecycle(options: {
     }
   };
 
-  const removeFolder = createRemovalOperation({ confirm: confirmDestructive, exclusive: mutateProjectRoots });
+  const removeFolder = createRemovalOperation({
+    confirm: confirmDestructive,
+    exclusive: mutateProjectRoots,
+    notify: (notice) => noticeReporterFor(APP_SCOPE).publish(notice),
+  });
 
   async function detachProjectRoot(projectId: string, rootId: string) {
     const client = getLycaonClient();
     if (!client) return;
     await prepareFilesRootDetach(projectId, rootId);
-    const settled = await removeFolder(client, {
+    const result = await removeFolder(client, {
       projectId,
       target: { kind: "folder", rootId },
       begin: async () => ({ assessment_token: "", remove_extensions: [], force: false }),
@@ -187,10 +191,7 @@ export function createProjectLifecycle(options: {
         command.root_id === rootId || shown.some((other) => (other.process_id ?? other.handle) === command.process_id),
       unconfirmed: "folder_removal_unconfirmed",
     });
-    if (!settled) return;
-    const { result, told } = settled;
-    const mergedFiles = mergedFilesNotice(result.merged_files, told);
-    if (mergedFiles) noticeReporterFor(APP_SCOPE).publish(mergedFiles);
+    if (!result) return;
     if (result.root_state === "unknown") throw clientNoticeError("folder_removal_unconfirmed");
     if (result.root_state !== "removed") {
       throw new LycaonApiError(result.reason, undefined, result.failure_code as LycaonApiError["code"], {

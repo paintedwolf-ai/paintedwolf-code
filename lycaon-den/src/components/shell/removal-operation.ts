@@ -5,6 +5,8 @@ import { isApiErrorCodeProjectRemovalUnconfirmed } from "../../api/vocab-groups.
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { ClientNoticeKind } from "../../notices/client-notices.generated.ts";
+import type { NoticeInput } from "../../notices/notice-model.ts";
+import { mergedFilesNotice } from "./removal-question.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type { ConfirmDestructivePresenter, ConfirmDestructiveRequest } from "../../platform/interaction/confirm-dialog.ts";
 import { sameRunningCommandList, type RunningCommandSummary } from "../../session/confirm-chat-delete.ts";
@@ -44,12 +46,6 @@ type RemovalSubject = {
   unconfirmed: ClientNoticeKind;
 };
 
-export type SettledRemoval = {
-  result: ProjectRemovalResult;
-  /** Files of interrupted merges that a question already named. */
-  told: ReadonlySet<string>;
-};
-
 export async function runningCommands(client: RemovalClient, projectId: string) {
   if (typeof client.listProjectBackgroundProcesses !== "function") return null;
   try {
@@ -72,19 +68,27 @@ function isUnknownRemoval(error: unknown): boolean {
  */
 export function createRemovalOperation(options: RemovalTiming & {
   confirm: ConfirmDestructivePresenter;
+  notify: (notice: NoticeInput) => void;
   /** Runs one attempt apart from other changes of the project's folders. */
   exclusive?: <T>(attempt: () => Promise<T>) => Promise<T>;
 }) {
   // Removals whose outcome could not be read. The next attempt looks for it and
   // never sends the request again: what it would end may have changed since.
-  const pending = new Map<string, ProjectRemovalRequest>();
+  const pending = new Map<string, { operationId: string; told: Set<string> }>();
   const newID = options.operationId ?? (() => crypto.randomUUID());
   const pause = options.pause ?? statusPause;
   const exclusive = options.exclusive ?? (<T>(attempt: () => Promise<T>) => attempt());
 
-  return async (client: RemovalClient, subject: RemovalSubject): Promise<SettledRemoval | null> => {
+  return async (client: RemovalClient, subject: RemovalSubject): Promise<ProjectRemovalResult | null> => {
     const { projectId, target } = subject;
     const key = target.kind === "folder" ? `${projectId}/${target.rootId}` : projectId;
+
+    const open = pending.get(key);
+    const told = open?.told ?? new Set<string>();
+    const reportUnseenFiles = (result: ProjectRemovalResult) => {
+      const notice = mergedFilesNotice(result.merged_files, told);
+      if (notice) options.notify(notice);
+    };
 
     const readStatus = async (operationId: string) => {
       let unanswered = 0;
@@ -103,12 +107,12 @@ export function createRemovalOperation(options: RemovalTiming & {
       }
     };
 
-    const follow = async (request: ProjectRemovalRequest, accepted: ProjectRemovalResult) => {
+    const follow = async (accepted: ProjectRemovalResult) => {
       let result = accepted;
       let lastProgress = "";
       // The host answers with the removal that already runs for the same subject.
       const operationId = accepted.operation_id;
-      if (result.progress) pending.set(key, { ...request, operation_id: operationId });
+      if (result.progress) pending.set(key, { operationId, told });
       while (result.progress) {
         const current = JSON.stringify(result.progress);
         if (current !== lastProgress) subject.progress?.(result.progress);
@@ -121,7 +125,7 @@ export function createRemovalOperation(options: RemovalTiming & {
     };
 
     const accept = async (request: ProjectRemovalRequest) => {
-      pending.set(key, request);
+      pending.set(key, { operationId: request.operation_id, told });
       try {
         return await client.createProjectRemoval(projectId, request);
       } catch (error) {
@@ -134,16 +138,12 @@ export function createRemovalOperation(options: RemovalTiming & {
       }
     };
 
-    const settle = async (request: ProjectRemovalRequest) => follow(request, await accept(request));
+    const settle = async (request: ProjectRemovalRequest) => follow(await accept(request));
 
-    /**
-     * The outcome of an earlier removal. Null when the host never got the request,
-     * or when work kept the subject then: what is in use now has to be asked anew.
-     */
-    const earlier = async (request: ProjectRemovalRequest) => {
+    /** Returns null only when the host has no record of this removal. */
+    const earlier = async (operationId: string) => {
       try {
-        const result = await follow(request, await readStatus(request.operation_id));
-        return result.failure_code === API_ERROR_CODE.ROOT_BUSY ? null : result;
+        return await follow(await readStatus(operationId));
       } catch (error) {
         if (!isUnknownRemoval(error)) throw error;
         pending.delete(key);
@@ -165,18 +165,18 @@ export function createRemovalOperation(options: RemovalTiming & {
       }
     };
 
-    const told = new Set<string>();
-    const open = pending.get(key);
-    const found = open ? await exclusive(() => earlier(open)) : null;
-    let request: ProjectRemovalRequest;
-    let result: ProjectRemovalResult;
-    if (open && found) {
-      [request, result] = [open, found];
-    } else {
-      const root = target.kind === "folder" ? { root_id: target.rootId } : {};
-      request = { ...(await subject.begin()), operation_id: newID(), ...root };
-      result = await exclusive(() => settle(request));
+    if (open) {
+      const previous = await exclusive(() => earlier(open.operationId));
+      if (previous) {
+        // A failed stop can leave files changed even if the person cancels the next attempt.
+        reportUnseenFiles(previous);
+        if (previous.failure_code !== API_ERROR_CODE.ROOT_BUSY) return previous;
+      }
+      told.clear();
     }
+    const root = target.kind === "folder" ? { root_id: target.rootId } : {};
+    let request: ProjectRemovalRequest = { ...(await subject.begin()), operation_id: newID(), ...root };
+    let result = await exclusive(() => settle(request));
     while (result.failure_code === API_ERROR_CODE.ROOT_BUSY) {
       result.merged_files?.forEach((file) => told.add(file));
       if (!(await confirmed(result, request.force))) return null;
@@ -188,6 +188,7 @@ export function createRemovalOperation(options: RemovalTiming & {
       };
       result = await exclusive(() => settle(request));
     }
-    return { result, told };
+    reportUnseenFiles(result);
+    return result;
   };
 }

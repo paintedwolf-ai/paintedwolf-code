@@ -11,7 +11,7 @@ import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
 import { MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
 import { createRemovalOperation, runningCommands, type RemovalClient, type RemovalTiming } from "./removal-operation.ts";
-import { mergedFilesNotice, removalQuestion } from "./removal-question.ts";
+import { removalQuestion } from "./removal-question.ts";
 
 type ProjectRemovalClient = RemovalClient & Pick<LycaonClient, "assessProjectRemoval">;
 
@@ -80,7 +80,7 @@ export function createProjectRemoval(options: RemovalTiming & {
     }
     let reviewedCommands: readonly ProjectBackgroundProcess[] | undefined;
     try {
-      const settled = await removeProject(client, {
+      const result = await removeProject(client, {
         projectId,
         target: { kind: "project" },
         begin: async () => {
@@ -98,8 +98,7 @@ export function createProjectRemoval(options: RemovalTiming & {
         progress: (progress) => options.progress?.(projectId, progress),
         unconfirmed: "project_removal_unconfirmed",
       });
-      if (!settled) return;
-      const { result, told } = settled;
+      if (!result) return;
       const cleanupRefreshesExtensions = {
         not_requested: false,
         removed: true,
@@ -117,8 +116,6 @@ export function createProjectRemoval(options: RemovalTiming & {
           options.report(error);
         }
       }
-      const mergedFiles = mergedFilesNotice(result.merged_files, told);
-      if (mergedFiles) options.notify(mergedFiles);
       const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
         ? "The project was removed. Cleanup of its managed files is pending."
         : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
