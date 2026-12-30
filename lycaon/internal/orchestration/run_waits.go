@@ -215,9 +215,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 		}
 		phase := strings.TrimSpace(run.CurrentPhase)
 		o.mu.Lock()
-		if !state.cancelRequested {
-			state.phase = phase
-		}
+		state.phase = phase
 		o.mu.Unlock()
 		return allowed[phase], nil
 	})
