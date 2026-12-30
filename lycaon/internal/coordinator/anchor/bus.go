@@ -93,7 +93,7 @@ func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial En
 // it. An inform no binding renders reads as its host marker, so its fact still
 // reaches the turn.
 func (b *Bus) Render(ctx context.Context, sessionID string, id ID, partial Envelope, live kick.CoordinatorKickRenderContext) (kick.RenderedKick, error) {
-	binding, opts := b.resolve(ctx, sessionID, id, partial, MatchContext{Surface: anchorcatalog.SurfaceFor(string(id))})
+	binding, opts := b.resolve(ctx, sessionID, id, partial, MatchContext{Surface: b.surfaceFor(ctx, sessionID, id)})
 	if binding == nil {
 		return kick.HostMarker(id.String()), nil
 	}
