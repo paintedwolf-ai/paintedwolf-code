@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -35,7 +36,7 @@ func TestEmptyPromptCheckpointsOnlyAWorkerRound(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			review := &recordingCheckpointer{}
 			svc := New(stubInstructionStore{session: &api.Session{ID: "sess-1", ProjectID: "proj-1"}}, stubInstructionStore{session: &api.Session{ID: "sess-1", ProjectID: "proj-1"}}, nil, nil,
-				func(context.Context, string) error { return nil })
+				func(context.Context, string, map[owedresults.Kind][]string) error { return nil })
 			svc.SetReviewCheckpointer(review)
 
 			appended, err := svc.Apply(context.Background(), "sess-1", tc.input)

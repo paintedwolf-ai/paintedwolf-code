@@ -25,7 +25,6 @@ type Sessions interface {
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
-	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
@@ -35,7 +34,6 @@ type Transcript interface {
 	MessageIDsBelowScreenGeneration(ctx context.Context, sessionID string, generation uint64) ([]string, error)
 	MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error)
 	MessageEventsOutboxed() bool
-	ReadTranscriptSnapshot(ctx context.Context, id string, read func(store.TranscriptSnapshot) error) error
 	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
 	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
@@ -45,14 +43,8 @@ type Transcript interface {
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 }
 
-// Results are the recorded tool results that messages cite.
-type Results interface {
-	RescreenEvidence(ctx context.Context, sessionID string) (int, error)
-}
-
 type Turns interface {
 	ListPendingModelOutputProjections(ctx context.Context) ([]store.PendingModelOutputProjection, error)
-	ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]store.PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]store.TurnLoadReceipt, error)
 	ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error)
 	MarkModelOutputProjected(ctx context.Context, outputID string) error
@@ -97,7 +89,6 @@ type Service struct {
 	visibleLocations        VisibleLocationProvider
 	sessionStore            Sessions
 	transcriptStore         Transcript
-	results                 Results
 	turnStore               Turns
 	people                  People
 	projects                Projects
@@ -116,7 +107,6 @@ type Service struct {
 func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, people People, workspace Workspace) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New(transcriptStore)}
 }
-func (m *Service) SetResults(results Results)               { m.results = results }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
 func (m *Service) SetScratch(folders *scratch.Folders)      { m.scratch = folders }
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }

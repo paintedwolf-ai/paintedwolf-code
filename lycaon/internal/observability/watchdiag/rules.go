@@ -23,9 +23,6 @@ func Evaluate(obs Observation, now time.Time) []Finding {
 	if f, ok := checkDuplicateCommittedDelivery(obs, now); ok {
 		out = append(out, sanitizeFinding(f))
 	}
-	if f, ok := checkDuplicateCommittedPresentation(obs, now); ok {
-		out = append(out, sanitizeFinding(f))
-	}
 	if f, ok := checkTerminalDeliveryBeforeReport(obs, now); ok {
 		out = append(out, sanitizeFinding(f))
 	}
@@ -51,8 +48,8 @@ func checkObservationIncomplete(obs Observation, now time.Time) (Finding, bool) 
 }
 
 func checkDuplicateCommittedDelivery(obs Observation, now time.Time) (Finding, bool) {
-	grouped := make(map[presentationIdentity][]DeliveryFact)
-	var order []presentationIdentity
+	grouped := make(map[occurrenceIdentity][]DeliveryFact)
+	var order []occurrenceIdentity
 
 	for _, d := range obs.Deliveries {
 		if !d.Committed {
@@ -63,7 +60,7 @@ func checkDuplicateCommittedDelivery(obs Observation, now time.Time) (Finding, b
 		if watchKey == "" || occKey == "" {
 			continue
 		}
-		key := presentationIdentity{watchKey: watchKey, occurrenceKey: occKey}
+		key := occurrenceIdentity{watchKey: watchKey, occurrenceKey: occKey}
 		if _, exists := grouped[key]; !exists {
 			order = append(order, key)
 		}
@@ -72,7 +69,7 @@ func checkDuplicateCommittedDelivery(obs Observation, now time.Time) (Finding, b
 
 	var sources []SourceRef
 	var dupGroups, maxCommits int
-	var firstKey presentationIdentity
+	var firstKey occurrenceIdentity
 
 	for _, key := range order {
 		items := grouped[key]
@@ -207,27 +204,6 @@ func checkWrongRecipient(obs Observation, now time.Time) (Finding, bool) {
 		}
 	}
 
-	for _, p := range obs.Presentations {
-		if p.IsHistoryReread || p.IsReconnectRepaint || p.IsLateReceiptLookup {
-			continue
-		}
-		ownerSess := firstNonEmpty(p.OwnerSessionID, obs.SessionID)
-		ownerJob := firstNonEmpty(p.OwnerWorkerJobID, obs.WorkerJobID)
-		if mismatch, bad := recipientMismatch(ownerSess, ownerJob, p.RoutedSessionID, p.RoutedWorkerJobID); bad {
-			recordMismatch(mismatch, ownerSess, ownerJob, p.RoutedSessionID, p.RoutedWorkerJobID, SourceRef{
-				SessionID:    p.RoutedSessionID,
-				WorkerJobID:  p.RoutedWorkerJobID,
-				WatchID:      firstNonEmpty(p.WatchID, obs.WatchID),
-				Handle:       firstNonEmpty(p.Handle, obs.Handle),
-				OccurrenceID: p.OccurrenceID,
-				ClaimID:      p.ClaimID,
-				TurnID:       p.TurnID,
-				EvidenceRef:  p.EvidenceRef,
-				OwningSource: resolveOwningSource(p.OwningSource, firstClock(p.ClockDomain, obs.ClockDomain), "watch_presentation", "presentation_route"),
-			})
-		}
-	}
-
 	if len(sources) == 0 {
 		return Finding{}, false
 	}
@@ -239,8 +215,6 @@ func checkWrongRecipient(obs Observation, now time.Time) (Finding, bool) {
 	f.WatchID = firstNonEmpty(first.WatchID, f.WatchID)
 	f.Handle = firstNonEmpty(first.Handle, f.Handle)
 	f.OccurrenceID = first.OccurrenceID
-	f.ClaimID = first.ClaimID
-	f.TurnID = first.TurnID
 	f.EvidenceRef = first.EvidenceRef
 	f.OwningSource = first.OwningSource
 	f.Sources = sources
@@ -257,90 +231,9 @@ func checkWrongRecipient(obs Observation, now time.Time) (Finding, bool) {
 	return f, true
 }
 
-type presentationIdentity struct {
+type occurrenceIdentity struct {
 	watchKey      string
 	occurrenceKey string
-}
-
-func checkDuplicateCommittedPresentation(obs Observation, now time.Time) (Finding, bool) {
-	grouped := make(map[presentationIdentity][]PresentationFact)
-	var order []presentationIdentity
-
-	for _, p := range obs.Presentations {
-		if !p.Committed || p.IsHistoryReread || p.IsReconnectRepaint || p.IsLateReceiptLookup {
-			continue
-		}
-		watchKey := strings.TrimSpace(firstNonEmpty(p.WatchID, p.Handle, obs.WatchID, obs.Handle))
-		occKey := strings.TrimSpace(firstNonEmpty(p.OccurrenceID, p.ClaimID))
-		if watchKey == "" || occKey == "" {
-			continue
-		}
-		key := presentationIdentity{watchKey: watchKey, occurrenceKey: occKey}
-		if _, exists := grouped[key]; !exists {
-			order = append(order, key)
-		}
-		grouped[key] = append(grouped[key], p)
-	}
-
-	var sources []SourceRef
-	var dupGroups, maxCommits int
-	var firstKey presentationIdentity
-
-	for _, key := range order {
-		items := grouped[key]
-		if len(items) <= 1 {
-			continue
-		}
-		if dupGroups == 0 {
-			firstKey = key
-		}
-		dupGroups++
-		if len(items) > maxCommits {
-			maxCommits = len(items)
-		}
-		for _, p := range items {
-			sources = append(sources, SourceRef{
-				SessionID:    firstNonEmpty(p.RoutedSessionID, p.OwnerSessionID, obs.SessionID),
-				WorkerJobID:  firstNonEmpty(p.RoutedWorkerJobID, p.OwnerWorkerJobID, obs.WorkerJobID),
-				WatchID:      firstNonEmpty(p.WatchID, obs.WatchID),
-				Handle:       firstNonEmpty(p.Handle, obs.Handle),
-				OccurrenceID: p.OccurrenceID,
-				ClaimID:      p.ClaimID,
-				TurnID:       p.TurnID,
-				EvidenceRef:  p.EvidenceRef,
-				OwningSource: resolveOwningSource(p.OwningSource, firstClock(p.ClockDomain, obs.ClockDomain), "watch_presentation", "presentation_claim_commit"),
-			})
-		}
-	}
-
-	if dupGroups == 0 {
-		return Finding{}, false
-	}
-
-	first := sources[0]
-	f := baseFinding(obs, now, RuleDuplicateCommittedPresentation, DispositionContradiction)
-	f.SessionID = firstNonEmpty(first.SessionID, f.SessionID)
-	f.WorkerJobID = firstNonEmpty(first.WorkerJobID, f.WorkerJobID)
-	f.WatchID = firstNonEmpty(first.WatchID, f.WatchID)
-	f.Handle = firstNonEmpty(first.Handle, f.Handle)
-	f.OccurrenceID = first.OccurrenceID
-	f.ClaimID = first.ClaimID
-	f.TurnID = first.TurnID
-	f.EvidenceRef = first.EvidenceRef
-	f.OwningSource = first.OwningSource
-	f.Sources = sources
-	f.Reason = "duplicate_committed_model_presentation"
-	f.Expected = map[string]any{
-		"max_committed_presentations_per_occurrence": 1,
-		"watch_key":      firstKey.watchKey,
-		"occurrence_key": firstKey.occurrenceKey,
-	}
-	f.Observed = map[string]any{
-		"duplicate_groups":        dupGroups,
-		"max_committed_count":     maxCommits,
-		"total_committed_records": len(sources),
-	}
-	return f, true
 }
 
 func clockDomainsComparable(a, b ClockDomain) bool {

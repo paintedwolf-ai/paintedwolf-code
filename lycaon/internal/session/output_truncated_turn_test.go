@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testtool"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -55,13 +54,12 @@ func (f *outputTruncatedFixtureLLM) Stream(ctx context.Context, req modelcall.Co
 	}
 	ch := make(chan modelcall.StreamChunk, 1)
 	ch <- modelcall.StreamChunk{
-		Content:             completion.Content,
-		ToolCalls:           completion.ToolCalls,
-		ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
-		FinishReason:        completion.FinishReason,
-		ProviderID:          completion.ProviderID,
-		Model:               completion.Model,
-		Done:                true,
+		Content:      completion.Content,
+		ToolCalls:    completion.ToolCalls,
+		FinishReason: completion.FinishReason,
+		ProviderID:   completion.ProviderID,
+		Model:        completion.Model,
+		Done:         true,
 	}
 	close(ch)
 	return ch, nil
@@ -90,6 +88,7 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 		Name:          "write",
 		ArgsTruncated: true,
 	}
+	tc.SetTruncatedArgsBytes(256)
 
 	client := &outputTruncatedFixtureLLM{
 		entry: modelinfo.Entry{
@@ -104,9 +103,6 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 				Model:        "gpt-4o",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{tc},
-				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
-					tc.ID: {RawBytes: 256, ParseOutcome: "truncated"},
-				},
 			},
 			{
 				ProviderID:   "openai",
@@ -131,11 +127,10 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(client.requests))
 	}
 
-	head, err := sessionStore.Turns.LatestTurnHeadState(ctx, sess.ID)
-	testutil.FailErr(t, "LatestTurnHeadState", err)
-	status := head.Status
-	if status != store.TurnStatusComplete {
-		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	last, err := sessionStore.Turns.LatestTurnState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnState", err)
+	if last.Status != store.TurnStatusComplete {
+		t.Fatalf("turn status = %q, want %q", last.Status, store.TurnStatusComplete)
 	}
 }
 
@@ -145,6 +140,7 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 		Name:          "write",
 		ArgsTruncated: true,
 	}
+	tc.SetTruncatedArgsBytes(512)
 
 	client := &outputTruncatedFixtureLLM{
 		entry: modelinfo.Entry{
@@ -159,18 +155,12 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 				Model:        "claude-sonnet-4-5",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{tc},
-				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
-					tc.ID: {RawBytes: 512, ParseOutcome: "truncated"},
-				},
 			},
 			{
 				ProviderID:   "anthropic",
 				Model:        "claude-sonnet-4-5",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{tc},
-				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
-					tc.ID: {RawBytes: 512, ParseOutcome: "truncated"},
-				},
 			},
 		},
 	}
@@ -201,11 +191,10 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 		t.Fatal("expected a visible terminal notice")
 	}
 
-	head, err := sessionStore.Turns.LatestTurnHeadState(ctx, sess.ID)
-	testutil.FailErr(t, "LatestTurnHeadState", err)
-	status := head.Status
-	if status != store.TurnStatusComplete {
-		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	last, err := sessionStore.Turns.LatestTurnState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnState", err)
+	if last.Status != store.TurnStatusComplete {
+		t.Fatalf("turn status = %q, want %q", last.Status, store.TurnStatusComplete)
 	}
 }
 
@@ -223,7 +212,7 @@ func TestSavedNoRetryTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T) {
 	const receipt = `{"outcome":"output_truncated","output_truncated":{"finish_reason":"length","max_tokens":16384,"no_automatic_retry":true,"tool_name":"update_progress"}}`
 	capTurn := func() store.Turn {
 		t.Helper()
-		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), sess.ID, string(store.TurnOriginUser))}})
 		testutil.FailErr(t, "begin saved last turn", err)
 		last, err := repos.Turns.FinishTurn(ctx, start.Turn.ID, start.Attempt.ID, store.TurnStatusComplete, "", receipt, "")
 		testutil.FailErr(t, "finish capped turn", err)

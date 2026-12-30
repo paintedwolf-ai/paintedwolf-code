@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -139,6 +140,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	for _, end := range child.RecordDeliveries.Ends {
+		o.addShownEnd(end)
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
@@ -238,6 +242,19 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 		}
 	}
 	o.SourceDeliveries = append(o.SourceDeliveries, tag)
+}
+
+// AddShownEnd records that the result shows how a piece of work ended. Storing
+// the result closes what the session is owed for it. Only a tool that returns
+// the end itself names it; listing a record of the work does not.
+func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
+	o.WithLock(func(o *ToolInvocationOut) { o.addShownEnd(end) })
+}
+
+func (o *ToolInvocationOut) addShownEnd(end api.ShownEnd) {
+	if end.SourceID != "" && !slices.Contains(o.RecordDeliveries.Ends, end) {
+		o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, end)
+	}
 }
 
 // AddUncreditedRecordRead records one uncredited evidence-relation read reason,

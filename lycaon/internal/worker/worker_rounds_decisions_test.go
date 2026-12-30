@@ -7,13 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -32,13 +30,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -85,15 +80,13 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	services.Queue.Branches.SetWorkerWorkspaceManager(manager)
 
 	records := workerrecords.New(database)
-	services.Queue.Branches.SetWorkerLanes(&WorkerLanes{
-		Lanes: workerlane.New(manager, records), Records: records,
-		State: workerlane.NewM14State(services.Tasks), Checkpoints: recCoord,
-	})
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
+		Release:    services.Queue.ReleaseAdmitted,
+		Cancel:     services.Queue.Cancel,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -104,13 +97,15 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		WorkerRecords: records,
 		Reviews:       ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops:     ops,
-		Queue:   services.Queue,
-		Tasks:   services.Queue.reads,
-		Workers: DefaultWorkersConfig(),
-		Plan:    plan,
+		Ops:           ops,
+		Queue:         services.Queue,
+		Tasks:         services.Queue.reads,
+		Workers:       DefaultWorkersConfig(),
+		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
 		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
@@ -434,6 +429,7 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if !won {
 		t.Fatal("round 1 completion did not commit")
 	}
+	testutil.FailErr(t, "mark round 1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), job1ID))
 
 	// Start round 2 on the SAME worker via instruct_worker, upgrading agent_type to implementer.
 	r2Args := map[string]any{
@@ -453,11 +449,8 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	}
 
 	// Idempotent replay of instruct_worker enqueues nothing new.
-	r2Replay, replayEffects, err := f.runTool(t, InstructWorkerTool, "w05-r2", r2Args, false)
+	r2Replay, _, err := f.runTool(t, InstructWorkerTool, "w05-r2", r2Args, false)
 	testutil.FailErr(t, "replay r2", err)
-	if replayEffects.Dispatch == nil || *replayEffects.Dispatch != *eff2.Dispatch {
-		t.Fatalf("replayed dispatch = %+v, first = %+v", replayEffects.Dispatch, eff2.Dispatch)
-	}
 	if r2Replay != r2Out || f.countJobs(t) != 2 {
 		t.Fatalf("r2 replay mismatch: jobs=%d", f.countJobs(t))
 	}
@@ -522,41 +515,25 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_PLANNED")
 	})
 
-	for name, tc := range map[string]struct {
-		task   api.WorkerTask
-		reason string
-	}{
-		"prerequisite": {api.WorkerTask{Status: api.WorkerStatusPending, AfterWorkers: []string{"producer"}}, "prerequisite"},
-		"run paused":   {api.WorkerTask{Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldByPause)}, "run_paused"},
-	} {
-		t.Run("INSTRUCT_WORKER_WAITING "+name, func(t *testing.T) {
-			f := roundsNewRoundsFixture(t, 1)
-			f.insertChildSession(t, "child-wait", "implementer")
-			w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
-				Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
-			})
-			testutil.FailErr(t, "create waiting worker", err)
-			task := tc.task
-			task.ID, task.ProjectID, task.ParentSessionID, task.ChildSessionID = "job-wait", testdbseed.DefaultProjectID, "rounds-coord", "child-wait"
-			task.AgentType, task.ExecutionTarget, task.Prompt, task.Brief = "implementer", api.ExecutionTargetLocal, "wait", "wait"
-			for _, id := range task.AfterWorkers {
-				before := task
-				before.ID, before.ChildSessionID, before.AfterWorkers = id, "", nil
-				testutil.FailErr(t, "insert the job before it", f.queue.store.InsertTask(t.Context(), before))
-			}
-			testutil.FailErr(t, "insert waiting job", f.queue.store.InsertTask(t.Context(), task))
-			_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
-				JobID: "job-wait", ExecutionTarget: "local",
-			})
-			testutil.FailErr(t, "admit wait round", err)
-			_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
-			roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
-			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Data["reason"] != tc.reason || reject.Data["worker_run_paused"] != (tc.reason == "run_paused") {
-				t.Fatalf("refusal = %+v, want reason %q", reject, tc.reason)
-			}
+	t.Run("INSTRUCT_WORKER_WAITING", func(t *testing.T) {
+		f := roundsNewRoundsFixture(t, 1)
+		f.insertChildSession(t, "child-wait", "implementer")
+		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
+			Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
 		})
-	}
+		testutil.FailErr(t, "create waiting worker", err)
+		testutil.FailErr(t, "insert held job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
+			ID: "job-wait", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-wait",
+			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
+			Prompt: "wait", Brief: "wait",
+		}))
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-wait", ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit wait round", err)
+		_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
+	})
 
 	t.Run("INSTRUCT_WORKER_ASKING", func(t *testing.T) {
 		f := roundsNewRoundsFixture(t, 1)
@@ -567,16 +544,18 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		testutil.FailErr(t, "create asking worker", err)
 		testutil.FailErr(t, "insert asking job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 			ID: "job-ask", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-ask",
-			AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision), ExecutionTarget: api.ExecutionTargetLocal,
+			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "ask", Brief: "ask",
 		}))
 		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-ask"}, w.WorkerID, workerrecords.RoundSpec{
 			JobID: "job-ask", ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit ask round", err)
-		testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+		if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 			ChildSessionID: "child-ask", WorkerID: "job-ask", Question: "Choose option?",
-		}))
+		}); putErr != nil {
+			testutil.FailErr(t, "put decision", putErr)
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
@@ -682,12 +661,14 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
 
 	claimed := roundsClaimNext(t, f.queue)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child",
 		WorkerID:       jobID,
 		Question:       "Use JSON or CBOR?",
 		Options:        []string{"JSON", "CBOR"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	savedDecision, pending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "read saved decision", err)
 	if !pending {
@@ -748,9 +729,11 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("stale resolution err = %v, want errDecisionMissing", err)
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
-	testutil.FailErr(t, "put stale decision on terminal job", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put stale decision on terminal job", putErr)
+	}
 	staleRec, _, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "get stale decision", err)
 	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
@@ -793,9 +776,11 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	}
 
 	// Asker raises a decision and suspends into held.
-	testutil.FailErr(t, "asker decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askerClaim.ID, Question: "Which API?",
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "asker decision", putErr)
+	}
 	won, err := f.queue.Complete(t.Context(), askerClaim, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "asking"})
 	testutil.FailErr(t, "suspend asker", err)
 	if !won {
@@ -926,7 +911,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	wantSubject := workerrecords.ReviewSubject{
 		ResultID: changedHandle, WorkerID: prod.WorkerID, JobID: "w08-job-changed", CheckpointID: "cp-w08-2",
 	}
-	if sub, ok, err := revRounds[0].Subject(); err != nil || !ok || sub != wantSubject {
+	if sub, ok := revRounds[0].Subject(); !ok || sub != wantSubject {
 		t.Fatalf("reviewer subject = %+v (ok=%v), want %+v", sub, ok, wantSubject)
 	}
 
@@ -970,11 +955,9 @@ type roundsOutcomeBridgeHarness struct {
 	order        []string
 	projected    map[string]int
 	proofs       map[string]int
-	wakes        map[string]int
 	terminals    map[string]int
 	armed        []string
 	failProofFor map[string]error
-	shouldNudge  bool
 }
 
 func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
@@ -982,17 +965,15 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 		queue:        q,
 		projected:    map[string]int{},
 		proofs:       map[string]int{},
-		wakes:        map[string]int{},
 		terminals:    map[string]int{},
 		failProofFor: map[string]error{},
-		shouldNudge:  true,
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
-	task, ok, err := h.queue.reads.ReadTask(ctx, jobID)
-	if err != nil || !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false, err
+func (h *roundsOutcomeBridgeHarness) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok := h.queue.reads.Get(jobID)
+	if !ok || task == nil {
+		return workeroutcomes.SummaryInput{}, false, nil
 	}
 	return workeroutcomes.SummaryInput{
 		JobID:           task.ID,
@@ -1030,28 +1011,11 @@ func (h *roundsOutcomeBridgeHarness) RecordTerminalProof(_ context.Context, _ st
 	return nil
 }
 
-func (h *roundsOutcomeBridgeHarness) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
-func (h *roundsOutcomeBridgeHarness) ShouldNudge(context.Context, string, string, string) bool {
-	return h.shouldNudge
-}
-
-func (h *roundsOutcomeBridgeHarness) AfterTerminal(_ context.Context, _ string, jobID string, _ anchor.Envelope) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.wakes[jobID]++
-	h.order = append(h.order, "wake:"+jobID)
-}
-
 func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.terminals[jobID]++
 }
-
-func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
 
 func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()
@@ -1065,9 +1029,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	harness := roundsNewOutcomeBridgeHarness(q)
 	bridge := &SessionOutcomeBridge{
 		Workers: harness,
-		Loop:    harness,
 		Results: harness,
-		State:   harness,
 		Closure: harness,
 	}
 
@@ -1088,7 +1050,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 			Brief: fmt.Sprintf("fanout worker %d", i),
 		})
 	}
-	// Inject one transient terminal-proof failure on job 0 to verify deferred wake + single retry delivery.
+	// Inject one transient terminal-proof failure on job 0 to verify deferred, single retry delivery.
 	harness.mu.Lock()
 	harness.failProofFor[jobIDs[0]] = errors.New("transient proof conflict")
 	harness.mu.Unlock()
@@ -1107,22 +1069,22 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		t.Fatalf("pending outcomes = %+v, want only %s", pending, jobIDs[0])
 	}
 	harness.mu.Lock()
-	if harness.wakes[jobIDs[0]] != 0 {
+	if harness.terminals[jobIDs[0]] != 0 {
 		harness.mu.Unlock()
-		t.Fatalf("job 0 woke parent %d times despite failed proof", harness.wakes[jobIDs[0]])
+		t.Fatalf("job 0 reached its parent %d times despite failed proof", harness.terminals[jobIDs[0]])
 	}
 	harness.mu.Unlock()
 
-	// Retry delivery via deliverPendingOutcomes: job 0 now succeeds and wakes parent exactly once.
-	testutil.FailErr(t, "deliverPendingOutcomes retry", poller.deliverPendingOutcomes(t.Context()))
+	// Retry delivery via DeliverPending: job 0 now succeeds and reaches its parent exactly once.
+	testutil.FailErr(t, "DeliverPending retry", poller.Outcomes.DeliverPending(t.Context()))
 	pending, err = q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))
 	}
 
-	// Re-running deliverPendingOutcomes is strictly idempotent (0 extra wakes/projections/proofs).
-	testutil.FailErr(t, "deliverPendingOutcomes idempotent pass", poller.deliverPendingOutcomes(t.Context()))
+	// Re-running DeliverPending is strictly idempotent (0 extra notices/projections/proofs).
+	testutil.FailErr(t, "DeliverPending idempotent pass", poller.Outcomes.DeliverPending(t.Context()))
 
 	harness.mu.Lock()
 	defer harness.mu.Unlock()
@@ -1134,9 +1096,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		if harness.proofs[id] != 1 {
 			t.Fatalf("job[%d] %s proofs=%d, want 1", i, id, harness.proofs[id])
 		}
-		if harness.wakes[id] != 1 {
-			t.Fatalf("job[%d] %s wakes=%d, want 1", i, id, harness.wakes[id])
-		}
 		if harness.terminals[id] != 1 {
 			t.Fatalf("job[%d] %s terminal notices=%d, want 1", i, id, harness.terminals[id])
 		}
@@ -1145,469 +1104,12 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		t.Fatalf("armed progress closures = %d, want %d", len(harness.armed), fanoutWidth)
 	}
 
-	// Explicit context.Canceled failure projects failure + proof without waking the coordinator.
-	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel no wake"})
+	// Explicit context.Canceled failure still projects its proof.
+	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel"})
 	harness.mu.Unlock()
 	testutil.FailErr(t, "OnWorkerFailed canceled", bridge.OnWorkerFailed(t.Context(), cancelJobID, context.Canceled))
 	harness.mu.Lock()
-	if harness.proofs[cancelJobID] != 1 || harness.wakes[cancelJobID] != 0 {
-		t.Fatalf("explicit cancel job proofs=%d wakes=%d, want 1 and 0", harness.proofs[cancelJobID], harness.wakes[cancelJobID])
-	}
-}
-
-// TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice proves
-// that starting a review worker accounts for the reviewed result in the same
-// SQLite transaction as worker, held job, and round creation, survives two
-// consecutive SettleLeftHeldJobs restarts, and leaves an unrelated held job
-// untouched.
-func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *testing.T) {
-	ctx := t.Context()
-	f := roundsNewRoundsFixture(t, 4)
-	var accountedJobs []string
-	f.ops.Accounted = func(_ string, jobIDs []string) {
-		accountedJobs = append(accountedJobs, jobIDs...)
-	}
-
-	f.insertChildSession(t, "rev-atomic-prod-child", "implementer")
-	prod, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-rev-atomic-prod"}, workerrecords.WorkerSpec{
-		Name: "producer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "rev-atomic-prod-child",
-	})
-	testutil.FailErr(t, "create producer", err)
-	testutil.FailErr(t, "insert producer job", f.queue.store.InsertTask(ctx, api.WorkerTask{
-		ID: "rev-atomic-prod-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rev-atomic-prod-child",
-		AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
-		Prompt: "work", Brief: "work",
-	}))
-	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-rev-atomic-prod"}, prod.WorkerID, workerrecords.RoundSpec{
-		JobID: "rev-atomic-prod-job", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit producer round", err)
-	reviewHandle := f.settleJobWithCheckpoint(t, "rev-atomic-prod-job", "cp-rev-atomic")
-
-	// Seed an unrelated held job (held for decision) beside the review starts.
-	testutil.FailErr(t, "insert unrelated held job", f.queue.store.InsertTask(ctx, api.WorkerTask{
-		ID: "unrelated-held-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord",
-		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision),
-		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "wait", Brief: "wait",
-	}))
-
-	execSQL := func(stmt string) {
-		t.Helper()
-		_, err := f.db.ExecContext(ctx, stmt)
-		testutil.FailErr(t, stmt, err)
-	}
-	restartTwice := func(stage string) {
-		t.Helper()
-		testutil.FailErr(t, stage+" restart 1", f.queue.SettleLeftHeldJobs(ctx))
-		testutil.FailErr(t, stage+" restart 2", f.queue.SettleLeftHeldJobs(ctx))
-		unrelated, ok := f.queue.reads.Get("unrelated-held-job")
-		if !ok || unrelated.Status != api.WorkerStatusHeld || unrelated.HoldReason != string(workerstate.HeldForDecision) {
-			t.Fatalf("%s: unrelated held job = %+v (ok=%v), want held/decision", stage, unrelated, ok)
-		}
-	}
-	isAccounted := func() bool {
-		t.Helper()
-		var count int
-		testutil.FailErr(t, "check disposition", f.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM worker_result_dispositions WHERE result_id = ? AND accounted_at IS NOT NULL AND accounted_at != ''`,
-			reviewHandle).Scan(&count))
-		return count > 0
-	}
-	callReview := func(callID, name string) (string, error) {
-		raw, _, err := f.runTool(t, "task", callID, map[string]any{
-			"agent_type": "repo-researcher",
-			"name":       name,
-			"scope":      map[string]any{"mode": "read"},
-			"review_of":  reviewHandle,
-			"brief":      roundsBrief("review producer changes"),
-		}, false)
-		return raw, err
-	}
-
-	// Step 1: break off before worker_jobs insert -> rolls back completely.
-	execSQL(`CREATE TEMP TRIGGER rev_crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
-	if _, err := callReview("rev-call-job-1", "rev-alpha"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_job")
-	}
-	execSQL(`DROP TRIGGER rev_crash_before_job;`)
-	restartTwice("crash_before_job")
-	if isAccounted() {
-		t.Fatal("review source was accounted despite crash before job")
-	}
-	if _, err := f.records.Resolve(ctx, f.coord, "rev-alpha"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		t.Fatalf("rev-alpha after crash before job = %v, want ErrWorkerNotFound", err)
-	}
-
-	// Step 2: break off before worker_rounds insert -> rolls back completely.
-	execSQL(`CREATE TEMP TRIGGER rev_crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
-	if _, err := callReview("rev-call-round-1", "rev-beta"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_round")
-	}
-	execSQL(`DROP TRIGGER rev_crash_before_round;`)
-	restartTwice("crash_before_round")
-	if isAccounted() {
-		t.Fatal("review source was accounted despite crash before round")
-	}
-	if _, err := f.records.Resolve(ctx, f.coord, "rev-beta"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		t.Fatalf("rev-beta after crash before round = %v, want ErrWorkerNotFound", err)
-	}
-
-	// Step 3: break off before worker_result_dispositions insert -> rolls back completely.
-	execSQL(`CREATE TEMP TRIGGER rev_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
-	if _, err := callReview("rev-call-account-1", "rev-gamma"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_account")
-	}
-	execSQL(`DROP TRIGGER rev_crash_before_account;`)
-	restartTwice("crash_before_account")
-	if isAccounted() {
-		t.Fatal("review source was accounted despite crash before account")
-	}
-	if _, err := f.records.Resolve(ctx, f.coord, "rev-gamma"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		t.Fatalf("rev-gamma after crash before account = %v, want ErrWorkerNotFound", err)
-	}
-
-	// Step 4: once the transaction commits, rev-delta is immediately pending
-	// with no follow-up UPDATE to worker_jobs and the accounting preserved.
-	execSQL(`CREATE TEMP TRIGGER rev_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if _, err := callReview("rev-call-release-1", "rev-delta"); err != nil {
-		t.Fatalf("review task failed when worker_jobs updates were forbidden: %v", err)
-	}
-	execSQL(`DROP TRIGGER rev_forbid_job_update;`)
-	restartTwice("immediate_pending")
-	if !isAccounted() {
-		t.Fatal("review source was NOT accounted after transaction committed and restart settled rev-delta")
-	}
-	deltaWorker, err := f.records.Resolve(ctx, f.coord, "rev-delta")
-	testutil.FailErr(t, "resolve rev-delta", err)
-	deltaRounds, err := f.records.Rounds(ctx, f.coord, deltaWorker.ID)
-	testutil.FailErr(t, "rev-delta rounds", err)
-	if len(deltaRounds) != 1 {
-		t.Fatalf("rev-delta rounds = %d, want 1", len(deltaRounds))
-	}
-	deltaJob, ok := f.queue.reads.Get(deltaRounds[0].JobID)
-	if !ok || deltaJob.Status != api.WorkerStatusPending {
-		t.Fatalf("rev-delta job after restart = %+v (ok=%v), want pending", deltaJob, ok)
-	}
-	if len(accountedJobs) == 0 {
-		t.Fatal("in-memory Accounted hook did not fire after transaction commit")
-	}
-}
-
-type openWorkflowChecker struct{}
-
-func (openWorkflowChecker) AssertRunnable(context.Context, string) error            { return nil }
-func (openWorkflowChecker) AssertWorkerTask(context.Context, *api.WorkerTask) error { return nil }
-
-type activeRunStub struct{ run *api.WorkflowRun }
-
-func (s activeRunStub) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
-	return s.run, nil
-}
-
-// TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter proves
-// that superseding an earlier workflow worker happens inside StartWorkerRound's
-// transaction: a refused start (name taken) or crash before commit leaves the
-// earlier worker open, while a crash after commit settles both together.
-func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *testing.T) {
-	ctx := t.Context()
-	f := roundsNewRoundsFixture(t, 4)
-	f.queue.SetWorkflowDomains(&WorkflowDomains{Runs: openWorkflowChecker{}, Tasks: openWorkflowChecker{}})
-	testdbseed.InsertWorkflowRun(t, f.db, "run-replace", "rounds-coord", testdbseed.DefaultProjectID)
-	f.insertChildSession(t, "replace-old-child", "repo-researcher")
-	oldW, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-old-wf"}, workerrecords.WorkerSpec{
-		Name: "attempt-1", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead,
-		ChildSessionID: "replace-old-child",
-		WorkflowRunID:  "run-replace", WorkflowPhase: "implement", WorkflowWorkID: "leg-1",
-	})
-	testutil.FailErr(t, "create earlier workflow worker", err)
-	testutil.FailErr(t, "insert earlier workflow job", f.queue.store.InsertTask(ctx, api.WorkerTask{
-		ID: "replace-old-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "replace-old-child",
-		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
-		WorkflowRunID: "run-replace", WorkflowPhase: "implement", WorkflowWorkID: "leg-1",
-		Prompt: "work", Brief: "work",
-	}))
-	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-old-wf"}, oldW.WorkerID, workerrecords.RoundSpec{
-		JobID: "replace-old-job", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit earlier workflow round", err)
-	f.settleJobWithCheckpoint(t, "replace-old-job", "")
-
-	// Occupy "taken-name" so a replacement asking for that name is refused.
-	_, err = f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-taken"}, workerrecords.WorkerSpec{
-		Name: "taken-name", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead,
-	})
-	testutil.FailErr(t, "create taken-name worker", err)
-
-	plan := plantest.New(t, plantest.Deps(f.records))
-	wfReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register workflow task", RegisterTaskTool(wfReg, TaskToolDeps{
-		Queue:         f.queue,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: f.records,
-		Reviews:       f.ops,
-		Plan:          plan,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
-			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
-			return nil
-		},
-	}))
-	callWF := func(callID, name string) error {
-		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID:  testdbseed.DefaultProjectID,
-				SessionID:  "rounds-coord",
-				ToolCallID: callID,
-				Agent:      "coordinator",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID: "rounds-root",
-				Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
-			},
-		}
-		_, err := wfReg.Run(ctx, "task", map[string]any{
-			"agent_type":       "repo-researcher",
-			"name":             name,
-			"workflow_work_id": "leg-1",
-			"scope":            map[string]any{"mode": "read"},
-			"brief":            roundsBrief("fresh attempt"),
-		}, tctx)
-		return err
-	}
-	execSQL := func(stmt string) {
-		t.Helper()
-		_, err := f.db.ExecContext(ctx, stmt)
-		testutil.FailErr(t, stmt, err)
-	}
-
-	// 1. Refused because name is taken: earlier workflow worker MUST stay open.
-	err = callWF("wf-refused-name", "taken-name")
-	roundsAssertRejectCode(t, err, policycode.TaskWorkerNameTaken.String())
-	stillOpen, err := f.records.Worker(ctx, f.coord, oldW.WorkerID)
-	testutil.FailErr(t, "read earlier worker after refused start", err)
-	if stillOpen.ClosedAt != "" {
-		t.Fatalf("earlier workflow worker closed on refused start: closed_at=%q reason=%q", stillOpen.ClosedAt, stillOpen.ClosedReason)
-	}
-
-	// 2. Broken off before worker_jobs insert: earlier workflow worker stays open, attempt-2 absent.
-	execSQL(`CREATE TEMP TRIGGER wf_crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
-	if err := callWF("wf-crash-job", "attempt-2"); err == nil {
-		t.Fatal("workflow replacement succeeded despite wf_crash_before_job")
-	}
-	execSQL(`DROP TRIGGER wf_crash_before_job;`)
-	testutil.FailErr(t, "settle after wf_crash_before_job", f.queue.SettleLeftHeldJobs(ctx))
-	stillOpen, err = f.records.Worker(ctx, f.coord, oldW.WorkerID)
-	testutil.FailErr(t, "read earlier worker after crash before job", err)
-	if stillOpen.ClosedAt != "" {
-		t.Fatalf("earlier workflow worker closed after crash before job: closed_at=%q", stillOpen.ClosedAt)
-	}
-	if _, err := f.records.Resolve(ctx, f.coord, "attempt-2"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		t.Fatalf("attempt-2 after crash before job = %v, want ErrWorkerNotFound", err)
-	}
-
-	// 3. Committed replacement immediately leaves attempt-2 pending and
-	// attempt-1 superseded without any follow-up UPDATE to worker_jobs.
-	execSQL(`CREATE TEMP TRIGGER wf_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if err := callWF("wf-crash-release", "attempt-2"); err != nil {
-		t.Fatalf("workflow replacement failed when worker_jobs updates were forbidden: %v", err)
-	}
-	execSQL(`DROP TRIGGER wf_forbid_job_update;`)
-	testutil.FailErr(t, "settle after wf_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
-	closedOld, err := f.records.Worker(ctx, f.coord, oldW.WorkerID)
-	testutil.FailErr(t, "read earlier worker after committed replacement", err)
-	if closedOld.ClosedAt == "" || closedOld.ClosedReason != workerrecords.CloseSuperseded {
-		t.Fatalf("earlier worker after committed replacement = closed_at:%q reason:%q, want superseded", closedOld.ClosedAt, closedOld.ClosedReason)
-	}
-	newW, err := f.records.Resolve(ctx, f.coord, "attempt-2")
-	testutil.FailErr(t, "resolve attempt-2 after restart", err)
-	newRounds, err := f.records.Rounds(ctx, f.coord, newW.ID)
-	testutil.FailErr(t, "attempt-2 rounds", err)
-	if len(newRounds) != 1 {
-		t.Fatalf("attempt-2 rounds = %d, want 1", len(newRounds))
-	}
-	newJob, ok := f.queue.reads.Get(newRounds[0].JobID)
-	if !ok || newJob.Status != api.WorkerStatusPending {
-		t.Fatalf("attempt-2 job = %+v (ok=%v), want pending", newJob, ok)
-	}
-}
-
-// TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact proves that
-// updating a planned worker's charter happens inside StartWorkerRound's
-// transaction: a broken start leaves the original charter intact, while a
-// crash after commit preserves the updated charter and releases the job.
-func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.T) {
-	ctx := t.Context()
-	f := roundsNewRoundsFixture(t, 4)
-	f.queue.SetWorkflowDomains(&WorkflowDomains{Runs: openWorkflowChecker{}, Tasks: openWorkflowChecker{}})
-	testdbseed.InsertWorkflowRun(t, f.db, "run-planned", "rounds-coord", testdbseed.DefaultProjectID)
-	planned, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-planned-leg"}, workerrecords.WorkerSpec{
-		Name: "planned-leg", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead,
-		Charter:       api.WorkerTaskCharter{Goal: "original planned goal", DoneWhen: []string{"done"}},
-		WorkflowRunID: "run-planned", WorkflowPhase: "implement", WorkflowWorkID: "plan-leg-1",
-	})
-	testutil.FailErr(t, "create planned worker", err)
-
-	planDeps := plantest.Deps(f.records)
-	planDeps.ActiveRuns = activeRunStub{run: &api.WorkflowRun{ID: "run-planned", CurrentPhase: "implement"}}
-	plan := plantest.New(t, planDeps)
-	wfReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register planned task", RegisterTaskTool(wfReg, TaskToolDeps{
-		Queue:         f.queue,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: f.records,
-		Reviews:       f.ops,
-		Plan:          plan,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
-			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
-			return nil
-		},
-	}))
-	callPlanned := func(callID, goal string) error {
-		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID:  testdbseed.DefaultProjectID,
-				SessionID:  "rounds-coord",
-				ToolCallID: callID,
-				Agent:      "coordinator",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID: "rounds-root",
-				Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
-			},
-		}
-		_, err := wfReg.Run(ctx, "task", map[string]any{
-			"agent_type":       "repo-researcher",
-			"workflow_work_id": "plan-leg-1",
-			"scope":            map[string]any{"mode": "read"},
-			"brief":            roundsBrief(goal),
-		}, tctx)
-		return err
-	}
-	execSQL := func(stmt string) {
-		t.Helper()
-		_, err := f.db.ExecContext(ctx, stmt)
-		testutil.FailErr(t, stmt, err)
-	}
-
-	// 1. Broken off before worker_rounds insert: original charter MUST stay unchanged.
-	execSQL(`CREATE TEMP TRIGGER plan_crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
-	if err := callPlanned("plan-call-1", "mutated goal on failed start"); err == nil {
-		t.Fatal("planned worker start succeeded despite plan_crash_before_round")
-	}
-	execSQL(`DROP TRIGGER plan_crash_before_round;`)
-	testutil.FailErr(t, "settle after plan_crash_before_round", f.queue.SettleLeftHeldJobs(ctx))
-	w, err := f.records.Worker(ctx, f.coord, planned.WorkerID)
-	testutil.FailErr(t, "read planned worker after failed start", err)
-	if w.Charter.SharedContext != "" {
-		t.Fatalf("planned worker charter mutated on failed start: shared_context=%q, want empty", w.Charter.SharedContext)
-	}
-	rounds, err := f.records.Rounds(ctx, f.coord, planned.WorkerID)
-	testutil.FailErr(t, "read planned worker rounds", err)
-	if len(rounds) != 0 {
-		t.Fatalf("planned worker rounds after failed start = %d, want 0", len(rounds))
-	}
-
-	// 2. Committed planned start immediately leaves the job pending with the
-	// updated charter and no follow-up UPDATE to worker_jobs.
-	execSQL(`CREATE TEMP TRIGGER plan_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if err := callPlanned("plan-call-2", "committed updated goal"); err != nil {
-		t.Fatalf("planned worker start failed when worker_jobs updates were forbidden: %v", err)
-	}
-	execSQL(`DROP TRIGGER plan_forbid_job_update;`)
-	testutil.FailErr(t, "settle after plan_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
-	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
-	testutil.FailErr(t, "read planned worker after committed start", err)
-	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
-		t.Fatalf("planned worker charter after committed start = %q, want substring %q", w.Charter.SharedContext, "committed updated goal")
-	}
-	rounds, err = f.records.Rounds(ctx, f.coord, planned.WorkerID)
-	testutil.FailErr(t, "read planned worker rounds after commit", err)
-	if len(rounds) != 1 {
-		t.Fatalf("planned worker rounds after commit = %d, want 1", len(rounds))
-	}
-	job, ok := f.queue.reads.Get(rounds[0].JobID)
-	if !ok || job.Status != api.WorkerStatusPending {
-		t.Fatalf("planned worker job after restart = %+v (ok=%v), want pending", job, ok)
-	}
-}
-
-// TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter proves that
-// instruct_worker accounts for the previous settled result inside StartRound's
-// transaction: a crash before accounting leaves the worker on round 1 with its
-// result unaccounted, while a crash after StartRound commits releases round 2
-// with the previous result already accounted.
-func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
-	ctx := t.Context()
-	f := roundsNewRoundsFixture(t, 4)
-	f.insertChildSession(t, "instruct-atomic-child", "repo-researcher")
-	w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-instruct-atomic"}, workerrecords.WorkerSpec{
-		Name: "steady", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, ChildSessionID: "instruct-atomic-child",
-	})
-	testutil.FailErr(t, "create steady", err)
-	testutil.FailErr(t, "insert round 1 job", f.queue.store.InsertTask(ctx, api.WorkerTask{
-		ID: "instruct-atomic-j1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "instruct-atomic-child",
-		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
-		Prompt: "work", Brief: "work",
-	}))
-	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-instruct-atomic-1"}, w.WorkerID, workerrecords.RoundSpec{
-		JobID: "instruct-atomic-j1", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit round 1", err)
-	handle := f.settleJobWithCheckpoint(t, "instruct-atomic-j1", "")
-
-	execSQL := func(stmt string) {
-		t.Helper()
-		_, err := f.db.ExecContext(ctx, stmt)
-		testutil.FailErr(t, stmt, err)
-	}
-	isAccounted := func() bool {
-		t.Helper()
-		var count int
-		testutil.FailErr(t, "check disposition", f.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM worker_result_dispositions WHERE result_id = ? AND accounted_at IS NOT NULL AND accounted_at != ''`,
-			handle).Scan(&count))
-		return count > 0
-	}
-
-	// 1. Broken off before accounting: rolls back StartRound and cancels held job.
-	execSQL(`CREATE TEMP TRIGGER inst_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
-	if _, _, err := f.runTool(t, InstructWorkerTool, "inst-crash-1", map[string]any{
-		"worker": "steady", "instructions": "continue work",
-	}, false); err == nil {
-		t.Fatal("instruct_worker succeeded despite inst_crash_before_account")
-	}
-	execSQL(`DROP TRIGGER inst_crash_before_account;`)
-	testutil.FailErr(t, "settle after inst_crash_before_account", f.queue.SettleLeftHeldJobs(ctx))
-	rounds, err := f.records.Rounds(ctx, f.coord, w.WorkerID)
-	testutil.FailErr(t, "rounds after failed instruct", err)
-	if len(rounds) != 1 {
-		t.Fatalf("rounds after failed instruct = %d, want 1", len(rounds))
-	}
-	if isAccounted() {
-		t.Fatal("previous result was accounted despite failed instruct")
-	}
-
-	// 2. Committed instruct immediately leaves round 2 pending with the
-	// previous result accounted and no follow-up UPDATE to worker_jobs.
-	execSQL(`CREATE TEMP TRIGGER inst_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if _, _, err := f.runTool(t, InstructWorkerTool, "inst-crash-2", map[string]any{
-		"worker": "steady", "instructions": "continue work committed",
-	}, false); err != nil {
-		t.Fatalf("instruct_worker failed when worker_jobs updates were forbidden: %v", err)
-	}
-	execSQL(`DROP TRIGGER inst_forbid_job_update;`)
-	testutil.FailErr(t, "settle after inst_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
-	rounds, err = f.records.Rounds(ctx, f.coord, w.WorkerID)
-	testutil.FailErr(t, "rounds after committed instruct", err)
-	if len(rounds) != 2 {
-		t.Fatalf("rounds after committed instruct = %d, want 2", len(rounds))
-	}
-	if !isAccounted() {
-		t.Fatal("previous result was NOT accounted after committed instruct and restart")
-	}
-	j2, ok := f.queue.reads.Get(rounds[1].JobID)
-	if !ok || j2.Status != api.WorkerStatusPending {
-		t.Fatalf("round 2 job after restart = %+v (ok=%v), want pending", j2, ok)
+	if harness.proofs[cancelJobID] != 1 {
+		t.Fatalf("explicit cancel job proofs=%d, want 1", harness.proofs[cancelJobID])
 	}
 }

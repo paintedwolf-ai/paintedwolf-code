@@ -66,7 +66,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 				}
 			}
 			changed := tasks[0]
-			changed.ID, changed.SourceCall.ID, changed.AgentType = uuid.NewString(), uuid.NewString(), "implementer"
+			changed.ID, changed.SourceToolCallID, changed.AgentType = uuid.NewString(), uuid.NewString(), "implementer"
 			reject := toolrejection.AsToolReject(h.Workers.Queue.PrepareEnqueue(ctx, sess.ProjectID, &changed))
 			if reject == nil || reject.Data["reason"] != "planned_agent_mismatch" {
 				t.Fatalf("queue accepted changed planned agent: %v", reject)
@@ -90,10 +90,9 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 				// Recreate acknowledged delivery with the production summary projector.
 				for _, original := range tasks {
 					task, _ := h.Workers.Tasks.Get(original.ID)
-					input, ok, err := h.Sessions.Manager.Workers.Results.ReadTask(ctx, task.ID)
-					testutil.FailErr(t, "read worker identity", err)
-					if !ok {
-						t.Fatal("worker identity missing")
+					input, ok, err := h.Sessions.Manager.Workers.Results.TaskByID(ctx, task.ID)
+					if err != nil || !ok {
+						t.Fatalf("worker identity missing: %v", err)
 					}
 					_, err = h.Sessions.Manager.Workers.Results.ProjectResult(ctx, input, *task.Result)
 					testutil.FailErr(t, "project retained result", err)
@@ -105,7 +104,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 			}
 			wiring.WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "claims")
 			stale := tasks[0]
-			stale.ID, stale.SourceCall.ID = uuid.NewString(), uuid.NewString()
+			stale.ID, stale.SourceToolCallID = uuid.NewString(), uuid.NewString()
 			reject = toolrejection.AsToolReject(h.Workers.Queue.PrepareEnqueue(ctx, sess.ProjectID, &stale))
 			if reject == nil || reject.Data["reason"] != "workflow_phase_changed" {
 				t.Fatalf("queue accepted stale workflow phase: %v", reject)

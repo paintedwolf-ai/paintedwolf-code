@@ -38,7 +38,6 @@ STORAGE_TABLES = (
     "watch_deliveries",
     "watch_wait_selections",
     "watch_session_state",
-    "watch_presentation_claims",
     "watch_runs",
     "prompt_submissions",
     "messages",

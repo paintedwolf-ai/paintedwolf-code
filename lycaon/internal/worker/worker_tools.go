@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -340,7 +341,17 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			out.BeforeRound = page.BeforeRound
 		}
 		raw, err := json.Marshal(out)
-		return string(raw), err
+		if err != nil {
+			return "", err
+		}
+		// The page carries what the notice of a finished round says: that it
+		// ended and the handle of its result. A question's text is not on it.
+		for _, r := range page.Rounds {
+			if r.SettledAt != "" {
+				tctx.Effects.Out.AddShownEnd(owedresults.KindWorkerResult.End(r.JobID))
+			}
+		}
+		return string(raw), nil
 	}
 }
 

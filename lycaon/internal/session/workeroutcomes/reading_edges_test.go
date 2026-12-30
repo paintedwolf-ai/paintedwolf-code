@@ -322,7 +322,7 @@ func (q *noFallbackTaskReads) ListBySession(ctx context.Context, projectID, sess
 // TestTaskReadsAutomaticBoundedGenerationReads proves that actual TaskReads
 // composition (without explicit BoundedLedger or Generations fields) resolves
 // bounded parent queries and parent generation fencing automatically across
-// ReadParent, ShouldNudge, ParentSessionRuntimeOccupied,
+// ReadParent, ParentSessionRuntimeOccupied,
 // ParentSessionWorkerCycleIdle, and workeradmission.ObserveTaskDispatch.
 func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 	f := newLifecycleFixture(t)
@@ -375,13 +375,7 @@ func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 		t.Fatalf("expected generation to advance via TaskReads: before=%d after=%d", r1.Generation, r2.Generation)
 	}
 
-	// 2. State.ShouldNudge (without explicit BoundedLedger) uses bounded reads.
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: guarded})
-	if state.ShouldNudge(t.Context(), f.parentID, f.projectID, "") {
-		t.Fatal("ShouldNudge must be false while parked round 2 is outstanding")
-	}
-
-	// 3. ParentSessionRuntimeOccupied and ParentSessionWorkerCycleIdle use bounded reads.
+	// 2. ParentSessionRuntimeOccupied and ParentSessionWorkerCycleIdle use bounded reads.
 	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), guarded, f.projectID, f.parentID)
 	testutil.FailErr(t, "ParentSessionRuntimeOccupied", err)
 	if !occ {

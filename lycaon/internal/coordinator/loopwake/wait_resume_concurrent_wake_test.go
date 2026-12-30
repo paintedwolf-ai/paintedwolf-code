@@ -9,8 +9,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,6 +42,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		}
 		return ""
 	}
+	var owed *owedLedger
 	f.deps.RunWaitResume = func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
@@ -54,16 +53,14 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		ctx = beginExecutorTurn(ctx, f.loop, sessionID)
 		finish := f.loop.Admission.BeginPromptExecution(ctx, sessionID)
 		resumes.Add(1)
-		f.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
-			ObservedWorkerResults: settledBatchResults("job-a", "job-b"), BatchWakeCount: 2,
-		})
+		owed.show(sessionID)
 		settled.Store(true)
 		finish()
 		return &promptresult.Result{}, nil
 	}
+	owed = trackOwed(&f.deps)
 	f.loop.SetDeps(f.deps)
 
 	deadline := time.Now().Add(time.Hour)
@@ -87,10 +84,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 	}
 
 	// Worker A resolves the wait_lease and enters RunWaitResume.
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-a",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
-	)
+	owed.finish(t, f.loop, "session", finishedWorker("job-a"))
 	select {
 	case <-admittedCh:
 	case <-time.After(5 * time.Second):
@@ -99,13 +93,10 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 
 	// Right here: waitWinner was deleted by delivery.Admitted() and
 	// PromptExecutionActive is still false while RunWaitResume is in flight.
-	// Neither a concurrent sibling NudgeAfterWorkerJobTerminal nor an explicit
+	// Neither a concurrent sibling finish nor an explicit
 	// synchronous DrainPending (as called by DrainPendingWorkerJobs /
 	// Runtime.DrainLoopPending) may admit a duplicate PromptHostTurn.
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-b",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
-	)
+	owed.finish(t, f.loop, "session", finishedWorker("job-b"))
 	f.loop.Nudges.DrainPending(t.Context(), "session")
 
 	close(releaseResumeCh)
@@ -154,6 +145,7 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 		finish()
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&f.deps)
 	f.loop.SetDeps(f.deps)
 
 	deadline := time.Now().Add(time.Hour)
@@ -176,20 +168,14 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 		t.Fatal("wait settled the visible turn")
 	}
 
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-a",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
-	)
+	owed.finish(t, f.loop, "session", finishedWorker("job-a"))
 	select {
 	case <-admittedCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for RunWaitResume to call delivery.Admitted()")
 	}
 
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-b",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
-	)
+	owed.finish(t, f.loop, "session", finishedWorker("job-b"))
 	f.loop.Nudges.DrainPending(t.Context(), "session")
 	if f.prompts.Load() != 0 {
 		t.Fatalf("expected concurrent wake to defer while RunWaitResume is active, got prompts=%d", f.prompts.Load())
@@ -230,6 +216,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 		close(retrySucceeded)
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&f.deps)
 	f.loop.SetDeps(f.deps)
 
 	deadline := time.Now().Add(time.Hour)
@@ -263,10 +250,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	}
 	// A fresh nudge during backoff calls resumePendingWait -> runWaitResumeAsync;
 	// it must NOT bypass the armed retry timer.
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-during-backoff",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
-	)
+	owed.finish(t, f.loop, "session", finishedWorker("job-during-backoff"))
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("concurrent nudge bypassed retry backoff: attempts=%d (want 1 while retryScheduled)", got)
 	}
@@ -324,6 +308,7 @@ func TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains(t *testing.T) {
 		// Return without calling Admitted(); winner was superseded while held.
 		return nil, nil
 	}
+	owed := trackOwed(&f.deps)
 	f.loop.SetDeps(f.deps)
 
 	stale := f.loop.Deliveries.rememberWaitDelivery(
@@ -342,10 +327,7 @@ func TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains(t *testing.T) {
 	if !f.loop.Deliveries.waitWinners.CompareAndDelete("session", stale) {
 		t.Fatal("expected stale winner to be present while held")
 	}
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-queued-while-held",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
-	)
+	owed.finish(t, f.loop, "session", finishedWorker("job-queued-while-held"))
 	if f.prompts.Load() != 0 {
 		t.Fatalf("expected queued notice to wait while superseded RunWaitResume holds ownership, got prompts=%d", f.prompts.Load())
 	}

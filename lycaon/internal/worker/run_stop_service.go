@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -291,6 +292,9 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 			return nil, err
 		}
 		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
+			return nil, err
+		}
+		if err := owedresults.WithdrawQuestionTx(ctx, tx, jobID); err != nil {
 			return nil, err
 		}
 		return []api.Message{message}, nil

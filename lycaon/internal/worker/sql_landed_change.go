@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -10,11 +11,13 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func insertLandedChangeTx(ctx context.Context, q *db.Queries, plan obligation.Plan) error {
+func insertLandedChangeTx(ctx context.Context, tx *sql.Tx, plan obligation.Plan) error {
+	q := db.New(tx)
 	changedJSON, err := db.MarshalJSON(nonNilPaths(plan.ChangedPaths))
 	if err != nil {
 		return err
@@ -88,6 +91,11 @@ func insertLandedChangeTx(ctx context.Context, q *db.Queries, plan obligation.Pl
 			if _, err := q.BindScanSession(ctx, db.BindScanSessionParams{
 				SessionID: strings.TrimSpace(plan.SessionID), ScanID: plan.ScanID, CreatedAt: timelayout.Format(createdAt),
 			}); err != nil {
+				return err
+			}
+		}
+		if plan.InitialFailure != "" {
+			if err := owedresults.OpenScanTx(ctx, tx, plan.ScanID, createdAt); err != nil {
 				return err
 			}
 		}

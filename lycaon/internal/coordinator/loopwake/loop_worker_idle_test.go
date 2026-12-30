@@ -112,7 +112,7 @@ func TestWorkerAcknowledgementRunsAnUnconsumedTerminalWake(t *testing.T) {
 	}
 }
 
-func TestLoopNudgeAfterWorkerJobTerminalRunsPerJobWake(t *testing.T) {
+func TestOwedWorkerResultRunsWhileSiblingsWork(t *testing.T) {
 	workspaceDir := t.TempDir()
 	engine := NewLoopEngine()
 	var prompts atomic.Int32
@@ -129,16 +129,9 @@ func TestLoopNudgeAfterWorkerJobTerminalRunsPerJobWake(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&deps)
 	engine.SetDeps(deps)
-	engine.Nudges.NudgeAfterWorkerJobTerminal(
-		context.Background(),
-		"s1",
-		excludeJob,
-		anchor.WorkerTaskFinished,
-		anchor.WorkerTaskFinished,
-		"",
-		anchor.Envelope{},
-	)
+	owed.finish(t, engine, "s1", finishedWorker(excludeJob))
 	testutil.WaitFor(t, "the per-job wake runs a prompt", func() bool { return prompts.Load() >= 1 })
 	if prompts.Load() != 1 {
 		t.Fatalf("prompts = %d want per-job wake while siblings in flight", prompts.Load())
@@ -160,65 +153,16 @@ func TestWorkerCompletionBreaksSleep(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&deps)
 	engine.SetDeps(deps)
 	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "scouts running", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	if !engine.Waits.IsSleeping("s1") {
 		t.Fatal("expected sleeping after wait")
 	}
-	engine.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, engine, "s1", finishedWorker("job-1"))
 	testutil.WaitFor(t, "the worker completion runs a prompt", func() bool { return prompts.Load() >= 1 })
 	if engine.Waits.IsSleeping("s1") {
 		t.Fatal("worker completion should break sleep")
-	}
-}
-
-func TestWorkerTaskFinishedKickDedupPerJob(t *testing.T) {
-	engine := NewLoopEngine()
-	var kicks atomic.Int32
-	projectDir := t.TempDir()
-	deps := loopDepsForTest()
-	deps.GetSession = func(context.Context, string) (*api.Session, error) {
-		return &api.Session{ID: "s1", Status: api.SessionStatusIdle, WorkspacePath: projectDir}, nil
-	}
-	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-	})
-	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-		return &promptresult.Result{}, nil
-	}
-	deps.QueueInform = func(_ context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) { kicks.Add(1) }
-	engine.SetDeps(deps)
-	engine.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-	engine.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-2", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-	testutil.WaitFor(t, "both jobs kick the coordinator", func() bool { return kicks.Load() >= 2 })
-	if kicks.Load() != 2 {
-		t.Fatalf("kicks = %d want 2 (per-job dedup)", kicks.Load())
-	}
-}
-
-func TestPhaseReenterFinishKickCoversTheJobFinishKick(t *testing.T) {
-	engine := NewLoopEngine()
-	projectDir := t.TempDir()
-	kickEngine := &kick.KickEngine{}
-	kickEngine.QueueDeferred("s1", anchor.InformRender(anchor.WorkerTaskFinished))
-	deps := loopDepsForTest()
-	deps.GetSession = func(context.Context, string) (*api.Session, error) {
-		return &api.Session{ID: "s1", Status: api.SessionStatusIdle, WorkspacePath: projectDir}, nil
-	}
-	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-	})
-	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-		return &promptresult.Result{}, nil
-	}
-	deps.QueueInform = func(_ context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
-		kickEngine.QueueDeferred(sessionID, anchor.InformRender(inform), env.KickOptions()...)
-	}
-	engine.SetDeps(deps)
-	engine.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-	wantID := anchor.InformRender(anchor.WorkerTaskFinished)
-	if ids := kickEngine.PendingKickIDsUnless("s1", nil); len(ids) != 1 || ids[0] != wantID {
-		t.Fatalf("pending kicks = %v want the one %q the phase re-enter hook queued", ids, wantID)
 	}
 }
 

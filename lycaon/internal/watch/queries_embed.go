@@ -38,9 +38,6 @@ var reconcileStandingExecutionsSQL string
 //go:embed recover_wake_retries.sql
 var recoverWakeRetriesSQL string
 
-//go:embed release_terminal_initial_watch_slot.sql
-var releaseTerminalInitialWatchSlotSQL string
-
 //go:embed reservable_standing_run.sql
 var reservableStandingRunSQL string
 

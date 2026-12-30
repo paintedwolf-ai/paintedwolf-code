@@ -30,9 +30,6 @@ func releaseReservationTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryID
 		deliveryID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE watch_presentation_claims SET claim_kind=?,receipt_id='' WHERE session_id=? AND receipt_id=? AND state='queued' AND claim_kind=?", string(ClaimWatchEvidence), sessionID, deliveryID, string(ClaimCollectedFrame)); err != nil {
-		return err
-	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE watch_session_state SET queued_wake_batch_id = NULL WHERE session_id = ? AND queued_wake_batch_id = ?`,
 		sessionID, deliveryID)

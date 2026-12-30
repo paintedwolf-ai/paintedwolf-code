@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -26,7 +27,6 @@ type WaitDelivery struct {
 }
 
 type waitWinner struct {
-	claims         awaitstore.BatchClaims
 	handoff        actionoutcome.Handoff
 	LeaseID        string
 	ProjectID      string
@@ -70,6 +70,15 @@ func ObserveProcessWait(sessionID string, winner awaitstore.Condition, observe f
 	for _, handle := range winner.Handles {
 		observe(sessionID, handle)
 	}
+}
+
+// WaitShows names the finished sources whose report the wait's end carries. An
+// end that names only its condition shows nothing: the opening does.
+func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
+	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != "satisfied" || winner.Report == "" {
+		return nil
+	}
+	return map[owedresults.Kind][]string{owedresults.KindProcess: winner.Handles}
 }
 
 // WaitEndedText is how a wait's end reaches the turn that follows it: the

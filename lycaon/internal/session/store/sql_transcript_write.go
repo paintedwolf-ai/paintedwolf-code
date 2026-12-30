@@ -25,33 +25,6 @@ func (s *sqlTranscript) AppendMessages(ctx context.Context, id string, msgs ...a
 	return err
 }
 
-// AppendWorkerNotice appends one staged worker notice and binds it to notice
-// in the same transaction, rolling back with ErrWorkerNoticeObsolete if the
-// result is no longer pending.
-func (s *sqlTranscript) AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	rows, err := s.commitAppend(
-		ctx,
-		id,
-		func(*sql.Tx) ([]api.Message, error) { return []api.Message{msg}, nil },
-		func(tx *sql.Tx, appended []api.Message) error {
-			affected, err := s.core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
-				MessageID: appended[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
-			})
-			if err != nil {
-				return err
-			}
-			if affected == 0 {
-				return ErrWorkerNoticeObsolete
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
-}
-
 // AppendMessagesWith commits related state with the transcript rows.
 func (s *sqlTranscript) AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error {
 	if err := ctx.Err(); err != nil {

@@ -8,4 +8,4 @@ tier: builtin
 invariants:
   trigger_class: wait_trigger
   fires_in:
-  - "wait() scan_done condition — host security scan reached terminal status"
+  - the first opening after a scan of the session finishes

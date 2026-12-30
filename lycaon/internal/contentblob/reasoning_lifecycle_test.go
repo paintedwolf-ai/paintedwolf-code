@@ -19,7 +19,7 @@ import (
 
 func settleReasoning(t *testing.T, history *store.Repositories, session *api.Session) string {
 	t.Helper()
-	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, history.DB(), session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin reasoning turn", err)
 	reasoning := &api.ModelReasoning{ProviderID: "provider", Model: "model", Text: "Check the source before editing.", Details: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"Check the source before editing.","signature":"signed-block"}`)}}
 	raw, err := json.Marshal(reasoning)

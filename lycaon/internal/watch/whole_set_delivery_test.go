@@ -336,16 +336,16 @@ func TestWholeSetPresentationScopeOpaqueOccurrenceIntent(t *testing.T) {
 	wA := registerWholeSetWatch(t, oCtx, oStore, oOwner, "worker_decision_needed", "", true, oExp)
 	wB := registerWholeSetWatch(t, oCtx, oStore, oOwner, "worker_decision_needed", "", true, oExp)
 
-	// Unclaimed arbitrary ID stays independent across separate committed batches.
+	// What a watch observed for itself stays independent across separate committed batches.
 	_, ok, err := oStore.RecordMatch(oCtx, wA.WatchID, MatchInput{
-		SourceKind:   "worker_decision_needed",
+		SourceKind:   "all_workers_idle",
 		OccurrenceID: "opaque-local-alpha",
 		Outcome:      "satisfied",
-		Evidence:     map[string]any{"kind": "worker_decision_needed"},
+		Evidence:     map[string]any{"kind": "all_workers_idle"},
 	}, nil)
 	testutil.FailErr(t, "RecordMatch opaque local A", err)
 	if !ok {
-		t.Fatal("expected unclaimed match on watch A")
+		t.Fatal("expected watch-local match on watch A")
 	}
 	batchLocalA, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, inject.WatchDestination{Key: "req-opaque-local-a"})
 	testutil.FailErr(t, "ReserveCollectBatch opaque local A", err)
@@ -355,14 +355,14 @@ func TestWholeSetPresentationScopeOpaqueOccurrenceIntent(t *testing.T) {
 	testutil.FailErr(t, "CommitCollectBatch opaque local A", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchLocalA.DeliveryID))
 
 	_, ok, err = oStore.RecordMatch(oCtx, wB.WatchID, MatchInput{
-		SourceKind:   "worker_decision_needed",
+		SourceKind:   "all_workers_idle",
 		OccurrenceID: "opaque-local-alpha",
 		Outcome:      "satisfied",
-		Evidence:     map[string]any{"kind": "worker_decision_needed"},
+		Evidence:     map[string]any{"kind": "all_workers_idle"},
 	}, nil)
 	testutil.FailErr(t, "RecordMatch opaque local B", err)
 	if !ok {
-		t.Fatal("expected unclaimed match on watch B")
+		t.Fatal("expected watch-local match on watch B")
 	}
 	batchLocalB, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, inject.WatchDestination{Key: "req-opaque-local-b"})
 	testutil.FailErr(t, "ReserveCollectBatch opaque local B", err)
@@ -371,22 +371,22 @@ func TestWholeSetPresentationScopeOpaqueOccurrenceIntent(t *testing.T) {
 	}
 	testutil.FailErr(t, "CommitCollectBatch opaque local B", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchLocalB.DeliveryID))
 
-	// Producer-claimed arbitrary ID deduplicates presentation without depending on spelling.
+	// One finish two watches matched is presented once.
 	sharedInput := MatchInput{
 		SourceKind:   "worker_decision_needed",
 		OccurrenceID: "opaque-shared-beta",
 		Outcome:      "satisfied",
 		Evidence:     map[string]any{"kind": "worker_decision_needed"},
 	}
-	_, ok, err = recordObservation(oCtx, oStore, wA.WatchID, sharedInput, nil, &PresentationDecision{})
-	testutil.FailErr(t, "recordObservation opaque shared A", err)
+	_, ok, err = oStore.RecordMatch(oCtx, wA.WatchID, sharedInput, nil)
+	testutil.FailErr(t, "RecordMatch opaque shared A", err)
 	if !ok {
-		t.Fatal("expected producer-claimed match on watch A")
+		t.Fatal("expected shared match on watch A")
 	}
-	_, ok, err = recordObservation(oCtx, oStore, wB.WatchID, sharedInput, nil, &PresentationDecision{})
-	testutil.FailErr(t, "recordObservation opaque shared B", err)
+	_, ok, err = oStore.RecordMatch(oCtx, wB.WatchID, sharedInput, nil)
+	testutil.FailErr(t, "RecordMatch opaque shared B", err)
 	if !ok {
-		t.Fatal("expected producer-claimed match on watch B")
+		t.Fatal("expected shared match on watch B")
 	}
 	batchShared, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, inject.WatchDestination{Key: "req-opaque-shared"})
 	testutil.FailErr(t, "ReserveCollectBatch opaque shared", err)

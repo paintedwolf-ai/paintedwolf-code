@@ -3433,6 +3433,7 @@
       "groups": {
         "resumable": [
           "user",
+          "loop_wake",
           "worker"
         ]
       }
@@ -3630,12 +3631,6 @@
           "job"
         ]
       }
-    },
-    "WatchPresentationState": {
-      "values": [
-        "queued",
-        "admitted"
-      ]
     },
     "WatchReservationState": {
       "values": [
@@ -3882,13 +3877,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

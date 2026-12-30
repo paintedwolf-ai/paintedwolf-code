@@ -146,7 +146,10 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 			}
 			continue
 		}
-		if ok || scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow) {
+		scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow)
+		view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
+		testutil.FailErr(t, "read scan watch", err)
+		if ok || view.PendingMatches != 0 {
 			t.Fatalf("scan status %q produced completion evidence", status)
 		}
 	}

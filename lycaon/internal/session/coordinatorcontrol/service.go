@@ -25,6 +25,7 @@ type Service struct {
 	Runtime         *coordinator.Runtime
 	Workers         *Workers
 	Scans           *Scans
+	Owed            *Owed
 	Context         *promptsource.Context
 	Model           *promptsource.Model
 	Tools           *promptsource.Tools

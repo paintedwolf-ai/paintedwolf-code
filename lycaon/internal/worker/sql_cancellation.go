@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,6 +79,12 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 		UpdatedAt: completedAt, ResolvedAt: sql.NullString{String: completedAt, Valid: true},
 		WorkerJobID: sql.NullString{String: id, Valid: true},
 	}); err != nil {
+		return false, err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {

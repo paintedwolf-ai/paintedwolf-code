@@ -49,15 +49,11 @@ func TestClearSettlesDeferredWorkerTicket(t *testing.T) {
 }
 
 func TestWorkerDeliveryIdentitySurvivesRelease(t *testing.T) {
-	for _, path := range []string{"queued", "deferred", "held", "retry", "batch"} {
+	for _, path := range []string{"queued", "deferred", "held", "retry"} {
 		t.Run(path, func(t *testing.T) {
 			engine := NewLoopEngine()
 			owner := engine.Outcomes.For("parent")
 			queue := engine.Nudges.sessionPendingQueue("parent")
-			entry := &activeBatchResume{leaseID: "lease"}
-			if path == "batch" {
-				engine.Deliveries.batchResumes.Store("parent", entry)
-			}
 			if path == "retry" {
 				queue.retry.armed = true
 			}
@@ -68,10 +64,6 @@ func TestWorkerDeliveryIdentitySurvivesRelease(t *testing.T) {
 					dedupKey: wakeDedupKey{owner: "parent", jobID: "job", attempt: attempt, outcome: string(anchor.WorkerTaskFinished)},
 				}
 				switch path {
-				case "batch":
-					if !engine.Deliveries.retainBatchCompletion("parent", wake) {
-						t.Fatal("active lease refused batch completion")
-					}
 				case "retry":
 					engine.Nudges.scheduleReadRetry(t.Context(), "parent", &wake, nil, nil)
 				case "queued":
@@ -95,8 +87,6 @@ func TestWorkerDeliveryIdentitySurvivesRelease(t *testing.T) {
 			}
 			var ready []pendingLoopWake
 			switch path {
-			case "batch":
-				ready = engine.Deliveries.takeRecoveryBatchWakes("parent", entry)
 			case "retry":
 				ready, queue.retry.pending = queue.retry.pending, nil
 			case "queued":

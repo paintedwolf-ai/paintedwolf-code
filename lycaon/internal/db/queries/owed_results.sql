@@ -1,0 +1,98 @@
+-- Results a session has not been shown. A row opens with its fact and closes
+-- with the message that shows it, each in the same transaction.
+
+-- name: OpenOwedResult :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
+VALUES (sqlc.arg(session_id), sqlc.arg(kind), sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), sqlc.arg(starts_turn))
+ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
+
+-- name: OpenOwedScanResults :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at)
+SELECT binding.session_id, 'scan', binding.scan_id, 0, sqlc.arg(opened_at)
+FROM session_scan_bindings binding WHERE binding.scan_id = sqlc.arg(scan_id)
+ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
+
+-- name: CloseOwedResult :execrows
+UPDATE owed_results
+SET closed_at = sqlc.arg(closed_at), closed_by = sqlc.arg(closed_by), closed_ref = sqlc.arg(closed_ref)
+WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND source_id = sqlc.arg(source_id)
+  AND attempt = sqlc.arg(attempt) AND closed_at IS NULL;
+
+-- An answered or withdrawn question is no longer owed.
+-- name: WithdrawOwedQuestion :exec
+DELETE FROM owed_results
+WHERE kind = 'worker_question' AND source_id = sqlc.arg(worker_job_id) AND closed_at IS NULL;
+
+-- An open row with what decides how it is shown and whether it starts a turn:
+-- the worker and round it settled, and whether the host finished its own steps
+-- for it. After a person stops a session, nothing starts by itself until the
+-- person writes again.
+-- name: ListOpenOwedResults :many
+SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
+       CAST(owed.starts_turn = 1 AND NOT EXISTS (
+           SELECT 1 FROM watch_session_state stop WHERE stop.session_id = owed.session_id AND stop.stopped_at IS NOT NULL
+       ) AS INTEGER) AS starts_turn,
+       CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
+       CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
+       CAST(EXISTS (
+           SELECT 1 FROM worker_outcome_deliveries delivery WHERE delivery.worker_job_id = owed.source_id
+       ) AS INTEGER) AS outcome_handled
+FROM owed_results owed
+LEFT JOIN worker_rounds this_round
+  ON this_round.job_id = owed.source_id
+WHERE owed.session_id = ? AND owed.closed_at IS NULL
+ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt;
+
+-- name: ListSessionsOwedTurn :many
+SELECT DISTINCT owed.session_id FROM owed_results owed
+WHERE owed.closed_at IS NULL AND owed.starts_turn = 1 AND NOT EXISTS (
+    SELECT 1 FROM watch_session_state stop WHERE stop.session_id = owed.session_id AND stop.stopped_at IS NOT NULL
+)
+ORDER BY owed.session_id;
+
+-- name: ListSessionsOwedScan :many
+SELECT session_id FROM owed_results
+WHERE kind = 'scan' AND source_id = sqlc.arg(scan_id) AND closed_at IS NULL
+ORDER BY session_id;
+
+-- A rewind that cuts the message showing a result, but not the start of the
+-- work, leaves the session waiting for it again. Work whose start is cut too is
+-- no longer known to the session. A round its worker began by itself starts
+-- with the worker's first round.
+-- name: ReopenOwedResultsForRewind :exec
+UPDATE owed_results
+SET closed_at = NULL, closed_by = NULL, closed_ref = NULL, starts_turn = 0
+WHERE owed_results.session_id = sqlc.arg(session_id)
+  AND owed_results.closed_ref IN (
+      SELECT cut.id FROM session_entries cut
+      WHERE cut.session_id = sqlc.arg(session_id) AND cut.ord >= sqlc.arg(anchor_ord)
+  )
+  AND (SELECT anchor.created_at FROM session_entries anchor
+       WHERE anchor.session_id = sqlc.arg(session_id) AND anchor.ord = sqlc.arg(anchor_ord)) > CASE owed_results.kind
+      WHEN 'scan' THEN (
+          SELECT binding.created_at FROM session_scan_bindings binding
+          WHERE binding.session_id = owed_results.session_id AND binding.scan_id = owed_results.source_id)
+      WHEN 'worker_question' THEN (
+          SELECT parked.created_at FROM worker_jobs parked JOIN worker_decisions decision ON decision.job_id = parked.id
+          WHERE parked.id = owed_results.source_id AND parked.attempt = owed_results.attempt)
+      WHEN 'worker_result' THEN (
+          SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
+              SELECT first_round.created_at FROM worker_rounds this_round
+              JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
+              WHERE this_round.job_id = job.id), job.created_at) END
+          FROM worker_jobs job WHERE job.id = owed_results.source_id)
+      END;
+
+-- Whether the session was ever owed the job's result: a job its coordinator
+-- stopped was not.
+-- name: OwedJobRecorded :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM owed_results
+    WHERE session_id = sqlc.arg(session_id) AND source_id = sqlc.arg(worker_job_id)
+) AS INTEGER);
+
+-- The message that showed a source's latest finish; null while it is owed.
+-- name: LatestOwedResultRef :one
+SELECT closed_ref FROM owed_results
+WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND source_id = sqlc.arg(source_id)
+ORDER BY attempt DESC LIMIT 1;

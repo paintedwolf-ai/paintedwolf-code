@@ -36,18 +36,25 @@ func (m *Digests) ChangedSummary(jobID string) (*api.ChangedPathSummary, bool) {
 	}
 	return summary.Clone(), true
 }
-func (m *Digests) Take(jobID string) string {
+func (m *Digests) Digest(jobID string) string {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || jobID == "" {
 		return ""
 	}
-	digest, _ := m.pending.LoadAndDelete(jobID)
+	digest, _ := m.pending.Load(jobID)
 	return strings.TrimSpace(digest)
 }
+
+// Forget drops the digest once the coordinator was shown it.
 func (m *Digests) Forget(jobID string) {
 	if m != nil {
-		jobID = strings.TrimSpace(jobID)
-		m.pending.Delete(jobID)
-		m.summaries.Delete(jobID)
+		m.pending.Delete(strings.TrimSpace(jobID))
+	}
+}
+
+// ForgetChanged drops the changed-path summary once the job settled.
+func (m *Digests) ForgetChanged(jobID string) {
+	if m != nil {
+		m.summaries.Delete(strings.TrimSpace(jobID))
 	}
 }

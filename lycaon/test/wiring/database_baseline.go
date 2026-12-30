@@ -19,18 +19,19 @@ var (
 	databaseBaselineErr  error
 )
 
-// cloneDatabaseBaseline reuses one current-schema store per test process.
-func cloneDatabaseBaseline(t testing.TB, path string) {
+// CloneDatabaseBaseline reuses one current-schema store per test process.
+func CloneDatabaseBaseline(t testing.TB, path string) {
 	t.Helper()
 	databaseBaselineOnce.Do(buildDatabaseBaseline)
 	testutil.FailErr(t, "build database baseline", databaseBaselineErr)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		testutil.FailErr(t, "create baseline destination", err)
 	}
-	testutil.FailErr(t, "clone database baseline", writeDatabaseBaseline(path, databaseBaselineData))
+	testutil.FailErr(t, "clone database baseline", WriteDatabaseBaseline(path, databaseBaselineData))
 }
 
-func writeDatabaseBaseline(path string, image []byte) error {
+// WriteDatabaseBaseline writes a store image to path.
+func WriteDatabaseBaseline(path string, image []byte) error {
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(path),
 		Source:   bytes.NewReader(image),
