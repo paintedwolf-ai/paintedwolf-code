@@ -68,12 +68,29 @@ MAX_CASE_BYTES = 32 << 20
 MAX_OBSERVATION_BYTES = 1 << 20
 
 
+# Auxiliary journals attached to a parent case and whether they carry
+# environment_id/variant_id bindings (preinstallation runs before those exist).
+AUXILIARY_CASE_JOURNALS: dict[tuple[str, str], dict[tuple[str, str], bool]] = {
+    ("installation", "clean-install-and-launch"): {
+        ("installation", "preinstallation-transaction"): False,
+        ("installation", "first-launch-transaction"): True,
+    },
+}
+
+UNBOUND_JOURNALS: frozenset[tuple[str, str]] = frozenset(
+    journal_id
+    for helpers in AUXILIARY_CASE_JOURNALS.values()
+    for journal_id, carries_binding in helpers.items()
+    if not carries_binding
+)
+
+
 def journal_document(binding: dict, capability: str, case: str, status: str, observations: dict) -> dict:
     """Build the canonical execution journal document for one binding and case.
 
-    The preinstallation transaction runs before environment_id and variant_id
-    exist on the binding, so those fields are omitted for that transaction and
-    included whenever present on the binding for all other cases.
+    Journals listed in UNBOUND_JOURNALS (preinstallation-transaction) run before
+    environment_id and variant_id exist on the binding, so those fields are
+    omitted for them and included whenever present on the binding otherwise.
     """
     document = Journal(
         format_version=1,
@@ -84,7 +101,7 @@ def journal_document(binding: dict, capability: str, case: str, status: str, obs
         status=status,
         observations=observations,
     )
-    if (capability, case) != ("installation", "preinstallation-transaction"):
+    if (capability, case) not in UNBOUND_JOURNALS:
         if isinstance(binding.get("environment_id"), str) and binding["environment_id"]:
             document["environment_id"] = binding["environment_id"]
         if isinstance(binding.get("variant_id"), str) and binding["variant_id"]:

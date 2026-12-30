@@ -11,6 +11,7 @@ import time
 from scripts.artifact_paths import artifact_root
 
 from . import installed_evidence as evidence
+from .installed_cases.records import AUXILIARY_CASE_JOURNALS
 from .installed_evidence import STATUSES, coverage
 from .support_matrix import CATALOG, expand, variants as planned_variants_for
 
@@ -134,22 +135,15 @@ def case_results(
                     target_variants[target_id] = t_variant
                 continue
             if parts and parts[-1] == "execution.json":
+                aux_journals = AUXILIARY_CASE_JOURNALS.get((capability, key), {})
                 if len(parts) == 3 and parts == (capability, key, "execution.json"):
                     journals.append((resolved, None, key, True, True))
                 elif len(parts) == 4 and parts[1:] == (capability, key, "execution.json"):
                     journals.append((resolved, parts[0], key, True, True))
-                elif (capability, key) == ("installation", "clean-install-and-launch") and (
-                    (len(parts) == 3 and parts in {
-                        ("installation", "preinstallation-transaction", "execution.json"),
-                        ("installation", "first-launch-transaction", "execution.json"),
-                    }) or (len(parts) == 4 and parts[1:] in {
-                        ("installation", "preinstallation-transaction", "execution.json"),
-                        ("installation", "first-launch-transaction", "execution.json"),
-                    })
-                ):
+                elif len(parts) in {3, 4} and (parts[-3], parts[-2]) in aux_journals:
                     target_id = parts[0] if len(parts) == 4 else None
-                    aux_case = parts[-2]
-                    journals.append((resolved, target_id, aux_case, False, aux_case != "preinstallation-transaction"))
+                    aux_key = (parts[-3], parts[-2])
+                    journals.append((resolved, target_id, aux_key[1], False, aux_journals[aux_key]))
                 else:
                     errors.append(f"case {key}: execution.json path does not belong to {capability}/{key}")
         target_journal_variants: dict[str, str] = {}
@@ -166,7 +160,11 @@ def case_results(
                 require_binding=require_binding,
             )
             if target_id is not None and require_binding:
-                if target_id in target_variants and rec_variant != target_variants[target_id]:
+                if target_id not in target_variants:
+                    rec_errors.append(
+                        f"execution.json under target {target_id} is missing its target execution/variant record"
+                    )
+                elif rec_variant != target_variants[target_id]:
                     rec_errors.append(
                         f"execution.json under target {target_id} names variant {rec_variant!r} "
                         f"instead of target variant {target_variants[target_id]!r}"
@@ -187,8 +185,6 @@ def case_results(
         if status == "passed":
             if not planned_variants:
                 errors.append(f"case {key}: empty planned variants for row")
-            elif not bound_variants:
-                errors.append(f"case {key}: missing bound execution.json evidence")
             else:
                 missing_variants = sorted(planned_variants - bound_variants)
                 if missing_variants:
@@ -244,8 +240,6 @@ def admit(catalog: dict, campaign: object, final_artifacts: object,
     """Validate collector output; final_artifacts comes from the release owner."""
     evidence.source(source_commit)
     rows = expand(catalog)
-    if not rows:
-        raise ValueError("support matrix catalog expands to an empty plan")
     facts = catalog.get("recorded_environment_facts")
     if (not isinstance(facts, list) or not facts or len(set(facts)) != len(facts)
             or any(not isinstance(key, str) or not key for key in facts)):

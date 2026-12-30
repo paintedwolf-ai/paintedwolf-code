@@ -78,6 +78,22 @@ class LinuxInstalledResultsTests(unittest.TestCase):
             for case in row["cases"]:
                 case_evidence = []
                 for idx, variant in enumerate(row_variants):
+                    target_id = f"target-{idx}"
+                    target_exec = {
+                        "format_version": 1,
+                        "execution_nonce": f"{idx:032x}",
+                        "source_commit": SOURCE,
+                        "driver_tree": "d" * 40,
+                        "artifact_id": "candidate",
+                        "environment_id": row["environment"],
+                        "variant_id": variant["id"],
+                    }
+                    trel = f"{target_id}/execution.json"
+                    tpath = self.root / trel
+                    tpath.parent.mkdir(parents=True, exist_ok=True)
+                    traw = (json.dumps(target_exec, sort_keys=True) + "\n").encode()
+                    tpath.write_bytes(traw)
+                    case_evidence.append({"path": trel, "sha256": hashlib.sha256(traw).hexdigest()})
                     journal = {
                         "format_version": 1,
                         "source_commit": SOURCE,
@@ -89,7 +105,7 @@ class LinuxInstalledResultsTests(unittest.TestCase):
                         "status": "passed",
                         "observations": {},
                     }
-                    rel = f"target-{idx}/{row['capability']}/{case}/execution.json"
+                    rel = f"{target_id}/{row['capability']}/{case}/execution.json"
                     jpath = self.root / rel
                     jpath.parent.mkdir(parents=True, exist_ok=True)
                     raw = (json.dumps(journal, sort_keys=True) + "\n").encode()
@@ -240,12 +256,25 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         failed_journal = copy.deepcopy(stale_journal)
         failed_journal["artifact"] = copy.deepcopy(self.final["artifacts"][0])
         failed_journal["status"] = "failed"
+        failed_target_path = self.root / "failed-rec" / "execution.json"
+        failed_target_path.parent.mkdir(parents=True, exist_ok=True)
+        raw_target = (json.dumps({
+            "format_version": 1,
+            "execution_nonce": "f" * 32,
+            "source_commit": SOURCE,
+            "driver_tree": "d" * 40,
+            "artifact_id": "candidate",
+            "environment_id": env_id,
+            "variant_id": planned_variants[0],
+        }, sort_keys=True) + "\n").encode()
+        failed_target_path.write_bytes(raw_target)
         failed_path = self.root / "failed-rec" / cap / case_id / "execution.json"
         failed_path.parent.mkdir(parents=True, exist_ok=True)
         raw_fail = (json.dumps(failed_journal, sort_keys=True) + "\n").encode()
         failed_path.write_bytes(raw_fail)
         self.campaign["results"][0]["cases"][0]["evidence"] = [
-            {"path": f"failed-rec/{cap}/{case_id}/execution.json", "sha256": hashlib.sha256(raw_fail).hexdigest()}
+            {"path": "failed-rec/execution.json", "sha256": hashlib.sha256(raw_target).hexdigest()},
+            {"path": f"failed-rec/{cap}/{case_id}/execution.json", "sha256": hashlib.sha256(raw_fail).hexdigest()},
         ]
         result_failed = self.report()
         self.assertFalse(result_failed["accepted"])
@@ -435,7 +464,7 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         merged_campaign = json.loads((output / "campaign.json").read_text())
         merged_root = output / "evidence"
 
-        def check_mutated_journal(rel_path: str, mutate, msg: str) -> None:
+        def check_mutated_journal(rel_path: str, mutate, expected_reason: str) -> None:
             mutated = copy.deepcopy(merged_campaign)
             target_file = merged_root / rel_path
             original_bytes = target_file.read_bytes()
@@ -448,34 +477,79 @@ class LinuxInstalledResultsTests(unittest.TestCase):
                     if rec["path"] == rel_path:
                         rec["sha256"] = hashlib.sha256(raw).hexdigest()
                 res = admit(catalog, mutated, final, SOURCE, merged_root)
-                self.assertFalse(res["accepted"], msg)
+                self.assertFalse(res["accepted"], expected_reason)
+                row_errs = res["rows"][0]["errors"]
+                self.assertTrue(
+                    any(expected_reason in err for err in row_errs),
+                    f"expected {expected_reason!r} in {row_errs}",
+                )
             finally:
                 target_file.write_bytes(original_bytes)
 
-        # 1. Remove one variant's bound case journal -> refused.
+        # 1. Remove one variant's bound case journal -> refused with missing planned variants reason.
         without_one = copy.deepcopy(merged_campaign)
         without_one["results"][0]["cases"][0]["evidence"] = [
             rec for rec in without_one["results"][0]["cases"][0]["evidence"]
             if rec["path"] != "guest-1/installation/clean-install-and-launch/execution.json"
         ]
         res_missing = admit(catalog, without_one, final, SOURCE, merged_root)
-        self.assertFalse(res_missing["accepted"], "removing one variant journal must be refused")
+        self.assertFalse(res_missing["accepted"])
+        self.assertTrue(
+            any("missing bound execution.json evidence for planned variants" in err for err in res_missing["rows"][0]["errors"]),
+            res_missing["rows"][0]["errors"],
+        )
 
-        # 2. Change artifact checksum in one journal -> refused.
+        # 2. Change artifact checksum in one case journal -> refused with artifact mismatch reason.
         check_mutated_journal(
             "guest-0/installation/clean-install-and-launch/execution.json",
             lambda d: d["artifact"]["identity"].update(sha256="e" * 64),
-            "changing journal artifact checksum must be refused",
+            "artifact record/checksum differs from final artifact",
         )
 
-        # 3. Change environment_id in one journal -> refused.
+        # 3. Change environment_id in one case journal -> refused with environment mismatch reason.
         check_mutated_journal(
             "guest-0/installation/clean-install-and-launch/execution.json",
             lambda d: d.update(environment_id="other-environment"),
-            "changing journal environment_id must be refused",
+            "environment_id differs from row environment",
         )
 
-        # 4. Swap variant_id across target folders -> journal under target folder must name that target's variant.
+        # 4. Change artifact checksum and environment_id in the first-launch journal -> refused each time.
+        check_mutated_journal(
+            "guest-0/installation/first-launch-transaction/execution.json",
+            lambda d: d["artifact"]["identity"].update(sha256="e" * 64),
+            "artifact record/checksum differs from final artifact",
+        )
+        check_mutated_journal(
+            "guest-0/installation/first-launch-transaction/execution.json",
+            lambda d: d.update(environment_id="other-environment"),
+            "environment_id differs from row environment",
+        )
+
+        # 5. Missing guest target records (execution.json / variant.json / execution-request.json) -> refused.
+        without_target_records = copy.deepcopy(merged_campaign)
+        without_target_records["results"][0]["cases"][0]["evidence"] = [
+            rec for rec in without_target_records["results"][0]["cases"][0]["evidence"]
+            if rec["path"] not in {
+                "guest-0/execution.json",
+                "guest-0/variant.json",
+                "guest-0/execution-request.json",
+            }
+        ]
+        res_missing_target = admit(catalog, without_target_records, final, SOURCE, merged_root)
+        self.assertFalse(res_missing_target["accepted"])
+        self.assertTrue(
+            any("missing its target" in err for err in res_missing_target["rows"][0]["errors"]),
+            res_missing_target["rows"][0]["errors"],
+        )
+
+        # 6. Guest target record naming another variant -> refused with conflicting / target variant reason.
+        check_mutated_journal(
+            "guest-0/execution.json",
+            lambda d: d.update(variant_id=planned[1]["id"]),
+            "conflicting variants",
+        )
+
+        # 7. Swap variant_id across target folders -> journal under target folder must name that target's variant.
         swapped = copy.deepcopy(merged_campaign)
         g0_rel = "guest-0/installation/clean-install-and-launch/execution.json"
         g1_rel = "guest-1/installation/clean-install-and-launch/execution.json"
@@ -491,12 +565,16 @@ class LinuxInstalledResultsTests(unittest.TestCase):
                     if rec["path"] == rel:
                         rec["sha256"] = hashlib.sha256(raw).hexdigest()
             res_swapped = admit(catalog, swapped, final, SOURCE, merged_root)
-            self.assertFalse(res_swapped["accepted"], "journal under one target folder naming another target's variant must be refused")
+            self.assertFalse(res_swapped["accepted"])
+            self.assertTrue(
+                any("instead of target variant" in err for err in res_swapped["rows"][0]["errors"]),
+                res_swapped["rows"][0]["errors"],
+            )
         finally:
             (merged_root / g0_rel).write_bytes(g0_orig)
             (merged_root / g1_rel).write_bytes(g1_orig)
 
-        # 5. Empty planned variants / empty plan must be refused.
+        # 8. Empty planned variants / empty plan must be refused.
         empty_errors, _ = case_results(
             merged_campaign["results"][0]["cases"],
             ["clean-install-and-launch"],
@@ -507,7 +585,10 @@ class LinuxInstalledResultsTests(unittest.TestCase):
             planned_variants=set(),
             capability="installation",
         )
-        self.assertTrue(empty_errors, "a passed case with an empty planned_variants set must be refused")
+        self.assertTrue(
+            any("empty planned variants" in err for err in empty_errors),
+            empty_errors,
+        )
         empty_catalog = copy.deepcopy(catalog)
         empty_catalog["capabilities"] = []
         with self.assertRaises(ValueError):
@@ -564,6 +645,8 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         for row in self.campaign["results"]:
             for case in row["cases"]:
                 for record in case["evidence"]:
+                    if len(Path(record["path"]).parts) == 2:
+                        continue
                     jpath = self.root / record["path"]
                     journal = json.loads(jpath.read_text(encoding="utf-8"))
                     journal["artifact"]["identity"] = copy.deepcopy(identity)
