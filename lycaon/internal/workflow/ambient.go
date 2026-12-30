@@ -72,7 +72,7 @@ func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (
 	if err != nil {
 		return nil, err
 	}
-	run, err = m.StartAmbient(ctx, sessionID, ref.ID, ref.Version)
+	run, err := m.StartAmbient(ctx, sessionID, ref.ID, ref.Version)
 	if errors.Is(err, runstate.ErrActiveRunExists) {
 		// Keep a concurrently started workflow.
 		return m.Runs.ActiveBySession(ctx, sessionID)
