@@ -128,9 +128,9 @@ func TestStoreCommitEvidenceSequentialOrdinals(t *testing.T) {
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create", err)
 
-	h1, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "a.go"}, "contents of a.go")
+	h1, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: "contents of a.go"}, "")
 	testutil.FailErr(t, "first commit", err)
-	h2, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "b.go"}, "contents of b.go")
+	h2, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "b.go"}, evidence.ToolOutput{Body: "contents of b.go"}, "")
 	testutil.FailErr(t, "second commit", err)
 	if h1 != "read#1" || h2 != "read#2" {
 		t.Fatalf("handles = %q, %q want read#1, read#2", h1, h2)
@@ -147,11 +147,11 @@ func TestStoreCommitEvidenceOrdinalSurvivesCrossKindSupersession(t *testing.T) {
 	readBody := func(body string) string {
 		return `{"path":"a.go","content":"1|` + body + `","offset":1,"end_line":1}`
 	}
-	first, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "a.go"}, readBody("before"))
+	first, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: readBody("before")}, "")
 	testutil.FailErr(t, "first read", err)
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "write", map[string]any{"path": "a.go"}, "wrote a.go")
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "write", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: "wrote a.go"}, "")
 	testutil.FailErr(t, "write", err)
-	second, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "a.go"}, readBody("after"))
+	second, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: readBody("after")}, "")
 	testutil.FailErr(t, "second read", err)
 
 	if first != "read#1" || second != "read#2" {
@@ -176,7 +176,7 @@ func TestCommitEvidenceToolResult_assignsOrdinalAndPersists(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	readJSON := `{"path":"src/a.go","content":"1|package a","offset":1,"end_line":1}`
-	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, readJSON)
+	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	if handle != "read#1" {
 		t.Fatalf("handle = %q want read#1", handle)
@@ -200,7 +200,7 @@ func TestCommitEvidenceToolResult_surveyFlagRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	overflowGrep := `{"distribution":[{"count":200,"dir":"."}],"truncated":true,"total":200,"selected":0}`
-	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "needle"}, overflowGrep)
+	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "needle"}, evidence.ToolOutput{Body: overflowGrep}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult overflow grep", err)
 	if handle != "grep#1" {
 		t.Fatalf("handle = %q want grep#1", handle)
@@ -217,7 +217,7 @@ func TestCommitEvidenceToolResult_surveyFlagRoundTrip(t *testing.T) {
 	}
 
 	literalGrep := `{"matches":[{"path":"a.go","line":1,"content":"x"}]}`
-	handle2, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "x", "max_matches": 20}, literalGrep)
+	handle2, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "x", "max_matches": 20}, evidence.ToolOutput{Body: literalGrep}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult literal grep", err)
 	if handle2 != "grep#2" {
 		t.Fatalf("handle = %q want grep#2", handle2)
@@ -250,7 +250,7 @@ func TestCommitEvidenceToolResult_webSearchURLsPersist(t *testing.T) {
 		`{"url":"https://medium.com/@fa.ouardirhi/cowrie-honeypot-in-action"},` +
 		`{"url":"https://docs.cowrie.org/"}` +
 		`],"provider":"brave"}`
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "web_search", map[string]any{"query": "cowrie"}, searchJSON)
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "web_search", map[string]any{"query": "cowrie"}, evidence.ToolOutput{Body: searchJSON}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -278,9 +278,9 @@ func TestCommitEvidenceToolResult_reReadSupersedesPriorLiveRow(t *testing.T) {
 
 	read1 := `{"path":"src/a.go","content":"1|old body","offset":1,"end_line":1}`
 	read2 := `{"path":"src/a.go","content":"1|new body","offset":1,"end_line":1}`
-	h1, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, read1)
+	h1, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: read1}, "")
 	testutil.FailErr(t, "first read commit", err)
-	h2, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, read2)
+	h2, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: read2}, "")
 	testutil.FailErr(t, "second read commit", err)
 	if h1 != "read#1" || h2 != "read#2" {
 		t.Fatalf("handles = %q, %q", h1, h2)
@@ -317,9 +317,9 @@ func TestCommitEvidenceToolResult_mutationSupersedesRead(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	readJSON := `{"path":"src/a.go","content":"1|before edit","offset":1,"end_line":1}`
-	readHandle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, readJSON)
+	readHandle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "read commit", err)
-	writeHandle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "write", map[string]any{"path": "src/a.go"}, "wrote src/a.go")
+	writeHandle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "write", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: "wrote src/a.go"}, "")
 	testutil.FailErr(t, "write commit", err)
 	if readHandle != "read#1" || writeHandle != "write#1" {
 		t.Fatalf("handles = %q, %q", readHandle, writeHandle)
@@ -346,10 +346,10 @@ func TestCommitEvidenceToolResult_reReadPreservesMutation(t *testing.T) {
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create", err)
 
-	writeHandle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "write", map[string]any{"path": "game.py"}, "wrote game.py")
+	writeHandle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "write", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: "wrote game.py"}, "")
 	testutil.FailErr(t, "write commit", err)
 	readJSON := `{"path":"game.py","content":"1|import math","offset":1,"end_line":1}`
-	readHandle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "game.py"}, readJSON)
+	readHandle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "read commit", err)
 	if writeHandle != "write#1" || readHandle != "read#1" {
 		t.Fatalf("handles = %q, %q", writeHandle, readHandle)
@@ -372,10 +372,10 @@ func TestStoreCommitEvidence_reReadPreservesMutation(t *testing.T) {
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create", err)
 
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "write", map[string]any{"path": "game.py"}, "wrote game.py")
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "write", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: "wrote game.py"}, "")
 	testutil.FailErr(t, "write commit", err)
 	readJSON := `{"path":"game.py","content":"1|import math","offset":1,"end_line":1}`
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "game.py"}, readJSON)
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "read commit", err)
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -398,18 +398,18 @@ func TestCommitEvidenceToolResult_grepDoesNotRetireReadOnPartialOverlap(t *testi
 	testutil.FailErr(t, "Create", err)
 
 	readJSON := `{"path":"README.md","content":"1|# title\n25\t| Engine | load |\n","offset":1,"end_line":25}`
-	readHandle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "README.md"}, readJSON)
+	readHandle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "README.md"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "read commit", err)
 	if readHandle != "read#1" {
 		t.Fatalf("read handle = %q", readHandle)
 	}
 
 	grepTouchREADME := `{"matches":[{"path":"README.md","line":25,"content":"| Engine | load |"},{"path":"vocab.py","line":1,"content":"profiles"}]}`
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "Engine", "path": "."}, grepTouchREADME)
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "Engine", "path": "."}, evidence.ToolOutput{Body: grepTouchREADME}, "")
 	testutil.FailErr(t, "grep touch README", err)
 
 	grepTestsOnly := `{"matches":[{"path":"tests/a.py","line":1,"content":"def test_x():"}]}`
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "test_", "path": "tests"}, grepTestsOnly)
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "test_", "path": "tests"}, evidence.ToolOutput{Body: grepTestsOnly}, "")
 	testutil.FailErr(t, "grep tests only", err)
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -437,13 +437,13 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 	testutil.FailErr(t, "Create", err)
 
 	// 1. External http_request with response_path records external custody on saved.txt without marking model ingestion.
-	_, _, err = store.Evidence.CommitEvidenceToolResult(
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(
 		ctx,
 		sess.ID,
 		dir,
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/payload.txt", "response_path": "saved.txt"},
-		`{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"`+filepath.ToSlash(filepath.Join(dir, "saved.txt"))+`"}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"`+filepath.ToSlash(filepath.Join(dir, "saved.txt"))+`"}`}, "",
 	)
 	testutil.FailErr(t, "http_request response_path", err)
 
@@ -455,7 +455,7 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 
 	// 2. Subsequent read of saved.txt marks untrusted ingestion and propagates the observed URL.
 	readJSON := `{"path":"saved.txt","content":"1|remote payload\n","offset":1,"end_line":1}`
-	readHandle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "saved.txt"}, readJSON)
+	readHandle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "read", map[string]any{"path": "saved.txt"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "read saved.txt", err)
 
 	untrusted, err = store.Evidence.SessionUntrustedContentResult(ctx, sess.ID)
@@ -475,38 +475,38 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 	// An edit keeps external custody; a full write clears it.
 	s2, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create", err)
-	_, _, err = store.Evidence.CommitEvidenceToolResult(
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(
 		ctx, s2.ID, dir, "http_request",
 		map[string]any{"url": "https://api.external.example/v1/item.txt", "response_path": "item.txt"},
-		`{"status":200,"url":"https://api.external.example/v1/item.txt","response_path":"item.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/item.txt","response_path":"item.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "download item.txt", err)
 
 	// Partial edit preserves external custody.
-	_, _, err = store.Evidence.CommitEvidenceToolResult(
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(
 		ctx, s2.ID, dir, "edit",
 		map[string]any{"path": "item.txt"},
-		`{"path":"item.txt","applied":true}`,
+		evidence.ToolOutput{Body: `{"path":"item.txt","applied":true}`}, "",
 	)
 	testutil.FailErr(t, "edit item.txt", err)
-	r1Handle, _, err := store.Evidence.CommitEvidenceToolResult(
+	r1Handle, _, err := store.Evidence.CommitEvidenceToolOutput(
 		ctx, s2.ID, dir, "read",
 		map[string]any{"path": "item.txt"},
-		`{"path":"item.txt","content":"1|edited payload\n","offset":1,"end_line":1}`,
+		evidence.ToolOutput{Body: `{"path":"item.txt","content":"1|edited payload\n","offset":1,"end_line":1}`}, "",
 	)
 	testutil.FailErr(t, "read after edit", err)
 
 	// A full write replaces external custody, so a later read inherits nothing stale.
-	_, _, err = store.Evidence.CommitEvidenceToolResult(
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(
 		ctx, s2.ID, dir, "write",
 		map[string]any{"path": "item.txt"},
-		`{"path":"item.txt","bytes_written":10}`,
+		evidence.ToolOutput{Body: `{"path":"item.txt","bytes_written":10}`}, "",
 	)
 	testutil.FailErr(t, "full write item.txt", err)
-	r2Handle, _, err := store.Evidence.CommitEvidenceToolResult(
+	r2Handle, _, err := store.Evidence.CommitEvidenceToolOutput(
 		ctx, s2.ID, dir, "read",
 		map[string]any{"path": "item.txt"},
-		`{"path":"item.txt","content":"1|clean local\n","offset":1,"end_line":1}`,
+		evidence.ToolOutput{Body: `{"path":"item.txt","content":"1|clean local\n","offset":1,"end_line":1}`}, "",
 	)
 	testutil.FailErr(t, "read after full write", err)
 
@@ -729,13 +729,13 @@ func TestEvidenceLedgerStore_ExternalCustodyAndMetadataLookupBoundedWork(t *test
 		t.Fatalf("ExternalCustodyForPaths(saved.txt) = %v, want [https://api.external.example/v1/payload.txt]", urls.URLs)
 	}
 
-	grepHandle, _, err := store.Evidence.CommitEvidenceToolResult(
+	grepHandle, _, err := store.Evidence.CommitEvidenceToolOutput(
 		ctx,
 		sess.ID,
 		dir,
 		"grep",
 		map[string]any{"pattern": "remote", "path": "saved.txt"},
-		`{"matches":[{"path":"saved.txt","line":1,"content":"remote payload"}]}`,
+		evidence.ToolOutput{Body: `{"matches":[{"path":"saved.txt","line":1,"content":"remote payload"}]}`}, "",
 	)
 	testutil.FailErr(t, "CommitEvidenceToolResult grep on saved.txt", err)
 	if grepHandle != "grep#61" {
@@ -785,10 +785,10 @@ func checkDownloadAfterHigherOrdinalWrite(t *testing.T, ctx context.Context, s *
 	testutil.FailErr(t, "Create sessA", err)
 
 	// Seed initial download on alpha.txt (http_response#1, stale URL) to establish same-kind history.
-	h1, _, err := s.Evidence.CommitEvidenceToolResult(
+	h1, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessA.ID, dir, "http_request",
 		map[string]any{"url": "https://stale-alpha.external.example/v0/init.txt", "response_path": "alpha.txt"},
-		`{"status":200,"url":"https://stale-alpha.external.example/v0/init.txt","response_path":"alpha.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://stale-alpha.external.example/v0/init.txt","response_path":"alpha.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "initial download alpha.txt", err)
 	if h1 != "http_response#1" {
@@ -799,20 +799,20 @@ func checkDownloadAfterHigherOrdinalWrite(t *testing.T, ctx context.Context, s *
 	// (write#4, ordinal=4).
 	for i := 1; i <= 3; i++ {
 		unrel := fmt.Sprintf("unrelated_%d.go", i)
-		wh, _, err := s.Evidence.CommitEvidenceToolResult(
+		wh, _, err := s.Evidence.CommitEvidenceToolOutput(
 			ctx, sessA.ID, dir, "write",
 			map[string]any{"path": unrel},
-			fmt.Sprintf(`{"path":%q,"bytes_written":16}`, unrel),
+			evidence.ToolOutput{Body: fmt.Sprintf(`{"path":%q,"bytes_written":16}`, unrel)}, "",
 		)
 		testutil.FailErr(t, "unrelated write", err)
 		if wh != fmt.Sprintf("write#%d", i) {
 			t.Fatalf("wh = %q, want write#%d", wh, i)
 		}
 	}
-	w4, _, err := s.Evidence.CommitEvidenceToolResult(
+	w4, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessA.ID, dir, "write",
 		map[string]any{"path": "alpha.txt"},
-		`{"path":"alpha.txt","bytes_written":24}`,
+		evidence.ToolOutput{Body: `{"path":"alpha.txt","bytes_written":24}`}, "",
 	)
 	testutil.FailErr(t, "full write alpha.txt", err)
 	if w4 != "write#4" {
@@ -822,10 +822,10 @@ func checkDownloadAfterHigherOrdinalWrite(t *testing.T, ctx context.Context, s *
 	// After reopening, a fresh download replaces alpha.txt.
 	// < write#4 ordinal=4).
 	s = reopen()
-	h2, _, err := s.Evidence.CommitEvidenceToolResult(
+	h2, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessA.ID, dir, "http_request",
 		map[string]any{"url": "https://fresh-alpha.external.example/v1/fresh.txt", "response_path": "alpha.txt"},
-		`{"status":200,"url":"https://fresh-alpha.external.example/v1/fresh.txt","response_path":"alpha.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://fresh-alpha.external.example/v1/fresh.txt","response_path":"alpha.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "fresh download alpha.txt", err)
 	if h2 != "http_response#2" {
@@ -841,10 +841,10 @@ func checkDownloadAfterHigherOrdinalWrite(t *testing.T, ctx context.Context, s *
 		t.Fatalf("ExternalCustodyForPaths(alpha.txt) = %v, want [https://fresh-alpha.external.example/v1/fresh.txt]", alphaURLs.URLs)
 	}
 
-	readAlphaHandle, _, err := s.Evidence.CommitEvidenceToolResult(
+	readAlphaHandle, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessA.ID, dir, "read",
 		map[string]any{"path": "alpha.txt"},
-		`{"path":"alpha.txt","content":"1|fresh remote payload\n","offset":1,"end_line":1}`,
+		evidence.ToolOutput{Body: `{"path":"alpha.txt","content":"1|fresh remote payload\n","offset":1,"end_line":1}`}, "",
 	)
 	testutil.FailErr(t, "read alpha.txt", err)
 	untrustedA, err := s.Evidence.SessionUntrustedContentResult(ctx, sessA.ID)
@@ -877,22 +877,22 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 	sessB, err := s.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create sessB", err)
 
-	_, _, err = s.Evidence.CommitEvidenceToolResult(
+	_, _, err = s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "http_request",
 		map[string]any{"url": "https://other.external.example/v1/keep.txt", "response_path": "other_dl.txt"},
-		`{"status":200,"url":"https://other.external.example/v1/keep.txt","response_path":"other_dl.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://other.external.example/v1/keep.txt","response_path":"other_dl.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "download other_dl.txt", err)
-	_, _, err = s.Evidence.CommitEvidenceToolResult(
+	_, _, err = s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "http_request",
 		map[string]any{"url": "https://beta.external.example/v1/old.txt", "response_path": "beta.txt"},
-		`{"status":200,"url":"https://beta.external.example/v1/old.txt","response_path":"beta.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://beta.external.example/v1/old.txt","response_path":"beta.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "download beta.txt v1", err)
-	bh3, _, err := s.Evidence.CommitEvidenceToolResult(
+	bh3, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "http_request",
 		map[string]any{"url": "https://beta.external.example/v2/newer.txt", "response_path": "beta.txt"},
-		`{"status":200,"url":"https://beta.external.example/v2/newer.txt","response_path":"beta.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://beta.external.example/v2/newer.txt","response_path":"beta.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "download beta.txt v2", err)
 	if bh3 != "http_response#3" {
@@ -910,19 +910,19 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 	// After reopening, clean local writes replace beta.txt and gamma.txt.
 	// ordinal=2 < 4) with clean local content.
 	s = reopen()
-	bw1, _, err := s.Evidence.CommitEvidenceToolResult(
+	bw1, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "write",
 		map[string]any{"path": "beta.txt"},
-		`{"path":"beta.txt","bytes_written":12}`,
+		evidence.ToolOutput{Body: `{"path":"beta.txt","bytes_written":12}`}, "",
 	)
 	testutil.FailErr(t, "write beta.txt", err)
 	if bw1 != "write#1" {
 		t.Fatalf("bw1 = %q, want write#1", bw1)
 	}
-	gw2, _, err := s.Evidence.CommitEvidenceToolResult(
+	gw2, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "write",
 		map[string]any{"path": "gamma.txt"},
-		`{"path":"gamma.txt","bytes_written":12}`,
+		evidence.ToolOutput{Body: `{"path":"gamma.txt","bytes_written":12}`}, "",
 	)
 	testutil.FailErr(t, "write gamma.txt", err)
 	if gw2 != "write#2" {
@@ -939,16 +939,16 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 		t.Fatalf("ExternalCustodyForPaths(other_dl.txt) = %v, err=%v, want [https://other.external.example/v1/keep.txt]", urls, err)
 	}
 
-	readBetaHandle, _, err := s.Evidence.CommitEvidenceToolResult(
+	readBetaHandle, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "read",
 		map[string]any{"path": "beta.txt"},
-		`{"path":"beta.txt","content":"1|clean local beta\n","offset":1,"end_line":1}`,
+		evidence.ToolOutput{Body: `{"path":"beta.txt","content":"1|clean local beta\n","offset":1,"end_line":1}`}, "",
 	)
 	testutil.FailErr(t, "read beta.txt", err)
-	readGammaHandle, _, err := s.Evidence.CommitEvidenceToolResult(
+	readGammaHandle, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "read",
 		map[string]any{"path": "gamma.txt"},
-		`{"path":"gamma.txt","content":"1|clean local gamma\n","offset":1,"end_line":1}`,
+		evidence.ToolOutput{Body: `{"path":"gamma.txt","content":"1|clean local gamma\n","offset":1,"end_line":1}`}, "",
 	)
 	testutil.FailErr(t, "read gamma.txt", err)
 	untrustedB, err := s.Evidence.SessionUntrustedContentResult(ctx, sessB.ID)
@@ -967,20 +967,20 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 	}
 
 	// Positive re-download on gamma.txt after local write attaches only the new URL.
-	gh5, _, err := s.Evidence.CommitEvidenceToolResult(
+	gh5, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "http_request",
 		map[string]any{"url": "https://gamma.external.example/v2/redownload.txt", "response_path": "gamma.txt"},
-		`{"status":200,"url":"https://gamma.external.example/v2/redownload.txt","response_path":"gamma.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://gamma.external.example/v2/redownload.txt","response_path":"gamma.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "re-download gamma.txt", err)
 	if gh5 != "http_response#5" {
 		t.Fatalf("gh5 = %q, want http_response#5", gh5)
 	}
 	s = reopen()
-	readGamma2Handle, _, err := s.Evidence.CommitEvidenceToolResult(
+	readGamma2Handle, _, err := s.Evidence.CommitEvidenceToolOutput(
 		ctx, sessB.ID, dir, "read",
 		map[string]any{"path": "gamma.txt"},
-		`{"path":"gamma.txt","content":"1|redownloaded gamma\n","offset":1,"end_line":1}`,
+		evidence.ToolOutput{Body: `{"path":"gamma.txt","content":"1|redownloaded gamma\n","offset":1,"end_line":1}`}, "",
 	)
 	testutil.FailErr(t, "read gamma.txt after re-download", err)
 	ledgerB2, err := s.Evidence.LoadLedger(ctx, sessB.ID)
@@ -1020,10 +1020,10 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 
 	// A whole-file write takes a later sequence than the legacy download and
 	// supersedes it across a reopen.
-	w1, _, err := store.Evidence.CommitEvidenceToolResult(
+	w1, _, err := store.Evidence.CommitEvidenceToolOutput(
 		ctx, sess.ID, dir, "write",
 		map[string]any{"path": "legacy.txt"},
-		`{"path":"legacy.txt","bytes_written":10}`,
+		evidence.ToolOutput{Body: `{"path":"legacy.txt","bytes_written":10}`}, "",
 	)
 	testutil.FailErr(t, "write legacy.txt", err)
 	if w1 != "write#1" {
@@ -1048,7 +1048,7 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 		{"grep", map[string]any{"pattern": "clean", "path": "legacy.txt"}, `{"matches":[{"path":"legacy.txt","line":1,"content":"clean"}]}`},
 		{"edit", map[string]any{"path": "legacy.txt"}, `{"path":"legacy.txt","start_line":1,"end_line":1}`},
 	} {
-		_, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, nc.tool, nc.args, nc.content)
+		_, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, nc.tool, nc.args, evidence.ToolOutput{Body: nc.content}, "")
 		testutil.FailErr(t, "non-custody "+nc.tool, err)
 	}
 	_, err = store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_1", ParentReceiptID: "rcpt_1", State: "exited"}, "ok\n")
@@ -1060,10 +1060,10 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	testutil.FailErr(t, "inline CommitProgramHTTPProvenance", err)
 
 	// The next custody-replacing download takes the next sequence.
-	h4, _, err := store.Evidence.CommitEvidenceToolResult(
+	h4, _, err := store.Evidence.CommitEvidenceToolOutput(
 		ctx, sess.ID, dir, "http_request",
 		map[string]any{"url": "https://reseeded.external.example/v1/new.txt", "response_path": "legacy.txt"},
-		`{"status":200,"url":"https://reseeded.external.example/v1/new.txt","response_path":"legacy.txt","written":true}`,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://reseeded.external.example/v1/new.txt","response_path":"legacy.txt","written":true}`}, "",
 	)
 	testutil.FailErr(t, "re-download legacy.txt", err)
 	ledger, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -1112,10 +1112,10 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	}
 	testutil.FailErr(t, "upsert write#10", store.Evidence.UpsertEvidenceRecord(ctx, sess.ID, highWrite))
 	testutil.FailErr(t, "mark write#10 superseded", markSuperseded(ctx, store.core.queries, sess.ID, "write#10", "write#11"))
-	delHandle, _, err := store.Evidence.CommitEvidenceToolResult(
+	delHandle, _, err := store.Evidence.CommitEvidenceToolOutput(
 		ctx, sess.ID, dir, "delete",
 		map[string]any{"path": "legacy.txt"},
-		`{"path":"legacy.txt","deleted":true}`,
+		evidence.ToolOutput{Body: `{"path":"legacy.txt","deleted":true}`}, "",
 	)
 	testutil.FailErr(t, "delete legacy.txt", err)
 	ledgerAfterDel, err := store.Evidence.LoadLedger(ctx, sess.ID)
@@ -1131,10 +1131,10 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	_, err = sqlDB.ExecContext(ctx, `UPDATE evidence_records SET line_ranges = '{"v":99}' WHERE session_id = ? AND handle = ?`, sess.ID, h4)
 	testutil.FailErr(t, "poison h4 line_ranges", err)
 
-	if _, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "command", map[string]any{"command": "true"}, "ok\n"); err != nil {
+	if _, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "command", map[string]any{"command": "true"}, evidence.ToolOutput{Body: "ok\n"}, ""); err != nil {
 		t.Fatalf("non-custody command commit must not scan/decode custody rows, got err: %v", err)
 	}
-	if _, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "list_dir", map[string]any{"path": "."}, "legacy.txt\n"); err != nil {
+	if _, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "list_dir", map[string]any{"path": "."}, evidence.ToolOutput{Body: "legacy.txt\n"}, ""); err != nil {
 		t.Fatalf("non-custody list_dir commit must not scan/decode custody rows, got err: %v", err)
 	}
 	if _, err := store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_2", ParentReceiptID: "rcpt_2", State: "exited"}, "ok\n"); err != nil {
@@ -1143,7 +1143,7 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	if _, err := store.Evidence.ExternalCustodyForPaths(ctx, sess.ID, dir, []string{"legacy.txt"}); err == nil {
 		t.Fatal("ExternalCustodyForPaths must fail closed when a live custody-candidate row has corrupt metadata")
 	}
-	if _, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "write", map[string]any{"path": "legacy.txt"}, `{"path":"legacy.txt","bytes_written":4}`); err == nil {
+	if _, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, dir, "write", map[string]any{"path": "legacy.txt"}, evidence.ToolOutput{Body: `{"path":"legacy.txt","bytes_written":4}`}, ""); err == nil {
 		t.Fatal("whole-file write commit must fail closed when allocating CustodySeq over corrupt custody metadata")
 	}
 	if _, err := store.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: dir}, evidence.ProgramHTTPProvenance{

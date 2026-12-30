@@ -182,7 +182,7 @@ func TestEvidenceLedgerCompactionIndependence(t *testing.T) {
 	testutil.FailErr(t, "Create", err)
 
 	readJSON := `{"path":"src/a.go","content":"1|package a","offset":1,"end_line":1,"limit":1}`
-	handle, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, projectDir, "read", map[string]any{"path": "src/a.go"}, readJSON)
+	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, projectDir, "read", map[string]any{"path": "src/a.go"}, evidence.ToolOutput{Body: readJSON}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	if handle != "read#1" {
 		t.Fatalf("handle = %q want read#1", handle)

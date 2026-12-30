@@ -19,7 +19,7 @@ func TestCommitEvidenceToolResult_filmstripMintsFrameHandles(t *testing.T) {
 		{"index":0,"caption":"initial","state":{"n":0},"snapshot":{"text":"empty"}},
 		{"index":1,"caption":"click #load","state":{"n":1},"snapshot":{"text":"gamma"}}
 	]}`
-	handle, patched, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, "/tmp", "capture_page", map[string]any{"capture": "filmstrip"}, body)
+	handle, patched, err := store.Evidence.CommitEvidenceToolOutput(ctx, sess.ID, "/tmp", "capture_page", map[string]any{"capture": "filmstrip"}, evidence.ToolOutput{Body: body}, "")
 	testutil.FailErr(t, "store.CommitEvidenceToolResult failed", err)
 	if handle != "page#3" {
 		t.Fatalf("parent handle=%q want page#3 (2 frames + parent)", handle)

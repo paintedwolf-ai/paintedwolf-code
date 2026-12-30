@@ -230,21 +230,8 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 // body and optional structured protocol payload, and optionally stamps the
 // minted handle onto the result's stored artifact in the same transaction.
 func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, output, strings.TrimSpace(artifactID))
-}
-
-// CommitEvidenceToolResult persists the observation and updates file bindings.
-func (ev *sqlEvidence) CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, evidence.ToolOutput{Body: content}, "")
-}
-
-// CommitVisualEvidenceToolResult also stamps the minted handle onto the
-// result's stored artifact in the same transaction.
-func (ev *sqlEvidence) CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, evidence.ToolOutput{Body: content}, strings.TrimSpace(artifactID))
-}
-
-func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+	s := ev.core
+	artifactID = strings.TrimSpace(artifactID)
 	content := output.Body
 	if err := ctx.Err(); err != nil {
 		return "", content, err
