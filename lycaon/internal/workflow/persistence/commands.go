@@ -106,6 +106,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		}
 		if ok {
 			*run = *replayed
+			committed = true
 			return nil
 		}
 		return s.transactions.revisionConflict(ctx, run.ID, sourceRevision)
