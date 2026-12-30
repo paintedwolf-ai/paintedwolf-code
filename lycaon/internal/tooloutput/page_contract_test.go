@@ -28,13 +28,26 @@ func TestPageCompactionWalksWholeInventory(t *testing.T) {
 		if !spilled.RejectCode.IsZero() {
 			t.Fatalf("spill rejected: %s", spilled.RejectCode)
 		}
+		if len(spilled.Preview) > 1800 {
+			t.Fatalf("spilled preview bytes = %d, want <= 1800", len(spilled.Preview))
+		}
 		// A second, tighter projection must retain the same contiguous contract.
-		out, _ := FitWireJSON(spilled.Preview, 1200)
+		out, fit := FitWireJSON(spilled.Preview, 1200)
+		if !fit {
+			t.Fatalf("FitWireJSON did not fit page at offset %d", offset)
+		}
+		if len(out) > 1200 {
+			t.Fatalf("fitted page bytes = %d, want <= 1200", len(out))
+		}
 		var got struct {
-			Groups []struct{ ID string }
-			Next   *int `json:"next_offset"`
+			Groups       []struct{ ID string }
+			Next         *int          `json:"next_offset"`
+			PageContract *PageContract `json:"page_contract"`
 		}
 		testutil.FailErr(t, "decode delivered page", json.Unmarshal([]byte(out), &got))
+		if got.PageContract == nil || got.PageContract.Collection != "groups" || got.PageContract.Revision != "revision-1" {
+			t.Fatalf("page_contract lost or changed: %+v", got.PageContract)
+		}
 		if len(got.Groups) == 0 {
 			t.Fatal("page made no progress")
 		}
@@ -45,11 +58,17 @@ func TestPageCompactionWalksWholeInventory(t *testing.T) {
 			seen[g.ID] = true
 		}
 		offset += len(got.Groups)
-		if got.Next != nil && *got.Next != offset {
-			t.Fatalf("cursor skipped delivered page: %d != %d", *got.Next, offset)
-		}
-		if got.Next == nil && offset != total {
-			t.Fatal("missing continuation")
+		if offset == total {
+			if got.Next != nil {
+				t.Fatalf("last page announced next_offset = %d, want nil", *got.Next)
+			}
+		} else {
+			if got.Next == nil {
+				t.Fatalf("missing continuation at offset %d", offset)
+			}
+			if *got.Next != offset {
+				t.Fatalf("cursor skipped delivered page: %d != %d", *got.Next, offset)
+			}
 		}
 	}
 	if len(seen) != total {
