@@ -729,9 +729,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
-	// limitRunTime enforces the time limit, so the runtime gets none.
-	execCtx = limitRunTime(execCtx, s.workClock, limits.Timeout, end)
-	limits.Timeout = 0
+	execCtx, err = s.prepareAndLimitRunTime(execCtx, stopLatch, &limits, end)
+	if err != nil {
+		return nil, err
+	}
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()

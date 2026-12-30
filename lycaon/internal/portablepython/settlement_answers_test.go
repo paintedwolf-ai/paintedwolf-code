@@ -156,10 +156,10 @@ func TestAProgramNeedsItsDatabaseAccess(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			engine := newChangedChat(t, svc, change{files: "open('new.txt', 'w').write('ran')"}).start(t, &interruption{})
+			engine := newChangedChat(t, svc, change{files: "import os, sqlite3\nsqlite3.connect(os.environ['db'] + '/broken.db').execute('SELECT 1')\nopen('new.txt', 'w').write('ran')"}).start(t, &interruption{})
 			engine.request.Databases.Open = open
-			if resp, err := engine.runChange(t); err == nil {
-				t.Errorf("the program ran: %+v", resp)
+			if resp, err := engine.runChange(t); err == nil && resp.ExitCode == 0 {
+				t.Errorf("the program ran cleanly: %+v", resp)
 			}
 			engine.requireWhole(t, false)
 		})

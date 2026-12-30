@@ -1,3 +1,4 @@
+from collections.abc import Sequence as _Sequence
 # Painted Wolf Code extension to CPython's original sqlite3.dbapi2 above.
 """Managed paths in the bundled CPython sqlite3 package.
 
@@ -311,22 +312,39 @@ class _Connection(_Resource):
             _request("close", connection=key)
 
 
-class _Row(tuple):
-    def __new__(cls, cursor, values):
-        row = super().__new__(cls, values)
-        row._names = tuple(column[0] for column in cursor.description)
-        return row
+@_Sequence.register
+class _Row:
+    __slots__ = ("_description", "_values")
+
+    def __init__(self, cursor, values):
+        self._description = cursor.description
+        self._values = values
+
+    def __eq__(self, other):
+        if not isinstance(other, _Row):
+            return NotImplemented
+        return self._description == other._description and self._values == other._values
+
+    def __hash__(self):
+        return hash(self._description) ^ hash(self._values)
+
+    def __len__(self):
+        return len(self._values)
+
+    def __iter__(self):
+        return iter(self._values)
 
     def keys(self):
-        return list(self._names)
+        return [column[0] for column in self._description]
 
     def __getitem__(self, key):
         if isinstance(key, str):
-            for i, name in enumerate(self._names):
+            for i, column in enumerate(self._description):
+                name = column[0]
                 if key == name or (key.isascii() and name.isascii() and key.lower() == name.lower()):
-                    return super().__getitem__(i)
+                    return self._values[i]
             raise IndexError(_words["no_column"])
-        return super().__getitem__(key)
+        return self._values[key]
 
 
 class _Cursor(_Resource):

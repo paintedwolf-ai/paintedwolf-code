@@ -122,7 +122,7 @@ func observeSaved(t *testing.T, path string) observations {
 	}
 	quote := func(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
 	out := observations{
-		"generation": strings.Join(list("SELECT generation FROM howl_owner WHERE id=1"), ""),
+		"generation": strings.Join(list("SELECT generation FROM howl_identity WHERE id=1"), ""),
 		"evidence":   strings.Join(list("SELECT name,evidence FROM howl_objects ORDER BY name"), "\n"),
 	}
 	var definitions, rows []string

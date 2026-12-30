@@ -61,8 +61,8 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	completed, uncertain := pythonEffects(resp)
 	reject.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)
 	reject.Data["program_executed_children"] = int64(1)
-	reject.Data["program_completed_effects"] = completed
-	reject.Data["program_uncertain_effects"] = uncertain
+	reject.Data["program_completed_effects"] = int64(completed)
+	reject.Data["program_uncertain_effects"] = int64(uncertain)
 	return reject
 }
 
@@ -71,6 +71,9 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
 	completed, uncertain = int(changes.saved()+changes.held()), int(changes.unresolved())
+	if settlement := resp.Settlement; settlement != nil && settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 && uncertain == 0 {
+		uncertain++
+	}
 	if resp.AdmissionEvidence != nil {
 		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
 			if request.EffectCertainty == toolcontract.EffectCompleted {
@@ -132,7 +135,6 @@ func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext)
 			data["revision_change_observed"] = true
 		}
 	}
-	data["prior_completed_effects"], _ = pythonEffects(resp)
 	code := stop.Code
 	if stop.Code == policycode.CommandEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&

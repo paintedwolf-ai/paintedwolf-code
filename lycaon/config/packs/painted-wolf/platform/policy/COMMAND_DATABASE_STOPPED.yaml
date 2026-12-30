@@ -23,7 +23,7 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, reviews_full, review_denied, admission, incomplete_selection, execution, busy, source_changed, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
+  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, reviews_full, review_denied, admission, incomplete_selection, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
   words:
     read_only:
       cause: The invocation was read-only and could not save changes.
@@ -58,6 +58,9 @@ x-paintedwolf-reasons:
     execution:
       cause: A statement failed while it ran.
       fix: Report the failed step and any confirmed effects.
+    uncommitted_transaction:
+      cause: The input ended with an open transaction. SQLite rolled back its unsaved changes.
+      fix: End the transaction with `COMMIT` to save its changes or `ROLLBACK` to discard them.
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"

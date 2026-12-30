@@ -395,8 +395,14 @@ func buildPortablePythonRequest(
 	editorBridge, _ := editor.(*editorDocumentsBridge)
 
 	var workspaceHelp func(context.Context, string, string, bool) (string, error)
-	if tc.Host.Databases != nil {
-		workspaceHelp = renderWorkspaceHelp
+	if f := tc.Host.Databases; f != nil {
+		workspaceHelp = func(ctx context.Context, namespace, basename string, writable bool) (string, error) {
+			entry, err := f.Lookup(basename)
+			if err != nil || entry.Records() || f.Authorize(ctx, entry.Key) != nil {
+				return "", ctx.Err()
+			}
+			return renderWorkspaceHelp(ctx, namespace, basename, writable)
+		}
 	}
 	http.Tool = tc
 	return portablepython.ToolRequest{

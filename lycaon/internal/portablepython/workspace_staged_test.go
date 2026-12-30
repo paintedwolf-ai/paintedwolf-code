@@ -444,6 +444,11 @@ func TestSettlementRestsOnConsumedRoots(t *testing.T) {
 				if len(used) == 0 {
 					return ctx.Err()
 				}
+				s.registry.Lock()
+				if len(s.registry.inv.Roots) > 1 {
+					s.registry.inv.Roots = s.registry.inv.Roots[:1]
+				}
+				s.registry.Unlock()
 				return validate(ctx, used...)
 			}
 			resp := s.run(t, tc.code)
