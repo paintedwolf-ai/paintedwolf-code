@@ -2,10 +2,13 @@ package hitl_test
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -123,12 +126,67 @@ func TestStoredCheckpointRepeatRoundTrip(t *testing.T) {
 }
 
 func TestStoredCheckpointDoesNotExposeAuthorityDeltas(t *testing.T) {
+	const (
+		sentinelGrantID    = "internal-grant-sentinel-id"
+		sentinelGrantTitle = "internal-grant-title-sentinel"
+	)
+	action := hitl.ProposedAction{
+		Invocation:   hitl.ActionInvocation{Tool: "command"},
+		Presentation: hitl.ActionPresentation{Command: "make test"},
+		Scope:        hitl.ActionScope{SessionID: "sess"},
+	}
+	presentation, reasons := approvalPlanPresentation()
+	presentation.Tool = "command"
+	presentation.Command = "make test"
+	presentation.Impact = "Run make test."
+	grant := hitl.ApprovalGrant{
+		ID:              sentinelGrantID,
+		Scope:           hitl.ApprovalGrantScopeChat,
+		ChatSessionID:   "sess",
+		Title:           sentinelGrantTitle,
+		ElevatedEffects: []api.ElevatedAccessEffect{api.ElevatedAccessEffectHostExecution},
+	}
+	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
+		Kind: hitl.ApprovalSubjectAction, Title: "Approval needed",
+		Targets: []hitl.ApprovalTarget{{Kind: "action", Label: "make test"}},
+	}, presentation, reasons, []hitl.ApprovalOption{
+		hitl.CurrentActionOption(),
+		{
+			ID: "chat_lease", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungChat,
+			Title: hitl.TitleAllowForThisChat, Coverage: "make test", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
+			DecisionAction: hitl.ApprovalOptionApprove,
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
+		},
+	}, hitl.FaceContext{})
+	testutil.FailErr(t, "NewApprovalPlan", err)
+	storedBytes, err := json.Marshal(plan)
+	testutil.FailErr(t, "marshal stored plan", err)
+	if !strings.Contains(string(storedBytes), sentinelGrantID) || !strings.Contains(string(storedBytes), sentinelGrantTitle) {
+		t.Fatalf("stored fixture missing internal authority sentinels: %s", string(storedBytes))
+	}
+	var stored map[string]any
+	testutil.FailErr(t, "unmarshal stored plan", json.Unmarshal(storedBytes, &stored))
+
 	event := hitl.StoredCheckpointToEvent(hitl.StoredCheckpoint{
 		ID: "checkpoint-3", SessionID: "sess", Kind: api.CheckpointKindToolApproval,
 		Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
-		Payload: map[string]any{"approval_plan": storedPlan("git status", "", "")},
+		Payload: map[string]any{"approval_plan": stored},
 	})
-	if len(event.ToolApproval.Plan.Options) != 1 || event.ToolApproval.Plan.Options[0].ID != "approve_current_action" {
-		t.Fatalf("options = %+v", event.ToolApproval.Plan.Options)
+	if event.ToolApproval == nil || len(event.ToolApproval.Plan.Options) != 2 {
+		t.Fatalf("options = %+v", event.ToolApproval)
+	}
+	if event.ToolApproval.Plan.Options[0].ID != "approve_current_action" || event.ToolApproval.Plan.Options[1].ID != "chat_lease" {
+		t.Fatalf("option IDs = %+v", event.ToolApproval.Plan.Options)
+	}
+	if want := []api.ElevatedAccessEffect{api.ElevatedAccessEffectHostExecution}; !slices.Equal(event.ToolApproval.Plan.ElevatedEffects, want) {
+		t.Fatalf("elevated effects = %v, want %v", event.ToolApproval.Plan.ElevatedEffects, want)
+	}
+	wireBytes, err := json.Marshal(event)
+	testutil.FailErr(t, "marshal wire event", err)
+	wireJSON := string(wireBytes)
+	for _, forbidden := range []string{sentinelGrantID, sentinelGrantTitle, `"authority"`} {
+		if strings.Contains(wireJSON, forbidden) {
+			t.Fatalf("public checkpoint event leaked internal authority field %q: %s", forbidden, wireJSON)
+		}
 	}
 }
