@@ -35,6 +35,13 @@ func (s *Source) bindingVersion() string {
 	return fingerprint(s.version, "bindings/v2")
 }
 
+// rowRoot starts the identity of every row. It holds what a row is read from
+// and who may read it, never which reading: an unchanged file gives the same
+// identities to the next command, and a changed file gives new ones.
+func (s *Source) rowRoot() string {
+	return fingerprint(s.id.RootID, s.id.Visibility, s.version)
+}
+
 func (s *Source) snapshot(data rows, inventory, history bool) relation.Snapshot {
 	live, base := "metadata", "live"
 	version := s.version
