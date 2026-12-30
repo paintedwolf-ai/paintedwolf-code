@@ -35,7 +35,7 @@ type Summaries struct {
 	sessionStore    Sessions
 	transcriptStore Transcript
 	evidenceStore   Evidence
-	tasks           JobReader
+	tasks           workerresults.TaskLookup
 	limits          SummaryLimits
 	decisions       SummaryDecisions
 	verification    SummaryVerification
@@ -65,7 +65,7 @@ type SummaryPorts struct {
 	SessionStore    Sessions
 	TranscriptStore Transcript
 	EvidenceStore   Evidence
-	Tasks           JobReader
+	Tasks           workerresults.TaskLookup
 	Limits          SummaryLimits
 	Decisions       SummaryDecisions
 	Verification    SummaryVerification
@@ -84,9 +84,9 @@ func NewSummaries(p SummaryPorts) *Summaries {
 // SetProgramsLeft supplies the durable record of the programs in a worker's folder.
 func (m *Summaries) SetProgramsLeft(left func(task *api.WorkerTask) bool) { m.programsLeft = left }
 
-func (m *Summaries) SetTasks(p JobReader)            { m.tasks = p }
-func (m *Summaries) SetDecisions(p SummaryDecisions) { m.decisions = p }
-func (m *Summaries) SetGrounding(p GroundingReset)   { m.grounding = p }
+func (m *Summaries) SetTasks(p workerresults.TaskLookup) { m.tasks = p }
+func (m *Summaries) SetDecisions(p SummaryDecisions)     { m.decisions = p }
+func (m *Summaries) SetGrounding(p GroundingReset)       { m.grounding = p }
 func (m *Summaries) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.workspaceCheck = check
 	m.workflowHints = hints
