@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -145,6 +146,8 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	}
 	defer releaseDB()
 
+	req.SubtreePrefix = normalizeDir(req.SubtreePrefix)
+	req.Drafts = normalizeDraftOverlay(req.Drafts)
 	// An invalidation after this point leaves the answer without coverage.
 	verifiedSeq := store.invalidations()
 	admit := m.admission(req)
@@ -232,7 +235,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		treeWalks = 1
 		declTreeWalks.Add(store.rootID, 1)
 		skipRegularLstat := meta.totalFiles == 0
-		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, _, err = discoverFilesFromRoot(
+		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, req.SubtreePrefix, err = discoverFilesFromRoot(
 			ctx, osRoot, opener, subtree, admit, m.stampOf, skipRegularLstat,
 		)
 		if err != nil {
@@ -280,7 +283,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	}
 
 	if len(state.unread) > 0 {
-		req.facts.unread = filefacts.NewUnread(len(admittedSet), discoveredPaths(state.unread))
+		req.facts.unread = filefacts.NewUnread(len(admittedSet), unreadPaths(state.unread, req.facts.Drafts))
 	}
 	var res DeclarationResult
 	for {
@@ -301,11 +304,11 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		return res, err
 	}
 
-	if proof.valid() && !req.WarmOnly && !state.incomplete && len(state.unread) == 0 &&
+	if req.SubtreePrefix == "." && proof.valid() && !req.WarmOnly && !state.incomplete && len(state.unread) == 0 &&
 		!m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
 		if catalogClean {
-			complete = req.Admits == nil && req.facts.AdmitsDir == nil || len(admittedSet) == len(broadSet)
+			complete = req.Admits == nil && req.AdmitsDir == nil && req.facts.AdmitsDir == nil || len(admittedSet) == len(broadSet)
 		}
 		if (complete || req.facts.AdmitsKey != "") && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
@@ -346,10 +349,14 @@ func (r *reconciled) leaveUnscanned(reasons ...IncompleteReason) {
 // scanFiles reads files and stores what they declare.
 type scanFiles func(ctx context.Context, state *reconciled, files []DiscoveredFile) error
 
-func discoveredPaths(files []DiscoveredFile) []string {
-	paths := make([]string, len(files))
-	for i, f := range files {
-		paths[i] = f.Path
+// A draft already answers the question. The disk version is still owed by
+// the background scan, so the store cannot claim coverage for it.
+func unreadPaths(files []DiscoveredFile, drafts map[string][]byte) []string {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		if _, edited := drafts[f.Path]; !edited {
+			paths = append(paths, f.Path)
+		}
 	}
 	return paths
 }
@@ -611,6 +618,10 @@ func finalizeResult(
 	result.FilesErrored = len(result.Errors)
 	result.Incomplete = result.Incomplete || result.FilesErrored > 0
 
+	shadowed := func(p string) bool {
+		_, edited := req.Drafts[p]
+		return edited || !PathInSubtree(p, req.SubtreePrefix)
+	}
 	if fastWarmPath {
 		// O(1) file count from decl_meta + partial-index scan of ONLY errored/oversized
 		// files, so the whole decl_files table is never read here.
@@ -620,7 +631,7 @@ func finalizeResult(
 			return DeclarationResult{}, err
 		}
 		for _, item := range issues {
-			if !admit.file(item.path) {
+			if shadowed(item.path) || !admit.file(item.path) {
 				continue
 			}
 			result.addFileIssue(item.path, item.state, item.errorMsg)
@@ -631,7 +642,7 @@ func finalizeResult(
 			return DeclarationResult{}, err
 		}
 		for p := range admittedSet {
-			if _, reported := outdated[p]; reported {
+			if _, reported := outdated[p]; reported || shadowed(p) || req.facts.unread.Has(p) {
 				continue
 			}
 			rec, ok := existing[p]
@@ -649,7 +660,7 @@ func finalizeResult(
 
 	keep := func(relPath string) bool {
 		_, old := outdated[relPath]
-		return !old && admit.file(relPath)
+		return !old && !shadowed(relPath) && admit.file(relPath)
 	}
 	if req.facts.read != nil {
 		return result, readFacts(ctx, db, req.facts, req.Extractor, state.incomplete || len(discoveryErrors) > 0, func(relPath string) bool {
@@ -683,6 +694,33 @@ func finalizeResult(
 		rows = filtered
 	}
 
+	for _, p := range slices.Sorted(maps.Keys(req.Drafts)) {
+		if !PathInSubtree(p, req.SubtreePrefix) || !admit.file(p) {
+			continue
+		}
+		ext := req.Extractor.ExtractDeclarations(ctx, p, req.Drafts[p])
+		if err := ctx.Err(); err != nil {
+			return DeclarationResult{}, err
+		}
+		status, msg := ext.outcome()
+		if ext.Err != nil {
+			result.addError(p, status, msg, ReasonDraftParseError)
+			if !ext.Final {
+				continue
+			}
+		}
+		for _, row := range buildExtractedRows(p, "draft", ext.Declarations) {
+			if !matchesFilter(row, req) {
+				continue
+			}
+			if req.RowBudget != nil {
+				if err := req.RowBudget(DeclarationRowBytes(row)); err != nil {
+					return DeclarationResult{}, err
+				}
+			}
+			rows = append(rows, row)
+		}
+	}
 	sortRows(rows)
 	if req.Limit > 0 && len(rows) > req.Limit {
 		rows = rows[:req.Limit]
