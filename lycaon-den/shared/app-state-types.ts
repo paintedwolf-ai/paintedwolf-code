@@ -542,6 +542,8 @@ export type DenAppStateV1 = {
   editor?: DenEditorPrefs;
   /** Unsent composer text keyed by session id. */
   composerDrafts?: Record<string, string>;
+  /** Unfinished sent or committed rewinds keyed by session id (metadata only, no message text). */
+  unfinishedRewinds?: Record<string, PersistedUnfinishedRewind>;
   /** Staged reference metadata; validated by composer attachment persistence. */
   composerAttachments?: unknown;
   /** Open Files tabs + dirty text drafts for hot exit (debounced persist). */
@@ -563,6 +565,17 @@ export type DenAppStateV1 = {
   reviewLens?: DenReviewLensState;
   /** Saved transcript position and disclosure state. */
   transcriptViewport?: DenTranscriptViewportState;
+};
+
+export type PersistedUnfinishedRewind = {
+  projectId: string;
+  sessionId: string;
+  action: "edit" | "rewind";
+  messageId: string;
+  operationId: string;
+  planDigest: string;
+  autoSendAfterRewind?: boolean;
+  savedAt: number;
 };
 
 /** How the main workspace lays out its foreground context. */

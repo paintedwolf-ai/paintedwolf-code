@@ -41,6 +41,7 @@ import {
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
 import { recordSentPrompt } from "../../chat/composer/prompt-recall.ts";
 import { registerSessionPromptActions } from "../../notices/notice-actions.ts";
+import { applySessionTranscriptSnapshot } from "../../chat/session/session-transcript-hydrate.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import type { Accessor, Setter } from "solid-js";
 import type { ChatViewProps } from "./chat-view-props.ts";
@@ -101,6 +102,9 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   const canReplayRecovery = createMemo(
     () => unfinished()?.phase === "pending_host",
   );
+  const expiredRecovery = createMemo(
+    () => unfinished()?.phase === "expired_after_reload",
+  );
   const hasUnfinishedRewind = createMemo(() =>
     isActiveUnfinishedRewind(unfinished()),
   );
@@ -108,17 +112,27 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     const active = unfinished();
     return isSentOrCommittedRewind(active) && !active.running;
   });
-  const showUnfinishedBanner = createMemo(() => {
+  const bannerKind = createMemo((): "none" | "running" | "unfinished" | "expired" => {
     const active = unfinished();
-    return isActiveUnfinishedRewind(active) && !active.dialogOpen;
+    if (!active || active.dialogOpen) return "none";
+    if (active.running) return "running";
+    if (active.phase === "expired_after_reload") return "expired";
+    if (isSentOrCommittedRewind(active)) return "unfinished";
+    return "none";
   });
+  const showUnfinishedBanner = createMemo(() => bannerKind() !== "none");
   const committedContinueOnly = createMemo(() => {
     const committed = committedRecovery();
     return committed !== null && !hasRetryableRewindWork(committed);
   });
-  const confirmWillSend = createMemo(
-    () => unfinished()?.autoSendAfterRewind === true,
-  );
+  const confirmWillSend = createMemo(() => {
+    const active = unfinished();
+    return (
+      active !== null &&
+      active.phase !== "expired_after_reload" &&
+      active.autoSendAfterRewind === true
+    );
+  });
   const replacesUnsentComposer = createMemo(
     () =>
       !committedRecovery() &&
@@ -163,8 +177,8 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
       setRecoverPreviewLoading(false);
       return;
     }
-    if (active.phase === "committed_local") {
-      // Never re-preview an anchor that has already been rewound on the host.
+    if (active.phase === "committed_local" || active.phase === "expired_after_reload") {
+      // Never re-preview an anchor that has already been rewound or expired.
       lastPreviewRevision = rev;
       setRecoverPreview(null);
       setRecoverPreviewLoading(false);
@@ -685,6 +699,35 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     const active = unfinishedRewindForSession(sessionId);
     if (!active || active.running) return;
 
+    // 0. Expired after reload (>=24h): never call rewindSession; reload chat transcript instead.
+    if (active.phase === "expired_after_reload") {
+      if (!client) return;
+      setUnfinishedRewind({ ...active, running: true });
+      try {
+        const transcript = await client.listSessionMessages(sessionId);
+        if (!isSameUnfinishedRecord(sessionId, active.target.operationId)) return;
+        await applySessionTranscriptSnapshot(
+          props.appStore,
+          client,
+          sessionId,
+          props.projectDir,
+          transcript,
+          props.projects.state.projects,
+        );
+        if (!isSameUnfinishedRecord(sessionId, active.target.operationId)) return;
+        clearUnfinishedRewind(sessionId);
+      } catch (err) {
+        if (!isSameUnfinishedRecord(sessionId, active.target.operationId)) return;
+        setUnfinishedRewind({
+          ...active,
+          running: false,
+          dialogOpen: true,
+          error: err instanceof Error ? err.message : "Could not reload the chat.",
+        });
+      }
+      return;
+    }
+
     // 1. Committed on host: finish locally only, never ask the host again.
     if (active.phase === "committed_local") {
       if (!hasRetryableRewindWork(active.state)) {
@@ -775,11 +818,13 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     recoverPreviewLoading,
     setRecoverPreviewRevision,
     canReplayRecovery,
+    expiredRecovery,
     committedContinueOnly,
     replacesUnsentComposer,
     confirmWillSend,
     hasUnfinishedRewind,
     canDiscardRecovery,
+    bannerKind,
     showUnfinishedBanner,
     recoverError,
     setRecoverError,

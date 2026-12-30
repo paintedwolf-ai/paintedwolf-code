@@ -6,9 +6,15 @@ import type { Message, Project, RewindSessionResponse } from "../../api/types.ts
 import {
   clearUnfinishedRewind,
   resetUnfinishedRewindsForTests,
+  syncUnfinishedRewindsFromSnapshot,
   unfinishedRewindForSession,
 } from "../../chat/recovery/session-recovery.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import {
+  getAppStateSnapshot,
+  resetAppStateSnapshotForTests,
+  setAppStateSnapshot,
+} from "../../store/app-state-snapshot.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -156,6 +162,7 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
   afterEach(() => {
     setLycaonClientForTest(null);
     resetUnfinishedRewindsForTests();
+    resetAppStateSnapshotForTests();
     sharedHook.failSharedMutation = false;
     sharedHook.failSharedClear = false;
   });
@@ -1606,6 +1613,251 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       expect(rewindCalls).toHaveLength(1);
       expect(sendWithStreamFollow).toHaveBeenCalledTimes(1);
       expect(recoveryApi.recoverTarget()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("persists unfinished rewind without message text, reloads <24h as non-running pending_host banner, replays same operation_id, and clears on complete/discard/delete", async () => {
+    const sessionId = "sess-persist-fresh";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-pf", "SECRET_PROMPT_TEXT")], 0);
+    flush();
+
+    const rewindCalls: Array<{ operation_id: string; message_id: string; plan_digest: string }> = [];
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-pf", files: [], issues: [], truncated_message_count: 1 } as never)),
+        rewindSession: vi.fn(async (_sid: string, req: { operation_id: string; message_id: string; plan_digest: string }) => {
+          rewindCalls.push(req);
+          if (rewindCalls.length === 1) throw new TypeError("Failed to fetch");
+          return rewindResponse([], "SECRET_PROMPT_TEXT");
+        }),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      recoveryApi.recovery.onRewind("m-pf", "SECRET_PROMPT_TEXT");
+      await vi.waitFor(() => expect(recoveryApi.recoverPreview()?.plan_digest).toBe("digest-pf"));
+      const originalOpId = recoveryApi.recoverTarget()!.operationId;
+
+      await recoveryApi.confirmRecovery();
+      flush();
+
+      // Persisted snapshot stores metadata without message text.
+      const persisted = getAppStateSnapshot().unfinishedRewinds?.[sessionId];
+      expect(persisted).toBeDefined();
+      expect(persisted?.operationId).toBe(originalOpId);
+      expect(persisted?.messageId).toBe("m-pf");
+      expect(persisted?.planDigest).toBe("digest-pf");
+      expect(typeof persisted?.savedAt).toBe("number");
+      expect("text" in (persisted ?? {})).toBe(false);
+      expect(JSON.stringify(persisted)).not.toContain("SECRET_PROMPT_TEXT");
+
+      // Simulate app reload within 24h: never running, dialog closed, banner shown.
+      resetUnfinishedRewindsForTests();
+      syncUnfinishedRewindsFromSnapshot(persisted!.savedAt + 60_000);
+      flush();
+
+      const reloaded = unfinishedRewindForSession(sessionId);
+      expect(reloaded?.phase).toBe("pending_host");
+      expect(reloaded?.running).toBe(false);
+      expect(reloaded?.dialogOpen).toBe(false);
+      expect(reloaded?.target.operationId).toBe(originalOpId);
+      expect(reloaded?.target.text).toBe("");
+      expect(recoveryApi.recoverTarget()).toBeNull();
+      expect(recoveryApi.showUnfinishedBanner()).toBe(true);
+      expect(recoveryApi.bannerKind()).toBe("unfinished");
+
+      // Opening and confirming replays the same operation_id and restores text from host response.
+      recoveryApi.reopenRecovery();
+      flush();
+      await recoveryApi.confirmRecovery();
+      flush();
+
+      expect(rewindCalls).toHaveLength(2);
+      expect(rewindCalls[1]).toMatchObject({
+        operation_id: originalOpId,
+        message_id: "m-pf",
+        plan_digest: "digest-pf",
+      });
+      expect(composerDraftForSession(sessionId)).toBe("SECRET_PROMPT_TEXT");
+      expect(getAppStateSnapshot().unfinishedRewinds?.[sessionId]).toBeUndefined();
+
+      // Also verify discard and chat delete clear the persisted entry.
+      setAppStateSnapshot({
+        ...getAppStateSnapshot(),
+        unfinishedRewinds: {
+          "s-disc": {
+            projectId: PROJECT.id,
+            sessionId: "s-disc",
+            action: "rewind",
+            messageId: "m-d1",
+            operationId: "op-d1",
+            planDigest: "dg-1",
+            savedAt: Date.now(),
+          },
+          "s-del": {
+            projectId: PROJECT.id,
+            sessionId: "s-del",
+            action: "rewind",
+            messageId: "m-d2",
+            operationId: "op-d2",
+            planDigest: "dg-2",
+            savedAt: Date.now(),
+          },
+        },
+      });
+      syncUnfinishedRewindsFromSnapshot();
+      clearUnfinishedRewind("s-del");
+      expect(getAppStateSnapshot().unfinishedRewinds?.["s-del"]).toBeUndefined();
+      expect(getAppStateSnapshot().unfinishedRewinds?.["s-disc"]).toBeDefined();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not send rewindSession after reload when persisted record is >=24h old and reloads the chat instead", async () => {
+    const sessionId = "sess-persist-expired";
+    const appStore = createAppStore();
+    const now = 1_800_000_000_000;
+    const savedAt = now - 25 * 60 * 60 * 1000;
+
+    const rewindSession = vi.fn();
+    const listSessionMessages = vi.fn(async () => []);
+    setLycaonClientForTest(stubClient({ rewindSession, listSessionMessages }));
+
+    setAppStateSnapshot({
+      ...getAppStateSnapshot(),
+      unfinishedRewinds: {
+        [sessionId]: {
+          projectId: PROJECT.id,
+          sessionId,
+          action: "rewind",
+          messageId: "m-old",
+          operationId: "op-old",
+          planDigest: "digest-old",
+          savedAt,
+        },
+      },
+    });
+    syncUnfinishedRewindsFromSnapshot(now);
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      flush();
+      expect(unfinishedRewindForSession(sessionId)?.phase).toBe("expired_after_reload");
+      expect(unfinishedRewindForSession(sessionId)?.running).toBe(false);
+      expect(recoveryApi.recoverTarget()).toBeNull();
+      expect(recoveryApi.expiredRecovery()).toBe(true);
+      expect(recoveryApi.bannerKind()).toBe("expired");
+
+      recoveryApi.reopenRecovery();
+      flush();
+      await recoveryApi.confirmRecovery();
+      flush();
+
+      expect(rewindSession).not.toHaveBeenCalled();
+      expect(listSessionMessages).toHaveBeenCalledWith(sessionId);
+      expect(unfinishedRewindForSession(sessionId)).toBeNull();
+      expect(getAppStateSnapshot().unfinishedRewinds?.[sessionId]).toBeUndefined();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reports running bannerKind (not unfinished) on the ordinary running path of rewind-and-retry", async () => {
+    const sessionId = "sess-ordinary-running";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-ord", "Ordinary ask")], 0);
+    flush();
+
+    let resolvePreview!: (value: unknown) => void;
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(() => new Promise((resolve) => { resolvePreview = resolve; })) as never,
+        rewindSession: vi.fn(async () => rewindResponse([], "Ordinary ask")),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      const run = recoveryApi.rewindAndRetryLastAsk()!();
+      await vi.waitFor(() => expect(resolvePreview).toBeDefined());
+      flush();
+
+      expect(recoveryApi.recoverBusy()).toBe(true);
+      expect(recoveryApi.recoverTarget()).toBeNull();
+      expect(recoveryApi.bannerKind()).toBe("running");
+
+      resolvePreview({ plan_digest: "digest-ord", files: [], issues: [], truncated_message_count: 1 });
+      await run;
+      flush();
+
+      expect(recoveryApi.bannerKind()).toBe("none");
     } finally {
       dispose();
     }

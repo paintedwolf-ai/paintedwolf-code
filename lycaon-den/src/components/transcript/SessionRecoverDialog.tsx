@@ -35,6 +35,8 @@ type Props = {
   stopsLive?: boolean;
   /** True when the host rewind already committed and only local restoration remains. */
   committed?: boolean;
+  /** True when a persisted rewind is older than 24h after reload and must only reload the chat. */
+  expired?: boolean;
   /** True when committed restoration has only permanently unavailable parts left. */
   continueOnly?: boolean;
   /** True when unsent composer text or attachments will be replaced by the restored ask. */
@@ -126,14 +128,16 @@ export function SessionRecoverDialog(props: Props) {
               </Show>
               <Show when={props.canDiscard && !props.busy && props.onDiscard}>
                 <p class="den-dialog__hint">
-                  {props.committed
-                    ? "Discarding drops the unfinished local restore; the rewound message will not be restored to the composer."
-                    : "Discarding abandons this pending rewind; the host may have already removed the turn."}
+                  {props.expired
+                    ? "Discarding clears this reminder without reloading the chat."
+                    : props.committed
+                      ? "Discarding drops the unfinished local restore; the rewound message will not be restored to the composer."
+                      : "Discarding abandons this pending rewind; the host may have already removed the turn."}
                 </p>
               </Show>
               </Scrollport>
               <footer class="den-dialog__footer">
-                <Show when={props.onRefresh && !props.committed}>
+                <Show when={props.onRefresh && !props.committed && !props.expired}>
                   <DenButton variant="ghost" disabled={props.busy || props.previewLoading} onClick={() => props.onRefresh?.()}>
                     Refresh preview
                   </DenButton>
@@ -162,6 +166,7 @@ export function SessionRecoverDialog(props: Props) {
                   disabled={
                     props.busy ||
                     (!props.committed &&
+                      !props.expired &&
                       (props.stopsLive ||
                         props.previewLoading ||
                         (!props.canReplay &&
@@ -172,13 +177,15 @@ export function SessionRecoverDialog(props: Props) {
                 >
                   {props.busy
                     ? copy.busy
-                    : props.committed
-                      ? props.continueOnly
-                        ? "Continue"
-                        : "Retry restore"
-                      : props.confirmWillSend
-                        ? "Rewind and retry"
-                        : copy.confirm}
+                    : props.expired
+                      ? "Reload chat"
+                      : props.committed
+                        ? props.continueOnly
+                          ? "Continue"
+                          : "Retry restore"
+                        : props.confirmWillSend
+                          ? "Rewind and retry"
+                          : copy.confirm}
                 </DenButton>
               </footer>
             </div>
