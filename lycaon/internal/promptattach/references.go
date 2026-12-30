@@ -181,34 +181,21 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
-	display := rel
-	if start := ref.StartLine; start >= 1 {
-		end := ref.EndLine
-		if end < start {
-			end = start
-		}
-		if end == start {
-			display = fmt.Sprintf("%s:%d", rel, start)
-		} else {
-			display = fmt.Sprintf("%s:%d-%d", rel, start, end)
-		}
-	}
-	hint := PathFileHintPrefix + display + "]"
+	rel, partPath := referencePaths(rel, location.Path)
+	access := ForwardedAttachment{Kind: ForwardedPathFile, Path: partPath, StartLine: ref.StartLine, EndLine: ref.EndLine}
 	name := path.Base(rel)
 	if name == "." || name == "/" || name == "" {
 		name = rel
 	}
 	location.EntryKind = api.NavigationEntryKindFile
-	partPath := replayableDisplayPath(rel, location.Path)
 
 	// If the file is an image, load it for visual perception.
 	if deps.ReadImage != nil {
 		if imgBytes, mime, imgErr := deps.ReadImage(strings.TrimSpace(ref.ProjectID), strings.TrimSpace(ref.RootID), rawPath); imgErr == nil && len(imgBytes) > 0 {
-			hint := PathImageHintPrefix + display + "]"
+			access.MIME = mime
 			part := FramedPart{
 				SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{location}},
-				Fence:         FormatFence(name, mime, hint, false),
+				Fence:         FormatFence(name, mime, access.Hint(), false),
 				Source:        rel,
 				MediaType:     mime,
 				Path:          partPath,
@@ -221,6 +208,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		}
 	}
 
+	hint := access.Hint()
 	part := FramedPart{
 		SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{location}},
 		Fence:         FormatFence(name, "text/plain", hint, false),
@@ -428,7 +416,7 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	rel, partPath := referencePaths(rel, location.Path)
 	name := path.Base(rel)
 	if name == "." || name == "/" || name == "" {
 		name = rel
@@ -436,30 +424,23 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 	location.EntryKind = api.NavigationEntryKindFolder
 	return FramedPart{
 		SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{location}},
-		Fence:         FormatFence(name, "text/plain", PathFolderHintPrefix+rel+"]", false),
+		Fence:         FormatFence(name, "text/plain", ForwardedAttachment{Kind: ForwardedPathFolder, Path: partPath}.Hint(), false),
 		Source:        rel,
 		MediaType:     "text/plain",
-		Path:          replayableDisplayPath(rel, location.Path),
+		Path:          partPath,
 		RootID:        location.RootID,
 		ReferenceKind: api.MessageReferenceKindPathFolder,
 	}, nil
 }
 
-// replayableDisplayPath keeps the display-locator contract (bare on the active
-// root, @label-qualified on secondary roots) while prefixing an unqualified
-// active-root literal @-path with "./" so replaying FramedPart.Path through
-// ResolveAbs never confuses it with @label/ syntax.
-func replayableDisplayPath(displayRel, locationPath string) string {
-	loc := locationPath
-	if strings.TrimSpace(loc) != "" {
-		loc = path.Clean(strings.ReplaceAll(loc, "\\", "/"))
-	} else {
-		loc = ""
+// Keep the unadorned source name separate from the locator shared by
+// the model, the transcript and replay. Only a literal leading @ needs ./.
+func referencePaths(display, location string) (string, string) {
+	source := path.Clean(filepath.ToSlash(display))
+	if strings.HasPrefix(source, "@") && source == path.Clean(filepath.ToSlash(location)) {
+		return source, "./" + source
 	}
-	if strings.HasPrefix(displayRel, "@") && displayRel == loc {
-		return "./" + displayRel
-	}
-	return displayRel
+	return source, source
 }
 
 func ingestArtifactRef(deps ReferenceDeps, i int, ref api.PromptReferenceArtifactPart) (string, error) {
