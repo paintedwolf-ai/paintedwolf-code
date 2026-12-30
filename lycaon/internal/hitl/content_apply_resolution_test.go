@@ -2,6 +2,7 @@ package hitl_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -114,9 +115,14 @@ func TestManagerContentApplyCommitsHostComposedBytes(t *testing.T) {
 
 			assertCheckpointEvent(t, ch, resp.CheckpointID, tc.wantStatus)
 
-			decisions := eventsByAction(sessionEvents(t, sqlDB, sessionID), authzcontext.EventActionApprovalDecision)
-			if len(decisions) != 1 || decisions[0].Outcome != tc.wantOutcome || decisions[0].ResolvedBy != authzcontext.ResolvedByHuman {
-				t.Fatalf("approval_decision rows = %+v, want outcome=%q resolved_by=%q", decisions, tc.wantOutcome, authzcontext.ResolvedByHuman)
+			decisions := eventsByAction(sessionEvents(t, sqlDB, sessionID), authzcontext.EventActionContentApplyResolved)
+			if len(decisions) != 1 || decisions[0].Outcome != tc.wantOutcome || decisions[0].ResolvedBy != authzcontext.ResolvedByHuman || decisions[0].ResolverPersonID == "" {
+				t.Fatalf("content_apply_resolved rows = %+v, want outcome=%q resolved_by=%q with resolver person", decisions, tc.wantOutcome, authzcontext.ResolvedByHuman)
+			}
+			var detail authzcontext.EventDetail
+			testutil.FailErr(t, "decode content_apply_resolved detail", json.Unmarshal([]byte(decisions[0].DetailJSON), &detail))
+			if detail.ContentDecision != string(req.Decision) {
+				t.Fatalf("content_apply_resolved content_decision = %q, want %q", detail.ContentDecision, req.Decision)
 			}
 
 			// Matching replay returns the committed response without recording a second decision.
@@ -125,7 +131,7 @@ func TestManagerContentApplyCommitsHostComposedBytes(t *testing.T) {
 			if replayed.Status != tc.wantStatus || replayed.ContentResult == nil || replayed.ContentResult.FinalAfter != tc.wantFinal {
 				t.Fatalf("replayed response = %+v", replayed)
 			}
-			if again := eventsByAction(sessionEvents(t, sqlDB, sessionID), authzcontext.EventActionApprovalDecision); len(again) != 1 {
+			if again := eventsByAction(sessionEvents(t, sqlDB, sessionID), authzcontext.EventActionContentApplyResolved); len(again) != 1 {
 				t.Fatalf("replay appended extra ledger decision: %+v", again)
 			}
 
