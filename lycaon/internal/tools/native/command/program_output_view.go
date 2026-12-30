@@ -150,7 +150,7 @@ type trackedInputReader struct {
 func (r *trackedInputReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
 	if n > 0 && r.run != nil && r.path != "" {
-		r.run.noteInputRedirectRead(r.tracker, r.path)
+		r.run.recordReadPath(context.Background(), r.tracker, r.path)
 	}
 	return n, err
 }

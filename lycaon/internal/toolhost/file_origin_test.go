@@ -504,6 +504,29 @@ func (unreadableOrigins) EvidenceVersion(context.Context, string) (evidence.Cust
 	return evidence.CustodyVersion{}, errOriginsUnreadable
 }
 
+func TestFilesOfUnreadableOriginCanStillBeRead(t *testing.T) {
+	f := originFixture(t)
+	spy := &provenanceCapture{ProgramProvenance: unreadableOrigins{f.Runtime.Provenance}}
+	f.Runtime.Provenance = spy
+	for _, tc := range []struct {
+		script, want string
+		outside      bool
+	}{
+		{"cat local.txt", "words of local.txt\n", true},
+		{"cat < page.txt | cat", "words of page.txt\n", true},
+		{"printf local", "local", false},
+	} {
+		spy.staged = nil
+		out := callComposedProgram(t, f, tc.script)
+		if out.Status != 0 || out.Stdout != tc.want {
+			t.Fatalf("%s: status %d stdout %q stderr %q", tc.script, out.Status, out.Stdout, out.Stderr)
+		}
+		if len(spy.staged) != 1 || spy.staged[0].UntrustedContent != tc.outside || len(spy.staged[0].ObservedURLs) != 0 {
+			t.Fatalf("%s: recorded %+v, want outside=%t without a known address", tc.script, spy.staged, tc.outside)
+		}
+	}
+}
+
 // Without the origin of the source, no file appears or changes, and the agent
 // reads why.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {

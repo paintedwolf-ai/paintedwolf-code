@@ -216,10 +216,7 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 // admission and accepted-draft preparation. Capture then owns the actual streams.
 func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	tracker := d.run.beginOpTracker()
-	ctx, err = d.run.observeSources(ctx, tracker)
-	if err != nil {
-		return ownerFailure(err), err
-	}
+	ctx = d.run.observeSources(ctx, tracker)
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
