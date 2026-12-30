@@ -109,10 +109,10 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	// - records.observations carries the real untrusted INTEGER NOT NULL marker;
 	// - records.system_info carries ordinary TEXT/INTEGER visible columns.
 	cases := map[string]string{
-		"nullable untrusted INTEGER marker":         replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted INTEGER"),
+		"nullable untrusted INTEGER marker":          replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted INTEGER"),
 		"non-integer untrusted TEXT NOT NULL marker": replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted TEXT NOT NULL"),
-		"visible BLOB column":                       replaceOnce(t, baseDDL, "os_version TEXT NOT NULL", "os_version BLOB NOT NULL"),
-		"visible REAL column":                       replaceOnce(t, baseDDL, "cpu_count INTEGER NOT NULL", "cpu_count REAL NOT NULL"),
+		"visible BLOB column":                        replaceOnce(t, baseDDL, "os_version TEXT NOT NULL", "os_version BLOB NOT NULL"),
+		"visible REAL column":                        replaceOnce(t, baseDDL, "cpu_count INTEGER NOT NULL", "cpu_count REAL NOT NULL"),
 	}
 	for name, ddl := range cases {
 		t.Run(name, func(t *testing.T) {
