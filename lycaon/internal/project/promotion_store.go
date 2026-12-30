@@ -426,7 +426,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 	advance()
 	lock.changes.Add(1)
 	if root.Variable != "" && root.Variable != promotedVariable {
-		r.recordRetiredVariable(projectID, root.Variable)
+		r.retired.record(projectID, root.Variable)
 	}
 	return p, after, nil
 }

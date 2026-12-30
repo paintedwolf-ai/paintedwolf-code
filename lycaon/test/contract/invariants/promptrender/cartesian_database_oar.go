@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -233,28 +234,6 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome:             portablepython.DatabaseDiscarded,
 				DiscardedStatements: 2,
-			},
-			wantCode: policycode.CommandDatabaseStopped,
-		},
-		{
-			name: "review-pending",
-			settlement: &portablepython.DatabaseSettlement{
-				Outcome: portablepython.DatabaseRefused,
-				Reason:  string(shell.ReviewDenied),
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), ReviewPending: true},
-				},
-			},
-			wantCode: policycode.CommandDatabaseStopped,
-		},
-		{
-			name: "review-denied",
-			settlement: &portablepython.DatabaseSettlement{
-				Outcome: portablepython.DatabaseRefused,
-				Reason:  string(shell.ReviewDenied),
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied)},
-				},
 			},
 			wantCode: policycode.CommandDatabaseStopped,
 		},

@@ -121,7 +121,7 @@ func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (works
 		return workspace.Inventory{}, workspace.Unreadable(errNameHistory)
 	}
 	inv := workspace.Inventory{
-		Retired: r.retiredVariables(p.ID), Scope: d.scope, Generation: int64(p.RootsGeneration),
+		Retired: r.retired.forProject(p.ID), Scope: d.scope, Generation: int64(p.RootsGeneration),
 		Namespace: names.namespace, Changes: names.changes,
 	}
 	for i, root := range p.Roots {
@@ -146,7 +146,7 @@ func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (works
 // assignmentReserved lists the variables a new or renamed folder may not take.
 // The caller holds the project's folder lock.
 func (r *SQLRegistry) assignmentReserved(id string) map[string]struct{} {
-	return r.databases.reserved(id, r.retiredVariables(id))
+	return r.databases.reserved(id, r.retired.forProject(id))
 }
 
 // RestoreDatabaseSessions reloads the names chats use for their databases.
@@ -165,7 +165,7 @@ func (r *SQLRegistry) DatabaseProject(session string) (string, bool) {
 // changes, so no change can take a name a chat already uses. The caller holds
 // the project's folder lock.
 func (r *SQLRegistry) nameChats(p *Project) {
-	inv := workspace.Inventory{Retired: r.retiredVariables(p.ID)}
+	inv := workspace.Inventory{Retired: r.retired.forProject(p.ID)}
 	for _, root := range p.Roots {
 		inv.Roots = append(inv.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
 	}
