@@ -28,7 +28,7 @@ func (r *TaskReads) ListPendingOutcomesForParent(ctx context.Context, projectID,
 	}
 	ids, err := r.store.queries.ListPendingWorkerOutcomeIDsByParent(ctx, db.ListPendingWorkerOutcomeIDsByParentParams{
 		ProjectID:       projectID,
-		ParentSessionID: db.NullString(parentSessionID),
+		ParentSessionID: parentSessionID,
 	})
 	if err != nil {
 		return nil, err

@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -405,7 +406,7 @@ func (s *SQLStore) amendResultTx(ctx context.Context, tx *sql.Tx, id string, ame
 // saveWorkspaceChangesTx ends what earlier results say about changes that only a workspace holds, now that
 // a round of it is recorded with a checkpoint, which holds everything in there.
 func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string) error {
-	name := workspaceName(workspaceRoot)
+	name := filepath.Base(filepath.Clean(workspaceRoot))
 	jobs, err := s.queries.WithTx(tx).ListWorkerJobsWithChangesInWorkspace(ctx, name)
 	if err != nil {
 		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
