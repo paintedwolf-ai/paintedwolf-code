@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -109,6 +111,12 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 	})
 }
 
+type wasmCompileFlight struct {
+	done     chan struct{}
+	compiled wazero.CompiledModule
+	err      error
+}
+
 // WazeroRuntime caches each requested module variant and creates a fresh guest per execution.
 type WazeroRuntime struct {
 	backend             BackendKind
@@ -116,6 +124,9 @@ type WazeroRuntime struct {
 	wasmBytes           []byte
 	compiled            wazero.CompiledModule
 	compileSem          chan struct{}
+	compileCtx          context.Context
+	compileCancel       context.CancelFunc
+	compileFlights      [2]*wasmCompileFlight
 	slotMu              sync.Mutex
 	mu                  sync.Mutex
 	drain               sync.WaitGroup
@@ -204,11 +215,15 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		_, _ = CleanOrphanedScratchDirs(cfg.ScratchRoot)
 	}
 
+	compileCtx, compileCancel := context.WithCancel(context.Background())
+
 	return &WazeroRuntime{
 		active:              make(map[*StopLatch]struct{}),
 		closing:             make(chan struct{}),
 		closeDone:           make(chan struct{}),
 		compileSem:          make(chan struct{}, 1),
+		compileCtx:          compileCtx,
+		compileCancel:       compileCancel,
 		backend:             backend,
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
@@ -226,16 +241,23 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}, nil
 }
 
-func (r *WazeroRuntime) compiledSlot(metered bool) wazero.CompiledModule {
-	r.slotMu.Lock()
-	defer r.slotMu.Unlock()
+func (r *WazeroRuntime) compiledSlotLocked(metered bool) wazero.CompiledModule {
 	if metered {
 		return r.compiledMetered
 	}
 	return r.compiled
 }
 
-func (r *WazeroRuntime) acquireCompile(ctx context.Context) (func(), error) {
+func compileVariantIndex(metered bool) int {
+	if metered {
+		return 1
+	}
+	return 0
+}
+
+// Compile one variant at a time on the runtime's own lifetime so a caller that
+// leaves only stops waiting and a completed module is kept for later callers.
+func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero.CompiledModule, error) {
 	select {
 	case <-r.closing:
 		return nil, ErrRuntimeClosed
@@ -244,117 +266,123 @@ func (r *WazeroRuntime) acquireCompile(ctx context.Context) (func(), error) {
 	if ctx.Err() != nil {
 		return nil, nil
 	}
+	idx := compileVariantIndex(metered)
+	r.slotMu.Lock()
+	if cached := r.compiledSlotLocked(metered); cached != nil {
+		r.slotMu.Unlock()
+		return cached, nil
+	}
+	flight := r.compileFlights[idx]
+	if flight == nil {
+		flight = &wasmCompileFlight{done: make(chan struct{})}
+		r.compileFlights[idx] = flight
+		r.drain.Add(1)
+		go r.runCompileFlight(flight, idx, metered)
+	}
+	r.slotMu.Unlock()
+
 	select {
 	case <-r.closing:
 		return nil, ErrRuntimeClosed
 	case <-ctx.Done():
 		return nil, nil
-	case r.compileSem <- struct{}{}:
-		return func() { <-r.compileSem }, nil
+	case <-flight.done:
+		return flight.compiled, flight.err
 	}
 }
 
-// Compile one variant at a time to bound peak memory.
-func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero.CompiledModule, error) {
-	if cached := r.compiledSlot(metered); cached != nil {
-		select {
-		case <-r.closing:
-			return nil, ErrRuntimeClosed
-		default:
+func (r *WazeroRuntime) runCompileFlight(flight *wasmCompileFlight, idx int, metered bool) {
+	var (
+		compiled   wazero.CompiledModule
+		compileErr error
+	)
+	defer r.drain.Done()
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.Error("wasm module compilation panicked", "panic", rec, "stack", string(debug.Stack()))
+			compiled = nil
+			compileErr = fmt.Errorf("compile wasm module panicked: %v", rec)
 		}
-		if ctx.Err() != nil {
-			return nil, nil
+		r.slotMu.Lock()
+		if compileErr == nil && compiled != nil {
+			if metered {
+				r.compiledMetered = compiled
+			} else {
+				r.compiled = compiled
+			}
 		}
-		return cached, nil
-	}
-	release, err := r.acquireCompile(ctx)
-	if err != nil || release == nil {
-		return nil, err
-	}
+		flight.compiled = compiled
+		flight.err = compileErr
+		if r.compileFlights[idx] == flight {
+			r.compileFlights[idx] = nil
+		}
+		close(flight.done)
+		r.slotMu.Unlock()
+	}()
+
 	select {
 	case <-r.closing:
-		release()
-		return nil, ErrRuntimeClosed
+		compileErr = ErrRuntimeClosed
+		return
+	case r.compileSem <- struct{}{}:
+		defer func() { <-r.compileSem }()
+	}
+
+	select {
+	case <-r.closing:
+		compileErr = ErrRuntimeClosed
+		return
 	default:
 	}
-	if ctx.Err() != nil {
-		release()
-		return nil, nil
+
+	r.slotMu.Lock()
+	cached := r.compiledSlotLocked(metered)
+	r.slotMu.Unlock()
+	if cached != nil {
+		compiled = cached
+		return
 	}
-	if cached := r.compiledSlot(metered); cached != nil {
-		release()
-		return cached, nil
-	}
+
 	raw := r.wasmBytes
 	if metered {
 		instrumented, err := InstrumentWasmFuel(raw)
 		if err != nil {
-			release()
-			return nil, err
+			compileErr = err
+			return
 		}
 		raw = instrumented
 	}
-	if ctx.Err() != nil {
-		release()
-		return nil, nil
-	}
-	type compileResult struct {
-		compiled wazero.CompiledModule
-		err      error
-	}
-	compileDone := make(chan compileResult, 1)
-	r.drain.Add(1)
-	go func() {
-		defer r.drain.Done()
-		defer release()
-		compiled, cerr := r.rt.CompileModule(ctx, raw)
-		if cerr != nil {
-			compileDone <- compileResult{err: cerr}
-			return
-		}
-		if !slices.Equal(compiledImports(compiled), r.imports) {
-			_ = compiled.Close(context.WithoutCancel(ctx))
-			compileDone <- compileResult{err: errors.New("compiled wasm imports differ from audited module")}
-			return
-		}
-		if ctx.Err() != nil {
-			_ = compiled.Close(context.WithoutCancel(ctx))
-			compileDone <- compileResult{err: ctx.Err()}
-			return
-		}
-		select {
-		case <-r.closing:
-			_ = compiled.Close(context.WithoutCancel(ctx))
-			compileDone <- compileResult{err: ErrRuntimeClosed}
-			return
-		default:
-		}
-		r.slotMu.Lock()
-		if metered {
-			r.compiledMetered = compiled
-		} else {
-			r.compiled = compiled
-		}
-		r.slotMu.Unlock()
-		compileDone <- compileResult{compiled: compiled}
-	}()
+
 	select {
 	case <-r.closing:
-		return nil, ErrRuntimeClosed
-	case <-ctx.Done():
-		return nil, nil
-	case res := <-compileDone:
-		if res.err != nil {
-			if errors.Is(res.err, ErrRuntimeClosed) {
-				return nil, ErrRuntimeClosed
-			}
-			if ctx.Err() != nil && errors.Is(res.err, ctx.Err()) {
-				return nil, nil
-			}
-			return nil, fmt.Errorf("compile wasm module: %w", res.err)
-		}
-		return res.compiled, nil
+		compileErr = ErrRuntimeClosed
+		return
+	default:
 	}
+
+	mod, err := r.rt.CompileModule(r.compileCtx, raw)
+	if err != nil {
+		select {
+		case <-r.closing:
+			compileErr = ErrRuntimeClosed
+		default:
+			compileErr = fmt.Errorf("compile wasm module: %w", err)
+		}
+		return
+	}
+	if !slices.Equal(compiledImports(mod), r.imports) {
+		_ = mod.Close(context.Background())
+		compileErr = errors.New("compiled wasm imports differ from audited module")
+		return
+	}
+	select {
+	case <-r.closing:
+		_ = mod.Close(context.Background())
+		compileErr = ErrRuntimeClosed
+		return
+	default:
+	}
+	compiled = mod
 }
 
 // Prepare compiles and caches the shared module variant without guest time limits.

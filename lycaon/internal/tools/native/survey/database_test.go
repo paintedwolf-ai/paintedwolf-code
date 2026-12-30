@@ -440,4 +440,34 @@ func TestDatabaseReadPreservesFixedLimitAndCallerCancel(t *testing.T) {
 			t.Fatalf("Read after caller cancel = (%q, %v), want (nil, context.Canceled)", got, err)
 		}
 	})
+
+	t.Run("verifyPinned_returns_revoked_when_pinned_file_grew", func(t *testing.T) {
+		grew := false
+		view := &DatabaseView{
+			Root:     tc.Source.Roots[0],
+			Tools:    tc,
+			Scope:    scope,
+			Boundary: boundary,
+			Memory:   m,
+			Capture: func(_ context.Context, _ string) (string, func(), error) {
+				if grew {
+					return strings.Repeat("x", graph.MaxFileBytes+1), func() {}, nil
+				}
+				return "x = 1\n", func() {}, nil
+			},
+		}
+		defer view.Close()
+
+		files, err := view.Files(t.Context())
+		testutil.FailErr(t, "initial files", err)
+		if len(files) != 1 {
+			t.Fatalf("files = %v, want 1", files)
+		}
+		pinned := view.files[files[0].Path]
+		grew = true
+		err = view.verifyPinned(t.Context(), files[0].Path, pinned)
+		if !errors.Is(err, graph.ErrRevoked) || errors.Is(err, graph.ErrLimit) {
+			t.Fatalf("verifyPinned after file grew = %v, want graph.ErrRevoked", err)
+		}
+	})
 }

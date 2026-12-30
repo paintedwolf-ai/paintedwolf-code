@@ -513,12 +513,6 @@ func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	draft := v.draftsAtPin[f.Path]
 	fresh, err := v.capture(ctx, f.Path, draft)
 	if err != nil {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, errCapturedFileTooLarge) {
-			return nil, graph.ErrRevoked
-		}
 		return nil, classifyViewError(ctx, err)
 	}
 	defer fresh.close()

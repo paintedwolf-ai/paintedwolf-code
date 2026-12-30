@@ -376,6 +376,8 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 // guest execution timeout so a hanging Prepare always ends.
 const runtimePrepareTimeout = 5 * time.Minute
 
+var errRuntimePrepareTimedOut = errors.New("runtime preparation timed out")
+
 type runtimePreparer interface {
 	Prepare(ctx context.Context, metered bool) error
 }
@@ -384,7 +386,7 @@ func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonr
 	if stopLatch == nil || !stopLatch.Stopped() {
 		if p, ok := s.runtime.(runtimePreparer); ok {
 			prepCtx, cancelPrep := context.WithCancelCause(ctx)
-			prepCtx, stopPrepBudget := limitRunTimeWithStop(prepCtx, s.workClock, runtimePrepareTimeout, cancelPrep)
+			prepCtx, stopPrepBudget := limitRunTimeWithCause(prepCtx, s.workClock, runtimePrepareTimeout, cancelPrep, errRuntimePrepareTimedOut)
 			err := p.Prepare(prepCtx, limits.MaxGuestWork > 0)
 			stopPrepBudget()
 			prepErr := prepCtx.Err()
@@ -409,11 +411,11 @@ func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonr
 // limitRunTime ends ctx once the program has run for limit. Time waiting for a
 // person to answer an approval does not count.
 func limitRunTime(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) context.Context {
-	limited, _ := limitRunTimeWithStop(ctx, clock, limit, end)
+	limited, _ := limitRunTimeWithCause(ctx, clock, limit, end, context.DeadlineExceeded)
 	return limited
 }
 
-func limitRunTimeWithStop(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) (context.Context, func()) {
+func limitRunTimeWithCause(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc, cause error) (context.Context, func()) {
 	budget := hitl.NewWorkBudget(clock, limit)
 	stopCh := make(chan struct{})
 	var stopOnce sync.Once
@@ -430,7 +432,7 @@ func limitRunTimeWithStop(ctx context.Context, clock hitl.WorkClock, limit time.
 			select {
 			case <-stopCh:
 			default:
-				end(context.DeadlineExceeded)
+				end(cause)
 			}
 		case <-stopCh:
 		case <-ctx.Done():
