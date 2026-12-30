@@ -594,7 +594,7 @@ func (f *boundWorkerFixture) open(t *testing.T, childSessionID, jobID, workerID 
 	}
 	readers := &recordrelations.Readers{}
 	f.host.recordReaders().bindCoordination(t.Context(), tctx, readers)
-	reach, ok := f.boundary.RecordsReach(t.Context(), childSessionID, recordsWorkerProfile().ID, nil, nil, recordaccess.Topology(tctx))
+	reach, ok := f.boundary.ProfileRecordsReach(t.Context(), childSessionID, recordsWorkerProfile().ID, recordaccess.Topology(tctx))
 	if !ok {
 		t.Fatalf("RecordsReach returned ok=false for %s", childSessionID)
 	}

@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-
 	"errors"
 	"slices"
 	"testing"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
-	base := ToolProfile{ID: "worker_base", RecordWriteOperations: []string{"workers.start", "path_reservations.reserve", "path_reservations.release", "deliveries.insert", "shared_findings.insert"}}
+	base := ToolProfile{ID: "worker_base", RecordWriteOperations: []string{"workers.insert", "path_reservations.reserve", "path_reservations.release", "deliveries.insert", "shared_findings.insert"}}
 	// Fixture catalog declaring ReleasedTools directly on WriteOperation (no hand list):
 	// path_reservations, deliveries, workers, and shared_findings.
 	catalog := append(slices.Clone(recordrelations.All()),
@@ -36,23 +35,14 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 				},
 			},
 		},
-		recordrelations.Relation{
-			Name: "workers",
-			Kind: recordrelations.CoordinationKind,
-			Write: &recordrelations.WriteSpec{
-				Operations: []recordrelations.WriteOperation{
-					{ID: "workers.start", ReleasedTools: []string{"delegate_dispatch"}},
-				},
-			},
-		},
 	)
 
 	// Released denials expand handoff_* strictly against the frozen v1.0.2 inventory
 	// and joins to validated catalog operation IDs: removes path_reservations.* and
-	// workers.start while retaining deliveries.insert and shared_findings.insert.
+	// workers.insert while retaining deliveries.insert and shared_findings.insert.
 	denied, err := TranslateReleasedSelectors([]string{"delegate_dispatch", "delegate_status", "handoff_*"}, nil, catalog, toolcontract.Retired)
 	testutil.FailErr(t, "TranslateReleasedSelectors", err)
-	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.start"}
+	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.insert"}
 	if !slices.Equal(denied, wantDenied) {
 		t.Fatalf("denied operations = %v, want %v", denied, wantDenied)
 	}
@@ -71,8 +61,8 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 	}
 	if reach.WriteOperations["path_reservations.reserve"] ||
 		reach.WriteOperations["path_reservations.release"] ||
-		reach.WriteOperations["workers.start"] {
-		t.Fatal("released denials failed to withhold path_reservations.* and workers.start")
+		reach.WriteOperations["workers.insert"] {
+		t.Fatal("released denials failed to withhold path_reservations.* and workers.insert")
 	}
 	if !reach.WriteOperations["deliveries.insert"] ||
 		!reach.WriteOperations["shared_findings.insert"] {

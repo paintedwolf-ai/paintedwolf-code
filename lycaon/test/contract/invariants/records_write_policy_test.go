@@ -2,7 +2,6 @@ package invariants_test
 
 import (
 	"context"
-
 	"slices"
 	"testing"
 

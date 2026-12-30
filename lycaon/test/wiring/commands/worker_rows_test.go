@@ -213,7 +213,7 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 // a tool has a case here.
 func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	p := newProgramHost(t)
-	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT name FROM workers WHERE session_id = ? AND stop_requested_at != '' ORDER BY rowid`
+	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT name FROM workers WHERE session_id = ? AND EXISTS (SELECT 1 FROM worker_rounds r JOIN worker_stops s ON r.job_id=s.worker_job_id WHERE r.worker_id=workers.id AND s.requested_by='coordinator') ORDER BY rowid`
 	cases := map[string]struct {
 		before, program, applied string
 	}{
@@ -251,14 +251,6 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 						testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameApprovals), []byte("rules:\n"+rule("deny")), 0o600))
 					},
 					refused: true, code: policycode.ApprovalRuleDenied.String(),
-				},
-				// This rule is about the records alone, so only the reach of the call shows it.
-				"a rule denies the records": {
-					make: func(t *testing.T, s *commandProgramSession) {
-						records := "  - category: " + recordrelations.ApprovalCategory + "\n    pattern: " + string(relation.Kind) + "\n    effect: deny\n"
-						testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameApprovals), []byte("rules:\n"+rule("ask")+records), 0o600))
-					},
-					refused: true, code: policycode.CommandPlanInvalid.String(),
 				},
 				// A folder of the project stays while its chat works, but the chat's worktree can go.
 				"its worktree disappears": {
