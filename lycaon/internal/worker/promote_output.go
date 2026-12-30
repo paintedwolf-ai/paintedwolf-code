@@ -213,19 +213,18 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			return api.OverlayRejectOutcome{}, fmt.Errorf("persist rejected overlay tree: %w", err)
 		}
 	}
+	postCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil, nil)
+		if s.Coord != nil {
+			_ = s.Coord.ReleaseReservations(postCtx, sessionID, update.JobID)
+		}
 	}
 	s.clearReconcilePaths(sessionID)
 	for _, update := range updates {
 		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
 			out.CleanupPending = true
-		}
-	}
-	if s.Coord != nil {
-		_ = s.Coord.ReleaseReservations(ctx, sessionID, overlayID)
-		for _, childID := range out.Orphaned {
-			_ = s.Coord.ReleaseReservations(ctx, sessionID, childID)
 		}
 	}
 	sort.Strings(out.Orphaned)
