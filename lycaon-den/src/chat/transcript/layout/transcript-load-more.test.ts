@@ -408,11 +408,11 @@ describe("createTranscriptPaging", () => {
     let resolveA!: (page: { messages: ReturnType<typeof older>[]; turn_clocks: Record<string, never>; turn_loads: Record<string, never>; before_cursor?: string }) => void;
     let resolveB!: typeof resolveA;
     let callCount = 0;
-    const listSessionMessages = vi.fn().mockImplementation(async (_sid: string, opts?: { before_message_id?: string }) => {
+    const listSessionMessages = vi.fn().mockImplementation(async (_sid: string, opts?: { beforeMessageId?: string }) => {
       callCount += 1;
       if (callCount === 1) return new Promise((resolve) => { resolveA = resolve; });
       if (callCount === 2) return new Promise((resolve) => { resolveB = resolve; });
-      if (opts?.before_message_id === "old-20") {
+      if (opts?.beforeMessageId === "old-20") {
         return {
           messages: [older(10)],
           turn_clocks: {},
