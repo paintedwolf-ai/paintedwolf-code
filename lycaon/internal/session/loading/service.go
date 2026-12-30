@@ -65,7 +65,7 @@ type Service struct {
 	workflows        Workflow
 	workerQueue      Workers
 	skillBody        SkillBodyRenderer
-	hostFacts        func(context.Context, *api.Session) (prompts.HostFacts, error)
+	hostFacts        func(context.Context, *api.Session, string) (prompts.HostFacts, error)
 	screenText       func(context.Context, string, string) string
 	webSearchEnabled func() bool
 	events           *events.Publisher
@@ -77,7 +77,7 @@ func New(sessionStore Sessions, compactionStore Compaction, turnStore Turns, wor
 func (m *Service) SetWorkflow(workflow Workflow)         { m.workflows = workflow }
 func (m *Service) SetWorkers(workers Workers)            { m.workerQueue = workers }
 func (m *Service) SetPublisher(events *events.Publisher) { m.events = events }
-func (m *Service) SetHostFacts(hostFacts func(context.Context, *api.Session) (prompts.HostFacts, error)) {
+func (m *Service) SetHostFacts(hostFacts func(context.Context, *api.Session, string) (prompts.HostFacts, error)) {
 	m.hostFacts = hostFacts
 }
 

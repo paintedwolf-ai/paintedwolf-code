@@ -8,16 +8,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// TestReaderAllSixFamiliesDomainAndShadowing exercises all 6 declared Reader
+// TestReaderFamiliesDomainAndShadowing exercises every declared Reader
 // families over valid and out-of-domain members, enforces occurrence shadowing
 // rejection in prompts.Vars, enforces role applicability, and verifies stock
 // versus extension template vocabulary diagnostics.
-func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
+func TestReaderFamiliesDomainAndShadowing(t *testing.T) {
 	t.Parallel()
 	eff, err := extpacks.CatalogForConsumers()
 	contractcheck.FailErr(t, "load effective catalog", err)
@@ -96,6 +97,14 @@ func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
 			t.Fatal("can_run must reject out-of-domain command program")
 		}
 
+		// 7. can_read.{table} (nested bool)
+		validRelation := string(recordrelations.All()[0].Name)
+		canReadSrc := mustFamilySource(t, bindings, pub, prompts.ReaderFamilyCanRead.Pattern)
+		contractcheck.FailErr(t, "publish valid can_read", prompts.PublishReaderFamilyMember(canReadSrc, prompts.ReaderFamilyCanRead, validRelation, true))
+		if err := prompts.PublishReaderFamilyMember(canReadSrc, prompts.ReaderFamilyCanRead, "undeclared_relation_xyz", true); err == nil {
+			t.Fatal("can_read must reject an out-of-domain relation")
+		}
+
 		// Verify flat vs nested projection through typed ReadMember accessors.
 		projected := pub.Project()
 		exercisedFamilies := map[string]bool{
@@ -105,6 +114,7 @@ func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
 			prompts.ReaderFamilyReceiptKind.Pattern:       true,
 			prompts.ReaderFamilyAgentHasSkill.Pattern:     true,
 			prompts.ReaderFamilyCanRun.Pattern:            true,
+			prompts.ReaderFamilyCanRead.Pattern:           true,
 		}
 		for _, fam := range vocab.Families {
 			if !exercisedFamilies[fam.Pattern] {
@@ -128,6 +138,9 @@ func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
 		}
 		if v, ok := prompts.ReaderFamilyCanRun.ReadMember(projected, validProgram); !ok || !v {
 			t.Fatalf("nested can_run.%s missing or false in projection", validProgram)
+		}
+		if v, ok := prompts.ReaderFamilyCanRead.ReadMember(projected, validRelation); !ok || !v {
+			t.Fatalf("nested can_read.%s missing or false in projection", validRelation)
 		}
 	})
 

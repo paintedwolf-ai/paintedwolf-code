@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
@@ -23,6 +24,11 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 		}
 	}
 	return "", "", false
+}
+
+// ListsFolder reports whether Operand names the database of any folder.
+func (f *Frame) ListsFolder() bool {
+	return f != nil && slices.ContainsFunc(f.entries, func(e Entry) bool { return !e.root.Frozen && e.root.Unread == "" })
 }
 
 // RecordsOperand is the command word for the session records.

@@ -61,9 +61,9 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	reloadedB, err := h.Store.Sessions.Get(h.OwnerCtx(t, ctx), sessB.ID)
 	contractcheck.FailErr(t, "reload session B", err)
 
-	obsA, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloadedA)
+	obsA, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloadedA, prompts.CoordinatorProfileID)
 	contractcheck.FailErr(t, "observe session A", err)
-	obsB, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloadedB)
+	obsB, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloadedB, prompts.CoordinatorProfileID)
 	contractcheck.FailErr(t, "observe session B", err)
 
 	// Explicitly vary independent boolean/string fields of identical types across the

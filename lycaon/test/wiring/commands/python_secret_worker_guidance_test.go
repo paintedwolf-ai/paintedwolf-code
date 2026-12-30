@@ -92,7 +92,7 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 				wiring.CitableStep{Tool: "python", Args: map[string]any{"module": "portablepython.help", "args": []any{"requests"}}, Text: func(req modelcall.CompletionRequest) string {
 					sess, err := h.Store.Sessions.Get(jobCtx, req.Debug.SessionID)
 					testutil.FailErr(t, "read worker prompt session", err)
-					obs, err := h.Sessions.Manager.ReaderFacts.Observe(jobCtx, sess)
+					obs, err := h.Sessions.Manager.ReaderFacts.Observe(jobCtx, sess, req.Debug.ProfileID)
 					testutil.FailErr(t, "observe worker reader facts", err)
 					readerSource = obs.PythonSource
 					prompt = req.SystemPrompt()

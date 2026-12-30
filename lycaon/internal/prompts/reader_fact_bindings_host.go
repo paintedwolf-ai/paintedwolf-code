@@ -19,6 +19,7 @@ const (
 	readerSourceReceiptKind       = "github.com/lycaon/lycaon/internal/prompts.publishReceiptKindFamily"
 	readerSourceAgentHasSkill     = "github.com/lycaon/lycaon/internal/prompts.publishAgentHasSkillFamily"
 	readerSourceCanRun            = "github.com/lycaon/lycaon/internal/prompts.publishCanRunFamily"
+	readerSourceCanRead           = "github.com/lycaon/lycaon/internal/prompts.publishCanReadFamily"
 )
 
 var readerBindingSetCache pathCache[*ReaderBindingSet]
@@ -263,6 +264,10 @@ func familyReaderRegistrations() []ReaderBindingRegistration {
 		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderFamilyBinding(ReaderFamilyCanRun, ReaderFactSource{
 			Symbol: readerSourceCanRun,
+			Kind:   ReaderSourceDerived,
+		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderFamilyBinding(ReaderFamilyCanRead, ReaderFactSource{
+			Symbol: readerSourceCanRead,
 			Kind:   ReaderSourceDerived,
 		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 	}
