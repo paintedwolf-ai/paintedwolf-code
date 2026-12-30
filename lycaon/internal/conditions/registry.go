@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,17 +59,14 @@ type ConditionRegistry struct {
 }
 
 type paramEntry struct {
-	prefix string
-	fn     ConditionFunc
+	prefix  string
+	fn      ConditionFunc
+	accepts func(string) bool
 }
 
 func (e paramEntry) matches(name string) bool {
 	arg, ok := strings.CutPrefix(name, e.prefix)
-	if !ok || arg == "" {
-		return false
-	}
-	// Postures are a closed vocabulary, even in project expressions.
-	return e.prefix != "posture_is:" || posture.Valid(api.SessionPosture(arg))
+	return ok && arg != "" && (e.accepts == nil || e.accepts(arg))
 }
 
 // NewRegistry creates an empty registry.
@@ -126,6 +122,10 @@ func (r *ConditionRegistry) register(name string, fn, active ConditionFunc) erro
 
 // RegisterParameterized registers fn for any id with the given prefix (e.g. evidence_passed:).
 func (r *ConditionRegistry) RegisterParameterized(prefix string, fn ConditionFunc) error {
+	return r.registerParameterized(prefix, fn, nil)
+}
+
+func (r *ConditionRegistry) registerParameterized(prefix string, fn ConditionFunc, accepts func(string) bool) error {
 	if r == nil {
 		return fmt.Errorf("nil registry")
 	}
@@ -149,7 +149,7 @@ func (r *ConditionRegistry) RegisterParameterized(prefix string, fn ConditionFun
 			return fmt.Errorf("%w: %s", ErrDuplicateCondition, prefix)
 		}
 	}
-	r.paramPrefix = append(r.paramPrefix, paramEntry{prefix: prefix, fn: fn})
+	r.paramPrefix = append(r.paramPrefix, paramEntry{prefix: prefix, fn: fn, accepts: accepts})
 	return nil
 }
 

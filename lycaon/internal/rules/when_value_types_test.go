@@ -115,7 +115,7 @@ func TestPostureRulesResolveOnlyDeclaredPostures(t *testing.T) {
 	for _, want := range api.AllSessionPostureValues() {
 		cfg, err := DecodeRulesConfig([]byte("rules:\n  - when: {posture_is: " + string(want) + "}\n    then: {deny: {code: EXAMPLE, message: stop}}\n"))
 		testutil.FailErr(t, "decode posture rule", err)
-		for _, current := range api.AllSessionPostureValues() {
+		for _, current := range append(api.AllSessionPostureValues(), "") {
 			eval := EvalContext{EvalContext: conditions.EvalContext{SessionPosture: current}}
 			match, err := MatchWhen(reg, cfg.Rules[0].When, eval)
 			if err != nil || match != (current == want) {
@@ -129,7 +129,7 @@ func TestPostureRulesResolveOnlyDeclaredPostures(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"posture_is:unknown", "posture_is_unknown"} {
+	for _, name := range []string{"posture_is:", "posture_is:unknown", "posture_is_unknown"} {
 		if err := validateProjectRules(reg, []RuleDefinition{{When: "not " + name, Code: "EXAMPLE"}}); err == nil {
 			t.Errorf("project rule accepted %s", name)
 		}

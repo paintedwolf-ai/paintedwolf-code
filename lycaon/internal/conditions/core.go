@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -171,9 +172,11 @@ func registerCorePosture(reg *ConditionRegistry) error {
 			return err
 		}
 	}
-	return reg.RegisterParameterized("posture_is:", func(ec EvalContext) (bool, error) {
-		want := suffixAfter(ec.ConditionID, "posture_is:")
-		return want != "" && string(ec.SessionPosture) == want, nil
+	const prefix = "posture_is:"
+	return reg.registerParameterized(prefix, func(ec EvalContext) (bool, error) {
+		return string(ec.SessionPosture) == suffixAfter(ec.ConditionID, prefix), nil
+	}, func(arg string) bool {
+		return posture.Valid(api.SessionPosture(arg))
 	})
 }
 
