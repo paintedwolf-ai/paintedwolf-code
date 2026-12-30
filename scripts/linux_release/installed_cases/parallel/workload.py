@@ -111,24 +111,82 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         return result
     if work is not None:
         result['search_opening_snapshots'] = [opening, work()]
+    def has_path_part(text: str, part: str) -> bool:
+        return re.search(rf'(?:^|[\s/\\]){re.escape(part)}(?:$|[\s/\\])', text) is not None
+
+    def has_any_module(text: str) -> bool:
+        return re.search(r'(?:^|[\s/\\])module_\d+(?:$|[\s/\\])', text) is not None
+
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'
+        wanted_dir = f'module_{directory}'
+        wanted_path = f'{wanted_dir}/{wanted}'
         before = work() if work is not None else None
-        surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
+        surface.fill_search(f'kind:file {wanted_path}')
         filled = clock()
-        # macOS exposes the file name as its own label; AT-SPI names the whole row ("File file_23.py 2d ago").
+        matched_row: list[str] = []
+        verified_in_row = [False]
+
         def names_file(label: str, wanted: str = wanted) -> bool:
-            return wanted in label.split()
-        shown = until(lambda: any(names_file(label) for label in surface.labels_within('Search results')),
-                      STEP_SECONDS)
+            return has_path_part(label, wanted)
+
+        def row_matches(wanted: str = wanted, wanted_dir: str = wanted_dir) -> bool:
+            items_fn = getattr(surface, 'items_within', None)
+            if items_fn is not None:
+                items = items_fn('Search results')
+                if items:
+                    for item_labels in items:
+                        name_label = next((lbl for lbl in item_labels if has_path_part(lbl, wanted)), None)
+                        if name_label is None:
+                            continue
+                        dir_labels = [lbl for lbl in item_labels if has_any_module(lbl)]
+                        if dir_labels:
+                            if any(has_path_part(lbl, wanted_dir) for lbl in dir_labels):
+                                matched_row[:] = [name_label]
+                                verified_in_row[0] = True
+                                return True
+                            continue
+                        matched_row[:] = [name_label]
+                        verified_in_row[0] = False
+                        return True
+                    return False
+            for label in surface.labels_within('Search results'):
+                if not has_path_part(label, wanted):
+                    continue
+                if has_any_module(label):
+                    if has_path_part(label, wanted_dir):
+                        matched_row[:] = [label]
+                        verified_in_row[0] = True
+                        return True
+                    continue
+                matched_row[:] = [label]
+                verified_in_row[0] = False
+                return True
+            return False
+
+        shown = until(row_matches, STEP_SECONDS)
         if shown is None:
-            result['errors'].append(f'search-result-not-shown:module_{directory}/file_{file}.py')
+            result['errors'].append(f'search-result-not-shown:{wanted_path}')
             result['outline'] = surface.outline()
             return result
         result['search_result_ms'].append((shown - filled) * 1000)
         rows = getattr(surface, 'rows_within', None)
         result['search_rows'].append(rows('Search results') if rows else None)
         result['search_row_mounts'].append(mounts('Search results', names_file))
+        if not verified_in_row[0]:
+            # Location column is hidden: open the matched row and verify its whole path parts.
+            surface.press(matched_row[0])
+            opened = until(
+                lambda wd=wanted_dir, wf=wanted: any(
+                    has_path_part(lbl, wd) and has_path_part(lbl, wf)
+                    for lbl in surface.labels() + surface.labels_within('Stage')
+                ),
+                STEP_SECONDS,
+            )
+            if opened is None:
+                result['errors'].append(f'search-result-path-mismatch:{wanted_path}')
+                result['outline'] = surface.outline()
+                return result
         if work is not None:
             result['search_snapshots'].append([before, work()])
     surface.press('Security scanners')

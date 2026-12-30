@@ -94,6 +94,14 @@ const (
 	ApprovalGrantScopeDevice  ApprovalGrantScope = "device"
 )
 
+type ApprovalGrantReach string
+
+const (
+	ApprovalGrantReachChat        ApprovalGrantReach = "chat"
+	ApprovalGrantReachProject     ApprovalGrantReach = "project"
+	ApprovalGrantReachAllProjects ApprovalGrantReach = "all_projects"
+)
+
 type ApprovalGrantCategory string
 
 const (

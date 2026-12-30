@@ -121,7 +121,6 @@ func TestInterleavedProjectionDoesNotStealSummaryCutRecord(t *testing.T) {
 	svc.SetDataDir(t.TempDir())
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
 	svc.Compactor = nil
-	t.Cleanup(svc.Wait)
 
 	sess, err := data.Sessions.Create(ctx, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

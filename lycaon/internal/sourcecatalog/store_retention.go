@@ -523,6 +523,47 @@ func (c *TreeStores) SuspendProjectStores(ctx context.Context, projectID string)
 	_ = retirement.finish(context.WithoutCancel(ctx))
 }
 
+func (c *TreeStores) releaseStore(_ string, store projectionStore) {
+	c.finishStoreUse(store, true)
+}
+
+func (c *TreeStores) reapStore(_ string, store projectionStore) {
+	c.finishStoreUse(store, false)
+}
+
+func (c *TreeStores) finishStoreUse(store projectionStore, dropHolder bool) {
+	if c == nil || store == nil {
+		return
+	}
+	var closes deferredCloses
+	c.mu.Lock()
+	if dropHolder {
+		core := store.core()
+		core.mu.Lock()
+		if core.holders > 0 {
+			core.holders--
+		}
+		core.mu.Unlock()
+	}
+	if len(c.trees) > max(1, c.limit) {
+		closes = append(closes, c.evictTreeStores(c.mostRecentlyUsedKeyLocked()))
+	}
+	c.mu.Unlock()
+	closes.run()
+}
+
+func (c *TreeStores) mostRecentlyUsedKeyLocked() string {
+	var newestKey string
+	var newest time.Time
+	for key, s := range c.trees {
+		used := s.core().lastUsed
+		if newestKey == "" || used.After(newest) {
+			newestKey, newest = key, used
+		}
+	}
+	return newestKey
+}
+
 // evictTreeStores runs under the map lock; the returned close releases the
 // evicted stores' structures once the caller unlocks.
 func (c *TreeStores) evictTreeStores(keep string) func() {

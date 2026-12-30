@@ -122,7 +122,7 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 					loc = loc[idx:]
 				}
 				if keyArg == nil || !keySetsEntityRevision(pkg, keyArg, nearestFuncBody(stack), funcDecls) {
-					r.ReportAt(call.Pos(), topic, "publishes revisioned topic %q without setting PublishKey.EntityRevision", topic)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: topic}, "publishes revisioned topic %q without setting PublishKey.EntityRevision", topic)
 				}
 				if sel.Sel.Name == "Publish" {
 					if pkg.Types.Path() == "github.com/lycaon/lycaon/internal/events" {
@@ -138,7 +138,7 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 	for _, topic := range slices.Sorted(maps.Keys(directSites)) {
 		sites := directSites[topic]
 		if len(sites) > 1 || eventsPkgDirect[topic] {
-			r.Report("revisioned topic %q has competing direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, strings.Join(sites, ", "))
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "revisioned topic %q has competing direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, strings.Join(sites, ", "))
 		}
 	}
 }

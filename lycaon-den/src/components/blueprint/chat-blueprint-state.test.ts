@@ -646,4 +646,57 @@ describe("createChatBlueprintState", () => {
     expect(state.choiceTransitions()).toEqual([]);
     dispose();
   });
+
+  it("invalidates readiness and refetches when plan_revision_at transitions from missing to known or run changes", async () => {
+    let resolveSecond!: (value: { path: string; title: string; content: string }) => void;
+    const listBlueprints = vi.fn().mockResolvedValue([{ id: "bp-1", path: BLUEPRINT_PATH }]);
+    const getBlueprint = vi.fn()
+      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan A", content: "# Plan A\n" })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+    mocks.client = stubClient({ listBlueprints, getBlueprint } as never);
+
+    const [run, setRun] = createSignal<WorkflowRun>({
+      ...planRun,
+      id: "run-1",
+      ui: { ...planUi, plan_revision_at: undefined },
+    } as WorkflowRun);
+    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    await vi.waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
+    expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan A\n");
+
+    // First valid plan_revision_at stamp arrives without remount: old read must not stay ready.
+    flush(() => setRun({
+      ...planRun,
+      id: "run-1",
+      ui: { ...planUi, plan_revision_at: "2026-12-30T01:00:00Z" },
+    } as WorkflowRun));
+    expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("blocked");
+    await vi.waitFor(() => expect(getBlueprint).toHaveBeenCalledTimes(2));
+
+    resolveSecond({ path: BLUEPRINT_PATH, title: "Plan B", content: "# Plan B\n" });
+    await vi.waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
+    expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan B\n");
+    dispose();
+  });
+
+  it("refuses modal approval when the review modal has no bound document buffer", async () => {
+    resetProjectFilesForTests();
+    const fireWorkflowTransition = vi.fn();
+    mocks.client = stubClient({
+      listBlueprints: vi.fn().mockResolvedValue([{ id: "bp-1", path: BLUEPRINT_PATH }]),
+      getBlueprint: vi.fn().mockResolvedValue({ id: "bp-1", path: BLUEPRINT_PATH, title: "Cached", content: "# Cached\n" }),
+      fireWorkflowTransition,
+    } as never);
+    const errors: unknown[] = [];
+    const { state, dispose } = createBlueprintState({
+      withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
+    });
+    await vi.waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
+    flush(() => state.openReview());
+    state.approve();
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(String(errors[0])).toMatch(/unavailable/i);
+    expect(fireWorkflowTransition).not.toHaveBeenCalled();
+    dispose();
+  });
 });

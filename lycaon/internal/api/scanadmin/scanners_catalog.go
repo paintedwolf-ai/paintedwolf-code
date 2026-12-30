@@ -359,11 +359,10 @@ func (s *Handler) HandleDeleteProjectScanners(w http.ResponseWriter, r *http.Req
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if projectDir := project.PrimaryRootPath(p); projectDir != "" {
-		if err := s.scannerCatalogStore(homeDir).ClearProjectScannerOverrides(r.Context(), projectDir); err != nil {
-			s.writeScannerStoreError(w, r, err)
-			return
-		}
+	projectDir := project.PrimaryRootPath(p)
+	if err := s.scannerCatalogStore(homeDir).ClearProjectScannerOverrides(r.Context(), projectDir); err != nil {
+		s.writeScannerStoreError(w, r, err)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

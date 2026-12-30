@@ -60,8 +60,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if missing, ok := shell.RecordsFilter(err); ok {
 			data["database_relation"] = string(missing.Relation)
 			data["records_required"] = missing.Column
+			if missing.WrongType {
+				data["records_wrong_type"] = true
+			}
 			if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
-				data["records_example"] = r.Example()
+				if !missing.WrongType || r.RequiresColumn(missing.Column) {
+					data["records_example"] = r.Example()
+				}
 			}
 		}
 		code = policycode.CommandRecordsFilterRequired

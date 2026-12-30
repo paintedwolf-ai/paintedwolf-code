@@ -89,8 +89,7 @@ var agentDoors = []invariants.Invariant{{
 		invariants.Func("internal/gitexec", "WithHostPurpose"),
 		invariants.Package("internal/outboundhttp"),
 	},
-	Exempt: []invariants.Exemption{{
-		Key:    "internal/webresearch/credentials.go:github.com/lycaon/lycaon/internal/credentialstore",
+	Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: "internal/webresearch/credentials.go:github.com/lycaon/lycaon/internal/credentialstore",
 		Reason: "reads the user's configured search provider key for the provider request the host makes",
 	}},
 	Check: func(r *invariants.Run) {
@@ -100,20 +99,20 @@ var agentDoors = []invariants.Invariant{{
 				pkg, err := strconv.Unquote(imp.Path.Value)
 				r.Must(err)
 				if slices.Contains(credentials, pkg) {
-					r.ReportAt(imp.Pos(), f.Rel+":"+pkg, "imports %s; use credentials only through scoped services", pkg)
+					r.ReportAt(imp.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + pkg}, "imports %s; use credentials only through scoped services", pkg)
 				}
 				if imp.Name != nil && imp.Name.Name == "." && slices.Contains(agentForbiddenPkgs, pkg) {
-					r.ReportAt(imp.Pos(), f.Site(imp.Pos()), "dot-imports %s", pkg)
+					r.ReportAt(imp.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(imp.Pos())}, "dot-imports %s", pkg)
 				}
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "uses %s; launch through confined launch plans and reach the network through outboundhttp", ref.Object.String())
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "uses %s; launch through confined launch plans and reach the network through outboundhttp", ref.Object.String())
 			}, agentForbiddenTargets...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if lit, ok := n.(*ast.CompositeLit); ok {
 					if name := invariants.TypeName(lit.Type); name == "Client" || name == "Transport" || name == "Dialer" {
 						if id, ok := r.Qualified(f, lit.Type); ok && slices.Contains(agentForbiddenBuilds[id.Pkg], id.Name) {
-							r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "builds %s; use outboundhttp", id.String())
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "builds %s; use outboundhttp", id.String())
 						}
 					}
 				}
@@ -126,21 +125,21 @@ var agentDoors = []invariants.Invariant{{
 	Claim:   "Agent adapters read and change files through ProgramPaths, projectpaths or fseffect instead of reopening a pathname.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect"), invariants.Package("internal/tools/projectpaths")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists PATH directories for command-not-found suggestions; names only, never project content"},
-		{Key: "internal/tools/native/gitcmd/remove.go:pruneEmptyParents", Reason: "checks emptiness of directories inside the bound repository before the delete door removes them"},
-		{Key: "internal/tools/native/sourceview/rejects.go:PathNotFound", Reason: "lists the parent of a resolved missing path for spelling suggestions"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists PATH directories for command-not-found suggestions; names only, never project content"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/gitcmd/remove.go:(*fileMutation).pruneEmptyParents", Reason: "checks emptiness of directories inside the bound repository before the delete door removes them"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/sourceview/rejects.go:PathNotFound", Reason: "lists the parent of a resolved missing path for spelling suggestions"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, agentAdapterPackages...) {
 			for _, imp := range f.Syntax().Imports {
 				if imp.Name != nil && imp.Name.Name == "." {
 					if name, ok := invariants.LiteralString(imp.Path); ok && name == "os" {
-						r.ReportAt(imp.Pos(), f.Site(imp.Pos()), "dot-imports os")
+						r.ReportAt(imp.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(imp.Pos())}, "dot-imports os")
 					}
 				}
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "uses os.%s; go through ProgramPaths, projectpaths or fseffect", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "uses os.%s; go through ProgramPaths, projectpaths or fseffect", ref.Object.Name)
 			}, rawFilesystemTargets...)
 		}
 	},
@@ -152,16 +151,16 @@ const extpacksPkg = "github.com/lycaon/lycaon/internal/extpacks"
 // the workflow manifest registry are device-scoped and have no session to
 // resolve a turn view from.
 var deviceCatalogBoundaries = []invariants.Exemption{
-	{Key: "internal/extpacks/active.go", Reason: "CatalogForConsumers resolves the device catalog"},
-	{Key: "internal/extpacks/extpacks.go", Reason: "DiscoverStock uses the active device catalog for authoring tools"},
-	{Key: "internal/app/configuration/catalog.go", Reason: "device catalog composition"},
-	{Key: "internal/app/build_server.go", Reason: "server composition"},
-	{Key: "internal/app/workflows/build.go", Reason: "the device-scoped workflow registry"},
-	{Key: "internal/app/execution/runtime.go", Reason: "the device-scoped execution runtime"},
-	{Key: "internal/session/catalog/effective_catalog.go", Reason: "resolves a turn view from the device catalog"},
-	{Key: "internal/session/profiles/effective_skills.go", Reason: "the ambient task roster"},
-	{Key: "internal/session/catalog/catalog_view.go", Reason: "builds the turn view"},
-	{Key: "internal/workflow/definition/manifest.go", Reason: "the workflow manifest registry"},
+	{Call: "check", Finding: "violation", Key: "internal/extpacks/active.go", Reason: "CatalogForConsumers resolves the device catalog"},
+	{Call: "check", Finding: "violation", Key: "internal/extpacks/extpacks.go", Reason: "DiscoverStock uses the active device catalog for authoring tools"},
+	{Call: "check", Finding: "violation", Key: "internal/app/configuration/catalog.go", Reason: "device catalog composition"},
+	{Call: "check", Finding: "violation", Key: "internal/app/build_server.go", Reason: "server composition"},
+	{Call: "check", Finding: "violation", Key: "internal/app/workflows/build.go", Reason: "the device-scoped workflow registry"},
+	{Call: "check", Finding: "violation", Key: "internal/app/execution/runtime.go", Reason: "the device-scoped execution runtime"},
+	{Call: "check", Finding: "violation", Key: "internal/session/catalog/effective_catalog.go", Reason: "resolves a turn view from the device catalog"},
+	{Call: "check", Finding: "violation", Key: "internal/session/profiles/effective_skills.go", Reason: "the ambient task roster"},
+	{Call: "check", Finding: "violation", Key: "internal/session/catalog/catalog_view.go", Reason: "builds the turn view"},
+	{Call: "check", Finding: "violation", Key: "internal/workflow/definition/manifest.go", Reason: "the workflow manifest registry"},
 }
 
 var catalogReach = []invariants.Invariant{{
@@ -173,7 +172,7 @@ var catalogReach = []invariants.Invariant{{
 		target := invariants.Identity{Pkg: extpacksPkg, Name: "Active"}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Rel, "extpacks.Active() below the device boundaries; take a turn View")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "extpacks.Active() below the device boundaries; take a turn View")
 			}, target)
 		}
 	},
@@ -191,7 +190,7 @@ var catalogReach = []invariants.Invariant{{
 						return
 					}
 					if carriesCatalog(pkg.Info.TypeOf(call.Args[2])) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "context carries a catalog or view; pass it as a parameter")
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "context carries a catalog or view; pass it as a parameter")
 					}
 				}, withValue)
 			}
@@ -243,7 +242,7 @@ var extensionReads = extensionReadExemptions(map[string]string{
 func extensionReadExemptions(reads map[string]string) []invariants.Exemption {
 	var out []invariants.Exemption
 	for _, name := range slices.Sorted(maps.Keys(reads)) {
-		out = append(out, invariants.Exemption{Key: "extpacks." + name, Reason: reads[name]})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: "extpacks." + name, Reason: reads[name]})
 	}
 	return out
 }
@@ -267,13 +266,13 @@ var extensionTransactions = []invariants.Invariant{{
 		reads := map[string]bool{}
 		scope := r.TypedPackage("internal/extpacks").Types.Scope()
 		for _, name := range scope.Names() {
-			if _, ok := scope.Lookup(name).(*types.Func); ok && r.Exempt("extpacks."+name) {
+			if _, ok := scope.Lookup(name).(*types.Func); ok && r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: "extpacks." + name}) {
 				reads[name] = true
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
 			report := func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit, or exempt a function that only reads", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "extpacks.%s; submit the intent and let the extension subsystem prepare and commit, or exempt a function that only reads", ref.Object.Name)
 			}
 			r.PackageRefs(f, f.Syntax(), extpacksPkg, func(ref invariants.Reference) {
 				if ref.ObjKind == invariants.ObjFunc && !reads[ref.Object.Name] {
@@ -288,21 +287,21 @@ var extensionTransactions = []invariants.Invariant{{
 	Claim:   "After resolve, loaders compile from the catalog's captured unit bytes, so a catalog revision binds what they load.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "DiscoverStockContent"), invariants.Func("internal/extpacks", "KindDirs")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/extpacks/discover_all.go", Reason: "assembles candidate content before resolve"},
-		{Key: "internal/extpacks/discover_state.go", Reason: "builds the candidate from device state"},
-		{Key: "internal/extpacks/load.go", Reason: "resolves the stock catalog from bundled content"},
-		{Key: "internal/extpacks/package_transaction.go", Reason: "looks up a stock version while preparing the package transaction"},
-		{Key: "internal/extpacks/release_resolver.go", Reason: "checks stock requirements during resolution"},
-		{Key: "internal/prompts/bundled_layout.go", Reason: "reserved `_` template includes have no unit id"},
-		{Key: "internal/prompts/persona_contract.go", Reason: "reserved persona-contract definition"},
-		{Key: "internal/workflowvalidate/checks_closure.go", Reason: "author-ref existence probe"},
-		{Key: "internal/website/customization.go", Reason: "documents the shipped stock workflows for the website; the engine loads nothing it produces"},
-		{Key: "internal/website/sdk.go", Reason: "documents the shipped stock pack vocabularies for the website; the engine loads nothing it produces"},
+		{Call: "check", Finding: "violation", Key: "internal/extpacks/discover_all.go", Reason: "assembles candidate content before resolve"},
+		{Call: "check", Finding: "violation", Key: "internal/extpacks/discover_state.go", Reason: "builds the candidate from device state"},
+		{Call: "check", Finding: "violation", Key: "internal/extpacks/load.go", Reason: "resolves the stock catalog from bundled content"},
+		{Call: "check", Finding: "violation", Key: "internal/extpacks/package_transaction.go", Reason: "looks up a stock version while preparing the package transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/extpacks/release_resolver.go", Reason: "checks stock requirements during resolution"},
+		{Call: "check", Finding: "violation", Key: "internal/prompts/bundled_layout.go", Reason: "reserved `_` template includes have no unit id"},
+		{Call: "check", Finding: "violation", Key: "internal/prompts/persona_contract.go", Reason: "reserved persona-contract definition"},
+		{Call: "check", Finding: "violation", Key: "internal/workflowvalidate/checks_closure.go", Reason: "author-ref existence probe"},
+		{Call: "check", Finding: "violation", Key: "internal/website/customization.go", Reason: "documents the shipped stock workflows for the website; the engine loads nothing it produces"},
+		{Call: "check", Finding: "violation", Key: "internal/website/sdk.go", Reason: "documents the shipped stock pack vocabularies for the website; the engine loads nothing it produces"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Rel, "walks pack directories after resolve; compile from catalog.LoadedUnitIDs and UnitContent")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "walks pack directories after resolve; compile from catalog.LoadedUnitIDs and UnitContent")
 			}, packWalkTargets...)
 		}
 	},
@@ -324,7 +323,7 @@ var promptReader = []invariants.Invariant{{
 		invariants.Func("internal/sandbox", "LoadToolProfilesWithCatalog"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/prompts/reader_facts.go:declaredToolProfiles", Reason: "loads the declared profiles for the prompt reader"},
+		{Call: "check", Finding: "violation", Key: "internal/prompts/reader_facts.go:declaredToolProfiles", Reason: "loads the declared profiles for the prompt reader"},
 	},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
@@ -334,7 +333,7 @@ var promptReader = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/prompts") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
 				}, targets...)
 			})
 		}
@@ -347,7 +346,7 @@ var promptReader = []invariants.Invariant{{
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/coordinator", "internal/session", "internal/app/sessions", "internal/toolexecution") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "calls DeclaredReader; take the reader as an argument")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "calls DeclaredReader; take the reader as an argument")
 			}, target)
 		}
 	},
@@ -361,9 +360,9 @@ var promptReader = []invariants.Invariant{{
 		invariants.Decl("internal/toolcontract", "ReachCommandNetworkEgress"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/prompts/reader.go:readerProfileHeldSet", Reason: "composes the command marks in the held tool set"},
-		{Key: "internal/prompts/reader_test.go:TestReaderHeldComposesOfferedToolsAndReachMarks", Reason: "computes the expected marks for the held set"},
-		{Key: "internal/toolcontract/command_reach.go:ReachMarks", Reason: "defines the mark set shared with the prompt reader"},
+		{Call: "check", Finding: "violation", Key: "internal/prompts/reader.go:readerProfileHeldSet", Reason: "composes the command marks in the held tool set"},
+		{Call: "check", Finding: "violation", Key: "internal/prompts/reader_test.go:TestReaderHeldComposesOfferedToolsAndReachMarks", Reason: "computes the expected marks for the held set"},
+		{Call: "check", Finding: "violation", Key: "internal/toolcontract/command_reach.go:ReachMarks", Reason: "defines the mark set shared with the prompt reader"},
 	},
 	Check: func(r *invariants.Run) {
 		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}
@@ -372,7 +371,7 @@ var promptReader = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks; take the held set from Reader.Held")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "references toolcontract.ReachMarks; take the held set from Reader.Held")
 			}, reachMarksTarget)
 			if f.IsTest {
 				continue
@@ -384,7 +383,7 @@ var promptReader = []invariants.Invariant{{
 				}
 				for _, lhs := range assign.Lhs {
 					if idx, ok := lhs.(*ast.IndexExpr); ok && isReachMark(r, f, idx.Index) {
-						r.ReportAt(lhs.Pos(), f.Site(lhs.Pos()), "inserts a reach mark into a map; take the held set from Reader.Held")
+						r.ReportAt(lhs.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lhs.Pos())}, "inserts a reach mark into a map; take the held set from Reader.Held")
 					}
 				}
 				return true

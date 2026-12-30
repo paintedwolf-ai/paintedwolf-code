@@ -1,4 +1,5 @@
 import {confirmDeletedSession} from "./session-request-lifetime.ts";
+import { evictSharedReads } from "./http.ts";
 import { applyActionContinuation, applyContinuationNotice, resetContinuationNotices } from "../notices/continuation-notices.ts";
 import { applyCachedSessionMode } from "../chat/session/session-chat-cache.ts";
 import { rebaseSessionModeIntents } from "../chat/session/session-mode-state.ts";
@@ -472,6 +473,17 @@ export function subscribeEvents(
       }
       if (session.action === SESSION_EVENT_ACTION.DELETED) confirmDeletedSession(connection, session.id);
       snapshotReads.invalidate(session.id);
+    }
+    if (envelope.topic === EVENT_TOPIC.PROJECT) {
+      const eventProjectId = envelope.data.id?.trim();
+      evictSharedReads(
+        connection,
+        eventProjectId ? `/v1/projects/${eventProjectId}` : "/v1/projects",
+      );
+    } else if (envelope.topic === EVENT_TOPIC.SESSION) {
+      evictSharedReads(connection, `/v1/sessions/${envelope.data.id}`);
+    } else if (envelope.topic === EVENT_TOPIC.SETTINGS) {
+      evictSharedReads(connection, "/v1/settings");
     }
     if (envelope.topic === EVENT_TOPIC.GROUNDING) {
       publishGroundingEventNotice(envelope.data, projectId);

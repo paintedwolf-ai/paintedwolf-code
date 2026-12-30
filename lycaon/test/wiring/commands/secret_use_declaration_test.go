@@ -3,9 +3,12 @@ package commands
 import (
 	"encoding/base64"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +32,38 @@ type secretUseTestResult struct {
 	sentinelLeaks bool
 	reference     string
 	url           string
+	dir           string
+	beforeDir     map[string]string
+	afterDir      map[string]string
+}
+
+func snapshotDirContents(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			out["dir:"+filepath.ToSlash(rel)] = ""
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		out["file:"+filepath.ToSlash(rel)] = string(raw)
+		return nil
+	})
+	testutil.FailErr(t, "snapshot project directory", err)
+	return out
 }
 
 func startSecretUseRecorder(t *testing.T, run *secretSinkRun) (string, func() []string) {
@@ -69,6 +104,7 @@ func runSecretUseSteps(t *testing.T, build func(ref, target string) []wiring.Cit
 	target, seen := startSecretUseRecorder(t, run)
 	run.script.Steps = build(ref, target)
 
+	beforeDir := snapshotDirContents(t, run.dir)
 	done := make(chan error, 1)
 	go func() {
 		_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "secret-use-test")
@@ -76,7 +112,7 @@ func runSecretUseSteps(t *testing.T, build func(ref, target string) []wiring.Cit
 	}()
 	owner := run.h.OwnerCtx(t, t.Context())
 	kind := wire.CheckpointKindToolApproval
-	res := secretUseTestResult{reference: ref, url: target}
+	res := secretUseTestResult{reference: ref, url: target, dir: run.dir, beforeDir: beforeDir}
 	deadline := time.Now().Add(90 * time.Second)
 	for finished := false; !finished; {
 		if time.Now().After(deadline) {
@@ -99,6 +135,7 @@ func runSecretUseSteps(t *testing.T, build func(ref, target string) []wiring.Cit
 		_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
 		testutil.FailErr(t, "approve card", err)
 	}
+	res.afterDir = snapshotDirContents(t, run.dir)
 	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 	testutil.FailErr(t, "transcript", err)
 	for _, m := range messages {

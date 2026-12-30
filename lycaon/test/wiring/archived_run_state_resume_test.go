@@ -50,6 +50,39 @@ func testArchivedRunStateResumeForRelease(t *testing.T, releaseVersion string) {
 	testutil.FailErr(t, "close targetDB", dstFile.Close())
 
 	ctx := context.Background()
+
+	// Read runs from the frozen pre-upgrade database before running migrations.
+	type runSummary struct {
+		id      string
+		wfID    string
+		version string
+		phase   string
+		status  string
+	}
+	readRuns := func(dbPath string) []runSummary {
+		rawDB, openErr := sql.Open("sqlite", dbPath)
+		testutil.FailErr(t, "open "+dbPath, openErr)
+		defer rawDB.Close()
+		rows, qErr := rawDB.QueryContext(ctx, "SELECT id, workflow_id, workflow_version, current_phase, status FROM workflow_runs ORDER BY id")
+		testutil.FailErr(t, "query workflow runs", qErr)
+		defer rows.Close()
+		var out []runSummary
+		for rows.Next() {
+			var s runSummary
+			if scanErr := rows.Scan(&s.id, &s.wfID, &s.version, &s.phase, &s.status); scanErr != nil {
+				t.Fatalf("scan row: %v", scanErr)
+			}
+			out = append(out, s)
+		}
+		testutil.FailErr(t, "rows.Err", rows.Err())
+		return out
+	}
+
+	preUpgradeRuns := readRuns(targetDB)
+	if len(preUpgradeRuns) == 0 {
+		t.Fatalf("expected at least one workflow run in frozen %s store.db", releaseVersion)
+	}
+
 	err = db.UpgradeStaged(ctx, targetDB)
 	testutil.FailErr(t, "upgrade staged frozen "+releaseVersion+" store", err)
 
@@ -71,53 +104,36 @@ func testArchivedRunStateResumeForRelease(t *testing.T, releaseVersion string) {
 	manifests, _, err := workflowdef.LoadManifestsFromCatalog(catalog)
 	testutil.FailErr(t, "load catalog manifests", err)
 
-	// Initialize SQLStore on top of the upgraded database and resume the
-	// preserved runs. Note that workflow_runs records the *workflow* version,
-	// which is independent of the application release version.
+	// Initialize SQLStore on top of the upgraded database and verify every
+	// pre-upgrade run preserved its workflow ID, version, phase, and status.
 	sqlStore := workflowpersistence.New(database)
 
-	rows, err := database.QueryContext(ctx, "SELECT id, workflow_id, workflow_version, current_phase, status FROM workflow_runs")
-	testutil.FailErr(t, "query existing workflow runs", err)
-	defer rows.Close()
-
-	type runSummary struct {
-		id      string
-		wfID    string
-		version string
-		phase   string
-		status  string
-	}
-	var existingRuns []runSummary
-	for rows.Next() {
-		var s runSummary
-		if err := rows.Scan(&s.id, &s.wfID, &s.version, &s.phase, &s.status); err != nil {
-			t.Fatalf("scan row: %v", err)
-		}
-		existingRuns = append(existingRuns, s)
-	}
-	testutil.FailErr(t, "rows.Err", rows.Err())
-
-	if len(existingRuns) == 0 {
-		t.Fatalf("expected at least one workflow run in frozen %s store.db", releaseVersion)
+	var upgradedCount int
+	testutil.FailErr(t, "count upgraded runs", database.QueryRowContext(ctx, "SELECT COUNT(*) FROM workflow_runs").Scan(&upgradedCount))
+	if upgradedCount != len(preUpgradeRuns) {
+		t.Fatalf("upgraded workflow_runs count = %d, want %d", upgradedCount, len(preUpgradeRuns))
 	}
 
-	for _, s := range existingRuns {
+	for _, s := range preUpgradeRuns {
 		// Preserved runs have workflow version 1.0.0 (independent of app release version)
 		if s.version != "1.0.0" {
-			t.Errorf("run %s has workflow version %s, want 1.0.0", s.id, s.version)
+			t.Errorf("run %s has pre-upgrade workflow version %s, want 1.0.0", s.id, s.version)
 		}
 
-		// Read run state through RunStore.
+		// Read run state through RunStore and compare with pre-upgrade snapshot.
 		run, err := sqlStore.Runs.Get(ctx, s.id)
 		testutil.FailErr(t, "sqlStore.Get("+s.id+")", err)
 		if run.WorkflowID != s.wfID {
 			t.Errorf("run %s workflowID = %s, want %s", s.id, run.WorkflowID, s.wfID)
 		}
-		if run.WorkflowVersion != "1.0.0" {
-			t.Errorf("run %s workflowVersion = %s, want 1.0.0", s.id, run.WorkflowVersion)
+		if run.WorkflowVersion != s.version {
+			t.Errorf("run %s workflowVersion = %s, want %s", s.id, run.WorkflowVersion, s.version)
 		}
 		if run.CurrentPhase != s.phase {
 			t.Errorf("run %s currentPhase = %s, want %s", s.id, run.CurrentPhase, s.phase)
+		}
+		if string(run.Status) != s.status {
+			t.Errorf("run %s status = %s, want %s", s.id, run.Status, s.status)
 		}
 
 		key := workflowdef.ManifestKey(run.WorkflowID, run.WorkflowVersion)

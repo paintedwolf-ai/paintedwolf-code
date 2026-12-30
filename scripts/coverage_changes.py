@@ -30,6 +30,7 @@ from change_report import Finding
 from ci_policy.impact import matched_areas, script_change
 import coverage_policy
 import python_coverage
+from verification_lifecycle import snib_coverage
 from toolchain import python_tools
 import verification_plan
 
@@ -129,13 +130,7 @@ def go_linked(packages, tested):
     """The packages the tested packages' test binaries link: themselves, their test imports and
     every production import below those. go test warns about, and the digest refuses, a coverage
     pattern no tested package depends on."""
-    reached, frontier = set(), set(tested)
-    for path in tested:
-        frontier |= packages.get(path, {}).get("test_imports", set())
-    while frontier:
-        reached |= frontier
-        frontier = {dep for path in frontier for dep in packages.get(path, {}).get("imports", set())} - reached
-    return reached
+    return snib_coverage.go_linked(packages, tested)
 
 
 def go_changed_files(scope):
@@ -151,37 +146,40 @@ def go_changed_files(scope):
 
 
 def read_go_profile(profile, module):
-    """Blocks by file: (start coordinate, end coordinate, statements, covered)."""
-    blocks = {}
-    # Each linked binary can repeat the same blocks. Retain only their union.
-    with profile.open() as stream:
-        rows = (row for line in stream for row in line.splitlines())
-        next(rows, None)
-        for row in rows:
-            location, statements, count = row.rsplit(" ", 2)
-            name, span = location.rsplit(":", 1)
-            start, end = span.split(",")
-            key = (name, start, end)
-            covered = int(count) > 0
-            previous = blocks.get(key)
-            blocks[key] = (int(statements), covered or (previous is not None and previous[1]))
+    """Blocks by file: (start coordinate, end coordinate, statements, covered).
+
+    Delegates to snib_coverage.parse_coverprofile so missing, empty, malformed,
+    or conflicting statement counts at identical coordinates fail loudly."""
+    _mode, raw_blocks = snib_coverage.parse_coverprofile(profile)
+    if not raw_blocks:
+        raise ValueError(f"empty coverage profile (no blocks): {profile}")
     by_file = {}
-    for (name, start, end), (statements, covered) in blocks.items():
+    for (name, start, end), (statements, count) in raw_blocks.items():
         path = "lycaon" + name[len(module):] if name.startswith(module) else name
-        by_file.setdefault(path, []).append((start, end, statements, covered))
+        by_file.setdefault(path, []).append((start, end, statements, count > 0))
     return by_file
 
 
 def merge_go_blocks(first, second):
-    """A successful later test binary cannot erase an earlier covered block."""
+    """A successful later test binary cannot erase an earlier covered block.
+
+    Keys by (start, end) and fails on conflicting statement counts at identical coordinates."""
     merged = {}
     for profile in (first, second):
         for path, rows in profile.items():
             blocks = merged.setdefault(path, {})
             for start, end, statements, covered in rows:
-                key = (start, end, statements)
-                blocks[key] = covered or blocks.get(key, False)
-    return {path: [(*key, covered) for key, covered in blocks.items()] for path, blocks in merged.items()}
+                coord = (start, end)
+                existing = blocks.get(coord)
+                if existing is not None:
+                    if existing[0] != statements:
+                        raise ValueError(f"conflicting statement count for {path}:{start},{end}: "
+                                         f"{existing[0]} vs {statements}")
+                    blocks[coord] = (statements, existing[1] or covered)
+                else:
+                    blocks[coord] = (statements, covered)
+    return {path: [(start, end, statements, covered) for (start, end), (statements, covered) in blocks.items()]
+            for path, blocks in merged.items()}
 
 
 def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False):
@@ -381,9 +379,12 @@ def run_go(scope):
     def importers(targets):
         return go_test_importers(packages, targets, tiers)
 
+    snib_binaries_all, _ = snib_coverage.select_snib_binaries_for_targets(packages, set(touched), module=module)
+    snib_linked_all = go_linked(packages, snib_binaries_all) if snib_binaries_all else set()
+
     findings = []
     for package in sorted(touched):
-        if packages[package]["tested"] or importers({package}):
+        if packages[package]["tested"] or importers({package}) or package in snib_linked_all:
             continue
         # Declarations alone carry no statements; changed functions need a test that reaches them.
         files = [path for path in touched.pop(package) if FUNCTION.search((ROOT / path).read_text(errors="replace"))]
@@ -398,6 +399,7 @@ def run_go(scope):
     # measured again with the external short test binaries that reach it.
     continue_state = os.environ.get("PW_TEST_STAGE_CONTINUE_STATE")
     continuation_out = os.environ.get("PW_TEST_STAGE_CONTINUATION")
+    snib_binaries, snib_coverpkg = snib_coverage.select_snib_binaries_for_targets(packages, set(touched), module=module)
     if continue_state:
         state = json.loads(Path(continue_state).read_text(encoding="utf-8"))
         blocks = {path: [tuple(row) for row in rows] for path, rows in state["blocks"].items()}
@@ -405,7 +407,9 @@ def run_go(scope):
     else:
         own = {package for package in touched if packages[package]["tested"]}
         own_final = (bool(continuation_out)
-                     or (not (importers(set(touched)) - own) and not has_portable_python_runs(packages, set(touched), module)))
+                     or (not (importers(set(touched)) - own)
+                         and not has_portable_python_runs(packages, set(touched), module)
+                         and not snib_binaries))
         blocks = measure_go("changes-go", set(touched) & go_linked(packages, own), own, module, final=own_final) if own else {}
         if blocks is None:
             return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
@@ -413,15 +417,18 @@ def run_go(scope):
     short = {p for p, unit in units.items() if unit.uncovered > floor["grace"] and unit.percent() < floor["percent"]}
     short |= set(touched) - own
     wider_tested = importers(short) - own if short else set()
-    if not continue_state and own and continuation_out and (wider_tested or has_portable_python_runs(packages, short, module)):
+    if not continue_state and own and continuation_out and (
+            wider_tested or has_portable_python_runs(packages, short, module) or snib_binaries):
         write_continuation(continuation_out, blocks, own)
-        follow_up = "importing packages" if wider_tested else "Portable Python witness tests"
-        print(f"Changed coverage (Go): own package tests did not cover all changed statements; running {follow_up} next",
+        follow_up = ("importing packages" if wider_tested
+                     else "Portable Python witness tests" if has_portable_python_runs(packages, short, module)
+                     else "Snib invariant tests")
+        print(f"Changed coverage (Go): own package tests finished; running {follow_up} next",
               flush=True)
         return None, False, None
     if wider_tested:
         wider = measure_go("changes-go-importers", short & go_linked(packages, wider_tested), wider_tested, module,
-                           final=not has_portable_python_runs(packages, short, module))
+                           final=not has_portable_python_runs(packages, short, module) and not snib_binaries)
         if wider is None:
             return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
         blocks = merge_go_blocks(blocks, wider)
@@ -431,7 +438,26 @@ def run_go(scope):
     if native is None:
         return [Finding("error", "go", "Portable Python coverage could not stage the pinned pair or run its tests")], True, measured
     blocks = merge_go_blocks(blocks, native)
+    baseline_units = go_units(touched, blocks, lines, module)
+    if snib_binaries and snib_coverpkg:
+        snib_blocks = measure_go("changes-go-snib", snib_coverpkg, snib_binaries, module, final=True)
+        if snib_blocks is None:
+            return [Finding("error", "go", "Snib invariant tests failed, so changed coverage was not measured; fix the tests above")], True, measured
+        blocks = merge_go_blocks(blocks, snib_blocks)
     units = go_units(touched, blocks, lines, module)
+    snib_delta = 0
+    for package in sorted(touched):
+        base_cov = baseline_units[package].statements - baseline_units[package].uncovered
+        merged_cov = units[package].statements - units[package].uncovered
+        delta = merged_cov - base_cov
+        if delta > 0:
+            snib_delta += delta
+            findings.append(Finding("info", "go",
+                                    f"{units[package].name}: Snib invariant tests added +{delta} covered changed "
+                                    f"statement(s) (baseline {base_cov}/{baseline_units[package].statements} -> "
+                                    f"{merged_cov}/{units[package].statements})"))
+    if snib_binaries:
+        measured = f"{measured} (+{snib_delta} Snib-executed statements via {len(snib_binaries)} binary(s))"
     for package in sorted(touched):
         rows = [row for path, file_rows in blocks.items() if Path(path).parent.as_posix() == packages[package]["dir"]
                 for row in file_rows]

@@ -3,7 +3,6 @@ package gitcmd
 import (
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
@@ -185,39 +184,154 @@ func quoteName(name string) string {
 	return b.String()
 }
 
-// wildmatch is Git's pattern match without WM_PATHNAME: * and ? match any
-// byte including /, and [...] is a byte class.
+// wildmatch is Git's byte-level pattern match without WM_PATHNAME: * and ?
+// match any byte (including / and newline), and [...] matches a byte class.
 func wildmatch(pattern, name string) bool {
-	var expr strings.Builder
-	expr.WriteString("^")
-	for i := 0; i < len(pattern); i++ {
-		switch c := pattern[i]; c {
-		case '*':
-			expr.WriteString(".*")
-		case '?':
-			expr.WriteString(".")
-		case '[':
-			end := strings.IndexByte(pattern[i+1:], ']')
-			if end < 0 {
-				expr.WriteString(`\[`)
+	pi, ni := 0, 0
+	starP, starN := -1, -1
+	for ni < len(name) {
+		if pi < len(pattern) {
+			switch pattern[pi] {
+			case '*':
+				for pi < len(pattern) && pattern[pi] == '*' {
+					pi++
+				}
+				if pi == len(pattern) {
+					return true
+				}
+				starP, starN = pi, ni
+				continue
+			case '?':
+				pi++
+				ni++
+				continue
+			case '[':
+				matched, nextP, ok := matchByteClass(pattern, pi+1, name[ni])
+				if !ok {
+					return false
+				}
+				if matched {
+					pi = nextP
+					ni++
+					continue
+				}
+			case '\\':
+				if pi+1 < len(pattern) && pattern[pi+1] == name[ni] {
+					pi += 2
+					ni++
+					continue
+				}
+			default:
+				if pattern[pi] == name[ni] {
+					pi++
+					ni++
+					continue
+				}
+			}
+		}
+		if starP >= 0 {
+			starN++
+			ni = starN
+			pi = starP
+			continue
+		}
+		return false
+	}
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+	return pi == len(pattern)
+}
+
+func matchByteClass(pattern string, start int, b byte) (matched bool, next int, ok bool) {
+	i := start
+	if i >= len(pattern) {
+		return false, start, false
+	}
+	negated := false
+	if pattern[i] == '!' || pattern[i] == '^' {
+		negated = true
+		i++
+	}
+	first := true
+	for i < len(pattern) {
+		c := pattern[i]
+		if c == ']' && !first {
+			if negated {
+				matched = !matched
+			}
+			return matched, i + 1, true
+		}
+		first = false
+		if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
+			if end := strings.IndexByte(pattern[i+2:], ']'); end > 0 && pattern[i+2+end-1] == ':' {
+				classMatch, valid := matchPOSIXClass(pattern[i+2:i+2+end-1], b)
+				if !valid {
+					return false, start, false
+				}
+				if classMatch {
+					matched = true
+				}
+				i = i + 2 + end + 1
 				continue
 			}
-			class := pattern[i+1 : i+1+end]
-			if strings.HasPrefix(class, "!") {
-				class = "^" + class[1:]
-			}
-			expr.WriteString("[" + strings.ReplaceAll(class, `\`, `\\`) + "]")
-			i += end + 1
-		case '\\':
-			if i+1 < len(pattern) {
-				i++
-				expr.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
-			}
-		default:
-			expr.WriteString(regexp.QuoteMeta(string(c)))
 		}
+		if c == '\\' && i+1 < len(pattern) {
+			i++
+			c = pattern[i]
+		}
+		if i+2 < len(pattern) && pattern[i+1] == '-' && pattern[i+2] != ']' {
+			end := pattern[i+2]
+			advance := 3
+			if end == '\\' && i+3 < len(pattern) {
+				end = pattern[i+3]
+				advance = 4
+			}
+			if b >= c && b <= end {
+				matched = true
+			}
+			i += advance
+			continue
+		}
+		if b == c {
+			matched = true
+		}
+		i++
 	}
-	expr.WriteString("$")
-	re, err := regexp.Compile(expr.String())
-	return err == nil && re.MatchString(name)
+	return false, start, false
+}
+
+func matchPOSIXClass(name string, b byte) (bool, bool) {
+	isLower := b >= 'a' && b <= 'z'
+	isUpper := b >= 'A' && b <= 'Z'
+	isDigit := b >= '0' && b <= '9'
+	isAlpha := isLower || isUpper
+	switch name {
+	case "alnum":
+		return isAlpha || isDigit, true
+	case "alpha":
+		return isAlpha, true
+	case "blank":
+		return b == ' ' || b == '\t', true
+	case "cntrl":
+		return b < 0x20 || b == 0x7f, true
+	case "digit":
+		return isDigit, true
+	case "graph":
+		return b > 0x20 && b < 0x7f, true
+	case "lower":
+		return isLower, true
+	case "print":
+		return b >= 0x20 && b < 0x7f, true
+	case "punct":
+		return b > 0x20 && b < 0x7f && !isAlpha && !isDigit, true
+	case "space":
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f', true
+	case "upper":
+		return isUpper, true
+	case "xdigit":
+		return isDigit || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F'), true
+	default:
+		return false, false
+	}
 }

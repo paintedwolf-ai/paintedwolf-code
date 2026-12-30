@@ -27,7 +27,7 @@ var scanning = []invariants.Invariant{{
 			var entry toolschema.Entry
 			r.Must(yaml.Unmarshal(f.Bytes(), &entry))
 			if strings.TrimSpace(entry.Description) == "" || entry.Schema == nil {
-				r.ReportInput(snib.InputSite{File: toolSchemaDir + "/" + f.Rel, Line: 1, Key: strings.TrimSuffix(f.Rel, ".yaml")}, "%s needs a description and a schema", f.Rel)
+				r.ReportInput(snib.InputSite{File: toolSchemaDir + "/" + f.Rel, Line: 1, Key: strings.TrimSuffix(f.Rel, ".yaml")}, invariants.ID{Call: "check", Finding: "violation", Key: strings.TrimSuffix(f.Rel, ".yaml")}, "%s needs a description and a schema", f.Rel)
 			}
 		}
 	},
@@ -40,16 +40,14 @@ var scanning = []invariants.Invariant{{
 		for _, c := range api.AllScanCategoryValues() {
 			categories = append(categories, string(c))
 		}
-		r.Agree(
-			snib.Side{Name: "AllScanCategoryValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllScanCategoryValues").Pos(), categories)},
+		r.ExactCoverage("agree_1", snib.Side{Name: "AllScanCategoryValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllScanCategoryValues").Pos(), categories)},
 			snib.Side{Name: "scan_pack categories", Items: invariants.YAML(r, toolSchemaDir+"/scan_pack.yaml").Child(r, "schema", "properties", "categories", "items", "enum").Items(r)},
 		)
 		var levels []string
 		for _, l := range api.AllFindingLevelValues() {
 			levels = append(levels, string(l))
 		}
-		r.Agree(
-			snib.Side{Name: "AllFindingLevelValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllFindingLevelValues").Pos(), levels)},
+		r.ExactCoverage("agree_2", snib.Side{Name: "AllFindingLevelValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllFindingLevelValues").Pos(), levels)},
 			snib.Side{Name: "scan_query level", Items: invariants.YAML(r, toolSchemaDir+"/scan_query.yaml").Child(r, "schema", "properties", "level", "enum").Items(r)},
 		)
 	},
@@ -61,12 +59,12 @@ var scanning = []invariants.Invariant{{
 		eachPhase(r, func(site snib.InputSite, def workflowdef.PhaseDef) {
 			leaves, err := workflowdef.CompletionLeaves(def.CompleteWhen)
 			if err != nil {
-				r.ReportInput(site, "phase %s completion expression: %v", def.ID, err)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "phase %s completion expression: %v", def.ID, err)
 				return
 			}
 			for _, leaf := range leaves {
 				if vocabulary.IsCatalogOnly(leaf) {
-					r.ReportInput(site, "phase %s completes on the deferred scan predicate %s", def.ID, leaf)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "phase %s completes on the deferred scan predicate %s", def.ID, leaf)
 				}
 			}
 		})
@@ -83,7 +81,7 @@ var scanning = []invariants.Invariant{{
 		r.Expect(len(cfg.Scanners), "scanners")
 		for i, s := range cfg.Scanners {
 			if s.ID == "" || len(s.Categories) == 0 || s.Driver == "" || s.Driver != scancatalog.DriverExternal && s.Impl == "" {
-				r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: "scanner:" + s.ID}, "invalid scanner entry %+v", s)
+				r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: "scanner:" + s.ID}, invariants.ID{Call: "check", Finding: "violation", Key: "scanner:" + s.ID}, "invalid scanner entry %+v", s)
 			}
 		}
 	},
@@ -114,34 +112,34 @@ var scanning = []invariants.Invariant{{
 		for i, b := range catalog.Binaries {
 			site := snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: "binary:" + b.Name}
 			if b.Name == "" || seen[b.Name] {
-				r.ReportInput(site, "binary %q is unnamed or attributed twice", b.Name)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "binary %q is unnamed or attributed twice", b.Name)
 				continue
 			}
 			seen[b.Name] = true
 			if b.Name == "opengrep" || b.Artifact != "" {
 				if b.Name != "opengrep" || b.Artifact != "opengrep" || b.Pin != nil || b.Version+b.License+b.SourcePath+b.SourceURL+b.LicenseTextFile != "" {
-					r.ReportInput(site, "artifact attribution %s must derive from the selected release", b.Name)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "artifact attribution %s must derive from the selected release", b.Name)
 				}
 				continue
 			}
 			if b.Pin != nil {
 				if b.Pin.File == "" || b.Pin.Entry == "" {
-					r.ReportInput(site, "binary %s pin needs file and entry", b.Name)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "binary %s pin needs file and entry", b.Name)
 				} else {
 					r.Bytes(b.Pin.File)
 				}
 				if b.Version != "" || b.SourceURL != "" || b.SourcePath != "" {
-					r.ReportInput(site, "binary %s must not duplicate version or source alongside pin", b.Name)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "binary %s must not duplicate version or source alongside pin", b.Name)
 				}
 				if b.License == "" {
-					r.ReportInput(site, "binary %s needs a license", b.Name)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "binary %s needs a license", b.Name)
 				}
 			} else {
 				if b.Version == "" || b.License == "" || (b.SourceURL == "") == (b.SourcePath == "") {
-					r.ReportInput(site, "binary %s needs a version, a license and exactly one source", b.Name)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "binary %s needs a version, a license and exactly one source", b.Name)
 				}
 				if b.SourcePath != "" && (!filepath.IsLocal(b.SourcePath) || filepath.ToSlash(filepath.Clean(b.SourcePath)) != b.SourcePath) {
-					r.ReportInput(site, "binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
 				}
 			}
 			if b.LicenseTextFile != "" {
@@ -150,7 +148,7 @@ var scanning = []invariants.Invariant{{
 		}
 		for _, name := range []string{"opengrep", "chrome-headless-shell"} {
 			if !seen[name] {
-				r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Line, Key: name}, "no attribution for %s", name)
+				r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Line, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "no attribution for %s", name)
 			}
 		}
 	},

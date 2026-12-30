@@ -198,6 +198,7 @@ var (
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
+	GitChangeNotInHistory                       = Code{"GIT_CHANGE_NOT_IN_HISTORY", api.ToolResultUiVisibilityBenign}
 	GitCommitBulkDenied                         = Code{"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	GitCommitNoSessionAuthorship                = Code{"GIT_COMMIT_NO_SESSION_AUTHORSHIP", api.ToolResultUiVisibilityBenign}
 	GitCommitPathDenied                         = Code{"GIT_COMMIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -209,6 +210,7 @@ var (
 	GitObjectsNotKept                           = Code{"GIT_OBJECTS_NOT_KEPT", api.ToolResultUiVisibilityBenign}
 	GitOperationPrecondition                    = Code{"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign}
 	GitPathDenied                               = Code{"GIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	GitPullNothingTaken                         = Code{"GIT_PULL_NOTHING_TAKEN", api.ToolResultUiVisibilityBenign}
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
 	GitRemoteHostDenied                         = Code{"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRepoConfigUnsafe                         = Code{"GIT_REPO_CONFIG_UNSAFE", api.ToolResultUiVisibilityBenign}
@@ -219,6 +221,7 @@ var (
 	GitSshTransportDialFailed                   = Code{"GIT_SSH_TRANSPORT_DIAL_FAILED", api.ToolResultUiVisibilityBenign}
 	GitSshTransportLeaseEnded                   = Code{"GIT_SSH_TRANSPORT_LEASE_ENDED", api.ToolResultUiVisibilityBenign}
 	GitSshTransportSetupFailed                  = Code{"GIT_SSH_TRANSPORT_SETUP_FAILED", api.ToolResultUiVisibilityBenign}
+	GitStashUnfinished                          = Code{"GIT_STASH_UNFINISHED", api.ToolResultUiVisibilityBenign}
 	GrepMatchBudget                             = Code{"GREP_MATCH_BUDGET", api.ToolResultUiVisibilityBenign}
 	GrepPathNotFound                            = Code{"GREP_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	GrepRegexInvalid                            = Code{"GREP_REGEX_INVALID", api.ToolResultUiVisibilityBenign}

@@ -318,8 +318,8 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 			return relation.Snapshot{}, ErrLimit
 		}
 	}
-	if err := s.list(ctx); err != nil {
-		return relation.Snapshot{}, err
+	if !s.loaded {
+		return relation.Snapshot{}, ErrLimit
 	}
 	want := closure(tables)
 	rows := make(rows)
@@ -338,6 +338,8 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		reason := "resource_limit"
 		if _, ok := providers[f.Lang]; !ok {
 			reason = "missing_grammar"
+		} else if f.Size > MaxFileBytes {
+			reason = "oversized"
 		}
 		a.omit(f, reason)
 	}

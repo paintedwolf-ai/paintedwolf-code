@@ -74,7 +74,7 @@ var workerPaths = []invariants.Invariant{{
 					}
 					sel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
 					if ok && fields[group.Info.Uses[sel.Sel]] {
-						r.ReportAt(sel.Pos(), file.Site(sel.Pos())+":"+sel.Sel.Name, "trimming a recorded name can select a different file")
+						r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(sel.Pos()) + ":" + sel.Sel.Name}, "trimming a recorded name can select a different file")
 					}
 				}, trims...)
 			}

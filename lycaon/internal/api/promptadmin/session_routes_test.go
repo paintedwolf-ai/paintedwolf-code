@@ -142,6 +142,7 @@ func TestSessionQueueReadsAndRefusesMalformedEdits(t *testing.T) {
 		want       wire.ApiErrorCode
 	}{
 		{"malformed body", `{"op":`, wire.ApiErrorCodeInvalidJson},
+		{"omitted op", `{"expected_revision":` + itoa(draft.Revision) + `}`, wire.ApiErrorCodeInvalidRequest},
 		{"unknown op", `{"op":"shuffle"}`, wire.ApiErrorCodeInvalidRequest},
 		{"remove without items", `{"op":"remove"}`, wire.ApiErrorCodeInvalidRequest},
 		{"update without text", `{"op":"update","item_ids":["a"]}`, wire.ApiErrorCodeInvalidRequest},

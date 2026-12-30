@@ -46,7 +46,7 @@ def rendered_facts(ui, record, channel):
         'candidate': f"Cached package candidate: {version} ({arch}). It is not newer than the database version.",
         'repository': f"Source: Painted Wolf Code; suite: {channel}. Its release channel is independent of your upstream feed preference.",
     }
-    actions, found, related = [], set(), set()
+    actions, found, ever_showing, related = [], set(), set(), set()
     prefixes = ('Package database ', 'Cached package candidate:', 'Source: ', 'Installed from the ',
                 'This copy was not installed', 'Package ownership', 'This installation', 'The package-source ',
                 'The selected candidate ', 'Running Nix build', 'No candidate from', 'The package manager returned')
@@ -55,6 +55,7 @@ def rendered_facts(ui, record, channel):
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         matches = {}
         scroll_target = None
+        snapshot_present = set()
         try:
             for _, window in ui.windows(deadline):
                 for node in ui.descendants(window, deadline):
@@ -79,10 +80,11 @@ def rendered_facts(ui, record, channel):
                         related.update(value[:210] for value in labels
                                        if len(related) < 12 and value.startswith(prefixes))
                     for field, label in expected.items():
-                        if field not in found and label in labels:
+                        if label in labels:
+                            snapshot_present.add(field)
                             if showing:
-                                found.add(field)
-                            elif scroll_target is None:
+                                ever_showing.add(field)
+                            elif field not in ever_showing and scroll_target is None:
                                 scroll_target = node
         except CaseUnavailable:
             if time.monotonic() < deadline:
@@ -92,7 +94,8 @@ def rendered_facts(ui, record, channel):
             if not retry_inventory(ui.app, error):
                 raise
             continue
-        if found == set(expected) and 'Check now' in actions:
+        found = snapshot_present & ever_showing
+        if snapshot_present == set(expected) and ever_showing == set(expected) and 'Check now' in actions:
             return {'visible': expected, 'navigation': actions}
         if scroll_target is not None:
             scroll_target.queryComponent().scrollTo(ui.api.SCROLL_ANYWHERE)

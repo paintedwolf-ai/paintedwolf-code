@@ -14,8 +14,9 @@ var linkedCheckoutFiles = []string{"gitdir", "commondir", "HEAD", "locked"}
 // refSurfaces names the git files whose content decides HeadMoved and
 // IndexChanged for one checkout.
 type refSurfaces struct {
-	gitDir    string
-	commonDir string
+	gitDir       string
+	commonDir    string
+	worktreesDir string
 }
 
 func (s refSurfaces) index() string { return filepath.Join(s.gitDir, "index") }
@@ -30,9 +31,14 @@ func (s refSurfaces) single() []string {
 	}
 }
 
-func (s refSurfaces) heads() string     { return filepath.Join(s.commonDir, "refs", "heads") }
-func (s refSurfaces) logs() string      { return filepath.Join(s.gitDir, "logs") }
-func (s refSurfaces) checkouts() string { return filepath.Join(s.commonDir, "worktrees") }
+func (s refSurfaces) heads() string { return filepath.Join(s.commonDir, "refs", "heads") }
+func (s refSurfaces) logs() string  { return filepath.Join(s.gitDir, "logs") }
+func (s refSurfaces) checkouts() string {
+	if s.worktreesDir != "" {
+		return s.worktreesDir
+	}
+	return filepath.Join(s.commonDir, "worktrees")
+}
 
 // decides reports whether path, once it exists as a file, is listed by files.
 func (s refSurfaces) decides(path string) bool {

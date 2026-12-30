@@ -281,6 +281,12 @@ func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text,
 	return revision
 }
 
+func textSourceRevision(resolved projectpaths.Resolved, st sourceview.Text) toolcontract.ExecutionRevision {
+	revision := textDestinationRevision(resolved, st, true)
+	revision.Role = toolcontract.SourceRevision
+	return revision
+}
+
 func linkRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (toolcontract.ExecutionRevision, bool, error) {
 	root, err := os.OpenRoot(resolved.Root.Path)
 	if err != nil {

@@ -209,6 +209,13 @@ linters:
         text: '(should pass the context parameter|Non-inherited new context)'
         linters:
           - contextcheck
+      # Git mutations commit to finishing once BeginMutation returns an Effect
+      # carrying context.WithoutCancel(ctx); calls taking that Effect detach
+      # from caller cancellation by design.
+      - path: '^internal/git(state)?/'
+        text: '(should pass the context parameter|Non-inherited new context)'
+        linters:
+          - contextcheck
       # Datagram endpoint receive is bounded by the endpoint's Close and
       # cancel, not each caller's request context.
       - text: '->startDatagramEndpoint->receive->peer` should pass the context parameter'

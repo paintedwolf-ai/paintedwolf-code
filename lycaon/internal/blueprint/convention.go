@@ -65,9 +65,6 @@ func ValidateConventionPath(rel string) error {
 	if rel == "" {
 		return fmt.Errorf("%w: path required", ErrInvalidBlueprintPath)
 	}
-	if strings.Contains(rel, "\\") {
-		rel = filepath.ToSlash(rel)
-	}
 	if strings.HasPrefix(rel, "/") || strings.Contains(rel, ":") {
 		return fmt.Errorf("%w: path must be project-relative", ErrInvalidBlueprintPath)
 	}

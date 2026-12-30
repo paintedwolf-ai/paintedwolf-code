@@ -6,6 +6,7 @@ import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
+import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../../store/projects-store.ts";
@@ -38,6 +39,7 @@ function ownedRulesOf(review: ReviewSettingsResponse | undefined): ContentReview
 }
 
 export function EditReviewSettingsPanel(props: Props) {
+  const isErrorVisible = useSettingsErrorVisible();
   const [rules, setRulesSignal] = createSignal<ContentReviewRule[]>([]);
   const [staleReview, setStaleReviewSignal] = createSignal<ReviewSettingsResponse | undefined>(undefined);
   let currentStaleReview: ReviewSettingsResponse | undefined;
@@ -134,6 +136,7 @@ export function EditReviewSettingsPanel(props: Props) {
     explicitExpectedRevision?: string,
   ) => {
     props.settingsStore.actions.setError(undefined);
+    const startClient = props.client;
     inFlightSaves += 1;
     const saveId = ++saveSeq;
     inFlightSaveId = saveId;
@@ -159,26 +162,33 @@ export function EditReviewSettingsPanel(props: Props) {
         props.settingsStore.actions.setReview(updated);
       }
     } catch (err) {
-      if (activeScopeKey() !== saveScopeKey) return;
-      failedVersion = savedVersion;
-      if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
-        try {
-          const refreshed = await props.client.getReviewSettings(projectId);
-          if (activeScopeKey() === saveScopeKey) {
-            baseRulesJson = JSON.stringify(ownedRulesOf(refreshed));
-            if (draftVersion === savedVersion) {
-              draftBaseRevision = refreshed.revision;
-              lastSyncedVersion = savedVersion;
+      if (activeScopeKey() === saveScopeKey) {
+        failedVersion = savedVersion;
+        if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
+          try {
+            const refreshed = await startClient.getReviewSettings(projectId);
+            if (activeScopeKey() === saveScopeKey) {
+              baseRulesJson = JSON.stringify(ownedRulesOf(refreshed));
+              if (draftVersion === savedVersion) {
+                draftBaseRevision = refreshed.revision;
+                lastSyncedVersion = savedVersion;
+              }
+              props.settingsStore.actions.setReview(refreshed);
             }
-            props.settingsStore.actions.setReview(refreshed);
+          } catch {
+            // Keep conflict error visible even if reload fails.
           }
-        } catch {
-          // Keep conflict error visible even if reload fails.
         }
       }
-      props.settingsStore.actions.setError(
-        err instanceof Error ? err.message : String(err),
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      reportSettingsWriteError({
+        setting: "Review settings",
+        message: msg,
+        error: err,
+        isVisible: () => isErrorVisible() && activeScopeKey() === saveScopeKey,
+        cancelled: props.client !== startClient,
+        showInline: (m) => props.settingsStore.actions.setError(m),
+      });
     } finally {
       inFlightSaves -= 1;
       if (inFlightSaves === 0) {

@@ -10,7 +10,16 @@ import { type FileBufferKey } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import type { ConfirmTarget, BulkCloseState } from "../commands/file-confirmations.ts";
 import type { FilesScope } from "../components/files-scope.ts";
+import { findInventoryWorktree } from "../../components/git/worktree-inventory.ts";
+import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
+import { bufferCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
+
+const REOPEN_CHECKOUT_UNAVAILABLE = {
+  code: "files_reopen_checkout_unavailable",
+  title: "Could not reopen tab",
+  suggestedAction: "Switch to an available checkout or open the file from the file tree.",
+};
 
 type FilesTabCommandsOptions = Pick<FilesScope, "projectId" | "state" | "aimedKey" | "filesRoots" | "rootLabelFor" |
   "stripOrder" | "tabsElement" | "dropFileVersionState" | "setSaveError"> & {
@@ -131,13 +140,29 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
   };
 
   const reopenClosedTab = () => {
-    const entry = popClosedBuffer(projectId());
+    const pid = projectId();
+    const entry = popClosedBuffer(pid);
     if (!entry) return;
     scheduleSessionFidelityPersist();
     const existing = state().byKey[entry.key];
     if (existing) {
-      setFilesActiveBuffer(projectId(), existing.key);
+      setFilesActiveBuffer(pid, existing.key);
       return;
+    }
+    // Before checkout metadata was stored, the ring excluded linked worktrees.
+    const branchId = entry.branchId ?? "";
+    const resolved = bufferCheckoutWorktreeId(pid, { rootId: entry.rootId, branchId });
+    const worktreeId = typeof resolved === "string" ? resolved : undefined;
+    if (worktreeId) {
+      const target = findInventoryWorktree(pid, worktreeId);
+      const shownRoot = !target ? workspaceRootCheckout(pid, entry.rootId) : undefined;
+      const repoInventory = shownRoot?.worktreeId ? findInventoryWorktree(pid, shownRoot.worktreeId) : undefined;
+      if ((target && !target.entry.available) || (!target && repoInventory)) {
+        const message = "That checkout is no longer available.";
+        setSaveError(message);
+        reportSurfaceFailure(REOPEN_CHECKOUT_UNAVAILABLE, message, pid, message);
+        return;
+      }
     }
     const root =
       filesRoots().find((r) => r.id === entry.rootId) ?? filesRoots()[0];
@@ -145,13 +170,12 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
     if (entry.viewState) {
       putBufferViewState(entry.rootId, entry.path, entry.viewState);
     }
-    openFilesBuffer(projectId(), {
+    openFilesBuffer(pid, {
       rootId: entry.rootId,
       rootLabel,
       path: entry.path,
-      // Before checkout metadata was stored, the ring excluded linked worktrees.
-      branchId: entry.branchId ?? (entry.worktreeId ? undefined : ""),
-      ...(entry.worktreeId ? { worktreeId: entry.worktreeId } : {}),
+      branchId,
+      ...(worktreeId ? { worktreeId } : {}),
       ...(entry.checkoutLabel ? { checkoutLabel: entry.checkoutLabel } : {}),
       intent: "permanent",
       pinned: entry.pinned === true,

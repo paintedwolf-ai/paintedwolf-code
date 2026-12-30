@@ -33,6 +33,10 @@ func (m *Manager) NetworkCommand(ctx context.Context, dir string, args []string,
 		}
 		defer release()
 	}
+	return runNetworkCommand(ctx, dir, args, stdout)
+}
+
+func runNetworkCommand(ctx context.Context, dir string, args []string, stdout io.Writer) ([]byte, int, error) {
 	opts := networkOpts("", NetworkCommandTimeout)
 	opts.ExtraConfig = []string{"color.ui=false", "fetch.recurseSubmodules=false", "submodule.recurse=false"}
 	diagnostics, code, err := gitexec.RunTo(ctx, dir, args, opts, stdout)

@@ -99,13 +99,13 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			}
 			observed++
 			if len(want) == 0 || s.Shape != "slice" || !slices.Equal(s.Members, want) {
-				r.ReportInput(s.site(projection.binding), "%s covers %q, want %q", projection.binding, s.Members, want)
+				r.ReportInput(s.site(projection.binding), invariants.ID{Call: "check", Finding: "violation", Key: s.site(projection.binding).Key}, "%s covers %q, want %q", projection.binding, s.Members, want)
 				continue
 			}
 			s.NonSet = "full projection checked against its catalog"
 		}
 		if observed != 1 {
-			r.ReportInput(snib.InputSite{File: "lycaon/internal/" + projection.file, Key: projection.binding}, "%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
+			r.ReportInput(snib.InputSite{File: "lycaon/internal/" + projection.file, Key: projection.binding}, invariants.ID{Call: "check", Finding: "violation", Key: projection.binding}, "%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
 		}
 	}
 	providerKinds, ok := invariants.Vocabularies(r.Corpus).ByName("provider-kinds")
@@ -149,13 +149,13 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			found = true
 			want := slices.Sorted(maps.Keys(spec.keys))
 			if s.Shape != "map" || s.Domain != spec.domain || !slices.Contains(spec.values, s.TableValue) || !slices.Equal(s.Members, want) {
-				r.ReportInput(s.site(spec.binding), "dispatch %s (%s to %s) covers %q, want %s to %v over %q", s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.values, want)
+				r.ReportInput(s.site(spec.binding), invariants.ID{Call: "check", Finding: "violation", Key: s.site(spec.binding).Key}, "dispatch %s (%s to %s) covers %q, want %s to %v over %q", s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.values, want)
 				continue
 			}
 			s.NonSet = "verified dispatch over the active catalog"
 		}
 		if !found {
-			r.ReportInput(snib.InputSite{File: "lycaon/internal/" + spec.path, Key: spec.binding}, "missing dispatch %s in %s", spec.binding, spec.path)
+			r.ReportInput(snib.InputSite{File: "lycaon/internal/" + spec.path, Key: spec.binding}, invariants.ID{Call: "check", Finding: "violation", Key: spec.binding}, "missing dispatch %s in %s", spec.binding, spec.path)
 		}
 	}
 }

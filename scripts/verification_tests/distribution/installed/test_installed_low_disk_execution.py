@@ -44,13 +44,28 @@ class _FakeApp:
         self._enter_error = enter_error
         self._create_db = create_db
         self._corrupt_db = corrupt_db
+        self._exit_code = returncode
+        self._capture_complete = capture_complete
         self.observations = {
-            "returncode": returncode,
             "capture_complete": capture_complete,
             "output_limit": output_limit,
         }
         self._streams = {"stderr": stderr}
         self.stopped = False
+
+    def stop(self):
+        from scripts.linux_release.installed_cases.app import InstalledApp
+        self.stopped = True
+        self.process = mock.MagicMock()
+        self.process.poll.return_value = self._exit_code
+        reader = mock.MagicMock()
+        reader.is_alive.return_value = not self._capture_complete
+        self._readers = [reader]
+        self._overflow = mock.MagicMock()
+        self._overflow.is_set.return_value = self.observations.get("output_limit", False)
+        self.api = None
+        with mock.patch("scripts.linux_release.installed_cases.app.stop_stack"):
+            InstalledApp.stop(self)
 
     def __enter__(self):
         home = Path(os.environ["HOME"])
@@ -68,9 +83,6 @@ class _FakeApp:
 
     def request(self, method: str, path: str) -> dict:
         return {"status": self._health_status, "body": {"status": "ok", "store_revision": self._store_revision}}
-
-    def stop(self) -> None:
-        self.stopped = True
 
     def streams(self) -> dict[str, bytes]:
         return dict(self._streams)

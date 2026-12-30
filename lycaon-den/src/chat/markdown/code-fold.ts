@@ -11,7 +11,7 @@ import {
   animateHeightToggle,
   heightToggleDirectionFor,
 } from "../../ui/height-toggle-motion.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 
 export const CODE_FOLD_LINE_THRESHOLD = 24;
 export const CODE_FOLD_VISIBLE_LINES = 12;
@@ -107,7 +107,7 @@ export function syncMarkdownFenceChrome(
     button.addEventListener("click", (e) => {
       e.stopPropagation();
       const code = pre.querySelector("code");
-      void copyTextToClipboard((code ?? pre).textContent ?? "");
+      void copyToClipboard((code ?? pre).textContent ?? "");
     });
     fence.appendChild(button);
   }

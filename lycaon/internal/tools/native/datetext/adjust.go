@@ -30,50 +30,61 @@ func Adjust(t time.Time, spec string) (time.Time, error) {
 	if len(rest)-len(digits) != 1 || digits == "" {
 		return time.Time{}, ErrInvalid
 	}
-	n, err := strconv.Atoi(digits)
-	if err != nil {
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || n < 0 {
 		return time.Time{}, ErrInvalid
 	}
 	unit := rest[len(rest)-1]
 	if sign == 0 {
 		return setField(t, unit, n)
 	}
-	return moveField(t, unit, sign*n), nil
+	return moveField(t, unit, int64(sign)*n)
 }
 
-func moveField(t time.Time, unit byte, n int) time.Time {
+func moveField(t time.Time, unitByte byte, n int64) (time.Time, error) {
 	y, m, d := t.Date()
 	h, mi, s := t.Clock()
 	ns, loc := t.Nanosecond(), t.Location()
-	switch unit {
+	var u unit
+	switch unitByte {
 	case 'y':
-		return time.Date(y+n, m, d, h, mi, s, ns, loc)
+		u = unit{years: 1}
 	case 'm':
-		first := time.Date(y, m+time.Month(n), 1, h, mi, s, ns, loc)
-		return time.Date(first.Year(), first.Month(), min(d, daysIn(first.Month(), first.Year())), h, mi, s, ns, loc)
+		u = unit{months: 1}
 	case 'w':
-		return time.Date(y, m, d+7*n, h, mi, s, ns, loc)
+		u = unit{days: 7}
 	case 'd':
-		return time.Date(y, m, d+n, h, mi, s, ns, loc)
+		u = unit{days: 1}
 	case 'H':
-		return time.Date(y, m, d, h+n, mi, s, ns, loc)
+		u = unit{seconds: 3600}
 	case 'M':
-		return time.Date(y, m, d, h, mi+n, s, ns, loc)
+		u = unit{seconds: 60}
+	case 'S':
+		u = unit{seconds: 1}
+	default:
+		return time.Time{}, ErrInvalid
 	}
-	return time.Date(y, m, d, h, mi, s+n, ns, loc)
+	rel, err := u.scale(n)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return applyRelative(y, m, d, h, mi, s, ns, loc, rel, unitByte == 'm')
 }
 
 // setField sets one field; a year below 69 is 20YY and below 100 is 19YY.
-func setField(t time.Time, unit byte, n int) (time.Time, error) {
+func setField(t time.Time, unit byte, n int64) (time.Time, error) {
 	y, m, d := t.Date()
 	h, mi, s := t.Clock()
 	ns, loc := t.Nanosecond(), t.Location()
 	switch unit {
 	case 'y':
 		if n < 100 {
-			n = int(fullYear(int64(n), 2))
+			n = fullYear(n, 2)
 		}
-		y = n
+		if err := checkCalendarYear(n); err != nil {
+			return time.Time{}, err
+		}
+		y = int(n)
 	case 'm':
 		if n < 1 || n > 12 {
 			return time.Time{}, ErrInvalid
@@ -83,34 +94,32 @@ func setField(t time.Time, unit byte, n int) (time.Time, error) {
 		if n < 1 || n > 31 {
 			return time.Time{}, ErrInvalid
 		}
-		d = n
+		d = int(n)
 	case 'H':
 		if n > 23 {
 			return time.Time{}, ErrInvalid
 		}
-		h = n
+		h = int(n)
 	case 'M':
 		if n > 59 {
 			return time.Time{}, ErrInvalid
 		}
-		mi = n
+		mi = int(n)
 	case 'S':
 		if n > 60 {
 			return time.Time{}, ErrInvalid
 		}
-		s = n
+		s = int(n)
 	default:
 		return time.Time{}, ErrInvalid
 	}
-	return time.Date(y, m, d, h, mi, s, ns, loc), nil
+	return applyRelative(y, m, d, h, mi, s, ns, loc, relative{}, false)
 }
 
 // adjustName moves to a named weekday or month. Without a sign a weekday is
 // that day of the current Sunday-first week and a month is set in place.
 func adjustName(t time.Time, sign int, name string) (time.Time, error) {
-	y, m, d := t.Date()
-	h, mi, s := t.Clock()
-	ns, loc := t.Nanosecond(), t.Location()
+	_, m, _ := t.Date()
 	if wd, ok := lookupWeekday(name); ok {
 		shift := int(wd) - int(t.Weekday())
 		switch {
@@ -119,7 +128,7 @@ func adjustName(t time.Time, sign int, name string) (time.Time, error) {
 		case sign < 0:
 			shift = -((-shift + 7) % 7)
 		}
-		return time.Date(y, m, d+shift, h, mi, s, ns, loc), nil
+		return moveField(t, 'd', int64(shift))
 	}
 	month := lookupMonth(name)
 	if month == 0 {
@@ -132,5 +141,5 @@ func adjustName(t time.Time, sign int, name string) (time.Time, error) {
 	case sign < 0:
 		shift = -((-shift + 12) % 12)
 	}
-	return moveField(t, 'm', shift), nil
+	return moveField(t, 'm', int64(shift))
 }

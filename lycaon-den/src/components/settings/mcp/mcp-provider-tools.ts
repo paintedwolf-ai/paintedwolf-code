@@ -3,10 +3,12 @@ import type { McpProvider, McpToolInfo } from "../../../api/types.ts";
 
 import { type LoadState, loadFailed, loaded, unloaded } from "../../../store/load-state.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 
 type McpProviderToolsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "catchNotice" | "setOperationError">;
 
 export function createMcpProviderTools({ currentClient, projectId, providers, providerWriter, catchNotice, setOperationError }: McpProviderToolsOptions) {
+  const isMounted = createMountedGuard();
   const [toolsOpenId, setToolsOpenId] = createSignal<string | undefined>();
   // Listing failures remain distinct from an empty tool list.
   const [toolsById, setToolsById] = createSignal<Record<string, LoadState<McpToolInfo[]>>>(
@@ -73,21 +75,31 @@ export function createMcpProviderTools({ currentClient, projectId, providers, pr
   };
 
   const resyncProvider = async (provider: McpProvider) => {
+    const startClient = currentClient();
+    const startProjectId = projectId();
     const setProviders = providerWriter();
     setResyncingId(provider.id);
     setOperationError(undefined);
     try {
-      const updated = await currentClient().refreshMcpProvider(
+      const updated = await startClient.refreshMcpProvider(
         provider.id,
-        projectId(),
+        startProjectId,
       );
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
     } catch (err) {
-      setOperationError(catchNotice(err));
+      const notice = catchNotice(err);
+      reportSettingsWriteError({
+        setting: `MCP resync (${provider.id})`,
+        message: notice.message,
+        error: err,
+        isVisible: () => isMounted() && currentClient() === startClient && projectId() === startProjectId,
+        cancelled: currentClient() !== startClient,
+        showInline: () => setOperationError(notice),
+      });
     } finally {
-      setResyncingId(undefined);
+      if (isMounted()) setResyncingId(undefined);
     }
   };
 

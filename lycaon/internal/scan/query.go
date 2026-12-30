@@ -197,7 +197,7 @@ func QuerySecurityFindings(scanID string, findings []api.SecurityFinding, guidan
 
 func paginateQueryResponse(scanID string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req QueryRequest) (*api.ScanQueryResponse, error) {
 	scope := queryScope(req)
-	offset := 0
+	offset := req.Offset
 	if req.Cursor != "" {
 		dec, err := scanQueryPages.Decode(req.Cursor, scope)
 		if err != nil {
@@ -319,25 +319,60 @@ func guidanceForFindings(findings []api.SecurityFinding, guidance []api.ScanGuid
 	if len(findings) == 0 || len(guidance) == 0 {
 		return nil
 	}
-	byRule := map[string][]api.ScanGuidanceSummary{}
-	for _, g := range guidance {
-		byRule[g.RuleID] = append(byRule[g.RuleID], g)
+	type ruleFileKey struct {
+		rule string
+		file string
 	}
-	out := make([]api.ScanGuidanceSummary, 0, len(findings))
+	byCluster := make(map[guidanceClusterKey]int, len(guidance))
+	byRuleFile := make(map[ruleFileKey][]int, len(guidance))
+	var general []int
+	for i, g := range guidance {
+		if g.RuleID == "" && g.File == "" {
+			general = append(general, i)
+			continue
+		}
+		k := guidanceSummaryClusterKey(g)
+		if k.code != "" {
+			if _, exists := byCluster[k]; !exists {
+				byCluster[k] = i
+			}
+		}
+		rf := ruleFileKey{rule: g.RuleID, file: g.File}
+		byRuleFile[rf] = append(byRuleFile[rf], i)
+	}
+	emitted := make([]bool, len(guidance))
+	out := make([]api.ScanGuidanceSummary, 0, len(findings)+len(general))
+	emit := func(idx int) {
+		if emitted[idx] {
+			return
+		}
+		emitted[idx] = true
+		out = append(out, guidance[idx])
+	}
 	for _, f := range findings {
-		rows := byRule[f.RuleID]
+		k := findingClusterKey(f)
+		if k.code != "" {
+			if idx, ok := byCluster[k]; ok {
+				emit(idx)
+			}
+			continue
+		}
+		rows := byRuleFile[ruleFileKey{rule: f.RuleID, file: k.file}]
 		if len(rows) == 0 {
 			continue
 		}
-		uri, line := primaryLocation(f)
+		_, line := primaryLocation(f)
 		matched := rows[0]
-		for _, g := range rows {
-			if g.File == uri && (line == 0 || g.Line == line) {
-				matched = g
+		for _, idx := range rows {
+			if line == 0 || guidance[idx].Line == line {
+				matched = idx
 				break
 			}
 		}
-		out = append(out, matched)
+		emit(matched)
+	}
+	for _, idx := range general {
+		emit(idx)
 	}
 	return out
 }
@@ -382,6 +417,22 @@ func dedupeQueryGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary
 	return out
 }
 
+// FilterIntroducedSince keeps only findings whose stamped history records
+// first observation at or after since.
+func FilterIntroducedSince(in []api.SecurityFinding, since *time.Time) []api.SecurityFinding {
+	if since == nil || len(in) == 0 {
+		return in
+	}
+	cutoff := since.UTC()
+	kept := make([]api.SecurityFinding, 0, len(in))
+	for _, finding := range in {
+		if finding.History != nil && !finding.History.IntroducedAt.Before(cutoff) {
+			kept = append(kept, finding)
+		}
+	}
+	return kept
+}
+
 // queryIntroducedSince loads the set, stamps history, and keeps the findings
 // the series first observed at or after the requested time.
 func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeScan, req QueryRequest) (*api.ScanQueryResponse, error) {
@@ -400,13 +451,7 @@ func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeS
 	if err != nil {
 		return nil, err
 	}
-	since := req.IntroducedSince.UTC()
-	kept := make([]api.SecurityFinding, 0, len(findings))
-	for _, finding := range findings {
-		if finding.History != nil && !finding.History.IntroducedAt.Before(since) {
-			kept = append(kept, finding)
-		}
-	}
+	kept := FilterIntroducedSince(findings, req.IntroducedSince)
 	return QuerySecurityFindings(scan.ID, kept, scan.Guidance, req)
 }
 

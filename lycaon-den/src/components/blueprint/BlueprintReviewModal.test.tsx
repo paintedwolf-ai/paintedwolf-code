@@ -242,4 +242,13 @@ describe("BlueprintReviewModal", () => {
     expect(reopenedInput.value).toBe("Newer revision request");
     expect(screen.getByTestId("blueprint-review-changes-form")).toBeTruthy();
   });
+
+  it("disables approve when the blueprint document target is unavailable", () => {
+    const { onApprove } = renderModal({ roots: [], canApprove: true });
+    expect(screen.getByText("The blueprint file is unavailable.")).toBeTruthy();
+    const button = screen.getByTestId("blueprint-review-approve") as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    button.click();
+    expect(onApprove).not.toHaveBeenCalled();
+  });
 });

@@ -20,8 +20,7 @@ var pythonConstruction = []invariants.Invariant{{
 	Name:    "portable-python-verification-result-is-construction-local",
 	Claim:   "Image verification cannot be reused outside its runtime construction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
-	Exempt: []invariants.Exemption{{
-		Key:    "internal/pythonruntime/manifest.go:verifyImageInternal",
+	Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: "internal/pythonruntime/manifest.go:verifyImageInternal",
 		Reason: "The verifier returns a fresh proof to the constructor.",
 	}},
 	Check: checkPythonVerificationScope,
@@ -37,8 +36,7 @@ var pythonConstruction = []invariants.Invariant{{
 		"test/contract/portablepython/py11_workflows_test.go:newPY11Service",
 		"test/contract/portablepython/py12_workflows_test.go:newPY12Service",
 		"test/contract/portablepython/py13_numeric_test.go:newPY13Service",
-	), invariants.Exemption{
-		Key:    "test/smoke/installed/database_test.go:TestInstalledSessionDatabase",
+	), invariants.Exemption{Call: "check", Finding: "violation", Key: "test/smoke/installed/database_test.go:TestInstalledSessionDatabase",
 		Reason: "runs only where a job asks for the installed app; naming an image must not start it",
 	}),
 	Check: checkBundledPythonRequirement,
@@ -47,7 +45,7 @@ var pythonConstruction = []invariants.Invariant{{
 func installedPythonQualification(sites ...string) []invariants.Exemption {
 	out := make([]invariants.Exemption, 0, len(sites))
 	for _, site := range sites {
-		out = append(out, invariants.Exemption{Key: site, Reason: "qualifies an installed product, where naming an image or engine is the error"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: site, Reason: "qualifies an installed product, where naming an image or engine is the error"})
 	}
 	return out
 }
@@ -63,7 +61,7 @@ func checkBundledPythonRequirement(r *invariants.Run) {
 				return
 			}
 			if name, _ := invariants.LiteralString(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "decides alone whether the bundled Python is required; use bundledpython")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "decides alone whether the bundled Python is required; use bundledpython")
 			}
 		},
 			invariants.Identity{Pkg: "os", Name: "Getenv"},
@@ -108,7 +106,7 @@ func checkPythonRuntimeConstruction(r *invariants.Run) {
 			results := fn.Signature().Results()
 			for i := range results.Len() {
 				if types.Implements(results.At(i).Type(), iface) {
-					r.ReportAt(id.Pos(), fn.FullName(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
+					r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: fn.FullName()}, "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
 					break
 				}
 			}
@@ -158,7 +156,7 @@ func checkPythonVerificationScope(r *invariants.Run) {
 				}
 			}
 			r.RefsTo(f, region, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "keep the verified image local to runtime construction")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "keep the verified image local to runtime construction")
 			}, proofID, verifyID)
 		}
 	}

@@ -2,6 +2,7 @@ package vocabsets
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
@@ -23,11 +24,12 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	one := func(key collectionRole) *LiteralSet {
 		matches := index[key]
 		if len(matches) != 1 {
-			r.ReportInput(snib.InputSite{File: key.file, Key: key.binding}, "%s %s: expected one %s, got %d", key.file, key.binding, key.shape, len(matches))
+			r.ReportInput(snib.InputSite{File: key.file, Key: key.binding}, invariants.ID{Call: "check", Finding: "violation", Key: key.binding}, "%s %s: expected one %s, got %d", key.file, key.binding, key.shape, len(matches))
 			return nil
 		}
 		return &sets[matches[0]]
 	}
+	callCount := 0
 	link := func(source collectionRole, consumers ...collectionRole) {
 		decl := one(source)
 		for _, consumer := range consumers {
@@ -36,7 +38,8 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 				continue
 			}
 			if !slices.Equal(use.Members, decl.Members) {
-				r.Agree(invariants.SetIn(source.file+" "+source.binding, decl.File, decl.Line, decl.Members), invariants.SetIn(consumer.file+" "+consumer.binding, use.File, use.Line, use.Members))
+				callCount++
+				r.ExactCoverage("schema_consumer_"+strconv.Itoa(callCount), invariants.SetIn(source.file+" "+source.binding, decl.File, decl.Line, decl.Members), invariants.SetIn(consumer.file+" "+consumer.binding, use.File, use.Line, use.Members))
 				continue
 			}
 			use.NonSet = "verified projection of " + source.file + " " + source.binding
@@ -55,7 +58,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	if core != nil && adapters != nil {
 		for _, key := range adapters.Members {
 			if !slices.Contains(core.Members, key) {
-				r.ReportInput(adapters.site(key), "host adapter for undeclared core anchor %q", key)
+				r.ReportInput(adapters.site(key), invariants.ID{Call: "check", Finding: "violation", Key: adapters.site(key).Key}, "host adapter for undeclared core anchor %q", key)
 			}
 		}
 		adapters.NonSet = "core anchor adapters checked by TestHostCapabilityDocumentCoversEveryCoreAnchor"

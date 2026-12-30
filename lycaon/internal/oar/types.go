@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -147,6 +148,19 @@ type Rule struct {
 	Emit   string
 	Tier   Tier   // provenance: builtin | project | pack
 	Source string // path or pack name
+}
+
+// RawJSON encodes the admitted authored rule document as JSON so conformance
+// fixtures evaluate the loaded YAML rule rather than an embedded copy.
+func (r *Rule) RawJSON() (json.RawMessage, error) {
+	if r == nil || len(r.raw) == 0 {
+		return nil, fmt.Errorf("rule has no authored document")
+	}
+	raw, err := json.Marshal(r.raw)
+	if err != nil {
+		return nil, fmt.Errorf("encode rule %s: %w", r.ID, err)
+	}
+	return raw, nil
 }
 
 // Decision is the engine outcome for one occurrence ([OAR-EVAL-6]).

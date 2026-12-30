@@ -23,6 +23,25 @@ var goldenForms = map[string]string{
 	"edit:--syntax-override-reason":          "internal/tools/native/mutation/syntax_override_test.go",
 	"replace-lines:--syntax-override-reason": "internal/tools/native/mutation/syntax_override_test.go",
 	"tee:--syntax-override-reason":           "internal/tools/native/mutation/syntax_override_test.go",
+
+	// These curl forms are constructed dynamically in Prepare against live local
+	// TLS and HTTP servers and exercised by the conformance contract suite.
+	"curl:-v":                   "test/wiring/conformance/http_forms_test.go",
+	"curl:--fail-with-body":     "test/wiring/conformance/http_forms_test.go",
+	"curl:-r":                   "test/wiring/conformance/http_forms_test.go",
+	"curl:-T":                   "test/wiring/conformance/http_forms_test.go",
+	"curl:--cacert":             "test/wiring/conformance/http_forms_test.go",
+	"curl:--capath":             "test/wiring/conformance/http_forms_test.go",
+	"curl:-E":                   "test/wiring/conformance/http_forms_test.go",
+	"curl:--key":                "test/wiring/conformance/http_forms_test.go",
+	"curl:--cert-type":          "test/wiring/conformance/http_forms_test.go",
+	"curl:--pass":               "test/wiring/conformance/http_forms_test.go",
+	"curl:--resolve":            "test/wiring/conformance/http_forms_test.go",
+	"curl:--connect-to":         "test/wiring/conformance/http_forms_test.go",
+	"curl:--managed-cookie-jar": "test/wiring/conformance/http_managed_forms_test.go",
+	"curl:--managed-token-jar":  "test/wiring/conformance/http_managed_forms_test.go",
+	"curl:--capture-token":      "test/wiring/conformance/http_managed_forms_test.go",
+	"curl:--review-redaction":   "test/wiring/conformance/http_managed_forms_test.go",
 }
 
 func corpus(t *testing.T) []commandconformance.Case {
@@ -45,24 +64,20 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 	for _, c := range contractCases {
 		cases = append(cases, c.Case)
 	}
-	for _, c := range cases {
-		for _, cmd := range c.Commands {
-			coveredCommands[cmd] = true
-		}
-		for _, form := range c.Forms {
-			coveredForms[form] = true
-		}
-	}
+	collectExecutedProgramCoverage(t, catalog, cases, coveredCommands, coveredForms)
 
 	coverPythonForms(t, catalog.Commands, coveredCommands, coveredForms)
 
-	var missingCommands, missingForms []string
+	var missingCommands, missingForms, staleGapCommands, staleGapForms []string
 	for _, spec := range catalog.Commands {
-		if !coveredCommands[spec.Name] {
+		if !coveredCommands[spec.Name] && !knownUncoveredCommands[spec.Name] {
 			missingCommands = append(missingCommands, spec.Name)
 		}
+		if coveredCommands[spec.Name] && knownUncoveredCommands[spec.Name] {
+			staleGapCommands = append(staleGapCommands, spec.Name)
+		}
 		for _, alias := range spec.Aliases {
-			if !coveredCommands[alias] {
+			if !coveredCommands[alias] && !knownUncoveredCommands[alias] {
 				missingCommands = append(missingCommands, fmt.Sprintf("%s (alias of %s)", alias, spec.Name))
 			}
 		}
@@ -70,13 +85,20 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 			if len(form.Spellings) == 0 {
 				continue
 			}
-			if key := spec.Name + ":" + form.Spellings[0]; !coveredForms[key] {
+			key := spec.Name + ":" + form.Spellings[0]
+			if !coveredForms[key] && !knownUncoveredForms[key] {
 				missingForms = append(missingForms, key)
+			}
+			if coveredForms[key] && knownUncoveredForms[key] {
+				staleGapForms = append(staleGapForms, key)
 			}
 		}
 	}
 	if len(missingCommands) > 0 || len(missingForms) > 0 {
 		t.Fatalf("conformance corpus missing commands=%v; forms=%v", missingCommands, missingForms)
+	}
+	if len(staleGapCommands) > 0 || len(staleGapForms) > 0 {
+		t.Fatalf("conformance known-gap allowlist contains now-covered commands=%v; forms=%v", staleGapCommands, staleGapForms)
 	}
 }
 

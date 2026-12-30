@@ -1,0 +1,28 @@
+{
+  "exit_codes": {
+    "no_capable_device": 3,
+    "no_gpu": 4
+  },
+  "exchanges": [
+    {
+      "name": "hello",
+      "request": "{\"id\":1,\"method\":\"hello\"}",
+      "response": "{\"id\":1,\"engine\":{\"name\":\"Bialy\",\"model\":\"tiny/model\",\"device\":\"cpu\",\"dtype\":\"f32\",\"head\":\"\"},\"physical_device\":{\"kind\":\"cpu\"},\"heads\":{}}"
+    },
+    {
+      "name": "decide_noul",
+      "request": "{\"id\":2,\"method\":\"decide\",\"head\":\"turn-load\",\"state\":{\"a\":\"x\",\"b\":1},\"questions\":{\"q\":{\"type\":\"noul\",\"instructions\":\"hello\"}}}",
+      "response": "{\"id\":2,\"answers\":{\"q\":{\"type\":\"noul\",\"noul\":0.75,\"confidence\":0.75}}}"
+    },
+    {
+      "name": "rank",
+      "request": "{\"id\":3,\"method\":\"rank\",\"head\":\"code-rank\",\"task\":\"hello\",\"candidates\":[\"world\",\"hello world\"]}",
+      "response": "{\"id\":3,\"scores\":[0.25,0.875]}"
+    },
+    {
+      "name": "unknown_method_error",
+      "request": "{\"id\":4,\"method\":\"bogus\"}",
+      "response": "{\"id\":4,\"error\":\"protocol: unknown method \\\"bogus\\\"\",\"error_code\":\"protocol_error\"}"
+    }
+  ]
+}

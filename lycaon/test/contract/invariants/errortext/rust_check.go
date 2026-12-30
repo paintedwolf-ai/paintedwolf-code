@@ -189,7 +189,7 @@ func inspectRustScope(
 func reportRust(r *invariants.Run, key, detail string, node *gotreesitter.Node, reported *bool) {
 	*reported = true
 	rel, _, _ := strings.Cut(key, ":")
-	r.ReportInput(snib.InputSite{File: rel, Line: int(node.StartPoint().Row) + 1, Key: key}, "%s branches on error text via %s", key, detail)
+	r.ReportInput(snib.InputSite{File: rel, Line: int(node.StartPoint().Row) + 1, Key: key}, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s branches on error text via %s", key, detail)
 }
 
 func isErrClosureArg(closure *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {

@@ -30,7 +30,11 @@ func TestSourceRecorderAssertionRule(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/fixture/source.go", 2, "internal/fixture/source.go:check")
+				col := result.Violations[0].Column
+				if col <= 0 {
+					t.Fatalf("expected non-zero column for source.go:2")
+				}
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/fixture/source.go", 2, col, invariants.ID{Call: "check", Finding: "violation", Key: "internal/fixture/source.go:check"})
 			}
 		})
 	}
@@ -62,7 +66,7 @@ func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 		"lycaon/internal/project/project.go": `package project; var other struct{ WithTimeout func(any, int) }; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, "internal/project/project.go", 1, "internal/project/project.go:gitRemoteHash")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/project/project.go", 1, 66, invariants.ID{Call: "check", Finding: "violation", Key: "internal/project/project.go:gitRemoteHash"})
 }
 
 func TestCommandNativeImportRule(t *testing.T) {
@@ -92,7 +96,7 @@ import (
 `,
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 2)
-	invariantstest.ExpectSite(t, result.Violations, "internal/tools/native/command/command_test.go", 5, "internal/tools/native/command/command_test.go:<package>")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/tools/native/command/command_test.go", 5, 2, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_test.go:<package>"})
 }
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
@@ -166,7 +170,7 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 			result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
 			if tc.file == review {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workflow/review/review.go", 4, "ReviewEvidence.StampEvidence")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workflow/review/review.go", 4, 41, invariants.ID{Call: "check", Finding: "violation", Key: "ReviewEvidence.StampEvidence"})
 			}
 		})
 	}
@@ -176,7 +180,7 @@ func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
 	check.Exempt = []invariants.Exemption{
-		{Key: "internal/osprocess", Reason: "owns platform signaling"},
+		{Call: "check", Finding: "violation", Key: "internal/osprocess", Reason: "owns platform signaling"},
 	}
 	const config = "lycaon/.golangci.yml"
 	files := map[string]string{
