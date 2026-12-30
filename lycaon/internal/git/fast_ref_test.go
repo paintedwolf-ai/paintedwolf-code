@@ -175,13 +175,10 @@ func TestFastRead_AheadBehindInLinkedWorktree(t *testing.T) {
 		t.Fatalf("upstream = %q, want refs/remotes/origin/main", ab.Upstream)
 	}
 
-	ahead, behind, upstream, err := m.AheadBehindCounts(ctx, worktree)
-	testutil.FailErr(t, "AheadBehindCounts", err)
+	ahead, behind, err := m.AheadBehindRefs(ctx, worktree, "refs/remotes/origin/main", "HEAD")
+	testutil.FailErr(t, "AheadBehindRefs", err)
 	if ahead != 1 || behind != 0 {
 		t.Fatalf("counts = %d/%d, want 1/0", ahead, behind)
-	}
-	if upstream != "refs/remotes/origin/main" {
-		t.Fatalf("counts upstream = %q", upstream)
 	}
 }
 func TestFastRead_LinkedWorktreeResolvesPackedRefs(t *testing.T) {
