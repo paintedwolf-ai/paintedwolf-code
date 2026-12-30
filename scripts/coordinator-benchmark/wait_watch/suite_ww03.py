@@ -24,7 +24,6 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 import smoke  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
@@ -40,10 +39,6 @@ from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
     _confirm_parked_lease,
-    _extract_exit_code_from_text,
-    _extract_handle,
-    _extract_handle_from_text,
-    _extract_report_from_pending,
     _extract_report_from_wait_result,
     _git_head,
     _host_identity,
@@ -60,6 +55,12 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     Correlation,
     correlate_observers,
+)
+from wait_watch.ww03_evidence import (  # noqa: E402
+    _extract_new_handle,
+    _extract_refusal_from_pending,
+    _extract_terminal_report_for_handle,
+    _watch_and_armed_lease_survived,
 )
 from application_environment import sidecar_overrides
 
@@ -137,73 +138,6 @@ def cold_restart_sidecar(app: WaitWatchApplication, engine_bin: pathlib.Path | N
     )
     save(app.directory / "ownership.json", {"pid": app.process.pid, "port": app.port})
     app.ready()
-
-
-def _extract_new_handle(tool_result: dict[str, Any], seen: set[str]) -> str:
-    payload = parse_content_json(tool_result)
-    bg_jobs = payload.get("background_jobs")
-    if isinstance(bg_jobs, list):
-        for job in reversed(bg_jobs):
-            if isinstance(job, dict) and isinstance(job.get("handle"), str):
-                h = job["handle"].strip()
-                if h and h not in seen:
-                    return h
-    handle = _extract_handle(tool_result)
-    return handle if handle not in seen else ""
-
-
-def _extract_terminal_report_for_handle(pending_payload: dict[str, Any], expected_handle: str) -> tuple[str, int | None, str]:
-    """Scan messages in reverse preferring a terminal report matching expected_handle with exit_code/termination."""
-    messages = pending_payload.get("messages") or []
-    for msg in reversed(messages):
-        content = msg.get("content")
-        if not isinstance(content, str):
-            continue
-        if expected_handle and expected_handle in content and ("exit_code=" in content or '"exit_code"' in content or "termination=" in content):
-            ec = _extract_exit_code_from_text(content)
-            obs_h = _extract_handle_from_text(content) or expected_handle
-            return content, ec, obs_h
-    return _extract_report_from_pending(pending_payload, expected_handle=expected_handle)
-
-
-def _extract_refusal_from_pending(pending_payload: dict[str, Any], expected_handle: str) -> tuple[str, str]:
-    """Scan messages in reverse for a live refusal notice (without termination=exited)."""
-    messages = pending_payload.get("messages") or []
-    refusal_markers = (
-        "sandbox_refusal",
-        "unshown_refusals",
-        "refused",
-        "network-bind",
-        "file-write",
-        "agents.md",
-        "outside-escape",
-    )
-    for msg in reversed(messages):
-        content = msg.get("content")
-        if not isinstance(content, str):
-            continue
-        low = content.lower()
-        if "termination=exited" in low:
-            continue
-        if any(m in low for m in refusal_markers):
-            obs_h = _extract_handle_from_text(content) or (expected_handle if expected_handle in content else "")
-            return content, obs_h
-    return "", ""
-
-
-def _watch_and_armed_lease_survived(
-    watches_after: list[dict[str, Any]],
-    leases_after: list[dict[str, Any]],
-    *,
-    watch_id: str,
-    watch_handle: str,
-    armed_lease_ids: set[str],
-) -> bool:
-    return any(
-        row.get("watch_id") == watch_id and row.get("handle") == watch_handle for row in watches_after
-    ) and any(
-        row.get("id") in armed_lease_ids and row.get("status") == "armed" for row in leases_after
-    )
 
 
 def _pid_alive(pid: int | None) -> bool:
