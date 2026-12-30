@@ -212,7 +212,7 @@ func TestAnAmbientRunInAMissingPhaseMakesWay(t *testing.T) {
 	stray, err := mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
 	testutil.FailErr(t, "start ambient run", err)
 	stray.CurrentPhase = "gone"
-	testutil.FailErr(t, "put the run into another phase", mgr.Store.State.Update(t.Context(), stray))
+	testutil.FailErr(t, "put the run into another phase", mgr.Store.Commands.CommitCommand(t.Context(), stray, runstate.CommandMutation{OperationID: "set-gone-phase", Kind: "test", InputDigest: "gone"}))
 	next, err := mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
 	testutil.FailErr(t, "write in the chat", err)
 	testutil.FailErr(t, "run the chat's turn", mgr.Policy.AssertSessionRunnable(t.Context(), "sess-1"))

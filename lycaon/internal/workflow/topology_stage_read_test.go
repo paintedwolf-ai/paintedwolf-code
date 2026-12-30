@@ -44,16 +44,17 @@ func TestAStageOfAnUnreadRunIsNotRecorded(t *testing.T) {
 	}
 	reads := &unreadableVars{VarsReader: mgr.Store.Runs}
 	mgr.Phases.Vars = runstate.NewVariables(reads, mgr.Store.State, sessions.Sessions)
+	workers := seedStageWorkers(t, mgr, run.ID, "hunt_edges")
 	unread := errors.New("store cannot be read")
 	for _, failing := range []unreadableVars{{run: unread}, {vars: unread}} {
 		reads.run, reads.vars = failing.run, failing.vars
 		var notWritten *runstate.NotWrittenError
-		if err := mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "hunt_edges", "", ""); !errors.As(err, &notWritten) || recorded() {
+		if err := mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"hunt_edges": ""}, workers, ""); !errors.As(err, &notWritten) || recorded() {
 			t.Fatalf("stage of an unread run = %v, recorded %v", err, recorded())
 		}
 	}
 	reads.run, reads.vars = nil, nil
-	testutil.FailErr(t, "record the stage", mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "hunt_edges", "", ""))
+	testutil.FailErr(t, "record the stage", mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"hunt_edges": ""}, workers, ""))
 	if !recorded() {
 		t.Fatal("stage was not recorded once the reads worked")
 	}

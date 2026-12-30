@@ -208,7 +208,7 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 			return err
 		},
 		"advance": func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
-		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, ""); return err },
+		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, "", ""); return err },
 		"planned work": func() error { _, _, err := mgr.Fanout.WorkflowWork(ctx, "sess-1", "leg-1"); return err },
 		"worker task": func() error {
 			return mgr.Fanout.AssertWorkerTask(ctx, &api.WorkerTask{WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase})
@@ -217,7 +217,7 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 		"open a turn":     func() error { return mgr.Policy.AssertSessionRunnable(ctx, "sess-1") },
 		"settled work":    func() error { return mgr.Obligations.RecordObligationTerminal(ctx, run.ID, "scan") },
 		"stored report":   func() error { _, err := mgr.Reports.RecoverReportDelivery(ctx, run); return err },
-		"entered phases":  func() error { _, err := mgr.Phases.ActivateInitial(ctx, run, manifest, "", false); return err },
+		"entered phases":  func() error { _, err := mgr.Phases.ActivateInitial(ctx, run, manifest, "", false, nil); return err },
 		"board read":      func() error { return mgr.Fanout.RecordBoardOrientReady(ctx, "sess-1", "board") },
 		"finished worker": func() error { return mgr.Fanout.RecordWorkerTerminalProof(ctx, "sess-1", "job-1", "ok") },
 	} {
