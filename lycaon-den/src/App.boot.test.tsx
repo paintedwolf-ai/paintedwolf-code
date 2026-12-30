@@ -57,7 +57,7 @@ describe("App boot", () => {
     const connectAttempt = new Promise<never>((_resolve, reject) => {
       rejectConnect = reject;
     });
-    vi.mocked(connectAppBackend).mockReset();
+    vi.mocked(connectAppBackend).mockClear();
     vi.mocked(connectAppBackend).mockReturnValueOnce(connectAttempt);
 
     const view = render(() => <App />);
