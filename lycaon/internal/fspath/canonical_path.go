@@ -75,24 +75,40 @@ func CanonicalExistingPath(path string) (string, bool) {
 // failed resolution: only a missing name is preserved. Anything else that stops
 // resolution, such as a denied or non-directory component, refuses.
 func CanonicalPathOrMissing(path string) (string, bool) {
+	return canonicalPathOrMissingWith(path, os.Stat, filepath.EvalSymlinks)
+}
+
+func canonicalPathOrMissingWith(
+	path string,
+	statFn func(string) (fs.FileInfo, error),
+	evalFn func(string) (string, error),
+) (string, bool) {
 	if path == "" || strings.ContainsRune(path, 0) {
 		return "", false
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := statFn(path); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return "", false
 		}
-		if filepath.IsAbs(path) && hasDotDotSegment(path) {
-			return canonicalAbsOrMissingWithDotDot(path)
-		}
-		resolved := CanonicalPath(path)
-		return resolved, resolved != ""
+		return canonicalMissingPath(path)
 	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	resolved, err := evalFn(path)
+	if err == nil {
 		out := CanonicalPath(resolved)
 		return out, out != ""
 	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return canonicalMissingPath(path)
+	}
 	return "", false
+}
+
+func canonicalMissingPath(path string) (string, bool) {
+	if filepath.IsAbs(path) && hasDotDotSegment(path) {
+		return canonicalAbsOrMissingWithDotDot(path)
+	}
+	resolved := CanonicalPath(path)
+	return resolved, resolved != ""
 }
 
 func hasDotDotSegment(path string) bool {
