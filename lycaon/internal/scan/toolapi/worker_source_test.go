@@ -69,6 +69,7 @@ func TestWorkerScanRemainsPrivateAfterLanding(t *testing.T) {
 	manager := workspace.NewManager(filepath.Join(t.TempDir(), "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	binding, layout, err := manager.CreateWorkerBranch(ctx, worker.Source.Roots, "r1", "job")
 	testutil.FailErr(t, "create private branch", err)
+	projectRoots := worker.Source.Roots
 	worker.Source.Roots = layout.Roots
 	worker.Source.WorkerBranchRoot = binding.Root
 	worker.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
@@ -145,7 +146,9 @@ func TestWorkerScanRemainsPrivateAfterLanding(t *testing.T) {
 		t.Fatal("another round reused the same private scan")
 	}
 	scanBranch(map[string]any{"paths": []any{"@root/file.go"}})
-	testutil.FailErr(t, "land change", os.WriteFile(filepath.Join(root, "file.go"), []byte("private r1"), 0o600))
+	for _, ref := range projectRoots {
+		testutil.FailErr(t, "land change", os.WriteFile(filepath.Join(ref.Path, "file.go"), []byte("private "+ref.ID), 0o600))
+	}
 	testutil.FailErr(t, "retire branch", manager.DestroyWorkerWorkspace(ctx, binding))
 	worker.Source.WorkerBranchRoot = ""
 	worker.Source.BranchWorkspace = nil
