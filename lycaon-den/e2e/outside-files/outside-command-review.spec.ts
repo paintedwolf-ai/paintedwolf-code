@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import type { SourceWalkResponse, SourceWorkspace } from "../../src/api/types.ts";
+import type { SourceComparison, SourceWalkResponse, SourceWorkspace } from "../../src/api/types.ts";
 import {
   apiConfig, apiPostPrompt, bootstrapActiveProject, e2eTempDir, e2eUniqueLabel,
   liveChatStage, settledChatSessionId, waitForChatComposerReady, webE2e,
@@ -114,8 +114,26 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
 
     await page.getByTestId("project-files-entry").click();
     await openChatReview(page, project.id);
-    const reviewRow = page.getByTestId("changes-row-file").filter({ hasText: file });
-    await expect(reviewRow).toHaveCount(1);
+    const allReviewRows = page.getByTestId("review-lens").getByTestId("changes-row-file");
+    await expect(allReviewRows).toHaveCount(1);
+    const reviewRow = allReviewRows.first();
+    await expect(reviewRow).toBeVisible();
+    await expect(reviewRow).toHaveAttribute("data-root-id", recorded!.root_id);
+    await expect(reviewRow).toHaveAttribute("data-path", changedPath.slice(1));
+    await expect(reviewRow).toContainText(file);
+    await expect(reviewRow.locator(".den-review-row__dir[data-outside]")).toHaveText(observed);
+    const reviewComparison = page.waitForResponse((res) =>
+      res.url().includes(`/v1/projects/${project.id}/source/comparison?`) &&
+      res.url().includes("file_id="));
+    await reviewRow.click();
+    const comparisonRes = await reviewComparison;
+    expect(comparisonRes.ok()).toBe(true);
+    const comparison = (await comparisonRes.json()) as SourceComparison;
+    expect(comparison.before?.content).toBe("Original contents.\n");
+    expect(comparison.after?.content).toBe(newContents);
+    await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText(outsideMarker);
+    await page.getByTestId("files-tab-close").filter({ visible: true }).click();
+    await expect(page.getByTestId("files-tab")).toHaveCount(0);
     await expect(page.getByTestId("review-command-coverage").filter({ hasText: unreadable })).toBeVisible();
 
     await page.getByTestId("files-pane-files").click();
