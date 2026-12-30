@@ -240,6 +240,56 @@ func TestDuplicateRuleIDInsideOnePackDisablesBoth(t *testing.T) {
 	}
 }
 
+// An intra-pack duplicate must stay off even when another pack also defines that id.
+func TestDuplicateRuleIDInsideOnePackStaysOffWhenSecondPackSharesID(t *testing.T) {
+	t.Parallel()
+	const id = "44444444-4444-4444-8444-444444444444"
+	packs := []Pack{
+		{ID: "dup-first", Source: SourceExtension, Rules: []Rule{
+			{ID: id, Slug: "dup-a", Supported: true},
+			{ID: id, Slug: "dup-b", Supported: true},
+		}},
+		{ID: "clean-second", Source: SourceDevice, Rules: []Rule{
+			{ID: id, Slug: "winner", Supported: true},
+		}},
+		{ID: "clean-third", Source: SourceDevice, Rules: []Rule{
+			{ID: id, Slug: "later", Supported: true},
+		}},
+	}
+	markDuplicateRuleIDs(packs)
+	for i, r := range packs[0].Rules {
+		if r.Supported || !strings.Contains(r.UnsupportedReason, "inside this pack") {
+			t.Fatalf("dup-first[%d] = %+v, want both inactive for intra-pack duplicate", i, r)
+		}
+	}
+	if !packs[1].Rules[0].Supported {
+		t.Fatalf("clean-second rule must stay active when dup-first is invalid: %+v", packs[1].Rules[0])
+	}
+	if packs[2].Rules[0].Supported || !strings.Contains(packs[2].Rules[0].UnsupportedReason, "already used by winner in clean-second") {
+		t.Fatalf("clean-third rule must yield to clean-second: %+v", packs[2].Rules[0])
+	}
+
+	// Reverse: a clean first pack stays on while a later pack with duplicates loses both.
+	reverse := []Pack{
+		{ID: "clean-first", Source: SourceBundled, Rules: []Rule{
+			{ID: id, Slug: "incumbent", Supported: true},
+		}},
+		{ID: "dup-second", Source: SourceDevice, Rules: []Rule{
+			{ID: id, Slug: "dup-x", Supported: true},
+			{ID: id, Slug: "dup-y", Supported: true},
+		}},
+	}
+	markDuplicateRuleIDs(reverse)
+	if !reverse[0].Rules[0].Supported {
+		t.Fatalf("clean-first rule must stay active: %+v", reverse[0].Rules[0])
+	}
+	for i, r := range reverse[1].Rules {
+		if r.Supported || !strings.Contains(r.UnsupportedReason, "inside this pack") {
+			t.Fatalf("dup-second[%d] = %+v, want both inactive for intra-pack duplicate", i, r)
+		}
+	}
+}
+
 func TestDisabledStateApplied(t *testing.T) {
 	t.Parallel()
 	cfg := t.TempDir()
