@@ -465,14 +465,34 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		listingDeltaC := count(cl100k, p.afterListing) - count(cl100k, p.beforeListing)
 		totalDeltaC := schemaDeltaC + listingDeltaC
 
+		// Also render the actual delivered skill listing through agentSkillViews
+		// and verify the delivered token cost matches the per-profile listing budget.
+		var deliveredSkills []skills.Skill
+		if strings.Contains(p.afterListing, convertDocs.Name) {
+			deliveredSkills = append(deliveredSkills, convertDocs)
+		}
+		if strings.Contains(p.afterListing, writePDF.Name) {
+			deliveredSkills = append(deliveredSkills, writePDF)
+		}
+		views := agentSkillViews(deliveredSkills)
+		var renderedLines []string
+		for _, v := range views {
+			renderedLines = append(renderedLines, "- `"+v.Name+"`: "+v.Description)
+		}
+		renderedListing := strings.Join(renderedLines, "\n")
+		renderedDeltaO := count(o200k, renderedListing) - count(o200k, p.beforeListing)
+		if renderedDeltaO != listingDeltaO {
+			t.Errorf("profile %s rendered skill view delta = %+d, want %+d (delivered views=%+v)", p.name, renderedDeltaO, listingDeltaO, views)
+		}
+
 		t.Logf("BUDGET profile=%s o200k(schema=%+d listing=%+d total=%+d) cl100k(schema=%+d listing=%+d total=%+d)",
 			p.name, schemaDeltaO, listingDeltaO, totalDeltaO, schemaDeltaC, listingDeltaC, totalDeltaC)
 
 		if p.conversionOnly && totalDeltaO > 5 {
 			t.Errorf("conversion-only profile %s exceeded +5 token budget: delta=%+d", p.name, totalDeltaO)
 		}
-		if p.newlyEligibleAuth && listingDeltaO > 20 {
-			t.Errorf("authoring profile %s listing delta too large: %+d", p.name, listingDeltaO)
+		if p.newlyEligibleAuth && renderedDeltaO > 20 {
+			t.Errorf("authoring profile %s rendered listing delta too large: %+d", p.name, renderedDeltaO)
 		}
 	}
 

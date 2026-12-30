@@ -272,9 +272,16 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	})
 
 	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
-	testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
-		return prompts.Load() == 1
+	testutil.WaitFor(t, "recovered LatestTurnStatus retries twice and wakes coordinator", func() bool {
+		return turnStore.calls.Load() >= 3 && prompts.Load() >= 1
 	})
+	fresh.Turns.WaitForAsyncTurns(t.Context())
+	if got := turnStore.calls.Load(); got < 3 {
+		t.Fatalf("LatestTurnHeadState calls = %d, want >= 3 (2 transient errors + 1 successful reread)", got)
+	}
+	if got := prompts.Load(); got != 1 {
+		t.Fatalf("recovered coordinator prompts = %d after settling async turns, want exactly 1", got)
+	}
 }
 
 func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testing.T) {
