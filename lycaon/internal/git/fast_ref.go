@@ -130,9 +130,18 @@ func ReadAheadBehind(projectDir string) (AheadBehind, error) {
 	if err != nil {
 		return AheadBehind{}, err
 	}
-	// The merge ref names a branch; its fetched tip is a remote-tracking ref.
-	short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
-	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
+	// A local upstream (remote ".") tracks the local merge ref directly;
+	// a named remote tracks its fetched remote-tracking ref.
+	var upstreamRef string
+	if upstream.remote == "." {
+		upstreamRef = upstream.merge
+		if !strings.HasPrefix(upstreamRef, "refs/") {
+			upstreamRef = branchRefPrefix + upstreamRef
+		}
+	} else {
+		short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
+		upstreamRef = "refs/remotes/" + upstream.remote + "/" + short
+	}
 	upSHA, err := resolveRef(repo, upstreamRef)
 	if err != nil {
 		if errors.Is(err, ErrRefNotFound) {
