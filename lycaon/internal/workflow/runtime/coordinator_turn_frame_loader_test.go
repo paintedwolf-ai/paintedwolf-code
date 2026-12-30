@@ -472,3 +472,31 @@ func TestPolicySnapshotPlanProgressFollowsTheWorkflowIDAcrossVersions(t *testing
 		t.Fatalf("population lacks a multi-version declared workflow (%v) or an undeclared one (%d)", versions, undeclared)
 	}
 }
+
+type recordingObligationHolds struct {
+	seen *wire.WorkflowRun
+	held bool
+}
+
+func (r *recordingObligationHolds) HostObligationHeldForRun(_ context.Context, run *wire.WorkflowRun) (bool, error) {
+	r.seen = run
+	return r.held, nil
+}
+
+func TestCoordinatorTurnFrameChecksObligationsForTheReadRun(t *testing.T) {
+	loader, sess, manager, _ := setupCoordinatorTurnFrameLoader(t)
+	active, err := manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read active run", err)
+
+	holds := &recordingObligationHolds{held: true}
+	loader.Obligations = holds
+
+	frame, err := loader.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+	testutil.FailErr(t, "BuildCoordinatorTurnFrame", err)
+	if holds.seen == nil || holds.seen.ID != active.ID {
+		t.Fatalf("HostObligationHeldForRun saw run %+v, want %q", holds.seen, active.ID)
+	}
+	if !frame.RunContext.PhaseHostHeld {
+		t.Fatal("PhaseHostHeld = false, want true")
+	}
+}
