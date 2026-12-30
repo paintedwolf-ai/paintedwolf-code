@@ -22,6 +22,7 @@ import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts"
 import { setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { invalidateWorkspace } from "../source/workspace-invalidation.ts";
 import { fileBufferKey } from "./project-files-model.ts";
 import { findFileRow } from "../../test/files-tree-queries.ts";
 
@@ -762,5 +763,64 @@ describe("ProjectFilesView stage chrome", () => {
     );
     await waitForFilesStageReady();
     expect(calls).toBe(2);
+  });
+
+  it("starts a fresh workspace read when a change arrives mid-flight and shows the newer answer", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const base = getLycaonClient()!;
+    const first = deferred<ReturnType<typeof sourceWorkspace>>();
+    const second = deferred<ReturnType<typeof sourceWorkspace>>();
+    let calls = 0;
+    const getSourceWorkspace = vi.fn(() => {
+      calls += 1;
+      return calls === 1 ? first.promise : second.promise;
+    });
+    const oldRoot: ProjectRoot = { ...ROOTS[0]!, id: "root-old", label: "Old root", path: "/tmp/old" };
+    const newRoot: ProjectRoot = { ...ROOTS[0]!, id: "root-new", label: "New root", path: "/tmp/new" };
+    const browseProjectSource = vi.fn(async (_projectId: string, query: { rootId: string; dir?: string }) => ({
+      workspace_id: query.rootId === "root-new" ? "workspace-new" : "workspace-old",
+      root_id: query.rootId,
+      dir: query.dir ?? ".",
+      watch_complete: true,
+      entries: [
+        {
+          name: query.rootId === "root-new" ? "new-file.ts" : "old-file.ts",
+          path: query.rootId === "root-new" ? "new-file.ts" : "old-file.ts",
+          kind: "file" as const,
+          size: 10,
+          modified_at: "2026-01-01T00:00:00Z",
+          ignored: false,
+        },
+      ],
+    }));
+    const client = stubFilesClient({
+      ...base,
+      getSourceWorkspace,
+      browseProjectSource,
+    });
+
+    render(() => (
+      <ProjectFilesView
+        projectId={PROJECT}
+        appStore={appStore}
+        roots={[oldRoot, newRoot]}
+        client={client}
+      />
+    ));
+
+    await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(1));
+
+    // A change arrives while the initial read is still in flight.
+    invalidateWorkspace(client, PROJECT);
+    await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(2));
+
+    // The newer read finishes with a different workspace; the stale first read finishes later.
+    second.resolve(sourceWorkspace("workspace-new", [newRoot]));
+    first.resolve(sourceWorkspace("workspace-old", [oldRoot]));
+
+    await waitForFilesStageReady();
+    await waitFor(() => expect(findFileRow("new-file.ts")).toBeTruthy());
+    expect(findFileRow("old-file.ts")).toBeNull();
   });
 });
