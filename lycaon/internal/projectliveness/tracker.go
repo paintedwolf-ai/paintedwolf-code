@@ -225,6 +225,10 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 	}
 	projectID = strings.TrimSpace(projectID)
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return false
+	}
 	p, ok := t.projects[projectID]
 	if !ok || p.parked {
 		t.mu.Unlock()

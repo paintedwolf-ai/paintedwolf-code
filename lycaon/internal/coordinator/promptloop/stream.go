@@ -584,10 +584,25 @@ func (l *modelTurn) finalizeProseFinishCompletion(
 ) (*modelcall.Completion, []string, error) {
 	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
 	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
-		if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
-			retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
-			if st != nil {
-				st.output.sourceContext = retryComp.SourceContext
+		if retryComp, retryTokens, retryProvider, retryModel, retryReq, retryCallID, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
+			retryResp, classifyErr := llm.ClassifyToolResponse(l.providerProfile(retryProvider), retryReq, st.deferredToolNames(), retryComp, retryProvider, retryModel)
+			if classifyErr != nil {
+				return nil, nil, classifyErr
+			}
+			retryComp = retryResp.Completion
+			retryComp.ToolCalls = nil
+			if sourceRequest != nil {
+				retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
+				if st != nil {
+					st.output.sourceContext = retryComp.SourceContext
+				}
+			}
+			sessionID := ""
+			if sess != nil {
+				sessionID = sess.ID
+			}
+			if stop, gateErr := l.checkModelOutput(ctx, sess, st, retryReq, retryResp, retryCallID, sessionID); stop {
+				return nil, nil, gateErr
 			}
 			completion = retryComp
 			tokens = retryTokens

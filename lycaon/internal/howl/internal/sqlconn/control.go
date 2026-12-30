@@ -14,12 +14,13 @@ import (
 )
 
 const (
-	MaxSQL            = hardening.MaxSQL
-	MaxValue          = hardening.MaxValue
-	MaxTicks          = hardening.MaxTicks // Calls of the driver's progress hook.
-	MaxAttached       = hardening.MaxAttached
-	StorageDeadline   = hardening.StorageDeadline
-	StatementDeadline = hardening.StatementDeadline
+	MaxSQL              = hardening.MaxSQL
+	MaxValue            = hardening.MaxValue
+	MaxTicks            = hardening.MaxTicks // Calls of the driver's progress hook.
+	MaxAttached         = hardening.MaxAttached
+	StorageDeadline     = hardening.StorageDeadline
+	StatementDeadline   = hardening.StatementDeadline
+	PreparationDeadline = hardening.PreparationDeadline
 )
 
 // Control is used only while inside Conn.Raw. It requires the staged driver.
@@ -109,8 +110,8 @@ func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Du
 				err = errors.Join(&hardening.Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
 			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
-			} else if sc.timedOut() {
-				err = errors.Join(&hardening.Limit{Time: limit}, err)
+			} else if lim := sc.expiredLimit(); lim != nil {
+				err = errors.Join(lim, err)
 			}
 		}
 		if clearErr != nil {

@@ -53,10 +53,15 @@ func TestCatalogInputs(t *testing.T) {
 		}),
 		catalogPair("bundled-binaries-are-attributed", binaries, 3, "binary:chrome-headless-shell", chrome+"}", chrome+", source_path: chrome}", nil),
 		catalogPair("tool-schemas-describe-their-tool", toolSchemas+"added.yaml", 1, "added", "description: Scan", tool, nil),
-		catalogPair("scan-tool-catalog-enums-match-the-wire", toolSchemas+"scan_pack.yaml", 1, "unknown", pack+", unknown]}}}}", pack+"]}}}}", map[string]string{
-			"lycaon/pkg/api/scan.go":        "package api\nfunc AllScanCategoryValues() {}\nfunc AllFindingLevelValues() {}\n",
-			toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [" + strings.Join(levels, ", ") + "]}}}",
-		}),
+		{
+			name: "scan-tool-catalog-enums-match-the-wire", input: toolSchemas + "scan_pack.yaml",
+			valid: pack + "]}}}}", invalid: pack + ", unknown]}}}}",
+			files: map[string]string{
+				"lycaon/pkg/api/scan.go":        "package api\nfunc AllScanCategoryValues() {}\nfunc AllFindingLevelValues() {}\n",
+				toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [" + strings.Join(levels, ", ") + "]}}}",
+			},
+			sites: []invariants.Finding{{Call: "agree_1", Name: "only_in_registered", File: toolSchemas + "scan_pack.yaml", Line: 1, Key: "unknown"}},
+		},
 	})
 }
 

@@ -135,7 +135,7 @@ func (m *Service) RecordSourceRunTerminal(
 		}
 	}
 	if verifyVerdict(run.Verdict) == evidence.GateVerdictPassed {
-		autoBindPassingRun(m, ctx, sess, run.CheckID, run.SourceRevision)
+		autoBindPassingRun(m, ctx, sess, run.CheckID, run.SourceRevision, run.VerificationStart)
 	}
 	if m.onSourceRun != nil {
 		m.onSourceRun(ctx, sess, producer, run)
@@ -230,6 +230,7 @@ func (m *Service) WorkflowGateState(
 	passed, repair, unverified, err = m.GateState(ctx, sess, history)
 	if err != nil {
 		slog.ErrorContext(ctx, "Read verification evidence; the check stays unmet", "session_id", sess.ID, "error", err)
+		return true, false, false, false
 	}
 	return true, passed, repair, unverified
 }
@@ -440,7 +441,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	case passed:
 		return true, false, false, false, "", nil
 	case attempts > 0 && (currentRevision == "" || currentRootDigest == ""):
-		return false, false, true, false, "", errSourceUnidentified
+		return false, false, false, false, "", errSourceUnidentified
 	case attempts >= MaxAttemptsPerRun:
 		return false, false, true, currentFailed, failedKey, nil
 	case attempts > 0:

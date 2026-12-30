@@ -45,7 +45,7 @@ func TestGitManagerCommitIgnoresRepoHooksPath(t *testing.T) {
 	testutil.FailErr(t, "write hook", os.WriteFile(hook, []byte(script), 0o755))
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hi\n"), 0o644))
 
-	mgr := git.NewManager()
+	mgr := git.NewManagerAt(t.TempDir())
 	_, err := mgr.Commit(context.Background(), dir, git.GitCommitOpts{Message: "should-succeed", Paths: []string{"a.txt"}})
 	if err != nil {
 		t.Fatalf("commit must succeed with hooks neutralized: %v", err)
@@ -82,7 +82,7 @@ func TestGitManagerCommitKeepsUserIdentity(t *testing.T) {
 
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hi\n"), 0o644))
 
-	mgr := git.NewManager()
+	mgr := git.NewManagerAt(t.TempDir())
 	if _, err := mgr.Commit(context.Background(), dir, git.GitCommitOpts{Message: "identity check", Paths: nil}); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}

@@ -28,7 +28,7 @@ func (s *FindingStore) queryFindingEntries(ctx context.Context, scan *api.CodeSc
 		return nil, err
 	}
 	scope := queryScope(req)
-	offset := 0
+	offset := req.Offset
 	if req.Cursor != "" {
 		dec, err := scanQueryPages.Decode(req.Cursor, scope)
 		if err != nil {
