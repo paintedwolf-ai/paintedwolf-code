@@ -51,6 +51,25 @@ class InstalledProductTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             products.scanner_report(json.dumps(report).encode(), binding)
 
+    def test_scanner_expected_findings_come_from_go_fixture_contract(self):
+        self.assertTrue(
+            hasattr(products, "load_scanner_expected_findings"),
+            "products.py must derive SCANNER_EXPECTED_FINDINGS from lycaon/internal/scan/installed/fixtures.go",
+        )
+        go_fixtures = Path(__file__).resolve().parents[4] / "lycaon/internal/scan/installed/fixtures.go"
+        self.assertEqual(products.SCANNER_EXPECTED_FINDINGS, products.load_scanner_expected_findings(go_fixtures))
+        with tempfile.TemporaryDirectory() as directory:
+            mutated = Path(directory) / "fixtures.go"
+            mutated.write_text(
+                go_fixtures.read_text().replace(
+                    '"opengrep:lycaon.javascript.code-injection", 2',
+                    '"", 0',
+                )
+            )
+            derived = products.load_scanner_expected_findings(mutated)
+            self.assertEqual(derived["app.vue"], 0)
+            self.assertEqual(derived["main.rs"], 1)
+
     def test_missing_driver_never_invokes_a_command_or_passes(self):
         with patch.object(products, "run") as execute:
             result = products.execute({}, "vault", "service-and-password-onboarding", Path("unused"))
