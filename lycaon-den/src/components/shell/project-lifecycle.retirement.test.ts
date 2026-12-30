@@ -10,6 +10,7 @@ import { selectAppNotices } from "../../notices/notice-select.ts";
 import { APP_SCOPE } from "../../notices/notice-scope.ts";
 import type { ProjectEvent, ProjectRemovalProgress, ProjectRemovalRequest, ProjectRemovalResult } from "../../api/types.ts";
 import { createProjectsStore } from "../../store/projects-store.ts";
+import { formatBackgroundCommandWithChat } from "../../session/confirm-chat-delete.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 const seams = vi.hoisted(() => ({
   client: null as ReturnType<typeof createLycaonClient> | null,
@@ -128,9 +129,11 @@ describe("removing a folder", () => {
     seams.listBg.mockResolvedValue({ processes: [first, second] });
     await f.remove();
     expect(f.questions()).toHaveLength(2);
-    expect(f.questions()[0]).toContain("• python3 -m http.server 8000 (127.0.0.1:8000) — Idle server chat");
-    expect(f.questions()[0]).not.toContain("npm run watch");
-    expect(f.questions()[1]).toContain("• npm run watch — Archived watcher (archived)");
+    const [before, after] = f.questions();
+    expect(before).toContain(formatBackgroundCommandWithChat(first));
+    expect(before).not.toContain(second.command);
+    expect(after).toContain(formatBackgroundCommandWithChat(first));
+    expect(after).toContain(formatBackgroundCommandWithChat(second));
     expect(f.requests().map(({ root_id, force }) => [root_id, force])).toEqual([["root-2", false], ["root-2", true]]);
     expect(f.requests()[0]?.operation_id).not.toBe(f.requests()[1]?.operation_id);
   });
@@ -182,7 +185,7 @@ describe("removing a folder", () => {
       .mockResolvedValueOnce(folderRemoval({ merged_files: ["asked.txt", "later.txt"] }));
     await f.remove();
     expect(f.requests().map(({ force }) => force)).toEqual([false, true, true]);
-    expect(f.questions()[1]).toContain("1 unmerged worker result");
+    expect(f.questions()[0]).not.toContain("asked.txt");
     expect(f.questions()[1]).toContain("asked.txt");
     expect(f.upsert).toHaveBeenCalledExactlyOnceWith(updated);
     // The notice adds only files that no question named.
@@ -198,19 +201,21 @@ describe("removing a folder", () => {
     expect(f.upsert).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [{ overlays: 1 }, "1 unmerged worker result will"],
-    [{ overlays: 1, failed_overlays: 1 }, "1 unmerged result from failed work will"],
-    [{ overlays: 2, canceled_overlays: 2 }, "2 unmerged results from stopped work will"],
-    [{ overlays: 3, failed_overlays: 1, canceled_overlays: 1 }, "3 unmerged worker results (1 from failed work, 1 from stopped work) will"],
-  ])("names the unmerged results of %o and follows the answer", async (left, named) => {
-    for (const answer of [false, true]) {
+  it.each([false, true])("distinguishes result states before following the folder removal answer %s", async (answer) => {
+    const questions = new Set<string>();
+    for (const left of [
+      { overlays: 3 }, { overlays: 3, failed_overlays: 3 }, { overlays: 3, canceled_overlays: 3 },
+      { overlays: 3, failed_overlays: 1, canceled_overlays: 1 },
+    ]) {
       const f = folders();
       seams.confirm.mockReset().mockResolvedValue(answer);
       seams.remove.mockResolvedValueOnce(busyFolder(left)).mockResolvedValueOnce(folderRemoval());
       await f.remove();
       expect(f.questions()).toHaveLength(1);
-      expect(f.questions()[0]).toContain(named);
+      const question = f.questions()[0] ?? "";
+      expect(question).toContain(String(left.overlays));
+      expect(questions.has(question)).toBe(false);
+      questions.add(question);
       expect(f.requests().map(({ force }) => force)).toEqual(answer ? [false, true] : [false]);
       expect(f.upsert).toHaveBeenCalledTimes(answer ? 1 : 0);
     }

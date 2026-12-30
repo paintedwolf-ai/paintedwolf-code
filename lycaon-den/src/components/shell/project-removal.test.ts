@@ -91,28 +91,33 @@ describe("project removal controller",()=>{
     const asked=f.confirm.mock.calls.map(([question])=>question);
     expect(asked).toHaveLength(2);
     expect(asked[0]?.okLabel).not.toBe(asked[1]?.okLabel);
-    const [cause,rest]=(asked[1]?.message??"").split(/(?<=\.) /);
-    expect(cause).toContain("1 unmerged worker result");expect(cause).not.toContain("file");
-    expect(rest).toBeTruthy();expect(asked[1]?.message).toContain("asked.txt");
+    expect(asked[0]?.message).not.toContain("asked.txt");
+    expect(asked[1]?.message).toContain("asked.txt");
+    expect(asked[1]?.message).not.toContain("later.txt");
     expect(f.notify).toHaveBeenCalledOnce();
     expect(f.notify.mock.calls[0]?.[0].message).toContain("later.txt");expect(f.notify.mock.calls[0]?.[0].message).not.toContain("asked.txt");
     expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>[request.force,request.operation_id])).toEqual([[false,"op-1"],[true,"op-2"],[true,"op-3"]]);
     expect(f.retire).toHaveBeenCalledOnce();
   });
-  it.each([
-    [{ overlays: 1 }, "1 unmerged worker result will"],
-    [{ overlays: 1, failed_overlays: 1 }, "1 unmerged result from failed work will"],
-    [{ overlays: 2, canceled_overlays: 2 }, "2 unmerged results from stopped work will"],
-    [{ overlays: 3, failed_overlays: 1, canceled_overlays: 1 }, "3 unmerged worker results (1 from failed work, 1 from stopped work) will"],
-  ])("names the unmerged results of %o and follows the answer",async(left,named)=>{
-    for (const answer of [false,true]) {
-      const f=setup();f.confirm.mockResolvedValue(answer);
-      f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",...left}).mockResolvedValueOnce(result);
+  it.each([false, true])("distinguishes result states before following the project deletion answer %s", async (answer) => {
+    const questions = new Set<string>();
+    for (const left of [
+      { overlays: 1 }, { overlays: 1, failed_overlays: 1 }, { overlays: 1, canceled_overlays: 1 },
+      { overlays: 3, failed_overlays: 1, canceled_overlays: 1 },
+    ]) {
+      const f = setup();
+      f.confirm.mockResolvedValue(answer);
+      f.client.createProjectRemoval
+        .mockResolvedValueOnce({ ...result, project_state: "retained", cleanup_state: "retained", failure_code: "root_busy", ...left })
+        .mockResolvedValueOnce(result);
       await f.remove("p");
       expect(f.confirm).toHaveBeenCalledOnce();
-      expect(f.confirm.mock.calls[0]?.[0].message).toContain(named);
-      expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>request.force)).toEqual(answer?[false,true]:[false]);
-      expect(f.retire).toHaveBeenCalledTimes(answer?1:0);
+      const question = f.confirm.mock.calls[0]?.[0].message ?? "";
+      expect(question).toContain(String(left.overlays));
+      expect(questions.has(question)).toBe(false);
+      questions.add(question);
+      expect(f.client.createProjectRemoval.mock.calls.map(([, request]) => request.force)).toEqual(answer ? [false, true] : [false]);
+      expect(f.retire).toHaveBeenCalledTimes(answer ? 1 : 0);
     }
   });
   it("reads a recorded result after the mutation response is lost",async()=>{

@@ -6,8 +6,6 @@ import type { NoticeInput } from "../../notices/notice-model.ts";
 
 type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "failed_overlays" | "canceled_overlays" | "merged_files">;
 
-const NAMED_FILES = 10;
-
 const SUBJECTS = {
   folder: { title: "Remove folder", force: "Remove anyway", commands: "bound to this folder" },
   project: { title: "Delete project", force: "Delete anyway", commands: "in this project" },
@@ -16,9 +14,7 @@ const SUBJECTS = {
 /** Says which files an interrupted merge was changing, or nothing when there are none. */
 function mergedFilesSentence(files: readonly string[] | undefined): string {
   if (!files?.length) return "";
-  const more = files.length - NAMED_FILES;
-  const named = files.slice(0, NAMED_FILES).join(", ") + (more > 0 ? `, and ${more} more` : "");
-  return `An interrupted merge was changing files that cannot be restored. They stay as they are now: ${named}.`;
+  return `An interrupted merge was changing these files. They cannot be restored and will stay as they are. ${files.join(", ")}.`;
 }
 
 /** Reports changed files that no question of the same removal has named. */
