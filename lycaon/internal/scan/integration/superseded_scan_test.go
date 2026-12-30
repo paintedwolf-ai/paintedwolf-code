@@ -68,15 +68,15 @@ func TestMarkPendingSupersededNamesItsSuccessor(t *testing.T) {
 	canonicalPath, err := scan.CanonicalPath(testProjectDir(t))
 	testutil.FailErr(t, "canonical path", err)
 	pending := api.CodeScan{
-		ID:               "pending-scan-id",
-		CanonicalPath:    canonicalPath,
-		Categories:       []api.ScanCategory{api.ScanCategorySecurity},
-		ScannerID:        "lycaon-sast",
-		Status:           api.CodeScanStatusPending,
-		SourceSnapshotID: api.SourceSnapshotWarming,
-		Trigger:          api.ScanTriggerManual,
-		WorkflowRunID:    "run-1",
-		SessionID:        "session-1",
+		ScanSource:    api.ScanSource{SourceSnapshotID: api.SourceSnapshotWarming},
+		ID:            "pending-scan-id",
+		CanonicalPath: canonicalPath,
+		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
+		ScannerID:     "lycaon-sast",
+		Status:        api.CodeScanStatusPending,
+		Trigger:       api.ScanTriggerManual,
+		WorkflowRunID: "run-1",
+		SessionID:     "session-1",
 	}
 	testutil.FailErr(t, "insert pending", store.Runs.Insert(ctx, pending, nil, ""))
 	pendingRow, err := store.Reads.Get(ctx, pending.ID)

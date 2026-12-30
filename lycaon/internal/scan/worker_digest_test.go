@@ -2,10 +2,12 @@ package scan
 
 import (
 	"context"
-	"strings"
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +23,7 @@ func (s stubScanLister) List(_ context.Context, _ []string, _ int) ([]api.CodeSc
 func TestWorkerScanDigestComplete(t *testing.T) {
 	now := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
 	completed := now.Add(-4 * time.Minute)
-	lines := WorkerScanDigest(context.Background(), stubScanLister{scans: []api.CodeScan{{
+	lines, err := WorkerScanDigest(context.Background(), stubScanLister{scans: []api.CodeScan{{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,
 		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
@@ -32,21 +34,23 @@ func TestWorkerScanDigestComplete(t *testing.T) {
 			{URI: "internal/auth/token.go", StartLine: 2},
 			{URI: "lycaon-den/src/api/client.ts", StartLine: 1},
 		},
-	}}}, "/proj", now)
-	if len(lines) == 0 {
-		t.Fatal("expected scan digest lines")
+	}}}, "/proj")
+	testutil.FailErr(t, "read ambient scan", err)
+	var digest struct {
+		Summary api.BoardScanSummary `json:"summary"`
+		IDs     []string             `json:"scan_ids"`
+		Paths   []string             `json:"sample_paths"`
 	}
-	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "scan_id: scan-1") {
-		t.Fatalf("digest = %q", joined)
-	}
-	if !strings.Contains(joined, "internal/auth/token.go") {
-		t.Fatalf("digest missing sample path: %q", joined)
+	testutil.FailErr(t, "read scan facts", json.Unmarshal([]byte(lines[0]), &digest))
+	if digest.Summary.FindingsCount != 3 || !slices.Equal(digest.IDs, []string{"scan-1"}) ||
+		!slices.Equal(digest.Paths, []string{"internal/auth/token.go", "lycaon-den/src/api/client.ts"}) {
+		t.Fatalf("scan evidence = %+v", digest)
 	}
 }
 
 func TestWorkerScanDigestNilWithoutScans(t *testing.T) {
-	lines := WorkerScanDigest(context.Background(), stubScanLister{}, "/proj", time.Now())
+	lines, err := WorkerScanDigest(context.Background(), stubScanLister{}, "/proj")
+	testutil.FailErr(t, "read empty inventory", err)
 	if lines != nil {
 		t.Fatalf("expected nil digest without scan data, got %v", lines)
 	}

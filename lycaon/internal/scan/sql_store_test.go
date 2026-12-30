@@ -191,23 +191,23 @@ func TestSQLStoreListBySessionIDTieBreaksByInsertOrder(t *testing.T) {
 	categories := []api.ScanCategory{api.ScanCategorySecurity}
 	stamp := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	older := api.CodeScan{
+		ScanSource:    api.ScanSource{HeadSHA: "old"},
 		ID:            "scan-older",
 		CanonicalPath: "/tmp/p",
 		Categories:    categories,
 		Status:        api.CodeScanStatusPending,
 		CreatedAt:     stamp,
 		SessionID:     "sess-1",
-		HeadSHA:       "old",
 		Trigger:       api.ScanTriggerManual,
 	}
 	newer := api.CodeScan{
+		ScanSource:    api.ScanSource{HeadSHA: "new"},
 		ID:            "scan-newer",
 		CanonicalPath: "/tmp/p",
 		Categories:    categories,
 		Status:        api.CodeScanStatusPending,
 		CreatedAt:     stamp,
 		SessionID:     "sess-1",
-		HeadSHA:       "new",
 		Trigger:       api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "Insert older", store.Runs.Insert(ctx, older, nil, ""))
@@ -250,12 +250,12 @@ func TestSQLStoreSessionSnapshotQueries(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "insert pending session scan", store.Runs.Insert(ctx, api.CodeScan{
-		ID:               "scan-inflight",
-		CanonicalPath:    "/tmp/p",
-		Categories:       cats,
-		Status:           api.CodeScanStatusPending,
-		SessionID:        "sess-snap",
-		SourceSnapshotID: "snap-1",
+		ScanSource:    api.ScanSource{SourceSnapshotID: "snap-1"},
+		ID:            "scan-inflight",
+		CanonicalPath: "/tmp/p",
+		Categories:    cats,
+		Status:        api.CodeScanStatusPending,
+		SessionID:     "sess-snap",
 	}, []string{"pkg/a.go"}, ""))
 	inFlightHit, err := store.Reads.FindInFlightForSessionSnapshot(ctx, "sess-snap", "snap-1", cats, []string{"pkg/a.go"})
 	testutil.FailErr(t, "hit FindInFlightForSessionSnapshot", err)
@@ -264,12 +264,12 @@ func TestSQLStoreSessionSnapshotQueries(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "insert complete session scan", store.Runs.Insert(ctx, api.CodeScan{
-		ID:               "scan-complete",
-		CanonicalPath:    "/tmp/p",
-		Categories:       cats,
-		Status:           api.CodeScanStatusComplete,
-		SessionID:        "sess-snap",
-		SourceSnapshotID: "snap-1",
+		ScanSource:    api.ScanSource{SourceSnapshotID: "snap-1"},
+		ID:            "scan-complete",
+		CanonicalPath: "/tmp/p",
+		Categories:    cats,
+		Status:        api.CodeScanStatusComplete,
+		SessionID:     "sess-snap",
 	}, nil, ""))
 	completeHit, err := store.Reads.LatestCompleteForSessionSnapshot(ctx, "sess-snap", "snap-1", cats)
 	testutil.FailErr(t, "hit LatestCompleteForSessionSnapshot", err)

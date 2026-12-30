@@ -63,7 +63,7 @@ func (s *FindingStore) ListPageByCanonicalPaths(ctx context.Context, paths []str
 	if err != nil {
 		return api.CodeScanPage{}, err
 	}
-	limit := boundedScanPageLimit(query.Limit)
+	limit := BoundedScanPageLimit(query.Limit)
 	if len(paths) == 0 {
 		return api.CodeScanPage{Scans: []api.CodeScan{}}, nil
 	}
@@ -120,7 +120,7 @@ func (s *FindingStore) scanRootPage(ctx context.Context, path, expression, order
 	if order == "asc" {
 		direction, comparison = "ASC", ">"
 	}
-	where := "canonical_path = ?"
+	where := "canonical_path = ? AND NOT EXISTS (SELECT 1 FROM scan_run_facts f WHERE f.scan_id = code_scans.id AND f.worker_source_json != '')"
 	args := []any{path}
 	orderFields := expression + " " + direction + ", created_at " + direction + ", id " + direction
 	if expression == "created_at" {
@@ -159,7 +159,8 @@ func (s *FindingStore) scanRootPage(ctx context.Context, path, expression, order
 	return result, rows.Err()
 }
 
-func boundedScanPageLimit(limit int) int {
+// BoundedScanPageLimit applies the shared default and maximum for scan lists.
+func BoundedScanPageLimit(limit int) int {
 	if limit <= 0 {
 		return 20
 	}

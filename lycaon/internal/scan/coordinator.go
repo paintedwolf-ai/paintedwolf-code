@@ -20,6 +20,7 @@ type HeadSHAReader interface {
 
 // EnqueueRequest is input for ScanCoordinator.Enqueue.
 type EnqueueRequest struct {
+	WorkerSource         *api.ScanWorkerSource
 	BaseSnapshotID       string
 	Assessment           *AssessmentDraft
 	ProjectDir           string
@@ -54,7 +55,6 @@ type ScanCoordinator interface {
 	Get(ctx context.Context, id string) (*api.CodeScan, error)
 	Summary(ctx context.Context, id string) (*api.CodeScan, error)
 	ResolveID(ctx context.Context, canonicalPath, prefix string) (string, error)
-	List(ctx context.Context, canonicalPaths []string, limit int) ([]api.CodeScan, error)
 	ListPage(ctx context.Context, canonicalPaths []string, query PageQuery) (api.CodeScanPage, error)
 	ListByWorkflowRunID(ctx context.Context, workflowRunID string) ([]api.CodeScan, error)
 	ListBySessionID(ctx context.Context, sessionID string) ([]api.CodeScan, error)
@@ -174,7 +174,8 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		}
 	}
 	if req.ExecutionManifest == nil && c.Registry != nil {
-		contract, contractErr := SelectedScannerContract(ctx, c.Registry, canonicalPath, scannerID, categories...)
+		source := api.CodeScan{ScanSource: api.ScanSource{WorkerSource: req.WorkerSource}, CanonicalPath: canonicalPath}
+		contract, contractErr := SelectedScannerContract(ctx, c.Registry, source.ScanPolicyRoot(), scannerID, categories...)
 		if contractErr != nil {
 			return nil, contractErr
 		}
@@ -191,8 +192,12 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 	if err != nil {
 		return nil, err
 	}
+	if req.WorkerSource != nil && (req.SourceSnapshotID == "" || req.TargetKind != api.ScanTargetPaths || req.BaseSnapshotID != "") {
+		return nil, fmt.Errorf("worker scans require named targets on a published snapshot without a baseline")
+	}
 	reuseKey, err := scanReuseKey(api.CodeScan{
-		ScannerID: scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
+		ScanSource: api.ScanSource{WorkerSource: req.WorkerSource},
+		ScannerID:  scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
 		DeletedPaths: req.DeletedPaths, ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme: api.ScanFingerprintScheme,
 	}, req.BaseSnapshotID)
@@ -271,6 +276,7 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		return existing, err
 	}
 	rec := api.CodeScan{
+		ScanSource:           api.ScanSource{HeadSHA: headSHA, SourceSnapshotID: queueIdentity, WorkerSource: req.WorkerSource, SourceCaptureQuality: string(snapshot.Quality), SourceAdmissionMode: string(snapshot.AdmissionMode)},
 		ID:                   uuid.NewString(),
 		CanonicalPath:        canonicalPath,
 		Categories:           categories,
@@ -280,14 +286,10 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		DelegationID:         delegationID,
 		WorkflowRunID:        workflowRunID,
 		SessionID:            sessionID,
-		HeadSHA:              headSHA,
-		SourceSnapshotID:     queueIdentity,
 		Trigger:              trigger,
 		AssessmentID:         req.AssessmentID,
 		TargetKind:           req.TargetKind,
 		DeletedPaths:         req.DeletedPaths,
-		SourceCaptureQuality: string(snapshot.Quality),
-		SourceAdmissionMode:  string(snapshot.AdmissionMode),
 		ExecutionManifest:    req.ExecutionManifest,
 		ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme:    api.ScanFingerprintScheme,
@@ -353,6 +355,7 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		return nil, err
 	}
 	rec := api.CodeScan{
+		ScanSource:           api.ScanSource{HeadSHA: draft.headSHA, SourceSnapshotID: api.SourceSnapshotWarming},
 		ID:                   uuid.NewString(),
 		CanonicalPath:        draft.canonicalPath,
 		Categories:           draft.categories,
@@ -362,8 +365,6 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		DelegationID:         draft.delegationID,
 		WorkflowRunID:        draft.workflowRunID,
 		SessionID:            draft.sessionID,
-		HeadSHA:              draft.headSHA,
-		SourceSnapshotID:     api.SourceSnapshotWarming,
 		Trigger:              draft.trigger,
 		AssessmentID:         draft.assessmentID,
 		TargetKind:           draft.targetKind,
@@ -465,15 +466,6 @@ func (c *CoordinatorImpl) Get(ctx context.Context, id string) (*api.CodeScan, er
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
 	return c.reads.Get(ctx, id)
-}
-
-// List returns recent scans visible for canonicalPaths, newest first. limit <= 0 defaults to 20.
-func (c *CoordinatorImpl) List(ctx context.Context, canonicalPaths []string, limit int) ([]api.CodeScan, error) {
-	if c == nil || c.reads == nil {
-		return nil, fmt.Errorf("scan coordinator not configured")
-	}
-	page, err := c.findings.ListPageByCanonicalPaths(ctx, canonicalPaths, PageQuery{Limit: limit})
-	return page.Scans, err
 }
 
 // ListPage returns an ordered keyset page of scan summaries.

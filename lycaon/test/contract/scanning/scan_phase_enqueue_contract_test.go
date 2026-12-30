@@ -180,8 +180,11 @@ func (r bundledIdentityRegistry) Get(id string) (scan.CodeScanner, error) {
 	return r.Impl.Get(id)
 }
 
-func (r bundledIdentityRegistry) List(categories ...wire.ScanCategory) []scan.ScannerMeta {
-	metas := r.Impl.List(categories...)
+func (r bundledIdentityRegistry) List(categories ...wire.ScanCategory) ([]scan.ScannerMeta, error) {
+	metas, err := r.Impl.List(categories...)
+	if err != nil {
+		return nil, err
+	}
 	if r.unrelated != nil && (len(categories) == 0 || scanCategoriesOverlap(r.unrelated.Categories(), categories)) {
 		metas = append(metas, scan.ScannerMeta{
 			ID:         r.unrelated.ID(),
@@ -189,11 +192,16 @@ func (r bundledIdentityRegistry) List(categories ...wire.ScanCategory) []scan.Sc
 			Name:       r.unrelated.ID(),
 		})
 	}
-	return metas
+	return metas, nil
 }
 
-func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir string, categories ...wire.ScanCategory) []scan.ScannerMeta {
-	metas := r.Impl.ListForProject(ctx, projectDir, categories...)
+func (r bundledIdentityRegistry) SelectForProject(ctx context.Context, projectDir string, categories ...wire.ScanCategory) scan.Selection {
+	sel := r.Impl.SelectForProject(ctx, projectDir, categories...)
+	var unread *scancatalog.UnreadSelectionError
+	metas := sel.Scanners(func(err *scancatalog.UnreadSelectionError) { unread = err })
+	if unread != nil {
+		return sel
+	}
 	for i := range metas {
 		c := &metas[i].Contract
 		if c.Driver == scancatalog.DriverBundled && c.EngineSHA256 == "" {
@@ -215,5 +223,5 @@ func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir 
 			Name:       r.unrelated.ID(),
 		})
 	}
-	return metas
+	return scan.ReadSelection(metas)
 }

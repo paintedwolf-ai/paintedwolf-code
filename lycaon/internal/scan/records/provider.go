@@ -162,9 +162,10 @@ type Provider struct {
 	// Selected names the scanners a new pass of a folder would use.
 	Selected func(ctx context.Context, canonicalPath string) ([]string, error)
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
-	// held it, or "" when that content can no longer be identified. It is never
-	// the file's digest today: a finding joins current facts only when equal.
-	ScannedDigest func(ctx context.Context, revision, rootPath, path string) string
+	// held it, ("", nil) when those historical bytes are unavailable, or an error
+	// when the lookup itself failed. It is never the file's digest today: a
+	// finding joins current facts only when equal.
+	ScannedDigest func(ctx context.Context, revision, rootPath, path string) (string, error)
 	// ScopedScanLimit caps the number of authorized scans returned by one
 	// unfiltered root scan listing before marking incomplete evidence. Zero
 	// defaults to 500.
@@ -340,37 +341,7 @@ func marshalJSONPtr(v any) *string {
 }
 
 func normalizeSeverity(level api.FindingLevel) api.FindingLevel {
-	switch strings.ToLower(strings.TrimSpace(string(level))) {
-	case "critical":
-		return api.FindingLevelCritical
-	case "high", "error":
-		return api.FindingLevelHigh
-	case "medium", "warning":
-		return api.FindingLevelMedium
-	case "low", "note":
-		return api.FindingLevelLow
-	case "info":
-		return api.FindingLevelInfo
-	default:
-		return api.FindingLevelUnknown
-	}
-}
-
-func severityRank(sev api.FindingLevel) int64 {
-	switch sev {
-	case api.FindingLevelCritical:
-		return 0
-	case api.FindingLevelHigh:
-		return 1
-	case api.FindingLevelMedium:
-		return 2
-	case api.FindingLevelLow:
-		return 3
-	case api.FindingLevelInfo:
-		return 4
-	default:
-		return 5
-	}
+	return scanfindings.NormalizeVendorSeverity(string(level))
 }
 
 func reqString(req recordrelations.Request, key string) string {

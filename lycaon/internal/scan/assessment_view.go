@@ -116,6 +116,9 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 		for _, assessment := range assessments {
 			members := byAssessment[assessment.id]
 			complete, pass, err := assessmentEstablishesAuthority(ctx, qtx, s.tx.series, assessment.id, assessment.required, members)
+			if errors.Is(err, ErrCorruptPassRoots) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -152,9 +155,6 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 // assessments check their required scanners directly.
 func assessmentEstablishesAuthority(ctx context.Context, q *db.Queries, series *SeriesStore, assessmentID string, required []string, scans []api.CodeScan) (bool, *FullPass, error) {
 	pass, err := readFullPassByIDWith(ctx, q, series, assessmentID)
-	if errors.Is(err, ErrCorruptPassRoots) {
-		return false, nil, nil
-	}
 	if err != nil {
 		return false, nil, err
 	}

@@ -54,8 +54,9 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 				baseID = "missing"
 			}
 			testutil.FailErr(t, "insert scan", store.Runs.Insert(ctx, api.CodeScan{
-				ID: "comparison", CanonicalPath: root, Status: api.CodeScanStatusPending,
-				ScannerID: scanner.ID(), SourceSnapshotID: base.ID, ExecutionFingerprint: "execution",
+				ScanSource: api.ScanSource{SourceSnapshotID: base.ID},
+				ID:         "comparison", CanonicalPath: root, Status: api.CodeScanStatusPending,
+				ScannerID: scanner.ID(), ExecutionFingerprint: "execution",
 				TargetKind: api.ScanTargetPaths,
 			}, []string{"a.go", "b.go"}, baseID))
 			job, err := store.Runs.ClaimNext(ctx)

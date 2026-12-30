@@ -92,8 +92,8 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 		t0 := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
 
 		rec := api.CodeScan{
-			ID: scanID, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-1", ScannerID: "opengrep",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-1", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         scanID, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: "opengrep",
 			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 			ExecutionManifest: &api.ScanExecutionManifest{
@@ -102,7 +102,6 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: t0,
 		}
 		testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -120,7 +119,6 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 			ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},
 			Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 		}))
-		testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 
 		prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
 		readers := &recordrelations.Readers{}
@@ -255,7 +253,6 @@ func TestJoinLatestAttemptWithTotalsSharesOneSnapshot(t *testing.T) {
 		ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
-	testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
 	readers := &recordrelations.Readers{}
@@ -294,8 +291,8 @@ func TestJoinLatestAttemptWithTotalsSharesOneSnapshot(t *testing.T) {
 
 func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.CodeScan {
 	return api.CodeScan{
-		ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-		SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
+		ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + passID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+		ID:         id, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: scanner,
 		Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 		Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 		ExecutionManifest: &api.ScanExecutionManifest{
@@ -304,7 +301,6 @@ func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.Co
 			FingerprintScheme: api.ScanFingerprintScheme,
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: at,
 	}
 }
@@ -346,7 +342,6 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 		ID: "pass-two", CanonicalPath: rootPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
-	testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-two", "scan-og"))
 	testutil.FailErr(t, "set gitleaks owed", sqlStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
 		CanonicalPath: rootPath, ScannerID: "gitleaks", DesiredPassID: "pass-two",
 	}))
@@ -430,7 +425,6 @@ func TestUnrelatedHistoricalPassFindingSetNotLoaded(t *testing.T) {
 			ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},
 			Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: order,
 		}))
-		testutil.FailErr(t, "bind "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 	}
 	seedComplete("pass-old", "scan-old", 1, t0)
 	seedComplete("pass-new", "scan-new", 2, t0.Add(time.Minute))
@@ -510,7 +504,6 @@ func TestFolderListingAndPassesShareOneSnapshot(t *testing.T) {
 		ID: "pass-folder", CanonicalPath: rootPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
-	testutil.FailErr(t, "bind og", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-folder", "scan-og-done"))
 
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
 	readers := &recordrelations.Readers{}
@@ -533,7 +526,6 @@ func TestFolderListingAndPassesShareOneSnapshot(t *testing.T) {
 					bindErr = err
 					return
 				}
-				bindErr = sqlStore.FullPasses.BindFullPassScan(context.Background(), "pass-folder", "scan-gl-pend")
 			}()
 			<-done
 		})

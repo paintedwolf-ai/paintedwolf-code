@@ -50,7 +50,15 @@ A scan reads only what the source plane captured: the files a published snapshot
 
 Opening a project scans nothing: attaching a root records its generation as each scanner's base. Each admitted write burst arms a delta against that base, settled and capped by `cadence` in [`gates.yaml`](../lycaon/config/runtime/scanners/gates.yaml). Each scanner keeps at most one running generation and one coalesced desired generation, so bursts merge instead of queueing. A full pass of every admitted file starts only when a person, an agent, or a workflow phase asks for one.
 
+When scanner settings cannot be read, an existing schedule keeps its last known selection. A new folder with no known selection waits for repair. Writes that arrive before the first baseline remain due across a restart.
+
+A full pass can cover several folders. Each scan and its links to the requesting sessions and workflows become visible together. Comparisons use the same folder set as the current assessment.
+
 Deltas never block anyone: no tool waits on one, no edit is held, and no turn is gated. A delta compares each changed file as the base held it and as it is now, and records what the change introduced or fixed as history. History needs a base: without one, or under incomplete coverage, comparison is unavailable rather than inventing fixes. When the execution identity moves (rules, engine bytes), deltas keep running but report that the full pass behind them is stale until the next one completes.
+
+The board and workflow show scan summaries and freshness. Workers see only the folders, paths and counts their scan tools can read. Workflow evidence separates visible bound scan IDs from completed scans a worker can query. The scan list reports when more results are visible.
+
+An isolated worker scans its active branch folder, including when it omits paths. The record keeps the worker, round and original folder identity. The worker and its coordinator can read it by ID under that folder’s current rules after landing. It contributes no project findings, freshness or comparison baseline.
 
 ## The project ledger
 
