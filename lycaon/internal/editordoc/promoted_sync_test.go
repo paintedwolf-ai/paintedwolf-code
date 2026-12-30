@@ -38,6 +38,13 @@ func holdPromoted(t *testing.T, f externalFixture, paths ...string) PromotedDocu
 // promote stages and commits one promotion the way the worker promotion transaction does.
 func promote(t *testing.T, f externalFixture, hold PromotedDocumentHold, syncs ...PromotedDocumentSync) map[PathRef]PromotedDocumentResult {
 	t.Helper()
+	for _, req := range syncs {
+		body, err := os.ReadFile(filepath.Join(f.root, req.Path))
+		if !errors.Is(err, os.ErrNotExist) {
+			testutil.FailErr(t, "read landing", err)
+			hold.ObserveLanded(t.Context(), PathRef{RootID: req.RootID, Path: req.Path}, textfile.SHA256(body))
+		}
+	}
 	results := hold.Stage(t.Context(), syncs)
 	testutil.FailErr(t, "commit promotion", f.store.Tx(t.Context(), func(tx *sql.Tx) error { return hold.CommitTx(t.Context(), tx) }))
 	hold.Release(t.Context(), true)
@@ -106,6 +113,7 @@ func TestFailedPromotionLeavesDocumentUnchanged(t *testing.T) {
 			*f.changes = nil
 			hold := holdPromoted(t, f, "a.txt")
 			f.write(t, "a.txt", "promoted\n")
+			hold.ObserveLanded(t.Context(), PathRef{RootID: f.rootID, Path: "a.txt"}, textfile.SHA256([]byte("promoted\n")))
 			if results := hold.Stage(t.Context(), []PromotedDocumentSync{promotedSync(f, "a.txt", 1)}); len(results) != 1 {
 				t.Fatalf("staged results = %+v", results)
 			}
@@ -176,17 +184,39 @@ func TestHeldPromotionWinsExternalObservationRace(t *testing.T) {
 }
 
 func TestReleaseReobservesHeldPathsNotImported(t *testing.T) {
-	f := newExternalFixture(t, map[string]string{"a.txt": "base\n"})
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"a.txt": "base\n", "b.txt": "base\n", "c.txt": "base\n"})
 	f.service.SetSourcePaths(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})).Paths)
-	document := f.open(t, "a.txt")
-	hold := holdPromoted(t, f, "a.txt")
-	f.write(t, "a.txt", "changed while held\n")
-	// A promotion that stages nothing for the path still settles the document on release.
-	promote(t, f, hold)
-	stored, err := f.store.Get(t.Context(), document.ID)
-	testutil.FailErr(t, "reload document", err)
-	if stored.BaseContent != "changed while held\n" {
-		t.Fatalf("held path was not re-observed: %q", stored.BaseContent)
+	names := []string{"a.txt", "b.txt", "c.txt"}
+	var ids []string
+	for _, name := range names {
+		ids = append(ids, f.open(t, name).ID)
+	}
+	hold := holdPromoted(t, f, names...)
+	defer hold.Release(ctx, false)
+	// No import requested for a, different bytes for b, and a failed read for c.
+	const landed = "changed while held\n"
+	f.write(t, "b.txt", "different\n")
+	testutil.FailErr(t, "remove c", os.Remove(filepath.Join(f.root, "c.txt")))
+	var syncs []PromotedDocumentSync
+	for _, name := range names[1:] {
+		hold.ObserveLanded(ctx, PathRef{RootID: f.rootID, Path: name}, textfile.SHA256([]byte(landed)))
+		syncs = append(syncs, promotedSync(f, name, 1))
+	}
+	for _, name := range names {
+		f.write(t, name, landed)
+	}
+	if results := hold.Stage(ctx, syncs); len(results) != 0 {
+		t.Fatalf("unconfirmed worker imports = %+v", results)
+	}
+	testutil.FailErr(t, "commit promotion", f.store.Tx(ctx, func(tx *sql.Tx) error { return hold.CommitTx(ctx, tx) }))
+	hold.Release(ctx, true)
+	for _, id := range ids {
+		stored, err := f.store.Get(ctx, id)
+		testutil.FailErr(t, "reload document", err)
+		if stored.BaseContent != landed {
+			t.Fatalf("held path %q was not re-observed: %q", stored.Path, stored.BaseContent)
+		}
 	}
 }
 

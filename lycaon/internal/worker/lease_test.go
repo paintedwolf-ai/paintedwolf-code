@@ -58,7 +58,7 @@ func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 	if len(recovered) != 0 {
 		t.Fatalf("recovered = %+v", recovered)
 	}
-	retried, ok := queue.Get(claimed.ID)
+	retried, ok := queue.reads.Get(claimed.ID)
 	if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimToken != "" ||
 		retried.ChildSessionID != "child-1" || retried.WorkspaceRoot != branchRoot {
 		t.Fatalf("retried = %+v", retried)
@@ -111,12 +111,12 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 // acceptReport stores the tool result that carries a host-accepted report.
 func acceptReport(t *testing.T, q *SQLQueue, jobID, child string) {
 	t.Helper()
-	testdbseed.InsertSessionEntry(t, q.db, "report-entry", child, 1)
+	testdbseed.InsertSessionEntry(t, q.store.db, "report-entry", child, 1)
 	result, err := json.Marshal(api.ToolResult{Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: &api.WorkerReportAcceptance{
 		WorkerID: jobID, Report: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "delivered"}, Grounding: &api.CitationGrounding{Traced: true},
 	}})
 	testutil.FailErr(t, "encode report", err)
-	_, err = q.db.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
+	_, err = q.store.db.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
 		VALUES ('report', 'report-entry', ?, 'tool', '', 'host', 'none', 'untrusted', ?, ?, 1, 1, ?)`, child, jobID, string(result), timelayout.Format(time.Now()))
 	testutil.FailErr(t, "store report", err)
 }
@@ -168,7 +168,7 @@ func TestAcceptedReportOutlivesTheAttemptThatDeliveredIt(t *testing.T) {
 						if ending.complete != nil {
 							queue = &failingCompleteQueue{SQLQueue: q, err: ending.complete}
 						}
-						poller := NewLocalWorkerPoller(queue, scriptedExecutor{run: ending.run}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+						poller := NewLocalWorkerPoller(queue, q.reads, scriptedExecutor{run: ending.run}, DefaultWorkersConfig(), discardOutcomeRecorder{})
 						poller.terminalRetryMin = time.Millisecond
 						poller.execute(t.Context(), task)
 					}
@@ -178,7 +178,7 @@ func TestAcceptedReportOutlivesTheAttemptThatDeliveredIt(t *testing.T) {
 					end(task)
 					settling := 0
 					for {
-						job, _ := q.Get(id)
+						job, _ := q.reads.Get(id)
 						if job.Status != api.WorkerStatusPending {
 							if job.Status != api.WorkerStatusFailed {
 								t.Fatalf("job is %s", job.Status)
@@ -218,7 +218,7 @@ func TestLivePollerRescuesItsClaimBeforeExpirySweep(t *testing.T) {
 	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
 	testutil.FailErr(t, "expire", err)
 
-	poller := NewLocalWorkerPoller(queue, nil, WorkersConfig{}, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, nil, WorkersConfig{}, discardOutcomeRecorder{})
 	_, execution := poller.registerExecution(t.Context(), claimed)
 	defer poller.unregisterExecution(claimed.ID, execution)
 	poller.renewActiveClaims(t.Context())
@@ -243,7 +243,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "poller"})
 	testutil.FailErr(t, "claim", err)
 	past := time.Now().Add(-time.Minute)
-	_, err = queue.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at=? WHERE id=?", past.UTC().Format(time.RFC3339Nano), jobID)
+	_, err = queue.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at=? WHERE id=?", past.UTC().Format(time.RFC3339Nano), jobID)
 	testutil.FailErr(t, "expire claim", err)
 
 	recovered, err := queue.RecoverExpiredClaims(t.Context())
@@ -251,7 +251,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 	if len(recovered) != 0 {
 		t.Fatalf("recovered = %+v", recovered)
 	}
-	retried, ok := queue.Get(claimed.ID)
+	retried, ok := queue.reads.Get(claimed.ID)
 	if !ok || retried.Status != api.WorkerStatusPending || retried.Error != workerClaimExpiredError {
 		t.Fatalf("retried = %+v", retried)
 	}
@@ -316,7 +316,7 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 		if !won {
 			t.Fatal("lost retry transition")
 		}
-		got, _ := q.Get(task.ID)
+		got, _ := q.reads.Get(task.ID)
 		if got.Failure == nil || got.Failure.UpstreamStatus != 502 || strings.Contains(got.Error, "<html>") {
 			t.Fatalf("unsafe or missing failure: %+v", got)
 		}
@@ -335,7 +335,7 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 		t.Fatalf("short outage sent %d", sends.Load())
 	}
 	for _, id := range ids {
-		job, _ := q.Get(id)
+		job, _ := q.reads.Get(id)
 		if job.Attempt != 1 {
 			t.Fatalf("budget spent: %+v", job)
 		}

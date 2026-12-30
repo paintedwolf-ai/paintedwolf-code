@@ -64,7 +64,7 @@ func openBranchProject(stateRoot, root string, create bool) (*os.Root, error) {
 		return nil, fmt.Errorf("%w: %s: %s", ErrBranchVolumeUnavailable, root, err.Error())
 	}
 	defer func() { _ = volume.Close() }()
-	base, err := workerplacement.OpenDirectory(volume, enginepaths.WorkerBranchesDirName)
+	base, err := fspath.OpenDirectory(volume, enginepaths.WorkerBranchesDirName, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func openBranchProject(stateRoot, root string, create bool) (*os.Root, error) {
 			return nil, err
 		}
 	}
-	return workerplacement.OpenDirectory(base, key)
+	return fspath.OpenDirectory(base, key, nil)
 }
 
 // Kernel mount queries and settlement use absolute names. If that name
@@ -93,10 +93,16 @@ func openBranchLock(project *os.Root, name string) (*os.File, error) {
 	if err := checkProject(project); err != nil {
 		return nil, err
 	}
-	if info, err := project.Lstat(name); err == nil && !info.Mode().IsRegular() {
+	info, err := project.Lstat(name)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return project.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular():
 		return nil, os.ErrInvalid
 	}
-	return project.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	return project.OpenFile(name, os.O_RDWR, 0o600)
 }
 
 // A waiter can acquire an unlinked lock after a failed preparation.
@@ -113,9 +119,17 @@ func checkHeldLock(project *os.Root, file *os.File) error {
 	return nil
 }
 
-func removeHeldLocks(project *os.Root, jobID string) {
-	_ = project.Remove(jobID + branchUseLockSuffix)
-	_ = project.Remove(jobID + provisionLockSuffix)
+func removeBranchLock(project *os.Root, file *os.File) error {
+	name := filepath.Base(file.Name())
+	for _, suffix := range []string{branchUseLockSuffix, provisionLockSuffix} {
+		if job, ok := strings.CutSuffix(name, suffix); ok && validBranchName(job) {
+			if err := checkHeldLock(project, file); err != nil {
+				return err
+			}
+			return project.Remove(name)
+		}
+	}
+	return os.ErrInvalid
 }
 
 func openBranchMeta(stateRoot, root string) (*os.Root, error) {
@@ -124,10 +138,11 @@ func openBranchMeta(stateRoot, root string) (*os.Root, error) {
 		return nil, err
 	}
 	defer func() { _ = project.Close() }()
-	return workerplacement.OpenDirectory(project, filepath.Base(root)+enginepaths.JobMetaDirSuffix)
+	return fspath.OpenDirectory(project, filepath.Base(root)+enginepaths.JobMetaDirSuffix, nil)
 }
 
-func readBranchMeta(stateRoot, root string) (JobMeta, error) {
+// ReadBranchMeta reads a worker record through its registered project directory.
+func ReadBranchMeta(stateRoot, root string) (JobMeta, error) {
 	dir, err := openBranchMeta(stateRoot, root)
 	if err != nil {
 		return JobMeta{}, err
@@ -137,7 +152,7 @@ func readBranchMeta(stateRoot, root string) (JobMeta, error) {
 }
 
 func readProjectMeta(project *os.Root, jobID string) (JobMeta, error) {
-	dir, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
+	dir, err := fspath.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix, nil)
 	if err != nil {
 		return JobMeta{}, err
 	}

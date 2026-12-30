@@ -24,7 +24,6 @@ type Disposition string
 const (
 	DispositionContradiction Disposition = "contradiction"
 	DispositionIncomplete    Disposition = "incomplete"
-	DispositionUnsupported   Disposition = "unsupported"
 	DispositionOverflow      Disposition = "overflow"
 )
 

@@ -23,7 +23,8 @@ import (
 
 func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write bool) (string, int, error) {
 	dir := p.paths.Cwd().Abs
-	for _, next := range p.command.dirs {
+	for _, field := range p.command.dirs {
+		next := field.Value
 		if filepath.IsAbs(next) {
 			dir = next
 		} else {
@@ -53,7 +54,8 @@ func (p Prepared) commandDir() string {
 	if p.paths != nil {
 		dir = p.paths.Cwd().Abs
 	}
-	for _, next := range p.command.dirs {
+	for _, field := range p.command.dirs {
+		next := field.Value
 		if filepath.IsAbs(next) {
 			dir = next
 		} else {
@@ -102,8 +104,7 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 			out = append(out, ".")
 			continue
 		}
-		_, write := mutateForms[p.command.spec.Name]
-		bound, err := p.paths.Bind(ctx, target, write)
+		bound, err := p.paths.Bind(ctx, target, p.writes)
 		if err != nil {
 			return nil, err
 		}

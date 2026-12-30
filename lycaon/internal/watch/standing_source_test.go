@@ -23,7 +23,7 @@ func bindSourceCalls(t *testing.T, h *standingHarness, run watch.WatchRun) {
 	ctx := t.Context()
 	watch.BindSourceInvocations(t, h.db, h.projectID, h.ownerID, run)
 	testutil.FailErr(t, "delegate work", worker.NewSQLStore(h.db).InsertTask(ctx, api.WorkerTask{
-		ID: "source-job", ParentSessionID: run.SessionID, SourceToolCallID: "delegate", ProjectID: h.projectID,
+		ID: "source-job", ParentSessionID: run.SessionID, SourceCall: api.WorkerSourceCall{ID: "delegate"}, ProjectID: h.projectID,
 		ExecutionTarget: api.ExecutionTargetLocal, AgentType: "implementer", Prompt: "Review", Brief: "Review",
 	}))
 	var bound string

@@ -40,9 +40,9 @@ func buildWorkerCycleConditionRuntime(
 	t.Helper()
 	database := testdbfixture.Open(t, "workflow-cond.db")
 	testdbseed.InsertSessionWithRoot(t, database, "session", testdbseed.DefaultProjectID, t.TempDir())
-	var queue *worker.SQLQueue
+	var workers worker.SQLServices
 	if withQueue {
-		queue = worker.NewSQLServices(database, 1).Queue
+		workers = worker.NewSQLServices(database, 1)
 	}
 	recorder := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}}
 	deps := Dependencies{
@@ -59,16 +59,16 @@ func buildWorkerCycleConditionRuntime(
 		Checkpoints:      hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, recorder),
 		Postures:         postures,
 		EffectiveCatalog: extpacks.Resolve(t.Context(), extpacks.ResolveInput{}),
-		WorkerQueue:      queue,
+		WorkerTasks:      workers.Tasks,
 	}
-	if withWorkerState && queue != nil {
+	if withWorkerState && withQueue {
 		st := &workeroutcomes.State{}
-		st.SetWorkers(queue)
-		st.SetBoundedLedger(queue.ParentReads)
+		st.SetWorkers(workers.Tasks)
+		st.SetBoundedLedger(workers.Tasks.ParentReads)
 		condDeps.WorkerState = st
 	}
 	testutil.FailErr(t, "build conditions", rt.BuildConditions(t.Context(), condDeps))
-	return rt, queue, func() { _ = database.Close() }
+	return rt, workers.Queue, func() { _ = database.Close() }
 }
 
 func enqueueAndCompletePendingDelivery(t *testing.T, queue *worker.SQLQueue, name string) string {
@@ -211,4 +211,32 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 			t.Fatalf("closed db returned ok=%t err=%v, want false and non-nil error", ok, err)
 		}
 	})
+}
+
+func TestChildRunStatusReadErrorPropagates(t *testing.T) {
+	t.Parallel()
+	evalChildComplete := func(rt *Runtime, childID string) (bool, error) {
+		return rt.Conditions.Evaluate("child_run_complete", conditions.EvalContext{
+			ProjectID: testdbseed.DefaultProjectID,
+			SessionID: "session",
+			Vars: map[string]any{
+				"child_run": map[string]any{"id": childID},
+			},
+		})
+	}
+
+	rt, _, closeDB := buildWorkerCycleConditionRuntime(t, false, false)
+	// Not found is a valid "not complete" answer with no error.
+	ok, err := evalChildComplete(rt, "missing-child-run")
+	testutil.FailErr(t, "not found child run", err)
+	if ok {
+		t.Fatal("missing child run must not satisfy child_run_complete")
+	}
+
+	// A real storage read error must propagate rather than turning into "no status".
+	closeDB()
+	ok, err = evalChildComplete(rt, "unreadable-child-run")
+	if err == nil || ok {
+		t.Fatalf("closed db child_run_complete returned ok=%t err=%v, want false and non-nil error", ok, err)
+	}
 }

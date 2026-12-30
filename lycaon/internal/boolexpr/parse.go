@@ -41,6 +41,19 @@ func CollectIdents(n Node) []string {
 	return out
 }
 
+// Required returns the names that must all hold for the tree to hold: those not
+// under a negation or an alternative.
+func Required(n Node) []string {
+	switch v := n.(type) {
+	case Ident:
+		return []string{v.Name}
+	case And:
+		return append(Required(v.Left), Required(v.Right)...)
+	default:
+		return nil
+	}
+}
+
 func walk(n Node, fn func(Node)) {
 	if n == nil {
 		return
@@ -131,6 +144,46 @@ func Eval(n Node, env func(string) bool) bool {
 	default:
 		return false
 	}
+}
+
+// EvalKnown evaluates the tree when a name can fail to be read. An unreadable
+// name is neither true nor false, so its error is returned unless the other
+// names decide the answer without it.
+func EvalKnown(n Node, env func(string) (bool, error)) (bool, error) {
+	switch v := n.(type) {
+	case Ident:
+		held, err := env(v.Name)
+		return held && err == nil, err
+	case Not:
+		held, err := EvalKnown(v.Expr, env)
+		return !held && err == nil, err
+	case And:
+		return evalPair(v.Left, v.Right, env, false)
+	case Or:
+		return evalPair(v.Left, v.Right, env, true)
+	default:
+		return false, fmt.Errorf("forbidden node type %T", n)
+	}
+}
+
+// evalPair evaluates two operands of which either alone settles the answer by
+// being decisive.
+func evalPair(left, right Node, env func(string) (bool, error), decisive bool) (bool, error) {
+	l, leftErr := EvalKnown(left, env)
+	if leftErr == nil && l == decisive {
+		return decisive, nil
+	}
+	r, rightErr := EvalKnown(right, env)
+	if rightErr == nil && r == decisive {
+		return decisive, nil
+	}
+	if leftErr != nil {
+		return false, leftErr
+	}
+	if rightErr != nil {
+		return false, rightErr
+	}
+	return !decisive, nil
 }
 
 type tokenType int

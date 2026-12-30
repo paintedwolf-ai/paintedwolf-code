@@ -83,7 +83,7 @@ type procSubstEntry struct {
 	pipe         *BytePipe
 	run          *childRun
 	frame        *frame
-	cancel       context.CancelFunc
+	cancel       context.CancelCauseFunc
 	done         chan struct{}
 	err          error
 	completionMu sync.Mutex
@@ -91,13 +91,8 @@ type procSubstEntry struct {
 }
 
 type procSubstScope struct {
-	parent  *procSubstScope
 	mu      sync.Mutex
 	entries []*procSubstEntry
-}
-
-func newProcSubstScope(parent *procSubstScope) *procSubstScope {
-	return &procSubstScope{parent: parent}
 }
 
 func (s *procSubstScope) add(entry *procSubstEntry) {
@@ -110,21 +105,29 @@ func (s *procSubstScope) add(entry *procSubstEntry) {
 // in an isolated frame connected by a bounded BytePipe, returning the typed
 // ProcessSubstitution handle bound into the expanded Field.
 func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest) (*ProcessSubstitution, error) {
-	f, ok := scope.(*frame)
-	if !ok || f.e != e {
-		return nil, errors.New("process substitution scope is not a frame of this evaluation")
+	view, ok := scope.(frameScope)
+	f := view.frame
+	// Every statement settles its substitutions before returning.
+	if !ok || f.e != e || !f.inStatement {
+		return nil, errors.New("process substitution scope is not a statement frame of this evaluation")
+	}
+	if f.procSubst == nil {
+		f.procSubst = &procSubstScope{}
 	}
 	part := request.Unit
 	op := part.Operator
 	if op != "<(" && op != ">(" {
 		op = "<("
 	}
+	if err := f.reachPart(ctx, part.SyntaxLocation); err != nil {
+		return nil, err
+	}
 	run, err := f.beginRecorded(ctx, part.SyntaxLocation, op)
 	if err != nil {
 		return nil, err
 	}
 	run.producer = false
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancelCause(ctx)
 	budget, err := NewByteBudget("stream_bytes", e.limits["stream_bytes"])
 	activity, _ := f.wait.Fork()
 	var pipe *BytePipe
@@ -132,18 +135,22 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		pipe, err = NewBytePipe(subCtx, budget, nil)
 	}
 	if err != nil {
-		cancel()
+		cancel(nil)
 		activity.finish()
 		run.close(ctx)
 		return nil, err
 	}
-	g, release, err := f.isolate(subCtx, nil)
+	latch := f.state.latch
+	if op == "<(" {
+		latch = latch.Stream()
+	}
+	g, release, err := f.isolate(subCtx, latch)
 	if err != nil {
-		cancel()
+		cancel(nil)
 		activity.finish()
 		_ = pipe.CloseConsumer()
 		run.close(ctx)
-		return nil, f.expansionRefusal(part.SyntaxLocation, err)
+		return nil, f.expansionRefusal(subCtx, part.SyntaxLocation, err)
 	}
 	g.wait = activity
 	g.io.wait = activity
@@ -153,15 +160,17 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	g.io.streams = f.io.streams
 	g.io.setWriter(2, &syncWriter{w: f.io.streams.Error})
 	var subst *ProcessSubstitution
+	var procInput *sharedInput
 	if op == "<(" {
 		g.producerPipe = pipe
-		g.io.setReader(0, NullInput())
+		g.io.setStdin(NullInput())
 		g.io.setWriter(1, pipe)
 		subst = NewProcessSubstitution(path, op, func() (io.ReadCloser, bool) {
 			return pipeConsumer{pipe: pipe, wait: f.wait}, true
 		}, nil)
 	} else {
-		g.io.setReader(0, pipe.ConsumerEnd())
+		procInput = newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
+		g.io.setStdin(procInput)
 		g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
 		subst = NewProcessSubstitution(path, op, nil, func() (ProcessSubstitutionWriter, bool) {
 			return procSubstPipeWriter{pipe: pipe}, true
@@ -177,14 +186,12 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
-	if f.procSubst != nil {
-		f.procSubst.add(entry)
-	}
+	f.procSubst.add(entry)
 	go func() {
 		defer g.wait.finish()
 		defer entry.complete()
 		defer release()
-		defer cancel()
+		defer cancel(nil)
 		_, runErr := g.statements(subCtx, part.Statements)
 		if op == "<(" && errors.Is(runErr, ErrConsumerClosed) && pipe.Completion().Termination == StreamConsumerClosed {
 			runErr = nil
@@ -205,20 +212,10 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 			}
 			_ = pipe.CloseProducer(incomplete)
 		} else {
-			_ = pipe.CloseConsumer()
+			_ = procInput.closeScope()
 		}
 		entry.err = runErr
 	}()
-	if f.procSubst == nil {
-		_ = pipe.CloseConsumer()
-		_ = pipe.CloseProducer(nil)
-		waitErr := entry.wait(ctx, f.wait)
-		e.releaseProcSubstFD(fd)
-		if waitErr != nil {
-			return nil, waitErr
-		}
-		return subst, entry.settle(ctx, f)
-	}
 	return subst, nil
 }
 
@@ -233,11 +230,12 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 	if len(entries) == 0 {
 		return nil
 	}
-	_, stopped := f.state.latch.Stop()
+	stop, stopped := f.state.latch.Stop()
 	var incomplete error
 	if stmtErr != nil || stopped {
 		incomplete = errStageIncomplete
 	}
+	cancelCause := procSubstCancelCause(ctx, stop, stopped)
 	for _, entry := range entries {
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
@@ -245,7 +243,7 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 			_ = entry.pipe.CloseConsumer()
 		}
 		if stmtErr != nil || stopped {
-			entry.cancel()
+			entry.cancel(cancelCause)
 		}
 	}
 	var firstErr error
@@ -262,6 +260,19 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 	return firstErr
 }
 
+func procSubstCancelCause(ctx context.Context, stop HostStop, stopped bool) error {
+	if stopped {
+		if stop.Kind == StopInterrupted && stop.Cause == InterruptConsumerClosed {
+			return ErrConsumerClosed
+		}
+		return &AdmissionStoppedError{Stop: stop}
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return ErrConsumerClosed
+}
+
 func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 	g := entry.frame
 	err := entry.err
@@ -275,9 +286,17 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 	}
 	entry.run.settle(ctx, result, err)
 	f.publish.mark(result.PublicationEligible)
+	if g.state.latch.Contained() {
+		// The consumer closed the stream; the producer's receipt keeps the
+		// interruption and the consuming program continues.
+		err = nil
+	}
 	if stop, ok := f.state.latch.Stop(); ok {
 		if err != nil {
 			return err
+		}
+		if f.state.latch.Contained() {
+			return ErrConsumerClosed
 		}
 		return &AdmissionStoppedError{Stop: stop}
 	}
@@ -324,9 +343,9 @@ func (e *evaluation) releaseProcSubstFD(fd int) {
 
 func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statement, c commandsurface.ArithmeticCommand) error {
 	var value int64
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var evalErr error
-		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g, c)
+		value, evalErr = g.state.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
 		return evalErr
 	})
 	if prevented || err != nil {
@@ -340,23 +359,28 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 }
 
 func runTrapCommand(f *frame, s commandsurface.Statement, c commandsurface.TrapCommand) error {
-	f.state.exitTrap = c.Statements
+	f.state.exitTrap = exitTrap{statements: c.Statements, unit: f.unit, sourceUnit: f.parent.SourceUnitID, shared: f.functions > 0 || f.sources > 0}
 	return f.builtinStatus(s.SyntaxLocation, "trap", 0)
 }
 
 func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
-	stmts := f.state.exitTrap
-	f.state.exitTrap = nil
-	if len(stmts) == 0 {
+	trap := f.state.exitTrap
+	f.state.exitTrap = exitTrap{}
+	if len(trap.statements) == 0 {
 		return nil
 	}
+	g := *f
+	g.unit, g.parent.SourceUnitID = trap.unit, trap.sourceUnit
 	if _, stopped := f.state.latch.Stop(); stopped || bodyErr != nil {
-		//nolint:nilerr // Trap bodies do not run when the program body already failed with a host or syntax error.
+		if g.state.latch.halted(bodyErr) {
+			g.starts.recordUnstarted(g.parent.SourceUnitID, leftStatement{shared: trap.shared, atExit: true}, trap.statements)
+		}
+		// Trap bodies do not run when the program body already failed with a host or syntax error.
 		return nil
 	}
 	before := *f.state.control
 	f.state.control.ResumeForTrap()
-	_, err := f.statements(ctx, stmts)
+	_, err := g.statements(ctx, trap.statements)
 	if err != nil {
 		return err
 	}
@@ -375,12 +399,15 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			if err != nil {
 				return nil, err
 			}
-			a.array, a.items = true, fields.Values()
+			a.array, a.items = true, make([]scalarAssignment, len(fields))
+			for i, field := range fields {
+				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.state.expander.missingFolder(field)}
+			}
 			out = append(out, a)
 			continue
 		}
 		if item.Index != nil {
-			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f, item.Index, item.Span)
+			index, err := f.state.expander.EvaluateArithmeticNode(ctx, f.scope(), item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
 				if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
@@ -390,11 +417,12 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			}
 			a.index, a.hasIndex = index, true
 		}
-		field, err := f.e.expander.ExpandScalarField(ctx, f, item.Value)
+		field, err := f.state.expander.ExpandScalarField(ctx, f.scope(), item.Value)
 		if err != nil {
 			return nil, err
 		}
 		a.value, a.unset = field.Value, field.UnsetExpansions()
+		a.missingFolder = f.state.expander.missingFolder(field)
 		out = append(out, a)
 	}
 	return out, nil
@@ -403,11 +431,11 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 func (a assignment) apply(ctx context.Context, vars *Variables) error {
 	switch {
 	case a.array:
-		return vars.AssignArray(ctx, a.name, a.items, a.appendMode)
+		return vars.assignArray(ctx, a.name, a.items, a.appendMode)
 	case a.hasIndex:
-		return vars.AssignIndex(ctx, a.name, a.index, a.value, a.appendMode)
+		return vars.assignIndex(ctx, a.name, a.index, a.scalar(), a.appendMode)
 	default:
-		return vars.AssignScalar(ctx, a.name, a.value, a.appendMode)
+		return a.scalar().apply(ctx, vars, a.name, a.appendMode)
 	}
 }
 
@@ -432,7 +460,11 @@ func (entry *procSubstEntry) wait(ctx context.Context, activity *ExecutionWait) 
 	unblock, err := activity.Block(ctx, WaitState{})
 	if err != nil {
 		entry.completionMu.Unlock()
-		entry.cancel()
+		cancelErr := err
+		if cause := context.Cause(ctx); cause != nil && errors.Is(err, ctx.Err()) {
+			cancelErr = cause
+		}
+		entry.cancel(cancelErr)
 		<-entry.done
 		return err
 	}

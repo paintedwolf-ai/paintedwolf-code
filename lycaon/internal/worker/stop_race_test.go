@@ -5,10 +5,14 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +30,7 @@ func TestWorkerEnqueueRejectedBySessionStopAdmission(t *testing.T) {
 	if !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("enqueue error = %v, want session stopping", err)
 	}
-	jobs, listErr := queue.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent", api.WorkerStatusPending)
+	jobs, listErr := queue.reads.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent", api.WorkerStatusPending)
 	testutil.FailErr(t, "list rejected worker admission", listErr)
 	if len(jobs) != 0 {
 		t.Fatalf("jobs = %+v, want no durable worker after rejected admission", jobs)
@@ -77,7 +81,7 @@ func TestPollerDoesNotExecuteJobCanceledBetweenClaimAndRegistration(t *testing.T
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &cancelOnClaimQueue{WorkerQueue: base, base: base}
 	executor := &countingStartExecutor{}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, base.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	base.SetRunningCancel(poller.Abort)
 	id, err := base.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
@@ -93,7 +97,7 @@ func TestPollerDoesNotExecuteJobCanceledBetweenClaimAndRegistration(t *testing.T
 	if calls := executor.calls.Load(); calls != 0 {
 		t.Fatalf("executor calls = %d, want zero", calls)
 	}
-	task, ok := base.Get(id)
+	task, ok := base.reads.Get(id)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("worker = %+v, want canceled", task)
 	}
@@ -105,7 +109,7 @@ func TestPollerAbortWaitsForExecutionExit(t *testing.T) {
 	executor := &joinProbeExecutor{
 		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
 	}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
 	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
@@ -140,7 +144,7 @@ func TestPollerAbortHonorsCallerCancellation(t *testing.T) {
 	executor := &joinProbeExecutor{
 		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
 	}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
@@ -164,3 +168,81 @@ func TestPollerAbortHonorsCallerCancellation(t *testing.T) {
 func (*countingStartExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
 
 func (*joinProbeExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+// Stopping a worker that is asking removes its unanswered question, so its
+// next round does not suspend on it.
+func TestStopRemovesTheWorkersQuestion(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	f.claimRound(t, "job-1")
+	q := db.New(f.db)
+	testutil.FailErr(t, "ask", q.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
+		ChildSessionID: "child", JobID: "job-1", DecisionJson: `{"question":"which parser?"}`, CreatedAt: "2026-11-14T00:00:00Z",
+	}))
+	won, err := f.queue.store.CancelJob(t.Context(), "job-1", nil, keptChanges{})
+	if err != nil || !won {
+		t.Fatalf("cancel: won=%v err=%v", won, err)
+	}
+	if _, err := q.GetWorkerDecisionByJob(t.Context(), "job-1"); !db.IsNoRows(err) {
+		t.Fatalf("question survived the stop: %v", err)
+	}
+}
+
+func TestSQLQueueNotifyHeldByPause(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "held-by-pause.db")
+	testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, sqlDB, "child-1", "sess-1")
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO worker_jobs (
+			id, project_id, workspace_path, parent_session_id, child_session_id,
+			agent_type, prompt, brief, execution_target, status, hold_reason,
+			workflow_run_id, created_at
+		) VALUES ('job-held', ?, '/tmp/ws', 'sess-1', 'child-1', 'implementer', 'p', 'b', 'local', ?, ?, 'run-paused', ?)`,
+		testdbseed.DefaultProjectID, string(api.WorkerStatusHeld), string(workerstate.HeldByPause), now)
+	testutil.FailErr(t, "insert held job", err)
+
+	services := NewSQLServices(sqlDB, 2)
+	q := services.Queue
+
+	// Missing callback is a no-op.
+	q.notifyHeldByPause(ctx, "job-held")
+
+	var gotJob, gotRun string
+	var gotCtxErr error
+	var callbackErr error
+	q.SetOnJobHeldByPause(func(cbCtx context.Context, jobID, runID string) error {
+		gotJob, gotRun = jobID, runID
+		gotCtxErr = cbCtx.Err()
+		return callbackErr
+	})
+
+	// Canceled caller context still invokes callback under host context.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	q.notifyHeldByPause(canceledCtx, "job-held")
+	if gotJob != "job-held" || gotRun != "run-paused" {
+		t.Fatalf("callback got (%q, %q), want (job-held, run-paused)", gotJob, gotRun)
+	}
+	if gotCtxErr != nil {
+		t.Fatalf("callback context err = %v, want nil", gotCtxErr)
+	}
+
+	// Callback error is logged and does not panic.
+	callbackErr = errors.New("reconcile failed")
+	q.notifyHeldByPause(ctx, "job-held")
+
+	// Missing job does not invoke callback.
+	gotJob, gotRun = "", ""
+	q.notifyHeldByPause(ctx, "no-such-job")
+	if gotJob != "" || gotRun != "" {
+		t.Fatalf("missing job invoked callback with (%q, %q)", gotJob, gotRun)
+	}
+
+	// Unreadable store logs and does not invoke callback.
+	testutil.FailErr(t, "close db", sqlDB.Close())
+	q.notifyHeldByPause(ctx, "job-held")
+	if gotJob != "" || gotRun != "" {
+		t.Fatalf("closed db invoked callback with (%q, %q)", gotJob, gotRun)
+	}
+}

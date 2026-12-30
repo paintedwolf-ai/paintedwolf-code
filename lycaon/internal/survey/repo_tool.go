@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,7 +88,7 @@ func (t *RepoTool) Run(ctx context.Context, args map[string]any, tctx tools.Tool
 func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.ToolContext) (RepoResponse, error) {
 	bundleID, relPath := request.Bundle, request.Path
 	if request.LayoutDepth != nil && *request.LayoutDepth < 0 {
-		return RepoResponse{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"operation": "survey_repo", "argument": "depth", "word": *request.LayoutDepth, "minimum": int64(0)})
+		return RepoResponse{}, projectpaths.RefuseOperandEarly("survey_repo", "", strconv.FormatInt(*request.LayoutDepth, 10), "a depth of 0 or more")
 	}
 	if t == nil || t.Boundary == nil || t.BaseCatalog == nil {
 		return RepoResponse{}, fmt.Errorf("survey_repo: not configured")

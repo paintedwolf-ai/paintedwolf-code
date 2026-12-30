@@ -18,9 +18,6 @@ type Memory interface {
 
 // Journal records intent, observed completion and source attribution for file effects.
 type Journal interface {
-	// RecoveryQuotaBytes bounds recovery representation charges per project.
-	// Manifest content and retained tree allocation keep their own byte facts.
-	RecoveryQuotaBytes() int64
 	CanMoveAside(context.Context, fseffect.Location) (bool, error)
 	InspectRemoval(context.Context, fseffect.Location, Memory) (RemovalSnapshot, error)
 	PrepareEffect(context.Context, Plan) (Pending, error)
@@ -70,8 +67,9 @@ type Removal struct {
 	Change sourcefeed.Change        `json:"change"`
 	// RootPath is the attached root the path is relative to.
 	RootPath string `json:"root_path"`
-	// ReviewedSHA256 is the file content the review showed; a file that no
-	// longer matches is refused. Empty for directories and links.
+	// A file or link is bound by its reviewed bytes. A directory is bound by identity.
+	ReviewedKind     fseffect.RemovalKind
+	ReviewedIdentity string
 	ReviewedSHA256   string           `json:"reviewed_sha256,omitempty"`
 	ReviewedFiles    []ReviewedFile   `json:"reviewed_files,omitempty"`
 	ReviewedSnapshot *RemovalSnapshot `json:"reviewed_snapshot,omitempty"`
@@ -85,7 +83,9 @@ type Removal struct {
 // Pending records completion of a prepared file effect.
 type Pending interface {
 	ID() string
-	Finish(context.Context, error) error
+	// Pass the observed publication state when the operation reports one.
+	// A nil state leaves operations without a commit result to observation.
+	Finish(context.Context, *fseffect.PublicationState, error) error
 }
 
 // Plan contains the postcondition and attribution used to recover an effect

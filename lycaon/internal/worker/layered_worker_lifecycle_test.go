@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	osexec "os/exec"
@@ -24,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -71,7 +72,8 @@ type layeredWorkerFixture struct {
 	queue      *SQLQueue
 	promotions *PromotionStore
 	manager    *workspace.Manager
-	views      *adapter.ActiveViewRegistry
+	recovery   *recovery.Coordinator
+	selector   *adapter.Selector
 	source     string
 	branches   string
 }
@@ -80,23 +82,34 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 	t.Helper()
 	source, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve source", err)
+	f := layeredWorkerAt(t, selector, source, workspace.Filesystem{})
+	gittest.InitCommit(t, source, "initial")
+	return f
+}
+
+func layeredWorkerAt(t *testing.T, selector *adapter.Selector, source string, filesystem workspace.Filesystem) *layeredWorkerFixture {
+	t.Helper()
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
 	testutil.FailErr(t, "write removable source", os.WriteFile(filepath.Join(source, "gone.go"), []byte("package gone\n"), 0o644))
-	gittest.InitCommit(t, source, "initial")
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
-	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
+	stateRoot := testbaseline.DataDir(t, sqlDB)
+	branches := enginepaths.WorkerBranchesRootUnder(stateRoot)
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	if selector == nil {
 		selector = platform.NewSelector(platform.Config{})
 	}
-	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
+	coordinator := openEngineRecovery(t, stateRoot, privateGit)
+	manager := workspace.NewManager(branches, selector, filesystem).WithPrivateGit(privateGit).WithRecovery(coordinator)
+	t.Cleanup(manager.CloseRecovery)
+	_, err = manager.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "discover worker views before claiming", err)
 	services := NewSQLServices(sqlDB, 4)
 	queue := services.Queue
-	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(stateRoot, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	return &layeredWorkerFixture{db: sqlDB, queue: queue, promotions: services.Promotions, manager: manager, views: selector.Registry, source: source, branches: branches}
+	return &layeredWorkerFixture{db: sqlDB, queue: queue, promotions: services.Promotions, manager: manager, recovery: coordinator, selector: selector, source: source, branches: branches}
 }
 
 // claim runs the ordinary production path: enqueue, ClaimNext, ClaimWorkerBranch.
@@ -145,7 +158,7 @@ func TestOrdinaryWorkerClaimRegistersAndSettlesItsConsumerEngine(t *testing.T) {
 	if !ok || engine == nil {
 		t.Fatalf("claim registered no consumer engine for %s", task.WorkspaceRoot)
 	}
-	claimFile := filepath.Join(fixture.branches, ".adapter", "recovery", "retention", "claim-view-"+task.ID+".json")
+	claimFile := filepath.Join(enginepaths.WorkerRecoveryRootUnder(task.WorkspaceStateRoot), "state", "retention", "claim-view-"+task.ID+".json")
 	if _, err := os.Stat(claimFile); err != nil {
 		t.Fatalf("claim registered no durable retention: %v", err)
 	}
@@ -170,11 +183,11 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	fixture := newLayeredWorkerFixture(t, selector)
 	task := fixture.claim(t)
 
-	snap, receipt, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok || snap.Readiness != claim.StateReady {
 		t.Fatalf("claim state ok=%v snap=%+v", ok, snap)
 	}
-	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Adapter.SelectionReason != adapter.SelectionUnderBudget || receipt.AdapterID != adapter.AdapterEagerCopy {
+	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Adapter.SelectionReason != adapter.SelectionUnderBudget {
 		t.Fatalf("a small worker was not materialized under its budget: %+v", snap.Adapter)
 	}
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
@@ -206,7 +219,7 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := fixture.queue.Get(task.ID)
+	completed, ok := fixture.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("changed worker is not pending review: %+v", completed)
 	}
@@ -216,7 +229,7 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	if completed.WorkspaceOverlayPath != "" {
 		t.Fatalf("a checkpoint worker sealed an overlay too: %s", completed.WorkspaceOverlayPath)
 	}
-	store, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "open task checkpoint", err)
 	if !published || manifest.WorkerID != task.ID || len(manifest.Entries) != 2 {
 		t.Fatalf("published=%v manifest=%+v", published, manifest)
@@ -238,7 +251,7 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	if !found {
 		t.Fatalf("the worker's commit left the checkpoint: %v want %s", manifest.PrivateGit.Refs, workerCommit)
 	}
-	testutil.FailErr(t, "destroy branch", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+	assertWorkerCopyRetained(t, fixture.manager, task)
 }
 
 // The materialized path is the default selector's: a worker reads its pristine base and never writes
@@ -253,7 +266,7 @@ func TestMaterializedWorkerReachesOnlyItsOwnBranch(t *testing.T) {
 	root := task.WorkspaceRoot
 	binding := &workspace.Binding{ID: task.ID, Root: root}
 	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding) })
-	snap, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("the default selector chose: ok=%v %+v", ok, snap.Adapter)
 	}
@@ -309,7 +322,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 	task := fixture.claim(t)
-	snap, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok {
 		t.Fatal("claim recorded no workspace state")
 	}
@@ -323,7 +336,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding)
 		}
 	})
-	if snap.Readiness != claim.StateReady || snap.GitInit != claim.GitInitLazyPending {
+	if snap.Readiness != claim.StateReady {
 		t.Fatalf("mounted claim state: %+v", snap)
 	}
 	root := task.WorkspaceRoot
@@ -335,7 +348,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	if !ok {
 		t.Fatal("claim registered no consumer engine")
 	}
-	view := requireMountedView(t, fixture.views, root)
+	view := requireMountedView(t, fixture.selector, root)
 	rootID := view.PrimaryRootID
 	for name, path := range map[string]string{
 		"backing store": filepath.Join(view.BackingDir, "journal"),
@@ -380,11 +393,11 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := fixture.queue.Get(task.ID)
+	completed, ok := fixture.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("changed worker is not pending review: %+v", completed)
 	}
-	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "open task checkpoint store", err)
 	captured := map[string]bool{}
 	for _, entry := range manifest.Entries {
@@ -494,20 +507,6 @@ func assertWorkerProcessIsDenied(t *testing.T, root, source string, view *adapte
 	}
 }
 
-func openFixtureRecovery(t *testing.T, branches string) *recovery.Coordinator {
-	t.Helper()
-	privateGit, err := workspace.OpenPrivateGit(branches)
-	testutil.FailErr(t, "open private Git", err)
-	root := filepath.Join(branches, ".adapter", "recovery")
-	store, err := checkpoint.NewStore(filepath.Join(root, "checkpoints"))
-	testutil.FailErr(t, "open checkpoint store", err)
-	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
-		RootDir: root, CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
-	})
-	testutil.FailErr(t, "open coordinator", err)
-	return coordinator
-}
-
 func fixtureMountedSelector() *adapter.Selector {
 	mounted := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterFUSELinux,
@@ -521,22 +520,25 @@ func fixtureMountedSelector() *adapter.Selector {
 	return selector
 }
 
-func requireMountedView(t *testing.T, views *adapter.ActiveViewRegistry, root string) *adapter.PreparedView {
+func requireMountedView(t *testing.T, selector *adapter.Selector, root string) *adapter.PreparedView {
 	t.Helper()
-	state, _, ok := workspace.BranchWorkspaceState(root)
+	if view, _, _, ok := workspace.LookupBranchPreparedView(root); ok && view != nil {
+		return view
+	}
+	state, ok := workspace.BranchWorkspaceState(root)
 	if !ok {
 		t.Fatalf("no workspace state for %s", root)
 	}
-	_, view, ok := views.AdapterForView(state.Identity.ViewID)
-	if !ok || view == nil {
+	view, ok := adaptertest.LiveView(selector, state.Identity.ViewID)
+	if !ok {
 		t.Fatalf("no registered view for %s", root)
 	}
 	return view
 }
 
-func writeThroughClaimedView(t *testing.T, views *adapter.ActiveViewRegistry, task *api.WorkerTask, rel, content string) {
+func writeThroughClaimedView(t *testing.T, selector *adapter.Selector, task *api.WorkerTask, rel, content string) {
 	t.Helper()
-	view := requireMountedView(t, views, task.WorkspaceRoot)
+	view := requireMountedView(t, selector, task.WorkspaceRoot)
 	path := layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: rel}
 	_, err := view.Core.WriteFile(path, []byte(content), 0o644)
 	testutil.FailErr(t, "write through view", err)
@@ -548,21 +550,21 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	first := fixture.claim(t)
 	second := fixture.claim(t)
-	writeThroughClaimedView(t, fixture.views, first, "first.go", "package first\n")
-	writeThroughClaimedView(t, fixture.views, second, "second.go", "package second\n")
+	writeThroughClaimedView(t, fixture.selector, first, "first.go", "package first\n")
+	writeThroughClaimedView(t, fixture.selector, second, "second.go", "package second\n")
 	for _, task := range []*api.WorkerTask{first, second} {
 		if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 			t.Fatalf("Complete %s: won=%v err=%v", task.ID, won, err)
 		}
 	}
 
-	coordinator := openFixtureRecovery(t, fixture.branches)
+	coordinator := fixture.recovery
 	for task, want := range map[*api.WorkerTask]string{first: "first.go", second: "second.go"} {
-		completed, ok := fixture.queue.Get(task.ID)
+		completed, ok := fixture.queue.reads.Get(task.ID)
 		if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 			t.Fatalf("worker %s is not pending review: %+v", task.ID, completed)
 		}
-		store, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+		store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 		testutil.FailErr(t, "open task checkpoint store", err)
 		if !published || store.RootDir() != coordinator.CheckpointStore().RootDir() {
 			t.Fatalf("worker %s published=%v store=%v", task.ID, published, store)
@@ -612,7 +614,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
 	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
-	coordinator := openFixtureRecovery(t, fixture.branches)
+	coordinator := fixture.recovery
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
 	if !ok || len(identity.RecordedProcesses) != 1 || identity.RecordedProcesses[0].PID != writer.Process.Pid {
@@ -639,7 +641,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 		testutil.FailErr(t, "record", record(ended.Process.Pid))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
-	identity, _, err := openFixtureRecovery(t, fixture.branches).LoadMountIdentity(task.ID, task.ID)
+	identity, _, err := fixture.recovery.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
 	if len(identity.RecordedProcesses) > 1 {
 		t.Fatalf("ended writers accumulate: %+v", identity.RecordedProcesses)
@@ -653,8 +655,8 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	t.Cleanup(func() {
 		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
-	view := requireMountedView(t, fixture.views, task.WorkspaceRoot)
-	coordinator := openFixtureRecovery(t, fixture.branches)
+	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
+	coordinator := fixture.recovery
 	recorded := func() []adapter.ProcessIdentity {
 		identity, found, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 		testutil.FailErr(t, "load identity", err)
@@ -701,7 +703,7 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
-	view := requireMountedView(t, fixture.views, task.WorkspaceRoot)
+	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
 	core, rootID := view.Core, view.PrimaryRootID
 	_, err := core.Mkdir(layeredfs.QualifiedPath{RootID: rootID, Rel: "nested"}, 0o755)
 	testutil.FailErr(t, "mkdir nested", err)
@@ -709,12 +711,12 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "mkdir nested .git", err)
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: rootID, Rel: "nested/.git/HEAD"}, []byte("ref: refs/heads/main\n"), 0o644)
 	testutil.FailErr(t, "write nested HEAD", err)
-	writeThroughClaimedView(t, fixture.views, task, "nested/file.go", "package nested\n")
+	writeThroughClaimedView(t, fixture.selector, task, "nested/file.go", "package nested\n")
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, _ := fixture.queue.Get(task.ID)
-	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	completed, _ := fixture.queue.reads.Get(task.ID)
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	captured := map[string]bool{}
 	for _, entry := range manifest.Entries {
@@ -729,5 +731,27 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(fixture.source, "nested")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("nested repository reached the source: %v", err)
 	}
-	testutil.FailErr(t, "destroy", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+	err = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+	if !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy private repository: %v", err)
+	}
+	changes, _, err := layeredfs.ReadWorkingChanges(view.BackingDir)
+	testutil.FailErr(t, "read retained repository", err)
+	for _, change := range changes {
+		if change.Path.Rel == "nested/.git/HEAD" && change.Final.SHA256 == fmt.Sprintf("%x", sha256.Sum256([]byte("ref: refs/heads/main\n"))) {
+			return
+		}
+	}
+	t.Fatal("lost private repository head")
+}
+
+func assertWorkerCopyRetained(t *testing.T, manager *workspace.Manager, task *api.WorkerTask) {
+	t.Helper()
+	file := filepath.Join(task.WorkspaceRoot, "main.go")
+	before, err := os.ReadFile(file)
+	testutil.FailErr(t, "read published copy", err)
+	if err := manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("release published workspace: %v", err)
+	}
+	assertFileHolds(t, file, string(before))
 }

@@ -44,7 +44,7 @@ func sourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, []api.Mes
 func TestSourceEvidenceCloseoutAllowsRoutineWorkWithoutAssessment(t *testing.T) {
 	mgr, sess, history := sourceEvidenceCloseoutHarness(t)
 	reject, blocked := mgr.Coordinator.Guards.SourceEvidence(
-		context.Background(), sess, history, nil, "implement_investigate", true,
+		context.Background(), sess, history, "implement_investigate", true,
 	)
 	if blocked || reject != nil {
 		t.Fatalf("reject=%v blocked=%v", reject, blocked)
@@ -56,7 +56,7 @@ func TestSourceEvidenceCloseoutAcceptsCurrentPass(t *testing.T) {
 	mgr.SetWorkflowDomains(workflowDomainFixture(verifyWorkflowStub{required: true}))
 	recordVerify(t, mgr, sess, "go test ./...", 0)
 	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(
-		context.Background(), sess, history, nil, "implement_investigate", true,
+		context.Background(), sess, history, "implement_investigate", true,
 	); blocked {
 		t.Fatal("current passing verify should release closeout")
 	}
@@ -67,7 +67,7 @@ func TestSourceEvidenceCloseoutAcceptsCurrentCommand(t *testing.T) {
 	mgr.SetWorkflowDomains(workflowDomainFixture(verifyWorkflowStub{required: true}))
 	recordCommand(t, mgr, sess, "./ntp_check.py --json", 0)
 	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(
-		context.Background(), sess, history, nil, "implement_investigate", true,
+		context.Background(), sess, history, "implement_investigate", true,
 	); blocked {
 		t.Fatal("current passing command should release undeclared closeout")
 	}
@@ -80,13 +80,14 @@ func TestSourceEvidenceCloseoutAllowsExplicitUnverifiedAfterBoundedAttempts(t *t
 		recordVerify(t, mgr, sess, "go test ./...", 1)
 	}
 	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(
-		context.Background(), sess, history, nil, "implement_investigate", true,
+		context.Background(), sess, history, "implement_investigate", true,
 	); blocked {
 		t.Fatal("bounded failed attempts should permit a partial, unverified closeout")
 	}
 }
 
 type sourceEvidenceWorkerQueue struct {
+	unboundWorkerTasks
 	task *api.WorkerTask
 }
 
@@ -124,11 +125,11 @@ func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *ap
 	testutil.FailErr(t, "CreateChild", err)
 	task := &api.WorkerTask{
 		ID: "job-worker", ParentSessionID: parent.ID, ChildSessionID: child.ID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, AgentType: "implementer",
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, AgentType: "implementer",
 		Status: api.WorkerStatusRunning, MergeStatus: api.WorkerMergeStatusPending,
 		Scope: &scope, WorkspaceBaselinePath: raw,
 	}
-	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil)
+	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil)
 	return mgr, child, task, nil
 }
 
@@ -151,7 +152,7 @@ func TestWorkerSourceEvidenceCloseoutDoesNotGateOnValidation(t *testing.T) {
 					})
 				}
 				reject, blocked := mgr.Coordinator.Guards.SourceEvidence(
-					workercontext.WithJob(t.Context(), task.ID), child, history, nil, "implement_investigate", true,
+					workercontext.WithJob(t.Context(), task.ID), child, history, "implement_investigate", true,
 				)
 				if blocked || reject != nil {
 					t.Fatalf("worker validation blocked closeout: reject=%v blocked=%v", reject, blocked)
@@ -164,7 +165,7 @@ func TestWorkerSourceEvidenceCloseoutDoesNotGateOnValidation(t *testing.T) {
 func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	mgr, child, task, history := workerSourceEvidenceCloseoutHarness(t)
 	ctx := workercontext.WithJob(t.Context(), task.ID)
-	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(ctx, child, history, nil, "", true); blocked {
+	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(ctx, child, history, "", true); blocked {
 		t.Fatal("routine worker closeout must not require validation")
 	}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: task.ID, Child: child.ID})

@@ -6,6 +6,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+const overlapMessage = "overlapping changes between source and worker"
+
 // respelledEntries pairs each entry with the deletion of the same place under another spelling, by
 // the entry's path, and names those deletions. Together they are a rename that only a volume that
 // takes the spellings for one name sees.
@@ -57,10 +59,9 @@ func entryChoice(choices map[layeredfs.QualifiedPath]ConflictResolution, origin,
 func (pr *Promoter) evaluateLanding(
 	entry, origin ManifestEntry,
 	cur TargetObservation,
-	groupPrimary map[string]layeredfs.QualifiedPath,
 ) (PlannedChange, *PromotionConflict, bool, error) {
 	if origin.Path == entry.Path {
-		return pr.evaluateEntry(entry, cur, groupPrimary)
+		return pr.evaluateEntry(entry, cur)
 	}
 	from := entry
 	from.Base, from.CandidateBases = origin.Base, origin.CandidateBases
@@ -73,7 +74,7 @@ func (pr *Promoter) evaluateLanding(
 		}
 		from, cur = entry, TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
 	}
-	change, conflict, merged, err := pr.evaluateEntry(from, cur, groupPrimary)
+	change, conflict, merged, err := pr.evaluateEntry(from, cur)
 	if err == nil && conflict == nil && change.Action == ActionNoop {
 		change = keptChange(entry)
 	}
@@ -83,7 +84,6 @@ func (pr *Promoter) evaluateLanding(
 func (pr *Promoter) evaluateEntry(
 	entry ManifestEntry,
 	cur TargetObservation,
-	groupPrimary map[string]layeredfs.QualifiedPath,
 ) (PlannedChange, *PromotionConflict, bool, error) {
 	if len(entry.CandidateBases) > 0 {
 		conf, err := pr.evaluateAmbiguousCandidates(entry, cur)
@@ -104,7 +104,7 @@ func (pr *Promoter) evaluateEntry(
 	case layeredfs.EntrySymlink:
 		return pr.evaluateSymlink(entry, cur)
 	case layeredfs.EntryRegular:
-		return pr.evaluateRegular(entry, cur, groupPrimary)
+		return pr.evaluateRegular(entry, cur)
 	default:
 		return PlannedChange{}, newConflict(entry, cur, ConflictTypeMismatch, "unsupported entry kind"), false, nil
 	}
@@ -215,7 +215,7 @@ func (pr *Promoter) evaluateDirectory(
 	if cur.Kind != layeredfs.EntryDirectory {
 		return PlannedChange{}, newConflict(entry, cur, ConflictDirectoryReplaced, "target is not a directory"), false, nil
 	}
-	if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || len(entry.Final.Xattrs) > 0 {
+	if cur.Mode.Perm() != entry.Final.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
 		return PlannedChange{
 			Path:   entry.Path,
 			Action: ActionMkdir,
@@ -247,33 +247,16 @@ func (pr *Promoter) evaluateSymlink(
 func (pr *Promoter) evaluateRegular(
 	entry ManifestEntry,
 	cur TargetObservation,
-	groupPrimary map[string]layeredfs.QualifiedPath,
 ) (PlannedChange, *PromotionConflict, bool, error) {
 	workerBytes, err := pr.cfg.Store.ReadBlob(entry.Final.SHA256)
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
 
-	if entry.Final.HardLinkGroup != "" {
-		if primary, exists := groupPrimary[entry.Final.HardLinkGroup]; exists {
-			if !targetMatchesBase(cur, entry.Base) {
-				return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, "hard-link destination modified in target"), false, nil
-			}
-			srcCopy := primary
-			return PlannedChange{
-				Path:           entry.Path,
-				Action:         ActionHardLink,
-				Mode:           entry.Final.Mode,
-				HardLinkGroup:  entry.Final.HardLinkGroup,
-				HardLinkSource: &srcCopy,
-			}, nil, false, nil
-		}
-	}
-
 	if entry.Base.Kind == layeredfs.EntryAbsent {
 		if cur.Kind != layeredfs.EntryAbsent {
 			if cur.Kind == layeredfs.EntryRegular && cur.SHA256 == entry.Final.SHA256 {
-				if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || len(entry.Final.Xattrs) > 0 {
+				if entry.Final.HardLinkGroup != "" || cur.Mode.Perm() != entry.Final.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
 					return PlannedChange{
 						Path:          entry.Path,
 						Action:        ActionWriteRegular,
@@ -287,9 +270,6 @@ func (pr *Promoter) evaluateRegular(
 				return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
 			}
 			return PlannedChange{}, newConflict(entry, cur, ConflictAddAddDifference, "target also added path with different content"), false, nil
-		}
-		if entry.Final.HardLinkGroup != "" {
-			groupPrimary[entry.Final.HardLinkGroup] = entry.Path
 		}
 		return PlannedChange{
 			Path:          entry.Path,
@@ -321,9 +301,6 @@ func (pr *Promoter) evaluateRegular(
 	}
 
 	if cur.SHA256 == entry.Base.SHA256 || cur.SHA256 == entry.Final.SHA256 {
-		if entry.Final.HardLinkGroup != "" {
-			groupPrimary[entry.Final.HardLinkGroup] = entry.Path
-		}
 		return PlannedChange{
 			Path:          entry.Path,
 			Action:        ActionWriteRegular,
@@ -339,12 +316,11 @@ func (pr *Promoter) evaluateRegular(
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
-	mergedBytes, ok := ThreeWayMergeLines(baseBytes, targetBytes, workerBytes)
+	mergedBytes, sections, ok := MergeLines(baseBytes, targetBytes, workerBytes)
 	if !ok {
-		return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, "overlapping changes between source and worker"), false, nil
-	}
-	if entry.Final.HardLinkGroup != "" {
-		groupPrimary[entry.Final.HardLinkGroup] = entry.Path
+		conflict := newConflict(entry, cur, ConflictContentOverlap, overlapMessage)
+		conflict.Sections = sections
+		return PlannedChange{}, conflict, false, nil
 	}
 	return PlannedChange{
 		Path:          entry.Path,

@@ -56,3 +56,21 @@ func TestParseRejectsToolsKey(t *testing.T) {
 		t.Fatalf("error = %v, want it to name the unknown field", err)
 	}
 }
+
+// An agent file written for an earlier version loads as if the key were absent.
+func TestParseIgnoresRetiredKeys(t *testing.T) {
+	const body = "id: a\ntool_profile: explore_readonly\n"
+	want, err := Parse([]byte(body))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, line := range []string{"exec_mode: none\n", "exec_mode: allowlisted\n", "exec_mode:\n"} {
+		got, err := Parse([]byte(body + line))
+		if err != nil {
+			t.Fatalf("parse with %q: %v", line, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q changed the profile: got %+v, want %+v", line, got, want)
+		}
+	}
+}

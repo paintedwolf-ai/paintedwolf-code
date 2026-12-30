@@ -20,9 +20,8 @@ const DefaultMaxStdinBytes = 1 << 20
 type StdinSpec struct {
 	Literal []byte
 	From    *fseffect.Location
-	// Reader feeds the process for as long as the caller writes; a resident
-	// worker that serves many requests over one process reads from it.
-	Reader io.ReadCloser
+	// Reader feeds the process without transferring close responsibility.
+	Reader io.Reader
 }
 
 // OutputTarget is one resolved output file and its write mode.
@@ -90,27 +89,27 @@ func ValidateInlineEnv(env map[string]string) error {
 	return nil
 }
 
-func openStdin(spec *StdinSpec) (io.ReadCloser, error) {
+func openStdin(spec *StdinSpec) (io.Reader, func(), error) {
 	if spec == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if len(spec.Literal) > 0 {
 		if len(spec.Literal) > DefaultMaxStdinBytes {
-			return nil, fmt.Errorf("%w at %d bytes", ErrStdinTooLarge, DefaultMaxStdinBytes)
+			return nil, nil, fmt.Errorf("%w at %d bytes", ErrStdinTooLarge, DefaultMaxStdinBytes)
 		}
-		return io.NopCloser(strings.NewReader(string(spec.Literal))), nil
+		return strings.NewReader(string(spec.Literal)), nil, nil
 	}
 	if spec.From != nil {
 		f, err := fseffect.OpenRead(*spec.From)
 		if err != nil {
-			return nil, fmt.Errorf("open stdin file: %w", err)
+			return nil, nil, fmt.Errorf("open stdin file: %w", err)
 		}
-		return f, nil
+		return f, func() { _ = f.Close() }, nil
 	}
 	if spec.Reader != nil {
-		return spec.Reader, nil
+		return spec.Reader, nil, nil
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 func openRedirectFile(loc fseffect.Location, appendMode bool) (*os.File, error) {

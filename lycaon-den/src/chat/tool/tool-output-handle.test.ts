@@ -33,6 +33,13 @@ describe("peelEvidenceHandleTag", () => {
     });
   });
 
+  it("strips a record's relation and identity", () => {
+    expect(peelEvidenceHandleTag("[scan#1 scan_findings/scan-1/fp-1]\nrow")).toEqual({
+      handle: "scan#1",
+      body: "row",
+    });
+  });
+
   it("strips underscore kinds such as page_geometry", () => {
     const body = '{"unit":"css_px"}';
     expect(peelEvidenceHandleTag(`[page_geometry#1]\n${body}`)).toEqual({

@@ -1,52 +1,84 @@
 package catalogload
 
 import (
-	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/lycaon/lycaon/config"
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/detectionpack"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/test/contract/internal/catalogfixture"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// detectionCatalog loads the shipped detection packs against an empty user
-// configuration.
-func detectionCatalog(r *invariants.Run) *detectionpack.Catalog {
-	return invariants.Part(r.Corpus, "detection catalog", func() (*detectionpack.Catalog, error) {
-		stock, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+const detectionRoot = packRoot + "/security/host/detection-packs"
+
+type detectionIndex struct {
+	catalog *detectionpack.Catalog
+	files   map[string]string
+}
+
+// Gather the same flat rule units as the pack loader. Keep their original
+// paths because the matcher accepts both .yml and .yaml.
+func detectionCatalog(r *invariants.Run) *detectionIndex {
+	return invariants.Part(r.Corpus, "detection catalog", func() (*detectionIndex, error) {
+		files := map[string]string{}
+		var packs []detectionpack.Pack
+		for _, manifest := range r.Glob(packRoot + "/*/host/detection-packs/*/pack.yaml") {
+			dir := path.Dir(manifest)
+			unit := detectionpack.PackFiles{DirName: path.Base(dir), Manifest: r.Bytes(manifest), Source: detectionpack.SourceBundled}
+			for _, file := range r.Tree(dir, ".yml", ".yaml") {
+				slug, ok := detectionpack.RuleRelSlug(file.Rel)
+				if !ok {
+					continue
+				}
+				key := unit.DirName + "/" + slug
+				if old := files[key]; old != "" {
+					return nil, fmt.Errorf("duplicate detection rule %s at %s and %s", key, old, dir+"/"+file.Rel)
+				}
+				files[key] = dir + "/" + file.Rel
+				unit.Rules = append(unit.Rules, detectionpack.RuleFile{Name: path.Base(file.Rel), Body: file.Bytes()})
+			}
+			pack, warnings := detectionpack.ParsePack(unit)
+			if pack == nil || len(warnings) != 0 {
+				return nil, fmt.Errorf("%s: %v", manifest, warnings)
+			}
+			packs = append(packs, *pack)
+		}
+		catalog, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: r.Scratch(), Contributed: packs})
 		if err != nil {
 			return nil, err
 		}
-		packs, warnings := extpacks.LoadEffectiveDetectionPacks(stock)
-		if len(warnings) != 0 {
-			return nil, fmt.Errorf("shipped detection warnings: %v", warnings)
-		}
-		cat, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: r.Scratch(), Contributed: packs})
-		if err == nil && len(cat.Packs) == 0 {
-			err = fmt.Errorf("no detection packs loaded")
-		}
-		return cat, err
+		return &detectionIndex{catalog: catalog, files: files}, nil
 	})
 }
 
-// ruleYAML reads one rule of a pack as raw YAML.
-func ruleYAML(r *invariants.Run, pack, slug string) map[string]any {
-	data, err := config.Read(config.DetectionPacksDir.Join(pack, "rules", slug+".yml"))
-	r.Must(err)
+func ruleSite(r *invariants.Run, p detectionpack.Pack, rule detectionpack.Rule, field string) snib.InputSite {
+	key := p.ID + "/" + rule.Slug
+	file := detectionCatalog(r).files[key]
+	doc := invariants.YAML(r, file)
+	line := doc.Node.Line
+	for i := 0; i < len(doc.Node.Content); i += 2 {
+		if doc.Node.Content[i].Value == field {
+			line = doc.Node.Content[i+1].Line
+			break
+		}
+	}
+	return snib.InputSite{File: file, Line: line, Key: key}
+}
+
+func ruleYAML(r *invariants.Run, file string) map[string]any {
 	var raw map[string]any
-	r.Must(yaml.Unmarshal(data, &raw))
+	r.Must(yaml.Unmarshal(r.Bytes(file), &raw))
 	return raw
 }
 
 // ruleImages lists the lower-cased Image values a rule's selections name.
 func ruleImages(r *invariants.Run, pack, slug string) []string {
-	det, _ := ruleYAML(r, pack, slug)["detection"].(map[string]any)
+	det, _ := ruleYAML(r, detectionCatalog(r).files[pack+"/"+slug])["detection"].(map[string]any)
 	var out []string
 	for key, value := range det {
 		sel, ok := value.(map[string]any)
@@ -73,7 +105,7 @@ func ruleImages(r *invariants.Run, pack, slug string) []string {
 }
 
 func eachRule(r *invariants.Run, visit func(p detectionpack.Pack, rule detectionpack.Rule)) {
-	for _, p := range detectionCatalog(r).Packs {
+	for _, p := range detectionCatalog(r).catalog.Packs {
 		for _, rule := range p.Rules {
 			visit(p, rule)
 		}
@@ -81,47 +113,46 @@ func eachRule(r *invariants.Run, visit func(p detectionpack.Pack, rule detection
 }
 
 var detectionPacks = []invariants.Invariant{{
-	// Every shipped rule is one the matcher supports.
 	Name:    "detection-pack-rules-are-supported",
+	Claim:   "Shipped detection packs may only declare supported rules.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "LoadEffectiveDetectionPacks")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			if !rule.Supported {
-				r.Report("%s/%s is unsupported: %s", p.ID, rule.Slug, rule.UnsupportedReason)
+				r.ReportInput(ruleSite(r, p, rule, ""), "%s/%s is unsupported: %s", p.ID, rule.Slug, rule.UnsupportedReason)
 			}
 		})
 	},
 }, {
-	// Provider CLI packs stay point-precise: no verbs_* axis shared by rules.
 	Name:    "provider-detection-packs-stay-point-precise",
+	Claim:   "Provider detections must avoid duplicate rules for a selector axis.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/security/host/detection-packs/aws-cli")},
 	Check: func(r *invariants.Run) {
 		for _, pack := range []string{"aws-cli", "azure-cli", "gcloud-cli"} {
-			ents, err := config.List(config.DetectionPacksDir.Join(pack, "rules"))
-			r.Must(err)
+			dir := detectionRoot + "/" + pack + "/rules"
 			uses := map[string]int{}
-			for _, ent := range ents {
-				if !strings.HasSuffix(ent.Name(), ".yml") {
+			for _, file := range r.Tree(dir, ".yml", ".yaml") {
+				if strings.Contains(file.Rel, "/") {
 					continue
 				}
-				det, _ := ruleYAML(r, pack, strings.TrimSuffix(ent.Name(), ".yml"))["detection"].(map[string]any)
+				name := dir + "/" + file.Rel
+				det, _ := ruleYAML(r, name)["detection"].(map[string]any)
 				for key := range det {
 					if strings.HasPrefix(key, "verbs_") {
 						uses[key]++
+						if uses[key] > 1 {
+							node := invariants.YAML(r, name).Child(r, "detection", key)
+							r.ReportInput(snib.InputSite{File: name, Line: node.Node.Line, Key: key}, "%s: %d rules share the %s axis", pack, uses[key], key)
+						}
 					}
-				}
-			}
-			for sel, n := range uses {
-				if n >= 2 {
-					r.Report("%s: %d rules share the %s axis", pack, n, sel)
 				}
 			}
 		}
 	},
 }, {
-	// Authored levels are live: a credential mint is informational, and
-	// anything else escalates above low.
+	// A credential mint is informational; anything else escalates above low.
 	Name:    "detection-pack-levels-are-not-inert",
+	Claim:   "A detection rule level must activate the intended effect.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/detectionpack", "EffectFromTags")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
@@ -131,26 +162,26 @@ var detectionPacks = []invariants.Invariant{{
 			mint := detectionpack.EffectFromTags(rule.Tags).MintsCredential
 			low := rule.Level == detectionpack.LevelLow || rule.Level == detectionpack.LevelInformational
 			if mint && rule.Level != detectionpack.LevelInformational || !mint && low {
-				r.Report("%s/%s level %s is inert for its effect", p.ID, rule.Slug, rule.Level)
+				r.ReportInput(ruleSite(r, p, rule, "level"), "%s/%s level %s is inert for its effect", p.ID, rule.Slug, rule.Level)
 			}
 		})
 	},
 }, {
-	// A rule with an effect class states exactly one place the effect lands,
-	// so it can raise a card.
 	Name:    "detection-pack-rules-are-gate-shaped",
+	Claim:   "Effect tags must designate exactly one local or external destination.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "TagEffectExternal"), invariants.Decl("internal/detectionpack", "TagEffectLocal")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			effect := detectionpack.EffectFromTags(rule.Tags)
 			if effect.Tagged && !effect.MintsCredential && effect.External == effect.Local {
-				r.Report("%s/%s must declare exactly one of %s and %s", p.ID, rule.Slug, detectionpack.TagEffectExternal, detectionpack.TagEffectLocal)
+				r.ReportInput(ruleSite(r, p, rule, "tags"), "%s/%s must declare exactly one of %s and %s", p.ID, rule.Slug, detectionpack.TagEffectExternal, detectionpack.TagEffectLocal)
 			}
 		})
 	},
 }, {
 	// High and critical rules are unrecoverable; lower levels are not.
 	Name:    "detection-pack-level-matches-effect-class",
+	Claim:   "Rule levels must agree with the reversibility of the declared effect.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "TagEffectUnrecoverable")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
@@ -161,33 +192,32 @@ var detectionPacks = []invariants.Invariant{{
 			switch rule.Level {
 			case detectionpack.LevelCritical, detectionpack.LevelHigh:
 				if !effect.Unrecoverable {
-					r.Report("%s/%s is %s but not unrecoverable", p.ID, rule.Slug, rule.Level)
+					r.ReportInput(ruleSite(r, p, rule, "level"), "%s/%s is %s but not unrecoverable", p.ID, rule.Slug, rule.Level)
 				}
 			case detectionpack.LevelMedium, detectionpack.LevelLow, detectionpack.LevelInformational:
 				if effect.Unrecoverable {
-					r.Report("%s/%s is %s but unrecoverable; it belongs at high or critical", p.ID, rule.Slug, rule.Level)
+					r.ReportInput(ruleSite(r, p, rule, "level"), "%s/%s is %s but unrecoverable; it belongs at high or critical", p.ID, rule.Slug, rule.Level)
 				}
 			}
 		})
 	},
 }, {
-	// Image lists name the program that acts, never a launcher or a secrets
-	// wrapper in front of it.
 	Name:    "detection-pack-images-name-no-launchers",
+	Claim:   "Detection images must exclude launcher wrappers.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/detectionpack", "LoadCatalog")},
 	Check: func(r *invariants.Run) {
 		wrappers := []string{"npx", "bunx", "aws-vault", "sudo", "env", "doppler", "op"}
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			for _, img := range ruleImages(r, p.ID, rule.Slug) {
 				if contains(wrappers, img) {
-					r.Report("%s/%s Image lists the wrapper %s", p.ID, rule.Slug, img)
+					r.ReportInput(ruleSite(r, p, rule, "detection"), "%s/%s Image lists the wrapper %s", p.ID, rule.Slug, img)
 				}
 			}
 		})
 	},
 }, {
-	// An Image list naming one member of an equivalence class names them all.
 	Name:    "detection-pack-equivalence-classes-are-complete",
+	Claim:   "Each detection rule must include all members of an image class it selects.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "Pack.Equivalents")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
@@ -203,24 +233,28 @@ var detectionPacks = []invariants.Invariant{{
 				}
 				for _, m := range members {
 					if named && !contains(images, m) {
-						r.Report("%s/%s Image list names the %s class but not %s", p.ID, rule.Slug, canon, m)
+						r.ReportInput(ruleSite(r, p, rule, "detection"), "%s/%s Image list names the %s class but not %s", p.ID, rule.Slug, canon, m)
 					}
 				}
 			}
 		})
 	},
 }, {
-	// Every isolation outcome and sandbox reject code has policy copy.
 	Name:    "sandbox-reject-codes-have-policy-copy",
+	Claim:   "Sandbox rejection codes must map to policy copy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/isolation", "Outcomes")},
 	Check: func(r *invariants.Run) {
 		codes := []string{"VERIFY_UNVERIFIABLE", "WEB_SEARCH_HOST_DENIED"}
 		for _, outcome := range isolation.Outcomes() {
 			codes = append(codes, outcome.Code.String())
 		}
+		present := map[string]bool{}
+		for _, file := range r.Glob(policyGlob) {
+			present[strings.TrimSuffix(path.Base(file), ".yaml")] = true
+		}
 		for _, code := range codes {
-			if _, err := catalogfixture.StockPolicyFile(code); err != nil {
-				r.Report("sandbox code %s has no policy copy: %v", code, err)
+			if !present[code] {
+				r.ReportInput(snib.InputSite{File: packRoot, Key: code}, "sandbox code %s has no policy copy", code)
 			}
 		}
 	},

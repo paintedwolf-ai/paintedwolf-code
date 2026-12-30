@@ -22,7 +22,6 @@ import { ActionsZone, approvalKeyHandler, ContextZone, RedirectRail, ShellCard, 
 import { ApprovalContentLink } from "./ApprovalContentLink.tsx";
 import { ApprovalFileChanges } from "./ApprovalFileChanges.tsx";
 import { checkpointRowLabel } from "./checkpoint-row-label.ts";
-import { approvalWaitLabel } from "../../chat/checkpoint/approval-wait.ts";
 import { presenceAvailable } from "../../platform/presence.ts";
 import { chatUnlocked } from "../../chat/vault/chat-vault-store.ts";
 import type { ApprovalCardProps } from "./approval-card-types.ts";
@@ -147,12 +146,6 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     if (loc.revealToolCallId) showInChat(loc.revealToolCallId);
   };
   const { pathSubjects, pathRungs, setPathRung, stepPathRungs, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, grantMenuNote, optionMeta, primaryLabel, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
-  const [nowMs, setNowMs] = createSignal(Date.now());
-  createEffect(() => true, () => {
-    const tick = setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => clearInterval(tick);
-  });
-  const waitLabel = createMemo(() => approvalWaitLabel(props.checkpoint.issuedAt, nowMs()));
   const packageIdentityFacts = (target: ApprovalTarget) => {
     const detail = target.details ?? {};
     const status = target.identity_status;
@@ -353,7 +346,6 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
           elevatedTip={elevatedTip()}
           chip={presentation()?.tool}
           chipTestid="approval-tool"
-          wait={waitLabel()}
         />
       }
     >

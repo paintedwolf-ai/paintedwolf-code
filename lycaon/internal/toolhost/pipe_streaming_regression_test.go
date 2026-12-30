@@ -3,9 +3,11 @@ package toolhost
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -83,5 +85,19 @@ func TestPipeSemanticsGzipBeforeUpstreamEOF(t *testing.T) {
 	testutil.FailErr(t, "read drained remainder", err)
 	if !bytes.Equal(rest, payload[len("ready\n"):]) {
 		t.Fatalf("drained %d bytes, want the %d bytes after the first line", len(rest), len(payload)-len("ready\n"))
+	}
+}
+
+func TestParallelXargsMergedLines(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	raw, err := env.Call(t, t.Context(), "seq 1 24 | xargs -t -P4 -n1 echo 2>&1")
+	testutil.FailErr(t, "merge parallel trace and output", err)
+	got := decodePipeOutcome(t, raw)
+	var want strings.Builder
+	for i := 1; i <= 24; i++ {
+		fmt.Fprintf(&want, "%d\necho %d\n", i, i)
+	}
+	if got.Status != 0 || got.Stdout != want.String() || got.Stderr != "" {
+		t.Fatalf("parallel output=%q stderr=%q status=%d", got.Stdout, got.Stderr, got.Status)
 	}
 }

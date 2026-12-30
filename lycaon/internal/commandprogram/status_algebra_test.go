@@ -96,10 +96,7 @@ func evaluateWithStubOwners(t *testing.T, program string, workspace map[string]r
 		},
 		Dispatch:    stubOwners{files: files, jobs: jobs},
 		Binder:      commandprogram.CatalogBinder{},
-		Files:       noGlobFiles{},
-		Publication: discardedOutputs{},
 		Supervision: jobs,
-		Predicates:  commandprogram.PredicateRuntime{Files: stubPaths{files: files}},
 		Memory:      memory,
 		Streams:     commandprogram.Streams{Input: commandprogram.NullInput(), Output: &stdout, Error: io.Discard},
 	}
@@ -118,74 +115,82 @@ type stubOwners struct {
 	jobs  *runningJobs
 }
 
+func (o stubOwners) Files() commandprogram.FrameFiles {
+	return commandprogram.FrameFiles{
+		FileIO:     commandprogram.FileIO{Publication: discardedOutputs{}},
+		Globs:      noGlobFiles{},
+		Predicates: stubPaths{files: o.files},
+	}
+}
+
 func (o stubOwners) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
 	return o, func() {}, nil
 }
 
-func (o stubOwners) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (o stubOwners) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
 	streams, err := prepared(ctx, request, streams)
 	if err != nil {
-		return failed(1), err
+		return commandprogram.Produced(failed(1), err)
 	}
-	return body(ctx, streams)
+	return commandprogram.Produced(body(ctx, streams))
 }
 
-func (o stubOwners) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (o stubOwners) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	streams, err := prepared(ctx, request, streams)
 	if err != nil {
-		return failed(1), err
+		return commandprogram.Produced(failed(1), err)
 	}
 	request.Process.Times.Unmeasured()
 	argv := request.Argv.Values()
 	switch argv[0] {
 	case "printf":
 		_, err := io.WriteString(streams.Output, printfS(argv[1], argv[2:]))
-		return settled(0), err
+		return commandprogram.Produced(settled(0), err)
 	case "cat":
 		if len(argv) > 1 {
 			if _, ok := o.files[argv[1]]; !ok {
-				return settled(1), nil
+				return commandprogram.Produced(settled(1), nil)
 			}
 		}
 		_, err := io.Copy(streams.Output, streams.Input)
-		return settled(0), err
+		return commandprogram.Produced(settled(0), err)
 	case "grep":
 		if strings.Contains(o.files[argv[len(argv)-1]], argv[len(argv)-2]) {
-			return settled(0), nil
+			return commandprogram.Produced(settled(0), nil)
 		}
-		return settled(1), nil
+		return commandprogram.Produced(settled(1), nil)
 	case "git":
 		// The reference workspace is not a repository.
-		return settled(128), nil
+		return commandprogram.Produced(settled(128), nil)
 	case "wait":
-		return settled(o.jobs.wait(argv[1:])), nil
+		return commandprogram.Produced(settled(o.jobs.wait(argv[1:])), nil)
 	}
-	return failed(127), fmt.Errorf("no stub owner for %q", argv[0])
+	return commandprogram.Produced(failed(127), fmt.Errorf("no stub owner for %q", argv[0]))
 }
 
-func (o stubOwners) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (o stubOwners) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	streams, err := prepared(ctx, request, streams)
 	if err != nil {
-		return failed(1), err
+		return commandprogram.Produced(failed(1), err)
 	}
 	argv := request.Argv.Values()
 	if argv[0] == "external" {
 		argv = argv[2:]
 	}
 	if len(argv) != 3 || argv[0] != "sh" || argv[1] != "-c" {
-		return failed(127), fmt.Errorf("no stub launch for %q", argv)
+		return commandprogram.Produced(failed(127), fmt.Errorf("no stub launch for %q", argv))
 	}
 	switch script := argv[2]; {
 	case script == "cat":
 		_, err := io.Copy(streams.Output, streams.Input)
-		return settled(0), err
+		return commandprogram.Produced(settled(0), err)
 	case script == ":":
-		return settled(0), nil
+		return commandprogram.Produced(settled(0), nil)
 	case strings.HasPrefix(script, "exit "):
 		status, err := strconv.Atoi(strings.TrimPrefix(script, "exit "))
-		return settled(status), err
+		return commandprogram.Produced(settled(status), err)
 	}
-	return failed(127), fmt.Errorf("no stub script %q", argv[2])
+	return commandprogram.Produced(failed(127), fmt.Errorf("no stub script %q", argv[2]))
 }
 
 func prepared(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.Streams, error) {
@@ -304,10 +309,10 @@ func (j *runningJobs) RunProgram(ctx context.Context, _ toolcontract.OperationIn
 	return run(ctx)
 }
 
-func (j *runningJobs) StartJob(ctx context.Context, _ toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (j *runningJobs) StartJob(ctx context.Context, _ toolcontract.OperationInvocation, _ *commandprogram.StatementStarts, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	j.mu.Lock()
 	id := strconv.Itoa(len(j.order) + 1)
-	job := commandprogram.StartedJob{ID: id, Handle: "job-" + id}
+	job := commandprogram.StartedJob{ID: id, Handle: "job-" + id, Accepted: true}
 	done := make(chan int, 1)
 	j.order, j.done[id] = append(j.order, id), done
 	j.mu.Unlock()
@@ -357,3 +362,5 @@ func (noGlobFiles) Entry(context.Context, string) (commandsurface.GlobEntry, boo
 }
 
 func (noGlobFiles) Admit(context.Context, string) (bool, error) { return false, nil }
+
+func (noGlobFiles) ReservedFolder(string) bool { return false }

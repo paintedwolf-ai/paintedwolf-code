@@ -16,10 +16,11 @@ func TestClassifyConflictTierLineShiftAfterSiblingDrift(t *testing.T) {
 	base := strings.Repeat("line\n", 200)
 	primary := base + "sibling insert\n"
 	branch := base + "overlay insert\n"
-	_, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
+	_, sections, clean := checkpoint.MergeLines([]byte(base), []byte(primary), []byte(branch))
+	if clean || len(sections) == 0 {
 		t.Fatal("expected conflict")
 	}
+	hunks := conflictSectionsToHunks(sections)
 	for i := 0; i < 20; i++ {
 		hunks = append(hunks, api.WorkerMergeHunk{StartLine: i * 5, EndLine: i*5 + 2, Primary: "p", Branch: "b"})
 	}
@@ -35,10 +36,11 @@ func TestClassifyConflictTierOverlappingEditFewHunks(t *testing.T) {
 	base := "a\nb\nc\n"
 	primary := "a\nB\nC\n"
 	branch := "a\nb\nC changed\n"
-	_, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
+	_, sections, clean := checkpoint.MergeLines([]byte(base), []byte(primary), []byte(branch))
+	if clean || len(sections) == 0 {
 		t.Fatal("expected conflict")
 	}
+	hunks := conflictSectionsToHunks(sections)
 	if len(hunks) > tooloutput.PromoteHighConflictHunkThreshold {
 		t.Fatalf("hunks = %d", len(hunks))
 	}
@@ -79,18 +81,21 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 		"absent": {Kind: layeredfs.EntryAbsent},
 		"large":  {Kind: layeredfs.EntryRegular, SHA256: blob(large)},
 		"unread": {Kind: layeredfs.EntryRegular, SHA256: lost},
+		"opaque": {Kind: layeredfs.EntryRegular, SHA256: blob("a\x00b")},
 		"none":   {},
 		"link":   {Kind: layeredfs.EntrySymlink, LinkTarget: "elsewhere"},
 	}
 	for baseState, baseCapture := range bases {
-		for _, projectState := range []string{"read", "unread", "large", "absent", "link"} {
-			for _, workerState := range []string{"read", "unread", "large", "absent"} {
+		for _, projectState := range []string{"read", "unread", "large", "opaque", "absent", "link"} {
+			for _, workerState := range []string{"read", "unread", "large", "opaque", "encoded", "absent"} {
 				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Message: "both changed", Base: baseCapture}
 				prim := promotePrimarySnapshot{content: []byte(project), exists: true}
 				conf.TargetObservation.Kind = layeredfs.EntryRegular
 				switch projectState {
 				case "unread":
 					prim = promotePrimarySnapshot{unread: true}
+				case "opaque":
+					prim.content = []byte("c\x00d")
 				case "large":
 					prim.content = []byte(large)
 				case "absent":
@@ -103,6 +108,10 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 					conf.WorkerFinal.SHA256 = blob(worker)
 				case "unread":
 					conf.WorkerFinal.SHA256 = lost
+				case "encoded":
+					conf.WorkerFinal.SHA256 = blob("\xef\xbb\xbf" + worker)
+				case "opaque":
+					conf.WorkerFinal.SHA256 = blob("e\x00f")
 				case "large":
 					conf.WorkerFinal.SHA256 = blob(large)
 				}
@@ -113,7 +122,14 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if (got.Reason == promoteReasonUnreadable) != unread {
 					t.Errorf("%s: reason %q", state, got.Reason)
 				}
-				hidden := unread || baseState == "large" || projectState == "large" || workerState == "large"
+				opaque := baseState == "opaque" || projectState == "opaque" || workerState == "opaque"
+				if (got.Reason == api.WorkerPromoteReasonArtifact) != (opaque && !unread) {
+					t.Errorf("%s: reason %q", state, got.Reason)
+				}
+				hidden := unread || opaque || baseState == "large" || projectState == "large" || workerState == "large"
+				if workerState == "encoded" && projectState == "read" && !hidden && (got.Reason != api.WorkerPromoteReasonEncodingChanged || got.Branch != worker) {
+					t.Errorf("%s: reason %q, branch %q", state, got.Reason, got.Branch)
+				}
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}
@@ -141,10 +157,8 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 					}
 				}
 				ready, _ := readyResolutionForConflict(got)
-				// Only these edits, next to a base that was read, do not overlap.
-				merges := baseState == "read" && projectState == "read" && workerState == "read"
-				if ready.NeedsReview == merges {
-					t.Errorf("%s: needs review %v, proposes %q", state, ready.NeedsReview, ready.ProposedContent)
+				if !ready.NeedsReview || ready.ProposedContent != "" || ready.ProposedReconciled {
+					t.Errorf("%s: needs review %v, proposes %q (%v)", state, ready.NeedsReview, ready.ProposedContent, ready.ProposedReconciled)
 				}
 			}
 		}

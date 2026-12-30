@@ -242,3 +242,16 @@ func checkoutDestination(detail string) string {
 	}
 	return ""
 }
+
+// RenameLimit bounds Git's exhaustive comparison of edited moves. Status
+// takes the limit through configuration, while history accepts it on the command line.
+const RenameLimit = "1000"
+
+// StatusRenameLimit is the per-invocation override for host status reads.
+const StatusRenameLimit = "status.renameLimit=" + RenameLimit
+
+// StatusArgs keeps change discovery and review independent of repository
+// display preferences for renames, submodules and untracked files.
+func StatusArgs() []string {
+	return []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--find-renames"}
+}

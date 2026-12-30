@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 type changeDelta struct {
@@ -22,7 +23,20 @@ type changeDelta struct {
 // from the live mutation index (when checkpointID == "") or an immutable checkpoint manifest,
 // without walking untouched lower directories or hashing the full branch tree.
 func (e *Engine) ComputeDivergence(_ context.Context, checkpointID string) (DivergenceSummary, error) {
-	delta, err := e.collectChangeDelta(strings.TrimSpace(checkpointID), nil, "")
+	checkpointID = strings.TrimSpace(checkpointID)
+	var delta changeDelta
+	var err error
+	if checkpointID != "" {
+		delta, err = e.checkpointDelta(checkpointID, nil, "")
+	} else if e.core != nil {
+		changes, readErr := e.core.EnumerateChanges(true)
+		if readErr != nil {
+			return DivergenceSummary{}, readErr
+		}
+		delta = e.deltaFromLiveChanges(changes, nil, "")
+	} else {
+		delta.source = AccessSourceIndexOverlay
+	}
 	if err != nil {
 		return DivergenceSummary{}, err
 	}
@@ -50,20 +64,21 @@ func (e *Engine) HasWorkspaceDivergence(ctx context.Context) (bool, error) {
 	return sum.HasDivergence, nil
 }
 
-func (e *Engine) collectChangeDelta(
-	checkpointID string,
-	allowedRoots map[string]bool,
-	pathPrefix string,
-) (changeDelta, error) {
+func (e *Engine) checkpointDelta(checkpointID string, allowedRoots map[string]bool, pathPrefix string) (changeDelta, error) {
+	if e.ckptStore == nil {
+		return changeDelta{}, ErrCheckpointNotConfigured
+	}
+	m, err := e.ckptStore.LoadManifest(checkpointID)
+	if err != nil {
+		return changeDelta{}, err
+	}
+	return e.deltaFromCheckpointManifest(m, allowedRoots, pathPrefix), nil
+}
+
+// Inventory must mask hidden names even when they have no saved change.
+func (e *Engine) collectChangeDelta(checkpointID string, allowedRoots map[string]bool, pathPrefix string) (changeDelta, error) {
 	if checkpointID != "" {
-		if e.ckptStore == nil {
-			return changeDelta{}, ErrCheckpointNotConfigured
-		}
-		m, err := e.ckptStore.LoadManifest(checkpointID)
-		if err != nil {
-			return changeDelta{}, err
-		}
-		return e.deltaFromCheckpointManifest(m, allowedRoots, pathPrefix), nil
+		return e.checkpointDelta(checkpointID, allowedRoots, pathPrefix)
 	}
 	if e.core == nil {
 		return changeDelta{
@@ -76,13 +91,11 @@ func (e *Engine) collectChangeDelta(
 	if err != nil {
 		return changeDelta{}, err
 	}
-	ops := e.core.JournalOperations()
-	return e.deltaFromLiveChanges(changes, ops, allowedRoots, pathPrefix), nil
+	return e.deltaFromLiveChanges(changes, allowedRoots, pathPrefix), nil
 }
 
 func (e *Engine) deltaFromLiveChanges(
 	changes []layeredfs.ChangeEntry,
-	ops []layeredfs.JournalOperation,
 	allowedRoots map[string]bool,
 	pathPrefix string,
 ) changeDelta {
@@ -91,23 +104,17 @@ func (e *Engine) deltaFromLiveChanges(
 		deleted: make(map[layeredfs.QualifiedPath]struct{}),
 		source:  AccessSourceIndexOverlay,
 	}
-	renameOrigins := make(map[layeredfs.QualifiedPath]layeredfs.QualifiedPath)
-	for _, op := range ops {
-		if (op.Kind == layeredfs.JournalOpRename || op.Kind == layeredfs.JournalOpRenameOver) && op.SourcePath != nil {
-			renameOrigins[op.Path] = *op.SourcePath
-			if allowedRoots == nil || allowedRoots[op.SourcePath.RootID] {
-				out.deleted[*op.SourcePath] = struct{}{}
-				if op.EntryKind == layeredfs.EntryDirectory {
-					out.replacedSubtree = append(out.replacedSubtree, *op.SourcePath)
-				}
-			}
+	// A move has a source only when that name is absent in the same snapshot.
+	for _, ch := range changes {
+		if ch.Deleted && ch.LogicalChange && !sandbox.OmitWorkerPath(ch.Path.Rel) {
+			out.deleted[ch.Path] = struct{}{}
 		}
 	}
 	for _, ch := range changes {
 		if !ch.LogicalChange && !ch.Deleted && !ch.DirectoryReplaced {
 			continue
 		}
-		e.applyChangeToDelta(&out, ch, ch.Final.ModTime, AccessSourceIndexOverlay, renameOrigins, allowedRoots, pathPrefix)
+		e.applyChangeToDelta(&out, ch, ch.Final.ModTime, AccessSourceIndexOverlay, allowedRoots, pathPrefix)
 	}
 	sortDivergence(out.divergence)
 	return out
@@ -135,7 +142,7 @@ func (e *Engine) deltaFromCheckpointManifest(
 			Base:              entry.Base,
 			Final:             entry.Final,
 		}
-		e.applyChangeToDelta(&out, ch, m.CreatedAt, AccessSourceCheckpointStore, nil, allowedRoots, pathPrefix)
+		e.applyChangeToDelta(&out, ch, m.CreatedAt, AccessSourceCheckpointStore, allowedRoots, pathPrefix)
 	}
 	sortDivergence(out.divergence)
 	return out
@@ -146,14 +153,13 @@ func (e *Engine) applyChangeToDelta(
 	ch layeredfs.ChangeEntry,
 	observedAt time.Time,
 	source AccessSource,
-	renameOrigins map[layeredfs.QualifiedPath]layeredfs.QualifiedPath,
 	allowedRoots map[string]bool,
 	pathPrefix string,
 ) {
 	if allowedRoots != nil && !allowedRoots[ch.Path.RootID] {
 		return
 	}
-	if IsInternalStoragePath(ch.Path.Rel) {
+	if sandbox.OmitWorkerPath(ch.Path.Rel) {
 		return
 	}
 	if ch.DirectoryReplaced || (ch.Base.Kind == layeredfs.EntryDirectory && ch.Kind != layeredfs.EntryDirectory) ||
@@ -183,8 +189,8 @@ func (e *Engine) applyChangeToDelta(
 			Source:               source,
 		}
 	}
-	if matchesPrefix(ch.Path.Rel, pathPrefix) {
-		out.divergence = append(out.divergence, classifyDivergence(ch, renameOrigins))
+	if ch.LogicalChange && matchesPrefix(ch.Path.Rel, pathPrefix) {
+		out.divergence = append(out.divergence, classifyDivergence(ch, out.deleted))
 	}
 }
 
@@ -198,7 +204,7 @@ func (e *Engine) mergeIndexAndDelta(
 	merged := make(map[layeredfs.QualifiedPath]InventoryEntry, len(idxRes.Entries)+len(delta.entries))
 	for _, ie := range idxRes.Entries {
 		nq, err := normalizeQualifiedPath(ie.Path)
-		if err != nil || nq.Rel == "." || IsInternalStoragePath(nq.Rel) {
+		if err != nil || nq.Rel == "." || sandbox.OmitWorkerPath(nq.Rel) {
 			continue
 		}
 		if (allowedRoots != nil && !allowedRoots[nq.RootID]) || !matchesPrefix(nq.Rel, pathPrefix) || isSuppressedByDelta(nq, delta) {
@@ -265,15 +271,16 @@ func isSuppressedByDelta(qpath layeredfs.QualifiedPath, delta changeDelta) bool 
 	return false
 }
 
-func classifyDivergence(ch layeredfs.ChangeEntry, renameOrigins map[layeredfs.QualifiedPath]layeredfs.QualifiedPath) DivergenceEntry {
+func classifyDivergence(ch layeredfs.ChangeEntry, deleted map[layeredfs.QualifiedPath]struct{}) DivergenceEntry {
 	kind := DivergenceModified
 	var prev *layeredfs.QualifiedPath
-	if orig, ok := renameOrigins[ch.Path]; ok {
-		cp := orig
-		prev = &cp
-		kind = DivergenceRenamed
-	} else if ch.Deleted || ch.Kind == layeredfs.EntryAbsent {
+	if _, gone := deleted[ch.Origin]; gone && !ch.Deleted {
+		prev = &ch.Origin
+	}
+	if ch.Deleted || ch.Kind == layeredfs.EntryAbsent {
 		kind = DivergenceDeleted
+	} else if prev != nil {
+		kind = DivergenceRenamed
 	} else if ch.DirectoryReplaced || (ch.Base.Kind == layeredfs.EntryDirectory && ch.Kind != layeredfs.EntryDirectory) {
 		kind = DivergenceReplacedDir
 	} else if ch.Base.Kind == layeredfs.EntryAbsent {
@@ -283,7 +290,7 @@ func classifyDivergence(ch layeredfs.ChangeEntry, renameOrigins map[layeredfs.Qu
 		Path:              ch.Path,
 		PreviousPath:      prev,
 		Kind:              kind,
-		EntryKind:         ch.Kind,
+		EntryKind:         layeredfs.ObservedKind(ch.Kind, ch.Base.Kind, ch.Deleted),
 		DirectoryReplaced: ch.DirectoryReplaced,
 		ContentChanged:    ch.ContentChanged,
 		MetadataChanged:   ch.MetadataChanged,

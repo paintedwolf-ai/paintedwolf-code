@@ -25,8 +25,6 @@ type ReadinessState string
 
 const (
 	StateAbsent         ReadinessState = "absent"
-	StateStaging        ReadinessState = "staging"
-	StateVerified       ReadinessState = "verified"
 	StateReady          ReadinessState = "ready"
 	StateRepairRequired ReadinessState = "repair_required"
 )

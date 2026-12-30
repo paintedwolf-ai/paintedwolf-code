@@ -154,7 +154,9 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	if o.modelFeedFixture {
 		cfg.TestModelFeedDocument = filepath.Join(configlayout.FindModuleRoot(), "internal", "pricing", "testdata", "models-dev", "api.json")
 	}
-	if o.autoCompleteLegs {
+	if o.failLegs {
+		cfg.TestOrchestrator = failingLegsOrchestrator
+	} else if o.autoCompleteLegs {
 		cfg.TestOrchestrator = autoCompleteOrchestrator
 	}
 	var recording *llmtest.RecordingClient
@@ -440,11 +442,10 @@ func (testCostPricer) EstimateCost(_, _ string, usage cost.TokenUsage) (cost.Cos
 	}, nil
 }
 
-// autoCompleteOrchestrator dispatches legs that complete immediately in mock workspaces.
+// autoCompleteOrchestrator dispatches legs that complete immediately.
 func autoCompleteOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
 	runtime := deps.Workers.(*workertopology.Runtime)
-	deps.Workers = &autoCompleteTopologyWorkers{TopologyWorkers: runtime, queue: runtime.Queue}
-	deps.Workspaces = &mockWorkspaceBinder{}
+	deps.Workers = &autoCompleteTopologyWorkers{TopologyWorkers: runtime, queue: runtime.Queue, tasks: runtime.Tasks}
 	return orchestration.NewOrchestratorImpl(deps)
 }
 

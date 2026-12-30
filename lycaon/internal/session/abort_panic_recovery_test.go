@@ -314,7 +314,8 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 	if err := <-done; !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("stopped prompt returned %v", err)
 	}
-	status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+	head, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
+	status := head.Status
 	testutil.FailErr(t, "read turn journal", err)
 	var message string
 	testutil.FailErr(t, "read persisted interruption attribution", st.DB().QueryRowContext(ctx, "SELECT error FROM turns WHERE session_id=?", sess.ID).Scan(&message))

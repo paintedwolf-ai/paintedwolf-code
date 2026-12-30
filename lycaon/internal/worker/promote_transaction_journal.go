@@ -93,7 +93,8 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 		if err != nil {
 			return true, err
 		}
-		current, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+		snapshot, err := promote.observeProject(task, identity)
+		current, exists, mode := snapshot.content, snapshot.exists, snapshot.mode
 		if err != nil {
 			return true, err
 		}

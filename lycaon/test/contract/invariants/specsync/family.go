@@ -40,10 +40,3 @@ func must(r *invariants.Run, what string, err error) {
 		r.Fatalf("%s: %v", what, err)
 	}
 }
-
-// reportAll records each violation.
-func reportAll(r *invariants.Run, violations []string) {
-	for _, v := range violations {
-		r.Report("%s", v)
-	}
-}

@@ -1,6 +1,7 @@
 package workerplan_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -199,5 +200,34 @@ func TestStartedPlanWorkIsListedByItsWorkIdentity(t *testing.T) {
 	slices.Sort(ids)
 	if !slices.Equal(ids, []string{"criteria-only", "leg-a"}) {
 		t.Fatalf("work ids = %v, want the started plan leg and the criteria-bearing worker", ids)
+	}
+}
+
+type unreadablePlanJob struct {
+	err error
+}
+
+func (j unreadablePlanJob) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, j.err
+}
+
+func TestCloseoutDistinguishesMissingAndUnreadableJobs(t *testing.T) {
+	env := newPlanEnv(t)
+	w := env.worker(t, workerrecords.WorkerSpec{Name: "impl", Criteria: []string{"job:complete"}})
+	env.startRound(t, w.ID, "job")
+	env.settleRound(t, "job")
+	if v := env.closeout(t); v.Gap != workerplan.GapRoundIncomplete {
+		t.Fatalf("missing job: %+v", v)
+	}
+	deps := env.deps()
+	fault := errors.New("unreadable job")
+	deps.Jobs = unreadablePlanJob{err: fault}
+	svc, err := workerplan.New(deps)
+	testutil.FailErr(t, "build plan", err)
+	if v, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo"); !errors.Is(err, fault) || v.OK || v.Gap != "" {
+		t.Fatalf("unreadable job: %+v, %v", v, err)
+	}
+	if ok, err := svc.CloseoutComplete(t.Context(), env.coord.SessionID); ok || !errors.Is(err, fault) {
+		t.Fatalf("closeout complete: %v, %v", ok, err)
 	}
 }

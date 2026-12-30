@@ -9,12 +9,20 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// Folders supplies an isolated installation for a standalone branch without a job store.
+func Folders(t testing.TB, branch string) api.WorkerFolders {
+	t.Helper()
+	return api.WorkerFolders{WorkspaceStateRoot: t.TempDir(), WorkspaceRoot: branch}
+}
 
 func Capture(t testing.TB, rootID, dir string) string {
 	t.Helper()
@@ -68,5 +76,25 @@ func DataDir(t testing.TB, database db.DBTX) string {
 // RecordBranch writes the topology that inspection reloads after capture.
 func RecordBranch(t testing.TB, rootID, project, branch string) {
 	t.Helper()
-	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: rootID, Label: "root", Path: project, IsPrimary: true}}}))
+	RecordRoots(t, branch, []projectroot.RootRef{{ID: rootID, Label: "root", Path: project, IsPrimary: true}})
+}
+
+// RecordRoots records the topology of a completed worker folder.
+func RecordRoots(t testing.TB, branch string, roots []projectroot.RootRef) {
+	t.Helper()
+	var meta []workspace.JobMetaRoot
+	for _, root := range roots {
+		meta = append(meta, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
+	}
+	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: meta}))
+}
+
+// SettledPreparation represents an interrupted start after runtime recovery.
+func SettledPreparation(t testing.TB, project, branch string) {
+	t.Helper()
+	id, err := fspath.EntryIdentity(branch)
+	testutil.FailErr(t, "preparation directory", err)
+	testutil.FailErr(t, "record preparation", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+		Preparing: id, Settled: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: project, IsPrimary: true}},
+	}))
 }

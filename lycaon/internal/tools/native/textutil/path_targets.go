@@ -2,6 +2,7 @@ package textutil
 
 import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // fileUtilities read or write the files their operands name, so they run in
@@ -18,20 +19,18 @@ func PathUtility(name string) bool { return fileUtilities[name] }
 // bound grammar the utility executes.
 func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
-		}
+	add := func(path commandprogram.Field, write bool) {
+		projectpaths.AddFileTarget(&targets, path, write)
 	}
 	for _, item := range argv.Items {
 		if item.Option == nil || item.Option.ValueRole != "path" {
 			continue
 		}
 		for _, value := range item.Option.Values {
-			add(value.Value, o.specs[argv.Command].WritingOption(item.Option.Key))
+			add(value, o.specs[argv.Command].WritingOption(item.Option.Key))
 		}
 	}
-	operands := argv.Operands().Values()
+	operands := argv.Operands()
 	switch argv.Command {
 	case "sort", "paste", "join", "comm", "tac", "cut", "column", "fold", "rev", "iconv":
 		for _, operand := range operands {
@@ -45,10 +44,8 @@ func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) [
 			add(operands[1], true)
 		}
 	case "awk":
-		if _, ok := argv.Last("-f"); !ok && len(operands) > 0 {
-			operands = operands[1:]
-		}
-		for _, operand := range operands {
+		_, inputs := awkOperands(argv)
+		for _, operand := range inputs {
 			add(operand, false)
 		}
 	case "sed":
@@ -57,16 +54,17 @@ func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) [
 		}
 		if plan.program != nil {
 			for _, path := range plan.program.ReadFiles() {
-				add(path, false)
+				add(commandprogram.Field{Value: path}, false)
 			}
 			for _, path := range plan.program.WriteFiles() {
-				add(path, true)
+				add(commandprogram.Field{Value: path}, true)
 			}
 		}
 		for _, file := range plan.source.Files {
-			add(file.Value, plan.source.InPlace)
+			add(file, plan.source.InPlace)
 			if plan.source.InPlace && plan.source.Suffix != "" {
-				add(backupName(file.Value, plan.source.Suffix), true)
+				file.Value = backupName(file.Value, plan.source.Suffix)
+				add(file, true)
 			}
 		}
 	}

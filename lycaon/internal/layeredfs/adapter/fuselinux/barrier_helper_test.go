@@ -15,6 +15,7 @@ import (
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/flushhelper"
 )
 
@@ -98,7 +99,6 @@ func TestFuseBarrierFlushHelperSubprocessRegistrationAndCancellation(t *testing.
 		view:        &adapter.PreparedView{ViewID: "view-helper-unit", PrimaryRootID: "primary"},
 		core:        core,
 		primaryRoot: "primary",
-		dirtyPaths:  make(map[string]map[string]struct{}),
 	}
 	rm := &rootMount{mountPath: mountSimDir}
 
@@ -183,7 +183,7 @@ func TestFuseMountedBarrierFlushCancelAndAbortOrdering(t *testing.T) {
 	const viewID = "view-mounted-cancel-abort"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: NoopQuiesceHook, FlushClientHook: NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -260,7 +260,7 @@ func TestFuseMountedOneSchedulerSlotForcedGCBarrier(t *testing.T) {
 	const viewID = "view-mounted-one-slot-gc"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: NoopQuiesceHook, FlushClientHook: NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -293,9 +293,6 @@ func TestFuseMountedOneSchedulerSlotForcedGCBarrier(t *testing.T) {
 		})
 		if wErr != nil || code != 0 {
 			t.Fatalf("round %d write failed: exit=%d err=%v out=%q", round, code, wErr, string(out))
-		}
-		if fErr := adp.FlushClientData(t.Context(), viewID); fErr != nil {
-			t.Fatalf("round %d FlushClientData under GOMAXPROCS(1)+GC failed: %v", round, fErr)
 		}
 		rec, release, bErr := adp.CheckpointBarrier(t.Context(), viewID)
 		if bErr != nil || !rec.WritersQuiesced || !rec.WritableMappingsFlushed || !rec.OperationsDrained || !rec.DirtyDataFlushed {

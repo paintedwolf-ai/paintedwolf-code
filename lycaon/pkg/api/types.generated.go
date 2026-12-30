@@ -1983,8 +1983,7 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
-	Verification        *CitationVerification `json:"verification,omitempty"`
+	EvidenceRecordCount int `json:"evidence_record_count,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -2054,7 +2053,7 @@ type CitationGroundingFinding struct {
 	Openable *bool `json:"openable,omitempty"`
 }
 
-// CitationVerification The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer.
+// CitationVerification The validation scope declared in a structured worker completion report.
 type CitationVerification struct {
 	Method string `json:"method"`
 	Reason string `json:"reason"`
@@ -6026,9 +6025,11 @@ type LeaveEditorDocumentRequest struct {
 type LocalDataBucketStatus struct {
 	ID      LocalDataBucketId `json:"id"`
 	Present bool              `json:"present"`
+	// Whether the host makes this content again after it is cleared. Clearing any other group loses it.
+	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
-	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+	// Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
 	UnavailableEntries int64 `json:"unavailable_entries,omitempty"`
 }
 
@@ -7223,6 +7224,8 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
+	// A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside.
+	LeftoverDraftPath string `json:"leftover_draft_path,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`
 	// Root session id for fetching cover bytes via GET /v1/sessions/{id}/artifacts/{artifact_id}.
@@ -7396,11 +7399,14 @@ func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
 
 // ProjectPromotion
 type ProjectPromotion struct {
-	DestinationPath string    `json:"destination_path"`
-	InitGit         bool      `json:"init_git"`
-	Phase           string    `json:"phase"`
-	LastError       string    `json:"last_error"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	DestinationPath string `json:"destination_path"`
+	InitGit         bool   `json:"init_git"`
+	Phase           string `json:"phase"`
+	// Typed reason why the promotion stopped and kept its phase.
+	RecoveryCode string `json:"recovery_code,omitempty"`
+	// What the save waits for while the project is in use.
+	WaitingFor string    `json:"waiting_for,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ProjectRemovalAssessment
@@ -13058,10 +13064,16 @@ type WorkerChangeReport struct {
 	ChangedPaths   []string            `json:"changed_paths,omitempty"`
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	MutationTools  []string            `json:"mutation_tools,omitempty"`
-	SurveyTools    []string            `json:"survey_tools,omitempty"`
-	ReceiptCount   int                 `json:"receipt_count,omitempty"`
-	DiffStat       []WorkerDiffStat    `json:"diff_stat,omitempty"`
+	// Source content identity at settlement, present only with source_root_digest.
+	SourceRevision string `json:"source_revision,omitempty"`
+	// Root identity for the settled source revision.
+	SourceRootDigest string `json:"source_root_digest,omitempty"`
+	// Host receipt IDs available for comparison when the worker settled.
+	SettledCheckIds []string         `json:"settled_check_ids,omitempty"`
+	MutationTools   []string         `json:"mutation_tools,omitempty"`
+	SurveyTools     []string         `json:"survey_tools,omitempty"`
+	ReceiptCount    int              `json:"receipt_count,omitempty"`
+	DiffStat        []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -13194,6 +13206,8 @@ type WorkerEvent struct {
 	TurnToolCalls        int                   `json:"turn_tool_calls,omitempty"`
 	TurnToolsDone        int                   `json:"turn_tools_done,omitempty"`
 	ContextUsage         *WorkerContextUsage   `json:"context_usage,omitempty"`
+	WorkspaceKind        WorkerWorkspaceKind   `json:"workspace_kind,omitempty"`
+	Scope                *TaskScope            `json:"scope,omitempty"`
 	WorkspacePreparation *WorkspacePreparation `json:"workspace_preparation,omitempty"`
 	Result               *WorkerResult         `json:"result,omitempty"`
 	Failure              *WorkerFailure        `json:"failure,omitempty"`
@@ -13292,8 +13306,10 @@ type WorkerHistoryRound struct {
 	ResultHandle        string                  `json:"result_handle,omitempty"`
 	ResultDisposition   WorkerResultDisposition `json:"result_disposition,omitempty"`
 	ShelveReason        string                  `json:"shelve_reason,omitempty"`
-	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
-	ReviewOf            string                  `json:"review_of,omitempty"`
+	// Whether the round changed files. Absent when the result or its change history is unknown.
+	Changed      *bool  `json:"changed,omitempty"`
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	ReviewOf     string `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
 	Brief         string             `json:"brief,omitempty"`
 	Result        *WorkerResult      `json:"result,omitempty"`
@@ -13419,6 +13435,16 @@ type WorkerResult struct {
 type WorkerResultBriefingTarget struct {
 	// Settled worker round result handle.
 	ResultHandle string `json:"result_handle"`
+}
+
+// WorkerSiblingsUnread Pending results whose changes or handles could not be read for ordering.
+type WorkerSiblingsUnread struct {
+	// Known result handles with incomplete information.
+	Results []string `json:"results,omitempty"`
+	// Number left unnamed, including results whose handles could not be read.
+	Omitted int `json:"omitted,omitempty"`
+	// True when the pending list itself was unavailable. No count is given.
+	ListUnread bool `json:"list_unread,omitempty"`
 }
 
 // WorkerSummaryMeta
@@ -13697,10 +13723,12 @@ type WorkflowRunUi struct {
 	// Selected workflow definition, including versions retired from the start catalog.
 	Definition *WorkflowSummary `json:"definition,omitempty"`
 	// Host-projected activity label from the active workflow manifest phase.
-	CurrentPhaseLabel     string                `json:"current_phase_label"`
-	HumanApprovalAwaiting bool                  `json:"human_approval_awaiting,omitempty"`
-	Request               *WorkflowRequestSpec  `json:"request,omitempty"`
-	RequestState          *WorkflowRequestState `json:"request_state,omitempty"`
+	CurrentPhaseLabel     string `json:"current_phase_label"`
+	HumanApprovalAwaiting bool   `json:"human_approval_awaiting,omitempty"`
+	// What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
+	BlueprintMissing []string              `json:"blueprint_missing,omitempty"`
+	Request          *WorkflowRequestSpec  `json:"request,omitempty"`
+	RequestState     *WorkflowRequestState `json:"request_state,omitempty"`
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.

@@ -14,7 +14,7 @@ describe("host folder entry", () => {
     const dialog = assertNamedControl(await screen.findByTestId("host-folder-dialog"), "dialog");
     const submit = assertNamedControl(screen.getByTestId("choose-folder"), "button");
     expect(submit.hasAttribute("disabled")).toBe(true);
-    fireEvent.input(assertNamedControl(screen.getByTestId("host-folder-path-input"), "textbox"), { target: { value: "  /host/café notes  " } });
+    fireEvent.input(assertNamedControl(screen.getByTestId("host-folder-path-input"), "textbox"), { target: { value: "/host/café notes" } });
     flush();
     expect(submit.hasAttribute("disabled")).toBe(false);
     fireEvent.submit(dialog);
@@ -65,5 +65,29 @@ describe("host folder entry", () => {
     unmount();
     await expect(Promise.all(pending)).resolves.toEqual(Array.from({ length: 12 }, () => null));
     await expect(requestHostFolder()).rejects.toThrow("folder picker is not ready");
+  });
+
+  it("hands on exact folder names including trailing spaces beside a neighbour", async () => {
+    render(() => <HostFolderDialog />);
+    const first = requestHostFolder();
+    const second = requestHostFolder();
+    const dialog = assertNamedControl(await screen.findByTestId("host-folder-dialog"), "dialog");
+    const pathInput = () =>
+      assertNamedControl(screen.getByTestId("host-folder-path-input"), "textbox") as HTMLInputElement;
+    const submit = () => assertNamedControl(screen.getByTestId("choose-folder"), "button");
+
+    fireEvent.input(pathInput(), { target: { value: "   " } });
+    flush();
+    expect(submit().hasAttribute("disabled")).toBe(true);
+
+    fireEvent.input(pathInput(), { target: { value: "/host/work" } });
+    flush();
+    fireEvent.submit(dialog);
+    await expect(first).resolves.toBe("/host/work");
+
+    fireEvent.input(pathInput(), { target: { value: "/host/work " } });
+    flush();
+    fireEvent.submit(dialog);
+    await expect(second).resolves.toBe("/host/work ");
   });
 });

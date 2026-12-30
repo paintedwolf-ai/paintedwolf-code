@@ -20,9 +20,11 @@ import (
 
 // EnumDef is one docs/openapi/vocab/<Name>.yaml file.
 type EnumDef struct {
-	Name          string    `yaml:"name"`
-	Description   string    `yaml:"description"`
-	GoConstPrefix string    `yaml:"go_const_prefix"`
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	// GoConstPrefix replaces the vocabulary's name in front of each constant.
+	// Empty leaves the value alone, for a package that names what it is of.
+	GoConstPrefix *string   `yaml:"go_const_prefix"`
 	GoFile        string    `yaml:"go_file"`
 	JSONSchema    string    `yaml:"json_schema"`
 	HTTPStatus    bool      `yaml:"http_status"`

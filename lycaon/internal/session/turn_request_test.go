@@ -306,7 +306,7 @@ func TestScreenedEvidenceStillMatchesTheDeclaredCommand(t *testing.T) {
 	mgr.Runner.Transcript.SetRedactor(evidenceScreenRedactor)
 	recordVerify(t, mgr, sess, "make test", 0)
 
-	passed, _, _ := mgr.Verification.GateState(context.Background(), sess, workSince(history))
+	passed, _, _, _ := mgr.Verification.GateState(context.Background(), sess, workSince(history))
 	if !passed {
 		t.Fatal("declared verify command no longer satisfies the gate after screening")
 	}

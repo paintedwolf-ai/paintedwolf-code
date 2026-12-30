@@ -108,13 +108,7 @@ func phaseBucketChoice(vars map[string]any, phaseID, want string) bool {
 }
 
 func phaseSkipped(vars map[string]any, phaseID string) bool {
-	skipped := nestedMap(vars, "phase_skipped")
-	if skipped != nil {
-		if v, ok := skipped[phaseID]; ok {
-			return BoolVar(map[string]any{"v": v}, "v")
-		}
-	}
-	return false
+	return BoolVar(nestedMap(vars, "phase_skipped"), phaseID)
 }
 
 func topologyStageComplete(vars map[string]any, stage string) bool {

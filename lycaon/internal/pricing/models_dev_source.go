@@ -22,10 +22,8 @@ type modelsDevSource struct {
 	now  func() time.Time
 }
 
-func (s *modelsDevSource) ID() string    { return s.cfg.ID }
-func (s *modelsDevSource) Kind() string  { return s.cfg.Kind }
-func (s *modelsDevSource) Label() string { return s.cfg.Label }
-func (s *modelsDevSource) URL() string   { return "" }
+func (s *modelsDevSource) ID() string  { return s.cfg.ID }
+func (s *modelsDevSource) URL() string { return "" }
 
 func (s *modelsDevSource) Fetch(ctx context.Context) (RateTable, error) {
 	return s.project(ctx, false)

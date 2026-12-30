@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
@@ -71,7 +72,7 @@ func ReconcileSandboxRoots(ctx context.Context, branchRoot string, liveProjectDi
 type detachedBranchBucket struct {
 	key  string
 	info os.FileInfo
-	jobs map[string]struct{}
+	jobs map[string]bool
 }
 
 func detachedBranchCandidates(ctx context.Context, base branchBase, live map[string]struct{}) ([]detachedBranchBucket, error) {
@@ -82,6 +83,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 	if err != nil {
 		return nil, err
 	}
+	registered := base.registeredJobs()
 	var candidates []detachedBranchBucket
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -93,12 +95,12 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 		if _, ok := live[entry.Name()]; ok {
 			continue
 		}
-		project, err := workerplacement.OpenDirectory(base.root, entry.Name())
+		project, err := fspath.OpenDirectory(base.root, entry.Name(), nil)
 		if err != nil {
 			return nil, err
 		}
 		info, statErr := project.Stat(".")
-		children, err := workerplacement.DirectoryNames(project)
+		jobs, err := base.sweepCandidates(project, entry.Name(), registered[entry.Name()])
 		_ = project.Close()
 		if statErr != nil {
 			return nil, statErr
@@ -106,19 +108,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 		if err != nil {
 			return nil, err
 		}
-		bucket := detachedBranchBucket{key: entry.Name(), info: info, jobs: make(map[string]struct{})}
-		for _, jobID := range children {
-			for _, suffix := range []string{enginepaths.JobMetaDirSuffix, branchUseLockSuffix, provisionLockSuffix} {
-				if strings.HasSuffix(jobID, suffix) {
-					jobID = strings.TrimSuffix(jobID, suffix)
-					break
-				}
-			}
-			if validBranchName(jobID) && base.owns(entry.Name(), jobID) {
-				bucket.jobs[jobID] = struct{}{}
-			}
-		}
-		candidates = append(candidates, bucket)
+		candidates = append(candidates, detachedBranchBucket{key: entry.Name(), info: info, jobs: jobs})
 	}
 	return candidates, nil
 }
@@ -160,7 +150,7 @@ func reconcileDetachedBranchBucket(
 	retainedJobs map[string]struct{},
 	loadRetainedJobs func(context.Context) (map[string]struct{}, error),
 ) (bool, error) {
-	project, err := workerplacement.OpenDirectory(base.root, bucket.key)
+	project, err := fspath.OpenDirectory(base.root, bucket.key, nil)
 	if err != nil {
 		return false, err
 	}
@@ -192,6 +182,11 @@ func reconcileDetachedBranchBucket(
 		}
 		changed = changed || removed
 	}
+	// The placement registry owns this directory and may already have
+	// removed it with the last worker on the volume.
+	if base.id != "" {
+		return changed, errors.Join(blocked...)
+	}
 	entries, err := workerplacement.DirectoryNames(project)
 	if err != nil {
 		return changed, errors.Join(append(blocked, err)...)
@@ -220,54 +215,34 @@ func removeUnownedBranch(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	releaseUse, err := tryExclusiveBranchUse(project, root)
+	locks, err := tryBranchRemoval(project, root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(project, jobID)
-	if errors.Is(err, ErrBranchInUse) {
-		releaseUse()
-		return false, nil, nil
-	}
-	if err != nil {
-		releaseUse()
-		return false, nil, err
-	}
-	releaseFileLocks := func() {
-		releaseProvision()
-		releaseUse()
-	}
+	defer locks.close()
 	if err := ctx.Err(); err != nil {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	latestRetained, err := loadRetainedJobs(ctx)
 	if err != nil {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	if _, keep := latestRetained[jobID]; keep {
-		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, project, jobID, root); err != nil {
-		releaseFileLocks()
+	metadata, err := sweepFolder(ctx, stateRoot, locks, root, settle, func() (bool, error) {
+		current, err := loadRetainedJobs(ctx)
+		_, keep := current[jobID]
+		return !keep && err == nil, err
+	})
+	if err != nil {
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(project, jobID); err != nil {
-		releaseFileLocks()
-		if errors.Is(err, ErrBranchMounted) {
-			return false, err, nil
-		}
-		return false, nil, err
-	}
-	releaseFileLocks()
-	removeHeldLocks(project, jobID)
-	if err := forgetPlacedBranch(ctx, stateRoot, root); err != nil {
-		return false, nil, err
+	if metadata != metadataGone {
+		return metadata == metadataKept, nil, nil
 	}
 	return true, nil, nil
 }

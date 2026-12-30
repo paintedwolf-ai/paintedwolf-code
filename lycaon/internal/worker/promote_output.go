@@ -3,13 +3,13 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -211,17 +211,12 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		}
 	}
 	for _, update := range updates {
-		s.reviews.replace(update.JobID, nil)
+		s.reviews.replace(update.JobID, nil, nil)
 	}
 	s.clearReconcilePaths(sessionID)
-	if err := s.teardownBranch(ctx, task); err != nil {
-		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
-	} else if s.Store != nil {
-		cleanupCtx, cancel := promoteCleanupContext(ctx)
-		err := s.Store.ClearWorkerWorkspace(cleanupCtx, overlayID)
-		cancel()
-		if err != nil {
-			slog.WarnContext(ctx, "rejected overlay metadata cleanup deferred", "overlay_id", overlayID, "err", err)
+	for _, update := range updates {
+		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
+			out.CleanupPending = true
 		}
 	}
 	if s.Coord != nil {
@@ -232,7 +227,15 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	}
 	sort.Strings(out.Orphaned)
 	if s.Accounted != nil {
-		s.Accounted(sessionID, []string{overlayID})
+		var accounted []string
+		for _, update := range updates {
+			if update.Status == api.WorkerMergeStatusRejected {
+				accounted = append(accounted, update.JobID)
+			}
+		}
+		if len(accounted) > 0 {
+			s.Accounted(sessionID, accounted)
+		}
 	}
 	return out, nil
 }
@@ -285,7 +288,7 @@ func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parent
 		}
 		assessment, aerr := s.assessChildRebase(ctx, sessionID, child)
 		if aerr != nil {
-			return nil, nil, aerr
+			return nil, nil, fmt.Errorf("assess child %s: %w", child.ID, aerr)
 		}
 		if len(assessment.Conflicts) > 0 {
 			outcome.Status = api.WorkerMergeStatusRebasing
@@ -306,12 +309,15 @@ func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parent
 // assessChildRebase re-reads one stacked child against the moved primary,
 // holding its branch for the read.
 func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, child api.WorkerTask) (PromoteAssessment, error) {
-	lease, err := s.holdBranch(ctx, child.ID)
+	lease, err := s.holdBranch(ctx, &child)
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
 	defer lease.Release()
-	paths := s.jobPromotePaths(ctx, &child, "")
+	paths, err := session.InspectOverlayChanges(ctx, &child, s.taskRootRefs(ctx, &child), "")
+	if err != nil {
+		return PromoteAssessment{}, err
+	}
 	return s.assessMerge(ctx, sessionID, &child, paths, "", nil)
 }
 

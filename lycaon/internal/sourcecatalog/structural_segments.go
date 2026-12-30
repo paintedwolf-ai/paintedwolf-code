@@ -458,6 +458,12 @@ func newStructuralSegmentWriterTarget(dir string, memoryLimit, targetBytes int64
 	return &structuralSegmentWriter{dir: dir, memoryLimit: memoryLimit, targetBytes: targetBytes, segments: make(map[uint32]*structuralSegment)}, nil
 }
 
+func (w *structuralSegmentWriter) owns(id uint64) bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.segments[uint32(id>>structuralOffsetBits)] != nil
+}
+
 func (w *structuralSegmentWriter) Append(ctx context.Context, body []byte) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -544,16 +550,7 @@ func (w *structuralSegmentWriter) Read(ctx context.Context, id uint64) ([]byte, 
 	return segment.bytes.Read(ctx, local)
 }
 
-func (w *structuralSegmentWriter) Seal() error {
-	_, err := w.freeze(false)
-	return err
-}
-
 func (w *structuralSegmentWriter) Freeze() (map[uint32]*structuralSegment, error) {
-	return w.freeze(true)
-}
-
-func (w *structuralSegmentWriter) freeze(retain bool) (map[uint32]*structuralSegment, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
@@ -567,16 +564,11 @@ func (w *structuralSegmentWriter) freeze(retain bool) (map[uint32]*structuralSeg
 			}
 			return nil, err
 		}
-		if retain {
-			segment.retain()
-			retained[id] = segment
-		}
+		segment.retain()
+		retained[id] = segment
 	}
 	w.current = nil
 	w.currentID = 0
-	if !retain {
-		return nil, nil
-	}
 	return retained, nil
 }
 

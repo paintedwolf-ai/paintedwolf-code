@@ -64,3 +64,46 @@ func TestWazeroRuntimeCancellationDuringPreparation(t *testing.T) {
 		}
 	}
 }
+
+type failingCompiler struct {
+	wazero.Runtime
+}
+
+func (failingCompiler) CompileModule(context.Context, []byte) (wazero.CompiledModule, error) {
+	return nil, errors.New("unexpected recompilation after Prepare")
+}
+
+func TestWazeroRuntimePrepareLifecycle(t *testing.T) {
+	for _, metered := range []bool{false, true} {
+		rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
+		testutil.FailErr(t, "construct runtime", err)
+
+		cancelledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		testutil.FailErr(t, "cancelled Prepare", rt.Prepare(cancelledCtx, metered))
+		if rt.compiled != nil || rt.compiledMetered != nil {
+			t.Fatalf("metered=%v: cancelled Prepare compiled a module", metered)
+		}
+
+		testutil.FailErr(t, "live Prepare", rt.Prepare(t.Context(), metered))
+		rt.rt = failingCompiler{Runtime: rt.rt}
+		var fuel uint64
+		if metered {
+			fuel = 6
+		}
+		ws := &stubWorkspaceAdapter{}
+		res, err := rt.Execute(t.Context(), Invocation{
+			ExecutionID: "after-prepare", Mode: ModeCode, Code: "pass", Workspace: ws,
+			Limits: ResourceLimits{MaxGuestWork: fuel, Timeout: time.Minute},
+		})
+		testutil.FailErr(t, "execute after Prepare", err)
+		if !res.CleanCompletion || res.Usage.GuestWork != fuel || !ws.settledClean {
+			t.Fatalf("metered=%v result=%+v settlement=%+v", metered, res, ws)
+		}
+
+		testutil.FailErr(t, "close runtime", rt.Close(t.Context()))
+		if err := rt.Prepare(t.Context(), metered); !errors.Is(err, ErrRuntimeClosed) {
+			t.Fatalf("metered=%v Prepare after Close = %v, want ErrRuntimeClosed", metered, err)
+		}
+	}
+}

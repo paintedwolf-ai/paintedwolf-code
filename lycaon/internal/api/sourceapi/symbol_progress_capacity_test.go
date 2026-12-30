@@ -12,23 +12,23 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestSymbolFederationDoesNotCycleBeyondRetainedProjectCapacity(t *testing.T) {
-	e, first, leg := symbolProgressFixture(t, 49)
+	const filesPerProject = symbolsearch.OutlineFileCap + 1
+	e, first, leg := symbolProgressFixture(t, filesPerProject)
 	projects := []*project.Project{first}
 	for range symbolProgressLimit {
 		root := t.TempDir()
-		for i := range 49 {
+		for i := range filesPerProject {
 			testutil.FailErr(t, "write project declaration", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
 		}
 		p, err := projecttest.CreateWithRoot(t.Context(), e.registry, root)
 		testutil.FailErr(t, "attach project", err)
 		projects = append(projects, p)
-		testutil.FailErr(t, "prepare project index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+		prepareSymbolRoot(t, p.ID, p.Roots[0])
 		leg.Roots = append(leg.Roots, search.CodeRoot{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: p.Roots[0].Path})
 	}
 	filter, err := search.CompileSymbolFilter(leg)
@@ -55,6 +55,9 @@ func TestSymbolFederationDoesNotCycleBeyondRetainedProjectCapacity(t *testing.T)
 				}
 			}
 		}
+		if attempt == 0 && (pending != symbolProgressLimit || terminal != 1) {
+			t.Fatalf("first slices did not fill retained capacity: pending=%d terminal=%d", pending, terminal)
+		}
 		if attempt == 1 && (pending != 0 || terminal != 1) {
 			t.Fatalf("stable %d-project query restarted slices instead of completing retained progress and reporting one capacity bound: pending=%d terminal=%d", len(projects), pending, terminal)
 		}
@@ -80,7 +83,7 @@ func TestSymbolUnretainedForegroundCompletionAndCancellation(t *testing.T) {
 }
 
 func TestSymbolActiveCacheCapacityDoesNotAdvertiseLostProgress(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 49)
+	e, p, leg := symbolProgressFixture(t, symbolsearch.OutlineFileCap+1)
 	for i := range symbolProgressLimit {
 		leg.Name = fmt.Sprintf("active%d", i)
 		_, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
@@ -92,7 +95,7 @@ func TestSymbolActiveCacheCapacityDoesNotAdvertiseLostProgress(t *testing.T) {
 	testutil.FailErr(t, "compile capacity query", err)
 	result := e.searchProject(t.Context(), leg, filter, symbolProject{id: p.ID, rootIDs: []string{p.Roots[0].ID}, retainProgress: true}, unboundedSymbolAllocation)
 	testutil.FailErr(t, "search without retained capacity", result.err)
-	if len(result.hits) != 48 || len(result.coverage.Gaps) != 1 || result.coverage.Gaps[0].Reason != projectsource.DeclarationSymbolBudget || result.coverage.Gaps[0].Limit != symbolProgressLimit {
+	if len(result.hits) != symbolsearch.OutlineFileCap || len(result.coverage.Gaps) != 1 || result.coverage.Gaps[0].Reason != projectsource.DeclarationSymbolBudget || result.coverage.Gaps[0].Limit != symbolProgressLimit {
 		t.Fatalf("unretained slice advertised resumable progress: %+v", result)
 	}
 }

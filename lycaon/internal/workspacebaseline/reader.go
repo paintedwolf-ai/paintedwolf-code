@@ -29,7 +29,7 @@ type File struct {
 	Size      int64
 	MtimeNano int64
 	SHA256    string
-	// Opaque bodies are not pinned: symlinks, and baseline files over MaxContentBytes.
+	// Opaque bodies are not pinned: folders, symlinks, and baseline files over MaxContentBytes.
 	Opaque bool
 	// Mode is the permission bits and file type as os.FileMode.
 	Mode uint32
@@ -109,6 +109,9 @@ func (r *Reader) Close() error { return r.db.Close() }
 
 const fileColumns = "size, mtime_ns, sha256, opaque, mode, link_target, deleted"
 
+const fileByDisplay = " FROM files WHERE path = ?"
+const fileByIdentity = " FROM files WHERE root_id = ? AND scope_rel = ?"
+
 const legacyKeyColumns = "path"
 const identityKeyColumns = "root_id, scope_rel, path"
 
@@ -118,12 +121,55 @@ func scanFile(scan func(dest ...any) error, f *File) error {
 
 func (r *Reader) Lookup(ctx context.Context, path string) (File, bool, error) {
 	var f File
-	row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM files WHERE path = ?", path)
+	row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+fileByDisplay, path)
 	err := scanFile(row.Scan, &f)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, false, nil
 	}
 	return f, err == nil, err
+}
+
+// SourceVersionAnchor is the exact trunk ledger identity bound to one baseline
+// file when the worker baseline manifest was captured.
+type SourceVersionAnchor struct {
+	FileID    string
+	VersionID string
+	SHA256    string
+}
+
+// LookupSourceVersion returns the exact ledger version identity frozen for
+// (rootID, scopeRel) at baseline capture time. Manifests without a
+// source_versions table or entries without a validated anchor return ok=false.
+func (r *Reader) LookupSourceVersion(ctx context.Context, rootID, scopeRel string) (SourceVersionAnchor, bool, error) {
+	if r == nil || r.db == nil || r.format != 2 {
+		return SourceVersionAnchor{}, false, nil
+	}
+	if err := validateIdentity(rootID, scopeRel); err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	var hasTable int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'source_versions'`).Scan(&hasTable); err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	if hasTable == 0 {
+		return SourceVersionAnchor{}, false, nil
+	}
+	var anchor SourceVersionAnchor
+	err := r.db.QueryRowContext(ctx, `
+		SELECT file_id, version_id, sha256
+		FROM source_versions
+		WHERE root_id = ? AND scope_rel = ?
+	`, rootID, scopeRel).Scan(&anchor.FileID, &anchor.VersionID, &anchor.SHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SourceVersionAnchor{}, false, nil
+	}
+	if err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	if anchor.FileID == "" || anchor.VersionID == "" || anchor.SHA256 == "" {
+		return SourceVersionAnchor{}, false, nil
+	}
+	return anchor, true, nil
 }
 
 // LookupIdentity fetches one entry by its structured identity. Format 1
@@ -135,7 +181,7 @@ func (r *Reader) LookupIdentity(ctx context.Context, roots []projectroot.RootRef
 			return File{}, false, err
 		}
 		var f File
-		row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM files WHERE root_id = ? AND scope_rel = ?", rootID, scopeRel)
+		row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+fileByIdentity, rootID, scopeRel)
 		err := scanFile(row.Scan, &f)
 		if errors.Is(err, sql.ErrNoRows) {
 			return File{}, false, nil
@@ -147,6 +193,44 @@ func (r *Reader) LookupIdentity(ctx context.Context, roots []projectroot.RootRef
 		return File{}, false, err
 	}
 	return r.Lookup(ctx, display)
+}
+
+// The manifest pass has already compared every recorded file. The
+// additions walk needs only presence, not another copy of every row.
+func (r *Reader) visitAdditions(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(Change) error) error {
+	where := fileByIdentity
+	if r.format == 1 {
+		where = fileByDisplay
+	}
+	stmt, err := r.db.PrepareContext(ctx, "SELECT 1"+where)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	return Branch(roots, branch)(ctx, func(file CaptureFile) error {
+		present, err := overlayContent(file.Info)
+		if err != nil || !present {
+			return err
+		}
+		var row *sql.Row
+		if r.format == 1 {
+			display, err := displayPathFor(roots, file.RootID, file.ScopeRel)
+			if err != nil {
+				return err
+			}
+			row = stmt.QueryRowContext(ctx, display)
+		} else {
+			if err := validateIdentity(file.RootID, file.ScopeRel); err != nil {
+				return err
+			}
+			row = stmt.QueryRowContext(ctx, file.RootID, file.ScopeRel)
+		}
+		var found int
+		if err := row.Scan(&found); !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
+	})
 }
 
 // Each visits every manifest row in display-path order, tombstones included.

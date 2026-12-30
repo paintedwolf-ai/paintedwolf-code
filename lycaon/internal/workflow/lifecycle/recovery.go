@@ -81,6 +81,17 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 		} else if delivered {
 			continue
 		}
+		if m.Settlement != nil {
+			owed, err := m.Settlement.EntryOwesWork(ctx, &runs[i])
+			if err != nil {
+				slog.WarnContext(ctx, "workflow phase delivery state unreadable; leaving run intact rather than interrupting it",
+					"component", "workflow", "run_id", runs[i].ID, "session_id", sessionID, "error", err)
+				continue
+			}
+			if owed {
+				continue
+			}
+		}
 		if err := m.interruptRun(ctx, &runs[i]); err != nil {
 			return err
 		}
@@ -136,5 +147,9 @@ func (m *Recovery) interruptRun(ctx context.Context, run *api.WorkflowRun) error
 		return err
 	}
 	m.Cleanup.Converge(ctx)
-	return m.Settlement.ReconcileTerminalRun(ctx, run)
+	if m.Settlement != nil {
+		_, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		return err
+	}
+	return nil
 }

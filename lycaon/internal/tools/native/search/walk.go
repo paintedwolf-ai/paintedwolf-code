@@ -165,7 +165,11 @@ func (w *walker) operand(spelling string, follow bool) (entry, error) {
 	e := entry{display: spelling, name: baseName(spelling), bound: bound, stat: st, start: spelling, link: st.Mode&fs.ModeSymlink != 0}
 	if e.link && follow {
 		w.work.metadata++
-		if target, err := bound.Stat(true); err == nil {
+		target, found, err := bound.Lookup(true)
+		if err != nil {
+			return entry{}, err
+		}
+		if found {
 			e.stat, e.link, e.followed = target, false, true
 		}
 	}
@@ -295,7 +299,15 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 		e := entry{display: display, name: name, bound: child, stat: st, depth: dir.depth + 1, start: dir.start, link: st.Mode&fs.ModeSymlink != 0}
 		if e.link && follow {
 			w.work.metadata++
-			if target, err := opened.StatChildFollowed(child); err == nil {
+			target, found, err := opened.LookupChildFollowed(child)
+			if err != nil {
+				if reason, ok := ordinary(err); ok {
+					w.inv.fail(false, "'%s': %s", display, reason)
+					continue
+				}
+				return nil, err
+			}
+			if found {
 				e.stat, e.link, e.followed = target, false, true
 			}
 		}

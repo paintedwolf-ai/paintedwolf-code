@@ -71,6 +71,7 @@ func (s *indexStore) acquirePublicationGate(ctx context.Context) (func(), error)
 func (s *indexStore) publishStructure(ctx context.Context, builder *structuralBuilder, expected int64) error {
 	fallbackBuilder := builder
 	forceRebase := false
+	var compactedBase int64
 	var activeMerged *structuralBuilder
 	defer func() {
 		if activeMerged != nil {
@@ -92,7 +93,28 @@ func (s *indexStore) publishStructure(ctx context.Context, builder *structuralBu
 		} else {
 			current.Release()
 		}
-		next, err := s.prepareBoundedPublication(ctx, builder, expected)
+		baseGen := builderBaseGeneration(builder)
+		allowHeadCompaction := compactedBase == 0 || baseGen > compactedBase
+		next, err := s.compaction.prepareBounded(ctx, s, builder, expected, allowHeadCompaction)
+		if errors.Is(err, errStructuralHeadCompactionNeeded) {
+			advanced, compactErr := s.compaction.compactHead(ctx, s, baseGen)
+			if compactErr != nil {
+				return compactErr
+			}
+			if advanced {
+				if activeMerged != nil {
+					activeMerged.close()
+					activeMerged = nil
+				}
+				compactedBase = max(s.compaction.lastCompactedGen(), 1)
+				builder = fallbackBuilder
+				expected = builderComparisonID(fallbackBuilder, expected)
+				forceRebase = true
+				continue
+			}
+			compactedBase = max(baseGen, 1)
+			next, err = s.compaction.prepareBounded(ctx, s, builder, expected, false)
+		}
 		if err != nil {
 			return err
 		}
@@ -349,30 +371,59 @@ func (b *structuralBuilder) rebase(ctx context.Context, current *structuralGener
 		}
 		if live.observation != previous.observation && (live.observation.Complete || live.observation.Failure != "") {
 			flags &^= directoryBranchesKnown | directoryHasBranches
-		} else if err := directories.Set(ctx, dir, record); err != nil {
-			return err
+		} else {
+			record.page, err = b.detachPage(ctx, record.page)
+			if err != nil {
+				return err
+			}
+			if err := directories.Set(ctx, dir, record); err != nil {
+				return err
+			}
 		}
 		return directories.UpdateFlags(ctx, dir, flags|directoryDirty|directoryRepair, 0)
 	})
 	if err != nil {
 		return err
 	}
-	if b.extra == nil {
-		b.extra = make(map[uint32]*structuralSegment)
-	}
-	if b.base != nil {
-		for id, segment := range b.base.segments {
-			if _, found := b.extra[id]; !found {
-				segment.retain()
-				b.extra[id] = segment
-			}
-		}
+	for id, segment := range b.extra {
+		segment.release()
+		delete(b.extra, id)
 	}
 	b.base = current
 	b.comparison = current
 	b.directories = directories
 	retained = true
 	return previousWorkspace.Close()
+}
+
+func (b *structuralBuilder) detachPage(ctx context.Context, id uint64) (uint64, error) {
+	if id == 0 {
+		return 0, nil
+	}
+	page, err := b.Read(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	changed := !b.writer.owns(id)
+	if len(page.Children) > 0 {
+		children := make([]pagedview.Branch, len(page.Children))
+		for i, child := range page.Children {
+			nextID, err := b.detachPage(ctx, child.Page)
+			if err != nil {
+				return 0, err
+			}
+			child.Page = nextID
+			if nextID != page.Children[i].Page {
+				changed = true
+			}
+			children[i] = child
+		}
+		page.Children = children
+	}
+	if !changed {
+		return id, nil
+	}
+	return b.Write(ctx, 0, page)
 }
 
 // Only newer complete memberships can retire a directory observed by another reader.
@@ -473,7 +524,7 @@ func (s *indexStore) buildStructure(ctx context.Context, dirty map[string]struct
 		options.onDirectoryScanned = sharedFlight.markDirectoryScanned
 	}
 	options.request = func(dir string) backgroundwork.Request {
-		request := s.observationRequest(dir)
+		request := observationRequest(s, dir)
 		request.Interests = &s.inventory.interests
 		return request
 	}

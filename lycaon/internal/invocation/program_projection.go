@@ -34,8 +34,6 @@ type ProgramProjection struct {
 	// NativeGaps counts native names this program ran as installed programs.
 	NativeGaps                int
 	ExecutedReads             int
-	StaticNotStarted          int
-	StaticUntaken             int
 	OmittedEffects            int
 	OmittedUnknown            int
 	DetailReference           string
@@ -104,17 +102,21 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if err != nil {
 		return out, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE state='not_started'),count(*) FILTER (WHERE state='untaken') FROM invocation_program_nodes WHERE program_id=?`, programID).Scan(&out.StaticNotStarted, &out.StaticUntaken)
-	if err != nil {
-		return out, err
+	if out.CompletedEffects > 0 {
+		out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum, includePending)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.Effects = []ExecutionProjection{}
 	}
-	out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum, includePending)
-	if err != nil {
-		return out, err
-	}
-	out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum, includePending)
-	if err != nil {
-		return out, err
+	if out.UncertainEffects > 0 {
+		out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum, includePending)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.Unknown = []ExecutionProjection{}
 	}
 	stopped, err := selectExecutionProjection(ctx, tx, programID, "stopped", 1, includePending)
 	if err != nil {
@@ -123,9 +125,13 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if len(stopped) > 0 {
 		out.Stopped = &stopped[0]
 	}
-	out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum, includePending)
-	if err != nil {
-		return out, err
+	if out.NonzeroExecutions > 0 {
+		out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum, includePending)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.Nonzero = []ExecutionProjection{}
 	}
 	out.OmittedNonzero = out.NonzeroExecutions - len(out.Nonzero)
 	out.OmittedEffects = out.CompletedEffects - len(out.Effects)

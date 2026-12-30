@@ -23,6 +23,7 @@ func TestHarnessContractRequiresIsolatedAuthenticatedChannel(t *testing.T) {
 			t.Setenv(configdir.EnvDev, "1")
 			t.Setenv(configdir.EnvHarness, map[bool]string{false: "", true: "1"}[enabled])
 			server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}}), nil, hostapi.TestAPIToken)
+			contractfixture.StopBackgroundOnCleanup(t, server)
 			for _, authenticated := range []bool{false, true} {
 				request := httptest.NewRequest(http.MethodGet, "/harness/contract", nil)
 				if authenticated {

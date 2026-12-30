@@ -22,8 +22,8 @@ import (
 
 type verificationPhase bool
 
-func (p verificationPhase) ActivePhaseRequiresEvidence(_ context.Context, _, kind string) bool {
-	return bool(p) && kind == "verify"
+func (p verificationPhase) ActivePhaseRequiresEvidence(_ context.Context, _, kind string) (bool, error) {
+	return bool(p) && kind == "verify", nil
 }
 
 func TestProgressSurveysSourceOnlyForVerificationEvidence(t *testing.T) {

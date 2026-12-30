@@ -16,10 +16,10 @@ type CommandMutation struct {
 }
 
 type WorkerMutation struct {
-	HoldPending   bool
-	CancelRunning bool
-	CancelAll     bool
-	ReleaseHeld   bool
+	HoldPending    bool
+	CancelRunning  bool
+	CancelAll      bool
+	SupersedePhase string
 }
 
 type CommandRejection struct {
@@ -31,23 +31,23 @@ type CommandRejection struct {
 }
 
 type StartMutation struct {
-	ManifestYAML              string
-	BindSessionMode           bool
-	ModeIntent                *api.SessionMode
-	RequiresAgent             bool
-	ProjectDir                string
-	Vars                      map[string]any
-	Messages                  []api.Message
-	Posture                   api.SessionPosture
-	AllowReplacementRebase    bool
-	ReplacementTeardowns      map[string]*TeardownIntent
-	ReplacementRebaseAttempts int
+	ManifestYAML           string
+	BindSessionMode        bool
+	ModeIntent             *api.SessionMode
+	RequiresAgent          bool
+	ProjectDir             string
+	Vars                   map[string]any
+	Messages               []api.Message
+	Posture                api.SessionPosture
+	AllowReplacementRebase bool
+	ReplacementTeardowns   map[string]*TeardownIntent
 }
 
 type ChildStartMutation struct {
 	ManifestYAML string
 	ProjectDir   string
 	Vars         map[string]any
+	ParentVars   map[string]any
 	Messages     []api.Message
 	Posture      api.SessionPosture
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -23,8 +24,10 @@ import (
 
 // PathError carries a catalog diagnostic without deriving control from its text.
 type PathError struct {
-	Code         policycode.Code
-	Operand      string
+	Code    policycode.Code
+	Operand string
+	// Reason says why a COMMAND_OPERAND_INVALID operand cannot be used.
+	Reason       OperandReason
 	Cause        error
 	LimitID      string
 	Maximum      int64
@@ -34,8 +37,26 @@ type PathError struct {
 	ResourceUnit string
 }
 
-func (e *PathError) Error() string { return fmt.Sprintf("%s: path %q: %v", e.Code, e.Operand, e.Cause) }
+func (e *PathError) Error() string {
+	text := fmt.Sprintf("%s: path %q", e.Code, e.Operand)
+	if e.Reason != "" {
+		text += ": " + string(e.Reason)
+	}
+	if e.Cause != nil {
+		text += ": " + e.Cause.Error()
+	}
+	return text
+}
 func (e *PathError) Unwrap() error { return e.Cause }
+
+// Facts are the facts a refusal of the operand gives its policy.
+func (e *PathError) Facts() map[string]any {
+	facts := map[string]any{"path": e.Operand, "command": e.Command, "expected_form": e.ExpectedForm, "limit_id": e.LimitID, "maximum": e.Maximum, "observed": e.Observed, "resource_unit": e.ResourceUnit}
+	if e.Reason != "" {
+		facts["operand_reason"] = string(e.Reason)
+	}
+	return facts
+}
 
 // BoundPath keeps root identity separate from native and display spellings.
 // Resolved contains addressed coordinates; Open and MutationTarget establish
@@ -49,6 +70,7 @@ type BoundPath struct {
 	admitRead     func(string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
+	protectLink   func(func(os.FileInfo) bool) error
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
 }
@@ -69,7 +91,7 @@ func (p BoundPath) Validate() error {
 		return err
 	}
 	if identity != p.rootIdentity {
-		return &PathError{Code: policycode.CommandOperandInvalid, Operand: p.Resolved.DisplayPath, Cause: errors.New("bound root identity changed")}
+		return invalidOperand(p.Resolved.DisplayPath, OperandFolderChanged)
 	}
 	return nil
 }
@@ -136,7 +158,24 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	tc.Source.Roots = append([]projectroot.RootRef(nil), tc.Source.Roots...)
 	p := &ProgramPaths{boundary: boundary, context: tc, specs: facts.specs, argumentLimit: facts.argumentLimit, outputLimit: facts.outputLimit, rootParents: rootParentChains(actionRootPaths(tc))}
 	if cwd == "" {
-		cwd = "."
+		if len(tc.Source.Roots) == 0 && tc.Host.Databases != nil {
+			cwd = DatabaseDir(tc)
+		} else {
+			cwd = "."
+		}
+	}
+	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
+		cwd = DatabaseDir(tc)
+	}
+	if name, ok := strings.CutPrefix(cwd, "$"); tc.Host.DatabaseFault != nil && (DatabaseAddress(p, cwd) || ok && DatabaseAddress(p, "@"+name)) {
+		return nil, databaseFault(tc.Host.DatabaseFault, cwd)
+	}
+	if dir, managed, err := p.DatabaseDirectory(ctx, cwd); managed {
+		if err != nil {
+			return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, err)
+		}
+		p.cwd, p.initial = dir, dir
+		return p, nil
 	}
 	bindCwd := cwd
 	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tc.Source.Roots, bindCwd); matched {
@@ -193,6 +232,22 @@ func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 // program frame and its forks.
 func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
 
+// LookupOperand reports the entry at a name before a command selects a write
+// target. Only absence during a confined walk permits a fallback name.
+func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseffect.EntryStat, bool, error) {
+	bound, err := p.Bind(ctx, operand, false)
+	if err != nil {
+		return fseffect.EntryStat{}, false, err
+	}
+	if bound.Null {
+		return fseffect.EntryStat{Mode: os.ModeDevice}, true, nil
+	}
+	if bound.Resolved.External {
+		return fseffect.EntryStat{}, false, surveyPathEscapeReject(operand)
+	}
+	return bound.Lookup(true)
+}
+
 // Bind resolves one exact native operand. A write binding checks mutation scope
 // but does not record a mutation before a complete operation actually runs.
 func (p *ProgramPaths) Bind(ctx context.Context, operand string, write bool) (BoundPath, error) {
@@ -206,6 +261,9 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	if int64(len(operand)) > p.argumentLimit {
 		return BoundPath{}, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(operand)))
 	}
+	if DatabaseAddress(p, operand) {
+		return BoundPath{}, DatabaseRefusal(p, operand, write)
+	}
 	if err := ValidateNativeOperand(operand); err != nil {
 		return BoundPath{}, err
 	}
@@ -216,7 +274,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		operand = spill
 	}
 	addressed := operand
-	if p.cwd.Resolved.Abs != "" {
+	if p.cwd.Resolved.Abs != "" && p.cwd.Resolved.Abs != DatabaseDir(p.context) {
 		held, err := p.OpenCwd(ctx)
 		if err != nil {
 			return BoundPath{}, err
@@ -284,6 +342,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
+	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
 	}
@@ -294,6 +353,9 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		authority, err := authorityAddressWithCanonical(resolved.Root.Path, canonicalRoot, actual)
 		if err != nil {
 			return err
+		}
+		if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
+			return DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
 		}
 		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
 		return err
@@ -332,6 +394,9 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 			if err != nil {
 				return Resolved{}, err
 			}
+			if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
+				return Resolved{}, DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
+			}
 			return resolveMutationScope(ctx, p.boundary, p.context, authority)
 		}
 	}
@@ -343,7 +408,12 @@ func (p *ProgramPaths) Cwd() Resolved { return p.cwd.Resolved }
 
 // HasReadScope reports whether this invocation has profile read globs.
 func (p *ProgramPaths) HasReadScope(ctx context.Context) bool {
-	return len(p.boundary.ReadGlobsForProfile(ctx, p.context.ProfileID())) != 0
+	return p.boundary.ReadScopeRestricted(ctx, p.context.ProfileID())
+}
+
+// notDirectory is the answer the system gives when it opens a file as a folder.
+func notDirectory(path BoundPath) error {
+	return &os.PathError{Op: "open", Path: path.Resolved.DisplayPath, Err: syscall.ENOTDIR}
 }
 
 func directoryInfo(path BoundPath) (os.FileInfo, error) {
@@ -357,7 +427,7 @@ func directoryInfo(path BoundPath) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: path.Resolved.DisplayPath, Cause: errors.New("directory required")}
+		return nil, notDirectory(path)
 	}
 	return info, nil
 }
@@ -426,7 +496,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 		return "", err
 	}
 	if bound.Null {
-		return "", invalidOperand(operand, "null device has no ordinary path identity")
+		return "", invalidOperand(operand, OperandNullDevice)
 	}
 	if bound.Resolved.Root.ID == hostDataRootID {
 		if err := holdConvertedSpill(p.context.Host.HostDataDir, bound); err != nil {
@@ -435,7 +505,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 	}
 	native := bound.Resolved.Abs
 	if !nul && strings.HasSuffix(native, "\n") {
-		return "", invalidOperand(operand, "native path ending LF is not representable in scalar substitution")
+		return "", invalidOperand(operand, OperandLineBreak)
 	}
 	if err := validateOutputPath(native, nul); err != nil {
 		return "", err
@@ -444,7 +514,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 }
 
 func pathLimit(id, unit string, maximum, observed int64) error {
-	return &PathError{Code: policycode.CommandLimitExceeded, LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed, Cause: errors.New("path resource limit exceeded")}
+	return &PathError{Code: policycode.CommandLimitExceeded, LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed}
 }
 
 // OpenReader exposes a typed null input as EOF, retaining ordinary file opens.

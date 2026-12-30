@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,6 +37,9 @@ func (s *Assignments) RecordReviewBinding(ctx context.Context, run *api.Workflow
 	queries := db.New(tx)
 	state, err := queries.GetReviewAssignmentRunState(ctx, run.ID)
 	if err != nil {
+		return err
+	}
+	if err := runstate.RefuseEnded(&api.WorkflowRun{ID: run.ID, Status: api.WorkflowRunStatus(state.Status)}); err != nil {
 		return err
 	}
 	if state.Revision != run.Revision || state.CurrentPhase != binding.Phase || api.WorkflowRunStatus(state.Status) != api.WorkflowRunStatusRunning {

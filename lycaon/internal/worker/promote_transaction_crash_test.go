@@ -52,7 +52,7 @@ func newPromoteCrashFixture(t *testing.T) *promoteCrashFixture {
 func newPromoteCrashFixtureIn(t *testing.T, dataDir string) *promoteCrashFixture {
 	t.Helper()
 	root := t.TempDir()
-	task := &api.WorkerTask{ID: "job-crash", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-crash", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	f := &promoteCrashFixture{
 		dataDir: dataDir,
@@ -65,9 +65,14 @@ func newPromoteCrashFixtureIn(t *testing.T, dataDir string) *promoteCrashFixture
 		plans: []promoteMutation{
 			{path: "edited.sh", original: []byte("old-edit\n"), originalExists: true, originalMode: 0o750, target: []byte("new-edit\n"), targetExists: true},
 			{path: "removed.txt", original: []byte("old-removed\n"), originalExists: true, originalMode: 0o640},
-			{path: "created.txt", target: []byte("new-created\n"), targetExists: true},
 		},
 	}
+	testutil.FailErr(t, "seed worker creation", os.WriteFile(filepath.Join(task.WorkspaceRoot, "created.txt"), []byte("new-created\n"), 0644))
+	created, writes, err := preparePromoteResolution(t.Context(), f.promote, task, api.WorkerPromoteResolution{Path: "created.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}, nil, checkpoint.ManifestEntry{}, nil)
+	if err != nil || !writes {
+		t.Fatalf("plan creation: %v %v", writes, err)
+	}
+	f.plans = append(f.plans, created)
 	testutil.FailErr(t, "seed edited", os.WriteFile(f.edited, []byte("old-edit\n"), 0o750))
 	testutil.FailErr(t, "chmod edited", os.Chmod(f.edited, 0o750))
 	testutil.FailErr(t, "seed removed", os.WriteFile(f.removed, []byte("old-removed\n"), 0o640))
@@ -232,6 +237,7 @@ func TestPromoteTransactionCrashPointContract(t *testing.T) {
 	}
 	wantPoints := []point{
 		{checkpoint.StepPrepared, ""},
+		{checkpoint.StepRecordingTargets, ""},
 		{checkpoint.StepOriginalRetained, "edited.sh"}, {checkpoint.StepOriginalRetained, "removed.txt"},
 		{checkpoint.StepApplying, ""},
 		{checkpoint.StepTargetMutated, "edited.sh"}, {checkpoint.StepTargetMutated, "removed.txt"}, {checkpoint.StepTargetMutated, "created.txt"},

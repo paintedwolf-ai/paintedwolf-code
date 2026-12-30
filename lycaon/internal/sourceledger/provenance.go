@@ -107,7 +107,7 @@ func (s *History) EffectsBetweenOnBranch(
 			r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn,
 			r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
-	if err := s.walk.hydrateEffectAuthors(ctx, projectID, out); err != nil {
+	if err := hydrateEffectAuthors(ctx, s.queries, projectID, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -221,19 +221,10 @@ func (s *History) QueryFileEffects(
 		out.Effects = out.Effects[:limit]
 		out.NextBeforeOrdinal = out.Effects[len(out.Effects)-1].Ordinal
 	}
-	if err := s.walk.hydrateEffectAuthors(ctx, projectID, out.Effects); err != nil {
+	if err := hydrateEffectAuthors(ctx, s.queries, projectID, out.Effects); err != nil {
 		return FileEffectsResult{}, err
 	}
 	return out, nil
-}
-
-// LatestFileEffect returns the branch's newest effect; found=false means provenance is unknown.
-func (s *History) LatestFileEffect(ctx context.Context, projectID string, branch sourcebranch.ID, fileID string) (Effect, bool, error) {
-	res, err := s.QueryFileEffects(ctx, projectID, branch, fileID, 0, 0, 1)
-	if err != nil || len(res.Effects) == 0 {
-		return Effect{}, false, err
-	}
-	return res.Effects[0], true, nil
 }
 
 func checkpointFromColumns(

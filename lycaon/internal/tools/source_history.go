@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -28,6 +29,39 @@ type SourceHistory struct {
 	// Tree is optional; without it a worker's overview says it could not compare
 	// the branch with its baseline.
 	Tree SourceTreeReader
+}
+
+// ErrReadViewUnsupported reports that a SourceFileHistory cannot open a
+// consistent read view.
+var ErrReadViewUnsupported = errors.New("source history does not support read views")
+
+// SourceReadViewOpener opens one consistent read view over the ledger.
+type SourceReadViewOpener interface {
+	OpenReadView(ctx context.Context) (*sourceledger.ReadView, error)
+}
+
+// OpenReadView returns a copy of h pinned to one consistent read view of the
+// ledger, together with a close function. It fails if h.Files cannot open a
+// read view.
+func (h SourceHistory) OpenReadView(ctx context.Context) (SourceHistory, func() error, error) {
+	noop := func() error { return nil }
+	opener, ok := h.Files.(SourceReadViewOpener)
+	if !ok {
+		return SourceHistory{}, noop, ErrReadViewUnsupported
+	}
+	rv, err := opener.OpenReadView(ctx)
+	if err != nil {
+		return SourceHistory{}, noop, err
+	}
+	out := h
+	out.Files = rv.History
+	if _, isLedger := h.Comparison.(*sourceledger.Comparisons); isLedger {
+		out.Comparison = rv.Comparisons
+	}
+	if _, isLedger := h.Git.(*sourceledger.Git); isLedger {
+		out.Git = rv.Git
+	}
+	return out, rv.Close, nil
 }
 
 // SourceTree names a worker branch and the manifest sealed when its leg began.
@@ -68,10 +102,14 @@ func AwaitClosingWindows(ctx context.Context, windows []sourceledger.SessionWind
 
 type SourceFileHistory interface {
 	ResolveHead(context.Context, string, sourcebranch.ID, string, string) (sourceledger.BranchHead, error)
-	LatestFileEffect(context.Context, string, sourcebranch.ID, string) (sourceledger.Effect, bool, error)
 	SessionActivityFloor(context.Context, string, string) (int64, bool, error)
 	QueryFileEffects(context.Context, string, sourcebranch.ID, string, int64, int64, int) (sourceledger.FileEffectsResult, error)
 	QueryAttribution(context.Context, string, sourcebranch.ID, string, string) (sourceledger.AttributionResult, error)
+	// VersionAttribution reports false when the authors of a version's lines
+	// are not recorded.
+	VersionAttribution(ctx context.Context, projectID, versionID string) (sourceledger.AttributionResult, bool, error)
+	PresentFiles(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error)
+	StoredVersions(ctx context.Context, projectID string, versionIDs []string) (map[string]sourceledger.StoredVersion, error)
 	ReadRestorableVersion(context.Context, string, string) (sourceledger.RestorableVersion, error)
 	QueryFileVersions(context.Context, string, string, int, int64) (sourceledger.FileVersionsResult, error)
 	ResolveHeadByFile(context.Context, string, sourcebranch.ID, string) (sourceledger.BranchHead, error)
@@ -79,6 +117,10 @@ type SourceFileHistory interface {
 	EffectsForBriefClass(ctx context.Context, projectID, viewerSessionID string, duringCommand bool, afterOrdinal, throughOrdinal int64, limit int) ([]sourceledger.Effect, error)
 	EffectsBetweenOnBranch(context.Context, string, map[string]sourcebranch.ID, int64, int64, int) ([]sourceledger.Effect, error)
 	OldestFileEffectAfterOnBranch(context.Context, string, sourcebranch.ID, string, int64) (sourceledger.FileEffectBounds, bool, error)
+	// QueryRootEffects reads one root's retained effects from one snapshot.
+	QueryRootEffects(context.Context, sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error)
+	// IsVersionVisibleOnBranch reports whether a version belongs to the branch or to what it started from.
+	IsVersionVisibleOnBranch(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath, versionID, baselinePath, branchRoot string, roots []projectroot.RootRef) (bool, error)
 	OldestPathEffectAfterOnBranch(context.Context, string, sourcebranch.ID, string, string, int64) (sourceledger.FileEffectBounds, bool, error)
 }
 

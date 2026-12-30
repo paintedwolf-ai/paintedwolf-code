@@ -28,7 +28,7 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, app
 			if err != nil || !ok {
 				return false, err
 			}
-			recovery, _, err := lanes.Readiness(ctx, prep.PreparationRef)
+			recovery, err := lanes.Readiness(ctx, prep.PreparationRef)
 			if err != nil || recovery {
 				return recovery, err
 			}

@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -30,7 +28,6 @@ type fakeEditorDocuments struct {
 	docs  map[string]*tools.EditorDocumentText // rootID/path
 	// applied records every apply the tools asked for.
 	applied []tools.EditorDocumentEdit
-	batches [][]tools.EditorDocumentEdit
 	// moveOnce makes the first apply report a moved document and advance
 	// the text, the way a keystroke between read and apply does.
 	moveOnce func(doc *tools.EditorDocumentText)
@@ -236,9 +233,7 @@ func TestWriteLandsInTheOpenDocument(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package disk\n"), 0o644))
 	docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.go": openDoc("doc-a", "package draft\n", true)}}
 	edit := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := edit.Run(context.Background(), map[string]any{
-		"path": "a.go", "content": "package agent\n",
-	}, editorCtx(dir, docs))
+	out, err := edit.Apply(context.Background(), WriteInput{Path: "a.go", Content: "package agent\n"}, editorCtx(dir, docs))
 	testutil.FailErr(t, "edit", err)
 	if len(docs.applied) != 1 {
 		t.Fatalf("applies = %d, want 1", len(docs.applied))
@@ -253,8 +248,8 @@ func TestWriteLandsInTheOpenDocument(t *testing.T) {
 	if string(raw) != "package disk\n" {
 		t.Fatalf("edit wrote disk directly: %q", raw)
 	}
-	if !strings.Contains(out, "shared editor document and saved") {
-		t.Fatalf("receipt = %q, want the editor landing stated", out)
+	if !out.Saved || !strings.Contains(out.Note, "shared editor document and saved") {
+		t.Fatalf("write = %+v, want the editor landing stated", out)
 	}
 }
 
@@ -271,9 +266,7 @@ func TestWriteRetriesKeepTheAgentRead(t *testing.T) {
 		},
 	}
 	edit := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := edit.Run(context.Background(), map[string]any{
-		"path": "a.txt", "content": "one\ndone\n",
-	}, editorCtx(dir, docs))
+	_, err := edit.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "one\ndone\n"}, editorCtx(dir, docs))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.EditorDocumentChanging {
 		t.Fatalf("stale edit rejection: %v", err)
@@ -297,9 +290,7 @@ func TestWriteReportsADocumentThatKeepsChanging(t *testing.T) {
 		alwaysMoved: true,
 	}
 	edit := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := edit.Run(context.Background(), map[string]any{
-		"path": "a.txt", "content": "done\n",
-	}, editorCtx(dir, docs))
+	_, err := edit.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "done\n"}, editorCtx(dir, docs))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.EditorDocumentChanging {
 		t.Fatalf("err = %v, want EDITOR_DOCUMENT_CHANGING", err)
@@ -319,12 +310,10 @@ func TestWriteStatesAnUnsavedLanding(t *testing.T) {
 		unsaved: true,
 	}
 	edit := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := edit.Run(context.Background(), map[string]any{
-		"path": "a.txt", "content": "done\n",
-	}, editorCtx(dir, docs))
+	out, err := edit.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "done\n"}, editorCtx(dir, docs))
 	testutil.FailErr(t, "edit", err)
-	if !strings.Contains(out, "not saved to disk") || !strings.Contains(out, "waits for the person's merge") || !strings.Contains(out, "still holds its earlier content") {
-		t.Fatalf("receipt = %q, want the unsaved landing and the stale disk stated", out)
+	if out.Saved || !strings.Contains(out.Note, "not saved to disk") || !strings.Contains(out.Note, "waits for the person's merge") || !strings.Contains(out.Note, "still holds its earlier content") {
+		t.Fatalf("write = %+v, want the unsaved landing and the stale disk stated", out)
 	}
 }
 
@@ -336,7 +325,7 @@ func TestWritesLandInTheOpenDocument(t *testing.T) {
 	tctx := editorCtx(dir, docs)
 
 	write := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := write.Run(context.Background(), map[string]any{"path": "a.txt", "content": "whole\n"}, tctx)
+	_, err := write.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "whole\n"}, tctx)
 	testutil.FailErr(t, "write", err)
 	if got := docs.docs["r1/a.txt"].Text; got != "whole\n" {
 		t.Fatalf("write landed %q in the document", got)
@@ -346,9 +335,7 @@ func TestWritesLandInTheOpenDocument(t *testing.T) {
 	docs.docs["r1/a.txt"].Revision++
 	docs.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, *docs.docs["r1/a.txt"])
 	replace := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err = replace.Run(context.Background(), map[string]any{
-		"path": "a.txt", "content": "one\nTWO\n",
-	}, tctx)
+	_, err = replace.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "one\nTWO\n"}, tctx)
 	testutil.FailErr(t, "replace_lines", err)
 	if got := docs.docs["r1/a.txt"].Text; got != "one\nTWO\n" {
 		t.Fatalf("replace_lines landed %q in the document", got)
@@ -365,12 +352,12 @@ func TestWriteToAClosedPathIsAFileWrite(t *testing.T) {
 	dir := t.TempDir()
 	docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{}}
 	write := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := write.Run(context.Background(), map[string]any{"path": "new.txt", "content": "fresh\n"}, editorCtx(dir, docs))
+	out, err := write.Apply(context.Background(), WriteInput{Path: "new.txt", Content: "fresh\n"}, editorCtx(dir, docs))
 	testutil.FailErr(t, "write", err)
 	raw, err := os.ReadFile(filepath.Join(dir, "new.txt"))
 	testutil.FailErr(t, "read disk", err)
-	if string(raw) != "fresh\n" || len(docs.applied) != 0 || strings.Contains(out, "editor document") {
-		t.Fatalf("closed-path write: disk=%q applies=%d out=%q", raw, len(docs.applied), out)
+	if string(raw) != "fresh\n" || len(docs.applied) != 0 || strings.Contains(out.Note, "editor document") {
+		t.Fatalf("closed-path write: disk=%q applies=%d out=%+v", raw, len(docs.applied), out)
 	}
 }
 
@@ -381,7 +368,7 @@ func TestDocumentLookupFailureCannotBecomeAFileWrite(t *testing.T) {
 	lookupErr := errors.New("document store unavailable")
 	docs := &fakeEditorDocuments{openErr: lookupErr}
 	edit := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := edit.Run(t.Context(), map[string]any{"path": "a.txt", "content": "replacement"}, editorCtx(dir, docs))
+	_, err := edit.Apply(t.Context(), WriteInput{Path: "a.txt", Content: "replacement"}, editorCtx(dir, docs))
 	if !errors.Is(err, lookupErr) {
 		t.Fatalf("edit error = %v", err)
 	}
@@ -390,33 +377,6 @@ func TestDocumentLookupFailureCannotBecomeAFileWrite(t *testing.T) {
 	if string(raw) != "disk" {
 		t.Fatalf("file overwritten: %q", raw)
 	}
-}
-
-func (f *fakeEditorDocuments) ApplyAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	f.batches = append(f.batches, append([]tools.EditorDocumentEdit(nil), edits...))
-	for _, edit := range edits {
-		found := false
-		for _, doc := range f.docs {
-			if doc.ID == edit.DocumentID {
-				found = true
-				if doc.Revision != edit.ExpectedRevision {
-					return nil, tools.ErrEditorDocumentMoved
-				}
-			}
-		}
-		if !found {
-			return nil, errors.New("unknown document")
-		}
-	}
-	results := make([]tools.EditorDocumentApplied, len(edits))
-	for i, edit := range edits {
-		result, err := f.ApplyAgentEdit(ctx, projectID, edit)
-		if err != nil {
-			return nil, err
-		}
-		results[i] = result
-	}
-	return results, nil
 }
 
 func (f *fakeEditorDocuments) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
@@ -444,10 +404,10 @@ func TestMutationRequiresARememberedRead(t *testing.T) {
 	tctx := editorCtx(dir, docs)
 	clear(docs.reads)
 	write := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	args := map[string]any{"path": "a.txt", "content": "changed\n"}
+	input := WriteInput{Path: "a.txt", Content: "changed\n", Admission: WriteConversational}
 	assertReadRequired := func() {
 		t.Helper()
-		_, err := write.Run(t.Context(), args, tctx)
+		_, err := write.Apply(t.Context(), input, tctx)
 		reject := toolrejection.AsToolReject(err)
 		if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 			t.Fatalf("read requirement: %v", err)
@@ -455,7 +415,7 @@ func TestMutationRequiresARememberedRead(t *testing.T) {
 	}
 	assertReadRequired()
 	docs.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, *docs.docs["r1/a.txt"])
-	_, err := write.Run(t.Context(), args, tctx)
+	_, err := write.Apply(t.Context(), input, tctx)
 	testutil.FailErr(t, "write from delivered read", err)
 }
 
@@ -483,39 +443,5 @@ func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("preview authorized an unseen full snapshot: %v", err)
-	}
-}
-
-func TestCompleteSummarySourceEstablishesReadBasis(t *testing.T) {
-	const source = "def rank(rows):\n    return sorted(rows)\n"
-	for _, tc := range []struct {
-		name, disk, draft string
-		admitted          bool
-	}{
-		{"complete", source, source, true},
-		{"newer draft", source, source + "# unseen\n", false},
-		{"partial source", "# header not in function window\n" + source, "# header not in function window\n" + source, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "ranking.py"), []byte(tc.disk), 0o644))
-			docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/ranking.py": openDoc("ranking", tc.draft, tc.draft != tc.disk)}}
-			tctx := editorCtx(dir, docs)
-			clear(docs.reads)
-			tctx.Source.EditorReadBases = tools.NewAgentReadBases(nil)
-			summary := &surveytools.SummarizeTool{Boundary: nativefixture.Boundary(t), Caps: summarize.DefaultCaps()}
-			raw, err := summary.Run(t.Context(), map[string]any{"path": "ranking.py"}, tctx)
-			testutil.FailErr(t, "summarize source", err)
-			_, err = docs.AgentReadBase(t.Context(), "p1", tctx.Identity.SessionID, "ranking", nil)
-			if (err == nil) != tc.admitted {
-				t.Fatalf("basis: %v, output: %s", err, raw)
-			}
-			if tc.admitted {
-				_, err = docs.AgentReadBase(t.Context(), "p1", tctx.Identity.SessionID, "ranking", tctx.Source.EditorReadBases)
-				if !errors.Is(err, tools.ErrEditorReadRequired) {
-					t.Fatalf("summary advanced response's frozen bases: %v", err)
-				}
-			}
-		})
 	}
 }

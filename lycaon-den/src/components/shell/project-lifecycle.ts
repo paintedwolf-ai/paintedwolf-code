@@ -81,7 +81,7 @@ export function formatForcedLifecycleMessage(
 }
 
 export function createProjectLifecycle(options: {
-  projects: Pick<ReturnType<typeof createProjectsStore>, "byId" | "upsert" | "applyPatch">;
+  projects: Pick<ReturnType<typeof createProjectsStore>, "byId" | "upsert" | "applyPatch" | "refreshProject">;
   activeProjectId: () => string | null | undefined;
   activeProject: () => Project | null | undefined;
   report: (projectId: string, error: unknown) => void;
@@ -185,14 +185,16 @@ export function createProjectLifecycle(options: {
     const client = getLycaonClient();
     if (!current?.promotion || !client) return;
     try {
-      options.projects.upsert(await client.cancelProjectPromotion(current.id));
+      await client.cancelProjectPromotion(current.id);
     } catch (err) {
       options.report(current.id, err);
+      return;
     }
+    await options.projects.refreshProject(current.id).catch(() => undefined);
   };
 
   let projectRootMutation = Promise.resolve();
-  const mutateProjectRoots = async (operation: () => Promise<Project>) => {
+  const mutateProjectRoots = async <T>(operation: () => Promise<T>): Promise<T> => {
     const pending = projectRootMutation.then(operation, operation);
     projectRootMutation = pending.then(
       () => undefined,
@@ -250,9 +252,8 @@ export function createProjectLifecycle(options: {
     const client = getLycaonClient();
     if (!client) return;
     await prepareFilesRootDetach(projectId, rootId);
-    let updated: Project;
     try {
-      updated = await mutateProjectRoots(() =>
+      await mutateProjectRoots(() =>
         client.detachProjectRoot(projectId, rootId),
       );
     } catch (err) {
@@ -291,12 +292,12 @@ export function createProjectLifecycle(options: {
         }
         break;
       }
-      updated = await mutateProjectRoots(() =>
+      await mutateProjectRoots(() =>
         client.detachProjectRoot(projectId, rootId, { force: true }),
       );
     }
     dropFilesBuffersForRoot(projectId, rootId);
-    options.projects.upsert(updated);
+    await options.projects.refreshProject(projectId).catch(() => undefined);
   }
 
   return {

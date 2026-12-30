@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,7 +78,14 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	return func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if m.workflows == nil {
+				return false
+			}
+			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if err != nil {
+				slog.WarnContext(ctx, "Read review verdict; its guidance stays queued", "session_id", sessionID, "error", err)
+			}
+			return err == nil && !pending
 		}
 		if id == roundNotice {
 			return m.rounds != nil && !m.rounds.RoundRunning(subject)
@@ -420,7 +428,12 @@ func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string)
 	if err != nil {
 		return false
 	}
-	return len(unsatisfiedFrameGateLeaves(frame)) > 0
+	for _, row := range frame.Runtime.Phases {
+		if row.ID == strings.TrimSpace(frame.RunContext.CurrentPhase) {
+			return slices.ContainsFunc(row.Gates, inject.WorkflowGateState.Blocks)
+		}
+	}
+	return len(frame.RunContext.FailedLeaves) > 0
 }
 
 // Persisted failed leaves cover phases without runtime gate rows.

@@ -42,6 +42,7 @@ func TestCommandJobAdmissionPrecedesPreparation(t *testing.T) {
 			r := newTestRegistry(t, cfg, Hooks{})
 			dir, runner := t.TempDir(), hostcmd.NewRunner()
 			input, writer := io.Pipe()
+			defer func() { _ = input.Close() }()
 			defer func() { _ = writer.Close() }()
 			req := hostcmd.Request{ProjectDir: dir, Stages: []exec.Stage{{Name: "/bin/cat"}}, Launch: exec.HostLaunch("fixture")}
 			req.Stdin = &exec.StdinSpec{Reader: input}

@@ -19,6 +19,7 @@ type i18CountingDispatch struct {
 	commandprogram.Dispatch
 	dispatches *atomic.Int64
 	afterLimit *atomic.Int64
+	globs      *i18FilteredGlobFiles
 	blockArg   string
 	started    chan struct{}
 }
@@ -31,7 +32,7 @@ func newI18CountingDispatch(base commandprogram.Dispatch) *i18CountingDispatch {
 	}
 }
 
-func (d *i18CountingDispatch) Invoke(ctx context.Context, req commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *i18CountingDispatch) Invoke(ctx context.Context, req commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	d.dispatches.Add(1)
 	if len(req.Argv) >= 2 && req.Argv[1].Value == "after_over" {
 		d.afterLimit.Add(1)
@@ -39,9 +40,17 @@ func (d *i18CountingDispatch) Invoke(ctx context.Context, req commandprogram.Ope
 	if d.blockArg != "" && len(req.Argv) >= 2 && req.Argv[1].Value == d.blockArg {
 		close(d.started)
 		<-ctx.Done()
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+		return commandprogram.Produced(toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err())
 	}
 	return d.Dispatch.Invoke(ctx, req, streams)
+}
+
+func (d *i18CountingDispatch) Files() commandprogram.FrameFiles {
+	files := d.Dispatch.Files()
+	if d.globs != nil {
+		files.Globs = d.globs
+	}
+	return files
 }
 
 func (d *i18CountingDispatch) Fork(ctx context.Context) (commandprogram.Dispatch, func(), error) {
@@ -53,6 +62,7 @@ func (d *i18CountingDispatch) Fork(ctx context.Context) (commandprogram.Dispatch
 		Dispatch:   child,
 		dispatches: d.dispatches,
 		afterLimit: d.afterLimit,
+		globs:      d.globs,
 		blockArg:   d.blockArg,
 		started:    d.started,
 	}, release, nil
@@ -190,10 +200,8 @@ func assertI18FilteredTraversalCharge(t *testing.T) {
 
 	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 		activeMemory = ports.Memory
-		if globFiles != nil {
-			ports.Files = globFiles
-		}
 		spy = newI18CountingDispatch(ports.Dispatch)
+		spy.globs = globFiles
 		ports.Dispatch = spy
 		return commandprogram.Evaluate(ctx, plan, ports)
 	}
@@ -314,3 +322,5 @@ func assertI18CancellationReleasesCharge(t *testing.T) {
 		t.Fatalf("post-cancel reuse = %+v", reuse)
 	}
 }
+
+func (*i18FilteredGlobFiles) ReservedFolder(string) bool { return false }

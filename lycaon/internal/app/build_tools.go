@@ -75,7 +75,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		wireWatchProducers(b, watchStore)
 		wireStandingWatchHost(b, watchStore)
 	}
-	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Queue)
+	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
 	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
@@ -238,8 +238,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
-		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
-		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
+		Reader:     b.boards.WorkerReader(),
+		Agents:     prompts.AgentMutationCapable,
+		Accounted:  b.boards.ReleaseAccounted,
 		WakeParked: b.wakeParkedWorker,
 	}
 	taskDeps := taskToolDeps(b)
@@ -259,7 +260,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
+		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -267,30 +268,25 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	lanes := &worker.WorkerLanes{
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Queue),
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
 	}
 	if b.workerRuntime.Recovery != nil {
 		lanes.Checkpoints = b.workerRuntime.Recovery
 	}
 	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	workerMergeSvc := &worker.MergeService{
-		Lanes: lanes, Queue: b.workerRuntime.Queue, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
-		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Queue,
+		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
+		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
-		Reports: worker.ChangeReportDeps{
-			SourceRuns: b.sessions.Manager.Verification.WorkerSourceRuns,
-			Messages: func(ctx context.Context, childSessionID string) ([]wire.Message, error) {
-				return b.storage.Sessions.Transcript.GetMessages(ctx, childSessionID)
-			},
-		},
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
-		Workspaces:     b.sessions.Manager.Workers.Workspaces,
-		SourceRevision: b.sessions.Manager.Verification.WorkerRevision,
+		Workspaces:  b.sessions.Manager.Workers.Workspaces,
+		JobMessages: b.storage.Sessions.Transcript.GetWorkerJobMessages,
+		SourceRuns:  b.sessions.Manager.Verification.WorkerSourceRuns,
 		DeclaredCommand: func(ctx context.Context, task *wire.WorkerTask) string {
 			if task == nil {
 				return ""
@@ -341,7 +337,7 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 		Workers:          b.worker.cfg,
 		BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask,
 		WorkflowWork:     b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:      b.workerRuntime.Queue.TaskReceipt,
+		TaskReceipt:      b.workerRuntime.Tasks.TaskReceipt,
 		WorkerRecords:    b.boards.WorkerRecords,
 		Plan:             b.workerRuntime.Plan,
 		HeadSHA:          b.git.mgr,

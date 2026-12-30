@@ -2,7 +2,10 @@ package verification
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,10 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,9 +62,13 @@ func (m *Service) RecordSourceRunEvidence(
 	if strings.TrimSpace(run.Command) == "" {
 		return
 	}
-	runID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
-	if strings.TrimSpace(runID) == "" {
-		runID = sessionID
+	if m.sessionStore == nil || sessionID == "" || sess.ID != sessionID {
+		return
+	}
+	runID, err := sessiontree.ResolveRoot(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "Cannot locate verification records", "session_id", sessionID, "error", err)
+		return
 	}
 	m.RecordSourceRunTerminal(ctx, sess, runID, tool, run, time.Now().UTC())
 }
@@ -106,6 +116,9 @@ func (m *Service) RecordSourceRunTerminal(
 		},
 		RecordedAt: recordedAt.UTC().Format(time.RFC3339Nano),
 	}
+	if jobID := workercontext.Job(ctx); jobID != "" {
+		rec.Artifacts["worker_job_id"] = jobID
+	}
 	if run.ProgramID != "" {
 		rec.Artifacts["verdict_scope"] = "program"
 		rec.Artifacts["program_id"] = run.ProgramID
@@ -148,7 +161,10 @@ func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) str
 			}
 		}
 	}
-	root, _ := m.workspace.ActivePath(ctx, sess)
+	var root string
+	if m.workspace != nil {
+		root, _ = m.workspace.ActivePath(ctx, sess)
+	}
 	if strings.TrimSpace(root) == "" {
 		root = sess.WorkspacePath
 	}
@@ -203,22 +219,152 @@ func (m *Service) WorkflowGateState(
 	if sess == nil {
 		return false, false, false, false
 	}
-	required = m.RequiresPhaseVerify(ctx, sess.ID)
+	required, err := m.RequiresPhaseVerify(ctx, sess.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Read whether the phase needs verification; the check stays unmet", "session_id", sess.ID, "error", err)
+		return true, false, false, false
+	}
 	if !required {
 		return false, false, false, false
 	}
-	passed, repair, unverified = m.GateState(ctx, sess, history)
+	passed, repair, unverified, err = m.GateState(ctx, sess, history)
+	if err != nil {
+		slog.ErrorContext(ctx, "Read verification evidence; the check stays unmet", "session_id", sess.ID, "error", err)
+	}
 	return true, passed, repair, unverified
 }
 
-// GateState evaluates source-run evidence for the current run.
-func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool) {
+var errSourceUnidentified = errors.New("current source could not be identified")
+
+// SourceGateEvaluation is the single host evaluation of source verification
+// state shared by phase guard, evidence guard, and final report eligibility.
+type SourceGateEvaluation struct {
+	Required             bool
+	Passed               bool
+	Repair               bool
+	Exhausted            bool
+	CurrentFailed        bool
+	ExecutionUnavailable bool
+	BlockerKey           string
+}
+
+// HasSourceBlocker reports a host-observed source verification blocker:
+// either a current settled failed/unverifiable check or a genuine lack of
+// callable and requestable verification execution tools.
+func (e SourceGateEvaluation) HasSourceBlocker() bool {
+	return e.Required && !e.Passed && (e.CurrentFailed || e.ExecutionUnavailable)
+}
+
+// OnlySourceVerifyOpenLeaves reports whether every open workflow gate leaf
+// requires source verification according to the workflow leaf definition.
+func OnlySourceVerifyOpenLeaves(leaves []string) bool {
+	if len(leaves) == 0 {
+		return false
+	}
+	for _, leaf := range leaves {
+		if workflowdef.LeafEvidenceRequirement(leaf) != string(evidence.GateTypeVerify) {
+			return false
+		}
+	}
+	return true
+}
+
+// AllowsBlockedSourceVerifyLeaves is the single shared predicate authorizing a
+// blocked report to leave only required source-verification gate leaves open.
+func AllowsBlockedSourceVerifyLeaves(disp *promptresult.EligibilityDisposition, openLeaves []string) bool {
+	return disp != nil && disp.AllowsBlockedReport() && disp.SourceVerifyBlocked && OnlySourceVerifyOpenLeaves(openLeaves)
+}
+
+// EvaluateSourceGate computes the single host source-verification evaluation
+// for phase guard, evidence guard, and final report eligibility. Read failures
+// return an error so callers keep verification state unknown.
+func (m *Service) EvaluateSourceGate(ctx context.Context, sess *api.Session, history []api.Message) (SourceGateEvaluation, error) {
+	if m == nil || sess == nil {
+		return SourceGateEvaluation{}, nil
+	}
+	required, err := m.RequiresPhaseVerify(ctx, sess.ID)
+	if err != nil {
+		return SourceGateEvaluation{Required: true}, err
+	}
+	if !required {
+		return SourceGateEvaluation{}, nil
+	}
+	if len(history) == 0 && m.transcriptStore != nil {
+		history, err = m.transcriptStore.GetMessages(ctx, sess.ID)
+		if err != nil {
+			return SourceGateEvaluation{Required: true}, fmt.Errorf("read verification transcript: %w", err)
+		}
+	}
+	passed, repair, exhausted, currentFailed, failedKey, err := m.evaluateGateEvidence(ctx, sess, history)
+	if err != nil {
+		return SourceGateEvaluation{Required: true}, err
+	}
+	execUnavailable := verificationExecutionUnavailable(toolreach.FromContext(ctx))
+	eval := SourceGateEvaluation{
+		Required:             true,
+		Passed:               passed,
+		Repair:               repair,
+		Exhausted:            exhausted,
+		CurrentFailed:        currentFailed,
+		ExecutionUnavailable: execUnavailable,
+	}
+	if eval.HasSourceBlocker() {
+		eval.BlockerKey = composeSourceBlockerKey(failedKey, execUnavailable)
+	}
+	return eval, nil
+}
+
+func verificationExecutionUnavailable(reach toolreach.Request) bool {
+	if !reach.Known() {
+		return false
+	}
+	if reach.Status(ProducerVerify) != toolreach.Absent {
+		return false
+	}
+	if reach.Status(ProducerCommand) != toolreach.Absent {
+		if _, hasSchema := reach.ToolSchema(ProducerCommand); !hasSchema || reach.AcceptsField(ProducerCommand, "verification") {
+			return false
+		}
+	}
+	return true
+}
+
+// GateState evaluates source-run evidence for the current run. An error means
+// the evidence, or the source it must match, could not be read, so the run has
+// neither passed nor failed.
+func composeSourceBlockerKey(failedKey string, execUnavailable bool) string {
+	switch {
+	case failedKey != "" && execUnavailable:
+		return failedKey + ";exec_unavailable"
+	case failedKey != "":
+		return failedKey
+	case execUnavailable:
+		return "exec_unavailable"
+	default:
+		return ""
+	}
+}
+
+type sourceGateOutcome struct {
+	passed   bool
+	checkID  string
+	verdict  string
+	revision string
+	root     string
+}
+
+func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool, err error) {
+	passed, repair, unverified, _, _, err = m.evaluateGateEvidence(ctx, sess, history)
+	return passed, repair, unverified, err
+}
+
+func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified, currentFailed bool, failedKey string, err error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
-		return false, false, false
+		return false, false, false, false, "", nil
 	}
 	runID := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sess.ID))
 	if runID == "" {
-		return false, false, false
+		return false, false, false, false, "", nil
 	}
 	declared := ""
 	if m.verifyConfig != nil {
@@ -228,11 +374,11 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	var currentRevision, currentRootDigest string
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
-		return false, false, false
+		return false, false, false, false, "", fmt.Errorf("read verification evidence: %w", err)
 	}
 	attempts := 0
 	seen := make(map[string]bool)
-	latest := make(map[string]bool)
+	latest := make(map[string]sourceGateOutcome)
 	for _, rec := range records {
 		if rec.TypedGateType() != evidence.GateTypeVerify || rec.GateAt().Before(bound) {
 			continue
@@ -271,23 +417,36 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 			continue
 		}
 		cwd, _ := rec.Artifacts["cwd"].(string)
-		latest[commandsurface.CheckKey(cmd, cwd)] = rec.GateVerdict == string(evidence.GateVerdictPassed)
+		latest[commandsurface.CheckKey(cmd, cwd)] = sourceGateOutcome{
+			passed:   rec.GateVerdict == string(evidence.GateVerdictPassed),
+			checkID:  checkID,
+			verdict:  rec.GateVerdict,
+			revision: revision,
+			root:     rootDigest,
+		}
 	}
 	passed = len(latest) > 0
-	for _, success := range latest {
-		passed = passed && success
+	var failedParts []string
+	for key, outcome := range latest {
+		if !outcome.passed {
+			currentFailed = true
+			failedParts = append(failedParts, fmt.Sprintf("%s@%s/%s:%s=%s", key, outcome.revision, outcome.root, outcome.checkID, outcome.verdict))
+		}
+		passed = passed && outcome.passed
 	}
+	slices.Sort(failedParts)
+	failedKey = strings.Join(failedParts, ";")
 	switch {
 	case passed:
-		return true, false, false
+		return true, false, false, false, "", nil
 	case attempts > 0 && (currentRevision == "" || currentRootDigest == ""):
-		return false, false, true
+		return false, false, true, false, "", errSourceUnidentified
 	case attempts >= MaxAttemptsPerRun:
-		return false, false, true
+		return false, false, true, currentFailed, failedKey, nil
 	case attempts > 0:
-		return false, true, false
+		return false, true, false, currentFailed, failedKey, nil
 	default:
-		return false, false, false
+		return false, false, false, false, "", nil
 	}
 }
 

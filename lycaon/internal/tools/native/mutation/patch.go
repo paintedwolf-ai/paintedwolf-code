@@ -104,6 +104,18 @@ func runPatch(inv *invocation) error {
 // is computed. A later section on a file an earlier one produces continues
 // from that result: it takes over the earlier capture and publication.
 func (inv *invocation) capturePatch(sections []*patchSection) error {
+	// Every target must be known before even a draft can be saved.
+	saved := map[string]bool{"": true}
+	for _, section := range sections {
+		for _, abs := range []string{section.target.OldAbs, section.target.NewAbs} {
+			if !saved[abs] {
+				if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, abs, false); err != nil {
+					return err
+				}
+				saved[abs] = true
+			}
+		}
+	}
 	produced := map[string]*patchSection{}
 	execution := inv.request.Invocation.Identity.ExecutionID
 	for _, section := range sections {

@@ -28,8 +28,7 @@ var (
 type CheckoutState string
 
 const (
-	CheckoutActive  CheckoutState = "active"
-	CheckoutRetired CheckoutState = "retired"
+	CheckoutActive CheckoutState = "active"
 )
 
 // Checkout is one durable checkout registration incarnation for a project repository.

@@ -51,7 +51,6 @@ var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 type evaluation struct {
 	ports       EvaluationPorts
 	waits       *executionWaits
-	expander    *WordExpander
 	limits      evaluationLimits
 	programName string
 
@@ -164,14 +163,23 @@ func (c *childRun) settle(ctx context.Context, result toolcontract.ProducerResul
 	c.close(ctx)
 }
 
+// close returns recording errors through the latch so deferred and parallel
+// closes reach the same admission and publication fence as a command.
 func (c *childRun) close(ctx context.Context) {
 	if c == nil || c.settled {
 		return
 	}
 	c.settled = true
+	var missing *ResultNotRecorded
+	if errors.As(c.record.Diagnostic, &missing) {
+		c.frame.state.latch.recordingFailed(missing.ExecutionID, missing)
+	}
 	if c.recorded {
 		//nolint:contextcheck // Settling the child receipt detaches from caller cancellation while retaining child values.
-		_ = c.frame.e.ports.Executions.SettleExecution(context.WithoutCancel(c.ctx), c.inv, c.record)
+		err := c.frame.e.ports.Executions.SettleExecution(context.WithoutCancel(c.ctx), c.inv, c.record)
+		if err != nil {
+			c.frame.state.latch.recordingFailed(c.inv.Identity.ExecutionID, err)
+		}
 	}
 	e := c.frame.e
 	e.mu.Lock()
@@ -187,6 +195,7 @@ func (e *evaluation) outcome(root *frame) ProgramOutcome {
 	defer e.mu.Unlock()
 	out := ProgramOutcome{Status: root.state.control.Status(), Comparison: root.state.control.comparison, Exited: root.state.control.Exited(),
 		Children: append([]ChildRecord(nil), e.children...), Sources: append([]SourceRecord(nil), e.sources...), Jobs: append([]string(nil), e.jobs...),
+		Starts:            root.starts,
 		CPUTimeUnmeasured: e.cpuUnmeasured.Load()}
 	if stop, ok := root.state.latch.Stop(); ok {
 		out.Stop = &stop
@@ -207,8 +216,13 @@ func (f *frame) refuse(loc commandsurface.SyntaxLocation, code policycode.Code, 
 }
 
 // interrupt latches cancellation observed between statements.
-func (f *frame) interrupt(err error) error {
-	_ = f.state.latch.Record(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, true)
+func (f *frame) interrupt(ctx context.Context) error {
+	err := context.Cause(ctx)
+	cause := InterruptProgramStopped
+	if errors.Is(err, ErrConsumerClosed) {
+		cause = InterruptConsumerClosed
+	}
+	_ = f.state.latch.RecordWithCause(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, true, cause)
 	return err
 }
 

@@ -13,7 +13,7 @@ import (
 )
 
 type failFirstWorkspaceTaskRead struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	job   string
 	reads int
 }
@@ -25,7 +25,7 @@ func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*
 			return nil, false, errors.New("fixture worker task lookup unavailable")
 		}
 	}
-	return r.SQLQueue.ReadTask(ctx, id)
+	return r.TaskReads.ReadTask(ctx, id)
 }
 
 func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
@@ -39,7 +39,7 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	if task == nil || task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		t.Fatal("expected a claimed read-scoped task")
 	}
-	reader := &failFirstWorkspaceTaskRead{SQLQueue: q, job: task.ID}
+	reader := &failFirstWorkspaceTaskRead{TaskReads: f.h.Workers.Tasks, job: task.ID}
 	f.h.Sessions.Manager.Workers.Workspaces.SetTasks(reader)
 	_, runErr := wiring.WiringWorkerExecutor(f.h).Execute(f.ctx, *task, worker.RunContextForTask(*task, f.dir))
 	if runErr == nil || reader.reads != 1 {
@@ -47,7 +47,7 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	}
 	won, err := q.Fail(f.ctx, task, runErr)
 	testutil.FailErr(t, "settle failed worker", err)
-	settled, ok := q.Get(task.ID)
+	settled, ok := f.h.Workers.Tasks.Get(task.ID)
 	if !won || !ok || settled == nil || settled.Status != api.WorkerStatusFailed || settled.Failure == nil || settled.Failure.Code != string(api.ApiErrorCodeWorkerWorkspaceUnavailable) {
 		t.Fatal("settled task did not carry the workspace-unavailable failure")
 	}

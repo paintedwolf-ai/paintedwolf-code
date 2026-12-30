@@ -61,11 +61,6 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 	if ambientStart && active != nil {
 		return nil, runstate.ErrActiveRunExists
 	}
-	automaticReplacement, _ := ctx.Value(automaticHumanReplacementKey{}).(bool)
-	if automaticReplacement && strings.TrimSpace(req.ReplaceRunID) == "" && req.ExpectedRevision == 0 && active != nil {
-		req.ReplaceRunID = active.ID
-		req.ExpectedRevision = active.Revision
-	}
 	manifest, err := m.Resolver.ForSession(ctx, sess.WorkspacePath, sessionID, workflowID, version)
 	if err != nil {
 		return nil, err

@@ -64,6 +64,7 @@ func normalizePathGrant(grant ApprovalGrant) ApprovalGrant {
 	if grant.Category != ApprovalCategoryPath {
 		return grant
 	}
+	grant.ApprovedPath = strings.TrimSpace(grant.ApprovedPath)
 	switch {
 	case grant.LegacyGrantedPath != nil:
 		if grant.Path != nil {

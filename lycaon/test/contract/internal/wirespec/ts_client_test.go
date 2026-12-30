@@ -27,7 +27,13 @@ export interface Second extends Shared { second(): void; }`,
 	}
 	methods, err := ParseTSClientMethods(os.ReadFile, filepath.Join(root, "client.ts"))
 	testutil.FailErr(t, "parse composed client", err)
-	want := map[string]struct{}{"own": {}, "first": {}, "second": {}, "shared": {}}
+	file := filepath.ToSlash(filepath.Join(root, "families.ts"))
+	want := map[string]ClientMethod{
+		"own":    {filepath.ToSlash(filepath.Join(root, "client.ts")), 5},
+		"first":  {file, 2},
+		"second": {file, 3},
+		"shared": {file, 1},
+	}
 	if !reflect.DeepEqual(methods, want) {
 		t.Fatalf("client methods = %v, want %v", methods, want)
 	}

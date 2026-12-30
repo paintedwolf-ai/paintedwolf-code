@@ -59,6 +59,48 @@ WHERE canonical_path = sqlc.arg(canonical_path)
   AND scanner_id = sqlc.arg(scanner_id)
   AND dispatch_token = sqlc.arg(dispatch_token);
 
+-- name: MarkScanSeriesUnavailable :exec
+UPDATE scan_series
+SET desired_pass_id = '',
+    desired_paths_json = sqlc.arg(desired_paths_json),
+    desired_trigger = sqlc.arg(desired_trigger),
+    dirty_since_at = '',
+    due_at = '',
+    max_due_at = '',
+    dispatch_token = '',
+    claim_heartbeat_at = '',
+    dispatch_pass_id = '',
+    dispatch_paths_json = '[]',
+    dispatch_trigger = '',
+    owes_from_order = MAX(
+        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
+        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
+    ),
+    updated_at = sqlc.arg(updated_at)
+WHERE scan_series.canonical_path = sqlc.arg(canonical_path)
+  AND scan_series.scanner_id = sqlc.arg(scanner_id);
+
+-- name: ClearScanSeriesDemand :exec
+UPDATE scan_series
+SET desired_pass_id = '',
+    desired_paths_json = '[]',
+    desired_trigger = '',
+    dirty_since_at = '',
+    due_at = '',
+    max_due_at = '',
+    dispatch_token = '',
+    claim_heartbeat_at = '',
+    dispatch_pass_id = '',
+    dispatch_paths_json = '[]',
+    dispatch_trigger = '',
+    owes_from_order = MAX(
+        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
+        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
+    ),
+    updated_at = sqlc.arg(updated_at)
+WHERE scan_series.canonical_path = sqlc.arg(canonical_path)
+  AND scan_series.scanner_id = sqlc.arg(scanner_id);
+
 -- name: UpsertScanSeries :exec
 INSERT INTO scan_series (
     canonical_path, scanner_id, categories_json,
@@ -66,8 +108,16 @@ INSERT INTO scan_series (
     dirty_since_at, due_at, max_due_at,
     dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger,
     active_scan_id, last_file_count, last_started_at, last_completed_at,
-    last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint,
+    updated_at, owes_from_order
+) VALUES (
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ?,
+    MAX(
+        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
+        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
+    )
+)
 ON CONFLICT(canonical_path, scanner_id) DO UPDATE SET
     categories_json = excluded.categories_json,
     desired_pass_id = excluded.desired_pass_id,

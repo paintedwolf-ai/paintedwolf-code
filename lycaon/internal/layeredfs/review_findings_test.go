@@ -334,7 +334,7 @@ func TestPartialWriteFailureUpdatesAccountingAndJournal(t *testing.T) {
 	}
 
 	roQP := QualifiedPath{RootID: "primary", Rel: "loose_ro"}
-	roHID, _, err := core.CreateFile(roQP, 0o444, true)
+	roHID, _, err := core.Open(roQP, OpenReadWrite|OpenCreate|OpenExclusive, 0o444)
 	testutil.FailErr(t, "CreateFile loose_ro", err)
 	nNode, nwErr := core.WriteHandle(roHID, []byte("12345678"), 0)
 	if !errors.Is(nwErr, syscall.ENOSPC) || nNode != 4 {

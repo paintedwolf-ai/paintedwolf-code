@@ -2,6 +2,8 @@ package workerrecords
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -14,14 +16,23 @@ type ReviewSubject struct {
 	CheckpointID string `json:"checkpoint_id"`
 }
 
-// Subject reads the review subject a reviewer's round carries.
-func (r Round) Subject() (ReviewSubject, bool) {
-	if strings.TrimSpace(r.ReviewSubject) == "" {
-		return ReviewSubject{}, false
+var ErrReviewSubjectUnreadable = errors.New("unreadable review subject")
+
+// Only an absent subject permits an ordinary read of the project.
+func DecodeReviewSubject(jobID, raw string) (ReviewSubject, bool, error) {
+	if raw == "" {
+		return ReviewSubject{}, false, nil
 	}
 	var s ReviewSubject
-	if err := json.Unmarshal([]byte(r.ReviewSubject), &s); err != nil || s.ResultID == "" || s.CheckpointID == "" {
-		return ReviewSubject{}, false
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return ReviewSubject{}, false, fmt.Errorf("%w for job %s: %w", ErrReviewSubjectUnreadable, jobID, err)
 	}
-	return s, true
+	if strings.TrimSpace(s.ResultID) == "" || strings.TrimSpace(s.CheckpointID) == "" {
+		return ReviewSubject{}, false, fmt.Errorf("%w for job %s: missing result or checkpoint", ErrReviewSubjectUnreadable, jobID)
+	}
+	return s, true, nil
+}
+
+func (r Round) Subject() (ReviewSubject, bool, error) {
+	return DecodeReviewSubject(r.JobID, r.ReviewSubject)
 }

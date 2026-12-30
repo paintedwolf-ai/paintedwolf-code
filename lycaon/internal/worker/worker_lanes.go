@@ -29,37 +29,59 @@ type WorkerLanes struct {
 // cannot be named or reconstructed.
 var ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
 
-func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
-	if l == nil || l.Records == nil || l.Lanes == nil {
-		return workerrecords.Round{}, false, nil
+// laneRound selects the record that owns a folder. A read without a
+// subject runs on the project. A failed lookup cannot make that choice.
+func (l *WorkerLanes) laneRound(ctx context.Context, task *api.WorkerTask) (*workerrecords.Round, error) {
+	if task == nil {
+		return nil, nil
 	}
-	return l.Records.RoundByJob(ctx, jobID)
+	if l == nil || l.Records == nil || l.Lanes == nil {
+		if task.ReviewOf != "" || task.WorkerRecordID != "" {
+			return nil, fmt.Errorf("worker lane unavailable for %s", task.ID)
+		}
+		return nil, nil
+	}
+	round, ok, err := l.Records.RoundByJob(ctx, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		if task.WorkerRecordID != "" || task.ReviewOf != "" {
+			return nil, fmt.Errorf("missing worker round for %s", task.ID)
+		}
+		return nil, nil
+	}
+	subject, review, err := round.Subject()
+	if err != nil {
+		return nil, err
+	}
+	if task.ReviewOf != "" && task.ReviewOf != subject.ResultID {
+		return nil, fmt.Errorf("review subject changed for %s", task.ID)
+	}
+	if !review && !task.EffectiveScope().IsWrite() {
+		return nil, nil
+	}
+	return &round, nil
 }
 
-// Prepare readies the lane a round's job runs in. ok is false for a job that
-// runs no worker round.
-func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (string, bool, error) {
-	round, ok, err := l.round(ctx, task.ID)
-	if err != nil || !ok {
-		return "", false, err
-	}
+func (l *WorkerLanes) prepare(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round workerrecords.Round) (string, error) {
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
 	assignment, err := l.assignment(ctx, task, round)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
 	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, assignment)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
 	binding, err := l.Lanes.Admit(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
-	return binding.Root, true, nil
+	return binding.Root, nil
 }
 
 // Refresh prepares a fresh lane view after a landing while the worker has no
@@ -69,12 +91,12 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return false, nil
 	}
-	round, ok, err := l.round(ctx, task.ID)
-	if err != nil || !ok {
+	round, err := l.laneRound(ctx, task)
+	if err != nil || round == nil {
 		return false, err
 	}
-	if _, reviewer := round.Subject(); reviewer {
-		return false, nil
+	if _, reviewer, err := round.Subject(); err != nil || reviewer {
+		return false, err
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
 	facts, err := l.Lanes.FactsFor(ctx, l.State, l.Checkpoints, actor, round.WorkerID, workerlane.Assignment{Write: true})
@@ -82,7 +104,7 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 		return false, err
 	}
 	_, refreshed, err := l.Lanes.RefreshIdle(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	return refreshed, err
@@ -90,36 +112,17 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 
 // Holds reports whether a job's workspace is its worker's lane, which
 // outlives the job: completion, failure and cancellation leave it in place.
-func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) bool {
-	if task == nil {
-		return false
-	}
-	round, ok, err := l.round(ctx, task.ID)
-	if err != nil || !ok {
-		return false
-	}
-	_, reviewer := round.Subject()
-	return task.EffectiveScope().IsWrite() || reviewer
-}
-
-// Reviews reports whether a read job reviews a sealed result, and so runs in
-// a view of it rather than in current source.
-func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) bool {
-	if task == nil || task.EffectiveScope().IsWrite() {
-		return false
-	}
-	round, ok, err := l.round(ctx, task.ID)
-	if err != nil || !ok {
-		return false
-	}
-	_, reviewer := round.Subject()
-	return reviewer
+func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) (bool, error) {
+	round, err := l.laneRound(ctx, task)
+	return round != nil, err
 }
 
 // assignment is a round's lane assignment: a reviewer reads its sealed
 // subject; a stacked write task starts on its base job's settled result.
 func (l *WorkerLanes) assignment(ctx context.Context, task *api.WorkerTask, round workerrecords.Round) (workerlane.Assignment, error) {
-	if subject, ok := round.Subject(); ok {
+	if subject, ok, err := round.Subject(); err != nil {
+		return workerlane.Assignment{}, err
+	} else if ok {
 		return workerlane.Assignment{Reviewer: true, SubjectResultID: subject.ResultID}, nil
 	}
 	a := workerlane.Assignment{Write: true}

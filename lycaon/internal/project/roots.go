@@ -63,10 +63,10 @@ func RootPaths(p *Project) []string {
 	out := make([]string, 0, len(roots))
 	seen := make(map[string]struct{}, len(roots))
 	for _, r := range roots {
-		path := strings.TrimSpace(r.Path)
-		if path == "" {
+		if strings.TrimSpace(r.Path) == "" {
 			continue
 		}
+		path := r.Path
 		if _, ok := seen[path]; ok {
 			continue
 		}
@@ -109,8 +109,7 @@ func primaryFirst(roots []Root) []Root {
 
 // IsSingleRootForPath reports whether resolved is p's only attached root.
 func IsSingleRootForPath(p *Project, resolved string) bool {
-	resolved = strings.TrimSpace(resolved)
-	if p == nil || p.IsDraft || resolved == "" || len(p.Roots) != 1 {
+	if p == nil || p.IsDraft || strings.TrimSpace(resolved) == "" || len(p.Roots) != 1 {
 		return false
 	}
 	return p.Roots[0].Kind != RootKindDraft && p.Roots[0].Path == resolved
@@ -119,14 +118,13 @@ func IsSingleRootForPath(p *Project, resolved string) bool {
 // FindAllByRootPath returns projects containing resolved as a root, with single-root
 // projects before multi-root projects and registry order preserved within each group.
 func FindAllByRootPath(list []Project, resolved string) []Project {
-	resolved = strings.TrimSpace(resolved)
-	if resolved == "" {
+	if strings.TrimSpace(resolved) == "" {
 		return nil
 	}
 	var single, multi []Project
-	for i := range list {
+	for _, p := range list {
 		matched := false
-		for _, r := range list[i].Roots {
+		for _, r := range p.Roots {
 			if r.Path == resolved {
 				matched = true
 				break
@@ -135,10 +133,10 @@ func FindAllByRootPath(list []Project, resolved string) []Project {
 		if !matched {
 			continue
 		}
-		if IsSingleRootForPath(&list[i], resolved) {
-			single = append(single, list[i])
+		if IsSingleRootForPath(&p, resolved) {
+			single = append(single, p)
 		} else {
-			multi = append(multi, list[i])
+			multi = append(multi, p)
 		}
 	}
 	return append(single, multi...)
@@ -155,11 +153,17 @@ func rootRefFrom(r Root) projectroot.RootRef {
 	}
 }
 
+func hasEdgeWhitespace(p string) bool {
+	return strings.TrimSpace(p) != p || strings.TrimSpace(filepath.Base(filepath.Clean(p))) != filepath.Base(filepath.Clean(p))
+}
+
 // ResolveExistingDir returns the absolute path when path exists and is a directory.
 func ResolveExistingDir(path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return "", ErrInvalidPath
+	}
+	if hasEdgeWhitespace(path) {
+		return "", fmt.Errorf("%w: %q: a folder whose name begins or ends with whitespace cannot be used as a project folder", ErrInvalidPath, path)
 	}
 
 	abs, err := filepath.Abs(path)
@@ -174,6 +178,9 @@ func ResolveExistingDir(path string) (string, error) {
 			return "", fmt.Errorf("%w: %s", ErrPathNotFound, abs)
 		}
 		return "", err
+	}
+	if hasEdgeWhitespace(resolved) {
+		return "", fmt.Errorf("%w: %q: a folder whose name begins or ends with whitespace cannot be used as a project folder", ErrInvalidPath, resolved)
 	}
 
 	info, err := os.Stat(resolved)

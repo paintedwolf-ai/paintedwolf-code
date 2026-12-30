@@ -10,7 +10,7 @@ import (
 )
 
 func (b *serveBuilder) wireWorkers() error {
-	return b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
+	err := b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
 		Git:       b.git.mgr,
 		Workflows: b.workflows,
 		Sessions:  b.sessions,
@@ -23,10 +23,11 @@ func (b *serveBuilder) wireWorkers() error {
 		Coordinator: func() *coordinator.Runtime {
 			return b.server.Coordinator
 		},
-		StartOrchestratedTopology: func(ctx context.Context, sessionID string, run *wire.WorkflowRun) {
+		StartOrchestratedTopology: func(ctx context.Context, sessionID string, run *wire.WorkflowRun) error {
 			if b.server.Server != nil {
-				b.server.Server.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(ctx, sessionID, run)
+				return b.server.Server.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(ctx, sessionID, run)
 			}
+			return nil
 		},
 		Progress: func() progress.Store {
 			if b.boards != nil {
@@ -35,4 +36,11 @@ func (b *serveBuilder) wireWorkers() error {
 			return nil
 		},
 	})
+	if manager := b.workerRuntime.Workspace; manager != nil {
+		b.startup.resources.Track("worker-folder-recovery", 79, func(context.Context) error {
+			manager.CloseRecovery()
+			return nil
+		})
+	}
+	return err
 }

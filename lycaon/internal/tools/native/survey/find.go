@@ -25,7 +25,6 @@ type findEntryType string
 const (
 	findTypeFile findEntryType = "file"
 	findTypeDir  findEntryType = "dir"
-	findTypeAny  findEntryType = "any"
 )
 
 type findResult struct {

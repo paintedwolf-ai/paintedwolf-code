@@ -431,8 +431,8 @@ func (t *SourceHistoryTool) runVersion(
 		return marshalSourceHistory(display, resp)
 	}
 
-	text, ok := ver.Text()
-	if !ok {
+	text, err := ver.Text()
+	if err != nil {
 		return "", &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{

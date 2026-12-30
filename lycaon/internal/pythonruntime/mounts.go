@@ -109,6 +109,7 @@ func buildDocumentSysMounts(
 				Meter:       meter,
 				ViewGate:    gate,
 				Accounting:  accounting,
+				Materialize: m.Materialize,
 			})
 			out = append(out, resolvedDocMount{
 				guestPath: cleanAbsGuestPath(m.GuestPath),

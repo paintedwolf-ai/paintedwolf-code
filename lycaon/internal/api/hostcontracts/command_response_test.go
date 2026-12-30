@@ -16,6 +16,7 @@ import (
 
 func TestFailedCommandReceiptUsesHTTPNoticeOnDeliveryAndReplay(t *testing.T) {
 	s := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{UserNotices: contractfixture.TestUserNotices(t)}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, s)
 	status, body, handled := extensionadmin.OperationOutputFailure()
 	if !handled {
 		t.Fatal("failed operation lost its settled receipt")
@@ -39,6 +40,7 @@ func TestFailedCommandReceiptUsesHTTPNoticeOnDeliveryAndReplay(t *testing.T) {
 
 func TestSuccessfulCommandResponsesKeepTypedResults(t *testing.T) {
 	s := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, s)
 	for _, status := range []int{http.StatusOK, http.StatusAccepted} {
 		body := wire.CommandInvokeResponse{Status: "completed", Output: "result", FrameRevision: "captured-frame"}
 		response := httptest.NewRecorder()

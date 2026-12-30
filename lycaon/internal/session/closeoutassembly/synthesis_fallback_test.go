@@ -81,7 +81,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 
 type retainedScaffold struct{}
 
-func (retainedScaffold) CurrentPhase(context.Context, string) string { return "work" }
+func (retainedScaffold) CurrentPhase(context.Context, string) (string, error) { return "work", nil }
 func (retainedScaffold) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
 	return map[string]any{"evidence_digest": " Retained grounded summary. "}, nil
 }

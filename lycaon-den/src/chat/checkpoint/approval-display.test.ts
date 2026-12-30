@@ -148,7 +148,6 @@ describe("approval display", () => {
       sessionId: "s1",
       kind: "tool_approval",
       status: "pending",
-      issuedAt: "t",
       tool_approval: fixture,
     });
 
@@ -170,7 +169,6 @@ describe("approval display", () => {
       sessionId: "s1",
       kind: "content_apply",
       status: "pending",
-      issuedAt: "t",
       content_apply: {
         tool: "file_edit",
         path: "src/main.rs",

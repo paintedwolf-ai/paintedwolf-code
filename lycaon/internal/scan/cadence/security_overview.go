@@ -2,21 +2,26 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/project"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SecurityOverview reports the project baseline, full passes, and scanner readiness.
-func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string) (api.SecurityOverview, error) {
-	return buildSecurityOverview(ctx, c, projectDir, labels)
+// projectPaths lists every attached folder of the project.
+func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string, projectPaths []string) (api.SecurityOverview, error) {
+	return buildSecurityOverview(ctx, c, projectDir, labels, projectPaths)
 }
 
-func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, labels map[string]string) (api.SecurityOverview, error) {
+func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, labels map[string]string, projectPaths []string) (api.SecurityOverview, error) {
 	out := api.SecurityOverview{Enabled: securityOn(c), Scanners: []api.SecurityScannerState{}}
 	if !configured(c) {
 		return out, nil
@@ -24,6 +29,22 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	canonical, err := scanbase.CanonicalPath(projectDir)
 	if err != nil {
 		return out, err
+	}
+	allowedPaths := []string{canonical}
+	for _, p := range projectPaths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		cp, err := scanbase.CanonicalPath(trimmed)
+		if err != nil {
+			if errors.Is(err, project.ErrPathNotFound) || errors.Is(err, os.ErrNotExist) {
+				allowedPaths = append(allowedPaths, filepath.Clean(trimmed))
+				continue
+			}
+			return out, err
+		}
+		allowedPaths = append(allowedPaths, cp)
 	}
 	reconcileUnavailable(ctx, c)
 	series, err := c.series.ListSeriesForPath(ctx, canonical)
@@ -42,7 +63,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	for _, scan := range open {
 		activeScanners[scan.ScannerID] = true
 	}
-	passes, err := c.fullPasses.FullPassesForPath(ctx, canonical)
+	passes, err := c.fullPasses.FullPassesForProjectFolder(ctx, canonical, allowedPaths)
 	if err != nil {
 		return out, err
 	}
@@ -80,11 +101,11 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 				execution = ""
 			}
 		}
-		state.LastFullAt = lastFullAt(passes, meta.ID)
+		state.LastFullAt = lastFullAt(passes, canonical, meta.ID)
 		out.Scanners = append(out.Scanners, state)
 		executions[meta.ID] = execution
 	}
-	out.Coverage = overviewCoverage(out.LastFull, out.Scanners, executions)
+	out.Coverage = overviewCoverage(canonical, last, out.Scanners, executions)
 	sort.Slice(out.Scanners, func(i, j int) bool { return out.Scanners[i].ID < out.Scanners[j].ID })
 	if store := c.Coordinator.SnapshotStore(); store != nil && baselineID != "" {
 		if snapshot, err := store.Get(ctx, baselineID); err == nil {
@@ -142,7 +163,7 @@ func currentFullPasses(passes []scanbase.FullPass) (running, last *scanbase.Full
 }
 
 // Coverage follows the current scanner selection and execution identities.
-func overviewCoverage(last *api.SecurityFullPass, scanners []api.SecurityScannerState, executions map[string]string) api.ScanCoverageStatus {
+func overviewCoverage(canonical string, last *scanbase.FullPass, scanners []api.SecurityScannerState, executions map[string]string) api.ScanCoverageStatus {
 	if last == nil {
 		return api.ScanCoveragePartial
 	}
@@ -153,39 +174,36 @@ func overviewCoverage(last *api.SecurityFullPass, scanners []api.SecurityScanner
 			continue
 		}
 		available++
-		for _, member := range last.Members {
-			if member.ScannerID != scanner.ID || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete {
-				continue
-			}
-			current := executions[scanner.ID]
-			if current != "" && member.Scan.ExecutionFingerprint == current {
-				covered++
-			}
-			break
+		member, ok := last.Member(canonical, scanner.ID)
+		if !ok || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete {
+			continue
+		}
+		current := executions[scanner.ID]
+		if current != "" && member.Scan.ExecutionFingerprint == current {
+			covered++
 		}
 	}
-	if available == 0 || last.CoverageStatus == api.ScanCoverageUnavailable {
+	lastCoverage := last.Coverage()
+	if available == 0 || lastCoverage == api.ScanCoverageUnavailable {
 		return api.ScanCoverageUnavailable
 	}
 	if covered != len(scanners) {
 		return api.ScanCoveragePartial
 	}
-	return last.CoverageStatus
+	return lastCoverage
 }
 
-// lastFullAt is when the scanner last completed a full pass.
-func lastFullAt(passes []scanbase.FullPass, scannerID string) *time.Time {
+// lastFullAt is when the scanner last completed a full pass for canonical.
+func lastFullAt(passes []scanbase.FullPass, canonical, scannerID string) *time.Time {
 	var latest *time.Time
 	for _, pass := range passes {
-		for _, member := range pass.Members {
-			scan := member.Scan
-			if member.ScannerID != scannerID || scan == nil || scan.Status != api.CodeScanStatusComplete || scan.CompletedAt == nil {
-				continue
-			}
-			if latest == nil || scan.CompletedAt.After(*latest) {
-				at := *scan.CompletedAt
-				latest = &at
-			}
+		member, ok := pass.Member(canonical, scannerID)
+		if !ok || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete || member.Scan.CompletedAt == nil {
+			continue
+		}
+		if latest == nil || member.Scan.CompletedAt.After(*latest) {
+			at := *member.Scan.CompletedAt
+			latest = &at
 		}
 	}
 	return latest

@@ -24,6 +24,13 @@ func TestObjectsNotKeptRuleFindsACauseThatIsNotTold(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			corpus := invariantstest.Fixture(t, map[string]string{
+				"lycaon/config/packs/painted-wolf/platform/policy/GIT_OBJECTS_NOT_KEPT.yaml": `requires_facts: [paintedwolf.git_too_many_refs, paintedwolf.git_store_failed, paintedwolf.git_command_succeeded]
+cause: '{% if paintedwolf.git_too_many_refs %}refs{% endif %}{% if paintedwolf.git_store_failed %}store{% endif %}'
+scenarios:
+  - vars: {git_too_many_refs: true}
+  - vars: {git_store_failed: true}
+  - vars: {git_command_succeeded: true}
+`,
 				"lycaon/internal/layeredfs/privategit/causes.go": `package privategit
 
 type KeepCause string
@@ -56,7 +63,11 @@ func (Prepared) keepFacts(cause privategit.KeepCause, kind privategit.EntryKind)
 }
 `,
 			})
-			invariantstest.Expect(t, invariants.Evaluate(corpus, rule), tc.want, 0)
+			result := invariants.Evaluate(corpus, rule)
+			invariantstest.Expect(t, result, tc.want, 0)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "internal/layeredfs/privategit/causes.go", 6, "CauseNew")
+			}
 		})
 	}
 }

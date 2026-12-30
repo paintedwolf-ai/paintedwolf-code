@@ -3,13 +3,13 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,15 +28,20 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if _, declared := result.DeclaredStatus(); !declared {
 		result = undeclaredStatusResult(result)
 	}
-	prepared, err := q.Branches.prepareCompletion(ctx, claimed, result)
+	jobComplete := result.Status != string(api.WorkerSummaryStatusNeedsDecision)
+	prepared, err := q.Branches.prepareCompletion(ctx, claimed, jobComplete)
 	if err != nil {
 		return false, err
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
+	if jobComplete {
+		saved := checkpointID != "" || overlayPath != "" || task.WorkspaceOverlayPath != ""
+		result.ChangeReport = prepared.changes.report(result.ChangeReport, saved)
+	}
 	jobID := claimed.ID
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
-	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
+	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
 	}
@@ -79,16 +84,27 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
+	task, err := q.Branches.settlementTask(ctx, claimed)
+	if err != nil {
+		return false, err
+	}
+	kept := keptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
+	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
+	if !missing {
+		kept = q.Branches.keepChanges(ctx, task, true)
+	}
+	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
-	task := claimed
-	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
-			loaded.ClaimToken = claimed.ClaimToken
-			task = loaded
+	if notice := kept.recoveryNotice(); notice != "" {
+		if missing {
+			msg, failure = notice, kept.notice
+		} else {
+			msg = strings.TrimSpace(msg + "\n\n" + notice)
+			failure.Message = strings.TrimSpace(failure.Message + "\n\n" + notice)
 		}
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
+	report := kept.changes.report(nil, kept.checkpointID != "")
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
 	if err != nil {
 		return false, err
@@ -96,7 +112,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !won {
 		return false, nil
 	}
-	if task != nil && kept == "" {
+	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
@@ -117,7 +133,7 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	}
 	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
 	if outage {
-		spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
+		spent, _, err := q.reads.AttemptsSpent(ctx, claimed.ID)
 		if err != nil {
 			return false, err
 		}
@@ -129,16 +145,8 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	}
 	q.changes.byID(ctx, claimed.ID)
 	q.NotifyRunnable()
+	q.notifyHeldByPause(ctx, claimed.ID)
 	return true, nil
-}
-
-func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
-	report, acceptedAt, err := latestAcceptedReport(ctx, q.store.queries, jobID)
-	if err != nil {
-		return 0, false, err
-	}
-	spent, err := q.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
-	return int(spent), report != nil, err
 }
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
@@ -158,7 +166,7 @@ func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (b
 // ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
 func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
+	tx, err := q.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -195,26 +203,17 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	}
 	if len(jobIDs) > 0 {
 		q.NotifyRunnable()
+		for _, jobID := range jobIDs {
+			q.notifyHeldByPause(ctx, jobID)
+		}
 	}
 	return len(jobIDs), nil
-}
-
-// hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything, and whether the view could answer.
-func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (bool, bool) {
-	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false, false
-	}
-	paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
-	if !handled {
-		return false, false
-	}
-	return err != nil || len(paths) > 0, true
 }
 
 func (q *SQLQueue) evaluateRoundCriteria(
 	ctx context.Context,
 	task *api.WorkerTask,
+	changes RoundChanges,
 	jobComplete bool,
 	summary string,
 	report *api.WorkerChangeReport,
@@ -228,22 +227,13 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	if eval == nil {
 		return ""
 	}
-	roots := q.Branches.rootRefs(ctx, task)
-	var diverged []string
-	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled && err == nil {
-			diverged = paths
-		} else {
-			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.
-		}
-	}
 	projectDir := strings.TrimSpace(task.WorkspacePath)
 	if projectDir == "" {
-		if refs := roots; len(refs) > 0 {
+		if refs := q.Branches.rootRefs(ctx, task); len(refs) > 0 {
 			projectDir = strings.TrimSpace(refs[0].Path)
 		}
 	}
-	return eval(ctx, task, projectDir, jobComplete, summary, diverged, report)
+	return eval(ctx, task, projectDir, jobComplete, summary, changes, report)
 }
 
 func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {
@@ -256,4 +246,10 @@ func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) 
 	if onSettled != nil {
 		onSettled(ctx, task.ParentSessionID)
 	}
+}
+
+// MarkOutcomeDelivered records that a settled round's outcome reached its
+// coordinator.
+func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
+	return q.store.MarkOutcomeDelivered(ctx, jobID)
 }

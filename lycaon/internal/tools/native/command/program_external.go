@@ -22,14 +22,17 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // ExternalStages launches literal argv under the admitted boundary.
 type ExternalStages struct {
+	Boundary        *sandbox.Boundary
 	ToolContext     tools.ToolContext
 	Cwd             projectpaths.Resolved
 	BaseEnvironment []string
@@ -38,8 +41,6 @@ type ExternalStages struct {
 	// window observes the source changes of the program this launch belongs to.
 	window *programWindow
 }
-
-var _ commandprogram.ExternalLauncher = ExternalStages{}
 
 // Launch runs argv (after an optional "external --") with the request's
 // streams and settles with the process's actual status.
@@ -60,13 +61,13 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	policyTargets := []agentpolicy.Target{{RootID: rootID, Path: cwd, Mutation: true}}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged)), err
+		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged))
 	}
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid)), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid))
 	}
 	commandLine := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
 	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, nil, commandLine, "command", true)
@@ -74,7 +75,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied))
 	}
 	defer bound.close(context.WithoutCancel(ctx))
 	boundary := confine.BoundaryOf(bound.confinement)
@@ -89,7 +90,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": toolcontract.ExternalLaunchForm(), "reason": err.Error(), "expected": "an environment without host-reserved keys"})
+		return refusedResult(policycode.CommandOperandInvalid), errors.Join(err, projectpaths.RefuseOperandEarly(toolcontract.ExternalLaunchForm(), "", argv[0], "an environment without host-reserved keys"))
 	}
 	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
 		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
@@ -99,27 +100,35 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), true
 	opts.Child = confine.ProcessAttributes{Limits: childLimits(request.Process.Limits), IgnoreHangup: request.Process.IgnoreHangup}
 	if streams.Input != nil && !commandprogram.IsNullInput(streams.Input) {
-		opts.Stdin = &lycexec.StdinSpec{Reader: streams.Input}
+		stdin := streams.Input
+		if osInput, ok := streams.Input.(commandprogram.OSFileInput); ok {
+			file, err := osInput.MaterializeOSFile()
+			if err != nil {
+				return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed))
+			}
+			stdin = file
+		}
+		opts.Stdin = &lycexec.StdinSpec{Reader: stdin}
 	}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged)), err
+		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged))
 	}
 	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied))
 	}
-	launchArgv, cleanupProcSubst, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
+	launchArgv, cleanupArgv, refused, err := l.launchArgv(ctx, tctx, fields)
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+		return refused, err
 	}
-	defer cleanupProcSubst()
+	defer cleanupArgv()
 	if _, err := tools.SaveLaunchDrafts(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed)), err
+		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed))
 	}
 	release, err := l.window.enter(ctx, tctx, boundary)
 	if err != nil {
@@ -154,19 +163,20 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	unblock, blockErr := async.ObserveWait(func() (func(), error) { return request.Wait.Process(ctx) })
 	if blockErr != nil {
 		async.Kill()
-		_, _ = async.Wait()
-		detach()
-		return ownerFailure(blockErr), blockErr
-	}
-	defer unblock()
-	select {
-	case <-async.Done():
-	case <-ctx.Done():
-		async.Kill()
+	} else {
+		defer unblock()
+		select {
+		case <-async.Done():
+		case <-ctx.Done():
+			async.Kill()
+		}
 	}
 	run, waitErr := async.Wait()
 	detach()
 	l.settleStageConfine(ctx, tctx, bound, boundary, report, settleJob, commandLine, launchArgv, request.Environment, run)
+	if blockErr != nil {
+		return ownerFailure(blockErr), blockErr
+	}
 	if run != nil && len(run.Stages) == 1 {
 		request.Process.Times.Add(run.Stages[0].UserTime, run.Stages[0].SystemTime)
 	}
@@ -206,13 +216,13 @@ func (l ExternalStages) startFailure(ctx context.Context, err error, program str
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
 	}
 	if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
-		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope)), reject
+		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope))
 	}
 	if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
 		_, _ = fmt.Fprintf(stderr, "bash: %s: command not found\n", program)
 		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
-	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}), err
+	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone})
 }
 
 // Installed reports whether the confined launch would find name: the same
@@ -252,6 +262,22 @@ func externalFields(argv commandprogram.Fields) commandprogram.Fields {
 		return argv[2:]
 	}
 	return argv
+}
+
+// launchArgv gives every argument the path the process opens: a FIFO for a
+// process substitution, a staged copy for a retained version.
+func (l ExternalStages) launchArgv(ctx context.Context, tctx tools.ToolContext, fields commandprogram.Fields) ([]string, func(), toolcontract.ProducerResult, error) {
+	argv, closeFIFOs, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
+	if err != nil {
+		return nil, nil, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+	}
+	argv, removeVersions, err := sourcerelations.StageExternalVersionArgs(ctx, l.Boundary, tctx, argv)
+	if err != nil {
+		closeFIFOs()
+		result, cause := externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable))
+		return nil, nil, result, cause
+	}
+	return argv, func() { removeVersions(); closeFIFOs() }, toolcontract.ProducerResult{}, nil
 }
 
 // materializeExternalArgv creates one FIFO per distinct ProcessSubstitution
@@ -325,15 +351,15 @@ func nonNilWriter(w io.Writer) io.Writer {
 	return w
 }
 
-func externalLaunchFailure(err error, fallback toolcontract.ProducerResult) toolcontract.ProducerResult {
+func externalLaunchFailure(err error, fallback toolcontract.ProducerResult) (toolcontract.ProducerResult, error) {
 	var socketErr *confine.SocketResolveError
 	if errors.As(err, &socketErr) {
-		return refusedResult(capabilityrequest.SocketResolveReject(socketErr).Code)
+		err = capabilityrequest.SocketResolveReject(socketErr)
 	}
 	if rejection := toolrejection.AsToolReject(err); rejection != nil {
-		return refusedResult(rejection.Code)
+		return refusedResult(rejection.Code), err
 	}
-	return fallback
+	return fallback, err
 }
 
 func refusedResult(code policycode.Code) toolcontract.ProducerResult {

@@ -12,6 +12,9 @@ var recordedNames = []struct {
 	fields    []string
 }{
 	{"internal/layeredfs", "QualifiedPath", []string{"Rel"}},
+	{"internal/worker", "promoteMutation", []string{"path"}},
+	{"internal/repochange", "WorktreeChange", []string{"Path"}},
+	{"internal/coordinationrecords", "OverlayPathEntry", []string{"Path"}},
 	{"internal/sandbox", "SurveyEntry", []string{"Rel"}},
 	{"internal/sourcecatalog", "Entry", []string{"Path", "Parent"}},
 	{"internal/sourcefeed", "Change", []string{"Path", "FromPath"}},
@@ -34,6 +37,7 @@ func recordedNameAnchors() []invariants.Anchor {
 
 var workerPaths = []invariants.Invariant{{
 	Name:    "worker-paths-keep-their-spelling",
+	Claim:   "Recorded paths keep their exact spelling because trimming a name can select a different file.",
 	Anchors: recordedNameAnchors(),
 	Check: func(r *invariants.Run) {
 		fields := make(map[types.Object]bool)
@@ -53,7 +57,7 @@ var workerPaths = []invariants.Invariant{{
 				fields[field] = true
 			}
 		}
-		var trims []invariants.Identity
+		trims := []invariants.Identity{{Pkg: "github.com/lycaon/lycaon/pkg/pathglob", Name: "NormalizeRel"}}
 		for _, name := range []string{"TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimFunc", "TrimLeftFunc", "TrimRightFunc"} {
 			trims = append(trims, invariants.Identity{Pkg: "strings", Name: name})
 		}
@@ -70,7 +74,7 @@ var workerPaths = []invariants.Invariant{{
 					}
 					sel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
 					if ok && fields[group.Info.Uses[sel.Sel]] {
-						r.ReportAt(sel.Pos(), "trimming a recorded name can select a different file")
+						r.ReportAt(sel.Pos(), file.Site(sel.Pos())+":"+sel.Sel.Name, "trimming a recorded name can select a different file")
 					}
 				}, trims...)
 			}

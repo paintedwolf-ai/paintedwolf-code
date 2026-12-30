@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // Non-test Python scripts under scripts/ must consume closeout observations
@@ -18,13 +19,11 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 	apiPkg := r.TypedPackage("internal/api")
 	dtoObj := apiPkg.Types.Scope().Lookup("harnessPendingDTO")
 	if dtoObj == nil {
-		r.Report("internal/api.harnessPendingDTO not found")
-		return
+		r.Fatalf("internal/api.harnessPendingDTO is not in the typed package")
 	}
 	st, ok := dtoObj.Type().Underlying().(*types.Struct)
 	if !ok {
-		r.Report("internal/api.harnessPendingDTO is not a struct")
-		return
+		r.Fatalf("internal/api.harnessPendingDTO is not a struct")
 	}
 	typedJSONField := ""
 	for i := range st.NumFields() {
@@ -40,7 +39,7 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 		}
 	}
 	if typedJSONField == "" {
-		r.Report("internal/api.harnessPendingDTO is missing CloseoutObservations json field")
+		r.ReportAt(dtoObj.Pos(), "harnessPendingDTO", "internal/api.harnessPendingDTO is missing CloseoutObservations json field")
 		return
 	}
 
@@ -63,6 +62,9 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
 		fileHasTypedReader := false
+		site := func(n *gotreesitter.Node, name string) snib.InputSite {
+			return snib.InputSite{File: rel, Line: int(n.StartPoint().Row) + 1, Key: rel + ":" + name}
+		}
 		var walk func(*gotreesitter.Node)
 		walk = func(n *gotreesitter.Node) {
 			if n == nil {
@@ -70,16 +72,16 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 			}
 			switch n.Type(lang) {
 			case "identifier":
-				if n.Text(src) == "_extract_source_checks_from_pending" && !r.Exempt(rel+":_extract_source_checks_from_pending") {
-					r.Report("%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
+				if n.Text(src) == "_extract_source_checks_from_pending" {
+					r.ReportInput(site(n, "_extract_source_checks_from_pending"), "%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
 				}
 			case "string":
 				lit := unquotePythonString(n.Text(src))
 				if lit == typedJSONField {
 					fileHasTypedReader = true
 				}
-				if forbiddenStrings[lit] && !r.Exempt(rel+":"+lit) {
-					r.Report("%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
+				if forbiddenStrings[lit] {
+					r.ReportInput(site(n, lit), "%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
 				}
 			}
 			for i := 0; i < n.NamedChildCount(); i++ {

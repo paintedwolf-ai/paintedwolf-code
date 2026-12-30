@@ -169,7 +169,7 @@ func TestGetWorkflowRunReport_ArtifactsFromOverlay(t *testing.T) {
 		Lookup:       lookup,
 		Records:      visual.NewRecords(h.SqlDB, eventoutbox.New(h.SqlDB, nil), visual.ArtifactProjection{}),
 	})
-	h.RestartWithVisualStore(hot)
+	h.RestartWithVisualStore(t, hot)
 
 	run := h.SeedSecuritySurveyRun(t, "run_report_arts_001")
 	h.SeedRunReport(t, run)
@@ -202,7 +202,7 @@ func TestGetWorkflowRunReport_ArtifactsFromOverlay(t *testing.T) {
 		Lookup:       lookup,
 		Records:      visual.NewRecords(h.SqlDB, eventoutbox.New(h.SqlDB, nil), visual.ArtifactProjection{}),
 	})
-	h.RestartWithVisualStore(cold)
+	h.RestartWithVisualStore(t, cold)
 
 	input, ok, err := h.Srv.Admin.Workflow.Reports.BuildRunReportInput(t.Context(), run.ID)
 	testutil.FailErr(t, "buildRunReportInput", err)

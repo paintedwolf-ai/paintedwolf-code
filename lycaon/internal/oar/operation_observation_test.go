@@ -58,11 +58,11 @@ func TestNativeOperationObservationKeepsTheRealTool(t *testing.T) {
 // This qualifies bundled rule selection and copy against bound operation facts.
 // The metadata owner and connected command runtime qualify their effects apart.
 func TestNativeChmodBundledPoliciesKeepActualToolAttribution(t *testing.T) {
-	testNativeMetadataPolicies(t, "chmod", []string{"CHMOD_BULK_DENIED", "CHMOD_MODE_DENIED", "CHMOD_NOT_FOUND", "CHMOD_PATH_DENIED", "CHMOD_SPECIAL_BIT_DENIED", "CHMOD_SYMLINK_ESCAPE"}, true)
+	testNativeMetadataPolicies(t, "chmod", []string{"CHMOD_MODE_DENIED", "CHMOD_NOT_FOUND", "CHMOD_PATH_DENIED", "CHMOD_SPECIAL_BIT_DENIED", "CHMOD_SYMLINK_ESCAPE"}, true)
 }
 
 func TestNativeChownBundledPoliciesKeepNumericIdentityContract(t *testing.T) {
-	testNativeMetadataPolicies(t, "chown", []string{"CHOWN_GROUP_UNKNOWN", "CHOWN_USER_UNKNOWN", "CHOWN_RECURSIVE_DENIED", "CHOWN_BULK_DENIED", "CHOWN_NOT_FOUND", "CHOWN_PATH_DENIED", "CHOWN_ROOT_DENIED", "CHOWN_SYMLINK_ESCAPE", "CHOWN_TARGET_DENIED", "CHOWN_UNSUPPORTED"}, true)
+	testNativeMetadataPolicies(t, "chown", []string{"CHOWN_GROUP_UNKNOWN", "CHOWN_USER_UNKNOWN", "CHOWN_NOT_FOUND", "CHOWN_PATH_DENIED", "CHOWN_ROOT_DENIED", "CHOWN_SYMLINK_ESCAPE", "CHOWN_TARGET_DENIED", "CHOWN_UNSUPPORTED"}, true)
 }
 
 func testNativeMetadataPolicies(t *testing.T, operationName string, codes []string, nativeEligible bool) {
@@ -94,7 +94,7 @@ func testNativeMetadataPolicies(t *testing.T, operationName string, codes []stri
 					gc.ObserveToolCall(operationName, map[string]any{"paths": []string{"input"}, "mode": "0644"})
 				}
 				gc.ObservedRejectCode, _ = policycode.Resolve(code)
-				gc.PutRejectData(code, map[string]any{"path": "input", "mode": "0644", "requested": 9, "max_paths": 8, "bulk_denied": true, "mode_denied": true, "chmod_allowed_modes": []string{"0600", "0644"}, "ownership_uid": 1001, "ownership_gid": 1001, "ownership_target": "1002"})
+				gc.PutRejectData(code, map[string]any{"path": "input", "mode": "0644", "mode_denied": true, "chmod_allowed_modes": []string{"0600", "0644"}, "ownership_uid": 1001, "ownership_gid": 1001, "ownership_target": "1002"})
 				result, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 				testutil.FailErr(t, "evaluate bundled metadata policy", err)
 				if native && !nativeEligible {

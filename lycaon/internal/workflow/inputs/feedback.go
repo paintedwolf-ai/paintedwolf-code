@@ -236,11 +236,13 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if fb.RejectsAnswer(cleaned) {
 		m.NotifyResolved(ctx, sessionID, runID, phaseID, answer)
 		if ctrl := manifest.Controls.OnDecisionReject; ctrl != nil {
+			// The answer is stored, so it holds for the run as it is by now.
+			ctx = runstate.WithoutExpectedRevision(ctx)
 			if ctrl.Cancel {
-				return m.Controls.Cancel(runstate.WithExpectedRevision(ctx, stamped.Revision), runID, "decision_rejected")
+				return m.Controls.Cancel(ctx, runID, "decision_rejected")
 			}
 			if ctrl.Pause {
-				return m.Controls.Pause(runstate.WithExpectedRevision(ctx, stamped.Revision), runID, "decision_rejected")
+				return m.Controls.Pause(ctx, runID, "decision_rejected")
 			}
 		}
 		m.wakeResolved(ctx, stamped)

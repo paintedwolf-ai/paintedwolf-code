@@ -22,6 +22,12 @@ type WordExpander struct {
 	memory        *toolcontract.ProgramMemory
 	limits        expansionLimits
 
+	*expansionAccounting
+}
+
+// Every directory frame draws from the same program limits, including
+// concurrent pipeline stages with independent wildcard views.
+type expansionAccounting struct {
 	mu          sync.Mutex
 	live        int64
 	globMu      sync.Mutex
@@ -51,10 +57,13 @@ func NewWordExpander(ports ExpanderPorts) (*WordExpander, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &WordExpander{substitutions: ports.Substitutions, files: ports.Files, memory: ports.Memory, limits: limits}, nil
+	return &WordExpander{substitutions: ports.Substitutions, files: ports.Files, memory: ports.Memory, limits: limits, expansionAccounting: &expansionAccounting{}}, nil
 }
 
 func (e *WordExpander) ExpandFields(ctx context.Context, scope ExpansionScope, word commandsurface.DeferredWord) (Fields, error) {
+	if fields, ok, err := e.fastLiteralField(ctx, word); ok || err != nil {
+		return fields, err
+	}
 	run, err := e.begin(ctx, scope, word, modeFields)
 	if err != nil {
 		return nil, err
@@ -235,4 +244,40 @@ func (r *expansionRun) close() {
 	r.expander.mu.Lock()
 	r.expander.live -= r.charged
 	r.expander.mu.Unlock()
+}
+
+// fastLiteralField handles a single plain literal word (no tilde, quotes,
+// globs, braces, or secret tokens) without allocating an expansionRun.
+func (e *WordExpander) fastLiteralField(ctx context.Context, word commandsurface.DeferredWord) (Fields, bool, error) {
+	if e == nil || len(word.Parts) != 1 {
+		return nil, false, nil
+	}
+	part, ok := word.Parts[0].(commandsurface.LiteralPart)
+	if !ok || len(part.Value) == 0 || part.Value[0] == '~' {
+		return nil, false, nil
+	}
+	text := part.Value
+	need := int64(len(text))
+	if need > e.limits.argumentBytes || need > e.limits.argvBytes || e.limits.fields < 1 {
+		return nil, false, nil
+	}
+	if strings.ContainsAny(text, "\\\"'*?[{}]") || toolcontract.SecretReferenceTokenPattern.MatchString(text) {
+		return nil, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, true, err
+	}
+	charge := need + pieceBytes
+	e.mu.Lock()
+	withinLocal := charge <= e.limits.memory-e.live
+	e.mu.Unlock()
+	if !withinLocal {
+		return nil, false, nil
+	}
+	if e.memory != nil {
+		if err := e.memory.CheckWorking(ctx, charge); err != nil {
+			return nil, true, err
+		}
+	}
+	return Fields{{Value: text, Span: word.Span}}, true, nil
 }

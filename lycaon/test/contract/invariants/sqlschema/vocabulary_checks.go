@@ -3,15 +3,14 @@ package sqlschema
 import (
 	"go/ast"
 	"go/constant"
-	"go/token"
 	"go/types"
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // valuesSource marks a schema value list whose vocabulary is a Go string type:
@@ -27,46 +26,48 @@ var valuesSource = regexp.MustCompile(`--\s*values:(\S+)\.(\w+)[ \t]*\n\s*((?:'[
 // constants that type declares.
 func enumColumnsMatchGo(r *invariants.Run) {
 	text := r.Text(invariants.SchemaPath)
-	marks := valuesSource.FindAllStringSubmatch(text, -1)
-	if len(marks) == 0 {
-		r.Report("%s marks no value list with its Go vocabulary", invariants.SchemaPath)
-	}
+	marks := valuesSource.FindAllStringSubmatchIndex(text, -1)
+	r.Expect(len(marks), "schema value lists marked with their Go vocabulary")
 	for _, m := range marks {
-		dir, name := m[1], m[2]
-		var listed []string
-		for _, literal := range strings.Split(m[3], ",") {
-			listed = append(listed, strings.Trim(strings.TrimSpace(literal), "'"))
+		name := text[m[2]:m[3]] + "." + text[m[4]:m[5]]
+		listed := snib.Side{Name: "schema list values:" + name}
+		for _, q := range quotedValue.FindAllStringSubmatchIndex(text[m[6]:m[7]], -1) {
+			at := m[6] + q[2]
+			listed.Items = append(listed.Items, snib.InputItem(invariants.TextSite(invariants.SchemaPath, text, at, text[at:m[6]+q[3]])))
 		}
-		declared := stringConstants(r, dir, name)
+		declared := stringConstants(r, text[m[2]:m[3]], text[m[4]:m[5]])
 		if len(declared) == 0 {
-			r.Report("values:%s.%s names no string type with constants", dir, name)
+			r.ReportInput(invariants.TextSite(invariants.SchemaPath, text, m[0], name), "values:%s names no string type with constants", name)
 			continue
 		}
-		r.Diff("values:"+dir+"."+name, declared, listed)
+		r.Agree(snib.Side{Name: name, Items: declared}, listed)
 	}
 }
 
-// stringConstants returns the sorted non-empty values of the constants of the
-// named string type declared in the package at dir. An empty constant names
-// an unset field, not a stored value.
-func stringConstants(r *invariants.Run, dir, name string) []string {
+var quotedValue = regexp.MustCompile(`'([^']*)'`)
+
+// stringConstants returns the non-empty values of the constants of the named
+// string type declared in the package at dir. An empty constant names an
+// unset field, not a stored value.
+func stringConstants(r *invariants.Run, dir, name string) []snib.Item {
 	pkg := r.TypedPackage(dir)
-	named, ok := pkg.Types.Scope().Lookup(name).(*types.TypeName)
+	scope := pkg.Types.Scope()
+	named, ok := scope.Lookup(name).(*types.TypeName)
 	if !ok {
 		return nil
 	}
-	var out []string
-	scope := pkg.Types.Scope()
+	seen := map[string]bool{}
+	var out []snib.Item
 	for _, ident := range scope.Names() {
 		c, ok := scope.Lookup(ident).(*types.Const)
 		if !ok || !types.Identical(c.Type(), named.Type()) || c.Val().Kind() != constant.String {
 			continue
 		}
-		if value := constant.StringVal(c.Val()); value != "" && !slices.Contains(out, value) {
-			out = append(out, value)
+		if value := constant.StringVal(c.Val()); value != "" && !seen[value] {
+			seen[value] = true
+			out = append(out, snib.GoItem(value, c.Pos()))
 		}
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -80,7 +81,13 @@ var (
 // Check literal IN lists in SQL and Go source. Frozen migrations retain
 // their original lists and the empty string denotes an unset column.
 func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
-	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath), true)
+	const message = "compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region"
+	sqlFile := func(rel, text string, allowMarked bool) {
+		for _, list := range literalLists(text, allowMarked) {
+			r.ReportInput(invariants.TextSite(rel, text, list.offset, rel+":"+list.column), message, list.column, strings.Join(list.values, ", "))
+		}
+	}
+	sqlFile(invariants.SchemaPath, r.Text(invariants.SchemaPath), true)
 	for _, f := range r.Tree("lycaon", ".sql") {
 		root, _, _ := strings.Cut(f.Rel, "/")
 		if !slices.Contains(invariants.Source, root) {
@@ -88,46 +95,65 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 		}
 		rel := path.Join("lycaon", f.Rel)
 		if rel != invariants.SchemaPath && !strings.Contains(rel, "/migrations/") {
-			reportLiteralLists(r, rel, f.Text(), false)
+			sqlFile(rel, f.Text(), false)
 		}
 	}
 	statements := func(f *invariants.GoFile) bool {
 		return !f.IsTest && !strings.HasSuffix(f.Rel, ".sql.go") && !strings.Contains(f.Rel, "/migrations/")
 	}
 	for _, f := range r.GoFiles(statements, invariants.Source...) {
-		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if text, err := strconv.Unquote(lit.Value); err == nil {
-					reportLiteralLists(r, f.Site(lit.Pos()), text, false)
-				}
+		invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, text string) {
+			for _, list := range literalLists(text, false) {
+				r.ReportAt(lit.Pos(), f.Site(lit.Pos())+":"+list.column, message, list.column, strings.Join(list.values, ", "))
 			}
-			return true
 		})
 	}
 }
 
-func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool) {
-	text := codegenRegion.ReplaceAllString(sql, "")
+// literalList is one IN list whose values are written out in place.
+type literalList struct {
+	column string
+	values []string
+	offset int
+}
+
+func literalLists(sql string, allowMarked bool) []literalList {
+	text := blankMatches(codegenRegion, sql)
 	if allowMarked {
-		text = markedList.ReplaceAllString(text, "")
+		text = blankMatches(markedList, text)
 	}
-	text = stripSQLLineComments(text)
-	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
+	text = blankSQLLineComments(text)
+	var out []literalList
+	for _, m := range columnList.FindAllStringSubmatchIndex(text, -1) {
 		var declared []string
-		for _, literal := range strings.Split(m[2], ",") {
-			if value := strings.Trim(strings.TrimSpace(literal), "'"); value != "" {
-				declared = append(declared, value)
+		for _, literal := range quotedValue.FindAllStringSubmatch(text[m[4]:m[5]], -1) {
+			if literal[1] != "" {
+				declared = append(declared, literal[1])
 			}
 		}
 		if len(declared) > 0 && !slices.ContainsFunc(declared, func(v string) bool { return !vocabularyID.MatchString(v) }) {
-			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
+			out = append(out, literalList{text[m[2]:m[3]], declared, m[2]})
 		}
 	}
+	return out
 }
 
-// stripSQLLineComments removes SQL -- line comments outside single-quoted
+// blankMatches replaces each match with spaces so offsets still locate the
+// source text.
+func blankMatches(re *regexp.Regexp, text string) string {
+	return re.ReplaceAllStringFunc(text, func(match string) string {
+		return strings.Map(func(c rune) rune {
+			if c == '\n' {
+				return c
+			}
+			return ' '
+		}, match)
+	})
+}
+
+// blankSQLLineComments blanks SQL -- line comments outside single-quoted
 // literals, double-quoted identifiers, and /* ... */ block comments.
-func stripSQLLineComments(sql string) string {
+func blankSQLLineComments(sql string) string {
 	var out strings.Builder
 	out.Grow(len(sql))
 	for i := 0; i < len(sql); {
@@ -168,8 +194,8 @@ func stripSQLLineComments(sql string) string {
 			i++
 		case '-':
 			if i+1 < len(sql) && sql[i+1] == '-' {
-				i += 2
 				for i < len(sql) && sql[i] != '\n' {
+					out.WriteByte(' ')
 					i++
 				}
 				continue

@@ -19,6 +19,7 @@ import (
 // Jobs reads worker jobs.
 type Jobs interface {
 	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 // Decisions reads a child session's pending decision.
@@ -77,7 +78,7 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 		return *s.LatestChangedSettled, true
 	}
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if s.Rounds[i].SettledAt != "" && s.Rounds[i].CheckpointID != "" && s.Rounds[i].ResultID != "" {
+		if s.Rounds[i].SettledAt != "" && s.Rounds[i].FileResult && s.Rounds[i].ResultID != "" {
 			return s.Rounds[i], true
 		}
 	}
@@ -119,7 +120,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" {
 			f.UnaccountedComplete = true
 		}
-		if round.CheckpointID != "" {
+		if round.FileResult {
 			switch d.ChangeState {
 			case "":
 				f.OpenChanges = true
@@ -319,9 +320,7 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 	if found {
 		switch job.Status {
 		case api.WorkerStatusHeld:
-			// A job suspended on its decision is held too; it waits on the
-			// coordinator's answer, not on a prerequisite.
-			out.Held = !out.DecisionPending
+			out.Hold(workerstate.HoldReason(job.HoldReason))
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
 			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.Get, job)

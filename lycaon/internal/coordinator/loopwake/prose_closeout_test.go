@@ -50,7 +50,7 @@ func TestHostWakeCommittedProseKeepsWorkflowObligations(t *testing.T) {
 
 func TestExplicitPhaseEntryPromptAfterCommittedAnswer(t *testing.T) {
 	active := api.WorkflowRun{ID: "run", CurrentPhase: "review", Revision: 8, Status: api.WorkflowRunStatusRunning}
-	entry := &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, Revision: active.Revision}
+	entry := &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, EntryID: active.Revision}
 	for _, tc := range []struct {
 		name   string
 		change func(*api.WorkflowRun)

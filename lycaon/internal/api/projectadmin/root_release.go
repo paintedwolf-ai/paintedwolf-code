@@ -42,29 +42,22 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	}
 	// Scans belong to the folder. Stores, watch and snapshots are kept by the
 	// stored path, so another path to the same folder holds its own.
-	retireErr := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached)
+	retireErr := s.ScanCadence.RetireRoot(ctx, path, s.rootAttached)
 	if project.HasPath(projects, path) {
 		return retireErr
 	}
 	// Releasing the stores first waits out any catalog call that opened the
 	// watch while the root was attached; closing the watch then covers it.
 	releaseErr := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path)
-	repochange.CloseRoot(path)
+	repochange.ReleaseRoot(path)
 	if releaseErr != nil || s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {
 		return errors.Join(retireErr, releaseErr)
 	}
 	return errors.Join(retireErr, s.sourceWorkspace.SourceLedger.Snapshots.ReleaseRoots(ctx, []sourcesnapshot.Root{{Path: path}}))
 }
 
-// rootStillAttached keeps the scans of a folder while an unresolved root may be
-// that folder. Promotion recovery asks too, and must not stop the start for it.
-func (s *Roots) rootStillAttached(ctx context.Context, root string) (bool, error) {
-	attached, err := project.RootAttached(ctx, s.Registry, root)
-	if errors.Is(err, project.ErrFolderUnknown) {
-		slog.WarnContext(ctx, "scan demand kept: a project root cannot be resolved", "path", root, "err", err)
-		return true, nil
-	}
-	return attached, err
+func (s *Roots) rootAttached(ctx context.Context, root string) (bool, error) {
+	return project.RootAttached(ctx, s.Registry, root)
 }
 
 func rootPathsOf(p *project.Project) []string {

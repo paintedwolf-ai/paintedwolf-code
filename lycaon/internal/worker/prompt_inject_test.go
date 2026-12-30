@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,7 +50,7 @@ func TestWorkerAssignmentComposition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			compose := func(input string) string {
 				t.Helper()
-				got, err := BuildWorkerPrompt(t.Context(), renderer, reader, "session", root, nil, tc.scope, input)
+				got, err := taskbrief.BuildPrompt(t.Context(), renderer, reader, "session", root, nil, tc.scope, input)
 				testutil.FailErr(t, "compose assignment", err)
 				return got
 			}

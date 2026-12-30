@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ModelInfo describes a model exposed by a provider.
@@ -25,14 +24,6 @@ type Provider interface {
 	// Profile reports the provider's transport behavior (tool calling,
 	// streaming, thinking style, discovery).
 	Profile() providerprofile.Profile
-}
-
-// ProviderRegistry registers and resolves model providers.
-type ProviderRegistry interface {
-	Register(p Provider) error
-	Get(id string) (Provider, error)
-	List(ctx context.Context) []api.ProviderMeta
-	Default() Provider
 }
 
 // Catalog is a provider's configured model list: the ModelInfo it reports

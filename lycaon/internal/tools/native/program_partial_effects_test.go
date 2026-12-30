@@ -83,6 +83,7 @@ func TestProgramPartialEffectsSurviveSupervisorLossWithoutReplay(t *testing.T) {
 		expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), memory, args)
 		testutil.FailErr(t, "freeze expanded arguments", err)
 		defer releaseExpanded()
+		testutil.FailErr(t, "reach statement", recorder.ReachNode(t.Context(), programID, node))
 		testutil.FailErr(t, "prepare dynamic child", recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: parentReceiptID, Invocation: child, Definition: definition, ArgumentsReference: "output:expanded-" + node, ExpandedInputs: expanded, Canonical: canonical}))
 		var mode string
 		for _, c := range definition.Facts().Commands {
@@ -101,7 +102,9 @@ func TestProgramPartialEffectsSurviveSupervisorLossWithoutReplay(t *testing.T) {
 	written, err := executor.InvokeNative(t.Context(), frame, surface, memory, programDoorProgress{owner}, observer, writeEffect, tc)
 	testutil.FailErr(t, "invoke actual mutation door", err)
 	journal := written.Producer.Evidence.RecoveryRef
-	testutil.FailErr(t, "settle completed write", recorder.SettleChild(t.Context(), write.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: written.Producer, OwnerInvoked: written.OwnerInvoked, OutputPublishable: written.OutputPublishable, DetailReference: "output:write-result", PublishedRevision: journal}))
+	settlement := written.Outcome().Settlement(written.OwnerInvoked)
+	settlement.DetailReference, settlement.PublishedRevision = "output:write-result", journal
+	testutil.FailErr(t, "settle completed write", recorder.SettleChild(t.Context(), write.Invocation().Identity.ExecutionID, settlement))
 
 	httpArgs := map[string]any{"url": server.URL, "method": "POST"}
 	attempt := prepare(httpDefinition, "http-node", "curl", "curl "+server.URL, httpArgs)

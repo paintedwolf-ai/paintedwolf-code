@@ -23,7 +23,7 @@ func (s *stubWorkflowObligation) Kind() string { return "scan" }
 
 func (s *stubWorkflowObligation) ValidateParams(map[string]any) error { return nil }
 
-func (s *stubWorkflowObligation) OnPhaseEnter(_ context.Context, run *api.WorkflowRun, _ string, _ map[string]any) error {
+func (s *stubWorkflowObligation) OnPhaseEnter(_ context.Context, run *api.WorkflowRun, _ int64, _ string, _ map[string]any) error {
 	if s.onEnter != nil {
 		s.onEnter(run)
 	}

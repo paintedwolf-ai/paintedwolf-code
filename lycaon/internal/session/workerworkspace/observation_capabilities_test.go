@@ -278,7 +278,7 @@ func TestWorkspaceObservesEachLiteralName(t *testing.T) {
 		if !ok || got.Path != q {
 			t.Fatalf("read %q recorded as %q, present %v", name, got.Path.Rel, ok)
 		}
-		svc.RecordUpperWrite("job", "child", trunk, branch, roots, name)
+		svc.RecordUpperWriteWithFacts("job", "child", trunk, branch, roots, facts)
 		if event, found := tracker.LatestObservationForPath(q); !found || event.Layer != layeredfs.LayerPrivate {
 			t.Fatalf("write to %q has layer %q, present %v", name, event.Layer, found)
 		}

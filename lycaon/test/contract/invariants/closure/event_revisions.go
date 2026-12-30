@@ -3,6 +3,7 @@ package closure
 import (
 	"go/ast"
 	"go/types"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -121,7 +122,7 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 					loc = loc[idx:]
 				}
 				if keyArg == nil || !keySetsEntityRevision(pkg, keyArg, nearestFuncBody(stack), funcDecls) {
-					r.Report("%s:%d publishes revisioned topic %q without setting PublishKey.EntityRevision", loc, pos.Line, topic)
+					r.ReportAt(call.Pos(), topic, "publishes revisioned topic %q without setting PublishKey.EntityRevision", topic)
 				}
 				if sel.Sel.Name == "Publish" {
 					if pkg.Types.Path() == "github.com/lycaon/lycaon/internal/events" {
@@ -134,7 +135,7 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 			})
 		}
 	}
-	for _, topic := range sortedKeys(directSites) {
+	for _, topic := range slices.Sorted(maps.Keys(directSites)) {
 		sites := directSites[topic]
 		if len(sites) > 1 || eventsPkgDirect[topic] {
 			r.Report("revisioned topic %q has competing direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, strings.Join(sites, ", "))

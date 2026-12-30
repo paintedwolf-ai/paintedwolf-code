@@ -26,12 +26,12 @@ func TestSymbolProgressRetainsPendingOutlines(t *testing.T) {
 		return hits, projectsource.DeclarationCoverage{}, nil
 	}
 	state := &Progress{}
-	req := Request{Query: "Target", Exact: true, Limit: 200, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
-	for attempt, want := range []int{48, 96, 99} {
+	req := Request{Query: "Target", Exact: true, Limit: MaxLimit, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
+	for attempt, want := range []int{OutlineFileCap, 2 * OutlineFileCap, len(files)} {
 		result, err := Run(t.Context(), p, req, discover)
 		testutil.FailErr(t, "advance symbols", err)
-		if len(result.Symbols) != want || result.Incomplete != (attempt < 2) {
-			t.Fatalf("attempt %d: %d symbols, incomplete=%v", attempt, len(result.Symbols), result.Incomplete)
+		if len(result.Symbols) != want || result.Incomplete() != (attempt < 2) {
+			t.Fatalf("attempt %d: %d symbols, incomplete=%v", attempt, len(result.Symbols), result.Incomplete())
 		}
 	}
 	if calls != 1 {
@@ -45,13 +45,13 @@ func TestSymbolProgressCompleteRefinementReopensAbbreviations(t *testing.T) {
 	req := Request{Query: "cfg", Limit: 2, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
 	first, err := Run(t.Context(), p, req, testDeclarationSearch)
 	testutil.FailErr(t, "interactive symbols", err)
-	if !first.Limited || first.Incomplete {
+	if !first.Limited || first.Incomplete() {
 		t.Fatalf("interactive=%+v", first)
 	}
 	req.Limit = 200
 	second, err := Run(t.Context(), p, req, testDeclarationSearch)
 	testutil.FailErr(t, "complete symbols", err)
-	if len(second.Symbols) != 3 || second.Incomplete || second.Limited {
+	if len(second.Symbols) != 3 || second.Incomplete() || second.Limited {
 		t.Fatalf("complete=%+v", second)
 	}
 }
@@ -64,7 +64,7 @@ func TestSymbolProgressPreservesCoverageReasons(t *testing.T) {
 	}
 	result, err := Run(t.Context(), p, Request{Query: "Target", Progress: state}, discover)
 	testutil.FailErr(t, "coverage search", err)
-	if !result.Incomplete {
+	if !result.Incomplete() {
 		t.Fatal("coverage gap reported complete")
 	}
 	counts := map[projectsource.DeclarationGapReason]int{}
@@ -93,7 +93,7 @@ func TestSymbolProgressCancellationKeepsNominatedFiles(t *testing.T) {
 	req := Request{Query: "Target", Exact: true, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
 	canceled, err := Run(ctx, p, req, discover)
 	testutil.FailErr(t, "canceled search", err)
-	if !canceled.Incomplete || len(canceled.Symbols) != 0 {
+	if !canceled.Incomplete() || len(canceled.Symbols) != 0 {
 		t.Fatalf("canceled=%+v", canceled)
 	}
 	resumed, err := Run(t.Context(), p, req, discover)
@@ -103,7 +103,7 @@ func TestSymbolProgressCancellationKeepsNominatedFiles(t *testing.T) {
 	}
 	done, err := Run(t.Context(), p, req, discover)
 	testutil.FailErr(t, "complete discovery", err)
-	if done.Incomplete || len(done.Symbols) != 1 {
+	if done.Incomplete() || len(done.Symbols) != 1 {
 		t.Fatalf("completion=%+v", done)
 	}
 }
@@ -114,5 +114,33 @@ func TestSymbolProgressBoundsRetainedDeclarationBytes(t *testing.T) {
 	run.saveProgress(state)
 	if len(state.matches) != 0 || len(state.gaps) != 1 || state.gaps[0].Reason != projectsource.DeclarationSymbolBudget {
 		t.Fatalf("retained %d matches; gaps=%+v", len(state.matches), state.gaps)
+	}
+}
+
+func TestDropDeferredFilesPersistsBudgetGap(t *testing.T) {
+	k1 := projectsource.DeclarationFileKey{RootID: "r1", Path: "a.go"}
+	k2 := projectsource.DeclarationFileKey{RootID: "r1", Path: "b.go"}
+	k3 := projectsource.DeclarationFileKey{RootID: "r1", Path: "c.go"}
+	state := &Progress{
+		matches: []Match{
+			{RootID: "r1", Path: "a.go", Name: "A"},
+			{RootID: "r1", Path: "b.go", Name: "B"},
+			{RootID: "r1", Path: "c.go", Name: "C"},
+		},
+		fileDigests: map[projectsource.DeclarationFileKey]string{k1: "d1", k2: "d2", k3: "d3"},
+	}
+	state.DropDeferredFiles(map[projectsource.DeclarationFileKey]bool{k1: true}, 2048)
+	if len(state.matches) != 2 || len(state.fileDigests) != 2 {
+		t.Fatalf("after first drop: matches=%d digests=%d", len(state.matches), len(state.fileDigests))
+	}
+	if len(state.gaps) != 1 || state.gaps[0].Reason != projectsource.DeclarationSymbolBudget || state.gaps[0].Count != 1 || state.gaps[0].Limit != 2048 {
+		t.Fatalf("after first drop: gaps=%+v", state.gaps)
+	}
+	state.DropDeferredFiles(map[projectsource.DeclarationFileKey]bool{k2: true}, 2048)
+	if len(state.matches) != 1 || state.matches[0].Path != "c.go" {
+		t.Fatalf("after second drop: matches=%+v", state.matches)
+	}
+	if len(state.gaps) != 1 || state.gaps[0].Count != 2 || state.gaps[0].Limit != 2048 {
+		t.Fatalf("after second drop: gaps=%+v", state.gaps)
 	}
 }

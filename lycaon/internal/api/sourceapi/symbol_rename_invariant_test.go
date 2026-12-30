@@ -4,13 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/search"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -52,7 +51,7 @@ func TestSymbolExecutorDoesNotServeStaleDeclarationAfterExternalOverwrite(t *tes
 }
 
 func TestSymbolExecutorInvalidatesPendingProgressOnRestoredMtimeSameSizeEdit(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 60)
+	e, p, leg := symbolProgressFixture(t, twoSliceFiles)
 	f0 := filepath.Join(p.Roots[0].Path, "f000.go")
 	origInfo, err := os.Stat(f0)
 	testutil.FailErr(t, "stat original f000.go", err)
@@ -60,9 +59,7 @@ func TestSymbolExecutorInvalidatesPendingProgressOnRestoredMtimeSameSizeEdit(t *
 
 	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "first pending slice", err)
-	if len(first.Hits) != 48 {
-		t.Fatalf("first hits = %d, want 48 pending slice", len(first.Hits))
-	}
+	requirePendingSymbols(t, len(first.Hits), symbolsearch.OutlineFileCap, first.Issues)
 
 	// Preserve size and mtime while the watcher is behind.
 	replacement := []byte("package p\nfunc Others() {}\n")
@@ -79,15 +76,14 @@ func TestSymbolExecutorInvalidatesPendingProgressOnRestoredMtimeSameSizeEdit(t *
 			t.Fatalf("stale pending match survived restored-mtime same-size edit: %+v", hit)
 		}
 	}
-	// Surgical invalidation drops & re-outlines only f000.go while preserving
-	// the 47 clean matches from slice 1 and finishing the remaining 12 files.
-	if len(second.Hits) != 59 || len(second.Issues) != 0 {
-		t.Fatalf("second = %d hits, issues=%+v; want 59 fresh hits and 0 issues", len(second.Hits), second.Issues)
+	// Only f000.go needs a fresh outline before the remaining files.
+	if len(second.Hits) != twoSliceFiles-1 || len(second.Issues) != 0 {
+		t.Fatalf("second = %d hits, issues=%+v; want %d fresh hits and 0 issues", len(second.Hits), second.Issues, twoSliceFiles-1)
 	}
 }
 
 func TestSymbolExecutorInvalidatesEditBetweenOutlineExtractionAndRetention(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 60)
+	e, p, leg := symbolProgressFixture(t, twoSliceFiles)
 	f0 := filepath.Join(p.Roots[0].Path, "f000.go")
 	origInfo, err := os.Stat(f0)
 	testutil.FailErr(t, "stat original f000.go", err)
@@ -113,10 +109,7 @@ func TestSymbolExecutorInvalidatesEditBetweenOutlineExtractionAndRetention(t *te
 	if !mutated {
 		t.Fatal("expected beforeRetain hook to fire")
 	}
-	// First response explicitly declares pending/incomplete freshness.
-	if len(first.Hits) != 48 || len(first.Issues) == 0 {
-		t.Fatalf("first = %d hits, issues=%+v; want 48 hits with explicit incomplete issue", len(first.Hits), first.Issues)
-	}
+	requirePendingSymbols(t, len(first.Hits), symbolsearch.OutlineFileCap, first.Issues)
 
 	// Next call must NOT reuse the stale f000.go declaration extracted before
 	// the edit, even though the file was edited before retention and has the
@@ -128,16 +121,16 @@ func TestSymbolExecutorInvalidatesEditBetweenOutlineExtractionAndRetention(t *te
 			t.Fatalf("stale match adopted newer version between outline extraction and retention: %+v", hit)
 		}
 	}
-	if len(second.Hits) != 59 || len(second.Issues) != 0 {
-		t.Fatalf("second = %d hits, issues=%+v; want 59 fresh hits and 0 issues", len(second.Hits), second.Issues)
+	if len(second.Hits) != twoSliceFiles-1 || len(second.Issues) != 0 {
+		t.Fatalf("second = %d hits, issues=%+v; want %d fresh hits and 0 issues", len(second.Hits), second.Issues, twoSliceFiles-1)
 	}
 }
 
+// A second full slice still leaves work for a third request.
+const threeSliceFiles = 2*symbolsearch.OutlineFileCap + max(1, symbolsearch.OutlineFileCap/2)
+
 func TestSymbolExecutorContinuesAcrossThreeSlicesWithBoundedRevalidation(t *testing.T) {
-	// 120 distinct matching files with Cap=200 spans 3 slices (48 + 48 + 24),
-	// proving eventual continuation never resets or alternates when >48 files
-	// contribute retained matches, while keeping reread bytes bounded.
-	e, _, leg := symbolProgressFixture(t, 120)
+	e, _, leg := symbolProgressFixture(t, threeSliceFiles)
 	var revalFiles []int
 	var revalBytes []int64
 	e.onRevalidated = func(files int, bytes int64) {
@@ -147,61 +140,64 @@ func TestSymbolExecutorContinuesAcrossThreeSlicesWithBoundedRevalidation(t *test
 
 	s1, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "slice 1", err)
-	if len(s1.Hits) != 48 || len(s1.Issues) == 0 {
-		t.Fatalf("slice 1 = %d hits, issues=%+v; want 48 hits + symbol_pending", len(s1.Hits), s1.Issues)
-	}
+	requirePendingSymbols(t, len(s1.Hits), symbolsearch.OutlineFileCap, s1.Issues)
 
 	s2, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "slice 2", err)
-	if len(s2.Hits) != 96 || len(s2.Issues) == 0 {
-		t.Fatalf("slice 2 = %d hits, issues=%+v; want 96 hits + symbol_pending", len(s2.Hits), s2.Issues)
-	}
+	requirePendingSymbols(t, len(s2.Hits), 2*symbolsearch.OutlineFileCap, s2.Issues)
 
 	s3, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "slice 3", err)
-	if len(s3.Hits) != 120 || len(s3.Issues) != 0 {
-		t.Fatalf("slice 3 = %d hits, issues=%+v; want 120 hits and 0 issues", len(s3.Hits), s3.Issues)
+	if len(s3.Hits) != threeSliceFiles || len(s3.Hits) <= len(s2.Hits) || len(s3.Issues) != 0 {
+		t.Fatalf("slice 3 = %d hits, issues=%+v; want %d hits and no issues", len(s3.Hits), s3.Issues, threeSliceFiles)
 	}
-
-	// Verify bounded revalidation work: slice 1 does 0 rereads; each resumed
-	// slice stays strictly within symbolRevalidateByteLimit.
-	if len(revalFiles) != 3 || revalFiles[0] != 0 || revalFiles[1] != 48 || revalFiles[2] != 96 {
-		t.Fatalf("revalFiles = %v, want [0 48 96]", revalFiles)
+	want := []int{0, len(s1.Hits), len(s2.Hits)}
+	if !slices.Equal(revalFiles, want) {
+		t.Fatalf("revalFiles = %v, want %v", revalFiles, want)
 	}
-	for i, b := range revalBytes {
-		if b > symbolRevalidateByteLimit {
-			t.Fatalf("slice %d reread %d bytes > limit %d", i+1, b, symbolRevalidateByteLimit)
+	for i, bytes := range revalBytes {
+		if bytes > symbolRevalidateByteLimit {
+			t.Fatalf("slice %d reread %d bytes > limit %d", i+1, bytes, symbolRevalidateByteLimit)
 		}
 	}
 }
 
-func TestSymbolExecutorContinuesUnderValidationBytePressure(t *testing.T) {
-	// 60 realistic ~64 KiB Go files (~3.84 MiB total, exceeding the 2 MiB
-	// pre-read validation allowance). Proves:
-	//  1. Pre-read byte budget is strictly enforced (rereadBytes <= 2 MiB).
-	//  2. Deferred files are NOT prepended to pending, so slice 2 makes forward
-	//     progress into all tail candidates f048.go..f059.go (no prefix starvation).
-	//  3. Omitted/deferred files are reported explicitly via a scoped symbol_budget
-	//     issue carrying the exact deferred count and byte limit.
+// Size the files so about two thirds of the first slice can be reread.
+// Reference-only files follow all declarations in candidate order.
+func paddedSymbolFixture(t *testing.T, declarations, references int) (*SymbolExecutor, *search.SymbolPlanLeg) {
+	t.Helper()
 	root := t.TempDir()
-	pad := "// " + strings.Repeat("x", 64*1024) + "\n"
-	for i := range 60 {
-		body := "package p\nfunc Target() {}\n" + pad
+	const fit = max(1, 2*symbolsearch.OutlineFileCap/3)
+	pad := "// " + strings.Repeat("x", int(symbolRevalidateByteLimit)/fit) + "\n"
+	declaration := "package p\nfunc Target() {}\n" + pad
+	reference := "package p\nvar _ = Target\n" + pad
+	firstBytes := int64(len(declaration)) * symbolsearch.OutlineFileCap
+	if declarations < symbolsearch.OutlineFileCap || firstBytes <= symbolRevalidateByteLimit {
+		t.Fatalf("first slice must exceed %d bytes, got %d declarations and %d bytes per slice", symbolRevalidateByteLimit, declarations, firstBytes)
+	}
+	for i := range declarations + references {
+		body := declaration
+		if i >= declarations {
+			body = reference
+		}
 		testutil.FailErr(t, "write padded source", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte(body), 0o600))
 	}
-	registry := projecttest.NewRegistry(t)
-	p, err := projecttest.CreateWithRoot(t.Context(), registry, root)
-	testutil.FailErr(t, "create project", err)
-	testutil.FailErr(t, "prepare index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
-	leg := &search.SymbolPlanLeg{
-		Name:  "Target",
-		Query: search.TextExpr{Text: "Target"},
-		Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: p.Roots[0].Path}},
-		Cap:   200,
-		Flags: search.MatchFlags{WholeWord: true},
+	e, _, leg := symbolFixtureAt(t, root)
+	return e, leg
+}
+
+func requireSymbolBudgetGap(t *testing.T, issues []search.Issue, deferred int) {
+	t.Helper()
+	for _, issue := range issues {
+		if issue.Reason == search.IssueSymbolBudget && issue.Count == deferred && issue.Limit == int(symbolRevalidateByteLimit) {
+			return
+		}
 	}
-	e := NewSymbolExecutor(registry)
-	e.legBudget = unboundedSymbolLegBudget
+	t.Fatalf("missing symbol budget gap for %d files at %d bytes: %+v", deferred, symbolRevalidateByteLimit, issues)
+}
+
+func TestSymbolExecutorContinuesUnderValidationBytePressure(t *testing.T) {
+	e, leg := paddedSymbolFixture(t, twoSliceFiles, 0)
 	var revalFiles []int
 	var revalBytes []int64
 	e.onRevalidated = func(files int, bytes int64) {
@@ -211,38 +207,72 @@ func TestSymbolExecutorContinuesUnderValidationBytePressure(t *testing.T) {
 
 	s1, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "slice 1", err)
-	if len(s1.Hits) != 48 || len(s1.Issues) == 0 {
-		t.Fatalf("slice 1 = %d hits, issues=%+v; want 48 hits + symbol_pending", len(s1.Hits), s1.Issues)
-	}
+	requirePendingSymbols(t, len(s1.Hits), symbolsearch.OutlineFileCap, s1.Issues)
 
 	s2, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "slice 2", err)
 	if len(revalBytes) != 2 || revalBytes[1] > symbolRevalidateByteLimit {
 		t.Fatalf("slice 2 exceeded pre-read validation budget: revalBytes=%v limit=%d", revalBytes, symbolRevalidateByteLimit)
 	}
-	if revalFiles[1] == 0 || revalFiles[1] >= 48 {
-		t.Fatalf("expected partial validation under 2 MiB pressure (0 < n < 48), got revalFiles=%v", revalFiles)
+	if revalFiles[1] <= 0 || revalFiles[1] >= len(s1.Hits) {
+		t.Fatalf("expected partial revalidation of %d hits, got %v", len(s1.Hits), revalFiles)
 	}
-	// Verify every tail candidate f048.go..f059.go was outlined and returned.
+	// Rechecking earlier matches must not starve the remaining candidates.
 	seen := make(map[string]bool, len(s2.Hits))
 	for _, h := range s2.Hits {
 		seen[h.Path] = true
 	}
-	for i := 48; i < 60; i++ {
+	for i := len(s1.Hits); i < twoSliceFiles; i++ {
 		want := fmt.Sprintf("f%03d.go", i)
 		if !seen[want] {
 			t.Fatalf("tail candidate %s was starved under validation byte pressure (hits=%d)", want, len(s2.Hits))
 		}
 	}
-	// Verify explicit scoped symbol_budget gap accounts for deferred files.
-	wantDeferred := 48 - revalFiles[1]
-	foundGap := false
-	for _, iss := range s2.Issues {
-		if iss.Reason == search.IssueReason("symbol_budget") && iss.Count == wantDeferred && iss.Limit == int(symbolRevalidateByteLimit) {
-			foundGap = true
+	requireSymbolBudgetGap(t, s2.Issues, len(s1.Hits)-revalFiles[1])
+}
+
+func TestSymbolExecutorRetainsDeferredBudgetGapAcrossRequests(t *testing.T) {
+	// Only the first slice declares Target. The final slice must still do
+	// work, but its references cannot introduce any newly deferred matches.
+	e, leg := paddedSymbolFixture(t, symbolsearch.OutlineFileCap, threeSliceFiles-symbolsearch.OutlineFileCap)
+	var revalFiles []int
+	e.onRevalidated = func(files int, _ int64) {
+		revalFiles = append(revalFiles, files)
+	}
+	router := search.NewRouter(nil, nil, e)
+	plan := &search.RoutedPlan{Symbol: leg}
+	r1, err := router.Execute(t.Context(), plan, leg.Cap)
+	testutil.FailErr(t, "request 1", err)
+	requirePendingSymbols(t, len(r1.Hits), symbolsearch.OutlineFileCap, r1.Issues)
+	if r1.Exhaustive {
+		t.Fatalf("request 1 already exhaustive: %+v", r1.Issues)
+	}
+
+	r2, err := router.Execute(t.Context(), plan, leg.Cap)
+	testutil.FailErr(t, "request 2", err)
+	if len(revalFiles) != 2 || revalFiles[1] <= 0 || revalFiles[1] >= len(r1.Hits) {
+		t.Fatalf("expected partial revalidation on request 2, got revalFiles=%v", revalFiles)
+	}
+	wantKept := revalFiles[1]
+	wantDeferred := len(r1.Hits) - wantKept
+	requirePendingSymbols(t, len(r2.Hits), wantKept, r2.Issues)
+	requireSymbolBudgetGap(t, r2.Issues, wantDeferred)
+	if r2.Exhaustive {
+		t.Fatalf("request 2 already exhaustive: %+v", r2.Issues)
+	}
+
+	r3, err := router.Execute(t.Context(), plan, leg.Cap)
+	testutil.FailErr(t, "request 3", err)
+	if len(revalFiles) != 3 || revalFiles[2] != wantKept || len(r3.Hits) != wantKept {
+		t.Fatalf("request 3: hits=%d revalidated=%v, want %d retained hits", len(r3.Hits), revalFiles, wantKept)
+	}
+	if r3.Exhaustive || r3.Status != search.ResultStatusPartial {
+		t.Fatalf("request 3 reported shortened list as complete: exhaustive=%v status=%s issues=%+v", r3.Exhaustive, r3.Status, r3.Issues)
+	}
+	for _, iss := range r3.Issues {
+		if iss.Reason == search.IssueSymbolPending {
+			t.Fatalf("request 3 unexpectedly still pending: issues=%+v", r3.Issues)
 		}
 	}
-	if !foundGap {
-		t.Fatalf("expected scoped symbol_budget gap (count=%d limit=%d), got issues=%+v", wantDeferred, symbolRevalidateByteLimit, s2.Issues)
-	}
+	requireSymbolBudgetGap(t, r3.Issues, wantDeferred)
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
-	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
@@ -190,12 +189,8 @@ type verdictPendingView struct {
 	pending bool
 }
 
-func (v verdictPendingView) ActiveReviewVerdictPending(context.Context, string) bool {
-	return v.pending
-}
-
-func (v verdictPendingView) ActivePhaseGuardState(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-	return workflowfacts.WorkflowPhaseGuardState{}
+func (v verdictPendingView) ActiveReviewVerdictPending(context.Context, string) (bool, error) {
+	return v.pending, nil
 }
 
 func rejectVerdictCloseout(t *testing.T, mgr *Host, sess *api.Session, workersIdle bool) (string, bool) {

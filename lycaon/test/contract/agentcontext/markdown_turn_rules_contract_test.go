@@ -31,7 +31,7 @@ func TestMarkdownTurnRulesFireOnTheirTriggers(t *testing.T) {
 		name, code, content, surfaceID string
 		batch                          guard.BatchTurnGuard
 	}{
-		{name: "directives alone are no answer", code: policycode.CoordinatorCloseoutNoAnswer.String(), content: "[verify: targeted - Ran it]", surfaceID: spawn.SurfaceImplementSynthesis},
+		{name: "directives alone are no answer", code: policycode.CoordinatorCloseoutNoAnswer.String(), content: "[artifact:11111111-1111-1111-1111-111111111111]", surfaceID: spawn.SurfaceImplementSynthesis},
 		{name: "bare JSON is no answer", code: policycode.CoordinatorCloseoutNoAnswer.String(), content: `{"synthesis":"Done."}`, surfaceID: spawn.SurfaceImplementSynthesis},
 		{name: "a second report in the turn", code: policycode.CoordinatorBatchAlreadyClosed.String(), content: "Second report [read#1:2].", surfaceID: spawn.SurfaceImplementSynthesis, batch: guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true}},
 		{name: "an echoed task block", code: policycode.CoordinatorTaskEnvelopeEcho.String(), content: `It returned <task job_id="j1" state="complete"></task>.`, surfaceID: "implement_routing"},

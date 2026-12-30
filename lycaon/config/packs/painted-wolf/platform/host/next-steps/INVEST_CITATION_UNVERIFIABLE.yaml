@@ -5,6 +5,8 @@ steps:
     say: "Recover each rejected citation's recorded observation with {% if load %}{{ load }}, then {% endif %}{{ call }}, passing its exact handle alone, or a `path:` query when you have only the path; copy the line and excerpt from the returned body, not from memory."
     otherwise: "Copy the line and excerpt from an observation still shown in this chat."
     or:
-      - program: ["cat", "-n", "{{ paintedwolf.path }}"]
+      - when: 'paintedwolf.citation_file != ""'
+        program: ["cat", "-n", "{{ paintedwolf.citation_file }}"]
+        operands: [2]
         complete: true
         say: "Re-read the cited lines with {% if load %}{{ load }}, then {% endif %}{{ call }} and cite that observation."

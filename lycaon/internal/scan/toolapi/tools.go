@@ -46,7 +46,7 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 		if securityScannersOff(secStore) {
 			return "", securityDisabledReject(rejectFmt)
 		}
-		return runScanList(ctx, args, tctx, coord)
+		return results.runScanList(ctx, args, tctx, coord)
 	}); err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 		if securityScannersOff(secStore) {
 			return "", securityDisabledReject(rejectFmt)
 		}
-		return runScanCompare(ctx, args, tctx, coord, rejectFmt)
+		return results.runScanCompare(ctx, args, tctx, coord, rejectFmt)
 	}); err != nil {
 		return err
 	}

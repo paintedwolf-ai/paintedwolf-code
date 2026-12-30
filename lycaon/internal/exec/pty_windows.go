@@ -14,8 +14,3 @@ func openPTY(WinSize) (main, terminal *os.File, err error) {
 }
 
 func startOnTerminal(*exec.Cmd, *os.File) error { return ErrPTYUnsupported }
-
-func (p *ptySession) Resize(size WinSize) error {
-	_ = size
-	return fmt.Errorf("%w: ConPTY not yet supported", ErrPTYUnsupported)
-}

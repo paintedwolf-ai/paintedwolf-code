@@ -20,7 +20,7 @@ Full catalog: [`../docs/dev-tasks.md`](../docs/dev-tasks.md).
 
 ## Thin client authority
 
-Den is a **thin cache with a UI** — session state, gates, plan approval timing, and tool card status come from the sidecar, not client inference.
+Den is a **thin cache with a UI** — session state, gates, plan approval timing, and tool card status come from the sidecar, not client inference. A request for a person's decision shows no elapsed time or countdown, and nothing shorter than the 24-hour end limits the answer.
 
 **Decoupled presentation changes:** Do not bundle presentation component refactorings into backend PRs. Keep UI cleanup and refactoring in dedicated frontend PRs to avoid cross-domain coverage and review blockages.
 

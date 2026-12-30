@@ -83,7 +83,7 @@ type ContextDeps struct {
 
 type ContextSurfaceDeps struct {
 	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
-	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
+	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(context.Context, string, string) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)

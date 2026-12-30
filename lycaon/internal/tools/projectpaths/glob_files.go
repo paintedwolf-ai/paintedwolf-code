@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
@@ -18,11 +19,44 @@ import (
 // match only when an ordinary read operand of it would be admitted. Symbolic
 // links are entries, never directories, so a walk never traverses one, except
 // along an attached root's own parent chain.
-type GlobFiles struct{ Paths *ProgramPaths }
+type GlobFiles struct {
+	Paths     *ProgramPaths
+	CheckRead func(context.Context, string) error
+}
+
+func (g GlobFiles) checkRead(ctx context.Context, path string) error {
+	if g.CheckRead == nil {
+		return nil
+	}
+	return g.CheckRead(ctx, globOperand(path))
+}
 
 var _ commandsurface.GlobFiles = GlobFiles{}
 
+// ReservedFolder identifies missing database variables before globbing.
+func (GlobFiles) ReservedFolder(name string) bool { return workspace.NamespaceName(name) }
+
 func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]commandsurface.GlobEntry, error) {
+	if _, managed, err := g.Paths.DatabaseDirectory(ctx, dir); managed {
+		if err != nil {
+			return nil, err
+		}
+		entries, err := g.Paths.context.Host.Databases.Visible(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var out []commandsurface.GlobEntry
+		for _, e := range entries {
+			out = append(out, commandsurface.GlobEntry{Name: e.Name})
+			if maximum > 0 && len(out) > maximum {
+				break
+			}
+		}
+		return out, nil
+	}
+	if err := g.checkRead(ctx, dir); err != nil {
+		return nil, err
+	}
 	bound, err := g.Paths.Bind(ctx, globOperand(dir), false)
 	if err != nil || bound.Null {
 		return nil, globRefusal(err)
@@ -56,8 +90,14 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 // is not observed: it continues the walk, and only an admitted directory
 // beneath it can list or match.
 func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobEntry, bool, error) {
+	if e, ok, err := g.databaseEntry(ctx, path); ok {
+		return e, err == nil, err
+	}
 	if g.rootParent(path) {
 		return commandsurface.GlobEntry{Dir: true}, true, ctx.Err()
+	}
+	if err := g.checkRead(ctx, path); err != nil {
+		return commandsurface.GlobEntry{}, false, err
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err != nil {
@@ -83,8 +123,14 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 // Admit applies the invocation's read authority, with its boundary, to the
 // candidate's coordinates beneath its admitted root.
 func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
+	if _, ok, err := g.databaseEntry(ctx, path); ok {
+		return err == nil, err
+	}
 	if g.rootParent(path) {
 		return ctx.Err() == nil, ctx.Err()
+	}
+	if err := g.checkRead(ctx, path); err != nil {
+		return false, err
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err == nil && bound.Null {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
@@ -350,17 +351,88 @@ func TestSourceHistoryACDF16DiffShowsTheGeneratorsRewriteOfARecordedFile(t *test
 
 // A FIFO has no writer, so a blocking open in the diff would never return.
 func TestSourceHistoryACDF17SpecialFileAnswersWithANote(t *testing.T) {
-	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
-		commandCall("fifo", `external -- /bin/sh -c 'mkfifo pipe'`),
-		historyCall("overview", map[string]any{}),
-		historyCall("diff", map[string]any{"path": "pipe", "mode": "diff"}),
-	)
-	unrecordedRow(t, decodeWorkerHistory(t, results, "overview").Files, "pipe", "create")
-	diff := decodeWorkerHistory(t, results, "diff")
-	if !diff.Unrecorded || diff.Diff != "" || diff.Note == "" {
-		t.Fatalf("diff = %+v, want an unrecorded answer with a note and no text", diff)
+	runWithDeadline := func(t *testing.T, pipeRel string, script ...api.ToolCall) map[string]string {
+		t.Helper()
+		mock := &workerScriptMock{script: script, results: map[string]string{}}
+		h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
+		ctx := context.Background()
+		dir := t.TempDir()
+		wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+		testutil.FailErr(t, "seed main.go", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
+		parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
+		testutil.FailErr(t, "create parent", err)
+		task := api.WorkerTask{
+			ParentSessionID: parent.ID, Prompt: "Inspect special files.", Brief: "fixture",
+			AgentType: orchestration.ProfileImplementer, Scope: writeScope(),
+		}
+		testutil.FailErr(t, "worker defaults", worker.ApplyEnqueueDefaults(
+			&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig(),
+		))
+		_, err = h.Workers.Queue.Enqueue(ctx, task)
+		testutil.FailErr(t, "enqueue worker", err)
+		claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
+			ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "source-history-fifo-test",
+		})
+		testutil.FailErr(t, "claim worker", err)
+		execDone := make(chan error, 1)
+		go func() {
+			_, execErr := wiring.WiringWorkerExecutor(h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, dir))
+			execDone <- execErr
+		}()
+		select {
+		case execErr := <-execDone:
+			testutil.FailErr(t, "worker Execute", execErr)
+		case <-time.After(30 * time.Second):
+			t.Fatal("source_history blocked on FIFO open past 30s deadline")
+		}
+		job, ok := h.Workers.Tasks.Get(claimed.ID)
+		if !ok || job.WorkspaceRoot == "" {
+			t.Fatalf("job %s missing workspace root after Execute: %+v", claimed.ID, job)
+		}
+		info, err := os.Lstat(filepath.Join(job.WorkspaceRoot, pipeRel))
+		testutil.FailErr(t, "lstat FIFO pipe "+pipeRel, err)
+		if info.Mode()&os.ModeNamedPipe == 0 {
+			t.Fatalf("%s mode = %v, want named pipe (FIFO)", pipeRel, info.Mode())
+		}
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		return mock.results
 	}
+
+	t.Run("new_pipe_without_base", func(t *testing.T) {
+		results := runWithDeadline(t, "pipe",
+			api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
+			commandCall("fifo", `external -- /bin/sh -c 'mkfifo pipe'`),
+			historyCall("overview", map[string]any{}),
+			historyCall("diff", map[string]any{"path": "pipe", "mode": "diff"}),
+		)
+		overview := decodeWorkerHistory(t, results, "overview")
+		for _, row := range overview.Files {
+			if row.Path == "pipe" {
+				t.Fatalf("overview unexpectedly listed new pipe: %+v", row)
+			}
+		}
+		diff := decodeWorkerHistory(t, results, "diff")
+		t.Logf("new pipe diff = %+v", diff)
+		if diff.Recorded || diff.Unrecorded || diff.Diff != "" || diff.Note == "" {
+			t.Fatalf("diff = %+v, want no recorded change with a note and no text", diff)
+		}
+	})
+
+	t.Run("pipe_replaces_base_file", func(t *testing.T) {
+		results := runWithDeadline(t, "main.go",
+			api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
+			commandCall("fifo", `external -- /bin/sh -c 'rm main.go && mkfifo main.go'`),
+			historyCall("overview", map[string]any{}),
+			historyCall("diff", map[string]any{"path": "main.go", "mode": "diff"}),
+		)
+		unrecordedRow(t, decodeWorkerHistory(t, results, "overview").Files, "main.go", "delete")
+		diff := decodeWorkerHistory(t, results, "diff")
+		t.Logf("replaced pipe diff = %+v", diff)
+		if !diff.Unrecorded || diff.State != "absent" || !strings.Contains(diff.Diff, "package main") {
+			t.Fatalf("diff = %+v, want unrecorded deletion of replaced base file without blocking", diff)
+		}
+	})
 }
 
 // Through the real branch mapping and evidence store, a credential file's diff
@@ -375,7 +447,7 @@ func TestSourceHistoryACDF19CredentialDiffMarksTheWorkersSession(t *testing.T) {
 	if !strings.Contains(diff.Diff, "TOKEN") {
 		t.Fatalf("diff = %+v, want the file's text", diff)
 	}
-	job, ok := h.Workers.Queue.Get(jobID)
+	job, ok := h.Workers.Tasks.Get(jobID)
 	if !ok || job.ChildSessionID == "" {
 		t.Fatalf("job = %+v, want its child session", job)
 	}

@@ -82,7 +82,7 @@ func (v *View) RefreshOnDemandDirectories(rootID string, dirs []string) {
 				break
 			}
 			if current == "." {
-				v.loadLocked(root.Root, dir)
+				v.loadLocked(root.Root, dir, false)
 				break
 			}
 		}

@@ -1,9 +1,9 @@
 package specsync
 
 import (
-	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"slices"
 	"sort"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,11 +25,43 @@ type groupedVocabDecl struct {
 	GoUntyped bool              `yaml:"go_untyped"`
 	OpenAPI   bool              `yaml:"openapi"`
 	Groups    map[string]string `yaml:"groups"`
-	Values    []struct {
-		ID     string   `yaml:"id"`
-		Groups []string `yaml:"groups"`
-	} `yaml:"values"`
+	Values    []vocabValue      `yaml:"values"`
+	file      string
 }
+
+type vocabValue struct {
+	ID     string   `yaml:"id"`
+	Groups []string `yaml:"groups"`
+	line   int
+}
+
+func (v *vocabValue) UnmarshalYAML(node *yaml.Node) error {
+	type plain vocabValue
+	v.line = node.Line
+	return node.Decode((*plain)(v))
+}
+
+// members is the declared side of one group, each value at its own line. An
+// empty group names the whole vocabulary.
+func (d groupedVocabDecl) members(name, group string) snib.Side {
+	side := snib.Side{Name: name, AllowEmptyReason: "a declared group can have no members"}
+	for _, v := range d.Values {
+		if group == "" || slices.Contains(v.Groups, group) {
+			side.Items = append(side.Items, snib.InputItem(snib.InputSite{File: d.file, Line: v.line, Key: memberKey(v.ID)}))
+		}
+	}
+	return side
+}
+
+// memberKey spells an empty value as its literal, since a site needs a key.
+func memberKey(id string) string {
+	if id == "" {
+		return `""`
+	}
+	return id
+}
+
+func (d groupedVocabDecl) groupNames() []string { return sortedMapKeys(d.Groups) }
 
 func (d groupedVocabDecl) goPkgDir() string {
 	if strings.TrimSpace(d.GoPackage) == "" {
@@ -75,10 +108,11 @@ func loadGroupedVocabDecls(r *invariants.Run) map[string]groupedVocabDecl {
 		for _, v := range doc.Values {
 			for _, g := range v.Groups {
 				if _, ok := doc.Groups[g]; !ok {
-					r.Report("%s: value %q references undeclared group %q", rel, v.ID, g)
+					r.ReportInput(snib.InputSite{File: rel, Line: v.line, Key: memberKey(v.ID) + "." + g}, "%s: value %q references undeclared group %q", rel, v.ID, g)
 				}
 			}
 		}
+		doc.file = rel
 		out[doc.Name] = doc
 	}
 	return out
@@ -111,47 +145,52 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			wantGoFuncs[pkgPath] = map[string]bool{}
 		}
 
-		wantTypes := make([]string, 0, len(byPkg[dir]))
+		pkgPos := pkg.Syntax()[0].Package
+		var wantTypes []snib.Item
 		for _, doc := range byPkg[dir] {
-			wantTypes = append(wantTypes, doc.goTypeName())
+			wantTypes = append(wantTypes, snib.InputItem(snib.InputSite{File: doc.file, Line: 1, Key: doc.goTypeName()}))
 		}
-		slices.Sort(wantTypes)
-		r.Diff(dir+" Go grouped types (predicates) vs YAML", wantTypes, sortedMapKeys(goPreds))
-		r.Diff(dir+" Go grouped types (slices) vs YAML", wantTypes, sortedMapKeys(goSlices))
+		declaredTypes := snib.Side{Name: dir + " declared grouped types", Items: wantTypes}
+		r.Agree(declaredTypes, invariants.SetAt(dir+" Go group predicates", pkgPos, sortedMapKeys(goPreds)))
+		r.Agree(declaredTypes, invariants.SetAt(dir+" Go group slices", pkgPos, sortedMapKeys(goSlices)))
 
 		for _, doc := range byPkg[dir] {
 			typeName := doc.goTypeName()
-			wantGroups := map[string][]string{}
+			byPascal := map[string]string{}
 			for g := range doc.Groups {
 				pg := toPascal(g)
-				wantGroups[pg] = nil
+				byPascal[pg] = g
 				wantGoFuncs[pkgPath][typeName+".Is"+pg] = true
 				wantGoFuncs[pkgPath][typeName+pg+"Values"] = true
 			}
-			for _, v := range doc.Values {
-				for _, g := range v.Groups {
-					pg := toPascal(g)
-					wantGroups[pg] = append(wantGroups[pg], v.ID)
+			wantGroups := map[string][]string{}
+			for pg, g := range byPascal {
+				for _, v := range doc.Values {
+					if slices.Contains(v.Groups, g) {
+						wantGroups[pg] = append(wantGroups[pg], v.ID)
+					}
 				}
+				slices.Sort(wantGroups[pg])
 			}
-			for pg, list := range wantGroups {
-				slices.Sort(list)
-				wantGroups[pg] = list
+			obj, ok := pkg.Types.Scope().Lookup(typeName).(*types.TypeName)
+			if !ok {
+				r.Fatalf("%s declares no %s", dir, typeName)
 			}
+			groups[types.Unalias(obj.Type())] = wantGroups
 
-			if obj, ok := pkg.Types.Scope().Lookup(typeName).(*types.TypeName); ok {
-				groups[types.Unalias(obj.Type())] = wantGroups
-			}
-			gotPreds := goPreds[typeName]
-			gotSlices := goSlices[typeName]
-			r.Diff(doc.Name+" Go group predicate methods vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotPreds))
-			r.Diff(doc.Name+" Go group slice functions vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotSlices))
-			for _, pg := range sortedMapKeys(wantGroups) {
-				if got, ok := gotPreds[pg]; ok {
-					r.Diff(fmt.Sprintf("%s.Is%s() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
-				}
-				if got, ok := gotSlices[pg]; ok {
-					r.Diff(fmt.Sprintf("%s%sValues() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
+			names := invariants.SetIn(doc.Name+" declared groups", doc.file, 1, sortedMapKeys(byPascal))
+			for what, got := range map[string]map[string]goGroup{"predicates": goPreds[typeName], "slices": goSlices[typeName]} {
+				r.Agree(names, invariants.SetAt(doc.Name+" Go group "+what, obj.Pos(), sortedMapKeys(got)))
+				for _, pg := range sortedMapKeys(byPascal) {
+					if group, ok := got[pg]; ok {
+						members := make([]string, len(group.values))
+						for i, value := range group.values {
+							members[i] = memberKey(value)
+						}
+						side := invariants.SetAt(doc.Name+" "+pg+" Go "+what, group.pos, members)
+						side.AllowEmptyReason = "a declared group can have no members"
+						r.Agree(doc.members(doc.Name+"."+byPascal[pg], byPascal[pg]), side)
+					}
 				}
 			}
 		}
@@ -160,9 +199,15 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 	verifyGroupedVocabGoConsumers(r, wantGoFuncs, groups)
 }
 
-func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string][]string) {
-	preds = map[string]map[string][]string{}
-	sliceFns = map[string]map[string][]string{}
+// goGroup is the membership one generated Go helper returns.
+type goGroup struct {
+	values []string
+	pos    token.Pos
+}
+
+func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string]goGroup) {
+	preds = map[string]map[string]goGroup{}
+	sliceFns = map[string]map[string]goGroup{}
 	for _, f := range pkg.Files {
 		if !strings.HasSuffix(f.Rel, ".generated.go") {
 			continue
@@ -178,9 +223,9 @@ func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string
 				if recvName != "" && group != "" {
 					if vals, ok := switchCaseConstValues(fn.Body, constVals); ok {
 						if preds[recvName] == nil {
-							preds[recvName] = map[string][]string{}
+							preds[recvName] = map[string]goGroup{}
 						}
-						preds[recvName][group] = vals
+						preds[recvName][group] = goGroup{vals, fn.Pos()}
 					}
 				}
 			}
@@ -189,9 +234,9 @@ func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string
 					group := strings.TrimSuffix(strings.TrimPrefix(fn.Name.Name, typeName), "Values")
 					if typeName != "" && group != "" {
 						if sliceFns[typeName] == nil {
-							sliceFns[typeName] = map[string][]string{}
+							sliceFns[typeName] = map[string]goGroup{}
 						}
-						sliceFns[typeName][group] = vals
+						sliceFns[typeName][group] = goGroup{vals, fn.Pos()}
 					}
 				}
 			}
@@ -206,8 +251,9 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 	must(r, "parse "+denVocabGroupsPath, err)
 	defer tree.Release()
 
-	denTables := map[string]map[string][]string{} // SCREAMING_NAME -> member -> sorted groups
-	denPreds := map[string]bool{}                 // exported function names
+	denTables := map[string]map[string]denGroups{} // SCREAMING_NAME -> member
+	tableLines := map[string]int{}
+	denPreds := map[string]int{} // exported function names by line
 
 	var walk func(*gotreesitter.Node)
 	walk = func(node *gotreesitter.Node) {
@@ -223,12 +269,13 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 				if strings.HasSuffix(constName, "_GROUPS") {
 					if tbl, ok := parseDenGroupTable(valNode, lang, src); ok {
 						denTables[strings.TrimSuffix(constName, "_GROUPS")] = tbl
+						tableLines[strings.TrimSuffix(constName, "_GROUPS")] = int(node.StartPoint().Row) + 1
 					}
 				}
 			}
 		case "function_declaration":
 			if nameNode := node.ChildByFieldName("name", lang); nameNode != nil {
-				denPreds[nameNode.Text(src)] = true
+				denPreds[nameNode.Text(src)] = int(node.StartPoint().Row) + 1
 			}
 		}
 		for i := 0; i < node.NamedChildCount(); i++ {
@@ -247,7 +294,15 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		wantByConst[toScreamingSnake(name)] = doc
 	}
 	r.Expect(len(wantByConst), "wire-exposed grouped vocabularies for Den")
-	r.Diff("Den vocab-groups.generated.ts tables vs YAML", sortedMapKeys(wantByConst), sortedMapKeys(denTables))
+	wantTables := snib.Side{Name: "declared grouped vocabularies"}
+	for _, key := range sortedMapKeys(wantByConst) {
+		wantTables.Items = append(wantTables.Items, snib.InputItem(snib.InputSite{File: wantByConst[key].file, Line: 1, Key: key}))
+	}
+	gotTables := snib.Side{Name: "Den group tables"}
+	for _, key := range sortedMapKeys(denTables) {
+		gotTables.Items = append(gotTables.Items, snib.InputItem(snib.InputSite{File: denVocabGroupsPath, Line: tableLines[key], Key: key}))
+	}
+	r.Agree(wantTables, gotTables)
 
 	for _, constKey := range sortedMapKeys(wantByConst) {
 		doc := wantByConst[constKey]
@@ -255,41 +310,51 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		if !ok {
 			continue
 		}
-		wantMembers := make(map[string][]string, len(doc.Values))
+		gotMembers := snib.Side{Name: doc.Name + " Den table"}
+		for _, member := range sortedMapKeys(gotTable) {
+			gotMembers.Items = append(gotMembers.Items, snib.InputItem(snib.InputSite{File: denVocabGroupsPath, Line: gotTable[member].line, Key: memberKey(member)}))
+		}
+		r.Agree(doc.members(doc.Name+" declared values", ""), gotMembers)
 		for _, v := range doc.Values {
-			gs := append([]string(nil), v.Groups...)
-			slices.Sort(gs)
-			wantMembers[v.ID] = gs
-		}
-		r.Diff(doc.Name+" Den table members vs YAML", sortedMapKeys(wantMembers), sortedMapKeys(gotTable))
-		for _, member := range sortedMapKeys(wantMembers) {
-			if gotGroups, exists := gotTable[member]; exists {
-				r.Diff(fmt.Sprintf("%s[%s] Den groups vs YAML", doc.Name, member), wantMembers[member], gotGroups)
+			got, exists := gotTable[v.ID]
+			if !exists {
+				continue
 			}
-		}
-		wantPreds := make([]string, 0, len(doc.Groups))
-		for g := range doc.Groups {
-			wantPreds = append(wantPreds, "is"+doc.Name+toPascal(g))
+			want := invariants.SetIn(doc.Name+"["+v.ID+"] declared groups", doc.file, v.line, v.Groups)
+			have := invariants.SetIn(doc.Name+"["+v.ID+"] Den groups", denVocabGroupsPath, got.line, got.names)
+			want.AllowEmptyReason = "a value can belong to no group"
+			have.AllowEmptyReason = want.AllowEmptyReason
+			r.Agree(want, have)
 		}
 		prefix := "is" + doc.Name
-		var gotPreds []string
-		for fn := range denPreds {
+		wantPreds := make([]string, 0, len(doc.Groups))
+		for _, g := range doc.groupNames() {
+			wantPreds = append(wantPreds, prefix+toPascal(g))
+		}
+		gotPreds := snib.Side{Name: doc.Name + " Den group predicates"}
+		for _, fn := range sortedMapKeys(denPreds) {
 			if strings.HasPrefix(fn, prefix) && fn != prefix {
-				gotPreds = append(gotPreds, fn)
+				gotPreds.Items = append(gotPreds.Items, snib.InputItem(snib.InputSite{File: denVocabGroupsPath, Line: denPreds[fn], Key: fn}))
 			}
 		}
-		r.Diff(doc.Name+" Den group predicates vs YAML", wantPreds, gotPreds)
+		r.Agree(invariants.SetIn(doc.Name+" declared predicates", doc.file, 1, wantPreds), gotPreds)
 	}
 
 	verifyGroupedVocabDenConsumers(r, declared, denPreds)
 }
 
-func parseDenGroupTable(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (map[string][]string, bool) {
+// denGroups is one member's row in a generated Den group table.
+type denGroups struct {
+	names []string
+	line  int
+}
+
+func parseDenGroupTable(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (map[string]denGroups, bool) {
 	obj := findFirstNode(node, lang, "object")
 	if obj == nil {
 		return nil, false
 	}
-	out := map[string][]string{}
+	out := map[string]denGroups{}
 	for i := 0; i < obj.NamedChildCount(); i++ {
 		child := obj.NamedChild(i)
 		if child.Type(lang) != "pair" {
@@ -308,8 +373,7 @@ func parseDenGroupTable(node *gotreesitter.Node, lang *gotreesitter.Language, sr
 				groups = append(groups, strings.Trim(elt.Text(src), `"'`))
 			}
 		}
-		slices.Sort(groups)
-		out[member] = groups
+		out[member] = denGroups{groups, int(child.StartPoint().Row) + 1}
 	}
 	return out, len(out) > 0
 }

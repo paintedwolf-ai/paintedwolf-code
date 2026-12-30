@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -30,6 +31,10 @@ type fakeWorkspaces struct {
 	onCreate func()
 	inFlight atomic.Int32
 	maxSeen  atomic.Int32
+}
+
+func (f *fakeWorkspaces) CheckFolder(ctx context.Context, _ string) error {
+	return ctx.Err()
 }
 
 func (f *fakeWorkspaces) DiscardUnboundBranch(ctx context.Context, _ []projectroot.RootRef, _, _ string, confirm func(context.Context) error) error {
@@ -70,14 +75,15 @@ func (f *fakeWorkspaces) CreateStackedWorkerBranch(_ context.Context, _ []projec
 	return f.create(viewID, parent)
 }
 
-func (f *fakeWorkspaces) EvictWorkerBranch(_ context.Context, root string) error {
+func (f *fakeWorkspaces) DestroyWorkerWorkspace(_ context.Context, binding *workspace.Binding) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.evicted = append(f.evicted, root)
+	f.evicted = append(f.evicted, binding.Root)
 	return nil
 }
 
 type laneFixture struct {
+	database *db.Store
 	ws       *fakeWorkspaces
 	records  *workerrecords.Store
 	lanes    *workerlane.Service
@@ -95,7 +101,7 @@ func newLaneFixture(t *testing.T) *laneFixture {
 	w, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
 	testutil.FailErr(t, "create worker", err)
 	ws := &fakeWorkspaces{base: t.TempDir()}
-	return &laneFixture{ws: ws, records: records, lanes: workerlane.New(ws, records), actor: actor, workerID: w.WorkerID}
+	return &laneFixture{database: sqlDB, ws: ws, records: records, lanes: workerlane.New(ws, records), actor: actor, workerID: w.WorkerID}
 }
 
 func (f *laneFixture) admit(t *testing.T, facts workerlane.Facts) (workerlane.Binding, error) {
@@ -109,7 +115,7 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 	f := newLaneFixture(t)
 	first, err := f.admit(t, workerlane.Facts{Write: true})
 	testutil.FailErr(t, "first round", err)
-	if first.Generation != 1 || first.Action != workerlane.ActionPrepare || f.ws.created[0].viewID != f.workerID+".1" {
+	if first.Generation != 1 || first.Action != workerlane.ActionPrepare || f.ws.created[0].viewID != filepath.Base(first.Root) {
 		t.Fatalf("first binding = %+v, created %+v", first, f.ws.created)
 	}
 	kept, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true})
@@ -123,8 +129,8 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 	if refreshed.Generation != 2 || refreshed.Root == first.Root || f.ws.created[1].parent != "" {
 		t.Fatalf("landing did not refresh from source: %+v %+v", refreshed, f.ws.created)
 	}
-	if len(f.ws.evicted) != 1 || f.ws.evicted[0] != first.Root {
-		t.Fatalf("evicted = %v, want the first generation", f.ws.evicted)
+	if len(f.ws.evicted) != 0 {
+		t.Fatalf("discarded a published generation: %v", f.ws.evicted)
 	}
 
 	reset, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeRejected, PriorCheckpoint: "cp-prior"})
@@ -261,5 +267,21 @@ func TestRefreshIdlePreparesWhileIdleAndIgnoresClosedWorker(t *testing.T) {
 	}
 	if _, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true}); !errors.Is(err, workerlane.ErrClosed) {
 		t.Fatalf("admit on closed worker = %v, want ErrClosed", err)
+	}
+}
+
+func TestSwitchProtectsAJobThatStillNamesTheOldGeneration(t *testing.T) {
+	f := newLaneFixture(t)
+	first, err := f.admit(t, workerlane.Facts{Write: true})
+	testutil.FailErr(t, "first preparation", err)
+	_, err = f.database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, agent_type, status, prompt, brief, created_at, workspace_relpath)
+		VALUES ('prior', ?, 'implementer', 'failed', 'p', 'b', '2026-01-01T00:00:00Z', ?)`,
+		testdbseed.DefaultProjectID, "worker-branches/project/"+filepath.Base(first.Root))
+	testutil.FailErr(t, "retain earlier result", err)
+	next, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	testutil.FailErr(t, "land a subsequent result", err)
+	if first.Root == next.Root || len(f.ws.evicted) != 0 {
+		t.Fatalf("kept=%s current=%s evicted=%v", first.Root, next.Root, f.ws.evicted)
 	}
 }

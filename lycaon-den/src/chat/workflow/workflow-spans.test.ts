@@ -708,7 +708,6 @@ describe("workflow-spans", () => {
             sessionId: "s1",
             kind: "tool_approval",
             status: "pending",
-            issuedAt: "t",
             tool_approval: {
               ...toolApprovalFixture({ command: "git push" }),
               tool_call_id: "call-checkpoint",
@@ -840,7 +839,6 @@ describe("workflow-spans", () => {
             sessionId: "child-1",
             kind: "tool_approval",
             status: "pending",
-            issuedAt: "t",
           },
         ],
       },
@@ -904,7 +902,6 @@ describe("workflow-spans", () => {
           sessionId: "s-plain",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "t",
           tool_approval: {
             ...toolApprovalFixture({ command: "cargo build" }),
             tool_call_id: "call-plain",
@@ -1000,7 +997,6 @@ describe("workflow-spans", () => {
             sessionId: "s-rich",
             kind: "tool_approval",
             status: "pending",
-            issuedAt: "t",
             tool_approval: {
               ...fixture,
               tool_call_id: "call-rich",

@@ -66,13 +66,12 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 		cat: cat, idx: idx, vocab: vocab, auth: auth,
 		held:        auth.Reader.Held(),
 		requestable: map[string]bool{},
-		reachable:   auth.Reader.Held(),
+		reachable:   auth.Reader.Reachable(),
 		postReach:   toolreach.Offered(nil),
 		postMut:     effectsAllowMutation(auth.Reader.Effects()),
 	}
 	for _, name := range auth.Reader.Requestable() {
 		g.requestable[name] = true
-		g.reachable[name] = true
 	}
 	g.curReach = currentCommandReach(auth, g.held)
 	g.curMut = g.held[toolcontract.ReachCommandMutation]

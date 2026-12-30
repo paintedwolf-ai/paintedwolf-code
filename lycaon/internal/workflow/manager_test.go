@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -53,7 +54,28 @@ func testManager(t *testing.T) (*RunManager, *store.Repositories, *blueprint.Man
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr
 	mgr.Approvals.Getter = blueprintMgr
+	testManagerDBs.Store(mgr, sqlDB)
+	t.Cleanup(func() { testManagerDBs.Delete(mgr) })
 	return mgr, sessStore, blueprintMgr, projectDir
+}
+
+var testManagerDBs sync.Map
+
+func seedStageWorkers(t *testing.T, mgr *RunManager, runID string, stages ...string) map[string][]string {
+	t.Helper()
+	raw, ok := testManagerDBs.Load(mgr)
+	if !ok {
+		t.Fatalf("no test DB registered for manager")
+	}
+	sqlDB := raw.(db.Handle)
+	out := make(map[string][]string, len(stages))
+	for _, stage := range stages {
+		wid := "w-" + runID + "-" + stage
+		_, err := sqlDB.ExecContext(t.Context(), `INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, workflow_run_id, operation_id, created_at, updated_at) SELECT ?, project_id, session_id, ?, 'implementer', 'read', id, ?, created_at, updated_at FROM workflow_runs WHERE id = ?`, wid, wid, "op-"+wid, runID)
+		testutil.FailErr(t, "seed stage worker "+stage, err)
+		out[stage] = []string{wid}
+	}
+	return out
 }
 
 func seedValidPlanContent(t *testing.T, blueprintMgr *blueprint.Manager, blueprintPath string) {
@@ -72,21 +94,21 @@ func seedValidPlanContent(t *testing.T, blueprintMgr *blueprint.Manager, bluepri
 
 func registryDepsForTests(mgr *RunManager, blueprintMgr *blueprint.Manager, base conditions.RegistryDeps) conditions.RegistryDeps {
 	if blueprintMgr != nil {
-		base.BlueprintGet = func(ctx context.Context, path string) (*api.Blueprint, error) {
-			return blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, path)
-		}
 		base.BlueprintContent = func(_ context.Context, projectDir, relPath string) (string, error) {
 			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
 		}
 	}
 	if base.ChildRunStatus == nil && mgr != nil && mgr.Store != nil {
 		store := mgr.Store
-		base.ChildRunStatus = func(parentRunID string) (string, bool) {
-			child, err := store.Runs.LatestChildByParentRunID(context.Background(), parentRunID)
-			if err != nil || child == nil || !child.Status.IsTerminal() {
-				return "", false
+		base.ChildRunStatus = func(ctx context.Context, childRunID string) (string, error) {
+			child, err := store.Runs.Get(ctx, childRunID)
+			if errors.Is(err, runstate.ErrNotFound) || child == nil || !child.Status.IsTerminal() {
+				return "", nil
 			}
-			return string(child.Status), true
+			if err != nil {
+				return "", err
+			}
+			return string(child.Status), nil
 		}
 	}
 	return base
@@ -239,7 +261,7 @@ func TestCompleteOnFinalAdvance(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	run, err = mgr.Approvals.SyncHumanApproval(ctx, run.ID, projectDir)
+	run, err = syncHumanApprovalForTest(ctx, mgr, run.ID, projectDir)
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	if run.CurrentPhase != "execute" {
 		t.Fatalf("phase = %q want execute", run.CurrentPhase)

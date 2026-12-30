@@ -53,17 +53,13 @@ func (s *Store) open(ctx context.Context, id string) (*snapshotView, error) {
 }
 
 func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error) {
-	var tx *sql.Tx
-	var err error
-	if reader, ok := s.db.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, owned, err := db.PinReadSnapshot(ctx, s.db)
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	if owned {
+		defer func() { _ = tx.Rollback() }()
+	}
 	q := s.queries.WithTx(tx)
 	row, err := q.GetSourceSnapshot(ctx, id)
 	if err != nil {

@@ -59,14 +59,14 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 		t.Fatalf("force detach status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	got, ok := h.Workers.Queue.Get("job-detach-i13")
+	got, ok := h.Workers.Tasks.Get("job-detach-i13")
 	if !ok {
 		t.Fatal("worker job missing")
 	}
 	if got.Status != wire.WorkerStatusCanceled {
 		t.Fatalf("worker status = %q want canceled", got.Status)
 	}
-	inFlight, err := h.Workers.Queue.List(ctx, project.ID, wire.WorkerStatusPending, wire.WorkerStatusRunning, wire.WorkerStatusHeld)
+	inFlight, err := h.Workers.Tasks.List(ctx, project.ID, wire.WorkerStatusPending, wire.WorkerStatusRunning, wire.WorkerStatusHeld)
 	testutil.FailErr(t, "list in-flight workers", err)
 	if len(inFlight) != 0 {
 		t.Fatalf("in-flight workers after force detach = %+v want none", inFlight)
@@ -120,7 +120,7 @@ func TestGuardedDetachReturnsRootBusy(t *testing.T) {
 	if body.Code != "root_busy" {
 		t.Fatalf("code = %q want root_busy", body.Code)
 	}
-	got, ok := h.Workers.Queue.Get("job-busy")
+	got, ok := h.Workers.Tasks.Get("job-busy")
 	if !ok || got.Status != wire.WorkerStatusRunning {
 		t.Fatal("guarded detach must not cancel running worker")
 	}

@@ -225,6 +225,15 @@ class LiveCatalogTests(unittest.TestCase):
         self.assertTrue(runners)
         self.assertLessEqual({runner for runner in runners if runner.startswith("ubuntu")}, linux)
 
+    def test_canonical_stress_plan_selects_contract_database(self):
+        self.assertIn("./test/contract/database", ci.catalog()["go"]["test:stress"]["packages"])
+        nightly_stress = [
+            row for row in ci.matrix("nightly", suite="performance")["include"]
+            if row["lane"] == "stress"
+        ]
+        self.assertEqual(len(nightly_stress), 1)
+        self.assertIn("./test/contract/database", ci.lanes()["stress"]["arguments"])
+
 
 if __name__ == "__main__":
     unittest.main()

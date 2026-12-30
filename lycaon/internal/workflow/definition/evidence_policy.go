@@ -17,14 +17,7 @@ func PhaseEvidenceRequirements(manifest Manifest, phaseID string) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(leaf string) {
-		leaf = strings.TrimSpace(leaf)
-		if ev := vocabulary.PropertiesOf(leaf).Evidence; ev != "" {
-			leaf = evidenceLeafPrefix + string(ev)
-		}
-		if !strings.HasPrefix(leaf, evidenceLeafPrefix) {
-			return
-		}
-		kind := string(evidence.RequirementGateType(evidence.GateType(strings.TrimSpace(strings.TrimPrefix(leaf, evidenceLeafPrefix)))))
+		kind := LeafEvidenceRequirement(leaf)
 		if kind == "" {
 			return
 		}
@@ -42,4 +35,17 @@ func PhaseEvidenceRequirements(manifest Manifest, phaseID string) []string {
 		add(leaf)
 	}
 	return out
+}
+
+// LeafEvidenceRequirement returns the normalized evidence gate type required
+// by a single workflow gate leaf, or "" when the leaf is not an evidence gate.
+func LeafEvidenceRequirement(leaf string) string {
+	leaf = strings.TrimSpace(leaf)
+	if ev := vocabulary.PropertiesOf(leaf).Evidence; ev != "" {
+		leaf = evidenceLeafPrefix + string(ev)
+	}
+	if !strings.HasPrefix(leaf, evidenceLeafPrefix) {
+		return ""
+	}
+	return string(evidence.RequirementGateType(evidence.GateType(strings.TrimSpace(strings.TrimPrefix(leaf, evidenceLeafPrefix)))))
 }

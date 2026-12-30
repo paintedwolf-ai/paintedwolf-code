@@ -16,10 +16,10 @@ type relayLaunch struct {
 	failure error
 }
 
-func (l relayLaunch) Launch(_ context.Context, request OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+func (l relayLaunch) Launch(_ context.Context, request OperationRequest, _ Streams) (CallOutcome, error) {
 	writer, ok := request.Argv[len(request.Argv)-1].ProcessSubstitution().OpenWriter()
 	if !ok {
-		return toolcontract.ProducerResult{}, errors.New("missing substitution output")
+		return Produced(toolcontract.ProducerResult{}, errors.New("missing substitution output"))
 	}
 	_, err := io.WriteString(writer, "prefix\n")
 	if err == nil && l.failure == nil {
@@ -28,7 +28,7 @@ func (l relayLaunch) Launch(_ context.Context, request OperationRequest, _ Strea
 	if err == nil {
 		err = l.failure
 	}
-	return completed(0), writer.CloseWithError(err)
+	return Produced(completed(0), writer.CloseWithError(err))
 }
 
 func TestProcessSubstitutionOutputPublication(t *testing.T) {

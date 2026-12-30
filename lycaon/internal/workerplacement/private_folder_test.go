@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -161,7 +162,7 @@ func TestPlacementDirectoryRefusesFIFO(t *testing.T) {
 	if root, err := openPrivateFolder(path, os.Geteuid()); root != nil || !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("private FIFO: root=%v err=%v", root, err)
 	}
-	if child, err := OpenDirectory(openTestFolder(t, base), "slot"); child != nil || !errors.Is(err, syscall.ENOTDIR) {
+	if child, err := fspath.OpenDirectory(openTestFolder(t, base), "slot", nil); child != nil || !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("child FIFO: root=%v err=%v", child, err)
 	}
 }

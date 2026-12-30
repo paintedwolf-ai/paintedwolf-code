@@ -1,12 +1,7 @@
 components:
   schemas:
     BoardDetailLevel:
-      type: string
-      enum:
-      - status
-      - compact
-      - full
-      - forensic
+      $ref: './board-detail-level.generated.yaml#/components/schemas/BoardDetailLevel'
     BoardWorker:
       x-go-generate: true
       type: object

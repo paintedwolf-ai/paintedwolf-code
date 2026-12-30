@@ -347,24 +347,6 @@ type ParameterPart struct {
 
 func (ParameterPart) wordNode() {}
 
-// Words lists the operator words nested in the parameter.
-func (p ParameterPart) Words() []DeferredWord {
-	var out []DeferredWord
-	if p.Index != nil {
-		out = append(out, arithmeticWords(p.Index)...)
-	}
-	if p.Slice != nil {
-		out = append(out, arithmeticWords(p.Slice.Offset)...)
-		out = append(out, arithmeticWords(p.Slice.Length)...)
-	}
-	for _, word := range []*DeferredWord{p.Argument, p.Replacement} {
-		if word != nil {
-			out = append(out, *word)
-		}
-	}
-	return out
-}
-
 type SubstitutionPart struct {
 	SyntaxLocation
 	Operator   string

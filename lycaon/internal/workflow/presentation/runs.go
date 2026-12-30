@@ -3,10 +3,10 @@ package presentation
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"log/slog"
@@ -55,12 +55,18 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 		vars = v
 		ui.RequestState, _ = runstate.RequestStateFromVars(vars)
 		m.Asks.ReconcileCoordinatorAskProjection(ctx, run.SessionID, vars)
-		ui.HumanApprovalAwaiting = scaffoldvars.HumanApprovalAwaiting(vars) && phase.HumanApproval != nil && runstate.RunHasBlueprint(run)
+		if approval, err := m.Approvals.CurrentApproval(ctx, run, vars); err != nil {
+			// The run view stays; an approval that cannot be evaluated is not offered.
+			slog.WarnContext(ctx, "evaluate workflow approval", "run_id", run.ID, "error", err)
+		} else {
+			ui.HumanApprovalAwaiting = approval.Awaiting()
+			ui.BlueprintMissing = approval.Missing
+		}
 		if pf, ok := runstate.PendingFeedbackFromVars(vars); ok {
 			ui.PendingFeedback = &pf
 		}
 	}
-	if err := m.attachChoiceTransitionsFromManifest(ctx, run, ui, vars, manifest); err != nil {
+	if err := m.attachChoiceTransitionsFromManifest(ctx, run, ui, manifest); err != nil {
 		return nil, err
 	}
 	ui.ReportAvailable = reportAvailable(run, manifest, vars)
@@ -91,26 +97,21 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 	return legs
 }
 
-// runAwaitsHumanApproval combines persisted approval state with the phase definition.
-// The result is valid only when err is nil.
-
-// currentPhaseHasHumanApproval checks the phase shape, not persisted approval vars.
-
-func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, vars map[string]any, manifest workflowdef.Manifest) error {
+func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, manifest workflowdef.Manifest) error {
 	def, ok := manifest.PhaseByID(run.CurrentPhase)
 	if !ok || len(def.Transitions) == 0 {
 		return nil
-	}
-	if vars == nil {
-		vars = map[string]any{}
 	}
 	for _, edge := range def.Transitions {
 		if !workflowdef.TransitionActorAllowed(edge, workflowdef.TransitionActorHuman) {
 			continue
 		}
-		armed, err := m.Choices.ChoiceTransitionArmed(ctx, run, manifest, edge, vars)
-		if err != nil {
-			return err
+		eval := m.Choices.EvaluateTransition(ctx, run, workflowphases.TransitionRequest{
+			EdgeID: edge.ID,
+			Actor:  workflowdef.TransitionActorHuman,
+		})
+		if check, refused := eval.Refusal(); refused && check.Reason.IsEvaluationError() {
+			return check.Refusal()
 		}
 		label := strings.TrimSpace(edge.Label)
 		if label == "" {
@@ -119,7 +120,7 @@ func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api
 		ui.ChoiceTransitions = append(ui.ChoiceTransitions, api.ChoiceTransitionUi{
 			ID:    edge.ID,
 			Label: label,
-			Armed: armed,
+			Armed: eval.Met(),
 		})
 	}
 	return nil
@@ -195,4 +196,5 @@ type Runs struct {
 	TopologyLegs    TopologyLegSource
 	Obligations     ObligationStatus
 	Choices         ChoiceTransitions
+	Approvals       HumanApprovals
 }

@@ -96,7 +96,8 @@ type Source struct {
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.
-// Closed workers are left out; rows needing the coordinator come first.
+// Closed workers with nothing left to decide are left out; rows needing the
+// coordinator come first.
 func (s Source) Build(ctx context.Context, sessionID string) (Roster, error) {
 	rows, err := s.rows(ctx, sessionID)
 	if err != nil {
@@ -109,8 +110,8 @@ func (s Source) Build(ctx context.Context, sessionID string) (Roster, error) {
 	return out, nil
 }
 
-// Board returns every open worker in the session for the board, in roster
-// order.
+// Board returns every worker visible on the roster (every open worker plus
+// closed workers with decidable changes) in roster order.
 func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 	rows, err := s.rows(ctx, sessionID)
 	if err != nil {
@@ -141,8 +142,18 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	return out, nil
 }
 
-// LatestResults maps the job of each open worker's latest result to the
-// worker's name and that result's handle.
+// listedOnRoster reports whether a worker stays visible to the coordinator:
+// every open worker, plus any closed worker whose derived view still admits a
+// change decision (open or shelved changes).
+func listedOnRoster(view workerstate.View) bool {
+	if view.State != workerstate.Closed {
+		return true
+	}
+	return view.Admits(workerstate.OpPromote) || view.Admits(workerstate.OpReject) || view.Admits(workerstate.OpShelve)
+}
+
+// LatestResults maps the job of each roster-visible worker's latest result to
+// the worker's name and that result's handle.
 func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	workers, err := s.Reader.Records.Workers(ctx, actor)
@@ -155,7 +166,7 @@ func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if !listedOnRoster(snap.View) {
 			continue
 		}
 		if round, ok := snap.LatestResult(); ok {
@@ -177,7 +188,7 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if !listedOnRoster(snap.View) {
 			continue
 		}
 		row, err := s.row(ctx, actor, snap)
@@ -198,21 +209,43 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 	return rows, nil
 }
 
+var attentionOrder = []workerstate.State{
+	workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered, workerstate.Closed,
+	workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
+}
+
+// AttentionRank returns the roster's attention rank for a listed worker state,
+// or (0, false) when state is not in the roster order.
+func AttentionRank(s workerstate.State) (int, bool) {
+	i := slices.Index(attentionOrder, s)
+	if i < 0 {
+		return 0, false
+	}
+	return i, true
+}
+
 // priority orders states by how much they need the coordinator.
 func priority(s workerstate.State) int {
-	order := []workerstate.State{
-		workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered,
-		workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
+	if rank, ok := AttentionRank(s); ok {
+		return rank
 	}
-	if i := slices.Index(order, s); i >= 0 {
-		return i
-	}
-	return len(order)
+	return len(attentionOrder)
 }
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {
 	w := snap.Worker
-	wsState, err := s.workspaceState(ctx, actor, snap)
+	var latestJob *api.WorkerTask
+	latest, hasLatest := snap.Latest()
+	if hasLatest && s.Reader.Jobs != nil {
+		job, found, readErr := s.Reader.Jobs.ReadTask(ctx, latest.JobID)
+		if readErr != nil {
+			return Row{}, readErr
+		}
+		if found {
+			latestJob = job
+		}
+	}
+	wsState, err := s.workspaceState(ctx, actor, snap, latestJob)
 	if err != nil {
 		return Row{}, err
 	}
@@ -226,14 +259,12 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		WorkspaceLabel: workspaceLabel(wsState),
 		UpdatedAt:      latestActivityAt(snap),
 	}
-	if latest, has := snap.Latest(); has {
+	if hasLatest {
 		row.LatestJobID = latest.JobID
 		row.Round = int(latest.Ordinal)
-		if s.Reader.Jobs != nil {
-			if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil {
-				row.ParkedReason = job.ParkedReason
-				row.ParkedUntilAt = job.ParkedUntilAt
-			}
+		if latestJob != nil {
+			row.ParkedReason = latestJob.ParkedReason
+			row.ParkedUntilAt = latestJob.ParkedUntilAt
 		}
 	}
 	unread, err := s.Reader.Records.UnreadCoordinatorCount(ctx, actor, w.ID)
@@ -260,7 +291,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	}
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
-		disp := workerrecords.ResultDisposition(d.ChangeState, round.CheckpointID, d.AccountedAt)
+		disp := workerrecords.ResultDisposition(d.ChangeState, round.FileResult, d.AccountedAt)
 		status := ""
 		if s.Reader.Jobs != nil {
 			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {
@@ -286,21 +317,31 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	return row, nil
 }
 
-func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
+func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, latestJob *api.WorkerTask) (api.WorkerRosterWorkspaceState, error) {
 	if snap.Facts.Recovery || snap.View.State == workerstate.Recovering {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
-	}
-	if snap.Worker.ScopeMode != workerrecords.ScopeWrite {
-		return api.WorkerRosterWorkspaceStateShared, nil
 	}
 	prep, hadPrep, err := s.Reader.Records.LatestPreparation(ctx, actor, snap.Worker.ID)
 	if err != nil {
 		return "", err
 	}
-	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" && s.Reader.Jobs != nil {
-		if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil && job.WorkspacePreparation != nil {
-			return api.WorkerRosterWorkspaceStatePreparing, nil
+	latest, hasLatest := snap.Latest()
+	if hasLatest {
+		switch workerrecords.WorkspaceKindOf(latestJob) {
+		case api.WorkerWorkspaceKindUnreadable:
+			return api.WorkerRosterWorkspaceStateUnreadable, nil
+		case api.WorkerWorkspaceKindProject, api.WorkerWorkspaceKindReviewedState:
+			return api.WorkerRosterWorkspaceStateShared, nil
+		case api.WorkerWorkspaceKindOwnFolder:
 		}
+	} else if snap.Worker.ScopeMode != workerrecords.ScopeWrite && !hadPrep {
+		return api.WorkerRosterWorkspaceStateShared, nil
+	}
+	if hasLatest && latest.SettledAt == "" && latestJob != nil && latestJob.WorkspacePreparation != nil {
+		return api.WorkerRosterWorkspaceStatePreparing, nil
+	}
+	if hasLatest && latest.SettledAt != "" && latestJob != nil && !latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) == "" {
+		return "", nil
 	}
 	if !hadPrep && len(snap.Rounds) == 0 {
 		return api.WorkerRosterWorkspaceStatePreparing, nil
@@ -318,7 +359,6 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 			return api.WorkerRosterWorkspaceStateReset, nil
 		}
 		// A round in progress replaces the damaged result with its own.
-		latest, _ := snap.Latest()
 		if (change == "" || change == workerrecords.ChangeShelved) && latest.SettledAt != "" && s.ResultUnreadable != nil && s.ResultUnreadable(prior.JobID) {
 			return api.WorkerRosterWorkspaceStateUnreadable, nil
 		}

@@ -44,29 +44,10 @@ func openPrivateFolder(path string, uid int) (*os.Root, error) {
 	return root, nil
 }
 
-// OpenDirectory descends one real directory. A link to another project
-// within the same placement must not authorize operations on that project.
-func OpenDirectory(parent *os.Root, name string) (*os.Root, error) {
-	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name {
-		return nil, os.ErrInvalid
-	}
-	child, err := parent.OpenRoot(fspath.DirectoryRootPath(name))
-	if err != nil {
-		return nil, err
-	}
-	held, err := child.Stat(".")
-	current, statErr := parent.Lstat(name)
-	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(current, held) {
-		_ = child.Close()
-		return nil, fmt.Errorf("directory changed: %s", name)
-	}
-	return child, nil
-}
-
 // ReadPrivateFile reads one regular record in a held directory. Only a
 // missing entry counts as absence. A broken link or a replacement does not.
 func ReadPrivateFile(folder *os.Root, name string) ([]byte, error) {
-	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name {
+	if !fspath.DirectChild(name) {
 		return nil, os.ErrInvalid
 	}
 	entry, err := folder.Lstat(name)
@@ -134,7 +115,7 @@ func OpenVolumes(stateRoot string) (*Volumes, error) {
 		if err != nil {
 			continue
 		}
-		base, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		base, err := fspath.OpenDirectory(root, enginepaths.WorkerBranchesDirName, nil)
 		_ = root.Close()
 		if err == nil {
 			v.Roots[folder.ID] = base

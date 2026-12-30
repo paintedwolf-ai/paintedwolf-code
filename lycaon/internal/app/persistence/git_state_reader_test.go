@@ -32,3 +32,15 @@ func TestLedgerGitPositionDistinguishesAbsentUnbornCommittedAndBrokenRepositorie
 		t.Fatalf("broken repository was reported absent or committed:%+v", got)
 	}
 }
+
+func TestGitStateReaderReportsUnreadableOnCorruptBranchRef(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir refs", os.MkdirAll(filepath.Join(root, ".git", "refs", "heads"), 0700))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	testutil.FailErr(t, "write empty branch ref", os.WriteFile(filepath.Join(root, ".git", "refs", "heads", "main"), nil, 0600))
+
+	state := (gitStateReader{}).HeadState(t.Context(), root)
+	if state.Repo != gitstate.RepoUnreadable {
+		t.Fatalf("HeadState = %+v, want RepoUnreadable for corrupt empty branch ref", state)
+	}
+}

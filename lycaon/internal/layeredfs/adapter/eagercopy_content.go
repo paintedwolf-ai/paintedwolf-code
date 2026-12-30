@@ -7,14 +7,39 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // contentOpen is the one door through which a materialized path reads file content, so a clone
 // preparation and an unchanged file at capture can be shown to read nothing.
-var contentOpen = os.Open
+var contentOpen = func(path string) (*os.File, error) {
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	file, err := fseffect.OpenReadChild(parent, filepath.Base(path))
+	if errors.Is(err, fseffect.ErrSymlink) {
+		return nil, layeredfs.ErrSourceChangedDuringCapture
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = layeredfs.ErrSourceChangedDuringCapture
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
 
 // contentMeter counts content bytes read through the door.
 type contentMeter struct{ read atomic.Int64 }

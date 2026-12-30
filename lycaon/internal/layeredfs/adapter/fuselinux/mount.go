@@ -193,7 +193,6 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		privateGitMgr:   gitMgr,
 		quiesceHook:     req.QuiesceHook,
 		flushHook:       req.FlushClientHook,
-		dirtyPaths:      make(map[string]map[string]struct{}, len(narrowed)),
 	}
 	a.mu.Lock()
 	a.views[req.ViewID] = st

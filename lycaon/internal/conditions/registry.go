@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
@@ -226,36 +225,6 @@ func (r *ConditionRegistry) Applicable(name string, ctx EvalContext) (bool, erro
 	}
 	ctx.ConditionID = name
 	return active(ctx)
-}
-
-// ExactNames returns registered exact condition ids (not parameterized prefixes), sorted.
-func (r *ConditionRegistry) ExactNames() []string {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]string, 0, len(r.conditions))
-	for name := range r.conditions {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// ParameterizedPrefixes returns registered parameterized prefixes, sorted.
-func (r *ConditionRegistry) ParameterizedPrefixes() []string {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]string, 0, len(r.paramPrefix))
-	for _, e := range r.paramPrefix {
-		out = append(out, e.prefix)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // IsUnknownCondition reports registry lookup failures.

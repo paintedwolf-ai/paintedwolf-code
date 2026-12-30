@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
@@ -101,7 +102,7 @@ func TestBoundedTrackedPathClientFlushSkipsUntouchedUnreadableAndFIFOEntries(t *
 		syncMu.Unlock()
 		return nil
 	}, nil)
-	_ = adp.SetBarrierHooks(viewID, fuselinux.NoopQuiesceHook, func(_ context.Context, _ string) error {
+	_ = adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
 		return mapping.Sync()
 	})
 
@@ -156,7 +157,7 @@ func TestCheckpointBarrierCancellationDuringHeldInFlightFUSEMutation(t *testing.
 	const viewID = "view-cancel-inflight"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: fuselinux.NoopQuiesceHook, FlushClientHook: fuselinux.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -236,7 +237,7 @@ func TestPublisherHoldsAdapterServerBarrierDuringCaptureAndPreservesPriorCheckpo
 		t.Fatalf("write mapping: %v", err)
 	}
 
-	_ = adp.SetBarrierHooks(viewID, fuselinux.NoopQuiesceHook, func(_ context.Context, _ string) error {
+	_ = adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
 		return mapping.Sync()
 	})
 	cpStore, err := checkpoint.NewStore(cpDir)
@@ -246,7 +247,7 @@ func TestPublisherHoldsAdapterServerBarrierDuringCaptureAndPreservesPriorCheckpo
 	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		Core: prep.Core, Store: cpStore, WorkerID: "w-pub", TaskID: "t-pub", ProjectID: "p-pub", SourceGeneration: "g1",
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks:     adp.NewBarrierProvider(viewID),
+		Callbacks:     adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)

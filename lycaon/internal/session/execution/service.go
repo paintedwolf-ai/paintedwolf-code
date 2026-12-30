@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,9 +21,10 @@ type Transcript interface {
 
 type Turns interface {
 	BeginTurn(ctx context.Context, in store.TurnStart) (store.TurnExecution, error)
-	SettleTurn(ctx context.Context, turnID, attemptID string, status store.TurnStatus, finalOutputID, resultJSON, failure string) error
+	ClearContinuationHandoff(ctx context.Context, sessionID string) error
+	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status store.TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string) error
 	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
-	LatestTurnStatus(ctx context.Context, sessionID string) (store.TurnStatus, error)
+	LatestTurnHeadState(ctx context.Context, sessionID string) (store.TurnHeadState, error)
 	RecoverTurns(ctx context.Context) ([]store.Turn, error)
 	RecoverTurnsForSession(ctx context.Context, sessionID string) ([]store.Turn, error)
 	SettleAbandonedTurnClocks(ctx context.Context) (int, error)
@@ -32,6 +34,18 @@ type Turns interface {
 type Journal struct {
 	store       Turns
 	turnFailure TurnFailureSink
+	lifetime    *Lifetime
+	gate        *lifecycle.State
 }
 
 func NewJournal(store Turns) *Journal { return &Journal{store: store} }
+
+// SetStopAuthority wires the live turn lifetime and stop gate so settlement
+// never records a host continuation handoff when a person stop intervened.
+func (m *Journal) SetStopAuthority(lifetime *Lifetime, gate *lifecycle.State) {
+	if m == nil {
+		return
+	}
+	m.lifetime = lifetime
+	m.gate = gate
+}

@@ -7,9 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -93,8 +96,7 @@ func (inv *invocation) fail(operand, reason string) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
-		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
+	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
 
 // unsupportedForm refuses a catalogued spelling this frontend cannot perform
@@ -104,9 +106,8 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
 }
 
-// bindStructured resolves a write path for document-aware structured edits
-// (`edit`, `replace-lines`, `code-rewrite`) without prematurely autosaving a
-// person's unsaved draft to disk before read-basis and overlap validation.
+// bindStructured resolves a write path without saving any draft until the
+// command has selected its final target and checked its prerequisites.
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, true)
 	if err != nil {
@@ -170,7 +171,7 @@ func ordinary(err error) (string, bool) {
 		return reason, ok
 	}
 	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) {
+	if errors.As(err, &pathErr) || errors.Is(err, fseffect.ErrDestinationExists) {
 		return "", false
 	}
 	if errors.Is(err, os.ErrNotExist) {
@@ -185,6 +186,10 @@ func ordinary(err error) (string, bool) {
 // settle turns the utility's ordinary status or stop into one producer
 // result carrying the utility's evidence.
 func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
+	if failure := errornode.Direct[*projectpaths.UtilityError](err); failure != nil {
+		inv.fail(failure.Operand, failure.Message)
+		err = nil
+	}
 	result, err := inv.outcome(err)
 	if inv.evidence.Kind != "" && result.Evidence.Kind == "" {
 		result.Evidence = inv.evidence
@@ -232,39 +237,71 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s [%s]\n", inv.name(), pathErr.Error(), pathErr.Code)
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: pathErr.Code, EffectCertainty: certainty}, err
 	}
-	if certainty == toolcontract.EffectNone && !errors.Is(err, commandprogram.ErrConsumerClosed) {
+	if certainty == toolcontract.EffectNone && !errors.Is(err, commandprogram.ErrConsumerClosed) && !errors.Is(err, fseffect.ErrDestinationExists) {
 		certainty = toolcontract.EffectUnknown
 	}
 	_, _ = fmt.Fprintf(inv.stderr, "%s: %s\n", inv.name(), err.Error())
 	return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}, err
 }
 
-// destinationEntry resolves a copy or move destination: an existing directory
-// receives the source's base name; several sources require one.
-// destinationDisplay names a destination entry as the program wrote DEST.
-func (inv *invocation) destinationDisplay(dest, to string) string {
-	bound, err := inv.paths.Bind(inv.ctx, dest, true)
-	if err != nil {
-		return to
+// Binding failed before draft saves or publication. Report ordinary file
+// errors using the command operand, without exposing the resolved host path.
+func selectionError(operand string, err error) error {
+	var pathErr *projectpaths.PathError
+	if toolrejection.AsToolReject(err) != nil || errors.As(err, &pathErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
 	}
-	return destinationDisplay(dest, bound.Resolved.Abs, to)
+	var errno syscall.Errno
+	if errors.Is(err, os.ErrNotExist) {
+		errno = syscall.ENOENT
+	} else if !errors.As(err, &errno) {
+		return err
+	}
+	switch errno {
+	case syscall.ENOENT, syscall.ENOTDIR, syscall.ENAMETOOLONG, syscall.ELOOP, syscall.EACCES:
+		return &projectpaths.UtilityError{Operand: operand, Message: projectpaths.UtilityMessage(errno)}
+	default:
+		return err
+	}
 }
 
-func (inv *invocation) destinationEntry(dest string, source string, many bool) (string, error) {
-	bound, err := inv.bind(dest, true)
+type transferDestination struct {
+	operand, abs string
+	directory    bool
+}
+
+// Capture the directory decision once, before saving any source drafts.
+func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, error) {
+	operands := inv.operands()
+	if len(operands) < 2 {
+		return nil, transferDestination{}, inv.usage(inv.name(), "SOURCE ... DEST")
+	}
+	dest := operands[len(operands)-1]
+	bound, err := inv.bindStructured(dest)
 	if err != nil {
+		return nil, transferDestination{}, selectionError(dest, err)
+	}
+	info, found, err := bound.Lookup(true)
+	if err != nil {
+		return nil, transferDestination{}, selectionError(dest, err)
+	}
+	directory := found && info.Mode.IsDir()
+	if !directory && strings.HasSuffix(dest, "/") {
+		return nil, transferDestination{}, selectionError(dest, syscall.ENOENT)
+	}
+	if !directory && len(operands) > 2 {
+		return nil, transferDestination{}, inv.usage(dest, "an existing directory for several sources")
+	}
+	return operands[:len(operands)-1], transferDestination{operand: dest, abs: bound.Resolved.Abs, directory: directory}, nil
+}
+
+func (inv *invocation) destinationEntry(dest transferDestination, source string) (string, error) {
+	target := dest.abs
+	if dest.directory {
+		target = filepath.Join(target, filepath.Base(source))
+	}
+	if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target, dest.directory); err != nil {
 		return "", err
 	}
-	info, statErr := os.Stat(bound.Resolved.Abs)
-	if statErr == nil && info.IsDir() {
-		target := filepath.Join(bound.Resolved.Abs, filepath.Base(source))
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target, true); err != nil {
-			return "", err
-		}
-		return target, nil
-	}
-	if many {
-		return "", inv.usage(dest, "an existing directory for several sources")
-	}
-	return bound.Resolved.Abs, nil
+	return target, nil
 }

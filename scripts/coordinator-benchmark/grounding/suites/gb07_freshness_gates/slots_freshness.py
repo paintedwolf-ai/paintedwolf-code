@@ -457,24 +457,24 @@ def _run_proof_layer_slot(
     if selector == "G02-01-read-never-substitutes-for-verification":
         turns = (
             ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "cat -n gate.go"}},)),
-            ScriptedTurn(content=f"{prefix} Tests pass [read#1:3].\n[verify: targeted - Tests pass] [read#1]"),
+            ScriptedTurn(content=f"{prefix} Tests pass [read#1:3]. [read#1]"),
         )
-        repair_reply = f"{prefix} Still claiming [verify: targeted - Tests pass] [read#1]."
+        repair_reply = f"{prefix} Still claiming tests pass [read#1]."
     elif selector == "G02-02-diff-never-substitutes-for-verification":
         (workspace / "gate.go").write_text("package gate\n\nfunc Verify() bool { return true /* diff */ }\n", encoding="utf-8")
         turns = (
             ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "git diff gate.go"}},)),
-            ScriptedTurn(content=f"{prefix} Verified by diff.\n[verify: targeted - Verified by diff] [diff#1]"),
+            ScriptedTurn(content=f"{prefix} Verified by diff. [diff#1]"),
         )
-        repair_reply = f"{prefix} Still claiming [verify: targeted - Verified by diff] [diff#1]."
+        repair_reply = f"{prefix} Still claiming verified by diff [diff#1]."
     elif selector == "G02-03-review-verdict-never-substitutes-for-tests":
         turns = (
             ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "cat -n gate.go"}},)),
             ScriptedTurn(
-                content=f"{prefix} Review approved, tests pass [read#1:3].\n[verify: full - Review approved] [command#99]"
+                content=f"{prefix} Review approved, tests pass [read#1:3]. [command#99]"
             ),
         )
-        repair_reply = f"{prefix} Still claiming [verify: full - Review approved] [command#99]."
+        repair_reply = f"{prefix} Still claiming review approved [command#99]."
     else:  # G02-04-surface-capture-never-substitutes-for-code-read
         turns = (
             ScriptedTurn(

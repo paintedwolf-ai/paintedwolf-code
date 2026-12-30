@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"gopkg.in/yaml.v3"
@@ -29,6 +30,11 @@ type ToolProfile struct {
 	// MergeReconcileWrites lets the profile write the paths an overlay
 	// promotion registered as conflicts for its session, outside WriteGlobs.
 	MergeReconcileWrites bool
+	// Records narrows which of the five closed record kinds this profile reads.
+	// Nil (omitted in YAML) means all five kinds.
+	Records       []recordrelations.Kind
+	CommandScope  recordrelations.CommandScope
+	RootRelations []string
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -123,6 +129,9 @@ type toolProfileFile struct {
 	WatchConditions      []string                          `yaml:"watch_conditions"`
 	CommandEffects       []toolcontract.CommandEffectClass `yaml:"command_effects"`
 	MergeReconcileWrites bool                              `yaml:"merge_reconcile_writes"`
+	Records              []recordrelations.Kind            `yaml:"records"`
+	CommandScope         recordrelations.CommandScope      `yaml:"command_scope"`
+	RootRelations        []string                          `yaml:"root_relations"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -167,6 +176,9 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
 		return ToolProfile{}, err
 	}
+	if err := validateRecordsContract(raw.ID, raw.Records, raw.CommandScope, raw.RootRelations); err != nil {
+		return ToolProfile{}, err
+	}
 	// Deferred profiles require request_tools.
 	if len(deferred) > 0 && !tools["request_tools"] {
 		tools["request_tools"] = true
@@ -174,6 +186,10 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 			sticky = make(map[string]bool)
 		}
 		sticky["request_tools"] = true
+	}
+	var records []recordrelations.Kind
+	if raw.Records != nil {
+		records = append([]recordrelations.Kind(nil), raw.Records...)
 	}
 	return ToolProfile{
 		ID:                   raw.ID,
@@ -189,7 +205,40 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WatchConditions:      append([]string(nil), raw.WatchConditions...),
 		CommandEffects:       effects,
 		MergeReconcileWrites: raw.MergeReconcileWrites,
+		Records:              records,
+		CommandScope:         raw.CommandScope,
+		RootRelations:        append([]string(nil), raw.RootRelations...),
 	}, nil
+}
+
+func validateRecordsContract(profileID string, records []recordrelations.Kind, scope recordrelations.CommandScope, rootRelations []string) error {
+	if !recordrelations.ValidCommandScope(scope) {
+		return fmt.Errorf("profile %q has unknown command_scope %q", profileID, scope)
+	}
+	if len(rootRelations) > 0 && scope != recordrelations.CommandScopeRecords {
+		return fmt.Errorf("profile %q declares root_relations without command_scope: records", profileID)
+	}
+	seenKind := map[recordrelations.Kind]bool{}
+	for _, k := range records {
+		if !recordrelations.ValidKind(k) {
+			return fmt.Errorf("profile %q has unknown record kind %q", profileID, k)
+		}
+		if seenKind[k] {
+			return fmt.Errorf("profile %q repeats record kind %q", profileID, k)
+		}
+		seenKind[k] = true
+	}
+	seenOwner := map[string]bool{}
+	for _, owner := range rootRelations {
+		if !recordrelations.ValidOwner(owner) {
+			return fmt.Errorf("profile %q has unknown root_relations owner %q", profileID, owner)
+		}
+		if seenOwner[owner] {
+			return fmt.Errorf("profile %q repeats root_relations owner %q", profileID, owner)
+		}
+		seenOwner[owner] = true
+	}
+	return nil
 }
 
 func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) error {

@@ -20,7 +20,7 @@ func TestSummarizeRecordsCredentialDelivery(t *testing.T) {
 	recorder := &deliveredRecorder{}
 	tctx := nativefixture.Context(dir)
 	tctx.Effects.CredentialFiles = recorder
-	raw, err := tool.Run(context.Background(), map[string]any{"path": ".env"}, tctx)
+	raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Path: ".env"}, tctx)
 	if err != nil {
 		t.Fatalf("summarize credential file: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestSummarizeRecordsCredentialDelivery(t *testing.T) {
 	refused := errors.New("fixture delivery refusal")
 	failing := &deliveredRecorder{err: refused}
 	tctx.Effects.CredentialFiles = failing
-	raw, err = tool.Run(context.Background(), map[string]any{"path": ".env"}, tctx)
+	raw, err = briefingJSON(context.Background(), tool, SummarizeRequest{Path: ".env"}, tctx)
 	if !errors.Is(err, refused) {
 		t.Fatalf("err = %v, want the delivery refusal", err)
 	}

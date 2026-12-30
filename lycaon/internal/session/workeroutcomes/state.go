@@ -61,7 +61,7 @@ type State struct {
 	reconciliation  ProgressReconciliationReader
 	verification    VerificationFacts
 	workspace       WorkspacePath
-	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
+	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
 	affordances     WorkerAffordances
@@ -207,7 +207,7 @@ type StatePorts struct {
 	Progress        ProgressReader
 	Verification    VerificationFacts
 	Workspace       WorkspacePath
-	OverlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
+	OverlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
 }
 
 func NewState(ports StatePorts) *State {
@@ -403,9 +403,20 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, i
 			if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
 				var paths []string
 				for _, id := range reading.PendingOverlayJobs {
-					if task, ok := m.workers.Get(id); ok && task != nil {
-						paths = append(paths, m.overlayChanges(ctx, task, nil)...)
+					task, ok := m.workers.Get(id)
+					if !ok || task == nil {
+						reading, readErr = unknownReadFailed(sess.ProjectID, sess.ID, "pending worker unavailable", nil)
+					} else {
+						var changed []string
+						changed, readErr = m.overlayChanges(ctx, task, nil)
+						if readErr == nil {
+							paths = append(paths, changed...)
+							continue
+						}
+						reading, readErr = unknownReadFailed(sess.ProjectID, sess.ID, "inspect pending changes", readErr)
 					}
+					state.WorkerReadUnknown = true
+					return SessionReading{State: state, Parent: reading, ParentErr: readErr}
 				}
 				state.PendingOverlayPaths = paths
 			}

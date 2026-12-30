@@ -190,11 +190,71 @@ describe("History round entry actions", () => {
   it("offers the reviewed checkpoint on a reviewer's round entry", async () => {
     const reviewed = "00000000-0000-4000-8000-0000000000a1";
     const job = round(1, { review_of: reviewed });
-    renderDrawer(liveWorker(job, { agent_type: "reviewer", review_of: reviewed }), history([job], "reviewer"));
+    renderDrawer(liveWorker(job, { agent_type: "reviewer", review_of: reviewed, workspace_kind: "reviewed_state" }), history([job], "reviewer"));
     const toggle = await waitFor(() => within(roundEntry(job.worker_id)).getByTestId("worker-open-reviewed-checkpoint"));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+  });
+
+  it("renders identical workspace actions from GET list and live SSE stream across all workspace kinds and scopes", async () => {
+    const cases = [
+      { name: "project read", kind: "project" as const, mode: "read" as const, wantProjectLine: true, wantShowInFiles: true },
+      { name: "own_folder write", kind: "own_folder" as const, mode: "write" as const, wantProjectLine: false, wantShowInFiles: true },
+      { name: "own_folder isolated read-only", kind: "own_folder" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "reviewed_state", kind: "reviewed_state" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "unreadable", kind: "unreadable" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "undefined kind", kind: undefined, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+    ];
+
+    for (const tc of cases) {
+      const job = round(1);
+
+      // 1. From GET /workers list.
+      const listWorker = liveWorker(job, {
+        agent_type: tc.mode === "write" ? "implementer" : "explorer",
+        scope: { mode: tc.mode },
+        workspace_kind: tc.kind,
+      });
+      const listView = renderDrawer(listWorker, history([job], listWorker.agent_type));
+      await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `list:${tc.name}`).toBe(tc.wantProjectLine);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `list:${tc.name}`).toBe(tc.wantShowInFiles);
+      listView.unmount();
+
+      // 2. From live SSE updateWorker event.
+      const app = createAppStore();
+      app.actions.updateWorker({
+        worker_id: job.worker_id,
+        label: "Worker",
+        project_id: "proj-1",
+        parent_session_id: "sess-parent",
+        child_session_id: listWorker.child_session_id,
+        agent_type: listWorker.agent_type,
+        status: "running",
+        workspace_kind: tc.kind,
+        scope: { mode: tc.mode },
+      });
+      // A subsequent event without workspace_kind or scope must not clear known values.
+      app.actions.updateWorker({
+        worker_id: job.worker_id,
+        label: "Worker",
+        project_id: "proj-1",
+        parent_session_id: "sess-parent",
+        child_session_id: listWorker.child_session_id,
+        agent_type: listWorker.agent_type,
+        status: "running",
+      });
+      const liveRow = app.state.workers.find((w) => w.id === job.worker_id)!;
+      expect(liveRow.workspace_kind).toBe(tc.kind);
+      expect(liveRow.scope?.mode).toBe(tc.mode);
+
+      const liveView = renderDrawer(liveRow, history([job], liveRow.agent_type));
+      await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `live:${tc.name}`).toBe(tc.wantProjectLine);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `live:${tc.name}`).toBe(tc.wantShowInFiles);
+      liveView.unmount();
+    }
   });
 });
 

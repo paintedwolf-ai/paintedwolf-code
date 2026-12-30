@@ -11,13 +11,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
-
-// branchLastUsedFile lives in the .meta sibling so the stamp outlives the tree.
-const branchLastUsedFile = "LAST_USED"
 
 const branchUseLockSuffix = ".use.lock"
 
@@ -39,28 +36,28 @@ func TouchBranchUse(stateRoot, branchRoot string) {
 	if err := project.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return
 	}
-	meta, err := workerplacement.OpenDirectory(project, name)
+	meta, err := fspath.OpenDirectory(project, name, nil)
 	if err != nil {
 		return
 	}
 	defer func() { _ = meta.Close() }()
-	stamp, err := meta.OpenFile(branchLastUsedFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	stamp, err := meta.OpenFile(enginepaths.WorkerLastUse.Name(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
 		_ = stamp.Close()
 	} else if !errors.Is(err, os.ErrExist) {
 		return
-	} else if info, err := meta.Lstat(branchLastUsedFile); err != nil || !info.Mode().IsRegular() {
+	} else if info, err := meta.Lstat(enginepaths.WorkerLastUse.Name()); err != nil || !info.Mode().IsRegular() {
 		return
 	}
 	now := time.Now()
-	_ = meta.Chtimes(branchLastUsedFile, now, now)
+	_ = meta.Chtimes(enginepaths.WorkerLastUse.Name(), now, now)
 }
 
 func branchStamp(meta *os.Root) (time.Time, error) {
 	if meta == nil {
 		return time.Time{}, nil
 	}
-	info, err := adapter.BoundedLstatIn(meta, branchLastUsedFile)
+	info, err := adapter.BoundedLstatIn(meta, enginepaths.WorkerLastUse.Name())
 	if errors.Is(err, os.ErrNotExist) {
 		return time.Time{}, nil
 	}
@@ -144,45 +141,80 @@ func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (releas
 	}
 }
 
-// tryExclusiveBranchUse takes the lease exclusively without waiting; a held
-// lease means the tree is in use and eviction steps aside.
-func tryExclusiveBranchUse(project *os.Root, branchRoot string) (release func(), err error) {
-	inProcess := branchUseLock(branchRoot)
-	if !inProcess.TryLock() {
-		return nil, ErrBranchInUse
-	}
-	file, err := openBranchLock(project, filepath.Base(branchRoot)+branchUseLockSuffix)
+func tryBranchFile(project *os.Root, name string) (*os.File, error) {
+	file, err := openBranchLock(project, name)
 	if err != nil {
-		inProcess.Unlock()
 		return nil, err
 	}
 	held, err := filelock.TryExclusive(file)
+	if err == nil && !held {
+		err = ErrBranchInUse
+	}
+	if err == nil {
+		err = checkHeldLock(project, file)
+	}
 	if err != nil {
 		_ = file.Close()
-		inProcess.Unlock()
 		return nil, err
 	}
-	if !held {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, ErrBranchInUse
-	}
-	if err := checkHeldLock(project, file); err != nil {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, err
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-		inProcess.Unlock()
-	}, nil
+	return file, nil
 }
 
-// removeBranchLocks drops the lock files that sit beside a branch tree.
-func removeBranchLocks(branchRoot string) {
-	_ = os.Remove(branchRoot + branchUseLockSuffix)
-	_ = os.Remove(branchRoot + provisionLockSuffix)
+type exclusiveBranch struct {
+	project   *os.Root
+	inProcess *sync.RWMutex
+	use       *os.File
+	provision *os.File
+}
+
+func tryExclusiveBranchUse(project *os.Root, root string) (*exclusiveBranch, error) {
+	inProcess := branchUseLock(root)
+	if !inProcess.TryLock() {
+		return nil, ErrBranchInUse
+	}
+	use, err := tryBranchFile(project, BranchName(root)+branchUseLockSuffix)
+	if err != nil {
+		inProcess.Unlock()
+		return nil, err
+	}
+	return &exclusiveBranch{project: project, inProcess: inProcess, use: use}, nil
+}
+
+// Removal excludes both readers and preparation until the names are withdrawn.
+func tryBranchRemoval(project *os.Root, root string) (*exclusiveBranch, error) {
+	locks, err := tryExclusiveBranchUse(project, root)
+	if err != nil {
+		return nil, err
+	}
+	locks.provision, err = tryBranchFile(project, BranchName(root)+provisionLockSuffix)
+	if err != nil {
+		locks.close()
+		return nil, err
+	}
+	return locks, nil
+}
+
+func (l *exclusiveBranch) close() {
+	if l.provision != nil {
+		_ = filelock.Unlock(l.provision)
+		_ = l.provision.Close()
+	}
+	_ = filelock.Unlock(l.use)
+	_ = l.use.Close()
+	l.inProcess.Unlock()
+}
+
+func (l *exclusiveBranch) removeHeldLocks() error {
+	if l.provision == nil {
+		return ErrBranchInUse
+	}
+	if err := checkHeldLock(l.project, l.provision); err != nil {
+		return err
+	}
+	if err := removeBranchLock(l.project, l.use); err != nil {
+		return err
+	}
+	return removeBranchLock(l.project, l.provision)
 }
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it
@@ -201,5 +233,23 @@ func BranchTreePresent(branchRoot string) bool {
 	if err != nil {
 		return errors.Is(err, os.ErrNotExist)
 	}
-	return meta.SnapshotComplete
+	return meta.folderState().finished()
+}
+
+// HoldBranchAddress excludes both eviction and provisioning, even when
+// only the metadata remains. Use the same lock order as eviction.
+func HoldBranchAddress(ctx context.Context, stateRoot, root string) (func(), error) {
+	use, err := AcquireBranchUse(ctx, stateRoot, root)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := acquireWorkspaceProvisionLock(ctx, stateRoot, root)
+	if err != nil {
+		use()
+		return nil, err
+	}
+	return func() {
+		lock.close()
+		use()
+	}, nil
 }

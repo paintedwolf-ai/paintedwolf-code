@@ -12,28 +12,31 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
+type ancestorLandingState struct {
+	landed    bool
+	hadDirect bool
+	dropped   map[layeredfs.QualifiedPath]bool
+	undone    map[layeredfs.QualifiedPath]bool
+}
+
 func composeEffectiveStackedManifest(
 	child checkpoint.Manifest,
 	oldestToNewest []checkpoint.Manifest,
-	landedSet map[string]bool,
+	ancestorStates map[string]ancestorLandingState,
+	undoneEntries map[layeredfs.QualifiedPath]checkpoint.ManifestEntry,
 ) checkpoint.Manifest {
 	if len(oldestToNewest) <= 1 {
 		return child
 	}
 	landedFinalByPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
 	effectiveByPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
+	emittedUndone := make(map[layeredfs.QualifiedPath]bool)
 	gitObjects := make(map[string]bool)
 	mergedRefs := make(map[string]string)
 	mergedRoots := make(map[string]checkpoint.RootGitRefs)
 	var objectCheckpoints []string
 
-	for _, m := range oldestToNewest {
-		if landedSet[m.CheckpointID] {
-			for _, e := range m.Entries {
-				landedFinalByPath[e.Path] = e
-			}
-			continue
-		}
+	includeGit := func(m checkpoint.Manifest) {
 		for _, oid := range m.PrivateGit.RetainedObjects {
 			if oid != "" {
 				gitObjects[oid] = true
@@ -52,6 +55,25 @@ func composeEffectiveStackedManifest(
 			mergedRoots[rootID] = merged
 		}
 		objectCheckpoints = append(objectCheckpoints, m.CheckpointID)
+	}
+
+	for _, m := range oldestToNewest {
+		if st := ancestorStates[m.CheckpointID]; st.landed {
+			if len(st.undone) > 0 {
+				includeGit(m)
+			}
+			for _, e := range m.Entries {
+				if st.undone[e.Path] && !emittedUndone[e.Path] {
+					if undoneEntry, ok := undoneEntries[e.Path]; ok {
+						mergeEntryIntoStackedMap(undoneEntry, nil, effectiveByPath)
+						emittedUndone[e.Path] = true
+					}
+				}
+				landedFinalByPath[e.Path] = e
+			}
+			continue
+		}
+		includeGit(m)
 		for _, e := range m.Entries {
 			mergeEntryIntoStackedMap(e, landedFinalByPath, effectiveByPath)
 		}
@@ -74,10 +96,21 @@ func composeEffectiveStackedManifest(
 	var chainKey strings.Builder
 	for _, m := range oldestToNewest {
 		chainKey.WriteString(m.CheckpointID)
-		if landedSet[m.CheckpointID] {
-			chainKey.WriteString(":L;")
-		} else {
+		st := ancestorStates[m.CheckpointID]
+		switch {
+		case !st.landed:
 			chainKey.WriteString(":U;")
+		case len(st.undone) == 0:
+			chainKey.WriteString(":L;")
+		default:
+			chainKey.WriteString(":P:")
+			undoneKeys := make([]string, 0, len(st.undone))
+			for qp := range st.undone {
+				undoneKeys = append(undoneKeys, qp.RootID+":"+qp.Rel)
+			}
+			slices.Sort(undoneKeys)
+			chainKey.WriteString(strings.Join(undoneKeys, ","))
+			chainKey.WriteString(";")
 		}
 	}
 	sum := sha256.Sum256([]byte(chainKey.String()))
@@ -126,8 +159,7 @@ func mergeEntryIntoStackedMap(
 	merged := e
 	merged.Base = rootBase
 	merged.DirectoryReplaced = prev.DirectoryReplaced || e.DirectoryReplaced ||
-		(rootBase.Kind == layeredfs.EntryDirectory && !e.Deleted && e.Kind != layeredfs.EntryDirectory) ||
-		(rootBase.Kind != layeredfs.EntryAbsent && rootBase.Kind != layeredfs.EntryDirectory && e.Kind == layeredfs.EntryDirectory)
+		(!e.Deleted && layeredfs.ReplacesDirectory(rootBase.Kind, e.Kind))
 	merged.CandidateBases = append(append([]layeredfs.BaseCapture(nil), prev.CandidateBases...), e.CandidateBases...)
 	effectiveByPath[e.Path] = merged
 }

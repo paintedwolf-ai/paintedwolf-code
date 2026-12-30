@@ -45,7 +45,7 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 			cfg := consumer.EngineConfig{Core: core, Roots: roots, MountedRootPaths: map[string]string{"r": root}}
 			if indexed {
 				index := newCatalogSourceIndex(t.Name(), []adapter.PreparedRoot{{RootID: "r", SourcePath: root}})
-				_, err = sourcecatalog.Process().Observe(t.Context(), index.projectID, index.roots)
+				_, err = sourcecatalog.Process().Snapshot(t.Context(), index.projectID, index.roots)
 				testutil.FailErr(t, "observe trunk", err)
 				cfg.Index = index
 			}
@@ -56,9 +56,10 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 			path := func(rel string) layeredfs.QualifiedPath {
 				return layeredfs.QualifiedPath{RootID: "r", Rel: rel}
 			}
-			testutil.FailErr(t, "delete folder", core.RemoveAll(path("deleted")))
+			testutil.FailErr(t, "delete child", core.Unlink(path("deleted/gone"), false))
+			testutil.FailErr(t, "delete folder", core.Unlink(path("deleted"), true))
 			delete(files, "deleted")
-			testutil.FailErr(t, "remove old child", core.RemoveAll(path("changed/old")))
+			testutil.FailErr(t, "remove old child", core.Unlink(path("changed/old"), false))
 			_, err = core.Mkdir(path("d"), 0o755)
 			testutil.FailErr(t, "create private folder", err)
 			for dir, file := range map[string]string{"d": "d", "changed": "new"} {

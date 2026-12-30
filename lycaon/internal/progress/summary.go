@@ -35,12 +35,6 @@ func ProgressMissing(rows []Row) bool {
 	return len(rows) == 0
 }
 
-// CloseCounts tallies completed, pending, and not-pursued rows.
-func CloseCounts(rows []Row) (done, pending, na int) {
-	s := Summarize(rows)
-	return s.Completed, s.Pending, s.NotPursued
-}
-
 // OpenStepCount returns remaining blocking pending rows.
 func OpenStepCount(rows []Row) int {
 	return Summarize(rows).Pending

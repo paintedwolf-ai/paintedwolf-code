@@ -66,18 +66,13 @@ func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *p
 		mutationProgram := *mutations
 		mutationProgram.Revisions.Memory, mutationProgram.Admission = memory, admission
 		mutations := &mutationProgram
-		publication := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: paths}, Tools: tc}
 		prepare := func(_ context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 			prepared, err := literalOwners.Prepare(paths, request)
 			return command.NativePrepared{Tool: prepared.Operation, Review: prepared.Review, Invoke: prepared.InvokeOwner}, err
 		}
-		return command.ProgramOwners{PublishDocument: mutations.Operations.Write.PublishAccepted, Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-			copy := *publication
-			copy.Admission = admit
-			return &copy
-		}, Input: publication, Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+		return command.ProgramOwners{PublishDocument: mutations.Operations.Write.PublishAccepted, BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 			pub := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: frame}, Tools: tc, Admission: admit}
-			return pub, pub
+			return commandprogram.FileIO{Input: pub, Publication: pub, Sources: pub}
 		}, Natives: map[string]command.NativeOperation{
 			"cat": {Tool: "read", Prepare: prepare}, "repo-map": {Tool: "survey_repo", Prepare: prepare},
 		}}, nil

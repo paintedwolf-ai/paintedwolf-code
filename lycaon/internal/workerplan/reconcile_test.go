@@ -199,7 +199,7 @@ func TestAPlanServiceNeedsEveryCollaborator(t *testing.T) {
 		"ActiveRuns":    func(d *workerplan.Deps) { d.ActiveRuns = nil },
 		"HeadSHA":       func(d *workerplan.Deps) { d.HeadSHA = nil },
 		"GitDiff":       func(d *workerplan.Deps) { d.GitDiff = nil },
-		"SourceRuns":    func(d *workerplan.Deps) { d.SourceRuns = nil },
+		"Checks":        func(d *workerplan.Deps) { d.Checks = nil },
 		"Jobs":          func(d *workerplan.Deps) { d.Jobs = nil },
 		"Security":      func(d *workerplan.Deps) { d.Security = nil },
 		"HostDataDir":   func(d *workerplan.Deps) { d.HostDataDir = nil },

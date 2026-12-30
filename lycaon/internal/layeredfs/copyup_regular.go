@@ -41,7 +41,7 @@ func tryCaptureTrunkOnce(
 		}, true, nil
 
 	case EntryDirectory:
-		xattrs, xErr := provider.ListXattr(qpath.Rel)
+		xattrs, xErr := lowerAttributes(c, provider, qpath)
 		if xErr != nil {
 			if errors.Is(xErr, fs.ErrNotExist) || errors.Is(xErr, ErrSourceChangedDuringCapture) {
 				return BaseCapture{}, false, nil
@@ -75,7 +75,7 @@ func tryCaptureTrunkOnce(
 			}
 			return BaseCapture{}, false, lErr
 		}
-		xattrs, xErr := provider.ListXattr(qpath.Rel)
+		xattrs, xErr := lowerAttributes(c, provider, qpath)
 		if xErr != nil {
 			if errors.Is(xErr, fs.ErrNotExist) || errors.Is(xErr, ErrSourceChangedDuringCapture) {
 				return BaseCapture{}, false, nil
@@ -148,7 +148,7 @@ func tryCaptureRegularOnce(
 	}
 	baseDirFD := int(c.backing.baseDirFile.Fd())
 
-	xattrs, xErr := provider.ListXattr(qpath.Rel)
+	xattrs, xErr := lowerAttributes(c, provider, qpath)
 	if xErr != nil {
 		_ = unlinkBackingFile(baseDirFD, baseName)
 		if errors.Is(xErr, fs.ErrNotExist) || errors.Is(xErr, ErrSourceChangedDuringCapture) {
@@ -167,7 +167,7 @@ func tryCaptureRegularOnce(
 		return BaseCapture{}, false, nil //nolint:nilerr // A source that changed or vanished while it was read reports a retry, not a failure.
 	}
 
-	afterXattrs, axErr := provider.ListXattr(qpath.Rel)
+	afterXattrs, axErr := lowerAttributes(c, provider, qpath)
 	if axErr != nil {
 		_ = unlinkBackingFile(baseDirFD, baseName)
 		if errors.Is(axErr, fs.ErrNotExist) || errors.Is(axErr, ErrSourceChangedDuringCapture) {

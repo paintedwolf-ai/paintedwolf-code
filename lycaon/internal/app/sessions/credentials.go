@@ -27,14 +27,20 @@ type credentialFiles struct {
 	exposure func(ctx context.Context, sessionID, path string) error
 }
 
-func newCredentialFiles(harvest *secretharvest.Runtime, fp *secretmatch.Fingerprinter, database *db.Store, capabilities *secretcap.Service, evidence store.EvidenceRepository, events activityPublisher) *credentialFiles {
+// newCredentialFiles asks capabilities for the stored secrets at each use,
+// because startup builds that service later.
+func newCredentialFiles(harvest *secretharvest.Runtime, fp *secretmatch.Fingerprinter, database *db.Store, capabilities func() *secretcap.Service, evidence store.EvidenceRepository, events activityPublisher) *credentialFiles {
 	files := &credentialFiles{
 		harvest: harvest, fp: fp, queries: db.New(database),
 		managed: func(projectID string) []secretmatch.Remembered {
 			if capabilities == nil {
 				return nil
 			}
-			return capabilities.DurableScreeningValues(projectID)
+			service := capabilities()
+			if service == nil {
+				return nil
+			}
+			return service.DurableScreeningValues(projectID)
 		},
 		exposure: evidence.MarkSecretExposureOnRead,
 	}

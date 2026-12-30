@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"io"
 	"io/fs"
 	"os"
@@ -15,8 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // LookupPath resolves a named path directly through the worker mount even when the source index
@@ -33,7 +34,7 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		return InventoryEntry{}, err
 	}
 	if e.core != nil {
-		attr, err := e.core.Lstat(nq)
+		attr, err := e.core.LstatAttrs(nq)
 		if e.tracker != nil {
 			e.tracker.ObserveLookupResult(nq, attr, err)
 		}
@@ -53,8 +54,12 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		}
 		return InventoryEntry{}, err
 	}
+	kind := layeredfs.KindFromMode(info.Mode())
+	if kind == "" {
+		return InventoryEntry{}, fmt.Errorf("unsupported entry mode %v at %q", info.Mode(), nq.Rel)
+	}
 	attr := layeredfs.EntryAttr{
-		Layer: layeredfs.LayerTrunk, Kind: entryKindFromMode(info.Mode()),
+		Layer: layeredfs.LayerTrunk, Kind: kind,
 		Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
 	}
 	if e.tracker != nil {
@@ -106,7 +111,7 @@ var mountedEvidenceReadLimit int64 = 64 << 20
 
 func (e *Engine) readMountedOrCore(nq layeredfs.QualifiedPath) ([]byte, layeredfs.LayerSource, fs.FileMode, int64, uint64, uint64, error) {
 	if e.core != nil {
-		attr, sErr := e.core.Lstat(nq)
+		attr, sErr := e.core.LstatAttrs(nq)
 		if sErr != nil {
 			if errors.Is(sErr, fs.ErrNotExist) {
 				return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, sErr
@@ -338,7 +343,7 @@ func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string
 			}
 			dirRel := queue[0]
 			queue = queue[1:]
-			if IsInternalStoragePath(dirRel) {
+			if sandbox.OmitWorkerPath(dirRel) {
 				continue
 			}
 			res.Accounting.DirsVisited++
@@ -351,7 +356,7 @@ func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string
 					res.Canceled, res.IncompleteScope = true, true
 					return err
 				}
-				if IsInternalStoragePath(child.Path.Rel) {
+				if sandbox.OmitWorkerPath(child.Path.Rel) {
 					continue
 				}
 				if child.Kind == layeredfs.EntryDirectory {

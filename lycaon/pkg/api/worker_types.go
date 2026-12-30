@@ -72,6 +72,9 @@ func ResolveExecutionTarget(target ExecutionTarget) (ExecutionTarget, error) {
 	return "", fmt.Errorf("unknown execution target %q", target)
 }
 
+// Valid reports whether the mode belongs to the declared vocabulary.
+func (mode TaskScopeMode) Valid() bool { return slices.Contains(allTaskScopeModeValues, mode) }
+
 func readScope() TaskScope {
 	return TaskScope{Mode: TaskScopeModeRead}
 }
@@ -93,7 +96,7 @@ func TaskScopeFromArgs(args map[string]any) (TaskScope, error) {
 			return TaskScope{}, fmt.Errorf("scope mode must be a string")
 		}
 		scope.Mode = TaskScopeMode(strings.TrimSpace(mode))
-		if scope.Mode != "" && !slices.Contains(allTaskScopeModeValues, scope.Mode) {
+		if scope.Mode != "" && !scope.Mode.Valid() {
 			return TaskScope{}, fmt.Errorf("unknown task scope mode %q", scope.Mode)
 		}
 	}
@@ -256,7 +259,9 @@ type WorkerMergeResult struct {
 	Applied      []string                  `json:"applied,omitempty"`
 	PathStatus   []WorkerPromotePathStatus `json:"path_status,omitempty"`
 	// OverlapJobIDs are the sibling jobs whose pending changes share paths.
-	OverlapJobIDs []string `json:"-"`
+	OverlapJobIDs       []string              `json:"-"`
+	UnreadSiblingJobIDs []string              `json:"-"`
+	SiblingsUnread      *WorkerSiblingsUnread `json:"siblings_unread,omitempty"`
 	// OverlapOverlayIDs are the result handles of those siblings.
 	OverlapOverlayIDs []string                      `json:"overlap_overlay_ids,omitempty"`
 	PromoteOrder      WorkerPromoteOrderKind        `json:"promote_order,omitempty"`
@@ -297,7 +302,8 @@ type OverlayRejectOutcome struct {
 	// carried these changes.
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
-	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	Orphaned       []string `json:"orphaned_overlay_ids,omitempty"`
+	CleanupPending bool     `json:"cleanup_pending,omitempty"`
 }
 
 // WorkspaceProvisionStrategy is selected from successful clone operations.
@@ -307,6 +313,20 @@ const (
 	WorkspaceProvisionDirectCoW  WorkspaceProvisionStrategy = "direct_cow"
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
+
+// WorkerSourceCall identifies the originating tool call for idempotent enqueue.
+type WorkerSourceCall struct {
+	ID         string `json:"-"`
+	ArgsDigest string `json:"-"`
+}
+
+// WorkerFolders pairs the physical branch with the installation that holds
+// its records and whether an isolated folder was requested at admission.
+type WorkerFolders struct {
+	WorkspaceStateRoot string `json:"-"`
+	WorkspaceRoot      string `json:"-"`
+	IsolatedWorkspace  bool   `json:"-"`
+}
 
 type WorkerTask struct {
 	Label             string                  `json:"label"`
@@ -327,31 +347,34 @@ type WorkerTask struct {
 	ProjectID         string                  `json:"project_id,omitempty"`
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
+	WorkspaceKind     WorkerWorkspaceKind     `json:"workspace_kind,omitempty"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
-	SourceToolCallID  string                  `json:"-"`
-	SourceArgsDigest  string                  `json:"-"`
+	SourceCall        WorkerSourceCall        `json:"-"`
 	WorkflowRunID     string                  `json:"workflow_run_id,omitempty"`
 	WorkflowPhase     string                  `json:"workflow_phase,omitempty"`
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
-	RunnerID          string                  `json:"runner_id,omitempty"`
-	ClaimedBy         string                  `json:"claimed_by,omitempty"`
+	// HoldReason is a workerstate.HoldReason.
+	HoldReason      string          `json:"-"`
+	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID        string          `json:"runner_id,omitempty"`
+	ClaimedBy       string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
 	LeaseExpiresAt *time.Time  `json:"-"`
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
 	// Brief is the worker card title.
-	Brief                 string            `json:"brief,omitempty"`
-	Scope                 *TaskScope        `json:"scope,omitempty"`
-	Files                 []string          `json:"files,omitempty"`
-	WorkspaceRoot         string            `json:"-"`
+	Brief string     `json:"brief,omitempty"`
+	Scope *TaskScope `json:"scope,omitempty"`
+	Files []string   `json:"files,omitempty"`
+
+	WorkerFolders `json:"-"`
+
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`
@@ -511,7 +534,7 @@ type WorkerSourceEvidence struct {
 
 // WorkerOutputReady reports a successful result whose writes are available on primary.
 func WorkerOutputReady(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
+	if task == nil || task.WorkspaceKind == WorkerWorkspaceKindUnreadable || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
 	}
 	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
@@ -525,7 +548,7 @@ func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 	if WorkerOutputReady(task) {
 		return WorkerDependencyStateReady
 	}
-	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
+	if task == nil || task.WorkspaceKind == WorkerWorkspaceKindUnreadable || !slices.Contains(AllWorkerStatusValues(), task.Status) {
 		return WorkerDependencyStateBlocked
 	}
 	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {

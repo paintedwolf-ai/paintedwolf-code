@@ -126,7 +126,8 @@ func TestCustomDesignDocWorkflowLiveGolden(t *testing.T) {
 		}
 	}
 	testutil.FailErr(t, "update child run", err)
-	testutil.FailErr(t, "resume parent from child terminal", h.Workflows.Manager.Children.ReconcileTerminalRun(ctx, child))
+	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, child.ID)
+	testutil.FailErr(t, "resume parent from child terminal", err)
 
 	run, err = h.Workflows.Manager.Store.Runs.Get(ctx, parentID)
 	testutil.FailErr(t, "Get parent after child", err)

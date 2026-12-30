@@ -46,6 +46,49 @@ func TestRenderWorkerLegInject(t *testing.T) {
 	}
 }
 
+func TestRenderWorkerLegInjectWorkspaceKindMatrix(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	cases := []struct {
+		name             string
+		ctx              WorkerLegContext
+		wantProjectLine  bool
+		wantIsolatedLine bool
+		wantReviewBlock  bool
+	}{
+		{
+			name:            "project",
+			ctx:             WorkerLegContext{LegID: "leg-p", WorkspaceKind: api.WorkerWorkspaceKindProject},
+			wantProjectLine: true,
+		},
+		{
+			name:             "own_folder",
+			ctx:              WorkerLegContext{LegID: "leg-o", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true},
+			wantIsolatedLine: true,
+		},
+		{
+			name:            "reviewed_state",
+			ctx:             WorkerLegContext{LegID: "leg-r", WorkspaceKind: api.WorkerWorkspaceKindReviewedState, ReviewHandle: "res-1", ReviewWorker: "builder"},
+			wantReviewBlock: true,
+		},
+		{
+			name: "unreadable",
+			ctx:  WorkerLegContext{LegID: "leg-u", WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			block, err := RenderWorkerLegInject(context.Background(), renderer, testWorkerReader(t), "sess-inject-matrix", tc.ctx)
+			testutil.FailErr(t, "RenderWorkerLegInject", err)
+			hasProject := strings.Contains(block, "read scope: full project")
+			hasIsolated := strings.Contains(block, "requires_isolation: true")
+			hasReview := strings.Contains(block, "## Review subject")
+			if hasProject != tc.wantProjectLine || hasIsolated != tc.wantIsolatedLine || hasReview != tc.wantReviewBlock {
+				t.Fatalf("%s: project=%v isolated=%v review=%v, want (%v,%v,%v)\n%s", tc.name, hasProject, hasIsolated, hasReview, tc.wantProjectLine, tc.wantIsolatedLine, tc.wantReviewBlock, block)
+			}
+		})
+	}
+}
+
 func TestRenderWorkerLegInjectSiblingNotes(t *testing.T) {
 	renderer := testInjectRenderer(t)
 	block, err := RenderWorkerLegInject(context.Background(), renderer, testWorkerReader(t), "sess-inject-test", WorkerLegContext{
@@ -86,6 +129,12 @@ func TestRenderWorkerLegInjectReservedPaths(t *testing.T) {
 	testutil.FailErr(t, "RenderWorkerLegInject without reservations failed", err)
 	if strings.Contains(block, hold.Path) || strings.Contains(block, hold.Worker) {
 		t.Fatalf("reservation rendered with none held: %q", block)
+	}
+	legCtx.ReservedPathsUnread = true
+	unread, err := RenderWorkerLegInject(context.Background(), renderer, reader, "sess-inject-test", legCtx)
+	testutil.FailErr(t, "RenderWorkerLegInject with unread reservations failed", err)
+	if unread == block {
+		t.Fatal("holds that could not be read look like no holds")
 	}
 }
 

@@ -42,17 +42,25 @@ func readBoundedRegularFromRoot(root *os.Root, rel string, maxBytes int64) ([]by
 		return nil, nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if info.Size() > maxBytes {
-		return nil, nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	raw, err := readOpenedBytes(f, info, rel, maxBytes)
 	if err != nil {
 		return nil, nil, err
 	}
-	if int64(len(raw)) > maxBytes {
-		return nil, nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
-	}
 	return raw, info, nil
+}
+
+func readOpenedBytes(f *os.File, info fs.FileInfo, rel string, maxBytes int64) ([]byte, error) {
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxBytes)
+	}
+	return raw, nil
 }
 
 // openRegularFromRoot opens an ordinary file below root. No part of rel may be a link, and the opened

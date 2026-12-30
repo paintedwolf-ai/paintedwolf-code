@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -131,11 +135,15 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 	for _, origin := range []api.MessageOrigin{api.MessageOriginUser, api.MessageOriginHost} {
 		t.Run(string(origin), func(t *testing.T) {
 			mgr, sess, _ := newSynthesisDelayManager(t)
+			project, branch := t.TempDir(), t.TempDir()
+			testbaseline.RecordBranch(t, "root", project, branch)
+			testutil.FailErr(t, "write pending file", os.WriteFile(filepath.Join(branch, "pending.txt"), []byte("pending"), 0o600))
 			mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{{
 				ID: "pending-worker", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 				Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-				WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-			}}}, nil)
+				WorkerFolders: testbaseline.Folders(t, branch), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				WorkspaceBaselinePath: testbaseline.Capture(t, "root", project),
+			}}}, nil, nil)
 			mgr.SetJobNames(pendingJobNames{})
 			history := []api.Message{{Role: api.MessageRoleUser, Origin: origin, Content: "Continue"}}
 			if origin == api.MessageOriginHost {
@@ -164,21 +172,21 @@ func TestPendingOverlayCloseoutClearsOnlyAfterDisposition(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	task := api.WorkerTask{ID: "worker", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 		Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-		WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
-	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil)
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil, nil)
 	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); !blocked {
 		t.Fatal("pending overlay did not block")
 	}
 	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected} {
 		task.MergeStatus = status
-		mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil)
+		mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil, nil)
 		if reject, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); blocked {
 			t.Fatalf("settled %s overlay blocked: %v", status, reject)
 		}
 	}
 	task.MergeStatus = api.WorkerMergeStatusPending
 	task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
-	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil)
+	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil, nil)
 	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); blocked {
 		t.Fatal("read worker created an overlay obligation")
 	}

@@ -135,6 +135,17 @@ func TestValidatePromoteSyntaxCountsEveryUnhealthyPathAndScopeMembership(t *test
 			wantInScope: 3,
 		},
 		{
+			name: "sibling_names",
+			plans: []promoteMutation{
+				{path: " z.go", targetExists: true, target: brokenGo},
+				{path: "z.go", targetExists: true, target: brokenGo},
+			},
+			scopePaths:  []string{"z.go"},
+			wantFirst:   " z.go",
+			wantCount:   2,
+			wantInScope: 1,
+		},
+		{
 			name: "duplicate_planned_writes_counted_once",
 			plans: []promoteMutation{
 				{path: "src/broken.go", targetExists: true, target: brokenGo},
@@ -391,10 +402,7 @@ func TestPromotionSyntaxOverrideIsExplicit(t *testing.T) {
 	}
 }
 
-func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
-	if got := uniquePromotePlanKey(promoteMutation{path: " . "}); got != "\x00." {
-		t.Fatalf("uniquePromotePlanKey fallback = %q, want %q", got, "\x00.")
-	}
+func TestRenderedSyntaxRefusal(t *testing.T) {
 	cfg, err := guidance.LoadHintConfigStock()
 	if err != nil {
 		t.Fatalf("LoadHintConfigStock: %v", err)

@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 // Every member the document does not take is named with where it sits, and the
@@ -106,17 +105,17 @@ func TestCloseoutDraftAnswerAndReport(t *testing.T) {
 		{"a literal answer", "```\nDone\n```", true},
 		{"cited prose", "Done [read#1].", true},
 		{"citations only", "[read#1] [read#2:3]", false},
-		{"directives only", "[verify: targeted - Ran it]\n[artifact:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee]", false},
+		{"directives only", "[artifact:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee]", false},
 		{"nothing", " \n", false},
 	} {
 		if got := ParseCloseoutDraft(tc.content, citationmd.Options{}).HasAnswer(); got != tc.answer {
 			t.Errorf("%s: HasAnswer = %v", tc.name, got)
 		}
 	}
-	draft := ParseCloseoutDraft("Done [read#1:2].\n[verify: blocked - No network]", citationmd.Options{})
+	draft := ParseCloseoutDraft("Done [read#1:2].\n[artifact:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee]", citationmd.Options{})
 	report := draft.Report()
-	if report.Verification == nil || report.Verification.Method != verification.Blocked {
-		t.Fatalf("verification = %+v", report.Verification)
+	if len(report.ArtifactIDs) != 1 {
+		t.Fatalf("artifacts = %+v", report.ArtifactIDs)
 	}
 	if len(report.CitedEvidence) != 1 || report.CitedEvidence[0].Evidence != "read#1" || report.CitedEvidence[0].Line != 2 {
 		t.Fatalf("cited = %+v", report.CitedEvidence)

@@ -17,7 +17,7 @@ import (
 )
 
 func TestDescriptorsCheckEachWorkersDiskAtOneAddress(t *testing.T) {
-	database, repos, projects, queue, project, primary, session := newTestEnv(t)
+	database, repos, projects, queue, tasks, project, primary, session := newTestEnv(t)
 	state := db.DataDir(database)
 	folder := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
 	testutil.FailErr(t, "create volume folder", os.Mkdir(folder, 0o700))
@@ -47,7 +47,7 @@ func TestDescriptorsCheckEachWorkersDiskAtOneAddress(t *testing.T) {
 	}
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		DataDir: state, Database: database, Sessions: repos.Sessions, Workers: queue, Branches: queue.Branches, Projects: projects,
+		DataDir: state, Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: queue.Branches, Projects: projects,
 	})
 	defer svc.Close()
 	for _, id := range []string{"b", "a"} {

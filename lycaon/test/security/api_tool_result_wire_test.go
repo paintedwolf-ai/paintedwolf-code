@@ -45,7 +45,7 @@ func TestImplementDefaultTaskEnqueueWiresToolResultJobID(t *testing.T) {
 	if dispatch == nil {
 		t.Fatalf("no tool result for call_task among %d messages", len(msgs))
 	}
-	jobs, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 	testutil.FailErr(t, "list session jobs", err)
 	for _, job := range jobs {
 		if job.ID == dispatch.WorkerID {

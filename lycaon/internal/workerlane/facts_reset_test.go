@@ -37,7 +37,7 @@ func TestRejectionResetsToWhatTheLaneHeldBefore(t *testing.T) {
 			changes := map[string]string{}
 			for i, e := range tc.earlier {
 				id := "result-" + string(rune('a'+i))
-				rounds[i] = workerrecords.Round{ResultID: id, CheckpointID: e.checkpoint}
+				rounds[i] = workerrecords.Round{ResultID: id, CheckpointID: e.checkpoint, FileResult: e.checkpoint != ""}
 				changes[id] = string(e.fate)
 			}
 			if got, err := checkpointBefore(rounds, changes, tc.base); err != nil || got != tc.want {
@@ -48,7 +48,7 @@ func TestRejectionResetsToWhatTheLaneHeldBefore(t *testing.T) {
 }
 
 func TestUnknownDispositionPreventsReset(t *testing.T) {
-	rounds := []workerrecords.Round{{ResultID: "latest", CheckpointID: "cp-latest"}}
+	rounds := []workerrecords.Round{{ResultID: "latest", CheckpointID: "cp-latest", FileResult: true}}
 	for _, disposition := range []string{"future", " "} {
 		if checkpoint, err := checkpointBefore(rounds, map[string]string{"latest": disposition}, "base"); err == nil || checkpoint != "" {
 			t.Fatalf("reset allowed with unresolved disposition %q: %q, %v", disposition, checkpoint, err)

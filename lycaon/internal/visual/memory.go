@@ -152,13 +152,6 @@ func (s *MemoryStore) ListTree(_ context.Context, rootSessionID string) ([]api.A
 	return out, nil
 }
 
-// HandleBinder stamps a host-minted evidence handle onto a stored artifact.
-type HandleBinder interface {
-	BindEvidenceHandle(ctx context.Context, artifactID, handle string) error
-}
-
-var _ HandleBinder = (*MemoryStore)(nil)
-
 // BindEvidenceHandle stamps a minted handle onto a hot artifact.
 func (s *MemoryStore) BindEvidenceHandle(_ context.Context, artifactID, handle string) error {
 	id, handle := normalizeID(artifactID), strings.TrimSpace(handle)

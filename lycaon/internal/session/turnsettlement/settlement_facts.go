@@ -26,7 +26,7 @@ func (m *Service) buildTurnSettlementFacts(
 	facts.TurnID = actionoutcome.CurrentTurn(turnCtx).ID()
 	blockedReport := closeoutID != "" && eligibility.AllowsBlockedReport()
 	if blockedReport && facts.HasProgressVersion &&
-		(!facts.OpenRequiredProgress || facts.ProgressVersion != eligibility.ProgressVersion || facts.RunID != eligibility.RunID) {
+		((eligibility.PendingProgressCount > 0 && !facts.OpenRequiredProgress) || facts.ProgressVersion != eligibility.ProgressVersion || facts.RunID != eligibility.RunID) {
 		// A superseded report cannot carry its pending rows into a new decision.
 		return facts
 	}

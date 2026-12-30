@@ -2,6 +2,7 @@ package workerlane_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -14,15 +15,14 @@ import (
 type fakeState struct {
 	unsettled map[string]bool
 	recovery  bool
-	holders   bool
 }
 
 func (s fakeState) PromotionUnsettled(_ context.Context, jobID string) (bool, error) {
 	return s.unsettled[jobID], nil
 }
 
-func (s fakeState) Readiness(context.Context, string) (bool, bool, error) {
-	return s.recovery, s.holders, nil
+func (s fakeState) Readiness(context.Context, string) (bool, error) {
+	return s.recovery, nil
 }
 
 func (f *roundFixture) facts(t *testing.T, state fakeState, a workerlane.Assignment) workerlane.Facts {
@@ -101,11 +101,10 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 }
 
 func TestM14StateReadsMergeAndClaimState(t *testing.T) {
-	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}}
+	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}, "unreadable": nil}
 	snaps := map[string]claim.WorkspaceStateSnapshot{
 		"recovering": {Readiness: claim.StateRecoveryRequired},
-		"busy":       {Readiness: claim.StateReady, Command: claim.CommandRunning},
-		"ready":      {Readiness: claim.StateReady, Command: claim.CommandIdle},
+		"ready":      {Readiness: claim.StateReady},
 	}
 	state := workerlane.M14State{
 		Jobs: jobLookup(jobs),
@@ -115,21 +114,32 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 		},
 	}
 	for job, want := range map[string]bool{"applying": true, "merged": false, "missing": false} {
-		if got, _ := state.PromotionUnsettled(t.Context(), job); got != want {
-			t.Fatalf("PromotionUnsettled(%s) = %v", job, got)
+		if got, err := state.PromotionUnsettled(t.Context(), job); err != nil || got != want {
+			t.Fatalf("PromotionUnsettled(%s) = %v, %v", job, got, err)
 		}
 	}
-	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "ready": {false, false}, "unknown": {false, false}} {
-		recovery, holders, _ := state.Readiness(t.Context(), root)
-		if [2]bool{recovery, holders} != want {
-			t.Fatalf("Readiness(%s) = %v %v", root, recovery, holders)
+	if _, err := state.PromotionUnsettled(t.Context(), "unreadable"); !errors.Is(err, errJobUnreadable) {
+		t.Fatalf("PromotionUnsettled of an unreadable job = %v, want its read failure", err)
+	}
+	for root, want := range map[string]bool{"recovering": true, "ready": false, "unknown": false} {
+		if got, err := state.Readiness(t.Context(), root); err != nil || got != want {
+			t.Fatalf("Readiness(%s) = %v, %v", root, got, err)
 		}
 	}
 }
 
 type jobLookup map[string]*api.WorkerTask
 
-func (j jobLookup) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; return t, ok }
+var errJobUnreadable = errors.New("job unreadable")
+
+// A job without a task cannot be read.
+func (j jobLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j[id]
+	if ok && task == nil {
+		return nil, false, errJobUnreadable
+	}
+	return task, ok, nil
+}
 
 // A round without changes leaves the lane as it was: a rejection of the
 // earlier result still decides the next round's lane.

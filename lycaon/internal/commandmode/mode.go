@@ -32,6 +32,14 @@ func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.Bou
 	return spec.SelectMode(Facts(bound))
 }
 
+// SelectModeUnder returns the effect mode a bound command selects when the
+// program holds read-only authority or not.
+func SelectModeUnder(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv, readOnly bool) (string, bool) {
+	facts := Facts(bound)
+	facts.ReadOnlyAuthority = readOnly
+	return spec.SelectMode(facts)
+}
+
 // SelectAuthorityMode returns the mode a command selects under the program's
 // authority alone.
 func SelectAuthorityMode(spec toolcontract.CommandSpecification, readOnly bool) (string, bool) {
@@ -94,11 +102,21 @@ func isASCIIDigits(s string) bool {
 	return len(s) > 0
 }
 
-// CurlTransferMode classifies a curl invocation from its jar and file-output options.
-func CurlTransferMode(managedCookies, hasCaptures bool, destinations ...string) string {
-	updatesJar := managedCookies || hasCaptures
-	for _, dest := range destinations {
-		if dest != "" && dest != "-" && dest != "/dev/null" {
+// curlModeFromBound reads the transfer selector's grammar: the managed jar and
+// token captures update the jar even when the body goes to stdout, and each
+// declared writing option names a destination file.
+func curlModeFromBound(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) string {
+	jar, managed := bound.Last("--managed-cookie-jar")
+	updatesJar := managed && len(jar.Values) > 0 && jar.Values[0].Value != "" || len(bound.Options("--capture-token")) > 0
+	for _, form := range spec.Forms {
+		if !form.Writes {
+			continue
+		}
+		option, ok := bound.Last(form.Spellings[0])
+		if !ok || len(option.Values) == 0 {
+			continue
+		}
+		if dest := option.Values[0].Value; dest != "" && dest != "-" && dest != "/dev/null" {
 			if updatesJar {
 				return "managed-jar-update-to-file"
 			}
@@ -109,25 +127,4 @@ func CurlTransferMode(managedCookies, hasCaptures bool, destinations ...string) 
 		return "managed-jar-update"
 	}
 	return "request"
-}
-
-// curlModeFromBound reads the transfer selector's grammar: the managed jar and
-// token captures update the jar, and each declared writing option names a
-// destination file.
-func curlModeFromBound(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) string {
-	managedCookies := false
-	if opt, ok := bound.Last("--managed-cookie-jar"); ok && len(opt.Values) > 0 && opt.Values[0].Value != "" {
-		managedCookies = true
-	}
-	hasCaptures := len(bound.Options("--capture-token")) > 0
-	var dests []string
-	for _, form := range spec.Forms {
-		if !form.Writes {
-			continue
-		}
-		if opt, ok := bound.Last(form.Spellings[0]); ok && len(opt.Values) > 0 {
-			dests = append(dests, opt.Values[0].Value)
-		}
-	}
-	return CurlTransferMode(managedCookies, hasCaptures, dests...)
 }

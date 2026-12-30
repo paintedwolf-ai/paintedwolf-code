@@ -76,6 +76,9 @@ type AssessmentDraft struct {
 	ID               string
 	CanonicalPath    string
 	SourceSnapshotID string
+	// SnapshotPending leaves the snapshot to the assessment's own root, which
+	// binds it once when it starts.
+	SnapshotPending  bool
 	RequiredScanners []string
 	Target           TargetSelection
 	Trigger          api.ScanTrigger
@@ -127,7 +130,7 @@ func (s *RunStore) EnsureAssessment(ctx context.Context, draft AssessmentDraft) 
 			return err
 		}
 		if identity.CanonicalPath != draft.CanonicalPath ||
-			identity.SourceSnapshotID != draft.SourceSnapshotID ||
+			!draft.SnapshotPending && identity.SourceSnapshotID != draft.SourceSnapshotID ||
 			identity.RequiredScannersJson != string(scannersJSON) ||
 			identity.TargetKind != string(draft.Target.Kind) ||
 			identity.TargetPathsJson != string(pathsJSON) ||
@@ -223,12 +226,22 @@ func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
 func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeScan) error {
 	identity, err := s.tx.queries.GetSecurityAssessmentIdentity(ctx, scan.AssessmentID)
 	if err == nil {
-		if identity.CanonicalPath != scan.CanonicalPath ||
-			identity.SourceSnapshotID != scan.SourceSnapshotID ||
-			identity.TargetKind != string(scan.TargetKind) {
-			return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
+		if identity.CanonicalPath == scan.CanonicalPath &&
+			identity.SourceSnapshotID == scan.SourceSnapshotID &&
+			identity.TargetKind == string(scan.TargetKind) {
+			return nil
 		}
-		return nil
+		// Secondary roots of a multi-root project pass carry their own
+		// canonical path and source snapshot while sharing the pass's
+		// assessment_id and target kind. Both root membership and snapshot
+		// consistency must match the pass's frozen membership.
+		if identity.CanonicalPath != scan.CanonicalPath && identity.TargetKind == string(scan.TargetKind) {
+			matches, err := s.matchesMultiRootPassMember(ctx, scan)
+			if err != nil || matches {
+				return err
+			}
+		}
+		return fmt.Errorf("security assessment %s does not match scan", scan.AssessmentID)
 	}
 	if !db.IsNoRows(err) {
 		return err
@@ -240,6 +253,27 @@ func (s *RunStore) ensureAssessmentForScan(ctx context.Context, scan api.CodeSca
 		Trigger: scan.Trigger, CreatedAt: scan.CreatedAt,
 	})
 	return err
+}
+
+func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.CodeScan) (bool, error) {
+	passID := strings.TrimSpace(scan.AssessmentID)
+	canonical := strings.TrimSpace(scan.CanonicalPath)
+	snapshotID := strings.TrimSpace(scan.SourceSnapshotID)
+	if s == nil || s.tx.db == nil || passID == "" || canonical == "" || snapshotID == "" {
+		return false, nil
+	}
+	validated, err := frozenRoots(ctx, s.tx.queries, passID)
+	if err != nil || len(validated) <= 1 {
+		return false, err
+	}
+	// Verify authoritative membership and dispatch-bound snapshot directly from
+	// the pass's frozen required_roots_json rather than mutable scan_series rows.
+	for _, r := range validated {
+		if r.CanonicalPath == canonical {
+			return r.SnapshotID != "" && r.SnapshotID == snapshotID, nil
+		}
+	}
+	return false, nil
 }
 
 func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSnapshotID string) error {
@@ -266,11 +300,11 @@ func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSn
 	})
 }
 
-func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) error {
-	if scan == nil || handle == nil {
+func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) error {
+	if scan == nil || q == nil {
 		return nil
 	}
-	facts, err := db.New(handle).GetScanRunFacts(ctx, scan.ID)
+	facts, err := q.GetScanRunFacts(ctx, scan.ID)
 	if err != nil {
 		return fmt.Errorf("scan %s authority facts: %w", scan.ID, err)
 	}
@@ -300,43 +334,73 @@ func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) e
 	return nil
 }
 
-func (s *ReadStore) hydrateScan(ctx context.Context, scan *api.CodeScan) (*api.CodeScan, error) {
-	if scan != nil {
-		pruned, err := db.New(s.tx.db).GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: scan.ID})
-		if err != nil && !db.IsNoRows(err) {
-			return nil, err
-		}
-		if pruned != "" {
-			scan.DetailPrunedAt = pruned
-			return scan, nil
-		}
+// hydrateStoredScan is the single place that populates a stored scan's current
+// state, facts, prune status, and finding counts (plus full findings when
+// includeFindings is true and findings are still retained). Callers pass the
+// queries bound to their active read snapshot so nothing opens a second
+// connection.
+func hydrateStoredScan(ctx context.Context, q *db.Queries, scan *api.CodeScan, includeFindings bool) (*api.CodeScan, error) {
+	if scan == nil {
+		return nil, nil
 	}
-	if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+	pruned, err := q.GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: scan.ID})
+	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}
-	if scan != nil && scan.FindingSetID != "" {
-		findings, coverage, err := s.findingSetForScan(ctx, scan.ID)
+	scan.DetailPrunedAt = pruned
+	if err := hydrateScanFacts(ctx, q, scan); err != nil {
+		return nil, err
+	}
+	if pruned != "" {
+		scan.Findings = nil
+		raw, sErr := q.GetScanSummary(ctx, scan.ID)
+		if sErr != nil && !db.IsNoRows(sErr) {
+			return nil, sErr
+		}
+		if sErr == nil && raw != "" {
+			var summary api.CodeScan
+			if uErr := json.Unmarshal([]byte(raw), &summary); uErr != nil {
+				return nil, uErr
+			}
+			scan.FindingsCount = summary.FindingsCount
+			scan.FindingsStored = summary.FindingsStored
+			scan.FindingsMerged = summary.FindingsMerged
+			scan.FindingsByLevel = summary.FindingsByLevel
+		}
+		return scan, nil
+	}
+	if scan.FindingSetID == "" {
+		return scan, nil
+	}
+	if includeFindings {
+		findings, coverage, err := findingSetForScan(ctx, q, scan.ID)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.findings.attachFindingHistory(ctx, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
+		if err := attachFindingHistory(ctx, q, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
 			return nil, err
 		}
 		scan.Findings = findings
 		scan.FindingsStored = len(findings)
 		scan.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
 		scan.CoverageStatus = coverage
+		return scan, nil
 	}
-	return scan, nil
-}
-
-func (s *ReadStore) hydrateScans(ctx context.Context, scans []api.CodeScan) ([]api.CodeScan, error) {
-	for index := range scans {
-		if _, err := s.hydrateScan(ctx, &scans[index]); err != nil {
+	rollup, ok, err := loadFindingRollup(ctx, q, scan.FindingSetID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		entries, err := loadFindingEntries(ctx, q, scan.FindingSetID)
+		if err != nil {
 			return nil, err
 		}
+		rollup = rollupFindings(entries)
 	}
-	return scans, nil
+	scan.Findings = nil
+	scan.FindingsStored = rollup.Count
+	scan.FindingsByLevel = rollup.ByLevel
+	return scan, nil
 }
 
 // EstablishesAuthority reports whether a scan completed with generation coverage.
@@ -548,12 +612,12 @@ func FindingTouchesPaths(finding api.SecurityFinding, paths []string) bool {
 	return false
 }
 
-func (s *ReadStore) findingSetForScan(ctx context.Context, scanID string) ([]api.SecurityFinding, api.ScanCoverageStatus, error) {
-	row, err := s.tx.queries.GetScanFindingSetForScan(ctx, scanID)
+func findingSetForScan(ctx context.Context, q *db.Queries, scanID string) ([]api.SecurityFinding, api.ScanCoverageStatus, error) {
+	row, err := q.GetScanFindingSetForScan(ctx, scanID)
 	if err != nil {
 		return nil, "", fmt.Errorf("scan %s finding set: %w", scanID, err)
 	}
-	findings, err := loadFindingEntries(ctx, s.tx.queries, row.ID)
+	findings, err := loadFindingEntries(ctx, q, row.ID)
 	if err != nil {
 		return nil, "", err
 	}

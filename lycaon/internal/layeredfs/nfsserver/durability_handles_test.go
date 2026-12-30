@@ -162,8 +162,8 @@ func TestDirectoryMutationCookieVerifierInvalidationAndO1HandleLookup(t *testing
 		t.Fatalf("fresh READDIRPLUS failed: %v", st)
 	}
 	for i, fh := range handles {
-		if qpath, err := env.Server.ResolveHandleForView(fh, "view-dir"); err != nil || qpath.Rel != fmt.Sprintf("file-%03d.txt", i) {
-			t.Fatalf("ResolveHandleForView(%d): qpath=%+v err=%v", i, qpath, err)
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk {
+			t.Fatalf("READ through handle %d: %v %q", i, st, data)
 		}
 	}
 }

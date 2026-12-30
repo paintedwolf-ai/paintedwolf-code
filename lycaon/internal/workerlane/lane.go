@@ -4,21 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// Workspaces prepares and evicts workspace branches for a lane.
+// Workspaces prepares lane branches and discards unpublished attempts.
 type Workspaces interface {
-	DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error
-	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error)
-	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
-	EvictWorkerBranch(ctx context.Context, branchRoot string) error
+	BranchCreator
+	CheckFolder(context.Context, string) error
+	DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error
 }
 
 var (
@@ -43,11 +42,16 @@ type Binding struct {
 	Action     Action `json:"action"`
 }
 
+// SourceSnapshotter captures one consistent indexed trunk snapshot before a
+// lane branch is created or refreshed from trunk.
+type SourceSnapshotter func(ctx context.Context, projectID string) (*workspacebaseline.SourceSnapshot, error)
+
 // Service keeps lanes. One worker's admissions run one at a time.
 type Service struct {
-	workspaces Workspaces
-	records    *workerrecords.Store
-	locks      sync.Map
+	workspaces  Workspaces
+	records     *workerrecords.Store
+	snapshotter SourceSnapshotter
+	locks       sync.Map
 	// afterBranchCreated is an optional test hook invoked after workspace
 	// branch creation returns and before durable preparation is recorded.
 	afterBranchCreated func(viewID, root string)
@@ -56,6 +60,15 @@ type Service struct {
 // New returns a lane service.
 func New(workspaces Workspaces, records *workerrecords.Store) *Service {
 	return &Service{workspaces: workspaces, records: records}
+}
+
+// SetSnapshotter installs the trunk source-snapshot provider invoked before
+// creating or refreshing a trunk-based lane branch.
+func (s *Service) SetSnapshotter(fn SourceSnapshotter) {
+	if s == nil {
+		return
+	}
+	s.snapshotter = fn
 }
 
 // lock serializes one worker's lane operations.
@@ -70,6 +83,7 @@ func (s *Service) lock(workerID string) func() {
 type Request struct {
 	Actor        workerrecords.Actor
 	Op           workerrecords.Op
+	ProjectID    string
 	WorkerID     string
 	Facts        Facts
 	Roots        []projectroot.RootRef
@@ -91,29 +105,20 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		return Binding{}, &HoldError{Reason: sel.Hold}
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
-	case ActionSubject:
-		// The subject is sealed: a reviewer's view, once prepared, is kept.
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
+	case ActionSubject, ActionKeep:
+		current, ok, err := s.current(ctx, req.Actor, req.WorkerID, nil)
 		if err != nil {
 			return Binding{}, err
 		}
 		if ok {
-			current.Action = ActionSubject
-			return current, nil
+			return Binding{Root: current.PreparationRef, Generation: current.BindingGeneration, Action: sel.Action}, nil
 		}
-		// The view follows the subject, never one of the reviewer's results.
-		req.Facts.LastResultID = ""
-		return s.switchLane(ctx, req, sel)
-	case ActionKeep:
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
-		if err != nil {
-			return Binding{}, err
-		}
-		if !ok {
+		if sel.Action == ActionKeep {
 			return Binding{}, ErrNotPrepared
 		}
-		current.Action = ActionKeep
-		return current, nil
+		// A reviewer follows the sealed subject, never a prior result.
+		req.Facts.LastResultID = ""
+		return s.switchLane(ctx, req, sel)
 	case ActionPrepare, ActionRefresh, ActionReset:
 		return s.switchLane(ctx, req, sel)
 	}
@@ -158,90 +163,61 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 }
 
 // switchLane prepares the next generation and records it only when
-// preparation succeeds. The earlier generation is then offered to retention,
-// which keeps any checkpoint still referenced.
+// preparation succeeds. The prior record keeps its address until
+// reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
-	latest, hadLane, err := s.records.LatestPreparation(ctx, req.Actor, req.WorkerID)
+	source := req.Facts.LastResultID
+	latest, replay, err := s.current(ctx, req.Actor, req.WorkerID, &source)
 	if err != nil {
 		return Binding{}, err
 	}
-	previous := Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration}
-	// A replay after the switch committed returns that switch instead of
-	// preparing an orphan view.
-	source := req.Facts.LastResultID
-	if hadLane && source != "" && latest.SourceResultID == source {
-		previous.Action = sel.Action
-		return previous, nil
+	if replay {
+		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
 	}
-	generation := previous.Generation + 1
-	viewID := laneViewID(req.WorkerID, generation)
-	err = s.workspaces.DiscardUnboundBranch(ctx, req.Roots, req.ActiveRootID, viewID, func(ctx context.Context) error {
-		current, found, err := s.records.LatestPreparation(ctx, req.Actor, req.WorkerID)
-		if err != nil {
-			return err
-		}
-		if found != hadLane || current.BindingGeneration != previous.Generation {
-			return workspace.ErrBranchInUse
+	generation := latest.BindingGeneration + 1
+	// A generation advances at commit. A failed attempt must never name
+	// the next one's files, even when its view remains in custody.
+	prep := Preparation{
+		ViewID: uuid.NewString(), ProjectID: req.ProjectID, Roots: req.Roots,
+		ActiveRootID: req.ActiveRootID, Checkpoint: sel.FromCheckpoint, Snapshot: s.snapshotter,
+	}
+	discard := func(ctx context.Context, binding *workspace.Binding) error {
+		return s.workspaces.DestroyWorkerWorkspace(ctx, binding)
+	}
+	var root string
+	err = prep.Publish(ctx, s.workspaces, discard, func(binding *workspace.Binding, _ workspace.SandboxLayout, _ *workspacebaseline.SourceSnapshot) error {
+		root = binding.Root
+		if s.afterBranchCreated != nil {
+			s.afterBranchCreated(prep.ViewID, root)
 		}
 		if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
-			return err
+			return errors.Join(err, discard(context.WithoutCancel(ctx), binding))
 		} else if closed {
-			return ErrClosed
+			return errors.Join(ErrClosed, discard(context.WithoutCancel(ctx), binding))
 		}
-		return nil
+		_, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
+			SourceResultID: source, PreparationRef: root, BindingGeneration: generation,
+		})
+		return err
 	})
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
 	}
-	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
-	if err != nil {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
-	}
-	defer releasePrep()
-	var binding *workspace.Binding
-	if sel.FromCheckpoint != "" {
-		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID, sel.FromCheckpoint)
-	} else {
-		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID)
-	}
-	if err != nil {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
-	}
-	if binding == nil || strings.TrimSpace(binding.Root) == "" {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: no branch root", generation)
-	}
-	if s.afterBranchCreated != nil {
-		s.afterBranchCreated(viewID, binding.Root)
-	}
-	if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
-		return Binding{}, err
-	} else if closed {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
-		return Binding{}, ErrClosed
-	}
-	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
-	}); err != nil {
-		return Binding{}, err
-	}
-	if hadLane && previous.Root != "" && previous.Root != binding.Root {
-		// Retention refuses a branch that holds the only copy of a result
-		// or unsettled work; the lane has already moved on either way.
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)
-	}
-	return Binding{Root: binding.Root, Generation: generation, Action: sel.Action}, nil
+	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
 
-// current reads the worker's recorded lane binding.
-func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string) (Binding, bool, error) {
+// current checks the folder before handing out a recorded preparation.
+// A switch only needs the previous generation unless it replays a commit.
+func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *string) (workerrecords.PreparationRecord, bool, error) {
 	prep, ok, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil || !ok {
-		return Binding{}, false, err
+		return workerrecords.PreparationRecord{}, false, err
 	}
-	return Binding{Root: prep.PreparationRef, Generation: prep.BindingGeneration}, true, nil
-}
-
-func laneViewID(workerID string, generation int64) string {
-	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
+	if replayOf != nil && (*replayOf == "" || prep.SourceResultID != *replayOf) {
+		return workerrecords.PreparationRecord{BindingGeneration: prep.BindingGeneration}, false, nil
+	}
+	if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
+		return workerrecords.PreparationRecord{}, false, err
+	}
+	return prep, true, nil
 }

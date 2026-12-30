@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -73,8 +72,15 @@ func VerifyWorkerHistory(ctx context.Context, database db.Handle, dataDir, proje
 		if task.Status != api.WorkerStatusComplete || task.ParentSessionID != evidence.ParentSessionID || task.ChildSessionID != evidence.ChildSessionID {
 			return fmt.Errorf("retained worker lost completed history")
 		}
-		if storeDir, checkpointID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok {
-			return verifyCheckpointBodies(storeDir, checkpointID, evidence)
+		if task.WorkspaceRoot == "" {
+			return fmt.Errorf("retained worker lost its folder binding")
+		}
+		meta, err := workspace.ReadBranchMeta(dataDir, task.WorkspaceRoot)
+		if err != nil {
+			return fmt.Errorf("read restored worker record: %w", err)
+		}
+		if meta.LastPublishedCheckpointID != "" {
+			return verifyCheckpointBodies(dataDir, meta, evidence)
 		}
 		if task.WorkspaceBaselinePath == "" || task.WorkspaceOverlayPath == "" {
 			return fmt.Errorf("retained worker lost completed history")
@@ -84,14 +90,11 @@ func VerifyWorkerHistory(ctx context.Context, database db.Handle, dataDir, proje
 	return fmt.Errorf("retained worker %s is missing", evidence.JobID)
 }
 
-// verifyCheckpointBodies reads a checkpointed worker's base and final bodies from the checkpoint it
-// published, which outlives both the project and the branch tree.
-func verifyCheckpointBodies(storeDir, checkpointID string, evidence WorkerEvidence) error {
-	store, err := checkpoint.NewStore(storeDir)
-	if err != nil {
-		return err
-	}
-	manifest, err := store.LoadManifest(checkpointID)
+func verifyCheckpointBodies(dataDir string, meta workspace.JobMeta, evidence WorkerEvidence) error {
+	// A source installation that still exists must not mask missing restored data.
+	meta.CheckpointStoreDir = ""
+	checkpointID := meta.LastPublishedCheckpointID
+	store, manifest, err := meta.OpenPublication(dataDir, checkpointID)
 	if err != nil {
 		return err
 	}

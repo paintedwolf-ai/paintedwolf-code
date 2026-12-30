@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -85,8 +86,11 @@ func TestStatusCache_NotifyInvalidates(t *testing.T) {
 	_, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "load", err)
 	repochange.Notify(context.Background(), repochange.Event{ProjectDir: dir, Kind: repochange.HeadMoved})
-	_, err = cache.GetOrLoad(context.Background(), dir)
+	reloaded, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "reload", err)
+	if len(reloaded.ChangeSignal) != 0 {
+		t.Fatalf("an unnamed report was attributed to %q", reloaded.ChangeSignal)
+	}
 	if loader.statusN.Load() != 2 {
 		t.Fatalf("status execs = %d want 2 after invalidate", loader.statusN.Load())
 	}
@@ -116,7 +120,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 	if miss.CacheHit {
 		t.Fatal("expected miss after WorktreeChanged")
 	}
-	if miss.ChangeSignal != repochange.SourceMutation {
+	if !slices.Equal(miss.ChangeSignal, []repochange.Source{repochange.SourceMutation}) {
 		t.Fatalf("ChangeSignal=%q", miss.ChangeSignal)
 	}
 }

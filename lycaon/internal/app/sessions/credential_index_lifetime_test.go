@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -130,10 +129,6 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	epoch := time.Unix(1700000000, 0)
 	now.Store(epoch.UnixNano())
 	files.index.now = func() time.Time { return time.Unix(0, now.Load()) }
-	files.index.register = noNativeCredentialRegistration
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true}
-	}
 
 	armed := make(chan chan time.Time, 8)
 	files.index.after = func(time.Duration) <-chan time.Time {
@@ -222,11 +217,6 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 		t.Fatalf("ready root produced a wait record: %+v", got)
 	default:
 	}
-
-	now.Add(int64(repochange.CoverageRevalidationInterval))
-	testutil.FailErr(t, "reconcile expired incomplete coverage", awaitCredentials(t.Context(), files))
-	assertCredentialEvidencePasses(t, files, 2)
-	buildLogs.assertBuildPasses(t, 2)
 }
 
 func assertCredentialEvidencePasses(t *testing.T, files *credentialFiles, want int) {
@@ -315,10 +305,6 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 		if primaryScans.Load() != primary || healthyScans.Load() != other || unexpected.Load() != 0 {
 			t.Fatalf("scans primary=%d healthy=%d unexpected=%d, want %d/%d/0", primaryScans.Load(), healthyScans.Load(), unexpected.Load(), primary, other)
 		}
-	}
-	files.index.register = noNativeCredentialRegistration
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}
 	}
 	rt := &security.Runtime{CredentialFiles: files}
 	registry := tools.NewDefaultRegistry()

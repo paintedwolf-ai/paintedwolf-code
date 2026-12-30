@@ -452,7 +452,7 @@ func ValidateLiveReferences(ctx context.Context, database db.DBTX, dataDir strin
 			return err
 		}
 	}
-	return validateArchiveReferences(ctx, database, files, placedOnDevice(dataDir))
+	return validateArchiveReferences(ctx, database, files, branches.names(), placedOnDevice(dataDir))
 }
 
 // StageLatestUpgradeRecovery verifies and stages a host-created directory snapshot.

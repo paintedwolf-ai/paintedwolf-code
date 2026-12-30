@@ -23,9 +23,10 @@ func (f fakeCheckpoints) VerifyCheckpointReconstructible(_ context.Context, id s
 
 func TestHandlesResolveExactlyAndRefuseStaleCheckpoints(t *testing.T) {
 	f := newRoundFixture(t)
+	f.round(t, "next-job", "next-result", "next-checkpoint")
 	h, err := f.lanes.Handle(t.Context(), fakeCheckpoints{"cp-job-1": true}, f.actor, "result-1")
 	testutil.FailErr(t, "handle", err)
-	if h.CheckpointID != "cp-job-1" || h.JobID != "job-1" || h.Ordinal != 1 || !h.Changed() {
+	if h.CheckpointID != "cp-job-1" || !h.Changed() {
 		t.Fatalf("handle = %+v", h)
 	}
 	_, err = f.lanes.Handle(t.Context(), fakeCheckpoints{}, f.actor, "result-1")
@@ -55,7 +56,7 @@ func TestZeroEditRoundHasAHandleWithoutChanges(t *testing.T) {
 	}
 	h, err := f.lanes.Handle(t.Context(), fakeCheckpoints{}, f.actor, "result-2")
 	testutil.FailErr(t, "handle", err)
-	if h.Changed() || h.Ordinal != 2 {
+	if h.Changed() {
 		t.Fatalf("zero-edit handle = %+v", h)
 	}
 }

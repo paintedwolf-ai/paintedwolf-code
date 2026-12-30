@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,6 +22,7 @@ type BranchService struct {
 	projects        ProjectStore
 	baselines       *workspacebaseline.Store
 	lanes           *WorkerLanes
+	settledChecks   func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string, error)
 }
 
 func (b *BranchService) decorateTask(task *api.WorkerTask) {
@@ -36,6 +38,13 @@ func (b *BranchService) rootRefs(ctx context.Context, task *api.WorkerTask) []pr
 	return TaskRootRefs(ctx, task, projects)
 }
 
+// SetSettledChecks binds the verification reader used before releasing the branch.
+func (b *BranchService) SetSettledChecks(read func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string, error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.settledChecks = read
+}
+
 // SetWorkerWorkspaceManager provisions write-worker branches on first use.
 func (b *BranchService) SetWorkerWorkspaceManager(ws WorkerWorkspaceManager) {
 	b.mu.Lock()
@@ -48,6 +57,9 @@ func (b *BranchService) SetWorkerLanes(lanes *WorkerLanes) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lanes = lanes
+	if b.lanes != nil && b.lanes.Lanes != nil && b.baselines != nil {
+		b.lanes.Lanes.SetSnapshotter(b.baselines.CaptureTrunkSnapshot)
+	}
 }
 
 // SetProjectStore loads project roots when provisioning worker sandboxes.
@@ -61,4 +73,7 @@ func (b *BranchService) SetBaselineStore(store *workspacebaseline.Store) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.baselines = store
+	if b.lanes != nil && b.lanes.Lanes != nil && b.baselines != nil {
+		b.lanes.Lanes.SetSnapshotter(b.baselines.CaptureTrunkSnapshot)
+	}
 }

@@ -70,12 +70,12 @@ func (m *Service) Arm(ctx context.Context, rootID, jobID string) {
 	if rootID == "" || jobID == "" {
 		return
 	}
-	names, found, err := m.names.NamesByJob(ctx, jobID)
-	if err != nil || !found || strings.TrimSpace(names.Handle) == "" {
-		return
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	names, found, err := m.names.NamesByJob(ctx, jobID)
+	if err != nil || !found || strings.TrimSpace(names.Handle) == "" || names.Accounted {
+		return
+	}
 	snapshot, err := m.progress.Snapshot(ctx, rootID)
 	if err != nil {
 		return

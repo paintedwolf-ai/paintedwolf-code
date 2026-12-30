@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -237,6 +237,7 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 					Kind: "gates", CoordinatorAdvances: true,
 					OpenGates:    []string{"plan_stub_valid", "hitl_consulted:intake"},
 					DormantGates: []string{"dormant_a", "dormant_b"},
+					UnreadGates:  []string{"unread_a", "unread_b"},
 					ChoiceTransitions: []inject.PhaseExitChoiceArm{
 						{ID: "revise", Label: "Revise", Actors: []string{"coordinator", "human"}, CoordinatorMayFire: true},
 						{ID: "park", Label: "Park", Actors: nil, CoordinatorMayFire: false},
@@ -412,32 +413,37 @@ func runWorkerInjectRenders(
 		}
 
 		// RenderWorkerBoardInject
-		bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, wr.auth.Reader, "wsess", api.BoardSnapshot{
-			Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12, Layout: api.RepoLayout{Files: []string{"main.go"}}},
-		}, packboard.InjectScopeFull, true, false, now)
-		if err != nil {
-			return err
-		}
-		if bText != "" {
-			sum.WorkerArtifactCount++
-			viols := checkClaimsOnce(s, "worker/board-orientation ("+wr.ws.ID+")", bText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
+		for _, snap := range []api.BoardSnapshot{
+			{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12, Layout: api.RepoLayout{Files: []string{"main.go"}}}},
+			scanLimitedBoard(),
+		} {
+			bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, folderReader(wr.auth.Reader), "wsess", snap, packboard.InjectScopeFull, true, false, now)
+			if err != nil {
+				return err
+			}
+			if bText != "" {
+				sum.WorkerArtifactCount++
+				viols := checkClaimsOnce(s, "worker/board-orientation ("+wr.ws.ID+")", bText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+				sum.Violations = append(sum.Violations, viols...)
+			}
 		}
 
-		// RenderWorkerLegInject, RenderWorkerTaskAssignment, RenderWorkerTaskPreamble
+		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
 		legVariants := workerLegContexts(wr.auth.Offered)
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
 				continue
 			}
-			legText, lErr := inject.RenderWorkerLegInject(ctx, injRenderer, wr.auth.Reader, "wsess", lc)
-			if lErr != nil {
-				return lErr
-			}
-			if legText != "" {
-				sum.WorkerArtifactCount++
-				viols := checkClaimsOnce(s, fmt.Sprintf("worker/leg[%d] (%s)", lIdx, wr.ws.ID), legText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-				sum.Violations = append(sum.Violations, viols...)
+			for folders, reader := range []prompts.Reader{wr.auth.Reader, folderReader(wr.auth.Reader)} {
+				legText, lErr := inject.RenderWorkerLegInject(ctx, injRenderer, reader, "wsess", lc)
+				if lErr != nil {
+					return lErr
+				}
+				if legText != "" {
+					sum.WorkerArtifactCount++
+					viols := checkClaimsOnce(s, fmt.Sprintf("worker/leg[%d] folders=%d (%s)", lIdx, folders, wr.ws.ID), legText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+					sum.Violations = append(sum.Violations, viols...)
+				}
 			}
 		}
 
@@ -456,7 +462,7 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 	return []inject.WorkerLegContext{
 		{
 			LegID: "leg-1", AgentType: "implementer", WorkflowID: "implement", PhaseID: "execute",
-			TopologyPattern: "fanout", RequiresIsolation: true,
+			TopologyPattern: "fanout", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true,
 			FailedLeaves:       manyLeaves,
 			CompletionCriteria: append([]string{"Tests pass"}, manyLeaves...),
 			LegTools:           offered,
@@ -479,8 +485,25 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ViewKind:       "materialized",
 		},
 		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+		},
+		{
+			WorkspaceKind:       api.WorkerWorkspaceKindReviewedState,
+			RequiresIsolation:   false,
+			ReservedPathsUnread: true,
+			ReviewHandle:        "rev-2",
+			ViewKind:            "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindProject,
 			RequiresIsolation: false,
-			ReviewHandle:      "rev-2",
+			ViewKind:          "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindUnreadable,
+			RequiresIsolation: false,
 			ViewKind:          "mounted",
 		},
 	}
@@ -542,8 +565,8 @@ func renderWorkerAssignmentAndPreamble(
 		}
 	}
 
-	// RenderWorkerTaskPreamble (plus direct linked_checkout / scope_absent variants)
-	pBlock, err := worker.RenderWorkerTaskPreamble(ctx, injRenderer, wr.auth.Reader, "wsess", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
+	// taskbrief.RenderPreamble (plus direct linked_checkout / scope_absent variants)
+	pBlock, err := taskbrief.RenderPreamble(ctx, injRenderer, wr.auth.Reader, "wsess", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
 	if err != nil {
 		return err
 	}

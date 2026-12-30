@@ -177,7 +177,7 @@ func claimName(c workflowpresentation.RunClaim) string {
 // workAccount accounts for the run's worker legs: every planned leg is a
 // check, and legs and helpers that stopped short are gaps.
 func (s *Reports) workAccount(ctx context.Context, a *runAccount, run *wire.WorkflowRun, manifest workflowdef.Manifest) error {
-	if s.Workers == nil {
+	if s.Tasks == nil {
 		a.coverage = append(a.coverage, report.ReportCoverageItem{Subject: "Workers", Status: "Unavailable", Detail: "Worker accounting is unavailable."})
 		return nil
 	}
@@ -185,7 +185,7 @@ func (s *Reports) workAccount(ctx context.Context, a *runAccount, run *wire.Work
 	if err != nil {
 		return err
 	}
-	tasks, err := s.Workers.ListByWorkflowRunID(ctx, run.ID)
+	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	if err != nil {
 		return err
 	}

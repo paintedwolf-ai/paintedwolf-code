@@ -94,9 +94,8 @@ func TestAllTerminalAndOpenSteps(t *testing.T) {
 	if progress.AllTerminal(withOpen) || !progress.HasOpenSteps(withOpen) || progress.OpenStepCount(withOpen) != 1 {
 		t.Fatal("pending row must block completion and count as 1 open step")
 	}
-	done, pending, na := progress.CloseCounts(withOpen)
-	if done != 1 || pending != 1 || na != 1 {
-		t.Fatalf("counts = %d/%d/%d, want 1/1/1", done, pending, na)
+	if got := progress.Summarize(withOpen); got.Completed != 1 || got.Pending != 1 || got.NotPursued != 1 {
+		t.Fatalf("summary = %+v, want one completed, one pending and one not pursued", got)
 	}
 }
 

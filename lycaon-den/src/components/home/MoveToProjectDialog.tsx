@@ -99,7 +99,7 @@ export function MoveToProjectDialog(props: Props) {
               variant="primary"
               data-testid="move-project-submit"
               disabled={!folder().trim() || props.busy}
-              onClick={() => props.onSubmit({ rootPath: folder().trim(), initGit: initGit() })}
+              onClick={() => props.onSubmit({ rootPath: folder(), initGit: initGit() })}
             >
               {props.busy ? "Moving…" : "Move & keep project"}
             </DenButton>

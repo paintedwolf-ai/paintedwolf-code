@@ -79,7 +79,8 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 
 // capture pins an optional destination operand before the request is sent;
 // "-" for -D means stdout.
-func (inv *invocation) capture(operand string) (*mutation.Destination, string, error) {
+func (inv *invocation) capture(file *fileOperand) (*mutation.Destination, string, error) {
+	operand := file.path()
 	if operand == "" || operand == "-" {
 		return nil, "", nil
 	}
@@ -200,7 +201,7 @@ func (inv *invocation) run() error {
 			inv.provenance.WroteStderr = true
 		}
 	}
-	if inv.opts.dumpHeader == "-" {
+	if inv.opts.dumpHeader.path() == "-" {
 		if _, err := io.WriteString(inv.stdout, headers); err != nil {
 			return err
 		}

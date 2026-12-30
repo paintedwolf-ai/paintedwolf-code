@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -72,7 +71,7 @@ func (txn *Transaction) hasSurvivingInRootPeer(rootID, identity string, after ma
 		if _, modified := after[qp]; modified {
 			return nil
 		}
-		file, openErr := root.Open(rel)
+		file, openErr := root.openEntry(rel)
 		if openErr != nil {
 			return nil //nolint:nilerr // An entry that cannot be read is not a peer.
 		}
@@ -129,7 +128,7 @@ func (txn *Transaction) captureRetainedTarget(slot string) (targetImage, error) 
 	if err != nil {
 		return targetImage{}, err
 	}
-	attrs, err := readFileXattrs(file)
+	attrs, err := layeredfs.FileXattrs(file)
 	if err != nil {
 		return targetImage{}, err
 	}
@@ -191,20 +190,32 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 	}
 	defer func() { _ = root.Close() }()
 
-	return withWritableParent(root, target.Path.Rel, func() error {
-		if err := txn.targets.ensureTargetParents(root, target.Path); err != nil {
+	if err := txn.targets.ensureTargetParents(root, target.Path); err != nil {
+		return err
+	}
+	if before.RetainedSlot != "" {
+		retained, rErr := txn.captureRetainedTarget(before.RetainedSlot)
+		if rErr != nil {
+			return fmt.Errorf("checkpoint: missing retained inode slot %s for %s: %w", before.RetainedSlot, pathKey(target.Path), rErr)
+		}
+		if !sameTarget(retained, before) || !recordedGroupMatches(before.HardLinkGroup, retained.identity) {
+			return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
+		}
+		if err := fseffect.HardLink(fseffect.HardLinkRequest{
+			Source:   fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot},
+			Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
+			Replace:  true,
+		}); err != nil {
 			return err
 		}
-		if before.RetainedSlot != "" {
-			retained, rErr := txn.captureRetainedTarget(before.RetainedSlot)
-			if rErr != nil {
-				return fmt.Errorf("checkpoint: missing retained inode slot %s for %s: %w", before.RetainedSlot, pathKey(target.Path), rErr)
-			}
-			if !sameTarget(retained, before) || !recordedGroupMatches(before.HardLinkGroup, retained.identity) {
-				return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
-			}
+		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
+	}
+	if before.HardLinkGroup != "" {
+		if peerRel, pErr := txn.findHardLinkPeer(root, target.Path.Rel, before); pErr != nil {
+			return pErr
+		} else if peerRel != "" {
 			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot},
+				Source:   fseffect.Location{Root: rootDir, Rel: peerRel},
 				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
 				Replace:  true,
 			}); err != nil {
@@ -212,36 +223,22 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
 		}
-		if before.HardLinkGroup != "" {
-			if peerRel, pErr := txn.findHardLinkPeer(root, target.Path.Rel, before); pErr != nil {
-				return pErr
-			} else if peerRel != "" {
-				if err := fseffect.HardLink(fseffect.HardLinkRequest{
-					Source:   fseffect.Location{Root: rootDir, Rel: peerRel},
-					Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-					Replace:  true,
-				}); err != nil {
-					return err
-				}
-				return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
-			}
-		}
-		original, err := txn.readOriginal(before.SHA256)
-		if err != nil {
-			return err
-		}
-		change := PlannedChange{
-			Path:        target.Path,
-			Action:      ActionWriteRegular,
-			Mode:        before.Mode,
-			MergedBytes: original,
-			Xattrs:      before.Xattrs,
-		}
-		if err := txn.targets.writeTargetRegular(root, change); err != nil {
-			return err
-		}
-		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
-	})
+	}
+	original, err := txn.readOriginal(before.SHA256)
+	if err != nil {
+		return err
+	}
+	change := PlannedChange{
+		Path:        target.Path,
+		Action:      ActionWriteRegular,
+		Mode:        before.Mode,
+		MergedBytes: original,
+		Xattrs:      before.Xattrs,
+	}
+	if err := txn.targets.applyPlannedChange(change); err != nil {
+		return err
+	}
+	return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
 }
 
 func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
@@ -254,7 +251,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		if err != nil {
 			return err
 		}
-		if current.Kind != layeredfs.EntryAbsent && !sameTarget(current, target.Before) && !sameTarget(current, target.After) {
+		if current.Kind != layeredfs.EntryAbsent && !target.holds(current) {
 			return fmt.Errorf("checkpoint: hard-link target diverged during recovery: %s", pathKey(target.Path))
 		}
 		if sameTarget(current, target.Before) && txn.targetMatchesBeforeInode(target, current) {
@@ -265,7 +262,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		if err != nil {
 			return err
 		}
-		err = withWritableParent(root, target.Path.Rel, func() error {
+		err = func() error {
 			if err := txn.targets.ensureTargetParents(root, target.Path); err != nil {
 				return err
 			}
@@ -288,7 +285,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, target.Before.Mode, target.Before.Xattrs)
-		})
+		}()
 		_ = root.Close()
 		if err != nil {
 			return err
@@ -303,7 +300,7 @@ func (txn *Transaction) findHardLinkPeer(root *targetRoot, skipRel string, want 
 		if walkErr != nil || rel == "." || rel == skipRel || entry.IsDir() || !entry.Type().IsRegular() {
 			return nil //nolint:nilerr // An entry that cannot be read is not a peer.
 		}
-		file, openErr := root.Open(rel)
+		file, openErr := root.openEntry(rel)
 		if openErr != nil {
 			return nil //nolint:nilerr // An entry that cannot be read is not a peer.
 		}
@@ -342,12 +339,19 @@ func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return withWritableParent(root, path.Rel, func() error {
-		if err := root.Remove(path.Rel); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+
+	at, err := root.entry(path.Rel)
+	if err != nil {
+		return err
+	}
+	defer at.close()
+	if at.parent == nil {
 		return nil
-	})
+	}
+	if err := at.parent.Remove(at.name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (txn *Transaction) finalizeRestoredDirectories(shallowToDeep []targetUndo) error {
@@ -370,59 +374,22 @@ func (txn *Transaction) finalizeRestoredDirectories(shallowToDeep []targetUndo) 
 }
 
 func restoreTargetFileMetadata(root *targetRoot, rel string, mode os.FileMode, xattrs map[string][]byte) error {
-	file, err := root.Open(rel)
+	file, err := root.openEntry(rel)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	if info, sErr := file.Stat(); sErr == nil && info.Mode().Perm()&0o200 == 0 {
-		_ = file.Chmod(info.Mode().Perm() | 0o200)
-	}
-	if err := restoreFileXattrs(file, xattrs); err != nil {
+	info, err := file.Stat()
+	if err != nil {
 		return err
 	}
-	if mode != 0 {
+	if err := applyFileXattrs(file, xattrs); err != nil {
+		return err
+	}
+	if info.Mode().Perm() != mode.Perm() {
 		if err := file.Chmod(mode.Perm()); err != nil {
 			return err
 		}
 	}
 	return fssync.File(file)
-}
-
-func withWritableParent(root *targetRoot, rel string, fn func() error) error {
-	var ancestors []string
-	for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
-		ancestors = append(ancestors, dir)
-	}
-	slices.Reverse(ancestors)
-	type restoredPerm struct {
-		dir  string
-		mode os.FileMode
-	}
-	var restore []restoredPerm
-	for _, dir := range ancestors {
-		info, err := root.Lstat(dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		perm := info.Mode().Perm()
-		if perm&0o700 != 0o700 {
-			if f, openErr := root.Open(dir); openErr == nil {
-				if cErr := f.Chmod(perm | 0o700); cErr == nil {
-					restore = append(restore, restoredPerm{dir: dir, mode: perm})
-				}
-				_ = f.Close()
-			}
-		}
-	}
-	defer func() {
-		for i := len(restore) - 1; i >= 0; i-- {
-			if f, openErr := root.Open(restore[i].dir); openErr == nil {
-				_ = f.Chmod(restore[i].mode)
-				_ = fssync.File(f)
-				_ = f.Close()
-			}
-		}
-	}()
-	return fn()
 }

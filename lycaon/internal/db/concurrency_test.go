@@ -377,3 +377,92 @@ func TestWriterAcknowledgementsUseSyncedWALCommits(t *testing.T) {
 		testutil.FailErr(t, "commit synced transaction", tx.Commit())
 	}
 }
+
+// TestReadScopeSingleReaderNeverReentersPool proves with a deliberately
+// single-reader (MaxOpenConns=1) pool that QueryContext, QueryRowContext,
+// PinReadSnapshot, and InReadSnapshot inside one ReadScope share one pinned
+// read-only transaction, see one WAL snapshot across concurrent writes, and
+// release the connection cleanly on Close.
+func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(filepath.Join(t.TempDir(), "single-reader.db"))
+	testutil.FailErr(t, "open store", err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	_, err = store.ExecContext(ctx, `CREATE TABLE scope_probe (id TEXT PRIMARY KEY, val TEXT NOT NULL)`)
+	testutil.FailErr(t, "create probe table", err)
+	_, err = store.ExecContext(ctx, `INSERT INTO scope_probe(id, val) VALUES('k1', 'v1')`)
+	testutil.FailErr(t, "insert initial row", err)
+
+	// Restrict the reader pool to 1 connection so any second connection
+	// acquisition while holding the snapshot would deadlock immediately.
+	store.reader.SetMaxOpenConns(1)
+
+	scopedCtx, scope := WithReadScope(ctx)
+	tx, owned, err := PinReadSnapshot(scopedCtx, store)
+	testutil.FailErr(t, "PinReadSnapshot", err)
+	if owned {
+		t.Fatal("PinReadSnapshot reported owned=true inside active ReadScope")
+	}
+
+	var first string
+	testutil.FailErr(t, "initial tx read", tx.QueryRowContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&first))
+	if first != "v1" {
+		t.Fatalf("first read = %q, want v1", first)
+	}
+
+	_, err = store.ExecContext(context.Background(), `UPDATE scope_probe SET val = 'v2' WHERE id = 'k1'`)
+	testutil.FailErr(t, "concurrent update", err)
+
+	var viaRow string
+	testutil.FailErr(t, "QueryRowContext under ReadScope", store.QueryRowContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&viaRow))
+	if viaRow != "v1" {
+		t.Fatalf("QueryRowContext saw %q, want pinned v1", viaRow)
+	}
+
+	var viaQuery string
+	func() {
+		rows, err := store.QueryContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`)
+		testutil.FailErr(t, "QueryContext under ReadScope", err)
+		defer func() { _ = rows.Close() }()
+		if rows.Next() {
+			testutil.FailErr(t, "scan QueryContext", rows.Scan(&viaQuery))
+		}
+		testutil.FailErr(t, "rows err under ReadScope", rows.Err())
+	}()
+	if viaQuery != "v1" {
+		t.Fatalf("QueryContext saw %q, want pinned v1", viaQuery)
+	}
+
+	var viaNested string
+	testutil.FailErr(t, "nested InReadSnapshot under ReadScope", InReadSnapshot(scopedCtx, store, func(nested *sql.Tx) error {
+		return nested.QueryRowContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&viaNested)
+	}))
+	if viaNested != "v1" {
+		t.Fatalf("nested InReadSnapshot saw %q, want pinned v1", viaNested)
+	}
+
+	scope.Close()
+
+	for i := range 5 {
+		nextCtx, nextScope := WithReadScope(ctx)
+		var after string
+		err := store.QueryRowContext(nextCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&after)
+		nextScope.Close()
+		testutil.FailErr(t, "statement after close", err)
+		if after != "v2" {
+			t.Fatalf("statement %d after close = %q, want v2", i, after)
+		}
+	}
+
+	// A snapshot pin failure under an active ReadScope must propagate through
+	// QueryRowContext rather than falling through to an independent reader query.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	pinFailCtx, pinFailScope := WithReadScope(canceledCtx)
+	defer pinFailScope.Close()
+	var unused string
+	if err := store.QueryRowContext(pinFailCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&unused); err == nil {
+		t.Fatal("QueryRowContext succeeded after snapshot pin failure, want error")
+	}
+}

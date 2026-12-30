@@ -47,15 +47,7 @@ func (e *Approvals) awaitApproval(
 			HostResources:        append([]string(nil), tc.Host.HostResources...),
 			HostResourceFamilies: append([]string(nil), tc.Host.HostResourceFamilies...),
 		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
+		Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
 			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),

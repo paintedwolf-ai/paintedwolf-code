@@ -3,7 +3,7 @@
 
 package api
 
-// LocalDataBucketId — Closed set of rebuildable local-data bucket ids.
+// LocalDataBucketId — Closed set of storage groups a person can measure and clear.
 type LocalDataBucketId string
 
 const (
@@ -41,4 +41,19 @@ var allLocalDataBucketIdValues = []LocalDataBucketId{
 // AllLocalDataBucketIdValues returns every LocalDataBucketId in vocab order.
 func AllLocalDataBucketIdValues() []LocalDataBucketId {
 	return append([]LocalDataBucketId(nil), allLocalDataBucketIdValues...)
+}
+
+// IsRebuildable reports whether the value is in the rebuildable group: The
+// host fetches or computes the content again after it is cleared.
+func (v LocalDataBucketId) IsRebuildable() bool {
+	switch v {
+	case LocalDataBucketWebIndex, LocalDataBucketSourceObservations, LocalDataBucketSourceCatalog, LocalDataBucketFetchCache, LocalDataBucketOSVCache, LocalDataBucketModelfeed, LocalDataBucketPricingCache, LocalDataBucketBrowserCache, LocalDataBucketExtensionCache, LocalDataBucketScanScratch, LocalDataBucketWorkerBranches:
+		return true
+	}
+	return false
+}
+
+// LocalDataBucketIdRebuildableValues returns the rebuildable group in vocab order.
+func LocalDataBucketIdRebuildableValues() []LocalDataBucketId {
+	return []LocalDataBucketId{LocalDataBucketWebIndex, LocalDataBucketSourceObservations, LocalDataBucketSourceCatalog, LocalDataBucketFetchCache, LocalDataBucketOSVCache, LocalDataBucketModelfeed, LocalDataBucketPricingCache, LocalDataBucketBrowserCache, LocalDataBucketExtensionCache, LocalDataBucketScanScratch, LocalDataBucketWorkerBranches}
 }

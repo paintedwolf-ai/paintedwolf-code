@@ -66,9 +66,15 @@ func RootNotAttachedReject(tctx ToolContext, path string, retired projectroot.Re
 
 // RootNotAttachedCommandReject refuses path, which addressed a retired root
 // spelling in command source, with address_in_command=true and the current
-// folder variables.
-func RootNotAttachedCommandReject(tctx ToolContext, path string, retired projectroot.Retired) *toolrejection.ToolReject {
-	return rootNotAttachedReject(tctx, path, retired, true)
+// folder variables. A command that runs as written takes its folder through
+// cwd, which session output cannot be.
+func RootNotAttachedCommandReject(tctx ToolContext, path string, retired projectroot.Retired, asWritten bool) *toolrejection.ToolReject {
+	if asWritten {
+		tctx.Host.SessionOutputDir = ""
+	}
+	reject := rootNotAttachedReject(tctx, path, retired, true)
+	reject.Data["runs_as_written"] = asWritten
+	return reject
 }
 
 func rootNotAttachedReject(tctx ToolContext, path string, retired projectroot.Retired, inCommand bool) *toolrejection.ToolReject {

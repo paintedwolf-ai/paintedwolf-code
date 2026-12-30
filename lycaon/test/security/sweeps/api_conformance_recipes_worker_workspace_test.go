@@ -61,7 +61,7 @@ func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	}
 	id, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
 		Prompt: "conformance", Brief: "conformance", ParentSessionID: chat, ProjectID: s.fixture.project.ID,
-		WorkspaceRootID: primary.ID, WorkspacePath: s.fixture.projectDir, WorkspaceRoot: branch, AgentType: "implementer",
+		WorkspaceRootID: primary.ID, WorkspacePath: s.fixture.projectDir, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch}, AgentType: "implementer",
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	if err != nil {

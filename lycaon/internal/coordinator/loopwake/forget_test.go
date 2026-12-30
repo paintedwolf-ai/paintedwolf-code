@@ -13,7 +13,7 @@ func TestForgetSessionReleasesAllSessionState(t *testing.T) {
 	loop := NewLoopEngine()
 	loop.Nudges.pendingQueues.Store(sessionID, &sessionNudgeQueue{})
 	loop.Turns.promptActive.Store(sessionID, struct{}{})
-	loop.Observations.promptWorkflow.Store(sessionID, observedWorkflow{runID: "run-1", revision: 2})
+	loop.Observations.promptWorkflow.Store(sessionID, observedWorkflow{runID: "run-1", entryID: 2})
 	loop.Nudges.pendingDrain.Store(sessionID, struct{}{})
 	loop.Admission.budget.Store(loopBudgetKey{sessionID: sessionID, runID: "run-1"}, 3)
 	st := loop.Waits.sleep.state(sessionID)

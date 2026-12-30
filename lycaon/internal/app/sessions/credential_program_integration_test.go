@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -46,33 +45,16 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	root := attachCredentialRoot(t, files)
 	testutil.FailErr(t, "admit credential root", awaitCredentials(ctx, files))
 	testutil.FailErr(t, "seed copy source", os.WriteFile(filepath.Join(root, "fixture.txt"), []byte("TOKEN=workspace-fixture-4411\n"), 0o600))
-	updates := make(chan struct{}, 4)
-	stop := repochange.RegisterObserver(func(ctx context.Context, event repochange.Event) {
-		if event.Kind == repochange.WorktreeChanged && event.ProjectDir == root {
-			files.index.changed(ctx, event)
-			updates <- struct{}{}
-		}
-	})
-	defer stop()
 	f := programtest.New(t, programtest.Options{})
 	f.Dir = root
 	copyTool := &native.CopyTool{Boundary: f.Runtime.Boundary}
-	pairs := []any{
-		map[string]any{"from": "fixture.txt", "to": "@scratch/generated.txt"},
-		map[string]any{"from": "fixture.txt", "to": ".env"},
-	}
-	_, err := f.Invoke(t, ctx, "copy", map[string]any{"copies": pairs}, copyTool.Run)
+	pairs := []native.FilePair{{From: "fixture.txt", To: "@scratch/generated.txt"}, {From: "fixture.txt", To: ".env"}}
+	_, err := f.Invoke(t, ctx, "copy", nil, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		_, err := copyTool.Copy(ctx, native.CopyInput{Pairs: pairs}, tc)
+		return "", err
+	})
 	testutil.FailErr(t, "copy into scratch and the workspace", err)
-	testutil.Receive(t, "workspace update", updates)
 	testutil.FailErr(t, "refresh credential index", awaitCredentials(ctx, files))
-	epoch := repochange.CurrentEpoch(root)
-	files.index.mu.Lock()
-	capture := files.index.roots["proj-1\x00r1"]
-	current := capture != nil && capture.ready && capture.epoch == epoch && capture.known[".env"]
-	files.index.mu.Unlock()
-	if !current {
-		t.Fatal("credential index lost its workspace revision")
-	}
 	values := files.harvest.FileValues("proj-1")
 	if len(values) != 1 || values[0].Secret() != "workspace-fixture-4411" {
 		t.Fatal("credential index did not capture the workspace file")

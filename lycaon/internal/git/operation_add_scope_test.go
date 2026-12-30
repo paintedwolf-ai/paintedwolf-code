@@ -75,3 +75,51 @@ func namedAddPreparationVisits(t *testing.T, tracked bool, unrelated int) int {
 	}
 	return visitedEntries
 }
+
+func TestAddReviewsChangedSubmoduleDespiteDisplaySettings(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve repository", err)
+	gittest.Init(t, root)
+	module := filepath.Join(root, "module")
+	gittest.Run(t, root, "init", "module")
+	gittest.Run(t, module, "commit", "--allow-empty", "-m", "first")
+	before := gittest.Run(t, module, "rev-parse", "HEAD")
+	gittest.CommitAll(t, root, "record module")
+	gittest.Run(t, module, "commit", "--allow-empty", "-m", "second")
+	after := gittest.Run(t, module, "rev-parse", "HEAD")
+	gittest.Run(t, root, "config", "diff.ignoreSubmodules", "all")
+	repo, ok := gitrepo.Discover(root)
+	if !ok {
+		t.Fatal("repository unavailable")
+	}
+	for _, req := range []OperationRequest{{Kind: "add", Mode: "all"}, {Kind: "add", Paths: []string{"module"}}} {
+		prepared, err := prepareLeasedOperation(t.Context(), repo, req)
+		testutil.FailErr(t, "prepare submodule update", err)
+		prepared.close()
+		if len(prepared.files) != 1 {
+			t.Fatalf("add %+v reviewed %+v, want the changed module", req, prepared.files)
+		}
+		file := prepared.files[0]
+		if file.Path != "module" || !file.IndexOnly || string(file.Before.Bytes) != before || string(file.After.Bytes) != after {
+			t.Fatalf("reviewed %+v, want module index change from %q to %q", file, before, after)
+		}
+	}
+}
+
+func TestAddUnchangedFileWithDisplaySettings(t *testing.T) {
+	for key, value := range map[string]string{"diff.ignoreSubmodules": "all", "status.renames": "false", "diff.renames": "false"} {
+		t.Run(key, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve repository", err)
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "file"), []byte("unchanged\n"), 0o600))
+			gittest.InitCommit(t, root, "initial")
+			gittest.Run(t, root, "config", key, value)
+			before := gittest.Run(t, root, "write-tree")
+			result, err := NewManager().Operate(t.Context(), root, OperationRequest{Kind: "add", Paths: []string{"file"}})
+			testutil.FailErr(t, "add unchanged file", err)
+			if !result.Status.Succeeded() || len(result.Paths) != 0 || gittest.Run(t, root, "write-tree") != before {
+				t.Fatalf("add on a clean tree: %+v", result)
+			}
+		})
+	}
+}

@@ -36,7 +36,7 @@ func TestWriteRecordsModelAuthoredCredentialValues(t *testing.T) {
 	args := map[string]any{"path": ".env", "content": "OIDC_CLIENT_ID=todo-web-client\nWEB_PORT=3000\n"}
 	tctx.Effects.CanonicalArgs = args
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), args, tctx)
+	_, err := tool.Apply(context.Background(), WriteInput{Path: ".env", Content: args["content"].(string), Admission: WriteConversational}, tctx)
 	testutil.FailErr(t, "write .env", err)
 	written, err := os.ReadFile(filepath.Join(dir, ".env"))
 	testutil.FailErr(t, "read .env", err)

@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -247,4 +250,197 @@ func TestFP03HeredocConfigExpansionAndQuotedDelimiters(t *testing.T) {
 	if extOut.Status != 0 || extOut.Stdout != "api-fixture-payload\n" {
 		t.Fatalf("external read via unquoted.cfg = status %d stdout %q stderr %q", extOut.Status, extOut.Stdout, extOut.Stderr)
 	}
+}
+
+func TestPatchSelectsBasenameOnlyForKnownMissingDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent string
+		fallback     bool
+	}{
+		{"database", "@db", false},
+		{"refused", ".paintedwolf/recovery", false},
+		{"concealed", ".paintedwolf", false},
+		{"unreadable", strings.Repeat("x", 300), false},
+		{"outside", "outside", false},
+		{"absent", "missing", true},
+		{"ordinary file", "other.txt", true},
+	} {
+		for _, args := range []string{"", "-d sub", "-p0", "-d sub -p0"} {
+			t.Run(tc.name+"/"+args, func(t *testing.T) {
+				checkPatchSelection(t, args, tc.parent, tc.fallback && !strings.Contains(args, "-p0"))
+			})
+		}
+	}
+	for _, args := range []string{"-p1", "project.db", "-d sub -p1", "-d sub project.db"} {
+		t.Run("explicit/"+args, func(t *testing.T) {
+			checkPatchSelection(t, args, "@db", true)
+		})
+	}
+}
+
+func checkPatchSelection(t *testing.T, args, parent string, applied bool) {
+	t.Helper()
+	f, _, _, _ := recordsFixture(t, []string{"project"})
+	dir := f.Dir
+	if strings.HasPrefix(args, "-d sub") {
+		dir = filepath.Join(dir, "sub")
+		testutil.FailErr(t, "create patch directory", os.Mkdir(dir, 0o700))
+	}
+	dest := filepath.Join(dir, "project.db")
+	testutil.FailErr(t, "create same-name file", os.WriteFile(dest, []byte("old\n"), 0o600))
+	switch parent {
+	case "outside":
+		testutil.FailErr(t, "link outside project", os.Symlink(t.TempDir(), filepath.Join(dir, parent)))
+	case "other.txt":
+		testutil.FailErr(t, "create non-directory", os.WriteFile(filepath.Join(dir, parent), []byte("ordinary\n"), 0o600))
+	case ".paintedwolf", ".paintedwolf/recovery":
+		testutil.FailErr(t, "create recovery directory", os.MkdirAll(filepath.Join(dir, ".paintedwolf", "recovery"), 0o700))
+	}
+	path := parent + "/project.db"
+	script := "patch " + args + " <<'END'\n--- " + path + "\n+++ " + path + "\n@@ -1 +1 @@\n-old\n+new\nEND\n"
+	out := callComposedProgram(t, f, script)
+	got, err := os.ReadFile(dest)
+	testutil.FailErr(t, "read same-name file", err)
+	want := "old\n"
+	if applied {
+		want = "new\n"
+	}
+	if string(got) != want || (out.Status == 0) != applied || !applied && (out.CompletedEffects != 0 || out.UncertainEffects != 0 || strings.Contains(out.Stderr, f.Dir)) {
+		t.Errorf("same-name file=%q status=%d effects=%d uncertain=%d stderr=%q refusal=%+v", got, out.Status, out.CompletedEffects, out.UncertainEffects, out.Stderr, out.Refusal)
+	}
+}
+
+func TestPatchInputKeepsDatabaseAddressUnderDirectory(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"project"})
+	dir := filepath.Join(f.Dir, "sub")
+	label := "@" + frame.Namespace()
+	testutil.FailErr(t, "create local directory", os.MkdirAll(filepath.Join(dir, label), 0o700))
+	dest := filepath.Join(dir, "target")
+	testutil.FailErr(t, "write local target", os.WriteFile(dest, []byte("old\n"), 0o600))
+	diff := "--- target\n+++ target\n@@ -1 +1 @@\n-old\n+new\n"
+	testutil.FailErr(t, "write local patch", os.WriteFile(filepath.Join(dir, label, "project.db"), []byte(diff), 0o600))
+	for _, args := range []string{"-i " + label + "/project.db target", "target " + label + "/project.db"} {
+		script := "patch -d sub " + args
+		raw, err := f.Call(t, t.Context(), script)
+		programtest.RequirePathRefusal(t, script, raw, err, policycode.CommandDatabaseOperandProtected.String())
+		got, err := os.ReadFile(dest)
+		testutil.FailErr(t, "check target", err)
+		if string(got) != "old\n" {
+			t.Fatalf("%s changed local target to %q", script, got)
+		}
+	}
+}
+
+func TestUncertainTargetLeavesFilesAlone(t *testing.T) {
+	for _, command := range []string{"cp", "cp -n", "mv", "mv -n", "ln -sf", "git mv -f", "rmdir", "patch", "yq -i", "find -H", "find -L"} {
+		for _, tc := range []struct{ name, target string }{
+			{"refused", ".paintedwolf/recovery"},
+			{"hidden", ".paintedwolf"},
+			{"unreadable", "." + strings.Repeat("x", 300)},
+			{"loop", ".loop"},
+			{"managed", "@db/project.db"},
+		} {
+			// A literal symlink target has no command database namespace.
+			if strings.HasPrefix(command, "find ") && tc.name == "managed" {
+				continue
+			}
+			t.Run(command+"/"+tc.name, func(t *testing.T) {
+				checkUnchangedTarget(t, command, tc.target)
+			})
+		}
+	}
+	for _, command := range []string{"cp", "mv", "ln -sf", "git mv -f", "rmdir"} {
+		t.Run(command+"/missing directory", func(t *testing.T) {
+			checkUnchangedTarget(t, command, "missing/")
+		})
+		t.Run(command+"/file as directory", func(t *testing.T) {
+			checkUnchangedTarget(t, command, "dest/")
+		})
+	}
+	t.Run("find/dangling", func(t *testing.T) {
+		f := newComposedProgramFixture(t)
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(f.Dir, "folder"), 0o700))
+		testutil.FailErr(t, "create dangling link", os.Symlink("missing", filepath.Join(f.Dir, "folder", "entry")))
+		out := callComposedProgram(t, f, "find -L folder -type l -exec touch marker \\;")
+		if _, err := os.Stat(filepath.Join(f.Dir, "marker")); err != nil || out.Status != 0 {
+			t.Fatalf("dangling link did not run action: %v status=%d stderr=%q", err, out.Status, out.Stderr)
+		}
+	})
+	t.Run("rmdir/link as directory", func(t *testing.T) {
+		checkUnchangedTarget(t, "rmdir", "alias/")
+	})
+}
+
+func checkUnchangedTarget(t *testing.T, command, target string) {
+	t.Helper()
+	f, _, _, _ := recordsFixture(t, []string{"project"})
+	for name, data := range map[string]string{"source": "new\n", "dest": "old\n", "input.yaml": "answer: 42\nother: keep\n"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte(data), 0o600))
+	}
+	if command == "git mv -f" {
+		gittest.InitCommit(t, f.Dir, "Initial files")
+	}
+	testutil.FailErr(t, "create recovery directory", os.MkdirAll(filepath.Join(f.Dir, ".paintedwolf", "recovery"), 0o700))
+	testutil.FailErr(t, "create directory", os.Mkdir(filepath.Join(f.Dir, "folder"), 0o700))
+	testutil.FailErr(t, "link to directory", os.Symlink("folder", filepath.Join(f.Dir, "alias")))
+	testutil.FailErr(t, "create loop", os.Symlink(".loop", filepath.Join(f.Dir, ".loop")))
+	script := command + " source " + target
+	switch command {
+	case "find -L", "find -H":
+		testutil.FailErr(t, "make search link", os.Symlink("../"+target, filepath.Join(f.Dir, "folder", "entry")))
+		start := "folder"
+		if command == "find -H" {
+			start = "folder/entry"
+		}
+		script = command + " " + start + " -type l -exec touch marker \\; -delete"
+	case "rmdir":
+		script = command + " " + target
+	case "patch":
+		path := target + "/dest"
+		script = "patch <<'END'\n--- " + path + "\n+++ " + path + "\n@@ -1 +1 @@\n-old\n+new\nEND\n"
+	case "yq -i":
+		script = command + " " + target + " input.yaml"
+	}
+	before := targetEntries(t, f.Dir)
+	out := callComposedProgram(t, f, script)
+	after := targetEntries(t, f.Dir)
+	if !maps.Equal(before, after) || out.Status == 0 || out.CompletedEffects != 0 {
+		t.Fatalf("before=%q after=%q status=%d effects=%d stderr=%q refusal=%+v", before, after, out.Status, out.CompletedEffects, out.Stderr, out.Refusal)
+	}
+}
+
+func targetEntries(t *testing.T, root string) map[string]string {
+	t.Helper()
+	entries := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case rel == ".git":
+			entries[rel] = gittest.Run(t, root, "ls-files", "--stage")
+			return filepath.SkipDir
+		case d.IsDir():
+			entries[rel] = "directory"
+		case d.Type()&os.ModeSymlink != 0:
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			entries[rel] = "link " + link
+		default:
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			entries[rel] = "file " + string(data)
+		}
+		return nil
+	})
+	testutil.FailErr(t, "inspect entries", err)
+	return entries
 }

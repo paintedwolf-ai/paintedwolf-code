@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -32,6 +33,9 @@ type trackedOutputPublication struct {
 }
 
 func (p *trackedOutputPublication) CheckOutput(ctx context.Context, destination commandprogram.OutputDestination) error {
+	if err := p.run.checkFile(ctx, p.paths, "redirect", destination.Target.Value, true); err != nil {
+		return err
+	}
 	if checker, ok := p.inner.(commandprogram.OutputPreflight); ok {
 		return checker.CheckOutput(ctx, destination)
 	}
@@ -39,6 +43,9 @@ func (p *trackedOutputPublication) CheckOutput(ctx context.Context, destination 
 }
 
 func (p *trackedOutputPublication) Open(ctx context.Context, destination commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	if err := p.run.checkFile(ctx, p.paths, "redirect", destination.Target.Value, true); err != nil {
+		return nil, err
+	}
 	if len(p.run.requestedWriteRoots) > 0 {
 		destination.RequestedWriteRoots = append([]string(nil), p.run.requestedWriteRoots...)
 	}
@@ -66,6 +73,9 @@ type trackedInputRedirection struct {
 }
 
 func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
+	if err := in.run.checkFile(ctx, in.paths, "redirect", destination.Target.Value, false); err != nil {
+		return nil, err
+	}
 	rc, err := in.inner.OpenInput(ctx, destination)
 	if err != nil || rc == nil {
 		return rc, err
@@ -99,18 +109,31 @@ func (r *trackedInputReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (d *ProgramDispatcher) wrapOutputPublication(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
-	if pub == nil || d == nil || d.run == nil {
+func (p *programPublication) wrapOutput(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
+	if pub == nil || p == nil || p.run == nil {
 		return pub
 	}
-	return &trackedOutputPublication{inner: pub, paths: paths, run: d.run}
+	return &trackedOutputPublication{inner: pub, paths: paths, run: p.run}
 }
 
-func (d *ProgramDispatcher) wrapInputRedirection(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
-	if in == nil || d == nil || d.run == nil {
+func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
+	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: d.run}
+	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
+}
+
+type scopedSource struct {
+	source commandprogram.SourceCapture
+	paths  *projectpaths.ProgramPaths
+	run    *programRun
+}
+
+func (s scopedSource) Capture(ctx context.Context, inv toolcontract.OperationInvocation, req commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
+	if err := s.run.checkFile(ctx, s.paths, "source", req.Path.Value, false); err != nil {
+		return commandprogram.CapturedSource{}, err
+	}
+	return s.source.Capture(ctx, inv, req)
 }
 
 func classifyOutputStream(w io.Writer) outputStreamClass {
@@ -126,10 +149,13 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 	return outputStreamClass{piped: true}
 }
 
-// countingStreamWriter records whether a producer wrote to its stream.
+// countingStreamWriter records whether a producer wrote to its stream and which
+// record:<relation>/<identity> mappings it projected onto that stream.
 type countingStreamWriter struct {
-	w     io.Writer
-	bytes atomic.Int64
+	w              io.Writer
+	bytes          atomic.Int64
+	recordMu       sync.Mutex
+	recordMappings map[string]bool
 }
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
@@ -138,6 +164,38 @@ func (c *countingStreamWriter) Write(p []byte) (int, error) {
 		c.bytes.Add(int64(n))
 	}
 	return n, err
+}
+
+func (c *countingStreamWriter) noteRecordMapping(sourceID string) {
+	if !strings.HasPrefix(sourceID, "record:") {
+		return
+	}
+	c.recordMu.Lock()
+	if c.recordMappings == nil {
+		c.recordMappings = map[string]bool{}
+	}
+	c.recordMappings[sourceID] = true
+	c.recordMu.Unlock()
+}
+
+func (c *countingStreamWriter) snapshotRecordMappings() map[string]bool {
+	c.recordMu.Lock()
+	defer c.recordMu.Unlock()
+	if len(c.recordMappings) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(c.recordMappings))
+	for k, v := range c.recordMappings {
+		out[k] = v
+	}
+	return out
+}
+
+func pipeIdentityOf(v any) any {
+	if p, ok := v.(commandprogram.StreamPipeIdentity); ok {
+		return p.PipeIdentity()
+	}
+	return nil
 }
 
 // countingMappedWriter counts a sink that keeps source mappings. Producers
@@ -152,6 +210,9 @@ func (c countingMappedWriter) Write(p []byte) (int, error) {
 }
 
 func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSourceMapping) error {
+	if mapping.OutputEndByte > mapping.OutputStartByte {
+		c.counter.noteRecordMapping(mapping.Source.SourceID)
+	}
 	return c.mappings.RecordSourceMapping(mapping)
 }
 

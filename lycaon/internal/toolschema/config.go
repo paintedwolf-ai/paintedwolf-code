@@ -24,7 +24,7 @@ var toolNameStem = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 const PythonSecretClause = "python_resolves_secrets"
 
 var validDescriptionEffectKeys = []string{
-	"mutation", "external_exec", "external_exec_selector", "network_egress", PythonSecretClause,
+	"mutation", "external_exec", "external_exec_read", "external_exec_selector", "network_egress", PythonSecretClause,
 }
 
 // Config is the merged in-memory tool schema catalog (name → Entry).

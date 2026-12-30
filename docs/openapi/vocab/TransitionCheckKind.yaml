@@ -1,0 +1,38 @@
+# TransitionCheckKind: what one check of a workflow transition looks at.
+name: TransitionCheckKind
+go_package: lycaon/internal/workflow/phases
+go_type: CheckKind
+go_const_prefix: Check
+description: What one check of a workflow transition looks at.
+groups:
+  phase_gate: The check belongs to the current phase, so the phase's own work settles it.
+values:
+  - id: revision
+    comment: The run is at the revision the caller acted on.
+  - id: run_status
+    comment: The run's status allows a transition.
+  - id: child_run
+    comment: No child run is open.
+  - id: manifest
+    comment: The run's workflow definition is available.
+  - id: target
+    comment: The phase has the requested transition.
+  - id: actor
+    comment: The caller may take the declared choice.
+  - id: ask_phase
+    comment: The session's mode allows the target phase.
+  - id: scaffold
+    comment: The run's saved variables are available.
+  - id: user_input
+    comment: No question to the person is open.
+  - id: gate
+    comment: One gate of the current phase.
+    groups: [phase_gate]
+  - id: human_approval
+    comment: The approval the current phase asks a person for.
+    groups: [phase_gate]
+  - id: obligation
+    comment: Work the host started for the current phase.
+    groups: [phase_gate]
+  - id: entry
+    comment: The condition to enter the target phase or to take the choice.

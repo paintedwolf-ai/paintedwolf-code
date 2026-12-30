@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -94,6 +96,78 @@ func newSessionOutputResources() *sessionOutputResources {
 	return resources
 }
 
+// Session commands need live jobs or program state to run. The same tables
+// supply their names at startup and bind their implementations at entry.
+var sessionBuiltins = map[string]func(*SessionJobs, toolcontract.CommandSpecification, commandprogram.Clock) commandprogram.OperationDispatcher{
+	"jobs": func(jobs *SessionJobs, spec toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
+		return listJobsBuiltin(jobs, spec)
+	},
+	"ps": func(jobs *SessionJobs, spec toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
+		return psBuiltin(jobs, spec)
+	},
+	"wait": func(jobs *SessionJobs, _ toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
+		return waitBuiltin(jobs)
+	},
+	"timeout": func(_ *SessionJobs, spec toolcontract.CommandSpecification, clock commandprogram.Clock) commandprogram.OperationDispatcher {
+		return timeoutBuiltin(spec, clock)
+	},
+}
+
+var sessionNatives = map[string]func(*programRun, listenerInspection, toolcontract.CommandSpecification) NativeOperation{
+	"kill": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return killOperation(listeners.jobs, spec)
+	},
+	"lsof": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return listeners.operation(spec)
+	},
+	"pgrep": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return pgrepOperation(listeners.jobs, spec)
+	},
+	"pkill": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return pkillOperation(listeners.jobs, spec)
+	},
+	"sleep": func(_ *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return sleepOperation(spec)
+	},
+	"pytest": func(run *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return pytestNativeOperation(spec, run.pythonRunner, run)
+	},
+	"markdown-it": func(run *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return markdownItNativeOperation(spec, run.pythonRunner)
+	},
+	"nohup": func(_ *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+		return nohupOperation(spec)
+	},
+}
+
+func duplicateCommand(name string) error {
+	return fmt.Errorf("command %q is already registered", name)
+}
+
+// CheckCommandFamilies checks dispatch names before the host accepts programs.
+// Several commands may use the same structured tool for admission.
+func CheckCommandFamilies(families ...[]string) error {
+	index, err := compiledCommandIndex()
+	if err != nil {
+		return err
+	}
+	families = append(families, slices.Collect(maps.Keys(sessionBuiltins)), slices.Collect(maps.Keys(sessionNatives)))
+	taken := make(map[string]bool)
+	for _, family := range families {
+		for _, name := range family {
+			spec, ok := index[name]
+			if !ok || spec.Name != name {
+				return fmt.Errorf("command %q has no primary catalog entry", name)
+			}
+			if taken[name] || commandprogram.EvaluatorBuiltin(name) || spec.PathFrame != "" || spec.ProgramSelector {
+				return duplicateCommand(name)
+			}
+			taken[name] = true
+		}
+	}
+	return nil
+}
+
 // jobBuiltin is a host builtin over the session's job registry.
 type jobBuiltin func(context.Context, commandprogram.OperationRequest, commandprogram.Streams) (toolcontract.ProducerResult, error)
 
@@ -120,12 +194,11 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 	}}
 }
 
-// jobBuiltins list and wait on session jobs and processes.
-func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification) map[string]commandprogram.OperationDispatcher {
-	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
+func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, request.Argv)
 		if err != nil {
-			return refusedResult(policycode.CommandOperandInvalid), argvRejection(commands["jobs"], err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(spec, err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {
@@ -167,45 +240,49 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 		}
 		return readResult(0), nil
 	})
-	return map[string]commandprogram.OperationDispatcher{
-		"jobs": listJobs,
-		"ps":   psBuiltin(jobs, commands["ps"]),
-		"wait": jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			handles := request.Argv.Values()[1:]
-			named := len(handles) > 0
-			if !named {
-				var err error
-				handles, err = jobs.Unwaited(ctx)
-				if err != nil {
-					return ownerFailure(err), err
-				}
+}
+
+func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		handles := request.Argv.Values()[1:]
+		named := len(handles) > 0
+		if !named {
+			var err error
+			handles, err = jobs.Unwaited(ctx)
+			if err != nil {
+				return ownerFailure(err), err
 			}
-			exact := make([]string, len(handles))
-			for i, reference := range handles {
-				handle, err := jobs.Resolve(reference)
-				if err != nil {
-					return ownerFailure(err), err
-				}
-				exact[i] = handle
+		}
+		exact := make([]string, len(handles))
+		for i, reference := range handles {
+			handle, err := jobs.Resolve(reference)
+			if err != nil {
+				return ownerFailure(err), err
 			}
-			last := readResult(0)
-			for _, handle := range exact {
-				result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
-				if err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "wait"
-					}
-					return ownerFailure(err), err
+			exact[i] = handle
+		}
+		last := readResult(0)
+		for _, handle := range exact {
+			result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
+			if err != nil {
+				if !jobs.startedHere(ctx, handle) {
+					err = placeRefusal(err, request.Invocation)
 				}
-				// Only a named job's status is reported; a bare wait is status 0
-				// unless a job's refusal or host failure returned above.
-				if named {
-					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
+				// A refused job's own outcome also covers a refusal of the
+				// evaluator, which no command raised.
+				if result.Terminal == toolcontract.ProducerRefused {
+					return result, err
 				}
+				return ownerFailure(err), err
 			}
-			return last, nil
-		}),
-	}
+			// Only a named job's status is reported; a bare wait is status 0
+			// unless a job's refusal or host failure returned above.
+			if named {
+				last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
+			}
+		}
+		return last, nil
+	})
 }
 
 func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
@@ -216,11 +293,10 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		}
 		targets := bound.Operands().Values()
 		if len(targets) == 0 {
-			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "kill", "reason": "requires a session job"})
+			return nil, projectpaths.RefuseArguments(spec.Name, spec.Argv)
 		}
-		if _, _, err := jobSignal(signal); err != nil {
-			toolrejection.AsToolReject(err).Data["command"] = spec.Name
-			return nil, err
+		if _, _, ok := jobSignal(signal); !ok {
+			return nil, refuseSignal(spec.Name, spec.Argv, signal)
 		}
 		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
@@ -268,16 +344,18 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 	if reject := toolrejection.AsToolReject(cause); reject != nil && !errors.As(cause, &argvErr) {
 		return reject
 	}
+	var pathErr *projectpaths.PathError
 	if errors.As(cause, &argvErr) {
-		code = argvErr.Code
-		data["word"], data["expected"] = argvErr.Word, argvErr.Expected
-		data["source_start_byte"], data["source_end_byte"], data["source_line"], data["source_column"] = argvErr.Span.StartByte, argvErr.Span.EndByte, argvErr.Span.Line, argvErr.Span.Column
+		code, data = argvErr.Code, projectpaths.ArgvFacts(argvErr, spec)
 	} else if owner := toolrejection.AsToolReject(cause); owner != nil {
 		// An owner's own operand rule keeps its code and facts.
 		code = owner.Code
 		for key, value := range owner.Data {
 			data[key] = value
 		}
+	} else if errors.As(cause, &pathErr) {
+		code, data = pathErr.Code, pathErr.Facts()
+		data["command"], data["expected_form"] = spec.Name, spec.Argv
 	}
 	return errors.Join(toolrejection.RejectInvalidArguments(code, data), cause)
 }

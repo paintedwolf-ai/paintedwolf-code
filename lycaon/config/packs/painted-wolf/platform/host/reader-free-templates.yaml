@@ -25,6 +25,7 @@ templates:
   utility/worker-result-system: utility
   utility/worker-result-user: utility
   enrich/overlay-parent-rejected: structural_guidance
+  enrich/sqlite3-incomplete: structural_guidance
   enrich/overlay-ready-advisory: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
@@ -33,6 +34,7 @@ templates:
   survey/grep-scope-dense: structural_guidance
   survey/jq-zoom: structural_guidance
   utility/catalog-discovery: structural_guidance
+  utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject

@@ -10,16 +10,32 @@ import (
 
 const outboxSetterName = "SetEventOutbox"
 
-// Every package that declares SetEventOutbox is wired by the app
+type setter struct {
+	key       string
+	pos       token.Pos
+	delegates []string
+}
+
+// Every store that declares SetEventOutbox is wired by the app
 // composition. Setters resolve by their declared method owner; a call
 // through an interface peer resolves to the concrete store its constructor
 // binds.
 func everyOutboxBearingStoreIsWired(r *invariants.Run) {
-	declared := map[string]string{}
+	declared := map[string]setter{}
 	for _, f := range r.GoFiles(invariants.Production, "internal") {
 		f.Funcs(func(fn *ast.FuncDecl) {
 			if fn.Name.Name == outboxSetterName && fn.Recv != nil {
-				declared[f.Pkg] = f.Site(fn.Pos())
+				recv := invariants.ReceiverType(fn)
+				entry := setter{key: f.Rel + ":" + recv + "." + outboxSetterName, pos: fn.Pos()}
+				if fn.Body != nil {
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if sel := setterCall(n); sel != nil {
+							entry.delegates = append(entry.delegates, setterReceiver(r, f, sel))
+						}
+						return true
+					})
+				}
+				declared[f.Pkg+"."+recv] = entry
 			}
 		})
 	}
@@ -29,32 +45,58 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 		for i, file := range pkg.Syntax() {
 			f := pkg.Files[i]
 			ast.Inspect(file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
+				sel := setterCall(n)
+				if sel == nil {
 					return true
 				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != outboxSetterName {
-					return true
-				}
-				res := r.ResolveSelector(f, sel)
-				if !res.IsResolved() || res.Object.Pkg == "" {
-					r.Fatalf("%s: outbox method owner is unresolved", r.Types().Fset.Position(call.Pos()))
-				}
-				owner := res.Object.Pkg
+				recv := setterReceiver(r, f, sel)
 				if _, ok := pkg.Info.TypeOf(sel.X).Underlying().(*types.Interface); ok {
-					owner = concreteOutboxOwner(r, pkg, sel)
+					recv = concreteOutboxOwner(r, pkg, sel)
 				}
-				wired[owner] = true
+				wired[recv] = true
 				return true
 			})
 		}
 	}
-	for _, pkg := range sortedKeys(declared) {
-		if !wired[pkg] {
-			r.Report("%s declares %s at %s but the app never wires it", pkg, outboxSetterName, declared[pkg])
+	// A wired queue can forward its outbox to an underlying store. Only
+	// follow setters reached from the composition root.
+	queue := sortedKeys(wired)
+	for len(queue) != 0 {
+		next := queue[0]
+		queue = queue[1:]
+		for _, recv := range declared[next].delegates {
+			if !wired[recv] {
+				wired[recv] = true
+				queue = append(queue, recv)
+			}
 		}
 	}
+	for _, recv := range sortedKeys(declared) {
+		if !wired[recv] {
+			entry := declared[recv]
+			r.ReportAt(entry.pos, entry.key, "%s declares %s but the app never wires it", recv, outboxSetterName)
+		}
+	}
+}
+
+func setterCall(n ast.Node) *ast.SelectorExpr {
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != outboxSetterName {
+		return nil
+	}
+	return sel
+}
+
+func setterReceiver(r *invariants.Run, f *invariants.GoFile, sel *ast.SelectorExpr) string {
+	res := r.ResolveSelector(f, sel)
+	if !res.IsResolved() || res.Object.Pkg == "" || res.Object.Recv == "" {
+		r.Fatalf("%s: outbox method receiver is unresolved", f.Site(sel.Pos()))
+	}
+	return res.Object.Pkg + "." + res.Object.Recv
 }
 
 // Interface peers count only when their actual constructor binds a concrete
@@ -139,7 +181,11 @@ func concreteOutboxOwner(r *invariants.Run, pkg *invariants.TypedPackage, method
 						if selected == nil || selected.Obj().Pkg() == nil {
 							r.Fatalf("outbox concrete store setter is unresolved")
 						}
-						next := selected.Obj().Pkg().Path()
+						id, _, ok := invariants.IdentityOf(selected.Obj())
+						if !ok || id.Recv == "" {
+							r.Fatalf("outbox concrete store setter has no declared receiver")
+						}
+						next := id.Pkg + "." + id.Recv
 						if owner != "" && owner != next {
 							r.Fatalf("outbox constructor returns different store owners")
 						}

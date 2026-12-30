@@ -2,9 +2,6 @@ package execution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
-	"github.com/lycaon/lycaon/internal/scan/scantest"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,11 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,7 +42,7 @@ func TestRunnerIngestUsesExactLandingAttributionAndStablePaths(t *testing.T) {
 	`, testdbseed.DefaultProjectID, projectDir, now)
 	testutil.FailErr(t, "insert worker", err)
 	store := scanbase.NewSQLStore(sqlDB)
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	rec := api.CodeScan{
 		ID: "scan-1", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
 		ScannerID: "sast-one", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(),

@@ -93,7 +93,7 @@ func (c *Core) Readlink(qpath QualifiedPath) (string, error) {
 		return "", err
 	}
 	defer c.barrier.leaveOp()
-	res, err := resolvePath(c, qpath, false, false)
+	res, err := resolveWith(c, qpath, false, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -271,7 +271,7 @@ func resolveParentDir(c *Core, qpath QualifiedPath, writeIntent bool) (Qualified
 			return QualifiedPath{}, "", err
 		}
 	}
-	parentRes, err := resolvePath(c, QualifiedPath{RootID: qpath.RootID, Rel: parentRel}, true, writeIntent)
+	parentRes, err := resolveWith(c, QualifiedPath{RootID: qpath.RootID, Rel: parentRel}, true, writeIntent, false)
 	if err != nil {
 		return QualifiedPath{}, "", err
 	}
@@ -439,7 +439,7 @@ func lookupComponent(c *Core, qpath QualifiedPath, walk *osLowerWalk, wantXattrs
 	}
 	var xattrs map[string][]byte
 	if wantXattrs {
-		if xattrs, err = provider.ListXattr(qpath.Rel); err != nil {
+		if xattrs, err = lowerAttributes(c, provider, qpath); err != nil {
 			return resolvedLayerEntry{}, err
 		}
 	}

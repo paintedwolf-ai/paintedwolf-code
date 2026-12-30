@@ -14,10 +14,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
-
-// treeTouchInterval bounds how often an open stamps last use on the file.
-const treeTouchInterval = 24 * time.Hour
 
 // Structural scratch is unlinked as it is created, so one still visible this
 // long after its last write was left behind by an interrupted engine.
@@ -28,21 +28,73 @@ func (c *TreeStores) ReconcileTreeStores(ctx context.Context) (int, error) {
 	return c.reconcileTreeStores(ctx, defaultTreeStorePolicy())
 }
 
+func hasAnySuffix(name string, suffixes []string) bool {
+	for _, s := range suffixes {
+		if s != "" && strings.HasSuffix(name, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *TreeStores) admitDeclarationStore(ctx context.Context, rootPath, file string, admit func() error) error {
+	for {
+		workcount.RLockCounted(ctx, &c.treeLifecycle)
+		gate := c.gates.covering(rootPath, file)
+		if gate == nil {
+			err := admit()
+			c.treeLifecycle.RUnlock()
+			return err
+		}
+		c.treeLifecycle.RUnlock()
+		if err := waitGate(ctx, gate); err != nil {
+			return err
+		}
+	}
+}
+
 func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePolicy) (int, error) {
 	if c == nil || policy.retention <= 0 {
 		return 0, nil
 	}
-	dir, err := c.treeDirPath()
+	type storeDir struct {
+		dir          string
+		suffixes     []string
+		cleanScratch bool
+		entries      []os.DirEntry
+	}
+	treeDir, err := c.treeDirPath()
 	if err != nil {
 		return 0, err
 	}
-	holds.filesystemCall()
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	sources := []storeDir{{
+		dir:          treeDir,
+		suffixes:     []string{treeFileSuffix, structuralFileSuffix},
+		cleanScratch: true,
+	}}
+	if declSrc, declErr := c.declManager().RetentionSource(); declErr != nil {
+		return 0, declErr
+	} else if declSrc.Dir != "" && declSrc.Suffix != "" {
+		sources = append(sources, storeDir{
+			dir:      declSrc.Dir,
+			suffixes: []string{declSrc.Suffix},
+		})
+	}
+	totalEntries := 0
+	for i := range sources {
+		holds.filesystemCall()
+		entries, readErr := os.ReadDir(sources[i].dir)
+		if errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		if readErr != nil {
+			return 0, readErr
+		}
+		sources[i].entries = entries
+		totalEntries += len(entries)
+	}
+	if totalEntries == 0 {
 		return 0, nil
-	}
-	if err != nil {
-		return 0, err
 	}
 	// Generations no store has open are claimed before their files are
 	// checkpointed or removed; a store opening one waits for this pass.
@@ -59,11 +111,16 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 		}
 	}
 	c.mu.Unlock()
+	for file := range c.declManager().OpenFiles() {
+		open[file] = struct{}{}
+	}
 	gate.files = map[string]bool{}
-	for _, entry := range entries {
-		file := filepath.Join(dir, entry.Name())
-		if _, live := open[file]; !live {
-			gate.files[file] = true
+	for _, src := range sources {
+		for _, entry := range src.entries {
+			file := filepath.Join(src.dir, entry.Name())
+			if _, live := open[file]; !live {
+				gate.files[file] = true
+			}
 		}
 	}
 	c.treeLifecycle.Unlock()
@@ -79,57 +136,76 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	var kept []generation
 	var total int64
 	scratch := 0
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return removed, err
-		}
-		name := entry.Name()
-		if entry.IsDir() {
-			continue
-		}
-		file := filepath.Join(dir, name)
-		if strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
-			info, err := entry.Info()
-			if err != nil || time.Since(info.ModTime()) < structuralScratchGrace {
+	for _, src := range sources {
+		for _, entry := range src.entries {
+			if err := ctx.Err(); err != nil {
+				return removed, err
+			}
+			name := entry.Name()
+			if entry.IsDir() {
 				continue
 			}
-			holds.filesystemCall()
-			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
+			file := filepath.Join(src.dir, name)
+			if src.cleanScratch && strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
+				info, infoErr := entry.Info()
+				if infoErr != nil || time.Since(info.ModTime()) < structuralScratchGrace {
+					continue
+				}
+				holds.filesystemCall()
+				if removeErr := os.Remove(file); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					errs = append(errs, removeErr)
+					continue
+				}
+				scratch++
 				continue
 			}
-			scratch++
-			continue
-		}
-		if !strings.HasSuffix(name, treeFileSuffix) && !strings.HasSuffix(name, structuralFileSuffix) {
-			continue
-		}
-		if _, live := open[file]; live {
-			total += treeStoreBytes(file)
-			continue
-		}
-		if lastTreeUse(file).Before(cutoff) {
-			if err := removeTreeStore(file); err != nil {
-				errs = append(errs, err)
+			if !hasAnySuffix(name, src.suffixes) {
 				continue
 			}
-			removed++
-			continue
+			if _, live := open[file]; live {
+				_, size, statErr := statTreeStore(file)
+				if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+					errs = append(errs, statErr)
+				}
+				total += size
+				continue
+			}
+			lastUsed, _, statErr := statTreeStore(file)
+			if statErr != nil {
+				if !errors.Is(statErr, os.ErrNotExist) {
+					errs = append(errs, statErr)
+				}
+				continue
+			}
+			if lastUsed.Before(cutoff) {
+				if removeErr := removeTreeStore(file); removeErr != nil {
+					errs = append(errs, removeErr)
+					continue
+				}
+				removed++
+				continue
+			}
+			if cpErr := checkpointTreeStore(ctx, file, policy.vacuumPages); cpErr != nil {
+				errs = append(errs, cpErr)
+			}
+			lastUsed, size, statErr := statTreeStore(file)
+			if statErr != nil {
+				if !errors.Is(statErr, os.ErrNotExist) {
+					errs = append(errs, statErr)
+				}
+				continue
+			}
+			total += size
+			kept = append(kept, generation{file: file, lastUsed: lastUsed, bytes: size})
 		}
-		if err := checkpointTreeStore(ctx, file, policy.vacuumPages); err != nil {
-			errs = append(errs, err)
-		}
-		size := treeStoreBytes(file)
-		total += size
-		kept = append(kept, generation{file: file, lastUsed: lastTreeUse(file), bytes: size})
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].lastUsed.Before(kept[j].lastUsed) })
 	for _, g := range kept {
 		if total <= policy.maxBytes {
 			break
 		}
-		if err := removeTreeStore(g.file); err != nil {
-			errs = append(errs, err)
+		if removeErr := removeTreeStore(g.file); removeErr != nil {
+			errs = append(errs, removeErr)
 			continue
 		}
 		total -= g.bytes
@@ -141,16 +217,35 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	return removed, errors.Join(errs...)
 }
 
-// treeStoreBytes is the size of a generation with its sidecars.
-func treeStoreBytes(file string) int64 {
+// statTreeStore returns the newest modification time and total byte size of a
+// generation and its sidecars. Missing sidecars are ignored; if the main file
+// is absent, os.ErrNotExist is returned.
+func statTreeStore(file string) (time.Time, int64, error) {
 	holds.filesystemCall()
+	var newest time.Time
 	var total int64
-	for _, candidate := range enginepaths.SQLiteFiles(file) {
-		if info, err := os.Stat(candidate); err == nil {
-			total += info.Size()
+	var errs []error
+	for i, candidate := range enginepaths.SQLiteFiles(file) {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				if i == 0 {
+					return time.Time{}, 0, err
+				}
+				continue
+			}
+			errs = append(errs, err)
+			continue
+		}
+		total += info.Size()
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
 		}
 	}
-	return total
+	if len(errs) > 0 {
+		return time.Time{}, 0, errors.Join(errs...)
+	}
+	return newest, total, nil
 }
 
 // ClearTreeStores drains all cache writers and runs clearStorage while new
@@ -168,28 +263,30 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	defer c.closeGate(gate)
 	cleanupCtx := context.WithoutCancel(ctx)
 	c.mu.Lock()
+	retired := make([]projectionStore, 0, len(c.trees))
 	for _, store := range c.trees {
 		store.core().mu.Lock()
 		store.core().retired = true
+		store.core().retireGate = gate
 		store.core().mu.Unlock()
+		retired = append(retired, store)
 	}
 	c.mu.Unlock()
 	if err := c.Drain(ctx); err != nil {
 		// Retirement is irreversible. Finish joining canceled writers before
 		// admitting a replacement store, while preserving the caller's error.
 		_ = c.Drain(cleanupCtx)
-		releaseWriters := c.lockTreeWriters(cleanupCtx)
+		joinRetiredWriters(cleanupCtx, retired)
 		c.mu.Lock()
 		c.trees = nil
 		c.mu.Unlock()
-		releaseWriters()
 		return err
 	}
-	releaseWriters := c.lockTreeWriters(cleanupCtx)
-	defer releaseWriters()
+	joinRetiredWriters(cleanupCtx, retired)
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
+	c.clearDeclarationStores(ctx)
 	if clearStorage == nil {
 		return nil
 	}
@@ -212,28 +309,45 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	if err := c.lockGate(ctx, gate); err != nil {
 		return err
 	}
-	retirement := c.beginRootRetirement("", rootPath)
+	retirement := c.beginRootRetirement("", rootPath, true, false, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
 	return retirement.finish(ctx)
 }
 
-// beginRootRetirement runs with the tree lifecycle locked. Physical checkpoint
-// files are shared by projects and are removed only by last-root retirement.
-func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirement {
+type retiredTreeEntry struct {
+	key   string
+	store projectionStore
+}
 
+// beginRootRetirement runs with the tree lifecycle locked and marks every store
+// kept per project and folder (trees and declarations) as retired without
+// forgetting it yet. Registered stores remain visible as open until finish
+// completes draining writers, readers, and warm-ups; when keepRegistered is
+// true (under a fence), forgetting is deferred until the fence ends.
+func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles, keepRegistered, skipFenced bool) rootRetirement {
 	var pending []<-chan struct{}
 	var files []string
 	var retiredStores []projectionStore
+	var entries []retiredTreeEntry
 	var closes deferredCloses
+	var retireGate *treeGate
+	if !keepRegistered {
+		retireGate = &treeGate{done: make(chan struct{})}
+	}
 	c.mu.Lock()
 	for key, store := range c.trees {
 		core := store.core()
-		if filepath.Clean(core.root.Path) != rootPath || (projectID != "" && core.projectID != projectID) {
+		if (rootPath != "" && filepath.Clean(core.root.Path) != rootPath) ||
+			(projectID != "" && core.projectID != projectID) ||
+			(skipFenced && c.isRootFenced(core.projectID, core.root.Path)) {
 			continue
 		}
 		core.mu.Lock()
 		core.retired = true
+		if retireGate != nil && core.retireGate == nil {
+			core.retireGate = retireGate
+		}
 		if index, ok := store.(*indexStore); ok {
 			if index.inventory.cancel != nil {
 				index.inventory.cancel()
@@ -241,6 +355,9 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 			}
 			pending = append(pending, index.observations.CancelAll()...)
 			if done := index.checkpoint.Drain(); done != nil {
+				pending = append(pending, done)
+			}
+			if done := index.compaction.Drain(); done != nil {
 				pending = append(pending, done)
 			}
 			if index.diagCancel != nil {
@@ -252,7 +369,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
-			if projectID == "" {
+			if deleteFiles {
 				files = append(files, index.structureFile)
 			}
 		}
@@ -264,17 +381,37 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 			build.cancel()
 			pending = append(pending, build.done)
 		}
-		if projectID == "" {
+		if deleteFiles {
 			files = append(files, core.file)
 		}
 		retiredStores = append(retiredStores, store)
+		entries = append(entries, retiredTreeEntry{key: key, store: store})
 		core.mu.Unlock()
-		if projectID == "" {
-			delete(c.trees, key)
-		}
 	}
 	c.mu.Unlock()
-	return rootRetirement{pending: pending, files: files, stores: retiredStores, closes: closes}
+	var forgetTrees func()
+	if !keepRegistered && len(entries) > 0 {
+		forgetTrees = func() {
+			c.mu.Lock()
+			for _, entry := range entries {
+				if c.trees[entry.key] == entry.store {
+					delete(c.trees, entry.key)
+				}
+			}
+			c.mu.Unlock()
+			close(retireGate.done)
+		}
+	}
+	return rootRetirement{
+		pending:     pending,
+		files:       files,
+		stores:      retiredStores,
+		closes:      closes,
+		forgetTrees: forgetTrees,
+		retireDecls: func() error {
+			return c.declManager().RetireBinding(projectID, rootPath, deleteFiles, keepRegistered, skipFenced)
+		},
+	}
 }
 
 type rootRetirement struct {
@@ -283,6 +420,12 @@ type rootRetirement struct {
 	stores  []projectionStore
 	// closes release structures taken under the tree locks.
 	closes deferredCloses
+	// forgetTrees removes drained retired tree entries after writers end.
+	forgetTrees func()
+	// retireDecls runs after tree walks are joined and tree write locks are
+	// released so warmAttached cannot start a new declaration warm after
+	// declaration retirement.
+	retireDecls func() error
 }
 
 func (r rootRetirement) finish(ctx context.Context) error {
@@ -301,32 +444,32 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	}
 	// Retirement cannot be rolled back. Preserve context values while joining
 	// writers even when the initiating request has been canceled.
-	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), r.stores)
-	defer releaseWriters()
-	if cancelErr != nil {
-		return cancelErr
-	}
+	joinRetiredWriters(context.WithoutCancel(ctx), r.stores)
 	var errs []error
-	for _, file := range r.files {
-		if err := removeTreeStore(file); err != nil {
-			errs = append(errs, err)
+	if cancelErr != nil {
+		errs = append(errs, cancelErr)
+	} else {
+		for _, file := range r.files {
+			if err := removeTreeStore(file); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if r.forgetTrees != nil {
+		r.forgetTrees()
+	}
+	if r.retireDecls != nil {
+		if declErr := r.retireDecls(); declErr != nil {
+			errs = append(errs, declErr)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (c *TreeStores) lockTreeWriters(ctx context.Context) func() {
-	c.mu.Lock()
-	stores := make([]projectionStore, 0, len(c.trees))
-	for _, store := range c.trees {
-		stores = append(stores, store)
-	}
-	c.mu.Unlock()
-	return lockProjectionWriters(ctx, stores)
-}
-
-func lockProjectionWriters(ctx context.Context, stores []projectionStore) func() {
-	var releases []func()
+// joinRetiredWriters waits for any active writer on each retired store in turn
+// and releases it before moving to the next store, because retired stores admit
+// no new write.
+func joinRetiredWriters(ctx context.Context, stores []projectionStore) {
 	for _, store := range stores {
 		index, ok := store.(*indexStore)
 		if !ok {
@@ -334,26 +477,9 @@ func lockProjectionWriters(ctx context.Context, stores []projectionStore) func()
 		}
 		release, err := index.writer.Lock(ctx)
 		if err == nil {
-			releases = append(releases, release)
+			release()
 		}
 	}
-	return func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
-		}
-	}
-}
-
-// lastTreeUse is the newest modification among a generation's files.
-func lastTreeUse(file string) time.Time {
-	holds.filesystemCall()
-	var newest time.Time
-	for _, candidate := range enginepaths.SQLiteFiles(file) {
-		if info, err := os.Stat(candidate); err == nil && info.ModTime().After(newest) {
-			newest = info.ModTime()
-		}
-	}
-	return newest
 }
 
 func removeTreeStore(file string) error {
@@ -370,7 +496,7 @@ func removeTreeStore(file string) error {
 // Rate-limited timestamps keep actively read generations eligible for
 // retention. The returned stamp runs after the store is unlocked.
 func (s *storeCore) touchLocked(now time.Time) func() {
-	if now.Sub(s.touched) < treeTouchInterval {
+	if now.Sub(s.touched) < declindex.DefaultTouchInterval {
 		return func() {}
 	}
 	s.touched = now
@@ -381,9 +507,9 @@ func (s *storeCore) touchLocked(now time.Time) func() {
 	}
 }
 
-// SuspendProjectStores retires in-memory projection stores for a parked project
-// while keeping the persisted SQLite generation files intact on disk.
-func (c *TreeStores) SuspendProjectStores(projectID string) {
+// SuspendProjectStores retires in-memory projection and declaration stores for
+// a parked project while keeping the persisted SQLite files intact on disk.
+func (c *TreeStores) SuspendProjectStores(ctx context.Context, projectID string) {
 	if c == nil {
 		return
 	}
@@ -391,23 +517,10 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	if projectID == "" {
 		return
 	}
-	var closes deferredCloses
-	defer func() { closes.run() }()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for key, s := range c.trees {
-		core := s.core()
-		if core.projectID != projectID {
-			continue
-		}
-		core.mu.Lock()
-		retired, release := retireTreeStoreLocked(s)
-		core.mu.Unlock()
-		closes = append(closes, release)
-		if retired {
-			delete(c.trees, key)
-		}
-	}
+	c.treeLifecycle.Lock()
+	retirement := c.beginRootRetirement(projectID, "", false, false, true)
+	c.treeLifecycle.Unlock()
+	_ = retirement.finish(context.WithoutCancel(ctx))
 }
 
 // evictTreeStores runs under the map lock; the returned close releases the
@@ -459,9 +572,9 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	c.mu.Lock()
 	var pending []<-chan struct{}
 	for _, rec := range c.records {
-		if rec.building {
-			rec.cancel()
-			pending = append(pending, rec.done)
+		if rec.build != nil {
+			rec.build.cancel()
+			pending = append(pending, rec.build.done)
 		}
 	}
 
@@ -498,6 +611,9 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 			if done := index.checkpoint.Drain(); done != nil {
 				pending = append(pending, done)
 			}
+			if done := index.compaction.Drain(); done != nil {
+				pending = append(pending, done)
+			}
 			if index.diagCancel != nil {
 				index.diagCancel()
 				pending = append(pending, index.diagDone)
@@ -527,6 +643,9 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 		case <-done:
 		}
 	}
+	if err := c.drainDeclarations(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -537,15 +656,16 @@ type TreeStores struct {
 	limit         int
 	treeDir       string
 	treeLifecycle treeRWMutex
+	fencedMu      sync.Mutex
 	fenced        map[rootBinding]int
 	// gates hold new stores back while lifecycle work does its file I/O
 	// outside the tree locks. Guarded by treeLifecycle.
 	gates  treeGates
 	broker *backgroundwork.Broker
+	// volumes reads the mounts below a root; nil reads the system's.
+	volumes func(string) fspath.Volumes
 	// watch opens a root's change watch; nil leaves roots unwatched.
-	watch           func(context.Context, string)
-	attachmentsMu   sync.Mutex
-	attachments     []*attachmentRegistration
+	watch           func(context.Context, string) error
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
@@ -554,4 +674,13 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
+	declOnce        sync.Once
+	decl            *declindex.Manager
+}
+
+func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {
+	if c.volumes != nil {
+		return c.volumes(dir)
+	}
+	return fspath.VolumesBelow(dir)
 }

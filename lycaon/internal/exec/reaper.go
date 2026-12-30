@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -50,6 +52,24 @@ func TrackScratchDir(path string) (remove func()) {
 			untrack()
 		}
 	}
+}
+
+// RemoveEndedWork removes the action directories and sandbox marks of earlier
+// boots and returns how many. The reaper keeps them while a process it could not
+// identify may still use them, and never sees those of a power loss. Two kernels
+// that share a state folder take each other's work for ended.
+func RemoveEndedWork() (int, error) {
+	root, err := configdir.Root()
+	if err != nil {
+		return 0, err
+	}
+	dirs, err := osprocess.EndedBootDirs(enginepaths.ActionWorkRootUnder(root), enginepaths.ActionWorkPrefix)
+	marks, markErr := osprocess.EndedBootDirs(filepath.Join(root, sandboxmark.DirectoryName), "")
+	errs := []error{err, markErr}
+	for _, dir := range append(dirs, marks...) {
+		errs = append(errs, os.RemoveAll(dir))
+	}
+	return len(dirs) + len(marks), errors.Join(errs...)
 }
 
 func trackPID(kind byte, id int) func() {
@@ -116,7 +136,7 @@ func reaperDirPath(path string) bool {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\n\r") {
 		return false
 	}
-	if root, err := configdir.Root(); err == nil && filepath.Dir(path) == enginepaths.ActionWorkRootUnder(root) && strings.HasPrefix(filepath.Base(path), "action-") {
+	if root, err := configdir.Root(); err == nil && filepath.Dir(path) == enginepaths.ActionWorkRootUnder(root) && strings.HasPrefix(filepath.Base(path), enginepaths.ActionWorkPrefix) {
 		return true
 	}
 	rel, err := filepath.Rel(filepath.Clean(os.TempDir()), path)

@@ -49,7 +49,13 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 			if err := p.c.series.UpsertSeries(ctx, created); err != nil {
 				return nil, err
 			}
-			row = &created
+			row, err = p.c.series.GetSeries(ctx, canonical, scanner.ID)
+			if err != nil {
+				return nil, err
+			}
+			if row == nil {
+				row = &created
+			}
 		} else if !scanbase.SameCategories(row.Categories, scanner.Categories) {
 			row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
 			row.UpdatedAt = now
@@ -89,7 +95,7 @@ func (p seriesPlanner) retireLocked(ctx context.Context, row *scanbase.SeriesRow
 	}
 	clearSeriesDemand(row)
 	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.c.series.ClearSeriesDemand(ctx, *row)
 }
 
 func clearSeriesDemand(row *scanbase.SeriesRow) {
@@ -102,14 +108,17 @@ func clearSeriesDemand(row *scanbase.SeriesRow) {
 	releaseClaim(row)
 }
 
-// requestFullLocked makes the series owe passID its full scan and folds in pending paths.
+// requestFullLocked makes the series owe passID its full scan without
+// overwriting an older waiting pass.
 func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.SeriesRow, passID string, trigger api.ScanTrigger) error {
 	if row == nil {
 		return nil
 	}
 	now := nowUTC(p.c)
 	row.ClearUnavailable()
-	row.DesiredPassID = passID
+	if row.DesiredPassID == "" {
+		row.DesiredPassID = passID
+	}
 	row.DesiredPaths = nil
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
 	p.arm(row, now, 0)
@@ -162,6 +171,10 @@ func (p seriesPlanner) arm(row *scanbase.SeriesRow, now time.Time, delay time.Du
 		due = row.MaxDueAt
 	}
 	if row.ConsecutiveFailures > 0 && !row.DueAt.IsZero() && due.Before(row.DueAt) {
+		due = row.DueAt
+	}
+	// A write settles before it is scanned; a requested pass does not wait for it.
+	if row.DesiredPassID != "" && !row.DueAt.IsZero() && due.After(row.DueAt) {
 		due = row.DueAt
 	}
 	row.DueAt = due

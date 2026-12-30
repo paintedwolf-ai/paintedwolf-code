@@ -15,9 +15,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	nfs "github.com/willscott/go-nfs"
 )
@@ -38,7 +40,7 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 	const viewID = "view-unstable-barrier"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: nfsdarwin.NoopQuiesceHook, FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -52,7 +54,7 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 	}
 
 	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
-	rpcConn, rootFH := mountTestNFSConn(t, srv.Addr().String(), extraTestExport(t, srv, viewID), uid, gid)
+	rpcConn, rootFH := mountTestNFSConn(t, srv, extraTestExport(t, srv, viewID, uid, gid), uid, gid)
 	defer func() { _ = rpcConn.Close() }()
 	fileFH := lookupTestNFSFile(t, rpcConn, rootFH, "pending.txt", uid, gid)
 
@@ -60,8 +62,9 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 	if st := sendTestNFSWrite(t, rpcConn, fileFH, 0, unstablePayload, uint32(nfsserver.Unstable), uid, gid); st != nfs.NFSStatusOk {
 		t.Fatalf("expected NFSStatusOk staging UNSTABLE write, got %v", st)
 	}
-	if viewBytes, viewChunks, _ := nfsserver.PendingUnstableStats(srv, viewID); viewBytes != len(unstablePayload) || viewChunks != 1 {
-		t.Fatalf("expected PendingUnstableStats=(%d, 1) before publish, got (%d, %d)", len(unstablePayload), viewBytes, viewChunks)
+	pendingPath := layeredfs.QualifiedPath{RootID: "primary", Rel: "pending.txt"}
+	if held, err := prep.Core.ReadFile(pendingPath); err != nil || bytes.Equal(held, unstablePayload) {
+		t.Fatalf("the uncommitted write reached the view before the barrier: %q err=%v", held, err)
 	}
 
 	cpStore, err := checkpoint.NewStore(cpStoreDir)
@@ -72,7 +75,7 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 		Core: prep.Core, Store: cpStore, WorkerID: "worker-unstable", TaskID: "task-unstable",
 		ProjectID: "proj-unstable", SourceGeneration: "gen-1",
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks:     adp.NewBarrierProvider(viewID),
+		Callbacks:     adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("checkpoint.NewPublisher: %v", err)
@@ -83,7 +86,7 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 		CheckpointID: "cp-unstable-1", Trigger: checkpoint.TriggerExplicitCapture,
 		FaultInjector: func(stage checkpoint.FaultStage) error {
 			if stage == checkpoint.FaultAfterBarrier {
-				if vb, vc, _ := nfsserver.PendingUnstableStats(srv, viewID); vb != 0 || vc != 0 {
+				if held, err := prep.Core.ReadFile(pendingPath); err != nil || !bytes.Equal(held, unstablePayload) {
 					return errors.New("expected UNSTABLE writes drained before FaultAfterBarrier")
 				}
 				if st := sendTestNFSWrite(t, rpcConn, fileFH, 0, []byte("excluded-during-capture\n"), uint32(nfsserver.Unstable), uid, gid); st != nfs.NFSStatusJukebox {
@@ -129,7 +132,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 	if rec1, _, bErr := adp.CheckpointBarrier(t.Context(), viewID); bErr == nil || rec1.WritersQuiesced || rec1.WritableMappingsFlushed {
 		t.Fatalf("expected CheckpointBarrier without QuiesceHook to fail with false flags, got rec=%+v err=%v", rec1, bErr)
 	}
-	if err := adp.SetBarrierHooks(viewID, nfsdarwin.NoopQuiesceHook, nil); err != nil {
+	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, nil); err != nil {
 		t.Fatalf("SetBarrierHooks: %v", err)
 	}
 	if rec2, _, bErr := adp.CheckpointBarrier(t.Context(), viewID); bErr == nil || !rec2.WritersQuiesced || rec2.WritableMappingsFlushed {
@@ -141,7 +144,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 	if err := mapping.Write(wantMapped); err != nil {
 		t.Fatalf("write mapping: %v", err)
 	}
-	if err := adp.SetBarrierHooks(viewID, nfsdarwin.NoopQuiesceHook, func(_ context.Context, _ string) error {
+	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
 		return mapping.Sync()
 	}); err != nil {
 		t.Fatalf("SetBarrierHooks with mmap sync: %v", err)
@@ -155,7 +158,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 		Core: prep.Core, Store: cpStore, WorkerID: "worker-mmap", TaskID: "task-mmap",
 		ProjectID: "proj-mmap", SourceGeneration: "gen-1",
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks:     adp.NewBarrierProvider(viewID),
+		Callbacks:     adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("checkpoint.NewPublisher: %v", err)
@@ -255,20 +258,18 @@ func readCheckpointEntryBlob(t *testing.T, cpStore *checkpoint.Store, checkpoint
 }
 
 // extraTestExport issues a second capability: the kernel client already spent the view's own.
-func extraTestExport(t *testing.T, srv *nfsserver.Server, viewID string) string {
+func extraTestExport(t *testing.T, srv *nfsserver.Server, viewID string, uid, gid uint32) string {
 	t.Helper()
-	capCfg, err := srv.RegisterExport(viewID, "primary", "")
-	if err != nil {
-		t.Fatalf("RegisterExport: %v", err)
-	}
-	return capCfg.ExportPath
+	export, err := srv.RegisterStagedExportWithUID(viewID, "primary", "", uid, gid)
+	testutil.FailErr(t, "register export", err)
+	return export.ExportPath
 }
 
-func mountTestNFSConn(t *testing.T, addr, exportPath string, uid, gid uint32) (net.Conn, []byte) {
+func mountTestNFSConn(t *testing.T, srv *nfsserver.Server, exportPath string, uid, gid uint32) (net.Conn, []byte) {
 	t.Helper()
-	conn, err := net.Dial("tcp", addr)
+	conn, err := net.Dial("tcp", srv.Addr().String())
 	if err != nil {
-		t.Fatalf("dial %s: %v", addr, err)
+		t.Fatalf("dial %s: %v", srv.Addr(), err)
 	}
 	var args bytes.Buffer
 	writeTestXDRString(&args, exportPath)
@@ -280,6 +281,7 @@ func mountTestNFSConn(t *testing.T, addr, exportPath string, uid, gid uint32) (n
 	if _, err := io.ReadFull(r, fh); err != nil {
 		t.Fatalf("read root FH: %v", err)
 	}
+	testutil.FailErr(t, "activate export", srv.ActivateExport(exportPath))
 	return conn, fh
 }
 

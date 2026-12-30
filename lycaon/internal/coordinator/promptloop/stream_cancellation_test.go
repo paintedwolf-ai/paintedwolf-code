@@ -158,16 +158,17 @@ func TestPromptObservationAcknowledgesOnlyDeliveredFrames(t *testing.T) {
 					deps.Model.LLM = &immediateFailingStreamLLM{err: errors.New("model unavailable")}
 				}
 				captures, acknowledgements := 0, 0
-				deps.Context.ObservePrompt = func(context.Context, string) func(inject.CoordinatorTurnFrame) {
+				deps.Context.ObservePrompt = func(context.Context, string) func(inject.CoordinatorTurnFrame) error {
 					captures++
 					if source.calls != captures-1 {
 						t.Errorf("capture happened after workflow read: reads=%d captures=%d", source.calls, captures)
 					}
-					return func(frame inject.CoordinatorTurnFrame) {
+					return func(frame inject.CoordinatorTurnFrame) error {
 						acknowledgements++
 						if frame.WorkflowRevision != int64(acknowledgements) {
 							t.Errorf("acknowledged frame=%+v", frame)
 						}
+						return nil
 					}
 				}
 				deps.Context.BuildMessages = func(_ context.Context, _ *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error) {

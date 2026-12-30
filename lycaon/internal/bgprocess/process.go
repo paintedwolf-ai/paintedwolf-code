@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,6 +32,10 @@ type Process struct {
 	// silent jobs count only against the awaited concurrency ceiling.
 	silent    bool
 	continued bool // The foreground program handed execution to a job.
+	run       processruns.Run
+	// settling turns true when the program has ended. running and hasExit turn
+	// only once that end is recorded.
+	settling bool
 
 	processRuntimeState
 	processIOState
@@ -64,6 +69,7 @@ type processRuntimeState struct {
 	completedPersonWait *time.Duration
 	exitObservation     *ExitObservation
 	programStopCode     string
+	unstarted           UnstartedStatements
 }
 
 func (p *Process) livenessLocked() api.JobLiveness {

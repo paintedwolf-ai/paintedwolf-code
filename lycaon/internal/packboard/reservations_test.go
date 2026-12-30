@@ -29,7 +29,7 @@ func TestReservationsFromSnapshotRoundTrip(t *testing.T) {
 	snap := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{}}
 	packboard.EnrichSnapshotReservations(&snap, []api.BoardReservationEntry{
 		{Path: "pkg/foo.go", JobID: "job-a"},
-	})
+	}, false)
 	got := packboard.ReservationsFromSnapshot(snap)
 	if len(got) != 1 || got[0].Path != "pkg/foo.go" {
 		t.Fatalf("got = %+v", got)
@@ -49,7 +49,7 @@ func TestInjectLinesCarryActiveReservations(t *testing.T) {
 			t.Fatalf("scope %d lists %q before it is held: %q", scope, held, lines)
 		}
 	}
-	packboard.EnrichSnapshotReservations(&snap, []api.BoardReservationEntry{{Path: held, JobID: "job-sentinel"}})
+	packboard.EnrichSnapshotReservations(&snap, []api.BoardReservationEntry{{Path: held, JobID: "job-sentinel"}}, false)
 	for _, scope := range []packboard.InjectScope{packboard.InjectScopeFull, packboard.InjectScopePulse} {
 		lines := packboard.BuildInjectLines(snap, scope, packboard.OrientOpts{Now: now})
 		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, held) }) {
@@ -58,5 +58,13 @@ func TestInjectLinesCarryActiveReservations(t *testing.T) {
 	}
 	if packboard.PulseFingerprint(snap, now) == before {
 		t.Fatal("pulse fingerprint ignores a new reservation")
+	}
+	packboard.EnrichSnapshotReservations(&snap, nil, true)
+	if !packboard.ReservationsUnread(snap) || len(packboard.ReservationsFromSnapshot(snap)) != 0 || packboard.PulseFingerprint(snap, now) == before {
+		t.Fatal("holds that could not be read look like no holds")
+	}
+	packboard.EnrichSnapshotReservations(&snap, nil, false)
+	if packboard.ReservationsUnread(snap) || packboard.PulseFingerprint(snap, now) != before {
+		t.Fatal("holds that were read again stay unread")
 	}
 }

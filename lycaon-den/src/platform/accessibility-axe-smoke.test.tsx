@@ -57,7 +57,6 @@ describe("axe smoke — macOS accessibility", () => {
       sessionId: "sess-axe",
       kind: "tool_approval" as const,
       status: "pending" as const,
-      issuedAt: "t",
       tool_approval: toolApprovalFixture({
         command: "install helper",
         subject: {

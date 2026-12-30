@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -684,13 +685,13 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err != nil {
 			return bound{}, err
 		}
-		if _, err := workspace.PublishBranchCheckpoint(ctx, branch.Root); err != nil {
+		if _, err := workspace.PublishBranchCheckpoint(ctx, db.DataDir(s.host.DB), branch.Root); err != nil {
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
 			AgentType: "implementer",
 			ID:        jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
-			ProjectID: proj.ID, WorkspacePath: root.Path, WorkspaceRoot: branch.Root,
+			ProjectID: proj.ID, WorkspacePath: root.Path, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch.Root},
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
 		if err != nil {

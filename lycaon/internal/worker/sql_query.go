@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,11 +29,6 @@ func (s *SQLStore) ListByWorkflowRunID(ctx context.Context, runID string, status
 func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
 	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID), cancellationRequestedOnly: true},
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
-}
-
-// ListByWorkspacePath returns jobs sharing one workspace bucket.
-func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
 }
 
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
@@ -63,8 +57,8 @@ func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
 
 type workerListScope struct {
-	projectID, sessionID, workflowRunID, workspaceKey string
-	cancellationRequestedOnly                         bool
+	projectID, sessionID, workflowRunID string
+	cancellationRequestedOnly           bool
 }
 
 func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -83,8 +77,6 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		rows, err = s.queries.ListSessionWorkerJobs(ctx, db.ListSessionWorkerJobsParams{ParentSessionID: db.NullString(scope.sessionID), StatusesJson: raw.String})
 	case scope.workflowRunID != "":
 		rows, err = s.queries.ListWorkflowWorkerJobs(ctx, db.ListWorkflowWorkerJobsParams{WorkflowRunID: db.NullString(scope.workflowRunID), StatusesJson: raw.String})
-	case scope.workspaceKey != "":
-		rows, err = s.queries.ListWorkspaceWorkerJobs(ctx, db.ListWorkspaceWorkerJobsParams{WorkspaceKey: scope.workspaceKey, StatusesJson: raw.String})
 	case scope.projectID != "":
 		rows, err = s.queries.ListProjectWorkerJobs(ctx, db.ListProjectWorkerJobsParams{ProjectID: scope.projectID, StatusesJson: raw.String})
 	default:

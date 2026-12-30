@@ -125,10 +125,10 @@ func TestRecordingPhaseFoldsAndRollsRefusal(t *testing.T) {
 	groups[2].counts.failed = 1
 	groups[2].input.receipt.State = "failed"
 	values := composeActivityGroups(groups, activityProgramSettled)
-	if len(values) != 2 || values[0].Group != "Recording Git changes" || values[0].State != "refused" || values[0].FailedCount != 1 || len(values[0].Steps) != 2 {
+	if len(values) != 2 || values[0].Group != "Recording Git changes" || values[0].State != "failed" || values[0].FailedCount != 1 || len(values[0].Steps) != 2 {
 		t.Fatalf("recording fold: %+v", values)
 	}
-	if values[0].Steps[1].State != "refused" || values[0].Steps[1].Outcome != "Refused" {
+	if values[0].Steps[0].State != "completed" || values[0].Steps[1].State != "refused" || values[0].Steps[1].Outcome != "Refused" {
 		t.Fatalf("refusal facts: %+v", values[0].Steps[1])
 	}
 	if values[1].State != "failed" {

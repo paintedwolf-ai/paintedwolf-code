@@ -81,6 +81,11 @@ func commitSourceMutationTxWithCache(ctx context.Context, tx *sql.Tx, row *sourc
 			}
 		}
 	}
+	if usesRecoveryMove(&row.Plan) {
+		if _, err := changeRecoveryMoveTx(ctx, tx, row, completeRestore); err != nil {
+			return nil, err
+		}
+	}
 	if err := commitSourceHistoryTx(ctx, tx, row.Plan, history, quotaBytes, updatedAt); err != nil {
 		return nil, err
 	}
@@ -117,12 +122,8 @@ func (s *sourceSettlement) commitWithoutStore(ctx context.Context, row *sourceMu
 			return s.noteCommitFailure(ctx, row, err)
 		}
 	}
-	if err := s.History.commitSourceHistoryMemory(row.Plan, history); err != nil {
+	if err := s.commitMemory(row, history); err != nil {
 		return s.noteCommitFailure(ctx, row, err)
-	}
-	row.Status, row.Response, row.Error = SourceMutationCommitted, append(json.RawMessage(nil), row.Plan.Response...), ""
-	if err := s.Journal.update(ctx, row); err != nil {
-		return err
 	}
 	notifySourceMutation(ctx, row.Plan)
 	return nil
@@ -174,4 +175,33 @@ func sourceMutationPaths(plan sourceMutationPlan) []string {
 		return []string{"."}
 	}
 	return out
+}
+
+// Publish history and both journal outcomes under the same locks. No
+// recorder or filesystem callback runs inside this critical section.
+func (s *sourceSettlement) commitMemory(row *sourceMutationRow, history *sourceHistoryEntry) error {
+	s.History.stateMu.Lock()
+	defer s.History.stateMu.Unlock()
+	s.Journal.stateMu.Lock()
+	defer s.Journal.stateMu.Unlock()
+
+	var move *sourceMutationRow
+	if usesRecoveryMove(&row.Plan) {
+		var err error
+		move, _, err = nextRecoveryMove(row, completeRestore, s.Journal.loadMoveLocked)
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.History.commitSourceHistoryMemoryLocked(row.Plan, history); err != nil {
+		return err
+	}
+	if move != nil {
+		s.Journal.memory[move.ID] = move
+	}
+	row.Status, row.Response, row.Error = SourceMutationCommitted, append(json.RawMessage(nil), row.Plan.Response...), ""
+	row.UpdatedAt = time.Now().UTC()
+	copy := *row
+	s.Journal.memory[row.ID] = &copy
+	return nil
 }

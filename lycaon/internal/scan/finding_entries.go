@@ -26,16 +26,30 @@ func loadFindingEntries(ctx context.Context, q *db.Queries, setID string) ([]api
 	return findings, nil
 }
 
+func loadFindingRollup(ctx context.Context, q *db.Queries, setID string) (findingRollup, bool, error) {
+	raw, err := q.GetFindingRollup(ctx, setID)
+	if db.IsNoRows(err) {
+		return findingRollup{}, false, nil
+	}
+	if err != nil {
+		return findingRollup{}, false, err
+	}
+	var rollup findingRollup
+	if err := json.Unmarshal([]byte(raw), &rollup); err != nil {
+		return findingRollup{}, false, err
+	}
+	return rollup, true, nil
+}
+
 func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) error {
 	summary := ApplyScanView(scan, "summary")
 	if summary.FindingSetID != "" {
-		raw, err := q.GetFindingRollup(ctx, summary.FindingSetID)
+		rollup, ok, err := loadFindingRollup(ctx, q, summary.FindingSetID)
 		if err != nil {
 			return err
 		}
-		var rollup findingRollup
-		if err := json.Unmarshal([]byte(raw), &rollup); err != nil {
-			return err
+		if !ok {
+			return fmt.Errorf("finding rollup missing for set %s", summary.FindingSetID)
 		}
 		summary.FindingsCount = rollup.Count
 		summary.FindingsStored = rollup.Count

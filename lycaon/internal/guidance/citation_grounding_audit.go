@@ -29,9 +29,6 @@ func EvidenceOptionalGrounding(report CoordinatorCompletionReport) *api.Citation
 			Summary: "No citations required: no tool observations in this turn",
 		}}),
 	}
-	if report.Verification != nil && report.Verification.Valid() {
-		out.Verification = &api.CitationVerification{Method: report.Verification.Method, Reason: report.Verification.Reason}
-	}
 	return out
 }
 
@@ -64,9 +61,6 @@ func BuildCloseoutCitationGrounding(
 	audit := ev.ledgerForReport(citedHandles(out))
 	FillObservedSamples(out, audit)
 	StampEvidenceRecords(out, audit)
-	if report.Verification != nil && report.Verification.Valid() {
-		out.Verification = &api.CitationVerification{Method: report.Verification.Method, Reason: report.Verification.Reason}
-	}
 	if len(out.Checks) == 0 && len(out.CitedEvidence) == 0 && len(out.CitedURLs) == 0 && len(out.EvidenceRecords) == 0 {
 		return nil
 	}

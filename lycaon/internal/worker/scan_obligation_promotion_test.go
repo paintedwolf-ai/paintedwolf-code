@@ -35,7 +35,7 @@ func TestPromoteOverlayDoesNotScanKeepOursResolution(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ID: "job-keep-ours", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: dir, WorkspaceRoot: branch, MergeStatus: api.WorkerMergeStatusPending,
+		WorkspacePath: dir, WorkerFolders: testbaseline.Folders(t, branch), MergeStatus: api.WorkerMergeStatusPending,
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"conflict.go"}},
 		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"conflict.go": {Content: "original\n"}}),

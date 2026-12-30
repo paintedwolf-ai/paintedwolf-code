@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,7 +34,7 @@ func appendLayeredWorkerDivergenceChanges(
 		seen[layeredfs.QualifiedPath{RootID: f.RootID, Rel: f.Path}] = true
 	}
 	for _, entry := range sum.Entries {
-		if seen[entry.Path] || consumer.IsInternalStoragePath(entry.Path.Rel) {
+		if seen[entry.Path] || sandbox.OmitWorkerPath(entry.Path.Rel) {
 			continue
 		}
 		seen[entry.Path] = true

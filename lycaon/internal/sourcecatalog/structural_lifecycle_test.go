@@ -51,6 +51,7 @@ func TestStructuralDrainClosesUnpinnedHeadWhileKeepingPinnedPredecessor(t *testi
 func TestClearTreeStoresLeavesPinnedSpilledGenerationReadable(t *testing.T) {
 	catalog := New()
 	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	store := checkpointTestStore(t)
 	store.stores = catalog.Trees
 	store.structureFile = filepath.Join(catalog.Trees.treeDir, "snapshot.structure")

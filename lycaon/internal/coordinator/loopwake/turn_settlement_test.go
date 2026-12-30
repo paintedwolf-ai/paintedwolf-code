@@ -50,7 +50,7 @@ func (w *toggleHoldWF) GetScaffoldVars(context.Context, string) (map[string]any,
 		return map[string]any{"user_decision": map[string]any{"work": map[string]any{"pending": true}}}, nil
 	}
 	if w.approvalWait {
-		return map[string]any{"human_approval": map[string]any{"active": true, "ready": true}}, nil
+		return map[string]any{"human_approval": map[string]any{"active": true}}, nil
 	}
 	return map[string]any{}, nil
 }

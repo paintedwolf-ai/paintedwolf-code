@@ -72,13 +72,14 @@ WHERE turn_attempts.status = 'running' AND EXISTS (
 
 -- name: RecoverRunningTurnsForSession :exec
 UPDATE turns
-SET status = CASE WHEN origin IN (
+SET status = CASE WHEN continuation_handoff >= 0 AND origin IN (
     -- codegen:TurnOrigin.resumable:start
     'user', 'worker'
     -- codegen:TurnOrigin.resumable:end
 ) THEN 'recovering' ELSE 'interrupted' END,
+    continuation_handoff = 0,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN (
+    completed_at = CASE WHEN continuation_handoff >= 0 AND origin IN (
         -- codegen:TurnOrigin.resumable:start
         'user', 'worker'
         -- codegen:TurnOrigin.resumable:end
@@ -89,7 +90,7 @@ WHERE turns.session_id = ? AND turns.status = 'running';
 -- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, continuation_handoff
 FROM turns
 WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id

@@ -2,18 +2,17 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oswalk"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,11 +30,6 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
-	// comparable means Primary and Branch are the content of files that were
-	// read, and Base is that of the file they started from, or there was none.
-	// Only such a conflict may be merged by itself: an empty string also stands
-	// for a deleted file, a link and a version that was too large or not readable.
-	comparable bool
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
 }
@@ -60,15 +54,19 @@ type PromoteMergeResult struct {
 }
 
 type promotePrimarySnapshot struct {
-	content []byte
-	exists  bool
-	mode    os.FileMode
+	attrs      map[string][]byte
+	id, parent string
+	content    []byte
+	exists     bool
+	mode       os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.
 	unread bool
 }
 
 // PromoteAssessment classifies every path as clean or conflicting.
 type PromoteAssessment struct {
+	unreadSiblings    []string
+	listUnread        bool
 	Conflicts         []PromoteConflict `json:"conflicts,omitempty"`
 	CleanPaths        []string          `json:"clean_paths,omitempty"`
 	DeletedPaths      []string          `json:"deleted_paths,omitempty"`
@@ -77,7 +75,9 @@ type PromoteAssessment struct {
 	PathOrders        []PromotePathOrder `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
+	bound             *boundCheckpointPlan
 	primary           map[string]promotePrimarySnapshot
+	live              map[string]*liveLanding
 }
 
 func expandOverlayPromoteFiles(promote PromoteRoots, roots []string) ([]string, error) {
@@ -109,7 +109,7 @@ func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]stri
 		abs := filepath.Join(promote.BranchRoot, filepath.FromSlash(raw))
 		info, err := os.Stat(abs)
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			if workspacebaseline.PathGone(err) {
 				continue
 			}
 			return nil, err
@@ -172,7 +172,7 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 		}
 		info, err := os.Stat(branchAbs)
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			if workspacebaseline.PathGone(err) {
 				continue
 			}
 			return nil, err
@@ -203,17 +203,6 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 	return files, nil
 }
 
-func readPromoteFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	return os.ReadFile(path)
-}
-
 func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) error {
 	if out == nil {
 		return nil
@@ -229,14 +218,12 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 	}
 	out.ReadyResolutions = ready
 	out.OverlapJobIDs = allOverlapJobIDs(assessment)
+	out.UnreadSiblingJobIDs = assessment.unreadSiblings
+	if assessment.listUnread {
+		out.SiblingsUnread = &api.WorkerSiblingsUnread{ListUnread: true}
+	}
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
-	}
-	order, promoteAfter, blockedBy, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
-	if order != api.WorkerPromoteOrderIndependent || len(promoteAfter) > 0 || len(blockedBy) > 0 {
-		out.PromoteOrder = order
-		out.PromoteAfter = promoteAfter
-		out.BlockedBy = blockedBy
 	}
 	return nil
 }

@@ -17187,6 +17187,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -18186,6 +18187,11 @@ components:
         context_usage:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerContextUsage'
+        workspace_kind:
+          $ref: '#/components/schemas/WorkerWorkspaceKind'
+        scope:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TaskScope'
         workspace_preparation:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkspacePreparation'
@@ -20021,6 +20027,7 @@ components:
         - starred
         - is_draft
         - promotion
+        - leftover_draft_path
         - cover_artifact_id
         - cover_root_session_id
         - cover_source
@@ -20077,6 +20084,9 @@ components:
             - $ref: '#/components/schemas/ProjectPromotion'
             - type: 'null'
           description: Durable save-to-folder progress, or null when no transition is active.
+        leftover_draft_path:
+          type: string
+          description: 'A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside.'
         last_activity_at:
           type:
             - string
@@ -25348,7 +25358,6 @@ components:
         - cited_evidence
         - evidence_records
         - evidence_record_count
-        - verification
       type: object
       additionalProperties: false
       required:
@@ -25415,9 +25424,6 @@ components:
           type: integer
           minimum: 0
           description: How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-        verification:
-          x-go-pointer: true
-          $ref: '#/components/schemas/CitationVerification'
     CitationGroundingCheck:
       x-go-generate: true
       type: object
@@ -28900,6 +28906,7 @@ components:
         - parked
         - approval_wait
         - prerequisite
+        - run_paused
         - result_unaccounted
         - changes_unresolved
         - no_report
@@ -28942,7 +28949,7 @@ components:
       description: |
         How a clean overlay path relates to pending sibling overlays on shared
         files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — shares paths with siblings; promote one at a time and re-preview.
+        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
         clean_if_first — clean now but conflicts if listed siblings land first.
         clean_after — not clean now; becomes clean after listed siblings promote.
       enum:
@@ -29158,6 +29165,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
+        siblings_unread:
+          $ref: '#/components/schemas/WorkerSiblingsUnread'
+          x-go-pointer: true
+          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
           type: array
           items:
@@ -29359,6 +29370,9 @@ components:
           format: uuid
         workspace_path:
           type: string
+        workspace_kind:
+          $ref: '#/components/schemas/WorkerWorkspaceKind'
+          description: Where this job works.
         merge_status:
           $ref: '#/components/schemas/WorkerMergeStatus'
           description: Lifecycle of this write overlay; every transition is an explicit event
@@ -29487,6 +29501,10 @@ components:
           $ref: '#/components/schemas/WorkerResultDisposition'
         shelve_reason:
           type: string
+        changed:
+          type: boolean
+          x-go-pointer: true
+          description: Whether the round changed files. Absent when the result or its change history is unknown.
         checkpoint_id:
           type: string
           pattern: ^\S*$
@@ -32910,8 +32928,6 @@ components:
         - cold_admit
         - delta_refresh
         - full_refresh
-        - coverage_repair
-        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -34256,7 +34272,7 @@ components:
       required:
         - method
         - reason
-      description: The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer.
+      description: The validation scope declared in a structured worker completion report.
       properties:
         method:
           type: string
@@ -35279,6 +35295,14 @@ components:
           format: uuid
         state:
           $ref: '#/components/schemas/WorkerDependencyState'
+    WorkerWorkspaceKind:
+      type: string
+      description: Where a worker job works.
+      enum:
+        - project
+        - own_folder
+        - reviewed_state
+        - unreadable
     WorkerContextUsage:
       x-go-generate: true
       type: object
@@ -35465,6 +35489,17 @@ components:
           $ref: '#/components/schemas/ChangedPathSummary'
         workspace_dirty:
           type: boolean
+        source_revision:
+          type: string
+          description: Source content identity at settlement, present only with source_root_digest.
+        source_root_digest:
+          type: string
+          description: Root identity for the settled source revision.
+        settled_check_ids:
+          type: array
+          items:
+            type: string
+          description: Host receipt IDs available for comparison when the worker settled.
         mutation_tools:
           type: array
           items:
@@ -36735,7 +36770,6 @@ components:
           enum:
             - not_started
             - reached
-            - untaken
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object
@@ -37502,7 +37536,6 @@ components:
         - destination_path
         - init_git
         - phase
-        - last_error
         - updated_at
       additionalProperties: false
       properties:
@@ -37517,8 +37550,24 @@ components:
             - staged
             - installed
             - committed
-        last_error:
+        recovery_code:
           type: string
+          enum:
+            - draft_changed
+            - destination_not_empty
+            - cleanup_failed
+            - step_failed
+            - store_failed
+          description: Typed reason why the promotion stopped and kept its phase.
+        waiting_for:
+          type: string
+          enum:
+            - chat
+            - worker
+            - changes
+            - command
+            - in_use
+          description: What the save waits for while the project is in use.
         updated_at:
           type: string
           format: date-time
@@ -43792,6 +43841,11 @@ components:
           description: Host-projected activity label from the active workflow manifest phase.
         human_approval_awaiting:
           type: boolean
+        blueprint_missing:
+          type: array
+          items:
+            type: string
+          description: What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
         request:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkflowRequestSpec'
@@ -45394,7 +45448,7 @@ components:
         - content
     LocalDataBucketId:
       type: string
-      description: Closed set of rebuildable local-data bucket ids.
+      description: Closed set of storage groups a person can measure and clear.
       enum:
         - web_index
         - source_observations
@@ -45416,11 +45470,15 @@ components:
       required:
         - id
         - present
+        - rebuildable
       properties:
         id:
           $ref: '#/components/schemas/LocalDataBucketId'
         present:
           type: boolean
+        rebuildable:
+          type: boolean
+          description: Whether the host makes this content again after it is cleared. Clearing any other group loses it.
         bytes:
           type: integer
           format: int64
@@ -45430,7 +45488,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+          description: Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
     LocalDataStatus:
       x-go-generate: true
       type: object
@@ -50109,3 +50167,21 @@ components:
                 type: string
               why:
                 type: string
+    WorkerSiblingsUnread:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Pending results whose changes or handles could not be read for ordering.
+      properties:
+        results:
+          type: array
+          description: Known result handles with incomplete information.
+          items:
+            type: string
+        omitted:
+          type: integer
+          minimum: 0
+          description: Number left unnamed, including results whose handles could not be read.
+        list_unread:
+          type: boolean
+          description: True when the pending list itself was unavailable. No count is given.

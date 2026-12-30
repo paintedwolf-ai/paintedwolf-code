@@ -1,12 +1,15 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -73,16 +76,20 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 //
 // Runs in O(N * depth + D log D) using per-directory ancestor counters.
 func closeDroppedDirectories(
+	ctx context.Context,
 	work promoteWork,
 	rawResolutions []api.WorkerPromoteResolution,
 	expandedResolutions []api.WorkerPromoteResolution,
 	allowed map[string]struct{},
-) []api.WorkerPromoteResolution {
+) ([]api.WorkerPromoteResolution, error) {
 	if (len(rawResolutions) == 0 && len(expandedResolutions) == 0) || len(allowed) == 0 {
-		return expandedResolutions
+		return expandedResolutions, nil
 	}
-	dirKinds := promoteDirectoryEntries(work, allowed)
-	return closeDroppedDirectoriesWithKinds(dirKinds, rawResolutions, expandedResolutions, allowed)
+	dirKinds, err := promoteDirectoryEntries(ctx, work, allowed)
+	if err != nil {
+		return nil, err
+	}
+	return closeDroppedDirectoriesWithKinds(dirKinds, rawResolutions, expandedResolutions, allowed), nil
 }
 
 func closeDroppedDirectoriesWithKinds(
@@ -187,12 +194,13 @@ func slashParent(p string) string {
 	return p[:idx]
 }
 
-func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) map[string]promoteDirEntryKind {
-	if work.task == nil {
-		return nil
+func promoteDirectoryEntries(ctx context.Context, work promoteWork, allowed map[string]struct{}) (map[string]promoteDirEntryKind, error) {
+	_, manifest, published, err := session.OpenTaskCheckpointStore(ctx, work.task, work.checkpointID)
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]promoteDirEntryKind{}
-	if _, manifest, hasCheckpoint, err := session.OpenTaskCheckpointStore(work.task, work.checkpointID); err == nil && hasCheckpoint {
+	if published {
 		for _, entry := range manifest.Entries {
 			rel := session.QualifyCheckpointPath(entry.Path, work.roots)
 			if _, ok := allowed[rel]; !ok {
@@ -202,30 +210,38 @@ func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) map[
 				out[rel] = promoteDirPresent
 			}
 		}
-		return out
+		return out, nil
+	}
+	if work.checkpointID != "" {
+		return nil, checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	promote := PromoteRootsForTask(work.task, work.roots)
 	for p := range allowed {
 		identity, err := promote.locateIdentity(work.task, p)
 		if err != nil {
+			return nil, err
+		}
+		branch, err := os.Lstat(identity.Branch)
+		if err != nil && !workspacebaseline.PathGone(err) {
+			return nil, err
+		}
+		if branch != nil && branch.IsDir() {
+			out[p] = promoteDirPresent
 			continue
 		}
-		bInfo, bErr := os.Lstat(identity.Branch)
-		if bErr == nil {
-			if bInfo.IsDir() {
-				out[p] = promoteDirPresent
-			} else if pInfo, pErr := os.Lstat(identity.Primary); pErr == nil && pInfo.IsDir() {
-				out[p] = promoteDirReplaced
-			}
-			continue
+		primary, err := os.Lstat(identity.Primary)
+		if err != nil && !workspacebaseline.PathGone(err) {
+			return nil, err
 		}
-		if os.IsNotExist(bErr) {
-			if pInfo, pErr := os.Lstat(identity.Primary); pErr == nil && pInfo.IsDir() {
+		if primary != nil && primary.IsDir() {
+			if branch == nil {
 				out[p] = promoteDirDeleted
+			} else {
+				out[p] = promoteDirReplaced
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func partitionPromoteResolutions(validated []string, resolutionByPath map[string]api.WorkerPromoteResolution) (applied, dropped []string) {

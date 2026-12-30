@@ -35,14 +35,12 @@ const pending: PendingCheckpoint[] = [
     sessionId: "parent-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "t",
   },
   {
     checkpointId: "cp-child",
     sessionId: "child-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "t",
     tool_approval: { ...toolApprovalFixture(), tool_call_id: "call-1" },
   },
   {
@@ -50,7 +48,6 @@ const pending: PendingCheckpoint[] = [
     sessionId: "child-other",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "t",
   },
 ];
 

@@ -34,10 +34,6 @@ func TestNewContentLosesSetuidAndSetgid(t *testing.T) {
 		"write":            withHandle(OpenReadWrite, write),
 		"append":           withHandle(OpenWriteOnly|OpenAppend, write),
 		"open to truncate": withHandle(OpenWriteOnly|OpenTruncate, func(*Core, HandleID) error { return nil }),
-		"truncate": func(c *Core, path QualifiedPath, _ EntryAttr) error {
-			_, err := c.Truncate(path, size)
-			return err
-		},
 		"set size": func(c *Core, path QualifiedPath, _ EntryAttr) error {
 			_, err := c.SetAttr(path, SetAttrRequest{Size: &size})
 			return err

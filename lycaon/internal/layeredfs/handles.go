@@ -53,7 +53,7 @@ func openAdmitted(c *Core, qpath QualifiedPath, flags OpenFlags, mode os.FileMod
 		parentPath, name, err := resolveParentDir(c, qpath, false)
 		if err != nil {
 			if cleanRelPath(qpath.Rel) == "." {
-				return openRootDirHandle(c, qpath)
+				return openReadOnlyTarget(c, qpath, flags)
 			}
 			return 0, EntryAttr{}, err
 		}
@@ -86,38 +86,9 @@ func openAdmitted(c *Core, qpath QualifiedPath, flags OpenFlags, mode os.FileMod
 	}
 }
 
-func openRootDirHandle(c *Core, qpath QualifiedPath) (HandleID, EntryAttr, error) {
-	qpath.Rel = "."
-	res, err := lookupExactComponent(c, qpath)
-	if err != nil {
-		return 0, EntryAttr{}, err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.state.released {
-		return 0, EntryAttr{}, ErrViewReleased
-	}
-	node := res.privNode
-	if node == nil {
-		node = ensurePrivateDirNodeLocked(c, qpath, res.attr)
-	}
-	hid := c.state.allocHandleID()
-	c.state.handles[hid] = &openHandle{
-		id:     hid,
-		viewID: c.cfg.ViewID,
-		nodeID: node.id,
-		gen:    node.gen,
-		qpath:  qpath,
-		flags:  OpenDirectory,
-		isDir:  true,
-		refs:   1,
-	}
-	return hid, nodeToAttrLocked(node), nil
-}
-
 func openReadOnlyTarget(c *Core, targetPath QualifiedPath, flags OpenFlags) (HandleID, EntryAttr, error) {
 	followFinal := flags&OpenNoFollow == 0
-	res, err := resolvePath(c, targetPath, followFinal, false)
+	res, err := resolveWith(c, targetPath, followFinal, false, false)
 	if err != nil {
 		return 0, EntryAttr{}, err
 	}

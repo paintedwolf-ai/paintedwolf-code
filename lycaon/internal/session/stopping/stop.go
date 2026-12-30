@@ -94,6 +94,9 @@ func (m *Service) runSessionStopLeader(ctx context.Context, rootID string, fligh
 				"panic", fmt.Sprintf("%v", r), "stack", string(debug.Stack()))
 		}
 		m.gate.Finish(rootID, flight, err)
+		if m.stopped != nil {
+			m.stopped(ctx, rootID)
+		}
 	}()
 	err = m.stopSessionTree(ctx, rootID, reason, options)
 	return err
@@ -245,6 +248,7 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 	}
 	errs = appendStopError(errs, "settle the draft", sess.ID, m.settleDraft(ctx, sess.ID, keepDrafts || settleErr != nil, waiting))
 	errs = append(errs, m.Recovery.InterruptTools(ctx, sess.ID))
+	errs = appendStopError(errs, "clear continuation handoff", sess.ID, m.Recovery.ClearContinuationHandoff(ctx, sess.ID))
 	return errors.Join(errs...)
 }
 

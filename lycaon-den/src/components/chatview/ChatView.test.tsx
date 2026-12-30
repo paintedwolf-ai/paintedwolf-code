@@ -287,7 +287,6 @@ describe("ChatView composer", () => {
       sessionId: SESSION,
       kind: "tool_approval",
       status: "pending",
-      issuedAt: "t",
       tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
     }]);
     await sendDraft(composer(), "Use the scratch directory instead");
@@ -311,8 +310,7 @@ describe("ChatView composer", () => {
     const setPending = (checkpoints: PendingCheckpoint[]) => appStore.actions.setPendingCheckpoints(
       SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, checkpoints);
     setPending([{
-      checkpointId: "cp-1", sessionId: SESSION, kind: "tool_approval", status: "pending", issuedAt: "t",
-      tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+      checkpointId: "cp-1", sessionId: SESSION, kind: "tool_approval", status: "pending", tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
     }]);
     const no = await screen.findByTestId("approval-no");
     no.focus();

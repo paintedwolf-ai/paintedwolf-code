@@ -31,23 +31,6 @@ type ContentApplyGate interface {
 	GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error)
 }
 
-func (t *WriteTool) Name() string { return "write" }
-
-func (t *WriteTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	ctx, err := tools.WithSyntaxOverride(ctx, args)
-	if err != nil {
-		return "", err
-	}
-	path, _ := args["path"].(string)
-	content, _ := args["content"].(string)
-	appendMode, _ := args["append"].(bool)
-	result, err := t.Apply(ctx, WriteInput{Path: path, Content: content, Append: appendMode, Admission: WriteConversational}, tctx)
-	if err != nil {
-		return "", err
-	}
-	return result.Receipt(), nil
-}
-
 // textEdit is one landed change to a file's text.
 type textEdit struct {
 	before  *string

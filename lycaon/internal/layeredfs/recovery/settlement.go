@@ -72,6 +72,25 @@ func forgetSettledView(c *Coordinator, workerID, viewID string) error {
 	)
 }
 
+// SettleUnassignedConnection asks the adapter about its own record without
+// fabricating a worker, claim or journal for a view interrupted before registration.
+func (c *Coordinator) SettleUnassignedConnection(ctx context.Context, conn adapter.RecordedConnection) error {
+	if c.cfg.MountReconciler == nil {
+		return ErrCorruptRecoveryMetadata
+	}
+	receipt, err := c.cfg.MountReconciler.ReconcileWorkerMount(ctx, MountIdentityRecord{
+		FormatVersion: FormatVersion, ViewID: conn.ViewID, AdapterID: conn.AdapterID, Mounted: true,
+		MountPaths: []string{conn.MountPath}, Connections: []adapter.RecordedConnection{conn},
+	})
+	if err != nil {
+		return err
+	}
+	if !receipt.Settled || len(receipt.BusyPaths) > 0 {
+		return fmt.Errorf("unresolved connection %s at %s", conn.ViewID, conn.MountPath)
+	}
+	return nil
+}
+
 // ConnectionReconciler settles recorded mounts through the adapter contract. A mounted adapter
 // with no recovery path settles only when no mount boundary remains at its recorded paths.
 type ConnectionReconciler struct {
@@ -83,6 +102,9 @@ func (r ConnectionReconciler) ReconcileWorkerMount(ctx context.Context, rec Moun
 	receipt := MountSettlementReceipt{ViewID: rec.ViewID}
 	recovery, known := r.Recoveries[rec.AdapterID]
 	if !known {
+		if rec.WorkerID == "" {
+			return receipt, fmt.Errorf("no recovery for unassigned connection %s", rec.ViewID)
+		}
 		if err := collectMountBoundaries(rec.MountPaths, &receipt); err != nil {
 			return receipt, err
 		}

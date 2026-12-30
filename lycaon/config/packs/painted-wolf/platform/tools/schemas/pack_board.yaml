@@ -11,6 +11,6 @@ schema:
       description: Continuation token to page older workers beyond the current roster page.
     detail_level:
       type: string
-      enum: [status, compact, full, forensic]
+      enum: [status, compact, full, forensic]  # codegen:BoardDetailLevel
       description: "status: board summary and pulse. compact (default): worker states, result dispositions, workspace state, and paths. full: adds worker briefs, instructions, and questions. forensic: adds host job records per worker."
   additionalProperties: false

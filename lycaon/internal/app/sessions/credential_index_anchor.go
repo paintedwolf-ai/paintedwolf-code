@@ -13,32 +13,14 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
-// pinnedRootAnchor holds a live directory handle for one attached
-// credentialRoot generation so the OS cannot recycle the directory identity
-// while the generation or any in-flight unlocked proof or scan relies on it.
-//
-// Platform lifetime pin vs transient scan handles:
-//   - On Unix, the lifetime pin holds *os.Root (open directory fd).
-//   - On Windows, Go's os.OpenRoot opens with FILE_SHARE_READ|FILE_SHARE_WRITE
-//     (omitting FILE_SHARE_DELETE), which would block renaming an attached root
-//     while idle. The Windows lifetime pin therefore opens a live directory
-//     handle with FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE and
-//     FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT (rejecting
-//     reparse points and deriving identity from the handle). Transient *os.Root
-//     handles used for anchored scans are opened and closed per scan step.
-//
-// Ownership and lock ordering:
-//   - Constructed with refs == 1 for the owning credentialRoot generation.
-//   - Unlocked readers call acquire() under i.mu and release() outside i.mu.
-//   - Owner retirement detaches the anchor under i.mu and calls releaseOwner()
-//     outside i.mu.
-//   - The underlying handle and descriptor lease close once refs reaches 0,
-//     always outside both a.mu and i.mu.
 type pinnedRootHandle interface {
 	Stat() (fs.FileInfo, error)
 	Close() error
 }
 
+// pinnedRootAnchor keeps one credentialRoot generation's directory open, so that
+// its identity cannot be reused while the generation or an unlocked scan relies
+// on it. acquire needs i.mu; release and releaseOwner run without it.
 type pinnedRootAnchor struct {
 	mu          sync.Mutex
 	handle      pinnedRootHandle
@@ -171,12 +153,6 @@ func (a *pinnedRootAnchor) releaseOwner() {
 	}
 	if lease != nil {
 		lease.Release()
-	}
-}
-
-func releasePinnedAnchors(anchors []*pinnedRootAnchor) {
-	for _, a := range anchors {
-		a.release()
 	}
 }
 

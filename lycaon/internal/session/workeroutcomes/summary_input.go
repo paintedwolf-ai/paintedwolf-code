@@ -11,6 +11,7 @@ import (
 // SummaryInput is metadata for a parent-visible worker summary.
 type SummaryInput struct {
 	Summary         string
+	ChangeReport    *api.WorkerChangeReport
 	Report          workercompletion.WorkerCompletionReport
 	DelegationID    string
 	LegID           string

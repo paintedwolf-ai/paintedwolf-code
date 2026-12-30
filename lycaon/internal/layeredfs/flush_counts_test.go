@@ -29,7 +29,7 @@ func TestFlushesPerOperation(t *testing.T) {
 	}
 	var h HandleID
 	none("create", func() (err error) {
-		h, _, err = core.CreateFile(q("new"), 0o644, true)
+		h, _, err = core.Open(q("new"), OpenReadWrite|OpenCreate|OpenExclusive, 0o644)
 		return err
 	})
 	none("write", func() error {

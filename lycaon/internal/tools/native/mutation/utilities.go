@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -85,29 +86,32 @@ func runRmdir(inv *invocation) error {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
-		bound, err := inv.bind(operand, true)
+		bound, err := inv.bindStructured(operand)
 		if err != nil {
-			return 0, err
+			return 0, selectionError(operand, err)
 		}
-		if info, err := os.Lstat(bound.Resolved.Abs); err == nil && !info.IsDir() {
+		info, found, err := bound.Lookup(false)
+		if err != nil {
+			return 0, selectionError(operand, err)
+		}
+		if !found {
+			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOENT))
+			return 0, nil
+		}
+		if !info.Mode.IsDir() {
 			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
 		}
 		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
 			return 0, err
 		}
-		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}}, inv.tc)
+		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, DirectoriesOnly: true}, inv.tc)
+		if errornode.Same(err, syscall.ENOTDIR) {
+			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
+			return 0, nil
+		}
 		return len(result.Deleted), err
 	})
-}
-
-// sourcesAndDestination splits SOURCE ... DEST.
-func (inv *invocation) sourcesAndDestination() ([]string, string, error) {
-	operands := inv.operands()
-	if len(operands) < 2 {
-		return nil, "", inv.usage(inv.name(), "SOURCE ... DEST")
-	}
-	return operands[:len(operands)-1], operands[len(operands)-1], nil
 }
 
 func runMv(inv *invocation) error {
@@ -124,13 +128,13 @@ func runMv(inv *invocation) error {
 		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, source.Resolved.Abs, true); err != nil {
 			return 0, err
 		}
-		to, err := inv.destinationEntry(dest, source.Resolved.Abs, len(sources) > 1)
+		to, err := inv.destinationEntry(dest, source.Resolved.Abs)
 		if err != nil {
 			return 0, err
 		}
 		result, err := inv.owners.Operations.Move.Move(inv.ctx, native.MoveInput{Memory: inv.owners.Revisions.Memory, Pairs: []native.FilePair{{From: source.Resolved.Abs, To: to}}, NoClobber: noClobber, Directories: true}, inv.tc)
 		if len(result.Moved) > 0 {
-			inv.verbose("renamed %s -> %s", quote(operand), quote(inv.destinationDisplay(dest, to)))
+			inv.verbose("renamed %s -> %s", quote(operand), quote(destinationDisplay(dest.operand, dest.abs, to)))
 		}
 		return len(result.Moved) + len(result.DestinationCopied), err
 	})
@@ -165,12 +169,12 @@ func runCp(inv *invocation) error {
 		if pin, pinErr := inv.owners.Revisions.DeclareLaunchInput(inv.ctx, inv.tc, source.Resolved.Abs); pinErr == nil && pin.Mode == toolcontract.PublishedDiskRevision {
 			_ = inv.recordPin(pin)
 		}
-		to, err := inv.destinationEntry(dest, source.Resolved.Abs, len(sources) > 1)
+		to, err := inv.destinationEntry(dest, source.Resolved.Abs)
 		if err != nil {
 			return 0, err
 		}
 		result, err := operation.CopyPair(inv.ctx, native.FilePair{From: source.Resolved.Abs, To: to}, inv.tc)
-		shown := inv.destinationDisplay(dest, to)
+		shown := destinationDisplay(dest.operand, dest.abs, to)
 		for _, copied := range result.Copied {
 			inv.verbose("%s -> %s", quote(displayed(copied.From, source.Resolved.Abs, operand)), quote(displayed(copied.To, to, shown)))
 		}

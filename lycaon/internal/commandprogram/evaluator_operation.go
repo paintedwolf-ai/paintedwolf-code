@@ -21,7 +21,7 @@ func (o *evaluatorOperation) invoke(ctx context.Context) (signal, error) {
 	f := o.frame
 	if o.localState() && !f.io.pending() {
 		if f.io.scope != nil {
-			streams, err := f.io.PrepareStreams(ctx)
+			streams, err := f.streamsFor(o.statement).PrepareStreams(ctx)
 			if err != nil {
 				return signal{}, err
 			}
@@ -50,25 +50,30 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 	if err != nil {
 		return signal{}, err
 	}
-	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.io}
+	var prep StreamPreparation = f.io
+	if f.start != nil || f.io.scope != nil {
+		prep = f.streamsFor(s)
+	}
+	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: prep}
 	var sig signal
 	result, err := f.state.dispatch.InvokeEvaluator(ctx, request, f.io.streams, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
-		g := *f
-		g.io.streams = streams
-		g.activeHost = child
+		savedStreams, savedActiveHost := f.io.streams, f.activeHost
+		f.io.streams = streams
+		f.activeHost = child
 		var runErr error
 		if o.body != nil {
-			sig, runErr = o.body(ctx, &g)
+			sig, runErr = o.body(ctx, f)
 		} else {
-			sig, runErr = o.execute(ctx, &g)
+			sig, runErr = o.execute(ctx, f)
 		}
+		f.io.streams, f.activeHost = savedStreams, savedActiveHost
 		if child.settled {
 			return child.record.Result, runErr
 		}
-		if stop, ok := g.state.latch.Stop(); ok {
+		if stop, ok := f.state.latch.Stop(); ok {
 			return stop.Result, runErr
 		}
-		return ordinaryResult(g.state.control.Status()), runErr
+		return ordinaryResult(f.state.control.Status()), runErr
 	})
 	if child.settled {
 		return sig, err
@@ -80,7 +85,7 @@ func (o *evaluatorOperation) execute(ctx context.Context, f *frame) (signal, err
 	if len(fields) == 0 {
 		for _, a := range assigns {
 			if err := a.apply(ctx, f.state.vars); err != nil {
-				return signal{}, f.expansionRefusal(a.loc, err)
+				return signal{}, f.expansionRefusal(ctx, a.loc, err)
 			}
 		}
 		return signal{}, f.builtinStatus(s.SyntaxLocation, "assignment", 0)
@@ -88,12 +93,12 @@ func (o *evaluatorOperation) execute(ctx context.Context, f *frame) (signal, err
 	name := fields[0].Value
 	if len(assigns) > 0 {
 		g := *f
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
+		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
 		for name, value := range f.prefix {
 			g.prefix[name] = value
 		}
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a.scalar()
 		}
 		f = &g
 	}

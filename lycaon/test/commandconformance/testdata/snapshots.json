@@ -435,6 +435,96 @@
         "stderr": ""
       }
     },
+    "lang-loop-keeps-pipe-input": {
+      "bsd": {
+        "input": "sha256:543e19b816ebbe2c61dbd0ecf33001a1879b85ce8c4518ba0cd465af0f437945",
+        "status": 0,
+        "stdout": "== sub/a.txt\n1:first\n== sub/b.txt\n1:first\n2:third\n== notes.txt\n2:beta line 2\n5:gamma\twith\ttabs\n",
+        "stderr": ""
+      },
+      "busybox": {
+        "input": "sha256:feb5b860101258e08a74f30d792eac3b658c3209fa190e8e53bac5a418ec017e",
+        "status": 0,
+        "stdout": "== sub/a.txt\n1:first\n== sub/b.txt\n1:first\n2:third\n== notes.txt\n2:beta line 2\n5:gamma\twith\ttabs\n",
+        "stderr": ""
+      },
+      "gnu": {
+        "input": "sha256:543e19b816ebbe2c61dbd0ecf33001a1879b85ce8c4518ba0cd465af0f437945",
+        "status": 0,
+        "stdout": "== sub/a.txt\n1:first\n== sub/b.txt\n1:first\n2:third\n== notes.txt\n2:beta line 2\n5:gamma\twith\ttabs\n",
+        "stderr": ""
+      }
+    },
+    "lang-loop-keeps-pipe-input-in-brace-group": {
+      "bsd": {
+        "input": "sha256:11246a77ff89f93d199ddafb6011605456995192b93fb9dfad62d4c19088364e",
+        "status": 0,
+        "stdout": "1:first\n1:first\n2:third\n2:beta line 2\n5:gamma\twith\ttabs\ndone\n",
+        "stderr": ""
+      },
+      "busybox": {
+        "input": "sha256:73d99813c6810ff77af02c95255785c2dd6e8f580f842c8f6470bd64622842c1",
+        "status": 0,
+        "stdout": "1:first\n1:first\n2:third\n2:beta line 2\n5:gamma\twith\ttabs\ndone\n",
+        "stderr": ""
+      },
+      "gnu": {
+        "input": "sha256:11246a77ff89f93d199ddafb6011605456995192b93fb9dfad62d4c19088364e",
+        "status": 0,
+        "stdout": "1:first\n1:first\n2:third\n2:beta line 2\n5:gamma\twith\ttabs\ndone\n",
+        "stderr": ""
+      }
+    },
+    "lang-loop-writes-file-per-line": {
+      "bsd": {
+        "input": "sha256:9c80fd5fa20ee714e5894e9e0b23ae9c168869feaafe457b4969a7ed2336b7d3",
+        "status": 0,
+        "stdout": "first\nsecond\nfirst\nthird\n",
+        "stderr": "",
+        "files": {
+          "copied/a.txt": {
+            "mode": "-rw-r--r--",
+            "data": "first\nsecond\n"
+          },
+          "copied/b.txt": {
+            "mode": "-rw-r--r--",
+            "data": "first\nthird\n"
+          }
+        }
+      },
+      "busybox": {
+        "input": "sha256:309e14df9f3ef39b3346e14033fdecc0678047dce9edb49a1463254f5fbb6281",
+        "status": 0,
+        "stdout": "first\nsecond\nfirst\nthird\n",
+        "stderr": "",
+        "files": {
+          "copied/a.txt": {
+            "mode": "-rw-r--r--",
+            "data": "first\nsecond\n"
+          },
+          "copied/b.txt": {
+            "mode": "-rw-r--r--",
+            "data": "first\nthird\n"
+          }
+        }
+      },
+      "gnu": {
+        "input": "sha256:9c80fd5fa20ee714e5894e9e0b23ae9c168869feaafe457b4969a7ed2336b7d3",
+        "status": 0,
+        "stdout": "first\nsecond\nfirst\nthird\n",
+        "stderr": "",
+        "files": {
+          "copied/a.txt": {
+            "mode": "-rw-r--r--",
+            "data": "first\nsecond\n"
+          },
+          "copied/b.txt": {
+            "mode": "-rw-r--r--",
+            "data": "first\nthird\n"
+          }
+        }
+      }
+    },
     "lang-loops-for-while-break-continue": {
       "bsd": {
         "input": "sha256:a63410d6c6764e18b1828a83130e0551b38abc959e1bda5f56ca1757f71f765a",

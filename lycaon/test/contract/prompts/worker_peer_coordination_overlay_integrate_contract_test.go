@@ -41,7 +41,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		ID:              "job-shift",
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		AgentType:             "implementer",
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
@@ -51,7 +51,8 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 	testbaseline.RecordBranch(t, "root", dir, branch)
 	svc := &worker.MergeService{
 		Queue: contractMergeQueue{task: task}, Branches: contractMergeQueue{task: task},
-		Reject: rejectFmt,
+		Reject:  rejectFmt,
+		DataDir: task.WorkspaceStateRoot,
 	}
 	_, mergeErr := svc.PromoteOverlay(ctx, "parent-1", "job-shift", api.PromoteOverlayInput{
 		Detail: "hunks",

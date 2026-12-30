@@ -220,11 +220,12 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
     );
     if (worker) {
       openWorkers(worker.id);
+    } else {
+      void revealConversation();
     }
+    const selector = worker ? ".den-worker-transcript-pane" : ".den-chat-stream";
     void revealChicklet(
-      () =>
-        document.querySelector<HTMLElement>(".den-worker-transcript-pane") ??
-        document.querySelector<HTMLElement>(".den-chat-stream"),
+      () => document.querySelector<HTMLElement>(selector),
       {
         sessionId: req.sessionId,
         anchor: { chicklet: "tool", anchorId: req.toolCallId },

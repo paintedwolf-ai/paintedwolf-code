@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 const maxCoordinatorReportListItems = 24
@@ -23,7 +22,6 @@ type CoordinatorCitedEvidence struct {
 // CoordinatorCompletionReport is a closeout's flat typed view: its answer, bounded
 // citation metadata, and document fields. It never travels as JSON.
 type CoordinatorCompletionReport struct {
-	Verification  *verification.Assessment   `json:"verification,omitempty"`
 	Synthesis     string                     `json:"synthesis"`
 	CitedEvidence []CoordinatorCitedEvidence `json:"cited_evidence,omitempty"`
 	CitedURLs     []string                   `json:"cited_urls,omitempty"`

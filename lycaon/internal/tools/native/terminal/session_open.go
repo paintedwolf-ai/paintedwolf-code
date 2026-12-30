@@ -128,9 +128,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		profile := tctx.ProfileID()
 		hostRunner := hostcmd.NewRunner()
-		launch := lycexec.AgentLaunch(lycexec.LaunchAgentCommand, "terminal_open", confinement)
-		launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, egressLease, egress)
-		launch.RecordStart = tctx.Source.RecordViewProcess
+		launch := tools.AgentCommandLaunch(tctx, "terminal_open", confinement, egressLease, egress)
 		req := hostcmd.Request{
 			Launch:     launch,
 			ProjectDir: cwd,

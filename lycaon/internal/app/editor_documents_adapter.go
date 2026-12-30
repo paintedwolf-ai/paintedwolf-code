@@ -38,7 +38,10 @@ func (a editorDocumentsAdapter) ReadPinnedDocument(ctx context.Context, projectI
 
 func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, descendants, func(d editordoc.DocumentPathState) error {
-		return visit(tools.EditorDocumentState{ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, BaseSHA256: d.BaseSHA256, Absent: d.Absent})
+		return visit(tools.EditorDocumentState{
+			ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision,
+			BaseSHA256: d.BaseSHA256, Absent: d.Absent, DraftBytes: d.DraftBytes, BaseBytes: d.BaseBytes,
+		})
 	})
 }
 
@@ -139,24 +142,6 @@ func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error)
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
 		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
 	}, nil
-}
-
-func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	inputs := make([]editordoc.AgentEdit, len(edits))
-	for i, edit := range edits {
-		inputs[i] = agentEditInput(projectID, edit)
-	}
-	results, err := a.service.ApplyAgentEdits(ctx, inputs)
-	if err != nil {
-		return nil, documentEditError(err)
-	}
-	applied := make([]tools.EditorDocumentApplied, len(results))
-	for i, result := range results {
-		if applied[i], err = appliedEdit(result); err != nil {
-			return nil, err
-		}
-	}
-	return applied, nil
 }
 
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {

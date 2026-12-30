@@ -81,7 +81,7 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 			observation.Entries = len(rows)
 		}
 		testutil.FailErr(t, "save coverage", b.save(t.Context(), idx, observation))
-		next, err := s.prepareBoundedPublication(t.Context(), b, s.structure.id)
+		next, err := s.compaction.prepareBounded(t.Context(), s, b, s.structure.id, true)
 		testutil.FailErr(t, "seal bounded partial", err)
 		testutil.FailErr(t, "size replacement", next.prepareCopyBudget(t.Context(), &s.copySpace))
 		installed, err := s.installPreparedStructure(t.Context(), next, s.structure.id)

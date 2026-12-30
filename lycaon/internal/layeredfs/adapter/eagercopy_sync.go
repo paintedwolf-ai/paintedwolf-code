@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
@@ -119,6 +120,15 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 		}
 		qp := layeredfs.QualifiedPath{RootID: rootID, Rel: filepath.ToSlash(rel)}
 		s.stats.EntriesWalked++
+		// A socket or pipe occupies a name but carries no checkpoint content.
+		// Leave a tracked predecessor unseen so capture and inspection both remove it.
+		kind := layeredfs.KindFromMode(info.Mode())
+		if kind == "" {
+			return fmt.Errorf("unsupported file type %v at %s", info.Mode(), p)
+		}
+		if kind.IsSpecial() {
+			return nil
+		}
 		rec, tracked := s.current[qp]
 		if tracked && !entryKindMatchesMode(rec.Kind, info.Mode()) {
 			return s.noteVisit(&visits, qp, p, info)
@@ -230,10 +240,8 @@ func (s *statCapture) applyVisit(ctx context.Context, core *layeredfs.Core, v st
 	return nil
 }
 
-// baseFor reads a path's exact base from the pristine tree the first time a capture needs it and
-// hands it to Core, which holds it from then on. A path the manifest does not name has no such base,
-// and one a parent layer supplies keeps the parent's: Core captures both of those itself.
-func (s *statCapture) baseFor(ctx context.Context, core *layeredfs.Core, qp layeredfs.QualifiedPath) (layeredfs.BaseCapture, error) {
+// Inspection reads the same base as capture without registering it or retaining bytes.
+func (s *statCapture) effectiveBase(qp layeredfs.QualifiedPath) (layeredfs.BaseCapture, error) {
 	if base, ok := s.bases[qp]; ok {
 		return base, nil
 	}
@@ -242,84 +250,67 @@ func (s *statCapture) baseFor(ctx context.Context, core *layeredfs.Core, qp laye
 		return layeredfs.BaseCapture{}, err
 	}
 	if ok {
-		if pe.Kind == layeredfs.EntryAbsent {
-			if core != nil {
-				if err := core.RegisterSeedBase(layeredfs.BaseCapture{
-					Path: qp, Layer: layeredfs.LayerParent, Kind: layeredfs.EntryAbsent, CapturedAt: time.Now(),
-				}); err != nil {
-					return layeredfs.BaseCapture{}, err
-				}
-			}
-			return layeredfs.BaseCapture{}, nil
+		if pe.Kind == layeredfs.EntryRegular && pe.BackingAbs == "" {
+			return layeredfs.BaseCapture{}, fmt.Errorf("parent layer missing backing file for %v", qp)
 		}
-		base := layeredfs.BaseCapture{
+		return layeredfs.BaseCapture{
 			Path: qp, Layer: layeredfs.LayerParent, Kind: pe.Kind, Mode: pe.Mode,
 			Size: pe.Size, ModTime: pe.ModTime, SHA256: pe.SHA256, LinkTarget: pe.LinkTarget,
-			Xattrs: cloneXattrMap(pe.Xattrs), CapturedAt: time.Now(),
-		}
-		if pe.Kind == layeredfs.EntryRegular {
-			if pe.BackingAbs == "" {
-				return layeredfs.BaseCapture{}, fmt.Errorf("parent layer missing backing file for %v", qp)
-			}
-			held, err := s.holdBaseBytes(ctx, pe.BackingAbs)
-			if err != nil {
-				return layeredfs.BaseCapture{}, err
-			}
-			if base.SHA256 == "" {
-				if base.SHA256, base.Size, err = s.meter.hashFile(ctx, held); err != nil {
-					return layeredfs.BaseCapture{}, err
-				}
-			}
-			base.BackingFile = held
-		}
-		if core != nil {
-			if err := core.RegisterSeedBase(base); err != nil {
-				return layeredfs.BaseCapture{}, err
-			}
-		}
-		s.bases[qp] = base
-		if _, known := s.synced[qp]; !known {
-			s.synced[qp] = cloneBaseCaptureRecord(base)
-		}
-		return base, nil
+			Xattrs: cloneXattrMap(pe.Xattrs), CapturedAt: time.Now(), BackingFile: pe.BackingAbs,
+		}, nil
 	}
 	rec, ok := s.manifest[qp]
 	if !ok {
 		return layeredfs.BaseCapture{}, nil
 	}
-	base, err := s.readPristineBase(ctx, rec)
-	if err != nil {
+	full := filepath.Join(s.pristine[rec.Root], filepath.FromSlash(rec.Rel))
+	xattrs, err := readPathXattrs(full)
+	// An archive can omit an empty directory. Its mode remains in the manifest.
+	if err != nil && !(rec.Kind == layeredfs.EntryDirectory && errors.Is(err, fs.ErrNotExist)) {
 		return layeredfs.BaseCapture{}, err
+	}
+	base := layeredfs.BaseCapture{Path: qp, Layer: layeredfs.LayerTrunk, Kind: rec.Kind, Mode: rec.fileMode(),
+		ModTime: rec.modTime(), LinkTarget: rec.LinkTarget, Xattrs: xattrs, CapturedAt: time.Now()}
+	if rec.Kind == layeredfs.EntryRegular {
+		base.BackingFile = full
+	}
+	return base, nil
+}
+
+func (s *statCapture) baseFor(ctx context.Context, core *layeredfs.Core, qp layeredfs.QualifiedPath) (layeredfs.BaseCapture, error) {
+	if base, ok := s.bases[qp]; ok {
+		return base, nil
+	}
+	base, err := s.effectiveBase(qp)
+	if err != nil || base.Kind == "" {
+		return layeredfs.BaseCapture{}, err
+	}
+	if base.Kind == layeredfs.EntryRegular {
+		source := base.BackingFile
+		base.BackingFile, err = s.holdBaseBytes(ctx, source)
+		if err != nil {
+			return layeredfs.BaseCapture{}, err
+		}
+		if base.SHA256 == "" {
+			// The pristine tree is immutable. A parent can move on, so hash its held copy.
+			if base.Layer == layeredfs.LayerParent {
+				source = base.BackingFile
+			}
+			base.SHA256, base.Size, err = s.meter.hashFile(ctx, source)
+			if err != nil {
+				return layeredfs.BaseCapture{}, err
+			}
+		}
 	}
 	if core != nil {
 		if err := core.RegisterSeedBase(base); err != nil {
 			return layeredfs.BaseCapture{}, err
 		}
 	}
-	s.bases[qp] = base
-	if _, known := s.synced[qp]; !known {
-		s.synced[qp] = cloneBaseCaptureRecord(base)
-	}
-	return base, nil
-}
-
-func (s *statCapture) readPristineBase(ctx context.Context, rec statRecord) (layeredfs.BaseCapture, error) {
-	full := filepath.Join(s.pristine[rec.Root], filepath.FromSlash(rec.Rel))
-	xattrs, err := readPathXattrs(full)
-	// An archive keeps files, so a restored pristine tree can lack an empty directory; its mode is here.
-	if err != nil && !(rec.Kind == layeredfs.EntryDirectory && errors.Is(err, fs.ErrNotExist)) {
-		return layeredfs.BaseCapture{}, err
-	}
-	base := layeredfs.BaseCapture{
-		Path: rec.qualified(), Layer: layeredfs.LayerTrunk, Kind: rec.Kind, Mode: rec.fileMode(),
-		ModTime: rec.modTime(), LinkTarget: rec.LinkTarget, Xattrs: xattrs, CapturedAt: time.Now(),
-	}
-	if rec.Kind == layeredfs.EntryRegular {
-		if base.SHA256, base.Size, err = s.meter.hashFile(ctx, full); err != nil {
-			return layeredfs.BaseCapture{}, err
-		}
-		if base.BackingFile, err = s.holdBaseBytes(ctx, full); err != nil {
-			return layeredfs.BaseCapture{}, err
+	if base.Kind != layeredfs.EntryAbsent {
+		s.bases[qp] = base
+		if _, known := s.synced[qp]; !known {
+			s.synced[qp] = cloneBaseCaptureRecord(base)
 		}
 	}
 	return base, nil
@@ -341,36 +332,44 @@ func (s *statCapture) holdBaseBytes(ctx context.Context, pristinePath string) (s
 	return held, os.Chmod(held, 0o600)
 }
 
-// changedPaths lists what differs from the exact base right now, without touching Core. Unchanged
+// changedEntries lists what differs from the exact base right now, without touching Core. Unchanged
 // stats answer for themselves here too.
-func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([]layeredfs.QualifiedPath, error) {
+func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) ([]layeredfs.PathChange, error) {
 	s.stats = CaptureStats{}
 	before := s.meter.read.Load()
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
-	var out []layeredfs.QualifiedPath
+	var out []layeredfs.PathChange
 	for _, r := range roots {
 		visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
 		if err != nil {
 			return nil, err
 		}
-		for _, rec := range gone {
-			hasBase, err := s.hasEffectiveBase(rec.qualified())
-			if err != nil {
-				return nil, err
-			}
-			if hasBase {
-				out = append(out, rec.qualified())
-			}
-		}
 		visited := make(map[layeredfs.QualifiedPath]struct{}, len(visits))
 		for _, v := range visits {
 			visited[v.qp] = struct{}{}
+		}
+		for _, rec := range gone {
+			if _, replaced := visited[rec.qualified()]; replaced {
+				continue
+			}
+			if _, refreshed := s.refreshed[rec.qualified()]; refreshed {
+				continue
+			}
+			kind, err := s.effectiveBaseKind(rec.qualified())
+			if err != nil {
+				return nil, err
+			}
+			if kind != layeredfs.EntryAbsent {
+				out = append(out, layeredfs.PathChange{Path: rec.qualified(), Kind: kind, Deleted: true})
+			}
+		}
+		for _, v := range visits {
 			differs, err := s.differsFromBase(ctx, v)
 			if err != nil {
 				return nil, err
 			}
 			if differs {
-				out = append(out, v.qp)
+				out = append(out, layeredfs.PathChange{Path: v.qp, Kind: layeredfs.KindFromMode(v.info.Mode())})
 			}
 		}
 		captured, err := s.capturedDifferences(ctx, r, visited)
@@ -379,48 +378,71 @@ func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([
 		}
 		out = append(out, captured...)
 	}
-	slices.SortFunc(out, func(a, b layeredfs.QualifiedPath) int {
-		return cmp.Or(cmp.Compare(a.RootID, b.RootID), cmp.Compare(a.Rel, b.Rel))
+	for i, entry := range out {
+		if entry.Deleted {
+			continue
+		}
+		baseKind, err := s.effectiveBaseKind(entry.Path)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Added = baseKind == layeredfs.EntryAbsent
+	}
+	slices.SortFunc(out, func(a, b layeredfs.PathChange) int {
+		return cmp.Or(cmp.Compare(a.Path.RootID, b.Path.RootID), cmp.Compare(a.Path.Rel, b.Path.Rel))
 	})
 	return slices.Compact(out), nil
 }
 
 // capturedDifferences answers for paths an earlier capture took in, whose stat now matches the
 // capture rather than the base, and for bases it removed.
-func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, visited map[layeredfs.QualifiedPath]struct{}) ([]layeredfs.QualifiedPath, error) {
-	var out []layeredfs.QualifiedPath
-	for qp := range s.refreshed {
-		if _, done := visited[qp]; done || qp.RootID != r.RootID {
-			continue
-		}
-		full := filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))
-		info, err := os.Lstat(full)
-		if err != nil {
-			continue
-		}
-		differs, err := s.differsFromBase(ctx, statVisit{qp: qp, path: full, info: info})
-		if err != nil {
-			return nil, err
-		}
-		if differs {
-			out = append(out, qp)
-		}
+func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, visited map[layeredfs.QualifiedPath]struct{}) ([]layeredfs.PathChange, error) {
+	var out []layeredfs.PathChange
+	root, err := os.OpenRoot(r.WorkspacePath)
+	if err != nil {
+		return nil, err
 	}
-	checkRemoved := func(qp layeredfs.QualifiedPath) error {
-		if _, tracked := s.current[qp]; tracked || qp.RootID != r.RootID {
+	defer func() { _ = root.Close() }()
+	recheck := func(qp layeredfs.QualifiedPath) error {
+		if _, done := visited[qp]; done || qp.RootID != r.RootID {
 			return nil
 		}
-		hasBase, err := s.hasEffectiveBase(qp)
-		if err != nil || !hasBase {
+		_, refreshed := s.refreshed[qp]
+		if _, tracked := s.current[qp]; tracked && !refreshed {
+			return nil
+		}
+		visited[qp] = struct{}{}
+		rel := filepath.FromSlash(qp.Rel)
+		info, err := root.Lstat(rel)
+		change := layeredfs.PathChange{Path: qp}
+		var differs bool
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR), err == nil && layeredfs.KindFromMode(info.Mode()).IsSpecial():
+			change.Kind, err = s.effectiveBaseKind(qp)
+			change.Deleted = true
+			differs = change.Kind != layeredfs.EntryAbsent
+		case err == nil:
+			change.Kind = layeredfs.KindFromMode(info.Mode())
+			if change.Kind == "" {
+				return fmt.Errorf("unsupported file type %v at %s", info.Mode(), rel)
+			}
+			differs, err = s.differsFromBase(ctx, statVisit{qp: qp, path: filepath.Join(r.WorkspacePath, rel), info: info})
+		}
+		if err != nil {
 			return err
 		}
-		if _, err := os.Lstat(filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))); err != nil {
-			out = append(out, qp)
+		if differs {
+			out = append(out, change)
 		}
 		return nil
 	}
+	for qp := range s.refreshed {
+		if err := recheck(qp); err != nil {
+			return nil, err
+		}
+	}
 	for qp := range s.manifest {
-		if err := checkRemoved(qp); err != nil {
+		if err := recheck(qp); err != nil {
 			return nil, err
 		}
 	}
@@ -430,7 +452,7 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 			return nil, err
 		}
 		for rel := range entries {
-			if err := checkRemoved(layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}); err != nil {
+			if err := recheck(layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}); err != nil {
 				return nil, err
 			}
 		}
@@ -438,65 +460,38 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 	return out, nil
 }
 
+func sameCopyEntry(a, b layeredfs.BaseCapture) bool {
+	return a.Kind == b.Kind && a.SHA256 == b.SHA256 && a.LinkTarget == b.LinkTarget &&
+		(a.Kind == layeredfs.EntrySymlink || a.Mode.Perm() == b.Mode.Perm()) && xattrsEqual(a.Xattrs, b.Xattrs)
+}
+
 func (s *statCapture) differsFromBase(ctx context.Context, v statVisit) (bool, error) {
-	pe, ok, err := s.parentEntry(v.qp)
+	base, err := s.effectiveBase(v.qp)
 	if err != nil {
 		return false, err
 	}
-	if ok {
-		if pe.Kind == layeredfs.EntryAbsent || !entryKindMatchesMode(pe.Kind, v.info.Mode()) {
-			return true, nil
-		}
-		switch pe.Kind {
-		case layeredfs.EntrySymlink:
-			target, err := os.Readlink(v.path)
-			return target != pe.LinkTarget, err
-		case layeredfs.EntryDirectory:
-			return v.info.Mode().Perm() != pe.Mode.Perm(), nil
-		default:
-		}
-		if v.info.Mode().Perm() != pe.Mode.Perm() {
-			return true, nil
-		}
-		if pe.BackingAbs == "" {
-			return false, fmt.Errorf("parent layer missing backing file for %v", v.qp)
-		}
-		diskSHA, _, err := s.meter.hashFile(ctx, v.path)
-		if err != nil {
-			return false, err
-		}
-		baseSHA := pe.SHA256
-		if baseSHA == "" {
-			if baseSHA, _, err = s.meter.hashFile(ctx, pe.BackingAbs); err != nil {
-				return false, err
-			}
-		}
-		return diskSHA != baseSHA, nil
-	}
-	rec, inManifest := s.manifest[v.qp]
-	if !inManifest || !entryKindMatchesMode(rec.Kind, v.info.Mode()) {
+	if !entryKindMatchesMode(base.Kind, v.info.Mode()) {
 		return true, nil
 	}
-	switch rec.Kind {
+	disk := layeredfs.BaseCapture{Kind: base.Kind, Mode: v.info.Mode()}
+	disk.Xattrs, err = readPathXattrs(v.path)
+	if err != nil {
+		return false, err
+	}
+	switch disk.Kind {
 	case layeredfs.EntrySymlink:
-		target, err := os.Readlink(v.path)
-		return target != rec.LinkTarget, err
-	case layeredfs.EntryDirectory:
-		return v.info.Mode().Perm() != rec.fileMode().Perm(), nil
-	default:
+		disk.LinkTarget, err = os.Readlink(v.path)
+	case layeredfs.EntryRegular:
+		disk.SHA256, _, err = s.meter.hashFile(ctx, v.path)
+		if err == nil && base.SHA256 == "" {
+			base.SHA256, _, err = s.meter.hashFile(ctx, base.BackingFile)
+		}
+	case layeredfs.EntryAbsent, layeredfs.EntryDirectory, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 	}
-	if v.info.Mode().Perm() != rec.fileMode().Perm() {
-		return true, nil
-	}
-	diskSHA, _, err := s.meter.hashFile(ctx, v.path)
 	if err != nil {
 		return false, err
 	}
-	baseSHA, _, err := s.meter.hashFile(ctx, filepath.Join(s.pristine[rec.Root], filepath.FromSlash(rec.Rel)))
-	if err != nil {
-		return false, err
-	}
-	return diskSHA != baseSHA, nil
+	return !sameCopyEntry(disk, base), nil
 }
 
 func syncDirEntry(core *layeredfs.Core, qp layeredfs.QualifiedPath, fullPath string, info fs.FileInfo, synced map[layeredfs.QualifiedPath]layeredfs.BaseCapture) error {
@@ -536,8 +531,7 @@ func syncSymlinkEntry(core *layeredfs.Core, qp layeredfs.QualifiedPath, fullPath
 // stops here, so a touched file costs a read and no write.
 func syncRegularEntry(ctx context.Context, core *layeredfs.Core, meter *contentMeter, qp layeredfs.QualifiedPath, fullPath string, info fs.FileInfo, base layeredfs.BaseCapture, synced map[layeredfs.QualifiedPath]layeredfs.BaseCapture) error {
 	cur, hasSynced := synced[qp]
-	wasDifferentFromBase := !hasSynced || cur.Kind != layeredfs.EntryRegular ||
-		cur.SHA256 != base.SHA256 || cur.Mode.Perm() != base.Mode.Perm() || !xattrsEqual(cur.Xattrs, base.Xattrs)
+	wasDifferentFromBase := !hasSynced || !sameCopyEntry(cur, base)
 
 	diskSHA, _, err := meter.hashFile(ctx, fullPath)
 	if err != nil {
@@ -565,8 +559,7 @@ func syncRegularEntry(ctx context.Context, core *layeredfs.Core, meter *contentM
 	}
 
 	after := synced[qp]
-	matchesSeedBase := base.Kind == layeredfs.EntryRegular && after.SHA256 == base.SHA256 &&
-		after.Mode.Perm() == base.Mode.Perm() && xattrsEqual(after.Xattrs, base.Xattrs)
+	matchesSeedBase := sameCopyEntry(after, base)
 	if matchesSeedBase && wasDifferentFromBase {
 		if _, err := core.SetAttr(qp, layeredfs.SetAttrRequest{ATime: new(base.ModTime), MTime: new(base.ModTime), NoFollow: true}); err != nil {
 			return err

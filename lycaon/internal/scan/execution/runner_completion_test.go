@@ -3,17 +3,17 @@ package execution
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
-	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/events"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,7 +31,7 @@ func TestRunnerCompletionSurvivesLeaseRetirementAfterCommit(t *testing.T) {
 	scanner := &scantest.MockScanner{Result: &scanoutput.Result{FindingsCount: 1, Findings: []api.SecurityFinding{finding}}}
 	ingester := &scanbase.IngesterImpl{Module: scancfg.DefaultModuleConfig()}
 	runner := NewRunner(store, &scantest.MockRegistry{Scanner: scanner}, ingester, scancfg.DefaultRunnerConfig(), nil)
-	runner.Snapshots = testSnapshots(t, store)
+	runner.Snapshots = snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 	writeScanSource(t, root, "main.go", "package main\n")
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{

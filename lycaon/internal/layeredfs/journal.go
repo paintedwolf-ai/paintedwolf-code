@@ -55,6 +55,8 @@ type ChangeFinalAttr struct {
 
 // ChangeEntry describes the net logical or physical state of one touched path in the view.
 type ChangeEntry struct {
+	// Origin is the live node's starting name. A checkpoint needs only the final changes.
+	Origin            QualifiedPath   `json:"-"`
 	Path              QualifiedPath   `json:"path"`
 	NodeID            NodeID          `json:"node_id,omitempty"`
 	Generation        Generation      `json:"generation,omitempty"`
@@ -114,15 +116,6 @@ func recordJournalLocked(c *Core, kind JournalOpKind, path QualifiedPath, srcPat
 	if node != nil {
 		c.state.noteNode(node.id)
 	}
-}
-
-// JournalOperations returns a copy of all recorded structured journal operations in sequence order.
-func (c *Core) JournalOperations() []JournalOperation {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	out := make([]JournalOperation, len(c.state.journal))
-	copy(out, c.state.journal)
-	return out
 }
 
 // EnumerateChanges returns the O(changed nodes/paths) index without reading any lower directories.
@@ -205,9 +198,12 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 					return hlPaths[i].Rel < hlPaths[j].Rel
 				})
 			}
-			dirReplaced := (base.Kind == EntryDirectory && node.kind != EntryDirectory) ||
-				(base.Kind != EntryAbsent && base.Kind != EntryDirectory && node.kind == EntryDirectory)
+			var origin QualifiedPath
+			if node.initial.originPath != nil && len(node.paths) == 1 {
+				origin = *node.initial.originPath
+			}
 			return ChangeEntry{
+				Origin:            origin,
 				Path:              qp,
 				NodeID:            node.id,
 				Generation:        node.gen,
@@ -216,7 +212,7 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 				LogicalChange:     isLogical,
 				ContentChanged:    contentChanged,
 				MetadataChanged:   metaChanged,
-				DirectoryReplaced: dirReplaced,
+				DirectoryReplaced: ReplacesDirectory(base.Kind, node.kind),
 				Final: ChangeFinalAttr{
 					Mode:          node.mode,
 					Size:          node.size,
@@ -225,7 +221,7 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 					LinkTarget:    node.flags.linkTarget,
 					HardLinkGroup: hlGroup,
 					HardLinkPaths: hlPaths,
-					Xattrs:        cloneXattrs(node.xattrs),
+					Xattrs:        cloneXattrs(workerXattrs(node.xattrs)),
 				},
 				Base: cloneBaseCapture(base),
 			}, true, nil

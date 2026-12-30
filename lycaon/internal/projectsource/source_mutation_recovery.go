@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -70,22 +71,21 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 			return s.Journal.update(ctx, current)
 		}
 	}
-	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) {
-		applied := current.Plan.EffectStarted && verifySourceMutationApplied(ctx, &current.Plan, memory) == nil
+	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) && !current.startedRecoveryMove() {
+		applied := false
+		if current.Plan.EffectStarted {
+			verifyErr := verifySourceMutationApplied(ctx, &current.Plan, memory)
+			if usesRecoveryMove(&current.Plan) && verifyErr != nil && !errors.Is(verifyErr, ErrSourceMutationDiverged) {
+				return verifyErr
+			}
+			applied = verifyErr == nil
+		}
 		if current.Plan.Kind == "delete" {
 			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
-			applied = current.Plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(current.Plan.DeleteIdentity, identity)))
-			if applied && current.Plan.NativeTrash != nil && current.Plan.Disposal == sourceDisposalDiscard && !nativeTrashReceiptRecorded(&current.Plan) {
-				slotPath := filepath.Join(current.Plan.RootPath, settingsoverlay.RecoveryRelPath, recoverySlotName(current.ID))
-				if requireSourceIdentity(slotPath, current.Plan.DeleteIdentity) == nil {
-					current.Plan.NativeTrash.Receipt = desktoptrash.Receipt{
-						Path:     slotPath,
-						Identity: current.Plan.DeleteIdentity,
-					}
-				} else {
-					applied = false
-				}
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return statErr
 			}
+			applied = current.Plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(current.Plan.DeleteIdentity, identity)))
 		}
 		if applied && (current.Plan.Kind == "delete" || current.Plan.Kind == "restore") && current.Plan.NativeTrash != nil && !nativeTrashReceiptRecorded(&current.Plan) {
 			current.Status, current.Error = SourceMutationFailed, "Native Trash did not acknowledge a recovery receipt before interruption. Automatic Undo is unavailable; recover the item through system Trash."
@@ -104,6 +104,59 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		}
 		return s.settlement.commit(ctx, current)
 	}
-	_, err = s.resume(ctx, current)
-	return err
+	if _, err = s.resume(ctx, current); err == nil {
+		return nil
+	}
+	// A failed operation may have settled, but resume can also fail to
+	// persist that decision. Only the journal distinguishes the two.
+	stored, found, readErr := s.Journal.load(ctx, row.ID)
+	if readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	if !found {
+		return errors.Join(err, fmt.Errorf("source mutation %s missing after recovery", row.ID))
+	}
+	if stored.Status.IsInFlight() {
+		return err
+	}
+	slog.WarnContext(ctx, "source mutation settled during recovery", "operation_id", stored.ID, "status", stored.Status, "err", err)
+	return nil
+}
+
+func (row *sourceMutationRow) startedRecoveryMove() bool {
+	plan := &row.Plan
+	return plan.Kind == "delete" && plan.Disposal == sourceDisposalDiscard && plan.NativeTrash != nil && plan.DeleteStarted
+}
+
+// verifyRecoveryMove checks the two names without repeating the rename.
+// Only an interrupted move with no receipt can have one reconstructed.
+func (row *sourceMutationRow) verifyRecoveryMove() error {
+	plan := &row.Plan
+	slot := filepath.Join(settingsoverlay.RecoveryDir(plan.RootPath), recoverySlotName(row.ID))
+	receipt := plan.NativeTrash.Receipt
+	recorded := receipt != (desktoptrash.Receipt{})
+	if recorded && (!receipt.ValidForHost() || receipt.Path != slot) {
+		return ErrSourceMutationDiverged
+	}
+	current, err := fspath.EntryIdentity(plan.AbsPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	unchanged := err == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, current)
+	held, err := fspath.EntryIdentity(slot)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if unchanged && os.IsNotExist(err) && !recorded && row.Status == SourceMutationPrepared {
+		return ErrSourceRecoveryFailed
+	}
+	if unchanged || err != nil || !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {
+		return ErrSourceMutationDiverged
+	}
+	if !recorded {
+		plan.NativeTrash.Receipt = desktoptrash.NewReceipt(slot, held)
+	} else if !fspath.SameEntryAcrossRestart(receipt.Identity, held) {
+		return ErrSourceMutationDiverged
+	}
+	return nil
 }

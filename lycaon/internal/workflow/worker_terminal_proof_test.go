@@ -29,10 +29,10 @@ func TestRecordWorkerTerminalProofReentersBuildPhase(t *testing.T) {
 	testutil.FailErr(t, "RegistryFromDirs", err)
 	wfStore := workflowpersistence.New(sqlDB)
 	mgr := NewManager(wfStore, store, reg, nil)
-	q := workertest.OnDatabase(t, sqlDB, 4)
+	_, qReads := workertest.OnDatabase(t, sqlDB, 4)
 	condReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
 		WorkerCycleIdle: func(projectID, sessionID, completingJobID string) (bool, error) {
-			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, sessionID, completingJobID)
+			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, sessionID, completingJobID)
 		},
 	})
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)

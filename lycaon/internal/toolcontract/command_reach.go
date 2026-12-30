@@ -83,10 +83,12 @@ type CommandReach struct {
 	aliasForm      map[string]string
 	commandAliases map[string][]string
 	externalForm   string
+	databaseForm   string
+	portablePython []string
 }
 
 // CommandReachCatalogError refuses command reach over a catalog that cannot
-// be read or does not declare its program selector validly.
+// be read or gives a sole-command role to more than one command.
 type CommandReachCatalogError struct{ Err error }
 
 func (e *CommandReachCatalogError) Error() string { return "command reach catalog: " + e.Err.Error() }
@@ -121,8 +123,16 @@ func BuildCommandReach(language LanguageCatalog) (*CommandReach, error) {
 // ProgramSelector returns the declared program selector command, or "".
 func (t *CommandReach) ProgramSelector() string { return t.externalForm }
 
+// SessionDatabaseCommand returns the command declared to operate on session
+// databases, or "".
+func (t *CommandReach) SessionDatabaseCommand() string { return t.databaseForm }
+
 func newCommandReach(language LanguageCatalog, identities map[string][]string) (*CommandReach, error) {
 	selector, _, err := language.ProgramSelector()
+	if err != nil {
+		return nil, &CommandReachCatalogError{Err: err}
+	}
+	databases, _, err := language.SessionDatabaseCommand()
 	if err != nil {
 		return nil, &CommandReachCatalogError{Err: err}
 	}
@@ -136,10 +146,14 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		aliasForm:      map[string]string{},
 		commandAliases: map[string][]string{},
 		externalForm:   selector.Name,
+		databaseForm:   databases.Name,
 	}
 	for _, spec := range language.Commands {
 		out.commands[spec.Name] = true
 		out.specs[spec.Name] = spec
+		if spec.Family == PortablePythonFamily {
+			out.portablePython = append(out.portablePython, spec.Name)
+		}
 		if ids, ok := identities[spec.Name]; ok {
 			out.identities[spec.Name] = ids
 		} else {
@@ -249,6 +263,27 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// PortablePythonFamily is the catalog family whose commands run in the
+// Portable Python guest. A read-only run gets a private temporary folder in
+// place of the session's program temporary folder.
+const PortablePythonFamily = "python"
+
+// PortablePythonPrograms lists, in catalog order, the Portable Python commands
+// a reader with held can run.
+func PortablePythonPrograms(held map[string]bool) []string {
+	lang, err := loadCommandReachTables()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, name := range lang.portablePython {
+		if CommandLanguageReachable(name, held) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (t *CommandReach) formDenied(form string, held map[string]bool) bool {

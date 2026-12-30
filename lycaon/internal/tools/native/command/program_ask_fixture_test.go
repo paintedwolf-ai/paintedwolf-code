@@ -105,12 +105,9 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	base.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, _ *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		return command.ProgramOwners{
 			Natives: af.nativeOperations(),
-			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-				return askRedirectPublication{paths: paths, tc: tc, admit: admit}
-			},
-			Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+			BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 				pub := askRedirectPublication{paths: frame, tc: tc, admit: admit}
-				return pub, pub
+				return commandprogram.FileIO{Input: pub, Publication: pub}
 			},
 		}, nil
 	}

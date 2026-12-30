@@ -1,30 +1,28 @@
 package execution
 
 import (
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
-
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
-
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCurrentScanCacheSurvivesUnavailableBaseBytes(t *testing.T) {
 	store := scanbase.NewSQLStore(testdbfixture.Open(t, "cache.db"))
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 
 	repochangetest.Watch(t, root)
-	repochangetest.Acquire(t)
 	writeScanSource(t, root, "a.go", "package a\n")
 	base, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
 	testutil.FailErr(t, "capture base", err)

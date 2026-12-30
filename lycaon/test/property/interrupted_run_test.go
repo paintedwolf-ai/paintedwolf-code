@@ -119,8 +119,8 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 		sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		failErr(rt, "create session", err)
 		var ids []string
-		create := func(run *api.WorkflowRun) {
-			failErr(rt, "create run", wfStore.State.CreateState(ctx, run, sess.WorkspacePath, nil))
+		create := func(run *api.WorkflowRun, vars map[string]any) {
+			failErr(rt, "create run", wfStore.State.CreateState(ctx, run, sess.WorkspacePath, vars))
 			ids = append(ids, run.ID)
 		}
 		for _, status := range c.terminal {
@@ -129,22 +129,28 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 			if status == api.WorkflowRunStatusFailed {
 				run.Failure = &api.WorkflowFailure{Code: "PHASE_FAILED", Message: "phase failed"}
 			}
-			create(run)
+			create(run, nil)
 		}
 		root := &api.WorkflowRun{ID: uuid.NewString(), SessionID: sess.ID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: c.rootStatus, CurrentPhase: "review"}
 		if c.ambient {
 			root.WorkflowID, root.AttachPolicy = "implement", string(workflowdef.AttachPolicySessionCreate)
 		}
-		create(root)
+		var childID string
+		var rootVars map[string]any
+		if c.child {
+			childID = uuid.NewString()
+			rootVars = map[string]any{"child_run": map[string]any{"id": childID}}
+		}
+		create(root, rootVars)
 		newest := root
 		if c.child {
 			parent := root.ID
 			newest = &api.WorkflowRun{
-				ID: uuid.NewString(), SessionID: sess.ID, WorkflowID: "implement", WorkflowVersion: "1.0.0",
+				ID: childID, SessionID: sess.ID, WorkflowID: "implement", WorkflowVersion: "1.0.0",
 				AttachPolicy: string(workflowdef.AttachPolicySessionCreate), ParentRunID: &parent,
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "boot",
 			}
-			create(newest)
+			create(newest, nil)
 		}
 		if c.pendingInput {
 			failErr(rt, "pending input", wfStore.State.UpdateVars(ctx, newest, sess.WorkspacePath, map[string]any{

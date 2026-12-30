@@ -80,12 +80,12 @@ func PhaseHostPhaseAdvance(m Manifest, phaseID string) bool {
 func (m Manifest) ResolveAdvanceTarget(current string) (string, bool) {
 	def, ok := m.PhaseByID(current)
 	if !ok {
-		return m.NextPhase(current)
+		return m.nextPhase(current)
 	}
 	if EffectiveLoopExit(def) == LoopExitSelf {
 		return def.ID, true
 	}
-	return m.NextPhase(current)
+	return m.nextPhase(current)
 }
 
 // ResolveAdvanceTargetForRun applies the manifest's explicit child-only edge

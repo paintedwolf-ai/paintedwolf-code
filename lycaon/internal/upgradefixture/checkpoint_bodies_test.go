@@ -4,15 +4,18 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspace"
 )
 
 // publishWorkerCheckpoint stores a checkpoint over roots that changed README.md and added new.txt.
-func publishWorkerCheckpoint(t *testing.T, roots ...string) (storeDir string) {
+func publishWorkerCheckpoint(t *testing.T, roots ...string) string {
 	t.Helper()
-	storeDir = filepath.Join(t.TempDir(), "checkpoints")
+	dataDir := t.TempDir()
+	storeDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(dataDir), "checkpoints")
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open checkpoint store", err)
 	blob := func(body string) string {
@@ -37,7 +40,7 @@ func publishWorkerCheckpoint(t *testing.T, roots ...string) (storeDir string) {
 		manifest.SelectedRoots = append(manifest.SelectedRoots, layeredfs.RootSpec{ID: id, IsPrimary: id == roots[0]})
 	}
 	testutil.FailErr(t, "publish checkpoint", store.PublishComposedManifest(t.Context(), manifest, nil))
-	return storeDir
+	return dataDir
 }
 
 // A checkpointed worker's history is read from the checkpoint it published: its base and final bodies
@@ -49,8 +52,9 @@ func TestCheckpointedWorkerHistoryIsReadFromItsCheckpoint(t *testing.T) {
 			Overlay:  map[string]string{"README.md": digest([]byte("changed\n")), "new.txt": digest([]byte("new\n"))},
 		}
 	}
-	storeDir := publishWorkerCheckpoint(t, "primary")
-	testutil.FailErr(t, "verify retained checkpoint", verifyCheckpointBodies(storeDir, "cp-retained", evidence()))
+	dataDir := publishWorkerCheckpoint(t, "primary")
+	meta := workspace.JobMeta{LastPublishedCheckpointID: "cp-retained"}
+	testutil.FailErr(t, "verify retained checkpoint", verifyCheckpointBodies(dataDir, meta, evidence()))
 
 	for name, change := range map[string]func(*WorkerEvidence){
 		"changed base":    func(e *WorkerEvidence) { e.Baseline["README.md"] = digest([]byte("other\n")) },
@@ -62,15 +66,15 @@ func TestCheckpointedWorkerHistoryIsReadFromItsCheckpoint(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := evidence()
 			change(&e)
-			if err := verifyCheckpointBodies(storeDir, "cp-retained", e); err == nil {
+			if err := verifyCheckpointBodies(dataDir, meta, e); err == nil {
 				t.Fatal("verification passed")
 			}
 		})
 	}
-	if err := verifyCheckpointBodies(storeDir, "cp-missing", evidence()); err == nil {
+	if err := verifyCheckpointBodies(dataDir, workspace.JobMeta{LastPublishedCheckpointID: "cp-missing"}, evidence()); err == nil {
 		t.Fatal("an unknown checkpoint verified")
 	}
-	if err := verifyCheckpointBodies(publishWorkerCheckpoint(t, "primary", "docs"), "cp-retained", evidence()); err == nil {
+	if err := verifyCheckpointBodies(publishWorkerCheckpoint(t, "primary", "docs"), meta, evidence()); err == nil {
 		t.Fatal("a two-root checkpoint verified as one worker topology")
 	}
 }

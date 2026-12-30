@@ -42,6 +42,9 @@ func (s *Handler) HandleReplaceProjectView(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	if s.OnViewReplaced != nil {
+		s.OnViewReplaced(r.Context())
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

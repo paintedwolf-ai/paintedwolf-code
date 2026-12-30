@@ -42,7 +42,7 @@ func stateMatrixCells() []stateCell {
 			name: "waiting_prerequisite", wantState: workerstate.Waiting, wantWhy: workerstate.ReasonPrerequisite,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
-				f.job(t, "job-1", api.WorkerStatusHeld, "")
+				f.waitingJob(t, "job-1")
 				_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 				testutil.FailErr(t, "admit", err)
 				return f, ""
@@ -440,9 +440,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 
 	_, err = f.instruct(t, "change-bound", workerops.Instruction{
 		Worker: "bound-leg", Instructions: "edit instead", AgentType: "implementer",
-	}, func(_ context.Context, _ workerops.RoundJob) (string, string, error) {
-		return "bound-job-" + strconv.Itoa(len(f.enqueued)+1), "local", nil
-	})
+	}, f.enqueue("bound-job-"+strconv.Itoa(len(f.enqueued)+1)))
 	if !errors.As(err, &refusal) || refusal.AgentChange != workerstate.AgentChangeSealed || refusal.WorkflowWorkID != "work-leg-a" {
 		t.Fatalf("bound agent change = %v (%+v), want sealed role", err, refusal)
 	}

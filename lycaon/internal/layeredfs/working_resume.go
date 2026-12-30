@@ -26,58 +26,6 @@ type ResumeReport struct {
 	TruncatedBytes int64
 }
 
-// WorkingStateRecorded reports whether a view's working storage at backingDir keeps a working log,
-// which Resume needs.
-func WorkingStateRecorded(backingDir string) bool {
-	info, err := os.Lstat(filepath.Join(backingDir, "journal", workingLogName))
-	return err == nil && info.Mode().IsRegular()
-}
-
-// WorkingLogPaths names every path the working state at backingDir records, from its snapshot and
-// every complete record. complete is false when there is no usable log or its tail is torn.
-func WorkingLogPaths(backingDir string) ([]QualifiedPath, bool) {
-	if backingDir == "" || !WorkingStateRecorded(backingDir) {
-		return nil, false
-	}
-	journal := filepath.Join(backingDir, "journal")
-	logRaw, err := os.ReadFile(filepath.Join(journal, workingLogName))
-	if err != nil {
-		return nil, false
-	}
-	seen := map[QualifiedPath]struct{}{}
-	add := func(paths []workingPath, nodes []workingNode) {
-		for _, p := range paths {
-			seen[p.Path] = struct{}{}
-		}
-		for _, n := range nodes {
-			for _, p := range n.Paths {
-				seen[p] = struct{}{}
-			}
-		}
-	}
-	if snapRaw, err := os.ReadFile(filepath.Join(journal, workingSnapshotName)); err == nil {
-		var snap workingSnapshot
-		if json.Unmarshal(snapRaw, &snap) != nil || snap.Format != workingStateFormat {
-			return nil, false
-		}
-		add(snap.Paths, snap.Nodes)
-	}
-	for tail := logRaw; len(tail) > 0; {
-		rec, n, ok := decodeWorkingRecord(tail)
-		if !ok || rec.Format != workingStateFormat {
-			return nil, false
-		}
-		add(rec.Paths, rec.Nodes)
-		tail = tail[n:]
-	}
-	out := make([]QualifiedPath, 0, len(seen))
-	for p := range seen {
-		out = append(out, p)
-	}
-	sortPaths(out)
-	return out, true
-}
-
 // Resume reopens the view whose working storage is at cfg.BackingDir, as of the last complete
 // record its log holds. It is for an engine that exited: the bytes and names it restores are what
 // the kernel held, which a power loss does not keep.
@@ -97,8 +45,32 @@ func Resume(cfg Config) (*Core, ResumeReport, error) {
 
 func (c *Core) loadWorkingState() (ResumeReport, error) {
 	var report ResumeReport
+	snapRaw, logRaw, err := c.backing.workingRecords()
+	if err != nil {
+		return report, err
+	}
+	report, err = c.replayWorkingState(snapRaw, logRaw, nil)
+	if err != nil {
+		return report, err
+	}
+	if err := c.state.settleResumed(c.backing.workDir); err != nil {
+		return report, err
+	}
+	if report.TruncatedBytes > 0 {
+		// New records follow the last complete one, not the torn bytes after it.
+		err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
+			return truncateBackingFile(dirFD, workingLogName, c.wal.size)
+		})
+		if err != nil {
+			return report, err
+		}
+	}
+	return report, nil
+}
+
+func (b *backingWorkspace) workingRecords() ([]byte, []byte, error) {
 	var snapRaw, logRaw []byte
-	err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
+	err := b.withJournalDirFD(func(dirFD int, _ string) error {
 		var err error
 		if snapRaw, err = readAt(dirFD, workingSnapshotName); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -106,9 +78,11 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 		logRaw, err = readAt(dirFD, workingLogName)
 		return err
 	})
-	if err != nil {
-		return report, err
-	}
+	return snapRaw, logRaw, err
+}
+
+func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) (ResumeReport, error) {
+	var report ResumeReport
 	var applied uint64
 	if snapRaw != nil {
 		var snap workingSnapshot
@@ -118,6 +92,7 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 		if snap.Format != workingStateFormat {
 			return report, fmt.Errorf("snapshot format %d", snap.Format)
 		}
+		touched.add(snap.Paths, snap.Nodes)
 		c.state.applyAlloc(snap.Alloc)
 		c.state.applyPaths(snap.Paths, c.backing.baseDir)
 		c.state.applyNodes(snap.Nodes)
@@ -133,6 +108,7 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 		switch {
 		case rec.Seq <= applied:
 		case rec.Seq == applied+1:
+			touched.add(rec.Paths, rec.Nodes)
 			c.state.applyAlloc(rec.Alloc)
 			c.state.applyPaths(rec.Paths, c.backing.baseDir)
 			c.state.applyNodes(rec.Nodes)
@@ -146,19 +122,7 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 		tail = tail[n:]
 	}
 	report.TruncatedBytes = int64(len(logRaw)) - valid
-	if err := c.state.settleResumed(c.backing.workDir); err != nil {
-		return report, err
-	}
 	c.wal.seq, c.wal.size, c.wal.snapshotN = applied, valid, int64(len(snapRaw))
-	if report.TruncatedBytes > 0 {
-		// New records follow the last complete one, not the torn bytes after it.
-		err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
-			return truncateBackingFile(dirFD, workingLogName, valid)
-		})
-		if err != nil {
-			return report, err
-		}
-	}
 	return report, nil
 }
 
@@ -168,6 +132,13 @@ func readAt(dirFD int, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrWorkingStateUnusable
+	}
 	return io.ReadAll(f)
 }
 
@@ -256,7 +227,7 @@ func (s *viewState) settleGitNames(n *privateNode) {
 	gitDir, repo := gitDirOfHostPath(n.flags.gitHostPath, n.paths)
 	kept := ""
 	for qpath := range n.paths {
-		sub, isRepoRoot, ok := matchRepoGitMetadataRel(qpath.Rel, repo)
+		sub, isRepoRoot, ok := MatchRepoGitMetadataRel(qpath.Rel, repo)
 		if gitDir != "" && ok && !isRepoRoot {
 			host := filepath.Join(gitDir, filepath.FromSlash(sub))
 			if file, known, err := hostFileAt(host); err == nil && (!known || n.flags.gitHostFile != nil && file == *n.flags.gitHostFile) {
@@ -329,6 +300,11 @@ func (s *viewState) settleResumed(workDir string) error {
 	}
 	for nid, n := range s.nodesByID {
 		if !live[nid] {
+			// An engine exit can leave the bytes of an open, unlinked
+			// file. Keep its record across compaction without restoring a name.
+			if n.heldUnlink() {
+				continue
+			}
 			delete(s.nodesByID, nid)
 			continue
 		}

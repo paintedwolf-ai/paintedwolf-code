@@ -1,10 +1,20 @@
 package command_test
 
 import (
+	"context"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/programtest/nested"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestProgramEntryEvalUsesCurrentShellAndAdmission(t *testing.T) {
@@ -140,5 +150,99 @@ func TestProgramEntryPsClosedByItsReaderSucceeds(t *testing.T) {
 	got := decodeOutcome(t, out)
 	if got.Status != 0 || got.Stdout != "0 141 0\n" {
 		t.Fatalf("closed ps pipeline outcome: %+v", got)
+	}
+}
+
+// Check a single level before trying deeper calls. If a write still holds
+// dispatch state, a second level would lock itself out on the same write.
+func checkNestedDestination(t *testing.T, f *programtest.Fixture, leaf string, refuse bool) {
+	t.Helper()
+	compose := f.Runtime.Owners
+	defer func() { f.Runtime.Owners = compose }()
+	var once sync.Once
+	var called, available, recorded bool
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := compose(tc, paths, memory, admission)
+		bind := owners.Builtins
+		owners.Builtins = func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
+			commands, release, err := bind(ports)
+			commands["env"] = command.DuringNestedWrite(commands["env"], func(d *command.ProgramDispatcher, ctx context.Context, parent commandprogram.OperationRequest) {
+				once.Do(func() {
+					called, available = true, d.DispatchAvailable()
+					if available && refuse {
+						done := make(chan bool)
+						go func() { done <- d.RecordSiblingRefusal(ctx, parent) }()
+						recorded = <-done
+					}
+				})
+			})
+			return commands, release, err
+		}
+		return owners, err
+	}
+	out, _ := f.RunToCompletion(t, "env "+leaf)
+	if !called || !available || (refuse && !recorded) {
+		t.Fatalf("env %s: wrote=%t dispatcher available=%t sibling refused=%t result=%+v", leaf, called, available, recorded, out)
+	}
+}
+
+func TestNestedWriteAllowsSiblingRefusal(t *testing.T) {
+	checkNestedDestination(t, nested.New(t, false), "date +witness", true)
+}
+
+func TestNestedCommandDestinations(t *testing.T) {
+	const bisect = "git bisect run"
+	for _, prefix := range []string{
+		"env timeout 0", "timeout 0 nohup", "nohup env",
+		bisect + " env", "env " + bisect,
+		"env nohup timeout 0", "timeout 0 env nohup", "nohup timeout 0 env",
+		bisect + " timeout 0 nohup", "nohup " + bisect + " env", "timeout 0 env " + bisect,
+	} {
+		for _, leaf := range []struct{ name, command, want string }{
+			{"stdout", "date +witness", "witness\n"},
+			{"stderr", "date -d foo", "date: invalid date 'foo'\n"},
+		} {
+			t.Run(prefix+"/"+leaf.name, func(t *testing.T) {
+				gitCheck := strings.Contains(prefix, bisect)
+				f := nested.New(t, gitCheck)
+				checkNestedDestination(t, f, leaf.command, false)
+				source := prefix + " " + leaf.command
+				if gitCheck {
+					source = "git bisect start HEAD HEAD~2 && " + source
+				}
+				out, _ := f.RunToCompletion(t, source)
+				got, status := out.Stdout, 0
+				if leaf.name == "stderr" {
+					got = out.Stderr
+					if !gitCheck {
+						status = 1
+					}
+				}
+				if out.Refusal != nil || out.Status != status || strings.Count("\n"+got, "\n"+leaf.want) != 1 {
+					t.Fatalf("%s: want line %q and status %d, got %+v", source, leaf.want, status, out)
+				}
+			})
+		}
+	}
+}
+
+func TestProgramEntryRefusesCompetingBindingsBeforeRecording(t *testing.T) {
+	for _, name := range []string{"timeout", "sleep", "env", "date"} {
+		t.Run(name, func(t *testing.T) {
+			f := nested.New(t, false)
+			compose := f.Runtime.Owners
+			f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				owners, err := compose(tc, paths, memory, admission)
+				if err != nil {
+					return command.ProgramOwners{}, err
+				}
+				owners.Natives[name] = firstLineOperation()
+				return owners, nil
+			}
+			_, err := f.Call(t, t.Context(), "true")
+			if rows := f.Programs(t); err == nil || len(rows) != 0 {
+				t.Fatalf("competing %s binding: err=%v program receipts=%v", name, err, rows)
+			}
+		})
 	}
 }

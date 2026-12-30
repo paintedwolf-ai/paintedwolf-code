@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -44,7 +43,6 @@ type WorkerState struct {
 	ID                       string
 	AgentID                  string
 	ToolProfile              string
-	ExecMode                 sandbox.ExecMode
 	Posture                  api.SessionPosture
 	BranchView               WorkerBranchView
 	RootCount                int
@@ -461,7 +459,7 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 	return WorkerState{
 		PythonHost:      pythonHost,
 		PythonHostClass: pyClass,
-		ID:              id, AgentID: agent.ID, ToolProfile: agent.ToolProfile, ExecMode: agent.ExecMode,
+		ID:              id, AgentID: agent.ID, ToolProfile: agent.ToolProfile,
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
 		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,

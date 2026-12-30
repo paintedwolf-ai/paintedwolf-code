@@ -36,8 +36,9 @@ func TestOpenWorkerFolderSurvivesItsReplacement(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sessions := storetest.New(t)
 			database := sessions.DB()
-			queue := worker.NewSQLServices(database, 1).Queue
-			server := newSourceHandlerFixture(t, func(d *Deps) { d.SessionStore, d.Workers = sessions, queue })
+			services := worker.NewSQLServices(database, 1)
+			queue := services.Queue
+			server := newSourceHandlerFixture(t, func(d *Deps) { d.SessionStore, d.Tasks, d.Branches = sessions, services.Tasks, queue.Branches })
 			p := sourceViewFixtureProject(t, server)
 			chat, err := sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 			testutil.FailErr(t, "create chat", err)
@@ -59,7 +60,7 @@ func TestOpenWorkerFolderSurvivesItsReplacement(t *testing.T) {
 
 			incarnations := branchgen.New()
 			server.Workspace.WorkerWorkspaces = workerworkspace.New(workerworkspace.Dependencies{
-				Database: database, Sessions: sessions.Sessions, Workers: queue, Branches: queue.Branches,
+				Database: database, Sessions: sessions.Sessions, Tasks: services.Tasks, Branches: queue.Branches,
 				Projects: server.Workspace.ProjectRegistry, Incarnations: incarnations,
 			})
 			workers, err := server.Trees.chatWorkerWorkspaces(t.Context(), scope, chat.ID, true)

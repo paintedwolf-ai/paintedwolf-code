@@ -61,6 +61,30 @@ func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T)
 	}
 }
 
+func TestCommandFamiliesRequireDistinctNames(t *testing.T) {
+	// Commands sharing an admission tool still have independent names.
+	testutil.FailErr(t, "distinct families", command.CheckCommandFamilies([]string{"cat", "head"}, []string{"env", "sort"}))
+	for _, tc := range []struct {
+		name     string
+		families [][]string
+	}{
+		{"one family", [][]string{{"sort", "sort"}}},
+		{"two families", [][]string{{"cat", "env"}, {"head", "env"}}},
+		{"session builtin", [][]string{{"timeout"}}},
+		{"session native", [][]string{{"nohup"}}},
+		{"directory frame", [][]string{{"pwd"}}},
+		{"evaluator", [][]string{{"eval"}}},
+		{"launch selector", [][]string{{"external"}}},
+		{"unknown", [][]string{{"unknown-utility"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := command.CheckCommandFamilies(tc.families...); err == nil {
+				t.Fatalf("registered competing or unrecognized command names %v", tc.families)
+			}
+		})
+	}
+}
+
 func TestComposedProgramOwnersRunNativeProcessSubstitutions(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte("beta\nalpha\ngamma\n"), 0o600))

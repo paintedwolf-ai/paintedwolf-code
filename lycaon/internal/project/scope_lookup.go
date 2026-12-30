@@ -12,14 +12,13 @@ type ScopeLookup struct {
 
 // ResolveProject returns the canonical ID, root, and registry membership.
 func (l ScopeLookup) ResolveProject(ctx context.Context, projectIDOrDir string) (string, string, bool, error) {
-	projectIDOrDir = strings.TrimSpace(projectIDOrDir)
-	if projectIDOrDir == "" {
+	if strings.TrimSpace(projectIDOrDir) == "" {
 		return "", "", false, nil
 	}
 	if l.Registry == nil {
 		return projectIDOrDir, "", false, nil
 	}
-	if p, err := l.Registry.Get(ctx, projectIDOrDir); err == nil {
+	if p, err := l.Registry.Get(ctx, strings.TrimSpace(projectIDOrDir)); err == nil {
 		return p.ID, PrimaryRootPath(p), true, nil
 	}
 	resolved, err := ResolveExistingDir(projectIDOrDir)

@@ -3,18 +3,14 @@ package workspace
 import (
 	"context"
 	"errors"
-	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // ErrWorkerTreeChangesUnsupported reports a worker branch whose tree kind has
@@ -45,28 +41,19 @@ type WorkerTreeChangeSet struct {
 	UnmappedChanges int
 }
 
-var (
-	workerDivergenceCalls   atomic.Int64
-	workerChangedPathsCalls atomic.Int64
-)
-
 // ComputeWorkerTreeChanges computes structured file change marks for a live
 // worker branch against its own base.
 //
-// Layered branches use consumer.ComputeDivergence (preserving added, changed,
-// renamed with previous path, and deleted counts). Materialized branches use
-// EagerCopyAdapter.ChangedPaths filtered to non-directory entries (mapped to
-// changed, with absent base entries counted as deleted). Directories are never
-// marked as changed entries. Unmapped paths are counted in UnmappedChanges.
-func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []projectroot.RootRef) (WorkerTreeChangeSet, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+// Mounted views also carry additions and rename origins. Copies mark live files as changed.
+func ComputeWorkerTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (_ WorkerTreeChangeSet, err error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if err != nil {
 		return WorkerTreeChangeSet{}, err
 	}
 	if !ok || view == nil || view.Core == nil {
 		return WorkerTreeChangeSet{}, ErrWorkerTreeChangesUnsupported
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 
 	rootsByID := make(map[string]projectroot.RootRef, len(roots))
 	for _, r := range roots {
@@ -86,113 +73,44 @@ func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []pr
 	}
 
 	var out WorkerTreeChangeSet
-	if eng, found := consumer.LookupBranchEngine(branchRoot); found && eng != nil {
-		workerDivergenceCalls.Add(1)
-		summary, err := eng.ComputeDivergence(ctx, "")
-		if err != nil {
-			return WorkerTreeChangeSet{}, err
-		}
-		renamedSources := make(map[layeredfs.QualifiedPath]struct{})
-		for _, entry := range summary.Entries {
-			if entry.Kind == consumer.DivergenceRenamed && entry.PreviousPath != nil {
-				renamedSources[*entry.PreviousPath] = struct{}{}
-			}
-		}
-		for _, entry := range summary.Entries {
-			if entry.EntryKind == layeredfs.EntryDirectory {
-				continue
-			}
-			if consumer.IsInternalStoragePath(entry.Path.Rel) {
-				continue
-			}
-			rel := cleanWorkerRel(entry.Path.Rel)
-			if rel == "" {
-				continue
-			}
-			rootID, mapped := mapRoot(entry.Path.RootID)
-			if !mapped {
-				out.UnmappedChanges++
-				continue
-			}
-			switch entry.Kind {
-			case consumer.DivergenceAdded:
-				out.Files = append(out.Files, WorkerFileChange{
-					RootID: rootID,
-					Path:   rel,
-					Kind:   WorkerChangeAdded,
-				})
-			case consumer.DivergenceDeleted:
-				if _, wasRenamed := renamedSources[entry.Path]; wasRenamed {
-					continue
-				}
-				inBase, err := view.Core.HasBase(entry.Path)
-				if err != nil {
-					return WorkerTreeChangeSet{}, err
-				}
-				if inBase {
-					out.Deleted++
-				}
-			case consumer.DivergenceRenamed:
-				renamedFrom := formatRenamedFrom(roots, rootID, entry.PreviousPath)
-				out.Files = append(out.Files, WorkerFileChange{
-					RootID:      rootID,
-					Path:        rel,
-					Kind:        WorkerChangeRenamed,
-					RenamedFrom: renamedFrom,
-				})
-			default:
-				out.Files = append(out.Files, WorkerFileChange{
-					RootID: rootID,
-					Path:   rel,
-					Kind:   WorkerChangeChanged,
-				})
-			}
-		}
-	} else {
-		workerChangedPathsCalls.Add(1)
-		changed, _, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
-		if err != nil {
-			return WorkerTreeChangeSet{}, err
-		}
-		for _, qp := range changed {
-			if consumer.IsInternalStoragePath(qp.Rel) {
-				continue
-			}
-			rel := cleanWorkerRel(qp.Rel)
-			if rel == "" {
-				continue
-			}
-			rootID, mapped := mapRoot(qp.RootID)
-			if !mapped {
-				out.UnmappedChanges++
-				continue
-			}
-			abs := filepath.Join(rootsByID[rootID].Path, filepath.FromSlash(rel))
-			live, statErr := os.Lstat(abs)
-			switch {
-			case errors.Is(statErr, fs.ErrNotExist):
-				inBase, err := view.Core.HasBase(qp)
-				if err != nil {
-					return WorkerTreeChangeSet{}, err
-				}
-				if inBase {
-					out.Deleted++
-				}
-			case statErr != nil:
-				return WorkerTreeChangeSet{}, statErr
-			case live.IsDir():
-				// Directories are never marked themselves.
-				continue
-			default:
-				out.Files = append(out.Files, WorkerFileChange{
-					RootID: rootID,
-					Path:   rel,
-					Kind:   WorkerChangeChanged,
-				})
-			}
+	changes, mounted, err := view.liveChanges(ctx, branchRoot)
+	if err != nil {
+		return WorkerTreeChangeSet{}, err
+	}
+	renamedSources := make(map[layeredfs.QualifiedPath]bool)
+	for _, entry := range changes {
+		if entry.PreviousPath != nil && !entry.Deleted {
+			renamedSources[*entry.PreviousPath] = true
 		}
 	}
-
+	for _, entry := range changes {
+		if entry.Kind == layeredfs.EntryDirectory || sandbox.OmitWorkerPath(entry.Path.Rel) {
+			continue
+		}
+		rel := cleanWorkerRel(entry.Path.Rel)
+		if rel == "" {
+			continue
+		}
+		rootID, mapped := mapRoot(entry.Path.RootID)
+		if !mapped {
+			out.UnmappedChanges++
+			continue
+		}
+		if entry.Deleted {
+			if !renamedSources[entry.Path] {
+				out.Deleted++
+			}
+			continue
+		}
+		mark := WorkerFileChange{RootID: rootID, Path: rel, Kind: WorkerChangeChanged}
+		if entry.PreviousPath != nil {
+			mark.Kind = WorkerChangeRenamed
+			mark.RenamedFrom = formatRenamedFrom(roots, rootID, entry.PreviousPath)
+		} else if mounted && entry.Added {
+			mark.Kind = WorkerChangeAdded
+		}
+		out.Files = append(out.Files, mark)
+	}
 	sort.Slice(out.Files, func(i, j int) bool {
 		if out.Files[i].RootID != out.Files[j].RootID {
 			return out.Files[i].RootID < out.Files[j].RootID

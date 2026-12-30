@@ -332,7 +332,6 @@ describe("projectActivityGroups", () => {
           sessionId: "s1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-11-23T00:00:01Z",
           tool_approval: {
             ...toolApprovalFixture({ command: "write secret.go" }),
             tool_call_id: "call-write",

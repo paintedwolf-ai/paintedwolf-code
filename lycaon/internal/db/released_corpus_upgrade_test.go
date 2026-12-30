@@ -193,6 +193,7 @@ var queuedByRegisteredSteps = map[string]string{
 // retiredColumnsByRegisteredSteps names released columns a registered step
 // drops; the remaining columns keep their rows.
 var retiredColumnsByRegisteredSteps = map[string][]string{
+	"project_promotions":      {"last_error"},
 	"rewind_operations":       {"journal_path"},
 	"session_entries":         {"resource_kind", "resource_id"},
 	"session_progress":        {"content"},

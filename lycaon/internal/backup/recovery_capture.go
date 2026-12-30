@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/localdata"
 )
@@ -31,7 +30,7 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 			_ = os.RemoveAll(destination)
 		}
 	}()
-	if err := captureEditorOutbox(ctx, opts.ConfigDir, destination, &usage); err != nil {
+	if err := captureOpenDirectories(ctx, opts.ConfigDir, destination, &usage); err != nil {
 		return Manifest{}, usage, err
 	}
 	storePath := filepath.Join(destination, storeRelPath)
@@ -74,6 +73,9 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 		if rel == storeRelPath {
 			continue
 		}
+		if _, ok := storableArchivePath(rel); !ok {
+			return Manifest{}, usage, fmt.Errorf("%w: entry path cannot be stored: %q", ErrCaptureIncomplete, rel)
+		}
 		path := filepath.Join(opts.ConfigDir, filepath.FromSlash(rel))
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
@@ -90,7 +92,7 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 	branches := branchCapture{all: true, roots: map[string]bool{}}
 	for _, dir := range manifest.ReplaceRelDirs {
 		base := opts.ConfigDir
-		if dir == editoroutbox.Directory() {
+		if capturedWhileOpen(dir) {
 			base = destination
 		}
 		if err := collectDurableDir(ctx, base, dir, files, branches, math.MaxInt); err != nil {
@@ -101,23 +103,21 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 	if err != nil {
 		return Manifest{}, usage, err
 	}
-	referenceErr := validateArchiveReferences(ctx, captured, files, placedOnDevice(opts.ConfigDir))
+	referenceErr := validateArchiveReferences(ctx, captured, files, branches.names(), placedOnDevice(opts.ConfigDir))
 	if err := errors.Join(referenceErr, captured.Close()); err != nil {
 		return Manifest{}, usage, err
 	}
 	manifest.RetainedBranchTrees = branches.names()
-	for _, root := range manifest.RetainedBranchTrees {
-		if err := os.MkdirAll(filepath.Join(destination, filepath.FromSlash(root)), 0o700); err != nil {
-			return Manifest{}, usage, err
-		}
-		if err := syncDirectoryTree(destination, filepath.Join(destination, filepath.FromSlash(root))); err != nil {
-			return Manifest{}, usage, err
-		}
+	if err := prepareRecoveryRetainedDirs(destination, manifest.RetainedBranchTrees, files); err != nil {
+		return Manifest{}, usage, err
 	}
 	for rel, file := range files {
-		dest := filepath.Join(destination, filepath.FromSlash(rel))
+		dest, err := joinUnder(destination, rel)
+		if err != nil {
+			return Manifest{}, usage, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+		}
 		if rel != storeRelPath && file.path != dest {
-			shared, err := copySnapshotSource(ctx, file, dest)
+			shared, err := copySnapshotSource(ctx, opts.ConfigDir, rel, file, dest)
 			if err != nil {
 				return Manifest{}, usage, err
 			}
@@ -172,4 +172,24 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 	}
 	complete = true
 	return manifest, usage, nil
+}
+
+func prepareRecoveryRetainedDirs(destination string, trees []string, files map[string]archiveSource) error {
+	requiredDirs, err := requiredRetainedDirs(trees, func(rel string) (string, bool) {
+		src, ok := files[rel]
+		return src.path, ok && src.kind == fileKindRegular
+	})
+	if err != nil {
+		return err
+	}
+	for _, root := range requiredDirs {
+		dir := filepath.Join(destination, filepath.FromSlash(root))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if err := syncDirectoryTree(destination, dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }

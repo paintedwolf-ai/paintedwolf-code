@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -83,6 +84,19 @@ func (e *NotRunnableError) Error() string {
 		return fmt.Sprintf("workflow not runnable: %s", e.Reason)
 	}
 	return "workflow not runnable"
+}
+
+// RefuseToolCall gives a tool call its refusal when err says that its workflow
+// run takes no work, wherever that was found out. Another error stays itself.
+func RefuseToolCall(tool string, err error) error {
+	stopped, ok := IsNotRunnable(err)
+	if !ok {
+		return err
+	}
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
+		"tool": tool, "reason": "workflow_run_not_runnable",
+		"workflow_run_id": stopped.RunID, "workflow_run_status": string(stopped.Status),
+	}}
 }
 
 func IsNotRunnable(err error) (*NotRunnableError, bool) {

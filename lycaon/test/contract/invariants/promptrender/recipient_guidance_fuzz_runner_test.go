@@ -44,7 +44,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -598,7 +598,7 @@ func fixedJobSnapshots(occ jobOccKind, now time.Time) []bgprocess.JobSnapshot {
 	case occExitedOnly:
 		return []bgprocess.JobSnapshot{{
 			Handle: "cmd-8", Mode: bgprocess.JobModeBackground, OriginTool: "command",
-			StartedAt: now.Add(-12 * time.Second), Exited: true, ExitCode: 2, Refusals: 1,
+			StartedAt: now.Add(-12 * time.Second), Exited: true, ExitCode: 2, Refusals: new(1),
 		}}
 	default:
 		return nil
@@ -1324,7 +1324,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					Attachments: atts,
 				})
 			case "worker-task-preamble":
-				out, rErr = worker.RenderWorkerTaskPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
+				out, rErr = taskbrief.RenderPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
 			default:
 				return "", nil
 			}

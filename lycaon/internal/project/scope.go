@@ -18,19 +18,19 @@ type ProjectScope struct {
 func ScopeFromToolContext(projectID, activeRootID string, roots []projectroot.RootRef, activePath string) ProjectScope {
 	projectID = strings.TrimSpace(projectID)
 	if len(roots) == 0 {
-		path := strings.TrimSpace(activePath)
-		if path == "" {
+		if strings.TrimSpace(activePath) == "" {
 			return ProjectScope{ProjectID: projectID, HasRoots: false}
 		}
 		return ProjectScope{
 			ProjectID:     projectID,
-			WorkspacePath: path,
+			WorkspacePath: activePath,
 			HasRoots:      true,
 		}
 	}
 	rootID := strings.TrimSpace(activeRootID)
-	path := strings.TrimSpace(activePath)
-	if path == "" {
+	path := activePath
+	if strings.TrimSpace(path) == "" {
+		path = ""
 		if r, err := projectroot.ActiveRoot(roots, activeRootID); err == nil {
 			rootID = r.ID
 			path = r.Path

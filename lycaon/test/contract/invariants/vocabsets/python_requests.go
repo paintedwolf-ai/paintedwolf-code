@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -74,6 +75,10 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 	}
 	for _, client := range clients {
 		var schema requestObject
+		route := snib.InputSite{File: platformTools + "operation-schemas/edit.yaml", Key: client.route}
+		if client.route != "edit" {
+			route.File = "docs/openapi.yaml"
+		}
 		if client.route == "edit" {
 			schema = edit.Schema
 		} else {
@@ -81,13 +86,13 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			name, valid := strings.CutPrefix(ref, "#/components/schemas/")
 			node, ok := api.Components.Schemas[name]
 			if !valid || !ok {
-				r.Report("%s: missing request schema %q", client.route, ref)
+				r.ReportInput(route, "%s: missing request schema %q", client.route, ref)
 				continue
 			}
 			r.Must(node.Decode(&schema))
 		}
 		if schema.Type != "object" || schema.Additional == nil || *schema.Additional || len(schema.Required) == 0 {
-			r.Report("%s: expected a closed request schema with required properties", client.route)
+			r.ReportInput(route, "%s: expected a closed request schema with required properties", client.route)
 			continue
 		}
 		count := 0
@@ -99,19 +104,19 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			required := slices.Clone(schema.Required)
 			for _, key := range s.Members {
 				if _, ok := schema.Properties[key]; !ok {
-					r.Report("%s:%d unknown %s field %s", s.File, s.Line, client.route, key)
+					r.ReportInput(s.site(s.File+":"+key), "unknown %s field %s", client.route, key)
 				}
 				required = append(required, schema.Dependent[key]...)
 			}
 			for _, key := range required {
 				if !slices.Contains(s.Members, key) {
-					r.Report("%s:%d missing %s field %s", s.File, s.Line, client.route, key)
+					r.ReportInput(s.site(s.File+":"+key), "missing %s field %s", client.route, key)
 				}
 			}
 			sets[i].NonSet = "checked direct request body"
 		}
 		if count != 1 {
-			r.Report("%s %s: expected one direct %s request, got %d", client.file, client.binding, client.route, count)
+			r.ReportInput(snib.InputSite{File: client.file, Key: client.binding}, "%s %s: expected one direct %s request, got %d", client.file, client.binding, client.route, count)
 		}
 	}
 }

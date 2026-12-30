@@ -9,12 +9,28 @@ import (
 )
 
 // refreshBoardComparisons publishes comparisons alongside the assessment change.
-func refreshBoardComparisons(ctx context.Context, q *db.Queries, scanID string) error {
-	rows, err := q.ScanMetadata(ctx, []string{scanID})
-	if err != nil || len(rows) == 0 {
+func refreshBoardComparisons(ctx context.Context, q *db.Queries, series *SeriesStore, scanID string) error {
+	paths, err := q.ScanAssessmentCanonicalPaths(ctx, scanID)
+	if err != nil {
 		return err
 	}
-	assessments, err := q.BoardAssessmentCandidates(ctx, rows[0].CanonicalPath)
+	if len(paths) == 0 {
+		rows, err := q.ScanMetadata(ctx, []string{scanID})
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		paths = []string{rows[0].CanonicalPath}
+	}
+	for _, canonicalPath := range paths {
+		if err := refreshBoardComparisonsForPath(ctx, q, series, canonicalPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *SeriesStore, canonicalPath string) error {
+	assessments, err := q.ComparisonAssessmentCandidates(ctx, canonicalPath)
 	if err != nil {
 		return err
 	}
@@ -44,7 +60,11 @@ func refreshBoardComparisons(ctx context.Context, q *db.Queries, scanID string) 
 		if err := json.Unmarshal([]byte(assessment.RequiredScannersJson), &required); err != nil {
 			return err
 		}
-		if assessmentComplete(required, members) {
+		isComplete, _, err := assessmentEstablishesAuthority(ctx, q, series, assessment.ID, required, members)
+		if err != nil {
+			return err
+		}
+		if isComplete {
 			complete = append(complete, members)
 		}
 	}
@@ -53,7 +73,7 @@ func refreshBoardComparisons(ctx context.Context, q *db.Queries, scanID string) 
 	}
 	for _, current := range complete[0] {
 		for _, previous := range complete[1] {
-			if previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
+			if previous.CanonicalPath != current.CanonicalPath || previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
 				continue
 			}
 			if _, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID}); err == nil {

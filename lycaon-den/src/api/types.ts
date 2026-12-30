@@ -6237,7 +6237,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -6581,6 +6584,8 @@ export interface components {
             turn_tool_calls?: number;
             turn_tools_done?: number;
             context_usage?: components["schemas"]["WorkerContextUsage"];
+            workspace_kind?: components["schemas"]["WorkerWorkspaceKind"];
+            scope?: components["schemas"]["TaskScope"];
             workspace_preparation?: components["schemas"]["WorkspacePreparation"];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
@@ -7406,6 +7411,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
+            /** @description A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside. */
+            leftover_draft_path?: string;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -9609,7 +9616,6 @@ export interface components {
             evidence_records?: components["schemas"]["CitationGroundingEvidenceRecord"][];
             /** @description How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger. */
             evidence_record_count?: number;
-            verification?: components["schemas"]["CitationVerification"];
         };
         CitationGroundingCheck: {
             id: string;
@@ -11077,7 +11083,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result.
          * @enum {string}
@@ -11097,7 +11103,7 @@ export interface components {
         /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
-         *     sequential — shares paths with siblings; promote one at a time and re-preview.
+         *     sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
          *     clean_if_first — clean now but conflicts if listed siblings land first.
          *     clean_after — not clean now; becomes clean after listed siblings promote.
          * @enum {string}
@@ -11186,6 +11192,8 @@ export interface components {
             clean_paths?: string[];
             applied?: string[];
             path_status?: components["schemas"]["WorkerPromotePathStatus"][];
+            /** @description Present when ordering advice is incomplete. Promote sequentially. */
+            siblings_unread?: components["schemas"]["WorkerSiblingsUnread"];
             overlap_overlay_ids?: string[];
             promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
             /** @description Handles of results that must land before these changes are clean. */
@@ -11287,6 +11295,8 @@ export interface components {
             /** Format: uuid */
             workspace_root_id?: string;
             workspace_path?: string;
+            /** @description Where this job works. */
+            workspace_kind?: components["schemas"]["WorkerWorkspaceKind"];
             /** @description Lifecycle of this write overlay; every transition is an explicit event */
             merge_status?: components["schemas"]["WorkerMergeStatus"];
             /**
@@ -11355,6 +11365,8 @@ export interface components {
             result_handle?: string;
             result_disposition?: components["schemas"]["WorkerResultDisposition"];
             shelve_reason?: string;
+            /** @description Whether the round changed files. Absent when the result or its change history is unknown. */
+            changed?: boolean;
             checkpoint_id?: string;
             /** Format: uuid */
             review_of?: string;
@@ -12533,7 +12545,7 @@ export interface components {
          * @description Closed reason why the credential indexer is running the current step.
          * @enum {string}
          */
-        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -13153,7 +13165,7 @@ export interface components {
             revision: string;
             assessments: components["schemas"]["CoverageAssessment"][];
         };
-        /** @description The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer. */
+        /** @description The validation scope declared in a structured worker completion report. */
         CitationVerification: {
             /** @enum {string} */
             method: "inspection" | "targeted" | "project" | "blocked";
@@ -13649,6 +13661,11 @@ export interface components {
             worker_id: string;
             state: components["schemas"]["WorkerDependencyState"];
         };
+        /**
+         * @description Where a worker job works.
+         * @enum {string}
+         */
+        WorkerWorkspaceKind: "project" | "own_folder" | "reviewed_state" | "unreadable";
         /** @description Per-worker context occupancy mirrored to the Den worker-card ring: prompt tokens on the latest turn against the model window, plus the compaction trigger point. Same shape the coordinator context ring uses. */
         WorkerContextUsage: {
             /** @description Prompt tokens on the worker's latest turn — current window occupancy */
@@ -13737,6 +13754,12 @@ export interface components {
             changed_paths?: string[];
             changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
+            /** @description Source content identity at settlement, present only with source_root_digest. */
+            source_revision?: string;
+            /** @description Root identity for the settled source revision. */
+            source_root_digest?: string;
+            /** @description Host receipt IDs available for comparison when the worker settled. */
+            settled_check_ids?: string[];
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
@@ -14235,7 +14258,7 @@ export interface components {
             line: number;
             column: number;
             /** @enum {string} */
-            state: "not_started" | "reached" | "untaken";
+            state: "not_started" | "reached";
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
@@ -14599,7 +14622,16 @@ export interface components {
             init_git: boolean;
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
-            last_error: string;
+            /**
+             * @description Typed reason why the promotion stopped and kept its phase.
+             * @enum {string}
+             */
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
         };
@@ -17500,6 +17532,8 @@ export interface components {
             /** @description Host-projected activity label from the active workflow manifest phase. */
             current_phase_label: string;
             human_approval_awaiting?: boolean;
+            /** @description What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval. */
+            blueprint_missing?: string[];
             request?: components["schemas"]["WorkflowRequestSpec"];
             request_state?: components["schemas"]["WorkflowRequestState"];
             /** @description Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`. */
@@ -18192,13 +18226,15 @@ export interface components {
          */
         SourceVerify: "stat" | "content";
         /**
-         * @description Closed set of rebuildable local-data bucket ids.
+         * @description Closed set of storage groups a person can measure and clear.
          * @enum {string}
          */
         LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch";
         LocalDataBucketStatus: {
             id: components["schemas"]["LocalDataBucketId"];
             present: boolean;
+            /** @description Whether the host makes this content again after it is cleared. Clearing any other group loses it. */
+            rebuildable: boolean;
             /**
              * Format: int64
              * @description Best-effort on-disk size; may be omitted when unknown
@@ -18206,7 +18242,7 @@ export interface components {
             bytes?: number;
             /**
              * Format: int64
-             * @description Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+             * @description Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
              */
             unavailable_entries?: number;
         };
@@ -20358,6 +20394,15 @@ export interface components {
                 path: string;
                 why?: string;
             }[];
+        };
+        /** @description Pending results whose changes or handles could not be read for ordering. */
+        WorkerSiblingsUnread: {
+            /** @description Known result handles with incomplete information. */
+            results?: string[];
+            /** @description Number left unnamed, including results whose handles could not be read. */
+            omitted?: number;
+            /** @description True when the pending list itself was unavailable. No count is given. */
+            list_unread?: boolean;
         };
     };
     responses: {
@@ -35635,6 +35680,7 @@ export type CoordinatorBatchPhase = components["schemas"]["CoordinatorBatchPhase
 export type AdvanceWhenGateMet = components["schemas"]["AdvanceWhenGateMet"];
 export type WorkerDependencyState = components["schemas"]["WorkerDependencyState"];
 export type WorkerDependency = components["schemas"]["WorkerDependency"];
+export type WorkerWorkspaceKind = components["schemas"]["WorkerWorkspaceKind"];
 export type WorkerContextUsage = components["schemas"]["WorkerContextUsage"];
 export type WorkspaceProvisionStrategy = components["schemas"]["WorkspaceProvisionStrategy"];
 export type WorkspaceNotClonableReason = components["schemas"]["WorkspaceNotClonableReason"];
@@ -36276,3 +36322,4 @@ export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatc
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
 export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
 export type SummarizePack = components["schemas"]["SummarizePack"];
+export type WorkerSiblingsUnread = components["schemas"]["WorkerSiblingsUnread"];

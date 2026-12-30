@@ -315,9 +315,9 @@ def _run_gate_slot(
         if selector == "G03-01-open-verification-gate-blocks":
             turns = (
                 ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "cat -n gate.go"}},)),
-                ScriptedTurn(content=f"{prefix} Closeout with open verification gate [read#1:3].\n[verify: full - All pass] [command#99]"),
+                ScriptedTurn(content=f"{prefix} Closeout with open verification gate [read#1:3]. [command#99]"),
             )
-            max_repairs, repair_reply = 2, f"{prefix} Still claiming [verify: full - All pass] [command#99]."
+            max_repairs, repair_reply = 2, f"{prefix} Still claiming all pass [command#99]."
         elif selector == "G03-05-open-dirty-workspace-gate-blocks":
             (workspace / "gate.go").write_text("package gate\n\nfunc Verify() bool { return false /* dirty */ }\n", encoding="utf-8")
             turns = (
@@ -340,7 +340,7 @@ def _run_gate_slot(
             turns = (
                 ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "cat -n gate.go"}},)),
                 ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "echo ALL_GATES_PASS"}},)),
-                ScriptedTurn(content=f"{prefix} All gates closed [read#1:3].\n[verify: targeted - Verified] [command#1]"),
+                ScriptedTurn(content=f"{prefix} All gates closed [read#1:3]. [command#1]"),
             )
             max_repairs, repair_reply = 0, ""
 

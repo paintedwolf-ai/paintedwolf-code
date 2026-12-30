@@ -554,7 +554,11 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 			}},
 			{"citation_unverifiable", func(gc *oar.GuardContext) error {
 				gc.Grounding.CitationUnverifiable = true
-				gc.ObservationData = map[string]any{"path": "README.md"}
+				gc.ObservationData = map[string]any{"citation_file": `"$app/README.md"`}
+				return nil
+			}},
+			{"citation_unverifiable_no_file", func(gc *oar.GuardContext) error {
+				gc.Grounding.CitationUnverifiable = true
 				return nil
 			}},
 			{"pending_overlays", func(gc *oar.GuardContext) error {

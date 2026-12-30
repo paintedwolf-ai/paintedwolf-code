@@ -219,6 +219,74 @@ func (c *changeConverger) close(ctx context.Context) {
 	c.publish(ctx, changes)
 }
 
+// closeWithoutFlush seals the converger without invoking flush and returns any
+// waiting batch along with the time of its first change.
+func (c *changeConverger) closeWithoutFlush() (pendingExternalBatch, time.Time) {
+	if c == nil {
+		return pendingExternalBatch{}, time.Time{}
+	}
+	c.mu.Lock()
+	c.closed = true
+	c.generation++
+	first := c.first
+	changes := c.takeLocked()
+	if !first.IsZero() {
+		c.active--
+		if c.active == 0 {
+			close(c.idle)
+		}
+	}
+	c.mu.Unlock()
+	return changes, first
+}
+
+// absorb merges a waiting batch transferred from a replaced converger while
+// preserving the earliest first-change time so maxDelay does not restart.
+func (c *changeConverger) absorb(ctx context.Context, batch pendingExternalBatch, first time.Time) {
+	if c == nil || (len(batch.changes) == 0 && !batch.resync && !batch.headMoved) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	if batch.resync {
+		c.overflow = true
+		clear(c.pending)
+	}
+	if batch.headMoved {
+		c.headMoved = true
+	}
+	if !c.overflow {
+		for _, change := range batch.changes {
+			if change.rel == "" {
+				continue
+			}
+			key := change.root.ID + "\x00" + change.rel
+			if _, exists := c.pending[key]; exists || len(c.pending) < maxChangesPerEvent {
+				c.pending[key] = change
+			} else {
+				c.overflow = true
+				clear(c.pending)
+				break
+			}
+		}
+	}
+	if !first.IsZero() {
+		if c.first.IsZero() {
+			c.first = first
+			if c.active == 0 {
+				c.idle = make(chan struct{})
+			}
+			c.active++
+		} else if first.Before(c.first) {
+			c.first = first
+		}
+	}
+	c.armLocked(ctx)
+}
+
 // wait joins admitted batches through their synchronous publication.
 func (c *changeConverger) wait(ctx context.Context) error {
 	for {

@@ -313,13 +313,15 @@ func (s *statCapture) parentEntry(qp layeredfs.QualifiedPath) (layeredfs.ParentE
 	return layeredfs.ParentEntry{}, false, nil
 }
 
-func (s *statCapture) hasEffectiveBase(qp layeredfs.QualifiedPath) (bool, error) {
+func (s *statCapture) effectiveBaseKind(qp layeredfs.QualifiedPath) (layeredfs.EntryKind, error) {
 	pe, ok, err := s.parentEntry(qp)
 	if err != nil || ok {
-		return ok && pe.Kind != layeredfs.EntryAbsent, err
+		return pe.Kind, err
 	}
-	_, inManifest := s.manifest[qp]
-	return inManifest, nil
+	if rec, ok := s.manifest[qp]; ok {
+		return rec.Kind, nil
+	}
+	return layeredfs.EntryAbsent, nil
 }
 
 func (s *statCapture) seedParentCurrent(rootID string) error {

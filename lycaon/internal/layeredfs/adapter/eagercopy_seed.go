@@ -43,7 +43,7 @@ type seededDirMode struct {
 type seedAccumulator struct {
 	ctx            context.Context
 	req            PrepareRequest
-	runtimeViewDir string
+	privateGitRoot string
 	narrowed       []RootGrant
 	gitStores      *gitStoreRegistry
 	gitReposBuilt  int
@@ -56,10 +56,18 @@ type seedAccumulator struct {
 	out            *seedOutcome
 }
 
+// PreparedCopy describes the same grant when seeding and checking its retained manifest.
+func (g RootGrant) PreparedCopy(workspace, pristine string) PreparedRoot {
+	return PreparedRoot{
+		RootID: g.RootID, Label: g.Label, SourcePath: g.SourcePath, Subroot: g.Subroot,
+		WorkspacePath: workspace, PristinePath: pristine, IsPrimary: g.IsPrimary,
+	}
+}
+
 func seedSelectedRoots(
 	ctx context.Context,
 	req PrepareRequest,
-	runtimeViewDir, pristineDir string,
+	runtimeViewDir, backingDir, pristineDir string,
 	narrowed []RootGrant,
 	gitStores *gitStoreRegistry,
 ) (*seedOutcome, error) {
@@ -74,8 +82,10 @@ func seedSelectedRoots(
 			dirClone = fileclone.CloneDirectory
 		}
 	}
+	// Installation renames each repository into the worktree. The worker's
+	// backing is on that disk, even when the shared object store is elsewhere.
 	acc := &seedAccumulator{
-		ctx: ctx, req: req, runtimeViewDir: runtimeViewDir,
+		ctx: ctx, req: req, privateGitRoot: filepath.Join(backingDir, "privategit"),
 		narrowed: narrowed, gitStores: gitStores, clone: clone, dirClone: dirClone, out: out,
 	}
 	defer func() { out.stats.ContentBytesRead = acc.meter.read.Load() }()
@@ -97,10 +107,7 @@ func seedSelectedRoots(
 		out.rootSpecs = append(out.rootSpecs, layeredfs.RootSpec{
 			ID: g.RootID, Label: g.Label, TrunkPath: seedDir, Subroot: g.Subroot, IsPrimary: g.IsPrimary,
 		})
-		out.preparedRoots = append(out.preparedRoots, PreparedRoot{
-			RootID: g.RootID, Label: g.Label, SourcePath: g.SourcePath, Subroot: g.Subroot,
-			WorkspacePath: seedDir, PristinePath: pristine, IsPrimary: g.IsPrimary,
-		})
+		out.preparedRoots = append(out.preparedRoots, g.PreparedCopy(seedDir, pristine))
 		out.denyPaths = append(out.denyPaths, g.SourcePath)
 		if g.IsPrimary && out.primaryID == "" {
 			out.primaryID, out.primaryPath = g.RootID, seedDir
@@ -108,7 +115,7 @@ func seedSelectedRoots(
 	}
 	if len(out.gitInterceptMap) > 0 {
 		out.rootSpecs = append(out.rootSpecs, layeredfs.RootSpec{
-			ID: "__privategit__", Label: "privategit", TrunkPath: filepath.Join(runtimeViewDir, "privategit"),
+			ID: "__privategit__", Label: "privategit", TrunkPath: acc.privateGitRoot,
 		})
 	}
 	return out, nil
@@ -180,7 +187,7 @@ func (a *seedAccumulator) walkAndSeedRoot(g RootGrant, seedDir, pristineDir stri
 				return err
 			}
 			if err := a.handleDiscoveredGit(g, rel, srcPath, d); err != nil {
-				return err
+				return gitSeedError(rel, err)
 			}
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -228,7 +235,7 @@ func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, gitRel, srcGitPath st
 		repoRel = "."
 	}
 	privGitRel := filepath.ToSlash(filepath.Join(g.RootID, gitRel))
-	privGitDir := filepath.Join(a.runtimeViewDir, "privategit", filepath.FromSlash(privGitRel))
+	privGitDir := filepath.Join(a.privateGitRoot, filepath.FromSlash(privGitRel))
 	spec := SeedGitRepoSpec{
 		ViewID: a.req.ViewID, RootID: g.RootID, RepoRelPath: repoRel, GitEntryRel: gitRel,
 		SourceGitPath: srcGitPath, PrivateGitDir: privGitDir, IsGitlink: !d.IsDir(),

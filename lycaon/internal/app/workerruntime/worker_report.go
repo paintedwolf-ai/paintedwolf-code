@@ -20,7 +20,7 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 	if err != nil {
 		return nil, err
 	}
-	task, ok := r.Queue.Lookup(ctx, tctx.Identity.WorkerJobID)
+	task, ok := r.Tasks.Lookup(ctx, tctx.Identity.WorkerJobID)
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
 	}
@@ -71,7 +71,7 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 	}
 	projectRoots := manager.Workspace.ProjectRoots(ctx, task.ProjectID)
 	var workspaceChanges *workercompletion.WorkspaceChangeObservation
-	if session.OverlayWorkspaceAvailable(task) {
+	if task.WorkspaceRoot != "" {
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")
 		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
 	}

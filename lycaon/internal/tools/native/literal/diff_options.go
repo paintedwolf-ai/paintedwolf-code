@@ -7,7 +7,7 @@ import (
 
 	"mvdan.cc/sh/v3/pattern"
 
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/linediff"
 )
 
 // diffExcludes compiles the -x patterns and the lines of each -X file as
@@ -108,7 +108,7 @@ func (o diffOptions) normalize(line string) string {
 
 // changed reports the ops that count as differences: with -B, a change run
 // made only of blank lines is ignored.
-func (o diffOptions) changed(ops []sourceview.DiffOp, oldLines, newLines []string) func(int) bool {
+func (o diffOptions) changed(ops []linediff.Op, oldLines, newLines []string) func(int) bool {
 	ignored := map[int]bool{}
 	if o.blankLines {
 		for start := 0; start < len(ops); {

@@ -30,7 +30,7 @@ func TestEvidenceUsesApplicationRepositoriesAndSessionIdentity(t *testing.T) {
 	tasks := worker.NewSQLStore(database)
 	testutil.FailErr(t, "insert completed worker", tasks.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job", ProjectID: "project", ParentSessionID: "root", ChildSessionID: "child", AgentType: "implementer",
-		Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged, SourceToolCallID: "dispatch",
+		Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged, SourceCall: api.WorkerSourceCall{ID: "dispatch"},
 		Prompt: "Apply mapping", Brief: "Apply mapping", ExecutionTarget: api.ExecutionTargetLocal,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"report.py"}},
 	}))

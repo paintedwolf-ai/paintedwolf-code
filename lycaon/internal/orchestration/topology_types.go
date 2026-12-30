@@ -15,15 +15,6 @@ type TaskResult struct {
 	Error   string
 }
 
-// TerminationReason explains early team or run termination.
-type TerminationReason string
-
-const (
-	TerminationReasonStuck       TerminationReason = "stuck"
-	TerminationReasonConvergence TerminationReason = "convergence"
-	TerminationReasonHumanAbort  TerminationReason = "human_abort"
-)
-
 // AggregationMode controls fan-out result merging.
 type AggregationMode string
 

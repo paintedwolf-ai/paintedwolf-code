@@ -51,7 +51,7 @@ export interface ProjectsClient {
   createProjectRemoval(id: string, request: ProjectRemovalRequest): Promise<ProjectRemovalResult>;
   getProjectRemoval(id: string, operationId: string): Promise<ProjectRemovalResult>;
   promoteProject(id: string, req: PromoteProjectRequest): Promise<Project>;
-  cancelProjectPromotion(id: string): Promise<Project>;
+  cancelProjectPromotion(id: string): Promise<void>;
   cloneProject(req: CloneProjectRequest): Promise<Project>;
   detectFolder(path: string): Promise<FolderDetect>;
   attachProjectRoot(id: string, req: AttachProjectRootRequest): Promise<Project>;
@@ -59,7 +59,7 @@ export interface ProjectsClient {
     id: string,
     rootId: string,
     opts?: { force?: boolean },
-  ): Promise<Project>;
+  ): Promise<void>;
   updateProjectRoot(id: string, rootId: string, req: UpdateProjectRootRequest): Promise<Project>;
   getProjectAgentContext(
     projectId: string,

@@ -189,9 +189,13 @@ func TestCaptureNeverReadsUnchangedFiles(t *testing.T) {
 			t.Errorf("capture never read %s", p)
 		}
 	}
-	stats, ok := adp.LastCaptureStats("stat-capture")
+	state, ok := lookupEagerViewState("stat-capture")
+	if !ok {
+		t.Fatal("the captured view is not registered")
+	}
+	stats := state.capture.stats
 	// The directory, the 8 original files less one, and the new one.
-	if !ok || stats.EntriesWalked != 9 || stats.Removed != 1 {
+	if stats.EntriesWalked != 9 || stats.Removed != 1 {
 		t.Fatalf("stats = %+v", stats)
 	}
 	changes, err := view.Core.EnumerateChanges(true)
@@ -348,6 +352,57 @@ func TestReopenReDerivesChangesFromTheManifest(t *testing.T) {
 	testutil.FailErr(t, "EnumerateChanges", err)
 	if len(changes) != 2 {
 		t.Fatalf("recovery re-derived %+v", changes)
+	}
+}
+
+func TestCapturedPathsRecheckedAfterWalk(t *testing.T) {
+	for _, scenario := range []string{"removed", "parent replaced", "inaccessible", "previously removed", "recreated"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			adp, view := prepareClonedView(t, "recheck", agedTree(t, 1))
+			root := view.Roots[0]
+			dir := filepath.Join(root.WorkspacePath, "dir")
+			original := filepath.Join(dir, "f00.txt")
+			added := filepath.Join(dir, "new")
+			if scenario == "previously removed" || scenario == "recreated" {
+				testutil.FailErr(t, "remove before capture", os.Remove(original))
+			} else {
+				for _, path := range []string{original, added} {
+					testutil.FailErr(t, "edit", os.WriteFile(path, []byte("changed"), 0o644))
+				}
+			}
+			captureView(t, adp, "recheck")
+			state, ok := lookupEagerViewState(view.ViewID)
+			if !ok {
+				t.Fatal("missing prepared view")
+			}
+			_, _, err := state.capture.walkRoot(ctx, root.RootID, root.WorkspacePath)
+			testutil.FailErr(t, "walk", err)
+			switch scenario {
+			case "removed":
+				testutil.FailErr(t, "remove edit", os.Remove(original))
+				testutil.FailErr(t, "remove addition", os.Remove(added))
+			case "parent replaced":
+				testutil.FailErr(t, "move dir", os.Rename(dir, dir+".old"))
+				testutil.FailErr(t, "replace parent", os.WriteFile(dir, nil, 0o600))
+			case "recreated":
+				testutil.FailErr(t, "restore with new content", os.WriteFile(original, []byte("new"), 0o600))
+			default:
+				testutil.FailErr(t, "deny lookup", os.Chmod(dir, 0))
+				defer func() { testutil.FailErr(t, "restore permissions", os.Chmod(dir, 0o755)) }()
+			}
+			file := layeredfs.QualifiedPath{RootID: root.RootID, Rel: "dir/f00.txt"}
+			visited := map[layeredfs.QualifiedPath]struct{}{{RootID: root.RootID, Rel: "dir"}: {}}
+			changed, err := state.capture.capturedDifferences(ctx, root, visited)
+			want := layeredfs.PathChange{Path: file, Kind: layeredfs.EntryRegular, Deleted: scenario != "recreated"}
+			if scenario == "inaccessible" || scenario == "previously removed" {
+				if !errors.Is(err, os.ErrPermission) || len(changed) != 0 {
+					t.Fatalf("unreadable paths: %v, error %v", changed, err)
+				}
+			} else if err != nil || len(changed) != 1 || changed[0] != want {
+				t.Fatalf("changes %v, error %v, want only %v", changed, err, want)
+			}
+		})
 	}
 }
 

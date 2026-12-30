@@ -15,7 +15,7 @@ type ActiveDirectIPJob struct {
 	Status     api.JobLiveness
 }
 
-// ActiveDirectIPJobs includes running and liveness-unknown direct-IP jobs without an observed exit.
+// ActiveDirectIPJobs includes starting and running direct-IP jobs without an observed exit.
 func (r *Registry) ActiveDirectIPJobs(sessionID string) []ActiveDirectIPJob {
 	if r == nil {
 		return nil
@@ -45,26 +45,8 @@ func (proc *Process) directIPProtectionStatusLocked() (api.JobLiveness, bool) {
 	if proc.hasExit {
 		return "", false
 	}
-	if proc.livenessUnknown || !proc.running {
+	if !proc.running {
 		return api.JobLivenessUnknown, true
 	}
 	return api.JobLivenessActive, true
-}
-
-// MarkDirectIPLivenessUnknown records uncertain liveness without assigning an exit state.
-func (r *Registry) MarkDirectIPLivenessUnknown(sessionID, handle string) error {
-	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil {
-		return err
-	}
-	r.jobs.mu.Lock()
-	defer r.jobs.mu.Unlock()
-	if proc.boundary.Network != confine.NetworkDirectIP || proc.kind != processKindPipeline {
-		return ErrProcessNotFound
-	}
-	if proc.hasExit {
-		return ErrProcessNotRunning
-	}
-	proc.livenessUnknown = true
-	return nil
 }

@@ -3,7 +3,6 @@
 package layeredfs
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 
@@ -19,8 +18,7 @@ func statCtime(st unix.Stat_t) (int64, int64) {
 }
 
 func readSymlinkXattrAt(parentFD int, name string, stBefore unix.Stat_t) (map[string][]byte, error) {
-	procPath := fmt.Sprintf("/proc/self/fd/%d/%s", parentFD, name)
-	out, err := listXattrSymlinkProcPath(procPath)
+	out, err := listXattrSymlinkProcPath(fmt.Sprintf("/proc/self/fd/%d/%s", parentFD, name))
 	if err != nil {
 		return nil, err
 	}
@@ -43,54 +41,13 @@ func statNlink(st unix.Stat_t) uint32 {
 	return uint32(st.Nlink)
 }
 
+const missingAttribute = unix.ENODATA
+
+// Linux has no attribute reads on O_PATH link descriptors. The caller
+// holds the parent and checks the link identity around the no-follow reads.
 func listXattrSymlinkProcPath(procPath string) (map[string][]byte, error) {
-	size, err := unix.Llistxattr(procPath, nil)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if size <= 0 {
-		return nil, nil
-	}
-	buf := make([]byte, size)
-	size, err = unix.Llistxattr(procPath, buf)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	out := make(map[string][]byte)
-	for _, raw := range bytes.Split(buf[:size], []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		attr := string(raw)
-		vSize, gErr := unix.Lgetxattr(procPath, attr, nil)
-		if gErr != nil {
-			if isIgnorableXattrErr(gErr) {
-				continue
-			}
-			return nil, gErr
-		}
-		if vSize <= 0 {
-			out[attr] = []byte{}
-			continue
-		}
-		val := make([]byte, vSize)
-		vSize, gErr = unix.Lgetxattr(procPath, attr, val)
-		if gErr != nil {
-			if isIgnorableXattrErr(gErr) {
-				continue
-			}
-			return nil, gErr
-		}
-		out[attr] = val[:vSize]
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
+	return readAttributes(
+		func(buf []byte) (int, error) { return unix.Llistxattr(procPath, buf) },
+		func(key string, buf []byte) (int, error) { return unix.Lgetxattr(procPath, key, buf) },
+	)
 }

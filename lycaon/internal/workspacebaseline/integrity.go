@@ -16,8 +16,11 @@ func Digest(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
+	return digestFile(ctx, file, make([]byte, 128<<10))
+}
+
+func digestFile(ctx context.Context, file *os.File, buffer []byte) (string, error) {
 	hash := sha256.New()
-	buffer := make([]byte, 128<<10)
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err

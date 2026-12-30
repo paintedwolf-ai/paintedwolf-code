@@ -18,6 +18,12 @@ var requiredServePhaseRecovery = map[string]string{
 	"worker-merge-applies":    "resuming a merge can close out worker work",
 }
 
+// settledBeforeSaves are the recoveries that decide whether a project is in use.
+var settledBeforeSaves = map[string]string{
+	"session-turns":        "a chat that crashed in a turn is still stored as busy",
+	"worker-merge-applies": "a merge that crashed left its project half written",
+}
+
 // The built registry holds both entry shapes and keeps turn-launching
 // recovery in the serve phase. Running both phases again on the settled store
 // reports every entry.
@@ -30,6 +36,7 @@ func TestBuiltRecoveryRegistryShape(t *testing.T) {
 
 	kinds := map[bootrecovery.Kind]int{}
 	phase := map[string]bootrecovery.Phase{}
+	place := map[string]int{}
 	for _, p := range []bootrecovery.Phase{bootrecovery.PhaseBuild, bootrecovery.PhaseServe} {
 		report, err := app.recovery.Run(t.Context(), p)
 		testutil.FailErr(t, "run recovery phase "+string(p), err)
@@ -37,12 +44,20 @@ func TestBuiltRecoveryRegistryShape(t *testing.T) {
 		for _, outcome := range report.Outcomes {
 			kinds[outcome.Kind]++
 			phase[outcome.Name] = outcome.Phase
+			place[outcome.Name] = len(place) + 1
 		}
 	}
 
 	t.Run("both entry kinds", func(t *testing.T) {
 		if kinds[bootrecovery.KindJournal] == 0 || kinds[bootrecovery.KindReconcile] == 0 {
 			t.Fatalf("entry kinds = %v, want journal and reconcile entries", kinds)
+		}
+	})
+	t.Run("saves once their projects are settled", func(t *testing.T) {
+		for name, why := range settledBeforeSaves {
+			if place[name] == 0 || place[name] > place["project-promotions"] {
+				t.Errorf("%q runs at %d and the saves at %d: %s", name, place[name], place["project-promotions"], why)
+			}
 		}
 	})
 	t.Run("turn-launching recovery in the serve phase", func(t *testing.T) {

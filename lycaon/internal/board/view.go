@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,9 +34,6 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
-	}
-	if level == "" {
-		level = api.BoardDetailLevelCompact
 	}
 	snap := *snapshot
 	snap.DetailLevel = level
@@ -64,13 +62,13 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 		GeneratedAt:       now.UTC().Format(time.RFC3339),
 		NowLine:           packboard.FormatNowLine(now),
 	}
-	if level != api.BoardDetailLevelStatus {
+	if level.IsListsWorkers() {
 		view.Workers = attachWorkerReservations(packboard.NamedWorkersFromSnapshot(snap), packboard.ReservationsFromSnapshot(snap))
 		view.PromotePaths = packboard.PromotePathsFromSnapshot(snap)
 		view.ActiveWorkflowRun = snap.ActiveWorkflowRun
 	}
 	if level == api.BoardDetailLevelForensic && len(tasks) > 0 {
-		forensic := append([]api.WorkerTask(nil), tasks...)
+		forensic := workerresults.PublicTasks(tasks)
 		for i := range forensic {
 			forensic[i].WorkspaceRoot = "" // pack_board omits the absolute branch root
 		}
@@ -86,7 +84,8 @@ func maxCharsForLevel(level api.BoardDetailLevel) int {
 	switch level {
 	case api.BoardDetailLevelFull:
 		return api.MaxBoardDetailChars
-	default:
+	case api.BoardDetailLevelStatus, api.BoardDetailLevelCompact, api.BoardDetailLevelForensic:
 		return api.MaxBoardCompactChars
 	}
+	return api.MaxBoardCompactChars
 }

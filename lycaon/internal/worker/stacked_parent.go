@@ -46,22 +46,25 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	if !base.EffectiveScope().IsWrite() {
 		return "", fmt.Errorf("base overlay %q has no complete branch", baseID)
 	}
-	if overlay := strings.TrimSpace(base.WorkspaceOverlayPath); overlay != "" {
-		if publisher == nil {
-			return "", fmt.Errorf("base overlay %q has no checkpoint store", baseID)
-		}
-		// The parent's result is its delta over its own parent, so that link joins the chain.
-		grandparent, err := stackedParentCheckpoint(ctx, base, roots, lookup, publisher)
-		if err != nil {
-			return "", err
-		}
-		return publisher.PublishSealedOverlayCheckpoint(ctx, workspace.SealedOverlay{
-			JobID: base.ID, ProjectID: base.ProjectID, BaselinePath: base.WorkspaceBaselinePath, OverlayPath: overlay, Roots: roots,
-			ParentCheckpointID: grandparent,
-		})
+	if base.WorkspaceOverlayPath != "" {
+		return publishCapture(ctx, base, roots, lookup, publisher)
 	}
 	if _, checkpointID, published := workspace.BranchCheckpoint(base.WorkspaceRoot); published {
 		return checkpointID, nil
 	}
 	return "", fmt.Errorf("base overlay %q has no published result to stack on", baseID)
+}
+
+func publishCapture(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
+	if publisher == nil {
+		return "", fmt.Errorf("worker %q has no checkpoint store", task.ID)
+	}
+	parent, err := stackedParentCheckpoint(ctx, task, roots, lookup, publisher)
+	if err != nil {
+		return "", err
+	}
+	return publisher.PublishSealedOverlayCheckpoint(ctx, workspace.SealedOverlay{
+		JobID: task.ID, ProjectID: task.ProjectID, BaselinePath: task.WorkspaceBaselinePath,
+		OverlayPath: task.WorkspaceOverlayPath, Roots: roots, ParentCheckpointID: parent,
+	})
 }

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -24,6 +23,11 @@ type SealedOverlay struct {
 	Roots        []projectroot.RootRef
 	// ParentCheckpointID names the checkpoint this worker was itself stacked on, if any.
 	ParentCheckpointID string
+}
+
+// SealedCheckpointID names the publication of an immutable overlay.
+func SealedCheckpointID(overlayPath string) string {
+	return "sealed-" + filepath.Base(overlayPath)
 }
 
 // CheckpointCoordinator returns the recovery coordinator this Manager's checkpoints live under.
@@ -44,8 +48,11 @@ func (m *Manager) PublishSealedOverlayCheckpoint(ctx context.Context, sealed Sea
 		return "", err
 	}
 	store := services.recovery.CheckpointStore()
-	checkpointID := "sealed-" + filepath.Base(sealed.OverlayPath)
-	if _, err := store.LoadManifest(checkpointID); err == nil {
+	checkpointID := SealedCheckpointID(sealed.OverlayPath)
+	if existing, err := store.LoadManifest(checkpointID); err == nil {
+		if existing.TaskID != sealed.JobID || existing.ProjectID != sealed.ProjectID {
+			return "", checkpoint.ErrInvalidManifest
+		}
 		return checkpointID, nil
 	} else if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 		return "", err
@@ -99,7 +106,13 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 	entry.Base = layeredfs.BaseCapture{Path: path, Layer: layeredfs.LayerTrunk, Kind: layeredfs.EntryAbsent}
 	if change.BaseExists {
 		mode := fs.FileMode(change.Base.Mode)
-		entry.Base.Kind, entry.Base.Mode, entry.Base.Size = sealedEntryKind(mode), mode, change.Base.Size
+		entry.Base.Kind, entry.Base.Mode, entry.Base.Size = layeredfs.KindFromMode(mode), mode, change.Base.Size
+		if entry.Base.Kind == "" || entry.Base.Kind.IsSpecial() {
+			return entry, fmt.Errorf("unsupported sealed base mode %v at %q", mode, change.Rel)
+		}
+		if mode.IsDir() {
+			entry.Base.Mode = 0
+		}
 		entry.Base.LinkTarget = change.Base.LinkTarget
 		if entry.Base.Kind == layeredfs.EntryRegular {
 			if change.Base.Opaque {
@@ -119,7 +132,11 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 		return entry, nil
 	}
 	mode := fs.FileMode(change.Final.Mode)
-	entry.Kind = sealedEntryKind(mode)
+	entry.Kind = layeredfs.KindFromMode(mode)
+	entry.DirectoryReplaced = layeredfs.ReplacesDirectory(entry.Base.Kind, entry.Kind)
+	if entry.Kind == "" || entry.Kind.IsSpecial() {
+		return entry, fmt.Errorf("unsupported sealed mode %v at %q", mode, change.Rel)
+	}
 	entry.Final = layeredfs.ChangeFinalAttr{Mode: mode, Size: change.Final.Size, LinkTarget: change.Final.LinkTarget}
 	if entry.Kind == layeredfs.EntryRegular {
 		body, err := change.Body(change.Final.SHA256)
@@ -131,13 +148,6 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 		}
 	}
 	return entry, nil
-}
-
-func sealedEntryKind(mode fs.FileMode) layeredfs.EntryKind {
-	if mode&fs.ModeSymlink != 0 {
-		return layeredfs.EntrySymlink
-	}
-	return layeredfs.EntryRegular
 }
 
 func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.QualifiedPath) (bool, error) {
@@ -156,68 +166,25 @@ func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.Quali
 	return false, nil
 }
 
-func openBranchParentLayers(ctx context.Context, services *layeredServices, branchRoot string, meta JobMeta, jobID string) ([]layeredfs.ParentLayer, []string, error) {
-	parentIDs := append([]string(nil), meta.ParentCheckpointIDs...)
-	if len(parentIDs) == 0 && services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			parentIDs = append([]string(nil), j.ParentCheckpointIDs...)
-		}
+type parentCheckpointReader interface {
+	WorkerParents(context.Context, string, []string) (recovery.StackedParents, error)
+}
+
+// The folder record can contradict the claim but cannot create one.
+func (meta JobMeta) checkedParents(ctx context.Context, root string, reader parentCheckpointReader) (recovery.StackedParents, error) {
+	return reader.WorkerParents(ctx, BranchName(root), meta.ParentCheckpointIDs)
+}
+
+func (meta JobMeta) surveyParents(ctx context.Context, stateRoot, root string, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
+	if storage != nil {
+		return meta.checkedParents(ctx, root, storage)
 	}
-	if len(parentIDs) == 0 {
-		return nil, nil, nil
+	if len(meta.ParentCheckpointIDs) == 0 {
+		return recovery.StackedParents{}, nil
 	}
-	if services != nil {
-		layers, _, err := services.recovery.OpenCheckpointChainLayers(ctx, parentIDs)
-		return layers, parentIDs, err
-	}
-	storeDir := branchCheckpointStoreDir(branchRoot, meta, parentIDs[0])
-	if storeDir == "" {
-		return nil, parentIDs, nil
-	}
-	store, err := checkpoint.NewStore(storeDir)
+	store, _, err := meta.OpenPublication(stateRoot, meta.ParentCheckpointIDs[0])
 	if err != nil {
-		return nil, parentIDs, err
+		return recovery.StackedParents{}, fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 	}
-	layers, err := openStoreParentChain(ctx, store, parentIDs)
-	return layers, parentIDs, err
-}
-
-func recoveredParentCheckpointIDs(services *layeredServices, branchRoot, jobID string) []string {
-	if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot)); err == nil && len(meta.ParentCheckpointIDs) > 0 {
-		return append([]string(nil), meta.ParentCheckpointIDs...)
-	}
-	if services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			return append([]string(nil), j.ParentCheckpointIDs...)
-		}
-	}
-	return nil
-}
-
-func openStoreParentChain(ctx context.Context, store *checkpoint.Store, ids []string) ([]layeredfs.ParentLayer, error) {
-	seen := make(map[string]bool)
-	var layers []layeredfs.ParentLayer
-	var walk func([]string) error
-	walk = func(cids []string) error {
-		for _, id := range cids {
-			if id == "" || seen[id] {
-				continue
-			}
-			seen[id] = true
-			m, err := store.LoadManifest(id)
-			if err != nil {
-				return err
-			}
-			pl, err := checkpoint.NewCheckpointParentLayer(store, m)
-			if err != nil {
-				return err
-			}
-			layers = append(layers, pl)
-			if err := walk(m.ParentCheckpoints); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return layers, walk(ids)
+	return recovery.ReadWorkerParents(ctx, store, BranchName(root), meta.ParentCheckpointIDs)
 }

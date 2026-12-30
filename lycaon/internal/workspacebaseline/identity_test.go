@@ -94,19 +94,13 @@ func TestReaderReadsLegacyDisplayManifest(t *testing.T) {
 
 	// Rebuild the same manifest in the legacy display-keyed shape.
 	legacyPath := filepath.Join(root, "manifests", "legacy.db")
-	database, err := sql.Open("sqlite", legacyPath)
-	testutil.FailErr(t, "open legacy fixture", err)
-	_, err = database.ExecContext(t.Context(), `CREATE TABLE manifest(version INTEGER PRIMARY KEY CHECK(version=1)) STRICT;
- CREATE TABLE files(path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, sha256 TEXT NOT NULL, opaque INTEGER NOT NULL, mode INTEGER NOT NULL, link_target TEXT NOT NULL, deleted INTEGER NOT NULL) STRICT, WITHOUT ROWID;
- INSERT INTO manifest VALUES(1);`)
-	testutil.FailErr(t, "create legacy fixture", err)
+	var rows []workspacebaseline.Entry
 	err = current.EachIdentity(t.Context(), roots, func(entry workspacebaseline.Entry) error {
-		_, err := database.ExecContext(t.Context(), "INSERT INTO files(path,size,mtime_ns,sha256,opaque,mode,link_target,deleted) VALUES (?,?,?,?,?,?,?,?)",
-			entry.Path, entry.File.Size, entry.File.MtimeNano, entry.File.SHA256, entry.File.Opaque, entry.File.Mode, entry.File.LinkTarget, entry.File.Deleted)
-		return err
+		rows = append(rows, entry)
+		return nil
 	})
-	testutil.FailErr(t, "fill legacy fixture", err)
-	testutil.FailErr(t, "close legacy fixture", database.Close())
+	testutil.FailErr(t, "read current", err)
+	writeLegacyManifest(t, legacyPath, rows)
 
 	legacy, err := workspacebaseline.Open(t.Context(), legacyPath, workspacebaseline.ContentStore(legacyPath))
 	testutil.FailErr(t, "open legacy", err)
@@ -198,4 +192,20 @@ func TestOverlayCaptureCarriesRootIdentity(t *testing.T) {
 	if deleted, ok := seen["p/only.txt"]; !ok || !deleted {
 		t.Fatalf("primary removal deleted=%v present=%v", deleted, ok)
 	}
+}
+
+func writeLegacyManifest(t *testing.T, legacyPath string, rows []workspacebaseline.Entry) {
+	t.Helper()
+	database, err := sql.Open("sqlite", legacyPath)
+	testutil.FailErr(t, "open legacy fixture", err)
+	_, err = database.ExecContext(t.Context(), `CREATE TABLE manifest(version INTEGER PRIMARY KEY CHECK(version=1)) STRICT;
+ CREATE TABLE files(path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, sha256 TEXT NOT NULL, opaque INTEGER NOT NULL, mode INTEGER NOT NULL, link_target TEXT NOT NULL, deleted INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+ INSERT INTO manifest VALUES(1);`)
+	testutil.FailErr(t, "create legacy fixture", err)
+	for _, entry := range rows {
+		_, err := database.ExecContext(t.Context(), "INSERT INTO files(path,size,mtime_ns,sha256,opaque,mode,link_target,deleted) VALUES (?,?,?,?,?,?,?,?)",
+			entry.Path, entry.File.Size, entry.File.MtimeNano, entry.File.SHA256, entry.File.Opaque, entry.File.Mode, entry.File.LinkTarget, entry.File.Deleted)
+		testutil.FailErr(t, "write legacy entry", err)
+	}
+	testutil.FailErr(t, "close legacy fixture", database.Close())
 }

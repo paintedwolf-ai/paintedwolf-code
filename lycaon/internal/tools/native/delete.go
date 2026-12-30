@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -18,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // removedText is the text a regular file holds just before its removal, for
@@ -40,54 +41,22 @@ type DeleteTool struct {
 	Boundary *sandbox.Boundary
 }
 
-func (t *DeleteTool) Name() string { return "delete" }
-
-type deleteResponse struct {
-	Deleted []string `json:"deleted"`
-}
-
 // DeleteInput is one complete delete operation. Recursive removes each tree
 // as one reviewed, recoverable operation. A tree exceeding the history
 // owner's recovery byte quota requires explicit permanent-removal review. Force skips operands that do not exist.
 type DeleteInput struct {
-	Memory    *toolcontract.ProgramMemory `json:"-"`
-	Paths     []string
-	FilesOnly bool
-	Recursive bool
-	Force     bool
+	Memory          *toolcontract.ProgramMemory `json:"-"`
+	Paths           []string
+	FilesOnly       bool
+	DirectoriesOnly bool
+	Recursive       bool
+	Force           bool
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
 // already removed when a later one fails.
 type DeleteResult struct {
 	Deleted []string
-}
-
-func (t *DeleteTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	paths, err := parseDeletePaths(args)
-	if err != nil {
-		return "", err
-	}
-	filesOnly, _ := args["files_only"].(bool)
-	result, err := t.Delete(ctx, DeleteInput{Paths: paths, FilesOnly: filesOnly}, tctx)
-	resp := deleteResponse(result)
-	if resp.Deleted == nil {
-		resp.Deleted = []string{}
-	}
-	if err != nil {
-		if len(resp.Deleted) > 0 {
-			return interruptedMutationBatch(resp, err)
-		}
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // Delete performs the complete removal under scope, review and recovery.
@@ -123,6 +92,9 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			}
 			return result, fmt.Errorf("delete %s: %w", path, err)
 		}
+		if in.DirectoriesOnly && !info.IsDir() {
+			return result, syscall.ENOTDIR
+		}
 		if info.IsDir() {
 			if in.FilesOnly {
 				return result, &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
@@ -137,7 +109,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				}
 			}
 			if in.Recursive {
-				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, nil, true)
+				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, true)
 				if inspectErr != nil {
 					return result, inspectErr
 				}
@@ -147,20 +119,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				} else if resolved.ScopeRel != "" {
 					displayPath = filepath.ToSlash(resolved.ScopeRel)
 				}
-				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
-					if len(summary.policyTargets) == 0 {
-						return nil, nil
-					}
-					reviewed := make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
-					for _, target := range summary.policyTargets {
-						item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
-						if err != nil {
-							return nil, err
-						}
-						reviewed = append(reviewed, item)
-					}
-					return reviewed, nil
-				}); err != nil {
+				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory); err != nil {
 					return result, fmt.Errorf("delete %s: %w", relSlash, err)
 				}
 				result.Deleted = append(result.Deleted, summary.deleted...)
@@ -170,7 +129,14 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			}
 		}
 		removed := removedText(ctx, tctx, resolved, info)
-		if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
+		target := resolvedMutationTarget(resolved)
+		kind := fseffect.RemoveFile
+		if info.IsDir() {
+			kind = fseffect.RemoveFolder
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			kind = fseffect.RemoveLink
+		}
+		if err := removeAgentPath(ctx, tctx, target, kind, "", in.Memory, nil); err != nil {
 			return result, fmt.Errorf("delete %s: %w", relSlash, err)
 		}
 		if removed != nil {
@@ -183,13 +149,25 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 }
 
 type deleteTreeSummary struct {
-	files         int64
+	identity      string
 	bytes         int64
 	policyTargets []projectpaths.Resolved
 	deleted       []string
 }
 
-func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, reviewPolicy func(projectpaths.Resolved) error, recordDeleted bool) (deleteTreeSummary, error) {
+func (s deleteTreeSummary) review(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory) ([]sourceeffect.ReviewedFile, error) {
+	var reviewed []sourceeffect.ReviewedFile
+	for _, target := range s.policyTargets {
+		item, err := reviewAgentTreePolicyRemoval(ctx, tc, target, memory)
+		if err != nil {
+			return nil, err
+		}
+		reviewed = append(reviewed, item)
+	}
+	return reviewed, nil
+}
+
+func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, recordDeleted bool) (deleteTreeSummary, error) {
 	var summary deleteTreeSummary
 	checkPins := len(tctx.Turn.TurnWritePinGlobs) > 0
 	classifyPolicy := confine.AgentPolicyClassifier(tools.ConfineRootsForAction(tctx)...)
@@ -213,15 +191,10 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 			}
 			if policy {
 				summary.policyTargets = append(summary.policyTargets, target)
-				if reviewPolicy != nil {
-					if err := reviewPolicy(target); err != nil {
-						return err
-					}
-				}
 			}
 		}
 		if !info.IsDir() {
-			summary.files++
+
 			if info.Mode().IsRegular() {
 				summary.bytes += info.Size()
 			}
@@ -240,7 +213,12 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 			return nil
 		}
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", visit, after, memory)
+	opened := func(dir *os.File) error {
+		identity, err := fspath.FileIdentity(dir)
+		summary.identity = identity
+		return err
+	}
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, visit, after, memory)
 	return summary, err
 }
 

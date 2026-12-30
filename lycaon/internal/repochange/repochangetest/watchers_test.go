@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -93,5 +94,31 @@ func TestControlledStreamsIsolateDeliveryAndBarrierByRoot(t *testing.T) {
 	}
 	if !repochange.EpochCurrent(quiet, quietEpoch) || repochange.EpochCurrent(delayed, delayedEpoch) {
 		t.Fatal("only the notified root should advance its epoch")
+	}
+}
+
+func TestWatchRegistrationAtCapacity(t *testing.T) {
+	root := t.TempDir()
+	t.Run("refused", func(t *testing.T) {
+		controller := descriptors.Process()
+		for slots := controller.Snapshot().Capacity; slots > 0; slots /= 2 {
+			for {
+				lease, ok := controller.TryAcquire(descriptors.Watch, slots)
+				if !ok {
+					break
+				}
+				t.Cleanup(lease.Release)
+			}
+		}
+		if controller.Snapshot().ByClass[descriptors.Watch] == 0 {
+			t.Fatal("no watch slots reserved")
+		}
+		if err := startWatch(t, root); err == nil || repochange.Coverage(root).Watching {
+			t.Fatalf("saturated registration: err=%v coverage=%+v", err, repochange.Coverage(root))
+		}
+	})
+	Watch(t, root)
+	if !repochange.Coverage(root).Complete {
+		t.Fatal("watch did not bind after capacity was released")
 	}
 }

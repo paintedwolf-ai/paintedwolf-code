@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS projects (
         -- codegen:StorageTier:start
         'hot', 'cold'
         -- codegen:StorageTier:end
-    ))
+    )),
+    source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -127,9 +128,14 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     )),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
-    last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    destination_identity TEXT NOT NULL DEFAULT '',
+    cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
+    recovery_code TEXT NOT NULL DEFAULT '' CHECK (recovery_code IN ('',
+        -- values:internal/project.PromotionRecoveryCode
+        'draft_changed', 'destination_not_empty', 'cleanup_failed', 'step_failed'
+    ))
 ) STRICT;
 
 -- Revision-pinned file briefing cache rows.
@@ -1335,6 +1341,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     -- When the run reached its terminal status; set exactly when it has one.
     completed_at TEXT,
     review_revision INTEGER NOT NULL DEFAULT 0 CHECK (review_revision >= 0),
+    -- Set by a pause that lets no worker start until the run goes on.
+    holds_workers INTEGER NOT NULL DEFAULT 0 CHECK (holds_workers IN (0, 1)),
     CHECK (
         (completed_at IS NOT NULL) = (status IN (
             -- codegen:WorkflowRunStatus.terminal:start
@@ -1531,7 +1539,8 @@ CREATE TABLE IF NOT EXISTS turns (
     -- When the turn last did durable work: its start, a checkpoint, or its
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
-    progressed_at TEXT NOT NULL
+    progressed_at TEXT NOT NULL,
+    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (-1, 0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created
@@ -2072,7 +2081,7 @@ CREATE TABLE IF NOT EXISTS invocation_program_nodes (
     column_number INTEGER NOT NULL CHECK (column_number > 0),
     state TEXT NOT NULL DEFAULT 'not_started' CHECK (state IN (
         -- codegen:InvocationProgramNodeState:start
-        'not_started', 'reached', 'untaken'
+        'not_started', 'reached'
         -- codegen:InvocationProgramNodeState:end
     )),
     PRIMARY KEY (program_id, node_id),
@@ -2348,7 +2357,14 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     cancel_requested_at TEXT,
     merge_claim_token TEXT,
     merge_heartbeat_at TEXT,
-    merge_lease_expires_at TEXT
+    merge_lease_expires_at TEXT,
+    -- What a held job waits for; '' exactly when the job is not held.
+    hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
+        -- values:internal/workerstate.HoldReason
+        'pause', 'decision'
+    )) CHECK ((hold_reason != '') = (status = 'held')),
+    -- Whether a read-only job requires its own isolated workspace view at claim.
+    isolated_workspace INTEGER NOT NULL DEFAULT 0 CHECK (isolated_workspace IN (0, 1))
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -2613,11 +2629,43 @@ CREATE TABLE IF NOT EXISTS security_full_passes (
     scanners_json TEXT NOT NULL CHECK (json_valid(scanners_json)),
     trigger TEXT NOT NULL,
     requested_at TEXT NOT NULL,
-    started_at TEXT NOT NULL DEFAULT ''
+    started_at TEXT NOT NULL DEFAULT '',
+    required_roots_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(required_roots_json)),
+    start_order INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
+    pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,
+    root_id TEXT NOT NULL,
+    incarnation TEXT NOT NULL DEFAULT '',
+    operation TEXT NOT NULL DEFAULT 'scan_totals_for_pass',
+    result_digest TEXT NOT NULL DEFAULT '',
+    inventory_revision TEXT NOT NULL DEFAULT '',
+    audience TEXT NOT NULL DEFAULT '',
+    complete INTEGER NOT NULL CHECK (complete IN (0, 1)),
+    withheld INTEGER NOT NULL DEFAULT 0 CHECK (withheld IN (0, 1)),
+    proof_digest TEXT NOT NULL DEFAULT '',
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (pass_id, root_id, audience)
+) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_security_full_passes_path
     ON security_full_passes(canonical_path, requested_at DESC, id DESC);
+
+-- Fixed folders of each full pass, guarded against malformed JSON. Passes
+-- stored without required_roots_json entries belong to their own canonical_path.
+CREATE VIEW IF NOT EXISTS security_full_pass_folders AS
+SELECT p.id AS pass_id, p.canonical_path AS canonical_path
+FROM security_full_passes AS p
+WHERE p.required_roots_json = '[]'
+UNION ALL
+SELECT p.id AS pass_id,
+       CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) AS canonical_path
+FROM security_full_passes AS p,
+     json_each(CASE WHEN json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array' THEN p.required_roots_json ELSE '[]' END) AS rr
+WHERE p.required_roots_json != '[]'
+  AND rr.type = 'object'
+  AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != '';
 
 -- Pending requesters inherit the scan bindings when the pass starts.
 CREATE TABLE IF NOT EXISTS full_pass_session_bindings (
@@ -2639,6 +2687,17 @@ CREATE TABLE IF NOT EXISTS full_pass_workflow_bindings (
 
 CREATE INDEX IF NOT EXISTS idx_full_pass_workflow_bindings_run
     ON full_pass_workflow_bindings(workflow_run_id, pass_id);
+
+CREATE TABLE IF NOT EXISTS full_pass_workflow_entry_bindings (
+    pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,
+    workflow_run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    workflow_entry_id INTEGER NOT NULL CHECK (workflow_entry_id > 0),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (pass_id, workflow_run_id, workflow_entry_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_full_pass_workflow_entry_bindings_entry
+    ON full_pass_workflow_entry_bindings(workflow_run_id, workflow_entry_id, pass_id);
 
 -- Run facts freeze execution inputs and outcomes.
 CREATE TABLE IF NOT EXISTS scan_run_facts (
@@ -4163,9 +4222,11 @@ CREATE TABLE IF NOT EXISTS source_effects (
     )),
     ordinal INTEGER NOT NULL,
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
-    created_ts TEXT NOT NULL
+    created_ts TEXT NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '',
+    change_class TEXT NOT NULL DEFAULT ''
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, epoch, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_file ON source_effects(file_id, ordinal DESC);
 CREATE INDEX IF NOT EXISTS idx_source_effects_operation ON source_effects(operation_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_session_lens ON source_effects(project_id, ordinal DESC, file_id);
@@ -4982,6 +5043,7 @@ CREATE TABLE IF NOT EXISTS scan_series (
     last_covered_snapshot_id TEXT NOT NULL DEFAULT '',
     last_covered_execution_fingerprint TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
+    owes_from_order INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (canonical_path, scanner_id)
 ) STRICT, WITHOUT ROWID;
 
@@ -5663,12 +5725,16 @@ CREATE TABLE worker_rounds (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     settled_at TEXT,
-    -- The checkpoint the round published at settlement; '' when it changed nothing.
-    checkpoint_id TEXT NOT NULL DEFAULT '',
+    checkpoint_id TEXT,
+    -- Null is unknown. An empty ID means the prepared base itself.
+    start_checkpoint_id TEXT,
+    -- Capture sole use at upgrade, before a second job can release its reference.
+    legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, ordinal),
-    CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
+    CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_holders IS NULL)),
+    CHECK (settled_at IS NULL OR (checkpoint_id IS NULL) != (legacy_folder_holders IS NULL)),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
     CHECK (instruction_first_seq IS NULL OR (instruction_first_seq > 0 AND instruction_last_seq >= instruction_first_seq))
 ) STRICT, WITHOUT ROWID;
@@ -5677,12 +5743,17 @@ CREATE UNIQUE INDEX idx_worker_rounds_one_unsettled ON worker_rounds(worker_id) 
 
 -- A round's job belongs to the worker's session and child session.
 CREATE TRIGGER worker_rounds_job_binding BEFORE INSERT ON worker_rounds
-WHEN NOT EXISTS (
+WHEN NEW.start_checkpoint_id IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM worker_jobs j JOIN workers w ON w.id = NEW.worker_id
     WHERE j.id = NEW.job_id AND j.parent_session_id = w.session_id
       AND (j.child_session_id IS NULL OR w.child_session_id IS NULL OR j.child_session_id = w.child_session_id)
 )
 BEGIN SELECT RAISE(ABORT, 'round job belongs to another worker'); END;
+CREATE TRIGGER worker_rounds_start_binding BEFORE UPDATE OF start_checkpoint_id ON worker_rounds
+WHEN OLD.start_checkpoint_id IS NOT NULL OR NEW.settled_at IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM worker_jobs j WHERE j.id = OLD.job_id AND COALESCE(j.workspace_relpath, '') = ''
+)
+BEGIN SELECT RAISE(ABORT, 'a round starts only at folder binding'); END;
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
@@ -6607,3 +6678,84 @@ CREATE TABLE worker_result_presentations (
     CHECK ((notice_id != '') != (lease_id != ''))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
+
+CREATE TABLE IF NOT EXISTS process_runs (
+    handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    incarnation TEXT NOT NULL CHECK (incarnation != ''),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/bgprocess.JobMode
+        'awaited', 'background'
+    )),
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT CHECK (outcome IN (
+        -- values:internal/processruns.Outcome
+        'succeeded', 'failed', 'canceled', 'lost'
+    )),
+    sub_state TEXT CHECK (sub_state IN (
+        -- values:internal/processruns.SubState
+        'exited', 'stopped', 'unavailable', 'lost'
+    )),
+    reason TEXT CHECK (reason != ''),
+    failure TEXT CHECK (failure != ''),
+    exit_code INTEGER,
+    signal TEXT CHECK (signal != ''),
+    refusals INTEGER CHECK (refusals >= 0),
+    PRIMARY KEY (handle, attempt),
+    CHECK ((outcome IS NULL) = (sub_state IS NULL)),
+    CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
+    -- Nobody saw a lost run end.
+    CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
+    CHECK (refusals IS NULL OR ended_at IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;
+
+-- A run whose pause holds its workers has no pending job: whatever makes a job
+-- ready meanwhile leaves it held for the pause.
+CREATE TRIGGER worker_jobs_held_by_pause_insert AFTER INSERT ON worker_jobs
+WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
+BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+CREATE TRIGGER worker_jobs_held_by_pause_update AFTER UPDATE OF status ON worker_jobs
+WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
+BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+-- Only a paused run holds its workers. Whatever ends the pause, the run going on
+-- or ending, lets them go in the same write.
+CREATE TRIGGER workflow_runs_release_workers AFTER UPDATE OF status, holds_workers ON workflow_runs
+WHEN NEW.holds_workers = 1 AND NEW.status != 'paused'
+BEGIN
+    UPDATE workflow_runs SET holds_workers = 0 WHERE id = NEW.id;
+    UPDATE worker_jobs SET status = 'pending', hold_reason = ''
+    WHERE workflow_run_id = NEW.id AND hold_reason = 'pause' AND cancel_requested_at IS NULL;
+END;
+
+CREATE VIEW worker_round_changes AS
+SELECT facts.*,
+       COALESCE(facts.changed, facts.awaiting_decision, 0) AS file_result
+FROM (
+    SELECT r.*, res.id AS result_id, d.change_state, d.accounted_at, d.shelve_reason,
+           CASE
+               WHEN r.settled_at IS NULL OR j.id IS NULL OR res.id IS NULL THEN NULL
+               WHEN r.checkpoint_id IS NOT NULL THEN
+                   r.checkpoint_id != ''
+               WHEN l.id IS NOT NULL AND (
+                   json_array_length(NULLIF(l.changed_paths_json, '')) > 0 OR
+                   json_array_length(NULLIF(l.deleted_paths_json, '')) > 0
+               ) THEN 1
+           END AS changed,
+           (r.settled_at IS NOT NULL AND j.id IS NOT NULL AND res.id IS NOT NULL AND (
+               d.change_state != '' OR j.merge_status IN (
+                   -- codegen:WorkerMergeStatus.in_flight:start
+                   'pending', 'applying', 'rebasing'
+                   -- codegen:WorkerMergeStatus.in_flight:end
+               )
+           )) AS awaiting_decision
+    FROM worker_rounds r
+    LEFT JOIN worker_jobs j ON j.id = r.job_id
+    LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+    LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+    LEFT JOIN landed_changes l ON l.id = d.landed_change_id AND l.worker_job_id = j.id
+) facts;

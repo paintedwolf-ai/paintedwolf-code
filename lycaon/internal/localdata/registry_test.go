@@ -383,7 +383,7 @@ func TestSessionScratchClearDefersToTheEngine(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(kept, []byte("x"), 0o600))
 
 	reclaimed := false
-	reg.SetSessionScratchReclaim(func(context.Context) error {
+	reg.SetSessionReclaim(func(context.Context) error {
 		reclaimed = true
 		return nil
 	})

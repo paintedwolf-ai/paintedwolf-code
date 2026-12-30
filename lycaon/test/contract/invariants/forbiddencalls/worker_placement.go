@@ -9,7 +9,8 @@ import (
 const placementDir = "internal/workerplacement"
 
 var workerPlacement = []invariants.Invariant{{
-	Name: "worker-placement-ownership",
+	Name:  "worker-placement-boundaries",
+	Claim: "Only the declared worker placement entry points may change its registry, open its folders or remove their contents.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(placementDir, "reserve"),
 		invariants.Func(placementDir, "forget"),
@@ -44,13 +45,13 @@ func checkPlacementOwnership(r *invariants.Run) {
 		{invariants.Identity{Pkg: "syscall", Name: "Rmdir"}, []string{"removeEmptyFolder"}},
 	})
 	checkPlacementCalls(r, "internal/workspace", []placementCall{
-		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, []string{"forgetPlacedBranch", "CopyTreeExact"}},
+		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, nil},
 		{invariants.Identity{Pkg: "os", Name: "OpenRoot"}, []string{
-			"visitBranchBases", "openBranchProject", "RefuseMountedBranch", "CopyTreeExact", "TreeSHA256", "OverlaySurveyReadDir",
+			"visitBranchBases", "openBranchProject", "RefuseMountedBranch", "removeBranchMetadata",
+			"PlanTreeExact", "CopyTreeExact", "FlushTree", "TreeSHA256", "OverlaySurveyReadDir",
 		}},
 		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"}, []string{
-			"Manager.createBranchSkeleton", "Manager.RebuildWorkerWorkspace", "Manager.settleEvictedMaterializedView",
-			"Manager.reopenMaterializedBranch", "removeEvictedTree", "reconcileOrphanMetaCandidate", "removeJobSandboxTreeAndMeta",
+			"Manager.reopenMaterializedBranch", "removeBranchMetadata",
 		}},
 		{invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/filelock", Name: "Open"}, nil},
 	})
@@ -63,7 +64,7 @@ func checkPlacementCalls(r *invariants.Run, dir string, rules []placementCall) {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				fn := f.EnclosingFunc(ref.Pos)
 				if fn == nil || !slices.Contains(rule.owners, invariants.FuncName(fn)) {
-					r.ReportAt(ref.Pos, "%s must be reached through %v", ref.Object, rule.owners)
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s must be reached through %v", ref.Object, rule.owners)
 					return
 				}
 				seen++

@@ -33,7 +33,7 @@ func validateSupervisorSpec(spec SupervisorSpec) error {
 	return nil
 }
 
-func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*RunResult, error) {
+func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf *workflowRunContext) (*RunResult, error) {
 	if o.workers == nil || o.agents == nil {
 		return nil, fmt.Errorf("orchestrator supervisor dependencies not configured")
 	}
@@ -71,6 +71,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 		phase:      "supervisor",
 		active:     true,
 	}
+	applyWorkflowContextToState(state, wf)
 	o.registerRun(runID, state)
 	defer func() {
 		o.mu.Lock()
@@ -93,47 +94,51 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	supervisorUnit := buildSupervisorUnit(supervisorProfileID, task)
-	units := make([]TopologyUnit, 1, len(workerProfileIDs)+1)
-	units[0] = supervisorUnit
-	for _, profileID := range workerProfileIDs {
-		units = append(units, buildSupervisorWorkerUnit(profileID, supervisorUnit.ID, task))
+	wfID, wfVer, workflowRunID := workflowFieldsFromState(wf)
+	phase := o.boundPhaseForSupervisor(ctx, state, workflowRunID)
+	supervisorUnit := buildSupervisorUnit(supervisorProfileID, task, phase)
+	keys := make([]string, 1, len(workerProfileIDs)+1)
+	keys[0] = supervisorWorkID
+	keys = append(keys, workerProfileIDs...)
+	batch := TopologyBatch{
+		SessionID:       sessionID,
+		ProjectID:       projectID,
+		WorkspacePath:   projectDir,
+		Task:            task,
+		Pattern:         TopologySupervisor,
+		Status:          TopologyBatchActive,
+		WorkflowID:      wfID,
+		WorkflowVersion: wfVer,
+		WorkflowRunID:   workflowRunID,
 	}
-	created, createdUnits, err := o.workers.CreateBatch(ctx, TopologyBatch{
-		SessionID:     sessionID,
-		ProjectID:     projectID,
-		WorkspacePath: projectDir,
-		Task:          task,
-		Pattern:       TopologySupervisor,
-		Status:        TopologyBatchActive,
-	}, units)
+	batchID, allUnitIDs, err := o.ensureWorkflowBatch(ctx, "", batch, keys, func(key string) TopologyUnit {
+		if key == supervisorWorkID {
+			return supervisorUnit
+		}
+		parentID := supervisorUnit.ID
+		if restoredParent := state.stageUnits[supervisorWorkID]; restoredParent != "" {
+			parentID = restoredParent
+		}
+		return buildSupervisorWorkerUnit(key, parentID, task, phase)
+	}, state)
 	if err != nil {
 		return nil, err
 	}
-	batchID := created.ID
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
-		return nil, err
-	}
-	supervisorUnitID := createdUnits[0].ID
-	state.stageUnits[supervisorWorkID] = supervisorUnitID
-	workerUnitIDs := make([]string, len(workerProfileIDs))
-	for i, profileID := range workerProfileIDs {
-		workerUnitIDs[i] = createdUnits[i+1].ID
-		state.stageUnits[profileID] = createdUnits[i+1].ID
-	}
+	supervisorUnitID := allUnitIDs[0]
+	workerUnitIDs := allUnitIDs[1:]
 
-	if _, err := o.workers.DispatchUnit(ctx, batchID, supervisorUnitID); err != nil {
+	if err := o.dispatchPendingUnit(ctx, batchID, supervisorUnitID, workflowRunID); err != nil {
 		return nil, err
 	}
 
 	switch strategy {
 	case TeamStrategyParallel:
-		if err := o.dispatchSupervisorWorkersParallel(ctx, batchID, workerUnitIDs); err != nil {
+		if err := o.dispatchSupervisorWorkersParallel(ctx, batchID, workerUnitIDs, workflowRunID); err != nil {
 			return nil, err
 		}
 	case TeamStrategySequential:
 		for _, unitID := range workerUnitIDs {
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				return nil, err
 			}
 		}
@@ -141,7 +146,6 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 		return nil, fmt.Errorf("unsupported supervisor strategy %q", strategy)
 	}
 
-	allUnitIDs := append([]string{supervisorUnitID}, workerUnitIDs...)
 	settled, err := o.settleUnits(ctx, batchID, allUnitIDs)
 	if err != nil {
 		return nil, err
@@ -174,6 +178,10 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 		})
 	}
 
+	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageSupervisor, finalOutput, settledWorkerIDs(settled), ""); err != nil {
+		return nil, err
+	}
+
 	return &RunResult{
 		RunID:        runID,
 		FinalOutput:  finalOutput,
@@ -182,23 +190,32 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 	}, nil
 }
 
-func buildSupervisorUnit(profileID, task string) TopologyUnit {
+func (o *OrchestratorImpl) boundPhaseForSupervisor(ctx context.Context, state *runState, workflowRunID string) string {
+	if phase := boundPhaseForStage(state, TopologyBindStageSupervisor); phase != "" {
+		return phase
+	}
+	return o.workflowPhase(ctx, workflowRunID)
+}
+
+func buildSupervisorUnit(profileID, task, phase string) TopologyUnit {
 	return TopologyUnit{
 		ID:        uuid.NewString(),
 		WorkID:    supervisorWorkID,
 		AgentType: profileID,
 		Prompt:    task,
+		Phase:     phase,
 		Status:    api.LegStatusPending,
 	}
 }
 
-func buildSupervisorWorkerUnit(profileID, supervisorUnitID, task string) TopologyUnit {
+func buildSupervisorWorkerUnit(profileID, supervisorUnitID, task, phase string) TopologyUnit {
 	return TopologyUnit{
 		ID:        uuid.NewString(),
 		WorkID:    profileID,
 		AgentType: profileID,
 		ParentID:  supervisorUnitID,
 		Prompt:    task,
+		Phase:     phase,
 		Status:    api.LegStatusPending,
 	}
 }
@@ -207,6 +224,7 @@ func (o *OrchestratorImpl) dispatchSupervisorWorkersParallel(
 	ctx context.Context,
 	batchID string,
 	unitIDs []string,
+	workflowRunID string,
 ) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(unitIDs))
@@ -222,7 +240,7 @@ func (o *OrchestratorImpl) dispatchSupervisorWorkersParallel(
 				observability.LogRecoveredPanic("orchestration.supervisor_unit", r, "unit_id", unitID)
 				errCh <- fmt.Errorf("unit %s panicked: %v", unitID, r)
 			}()
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				errCh <- err
 			}
 		}(unitID)

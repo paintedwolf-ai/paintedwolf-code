@@ -48,7 +48,7 @@ type MergeStore interface {
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
-	ClearWorkerWorkspace(ctx context.Context, jobID string) error
+	ReleaseDisposedBranch(ctx context.Context, jobID string, manager WorkerWorkspaceManager) error
 }
 
 type MergeStatusUpdate struct {
@@ -99,7 +99,6 @@ type MergeService struct {
 	Queue     MergeQueue
 	Branches  WorkerBranches
 	Store     MergeStore
-	Reports   ChangeReportDeps
 	Evidence  SourceEvidenceContext
 	Workspace WorkerWorkspaceManager
 	Reject    *guidance.StaticRejectFormatter
@@ -130,7 +129,6 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
 	err = s.refuseUnreadableResult(ctx, jobID, err)
-	s.nameOverlaps(ctx, &out)
 	return out, err
 }
 
@@ -179,7 +177,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 			"merge_status": string(task.MergeStatus),
 		})
 	}
-	lease, err := s.holdBranch(ctx, jobID)
+	lease, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -190,98 +188,81 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		AgentType: task.AgentType,
 	}
 	opts := promoteOutputOpts{Detail: detail}
-	checkpointID, err := promotionCheckpointID(task, nil)
+	checkpointID, err := promotionCheckpointID(ctx, task, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, paths, checkpointID)
+	roots := s.taskRootRefs(ctx, task)
+	entries, bound, err := s.inspectPromotePlan(ctx, task, roots, checkpointID)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	out.ChangedPaths = workercompletion.EntryPaths(entries)
+	mergePaths, scope, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, out.ChangedPaths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
 	out.Paths = mergePaths
 	out.SpillHostDir = s.hostDataDirFor(task)
-	out.SuggestedPaths = taskSuggestedPaths(task)
+	out.SuggestedPaths = workercompletion.SuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
-	entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID)
-	if entriesErr == nil {
-		attachOverlayChangedEntries(&out, entries, mergePaths)
+	attachOverlayChangedEntries(&out, entries, mergePaths)
+	var assessment PromoteAssessment
+	if bound != nil {
+		assessment, err = assessBoundCheckpointTask(ctx, s, sessionID, task, mergePaths, bound)
+	} else {
+		assessment, err = s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
 	}
-	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
 	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	s.registerReconcilePaths(sessionID, assessment)
-	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
-	if entriesErr != nil {
-		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Worker changes could not be inspected."}
-	} else {
-		s.attachSourceEvidence(ctx, task, &out, entries)
-	}
-	s.reviews.replace(jobID, assessment.checkpointPreview)
-	s.recordPromoteOutput(sessionID, jobID, &out)
+	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
+	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownFiles())
+	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
+	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil
 }
 
-func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, paths []string, checkpointID string) ([]string, error) {
-	roots := s.taskRootRefs(ctx, task)
-	changed, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
-	if err != nil {
-		return nil, err
-	}
-	mergePaths := normalizeMergePaths(ctx, paths, *task, roots, checkpointID)
+func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths, changed []string) ([]string, promoteScope, error) {
+	mergePaths := changed
 	if len(paths) > 0 {
-		validated, err := validatePromotePaths(task, roots, s.jobPromotePaths(ctx, task, checkpointID), mergePaths)
+		validated, err := validatePromotePaths(task, roots, changed, unionPromotePaths(paths))
 		if err != nil {
-			return nil, err
+			return nil, fileSelection, err
 		}
 		mergePaths = validated
 	}
 	if len(mergePaths) == 0 {
 		sample, _ := BoundRejectPathList(changed)
-		return nil, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
+		return nil, fileSelection, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
 	}
-	return mergePaths, nil
+	return mergePaths, scopeOfPaths(changed, mergePaths), nil
 }
 
-func (s *MergeService) overlayMessages(ctx context.Context, task *api.WorkerTask) []api.Message {
-	if s == nil || task == nil || s.Reports.Messages == nil {
-		return nil
-	}
-	childID := strings.TrimSpace(task.ChildSessionID)
-	if childID == "" {
-		return nil
-	}
-	msgs, err := s.Reports.Messages(ctx, childID)
-	if err != nil {
-		return nil
-	}
-	return msgs
-}
-
-func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry) {
+func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry, checkpointID string) {
 	if s == nil || out == nil || task == nil {
 		return
 	}
-	if s.Evidence.Workspaces == nil {
+	if s.Evidence.Workspaces == nil || s.Evidence.JobMessages == nil || s.Evidence.SourceRuns == nil || task.ChildSessionID == "" {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace observations are unavailable."}
 		return
 	}
+	messages, err := s.Evidence.JobMessages(ctx, task.ChildSessionID, task.ID)
 	var runs []workercompletion.WorkerInvocationReceipt
-	if s.Reports.SourceRuns != nil {
-		var err error
-		runs, err = s.Reports.SourceRuns(ctx, task.ChildSessionID)
-		if err != nil {
-			out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
-			return
-		}
+	if err == nil {
+		runs, err = s.Evidence.SourceRuns(ctx, task.ChildSessionID)
 	}
-	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), runs, s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	if err != nil {
+		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
+		return
+	}
+	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, messages, runs, s.Evidence.command(ctx, task), checkpointID)
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be summarized."}
 		return
@@ -334,13 +315,6 @@ func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {
 	return strings.TrimSpace(task.WorkspacePath)
 }
 
-func (s *MergeService) reports() ChangeReportDeps {
-	if s == nil {
-		return ChangeReportDeps{}
-	}
-	return s.Reports
-}
-
 func (s *MergeService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
@@ -348,31 +322,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 		formatter, refs = s.Reject, s.Names
 	}
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
-}
-
-func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(p string) {
-		if p == "" {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-	for _, p := range paths {
-		add(p)
-	}
-	if len(out) > 0 {
-		return out
-	}
-	for _, p := range session.OverlayWorkspaceChangedPaths(ctx, &task, roots, checkpointID) {
-		add(p)
-	}
-	return out
 }
 
 func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

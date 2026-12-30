@@ -253,6 +253,11 @@ components:
         context_usage:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerContextUsage
+        workspace_kind:
+          $ref: ./worker-workspace-kind.generated.yaml#/components/schemas/WorkerWorkspaceKind
+        scope:
+          x-go-pointer: true
+          $ref: worker.yaml#/components/schemas/TaskScope
         workspace_preparation:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkspacePreparation

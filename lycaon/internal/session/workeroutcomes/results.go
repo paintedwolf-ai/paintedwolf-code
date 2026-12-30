@@ -204,6 +204,9 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
 	}
+	if task.Result != nil {
+		out.ChangeReport = task.Result.ChangeReport
+	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
@@ -225,6 +228,7 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 		return string(api.WorkerSummaryStatusCanceled), err
 	}
 	task.Summary = result.Summary
+	task.ChangeReport = result.ChangeReport
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
 	task.Status = result.Status
 	task.HintCode = result.HintCode

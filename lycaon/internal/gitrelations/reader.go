@@ -1,0 +1,450 @@
+// Package gitrelations backs the root-database Git relations (git_commits,
+// git_commit_files, git_refs, git_status) from internal/gitrepo and
+// internal/gitstate for the actor's branch view.
+package gitrelations
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+)
+
+// Default work bounds for Git relation acquisition.
+const (
+	DefaultMaxCommits         = 50000
+	DefaultMaxCommitFilesWork = 2000
+	DefaultMaxCommitFileRows  = 50000
+	DefaultMaxRefs            = 50000
+	DefaultMaxStatusEntries   = 50000
+	DefaultMaxOutputBytes     = 16 << 20
+	defaultCommandTimeout     = 15 * time.Second
+)
+
+// ErrWorkBudget reports that a Git relation scan exceeded its work or output
+// budget. It wraps graph.ErrLimit so the SQL shell classifies it as
+// BudgetExceeded with a narrowing hint.
+var ErrWorkBudget = fmt.Errorf("git relation work budget exceeded: %w", graph.ErrLimit)
+
+// CommandRunner executes one hermetic read-only Git command in dir, streaming
+// stdout to dst while respecting ctx cancellation.
+type CommandRunner func(ctx context.Context, dir string, args []string, dst io.Writer) (exitCode int, err error)
+
+// Config configures one root's lazy Git relation reader.
+type Config struct {
+	RootID             string
+	RootDir            string
+	ViewUnavailable    bool
+	PathVisible        func(relPath string) bool
+	DraftPaths         func(ctx context.Context) (map[string]bool, error)
+	MaxCommits         int
+	MaxCommitFilesWork int
+	MaxCommitFileRows  int
+	MaxRefs            int
+	MaxStatusEntries   int
+	MaxOutputBytes     int64
+	RunGit             CommandRunner
+}
+
+// Reader serves git_commits, git_commit_files, git_refs, and git_status for one
+// root. Construction performs no filesystem or Git work; discovery and Git
+// execution occur only when a Git relation is read.
+type Reader struct {
+	cfg Config
+
+	mu         sync.Mutex
+	discovered bool
+	repoState  gitstate.RepoState
+	repo       gitrepo.Repo
+	subPrefix  string
+	statement  statementWork
+}
+
+// statementWork is what one SQL statement shares across its reads: the tip they
+// all answer from, and the work they have done together.
+type statementWork struct {
+	scope       *recordrelations.StatementScope
+	view        actorView
+	viewed      bool
+	commits     int
+	commitFiles int
+}
+
+// NewReader constructs a lazy Git relation reader for one root.
+func NewReader(cfg Config) *Reader {
+	if cfg.MaxCommits <= 0 {
+		cfg.MaxCommits = DefaultMaxCommits
+	}
+	if cfg.MaxCommitFilesWork <= 0 {
+		cfg.MaxCommitFilesWork = DefaultMaxCommitFilesWork
+	}
+	if cfg.MaxCommitFileRows <= 0 {
+		cfg.MaxCommitFileRows = DefaultMaxCommitFileRows
+	}
+	if cfg.MaxRefs <= 0 {
+		cfg.MaxRefs = DefaultMaxRefs
+	}
+	if cfg.MaxStatusEntries <= 0 {
+		cfg.MaxStatusEntries = DefaultMaxStatusEntries
+	}
+	if cfg.MaxOutputBytes <= 0 {
+		cfg.MaxOutputBytes = DefaultMaxOutputBytes
+	}
+	if cfg.RunGit == nil {
+		cfg.RunGit = runHermeticGit(cfg.MaxOutputBytes)
+	}
+	return &Reader{cfg: cfg}
+}
+
+// Bind wires all four Git relation readers onto r with per-read completeness.
+func (r *Reader) Bind(readers *recordrelations.Readers) {
+	if readers == nil {
+		return
+	}
+	readers.GitCommits = r.Commits
+	readers.GitCommitFiles = r.CommitFiles
+	readers.GitRefs = r.Refs
+	readers.GitStatus = r.Status
+}
+
+func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.discovered {
+		return r.repoState, r.repo, r.subPrefix
+	}
+	r.discovered = true
+	repo, ok := gitrepo.Discover(r.cfg.RootDir)
+	if !ok {
+		r.repoState = gitstate.RepoAbsent
+		return r.repoState, r.repo, ""
+	}
+	r.repo = repo
+	if repo.GitDir == "" || repo.CommonDir == "" {
+		r.repoState = gitstate.RepoUnreadable
+	} else {
+		r.repoState = gitstate.RepoPresent
+	}
+	canonRoot := gitrepo.CanonicalDir(r.cfg.RootDir)
+	if canonRoot != "" && repo.Root != "" && canonRoot != repo.Root {
+		if rel, err := filepath.Rel(repo.Root, canonRoot); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			r.subPrefix = filepath.ToSlash(rel)
+		}
+	}
+	return r.repoState, r.repo, r.subPrefix
+}
+
+func (r *Reader) matchesRootFilter(req recordrelations.Request) bool {
+	if v, ok := req.Equal["root_id"]; ok {
+		s, isStr := v.(string)
+		if !isStr || s != r.cfg.RootID {
+			return false
+		}
+	}
+	return true
+}
+
+// scoped gives a read made outside a statement a scope of its own.
+func scoped(ctx context.Context) context.Context {
+	if recordrelations.StatementScopeFrom(ctx) != nil {
+		return ctx
+	}
+	return recordrelations.WithStatementScope(ctx)
+}
+
+// inStatement runs use on the statement's shared work.
+func (r *Reader) inStatement(ctx context.Context, use func(*statementWork) error) error {
+	scope := recordrelations.StatementScopeFrom(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.statement.scope != scope {
+		r.statement = statementWork{scope: scope}
+	}
+	return use(&r.statement)
+}
+
+// chargeCommit counts one commit inspected on its own.
+func (r *Reader) chargeCommit(ctx context.Context) error {
+	return r.inStatement(ctx, func(w *statementWork) error {
+		w.commits++
+		if w.commits > r.cfg.MaxCommitFilesWork {
+			return ErrWorkBudget
+		}
+		return nil
+	})
+}
+
+// chargeCommitFiles counts rows one commit added.
+func (r *Reader) chargeCommitFiles(ctx context.Context, rows int) error {
+	return r.inStatement(ctx, func(w *statementWork) error {
+		w.commitFiles += rows
+		if w.commitFiles > r.cfg.MaxCommitFileRows {
+			return ErrWorkBudget
+		}
+		return nil
+	})
+}
+
+// unlisted reports paths left out because this host cannot name them.
+func (r *Reader) unlisted(gaps []recordrelations.Incomplete, count int64) []recordrelations.Incomplete {
+	if count == 0 {
+		return gaps
+	}
+	return append(gaps, recordrelations.Incomplete{
+		Reason: recordrelations.ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: count,
+	})
+}
+
+type actorView struct {
+	tipSHA     string
+	headRef    string // full ref name when attached (e.g. refs/heads/main)
+	detached   bool
+	unborn     bool
+	unreadable bool
+}
+
+// resolveView returns the actor's branch view, resolved once per statement so
+// that every relation the statement joins answers from one tip.
+func (r *Reader) resolveView(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) (actorView, error) {
+	var view actorView
+	err := r.inStatement(ctx, func(w *statementWork) error {
+		if !w.viewed {
+			resolved, err := r.readView(ctx, state, repo)
+			if err != nil {
+				return err
+			}
+			w.view, w.viewed = resolved, true
+		}
+		view = w.view
+		return nil
+	})
+	return view, err
+}
+
+// readView reads the branch view from Git, preserving cancellation, budget
+// stops, unborn branches, detached HEAD, and failures.
+func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) (actorView, error) {
+	var view actorView
+	if r.cfg.ViewUnavailable {
+		view.unreadable = true
+		return view, nil
+	}
+	if state != gitstate.RepoPresent {
+		view.unreadable = state == gitstate.RepoUnreadable
+		return view, nil
+	}
+
+	tip, headState, err := r.revParseVerify(ctx, repo.Root, "HEAD^{commit}")
+	if err != nil {
+		return view, err
+	}
+	switch headState {
+	case revParseFound:
+		if !isCanonicalHex(tip) {
+			view.unreadable = true
+			return view, nil
+		}
+	case revParseUnreadable:
+		view.unreadable = true
+		return view, nil
+	case revParseMissing:
+		// Unborn branch requires positive proof: HEAD is a symbolic ref whose
+		// target ref does not exist (show-ref --verify exits 1, not 128) and
+		// rev-parse --verify HEAD also exits 1. Any missing commit object or
+		// damaged ref file is reported as unreadable.
+		headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
+		if symErr != nil {
+			return view, symErr
+		}
+		if symState == symbolicRefAttached {
+			showState, showErr := r.showRefVerify(ctx, repo.Root, headRef)
+			if showErr != nil {
+				return view, showErr
+			}
+			_, rawHeadState, headErr := r.revParseVerify(ctx, repo.Root, "HEAD")
+			if headErr != nil {
+				return view, headErr
+			}
+			if showState == showRefMissing && rawHeadState == revParseMissing {
+				view.unborn = true
+				view.headRef = headRef
+				return view, nil
+			}
+		}
+		view.unreadable = true
+		return view, nil
+	}
+
+	headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
+	if symErr != nil {
+		return view, symErr
+	}
+	switch symState {
+	case symbolicRefAttached:
+		view.tipSHA = tip
+		view.headRef = headRef
+	case symbolicRefDetached:
+		view.tipSHA = tip
+		view.detached = true
+	default:
+		view.unreadable = true
+	}
+	return view, nil
+}
+
+// An ancestor is its own merge base with the tip. Comparing the returned
+// commit ID also excludes tags that Git would silently peel to an ancestor.
+func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA string) (reachable bool, unreadable bool, err error) {
+	if sha == tipSHA {
+		return true, false, nil
+	}
+	base, mbState, runErr := r.mergeBase(ctx, repoRoot, sha, tipSHA)
+	if runErr != nil {
+		return false, false, runErr
+	}
+	switch mbState {
+	case mergeBaseFound:
+		return base == sha, false, nil
+	case mergeBaseMissing:
+		return false, false, nil
+	case mergeBaseUnknownObject:
+		// Exit 128 can mean either that sha is absent or that Git could not
+		// read the tip or history objects. Ask Git whether it has sha as a
+		// commit; only a confirmed absence (exit 1) answers "not reachable".
+		_, existsState, existsErr := r.revParseVerify(ctx, repoRoot, sha+"^{commit}")
+		if existsErr != nil {
+			return false, false, existsErr
+		}
+		if existsState == revParseMissing {
+			return false, false, nil
+		}
+		return false, true, nil
+	default:
+		return false, true, nil
+	}
+}
+
+func (r *Reader) shallowGaps(state gitstate.RepoState, repo gitrepo.Repo) []recordrelations.Incomplete {
+	if state == gitstate.RepoUnreadable {
+		return r.unlisted(nil, 1)
+	}
+	for _, dir := range []string{repo.GitDir, repo.CommonDir} {
+		_, err := os.Stat(filepath.Join(dir, "shallow"))
+		if err == nil {
+			return []recordrelations.Incomplete{{
+				Reason:  recordrelations.ReasonShallowHistory,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			}}
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return r.unlisted(nil, 1)
+		}
+	}
+	return nil
+}
+
+// boundedBuffer enforces a hard byte cap during command acquisition and cancels
+// the child context immediately if a command tries to stream beyond limit.
+type boundedBuffer struct {
+	buf      bytes.Buffer
+	limit    int64
+	written  int64
+	exceeded bool
+	cancel   context.CancelFunc
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b.exceeded {
+		return 0, ErrWorkBudget
+	}
+	if room := b.limit - b.written; int64(len(p)) > room {
+		b.exceeded = true
+		_, _ = b.buf.Write(p[:room])
+		if b.cancel != nil {
+			b.cancel()
+		}
+		return 0, ErrWorkBudget
+	}
+	n, err := b.buf.Write(p)
+	b.written += int64(n)
+	return n, err
+}
+
+// runBounded returns the whole output of one Git command, or none of it.
+func (r *Reader) runBounded(ctx context.Context, dir string, args []string) ([]byte, int, error) {
+	out, code, err := r.runPrefix(ctx, dir, args)
+	if err != nil {
+		return nil, code, err
+	}
+	return out, code, nil
+}
+
+// runPrefix also returns what a command had written when it met a limit.
+func (r *Reader) runPrefix(ctx context.Context, dir string, args []string) ([]byte, int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, -1, err
+	}
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	dst := &boundedBuffer{limit: r.cfg.MaxOutputBytes, cancel: cancel}
+	code, err := r.cfg.RunGit(childCtx, dir, args, dst)
+	switch {
+	case ctx.Err() != nil && (err != nil || dst.exceeded):
+		return nil, -1, ctx.Err()
+	case dst.exceeded || errors.Is(err, ErrWorkBudget):
+		return dst.buf.Bytes(), -1, ErrWorkBudget
+	case err != nil:
+		return dst.buf.Bytes(), code, err
+	}
+	return dst.buf.Bytes(), code, nil
+}
+
+func runHermeticGit(maxOutput int64) CommandRunner {
+	return func(ctx context.Context, dir string, args []string, dst io.Writer) (int, error) {
+		ctx = gitexec.WithHostPurpose(ctx, "git_relations")
+		opts := gitexec.Opts{
+			Profile: gitexec.ProfileHermetic,
+			Offline: true,
+			Timeout: defaultCommandTimeout,
+			// Room for messages, so the reader's own bound decides.
+			MaxOutput:   maxOutput + 64<<10,
+			ExtraConfig: []string{"color.ui=false", "core.quotePath=false", gitstate.StatusRenameLimit},
+		}
+		_, code, err := gitexec.RunTo(ctx, dir, args, opts, dst)
+		return code, err
+	}
+}
+
+func isCanonicalHex(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isFatalError(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, ErrWorkBudget) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
+}

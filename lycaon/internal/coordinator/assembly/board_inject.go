@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -42,8 +43,8 @@ type BoardEngine struct {
 	omitDelegation     func() bool
 	includeScanLegend  func() bool
 	promotePathOverlay func(sessionID string) []api.WorkerPromoteJobPathStatus
-	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	activeReservations func(sessionID string) []api.BoardReservationEntry
+	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
+	activeReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
 	now                func() time.Time
 }
@@ -88,14 +89,14 @@ func (b *BoardEngine) SetPromotePathOverlay(fn func(sessionID string) []api.Work
 	b.promotePathOverlay = fn
 }
 
-func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan) {
+func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)) {
 	if b == nil {
 		return
 	}
 	b.overlayMergePlan = fn
 }
 
-func (b *BoardEngine) SetActiveReservations(fn func(sessionID string) []api.BoardReservationEntry) {
+func (b *BoardEngine) SetActiveReservations(fn func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)) {
 	if b == nil {
 		return
 	}
@@ -166,10 +167,13 @@ func (b *BoardEngine) PrependBoardIfChanged(
 		return "", false
 	}
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
+		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
+			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
+			return "", false
+		}
 	}
 	if b.activeReservations != nil {
-		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
 	}
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
@@ -246,10 +250,13 @@ func (b *BoardEngine) WorkerBoard(
 		return "", false
 	}
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
+		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
+			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
+			return "", false
+		}
 	}
 	if b.activeReservations != nil {
-		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
 	}
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
@@ -339,10 +346,13 @@ func (b *BoardEngine) BoardWillForceInject(ctx context.Context, sess *api.Sessio
 		return false
 	}
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
+		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
+			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
+			return false
+		}
 	}
 	if b.activeReservations != nil {
-		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
 	}
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)

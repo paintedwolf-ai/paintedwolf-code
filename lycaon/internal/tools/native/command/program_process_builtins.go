@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
@@ -177,10 +178,10 @@ type procCandidate struct {
 	parents map[int]int
 }
 
-func processPattern(command string, bound commandprogram.BoundArgv) (*regexp.Regexp, error) {
+func processPattern(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (*regexp.Regexp, error) {
 	operands := bound.Operands().Values()
 	if len(operands) != 1 || operands[0] == "" {
-		return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": command, "reason": "requires one pattern operand"})
+		return nil, projectpaths.RefuseArguments(spec.Name, spec.Argv)
 	}
 	expr := operands[0]
 	if len(bound.Options("-x")) > 0 {
@@ -188,7 +189,7 @@ func processPattern(command string, bound commandprogram.BoundArgv) (*regexp.Reg
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": command, "pattern": operands[0], "word": operands[0], "reason": err.Error()})
+		return nil, projectpaths.RefuseOperandEarly(spec.Name, spec.Argv, operands[0], "a valid pattern ("+err.Error()+")")
 	}
 	return re, nil
 }
@@ -281,7 +282,7 @@ func matchProcessCandidates(ctx context.Context, jobs *SessionJobs, re *regexp.R
 
 func pgrepOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
 	return preparedHostBuiltin(spec, func(_ commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		pattern, err := processPattern(spec.Name, bound)
+		pattern, err := processPattern(spec, bound)
 		if err != nil {
 			return nil, err
 		}
@@ -330,7 +331,7 @@ func pgrepOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 
 func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
 	return preparedHostBuiltin(spec, func(_ commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		pattern, err := processPattern(spec.Name, bound)
+		pattern, err := processPattern(spec, bound)
 		if err != nil {
 			return nil, err
 		}
@@ -355,9 +356,9 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 			if len(matches) == 0 {
 				return readResult(1), nil
 			}
-			_, name, err := jobSignal(signal)
-			if err != nil {
-				return refusedResult(policycode.CommandOperandInvalid), err
+			_, name, ok := jobSignal(signal)
+			if !ok {
+				return refusedResult(policycode.CommandOperandInvalid), refuseSignal(spec.Name, spec.Argv, signal)
 			}
 			// Jobs first: stopping one ends its descendants, which then need no
 			// signal of their own.

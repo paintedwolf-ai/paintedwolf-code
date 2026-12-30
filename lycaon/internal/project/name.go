@@ -140,7 +140,7 @@ func (r *SQLRegistry) UpdateNameIfUnset(ctx context.Context, id, name string) (b
 	if n == 0 {
 		return false, nil
 	}
-	after, err := loadProject(ctx, r.queries.WithTx(tx), id)
+	after, err := r.loadProject(ctx, r.queries.WithTx(tx), id)
 	if err != nil {
 		return false, err
 	}
@@ -199,7 +199,7 @@ func (r *SQLRegistry) TouchLastOpened(ctx context.Context, id string) (bool, err
 }
 
 func (r *SQLRegistry) enqueueProjectTouch(ctx context.Context, tx *sql.Tx, id string) error {
-	after, err := loadProject(ctx, r.queries.WithTx(tx), id)
+	after, err := r.loadProject(ctx, r.queries.WithTx(tx), id)
 	if err != nil {
 		return err
 	}

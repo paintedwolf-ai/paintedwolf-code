@@ -31,7 +31,7 @@ func TestNewProviderForEntryDispatch(t *testing.T) {
 		{"together profile discovery", "together", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleReasoningToggle},
 		{"gemini native discovery", "gemini", "*openaicompat.Provider", providerprofile.DiscoveryGemini, modelinfo.ThinkStyleEffortLevels},
 		{"openrouter profile discovery", "openrouter", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleReasoningObject},
-		{"cloudflare workers ai catalog", "cloudflare-workers-ai", "*openaicompat.CloudflareProvider", providerprofile.DiscoveryCloudflareWorkersAI, modelinfo.ThinkStyleEffortLevels},
+		{"cloudflare workers ai catalog", "cloudflare-workers-ai", "*openaicompat.Provider", providerprofile.DiscoveryCloudflareWorkersAI, modelinfo.ThinkStyleEffortLevels},
 		{"scaleway generative apis", "scaleway", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleEffortLevels},
 		{"mistral profile discovery", "mistral", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleEffortLevels},
 		{"lmstudio native discovery", "lmstudio", "*openaicompat.Provider", providerprofile.DiscoveryLMStudio, modelinfo.ThinkStyleEffortLevels},
@@ -63,7 +63,7 @@ func TestNewProviderForEntryDispatch(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewRegistry: %v", err)
 			}
-			p, err := newProviderForEntry(context.Background(), entry, "key", reg.providerRetryPolicy(entry), reg.cloudflareUsage, reg.discoveryClient, nil)
+			p, err := newProviderForEntry(context.Background(), entry, "key", reg.providerRetryPolicy(entry), nil)
 			if err != nil {
 				t.Fatalf("newProviderForEntry: %v", err)
 			}
@@ -109,8 +109,6 @@ func providerTypeName(p modelcall.Provider) string {
 		return "*bedrock.Provider"
 	case *vertexexpressprovider.Provider:
 		return "*vertexexpress.Provider"
-	case *openaicompat.CloudflareProvider:
-		return "*openaicompat.CloudflareProvider"
 	default:
 		return "unknown"
 	}

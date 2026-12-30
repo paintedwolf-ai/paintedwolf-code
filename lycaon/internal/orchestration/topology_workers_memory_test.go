@@ -56,8 +56,31 @@ func (m *MemoryTopologyWorkers) CreateBatch(
 		}
 		copied[i] = u
 	}
-	m.batches[stored.ID] = &stored
-	m.units[stored.ID] = copied
+	if existing, ok := m.batches[stored.ID]; ok {
+		m.units[stored.ID] = append(m.units[stored.ID], copied...)
+		if stored.WorkspacePath != "" {
+			existing.WorkspacePath = stored.WorkspacePath
+		}
+		if stored.WorkspaceMode != "" {
+			existing.WorkspaceMode = stored.WorkspaceMode
+		}
+		if stored.Task != "" {
+			existing.Task = stored.Task
+		}
+		if stored.Pattern != "" {
+			existing.Pattern = stored.Pattern
+		}
+		if stored.WorkflowID != "" {
+			existing.WorkflowID = stored.WorkflowID
+		}
+		if stored.WorkflowVersion != "" {
+			existing.WorkflowVersion = stored.WorkflowVersion
+		}
+		stored = *existing
+	} else {
+		m.batches[stored.ID] = &stored
+		m.units[stored.ID] = copied
+	}
 	if s := strings.TrimSpace(stored.SessionID); s != "" {
 		m.bySession[s] = stored.ID
 	}
@@ -143,12 +166,8 @@ func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitI
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, ok := m.batches[strings.TrimSpace(batchID)]
-	if !ok {
+	if _, ok := m.batches[strings.TrimSpace(batchID)]; !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
-	}
-	if b.Status == TopologyBatchAborted {
-		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
 	}
 	list := m.units[batchID]
 	for i := range list {
@@ -173,8 +192,7 @@ func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitI
 func (m *MemoryTopologyWorkers) SettleUnit(batchID, unitID string, result api.WorkerResult) (*TopologyUnit, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, ok := m.batches[strings.TrimSpace(batchID)]
-	if !ok {
+	if _, ok := m.batches[strings.TrimSpace(batchID)]; !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
 	list := m.units[batchID]
@@ -182,7 +200,7 @@ func (m *MemoryTopologyWorkers) SettleUnit(batchID, unitID string, result api.Wo
 		if list[i].ID != unitID {
 			continue
 		}
-		if b.Status == TopologyBatchAborted || list[i].Status == api.LegStatusCanceled {
+		if list[i].Status == api.LegStatusCanceled {
 			out := list[i]
 			return &out, nil
 		}
@@ -197,27 +215,6 @@ func (m *MemoryTopologyWorkers) SettleUnit(batchID, unitID string, result api.Wo
 		return &out, nil
 	}
 	return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
-}
-
-func (m *MemoryTopologyWorkers) AbortBatch(_ context.Context, batchID, reason string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b, ok := m.batches[strings.TrimSpace(batchID)]
-	if !ok {
-		return fmt.Errorf("topology batch %q not found", batchID)
-	}
-	if b.Status != TopologyBatchActive {
-		return nil
-	}
-	list := m.units[batchID]
-	for i := range list {
-		if !list[i].Status.IsTerminal() {
-			list[i].Status = api.LegStatusCanceled
-		}
-	}
-	b.Status = TopologyBatchAborted
-	b.Reason = strings.TrimSpace(reason)
-	return nil
 }
 
 func (m *MemoryTopologyWorkers) WorkflowWorkStatuses(
@@ -240,7 +237,7 @@ func (m *MemoryTopologyWorkers) WorkflowWorkStatuses(
 
 func (m *MemoryTopologyWorkers) recomputeBatchLocked(batchID string) {
 	b, ok := m.batches[batchID]
-	if !ok || b.Status == TopologyBatchAborted {
+	if !ok {
 		return
 	}
 	list := m.units[batchID]

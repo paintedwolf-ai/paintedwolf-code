@@ -4,7 +4,6 @@
 package catalogload
 
 import (
-	"errors"
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -30,5 +29,3 @@ var Family = invariants.Family{Name: "catalog-load", Invariants: slices.Concat(
 	toolSchemaArgs,
 	rejectTemplates,
 )}
-
-var errNotRegistered = errors.New("not registered")

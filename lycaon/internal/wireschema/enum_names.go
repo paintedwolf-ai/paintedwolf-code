@@ -13,10 +13,11 @@ func EnumFile(name, override string) string {
 	return SnakeFile(name) + "_ids.generated.go"
 }
 
-// EnumConstant resolves the Go declaration for one vocabulary member.
-func EnumConstant(name, prefix, id, suffix string) (string, error) {
-	if strings.TrimSpace(prefix) == "" {
-		prefix = name
+// EnumConstant resolves the Go declaration for one vocabulary member. A
+// declared prefix, even an empty one, replaces the vocabulary's name.
+func EnumConstant(name string, prefix *string, id, suffix string) (string, error) {
+	if prefix != nil {
+		name = strings.TrimSpace(*prefix)
 	}
 	if suffix = strings.TrimSpace(suffix); suffix == "" {
 		suffix = SnakeToExported(id)
@@ -24,7 +25,7 @@ func EnumConstant(name, prefix, id, suffix string) (string, error) {
 	if suffix == "" {
 		return "", fmt.Errorf("cannot derive const name for %s %q", name, id)
 	}
-	return prefix + suffix, nil
+	return name + suffix, nil
 }
 
 // SnakeFile separates exported identifier capitals with underscores.

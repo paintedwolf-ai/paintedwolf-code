@@ -1,0 +1,339 @@
+package coordinationrecords
+
+import (
+	"context"
+	"sort"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
+	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
+		return nil, nil, nil
+	}
+	sessionID := d.effectiveRootSession()
+	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	recByID := make(map[string]workerrecords.Worker, len(recs))
+	recByChild := make(map[string]workerrecords.Worker, len(recs))
+	for _, rec := range recs {
+		recByID[rec.ID] = rec
+		if rec.ChildSessionID != "" {
+			recByChild[rec.ChildSessionID] = rec
+		}
+	}
+	filterID, _ := req.Equal["worker_id"].(string)
+	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
+	top := d.topology()
+	hidden := false
+	unreadable := false
+	for _, bw := range boardWorkers {
+		wid := strings.TrimSpace(bw.WorkerID)
+		if wid == "" && bw.ChildSessionID != "" {
+			wid = strings.TrimSpace(recByChild[bw.ChildSessionID].ID)
+		}
+		if wid == "" {
+			// Stable worker_id is required; never substitute display Name, and report the gap.
+			unreadable = true
+			continue
+		}
+		if filterID != "" && wid != filterID {
+			continue
+		}
+		if !top.CanSeeCoordinationRow(recordrelations.Workers, wid, "") {
+			hidden = true
+			continue
+		}
+		rec := recByID[wid]
+		role := "worker"
+		if strings.TrimSpace(bw.AgentType) != "" {
+			role = strings.TrimSpace(bw.AgentType)
+		}
+		var endedAt *string
+		if bw.State == api.WorkerStateClosed {
+			endedAt = strPtr(rec.ClosedAt)
+		}
+		about := strings.TrimSpace(bw.About)
+		if about == "" {
+			about = strings.TrimSpace(rec.Charter.Goal)
+		}
+		var attentionRank *int64
+		if rank, ok := workerroster.AttentionRank(workerstate.State(strings.TrimSpace(string(bw.State)))); ok {
+			attentionRank = int64Ptr(int64(rank))
+		}
+		row := recordrelations.WorkersRow{
+			WorkerId:       wid,
+			Name:           bw.Name,
+			AgentType:      strPtr(bw.AgentType),
+			Role:           role,
+			State:          string(bw.State),
+			Reason:         strPtr(string(bw.Reason)),
+			WorkspaceState: strPtr(string(bw.WorkspaceState)),
+			About:          strPtr(about),
+			ParkedReason:   strPtr(bw.ParkedReason),
+			ParkedUntil:    strPtr(bw.ParkedUntilAt),
+			LatestTaskId:   strPtr(bw.LatestJobID),
+			ChildSessionId: strPtr(bw.ChildSessionID),
+			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
+			UnreadMessages: int64(bw.UnreadMessageCount),
+			AttentionRank:  attentionRank,
+			StartedAt:      strPtr(rec.CreatedAt),
+			UpdatedAt:      strPtr(bw.UpdatedAt),
+			EndedAt:        endedAt,
+			RowUntrusted:   about != "" || bw.ParkedReason != "",
+		}
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
+	gaps := append(d.gap(recordrelations.ReasonWithheld, hidden), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
+	return out, gaps, nil
+}
+
+func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {
+	workerID := strings.TrimSpace(d.WorkerID)
+	if d.IsWorker && workerID == "" {
+		return nil, nil, nil
+	}
+	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, nil, err
+	}
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	var out []recordrelations.WorkerReportsRow
+	top := d.topology()
+	for _, task := range tasks {
+		if filterTaskID != "" && task.ID != filterTaskID {
+			continue
+		}
+		if !top.CanSeeCoordinationRow(recordrelations.WorkerReports, task.WorkerRecordID, "") {
+			continue
+		}
+		if task.Result == nil && task.Failure == nil && task.Error == "" {
+			continue
+		}
+		row := recordrelations.WorkerReportsRow{
+			TaskId:    task.ID,
+			LegStatus: api.WorkerTaskLegStatus(task),
+			Failure:   jsonPtr(task.Failure),
+			Error:     strPtr(task.Error),
+		}
+		if task.Result != nil {
+			row.ReportEvaluated = boolInt64(task.Result.ReportEvaluated)
+			row.HintCode = strPtr(task.Result.HintCode)
+			row.Grounding = jsonPtr(task.Result.Grounding)
+			row.PolicyFeedback = jsonPtr(task.Result.PolicyFeedback)
+			if cr := task.Result.CompletionReport; cr != nil {
+				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
+				row.Brief = strPtr(cr.Brief)
+				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
+				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
+				row.RemainingRisk = jsonPtr(cr.RemainingRisk)
+				row.Findings = jsonPtr(cr.Findings)
+				row.FindingDispositions = jsonPtr(cr.FindingDispositions)
+				row.CoverageGaps = jsonPtr(cr.CoverageGaps)
+				row.CoverageReview = jsonPtr(cr.CoverageReview)
+				row.CitedUrls = jsonPtr(cr.CitedURLs)
+				row.CitedResults = jsonPtr(cr.CitedResults)
+				row.EvidenceObligations = jsonPtr(cr.EvidenceObligations)
+				row.Verification = jsonPtr(cr.Verification)
+			}
+			if ch := task.Result.ChangeReport; ch != nil {
+				row.WorkspaceDirty = boolInt64Ptr(ch.WorkspaceDirty)
+				row.MutationTools = jsonPtr(ch.MutationTools)
+				row.SurveyTools = jsonPtr(ch.SurveyTools)
+				row.ReceiptCount = int64Ptr(int64(ch.ReceiptCount))
+			}
+		}
+		row.RowUntrusted = workerReportHasUntrustedText(row)
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
+	return out, nil, nil
+}
+
+func workerReportHasUntrustedText(row recordrelations.WorkerReportsRow) bool {
+	return row.Brief != nil ||
+		row.SuggestedNextTask != nil ||
+		row.ObjectivesMet != nil ||
+		row.RemainingRisk != nil ||
+		row.Findings != nil ||
+		row.FindingDispositions != nil ||
+		row.CoverageGaps != nil ||
+		row.CoverageReview != nil ||
+		row.CitedUrls != nil ||
+		row.CitedResults != nil ||
+		row.EvidenceObligations != nil ||
+		row.Verification != nil ||
+		row.Failure != nil ||
+		row.Error != nil
+}
+
+func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, []recordrelations.Incomplete, error) {
+	workerID := strings.TrimSpace(d.WorkerID)
+	if d.IsWorker && workerID == "" {
+		return nil, nil, nil
+	}
+	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, nil, err
+	}
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	type key struct{ taskID, rootID, path, kind string }
+	seen := map[key]bool{}
+	var out []recordrelations.WorkerPathsRow
+	var gaps []recordrelations.Incomplete
+	hidden := false
+	addRow := func(taskID, rootID, rel, kind string) {
+		k := key{taskID, rootID, rel, kind}
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, recordrelations.WorkerPathsRow{
+			TaskId:       taskID,
+			RootId:       strPtr(rootID),
+			Path:         rel,
+			Kind:         kind,
+			RowUntrusted: true,
+		})
+	}
+	add := func(taskID, taskRootID, kind string, paths []string) {
+		for _, raw := range paths {
+			if raw == "" {
+				continue
+			}
+			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
+			inReach := d.VisibleRoots == nil || projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw)
+			if !inReach {
+				hidden = true
+				continue
+			}
+			if rel == "" {
+				rel = raw
+			}
+			addRow(taskID, rootID, rel, kind)
+		}
+	}
+	top := d.topology()
+	for _, task := range tasks {
+		if filterTaskID != "" && task.ID != filterTaskID {
+			continue
+		}
+		if !top.CanSeeCoordinationRow(recordrelations.WorkerPaths, task.WorkerRecordID, "") {
+			hidden = true
+			continue
+		}
+		rootID := strings.TrimSpace(task.WorkspaceRootID)
+		if task.Scope != nil {
+			add(task.ID, rootID, "scope", task.Scope.Paths)
+		}
+		add(task.ID, rootID, "file", task.Files)
+		touchedPaths, complete, err := d.Workers.WorkerTouchedPaths(ctx, task.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !complete {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonNotRetained,
+				Subject: task.ID,
+				Count:   1,
+			})
+		}
+		for _, path := range touchedPaths {
+			_, attached := projectroot.RootRefByID(d.Roots, path.RootID)
+			if path.RootID == "" || len(d.Roots) != 0 && !attached || d.VisibleRoots != nil && !d.VisibleRoots[path.RootID] {
+				hidden = true
+				continue
+			}
+			addRow(task.ID, path.RootID, path.Rel, "touched")
+		}
+		if task.Result != nil && task.Result.CompletionReport != nil {
+			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
+		}
+	}
+	rootOf := func(row recordrelations.WorkerPathsRow) string {
+		if row.RootId == nil {
+			return ""
+		}
+		return *row.RootId
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TaskId != out[j].TaskId {
+			return out[i].TaskId < out[j].TaskId
+		}
+		if rootOf(out[i]) != rootOf(out[j]) {
+			return rootOf(out[i]) < rootOf(out[j])
+		}
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	if hidden {
+		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
+	}
+	return out, gaps, nil
+}
+
+func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, []recordrelations.Incomplete, error) {
+	entries, err := d.Workers.Reservations(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, nil, err
+	}
+	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, nil, err
+	}
+	taskRoots := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		taskRoots[task.ID] = task.WorkspaceRootID
+	}
+	hidden := false
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	out := make([]recordrelations.PathReservationsRow, 0, len(entries))
+	for _, e := range entries {
+		if filterTaskID != "" && e.JobID != filterTaskID {
+			continue
+		}
+		folder := taskRoots[e.JobID]
+		if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, e.Path) {
+			hidden = true
+			continue
+		}
+		rootID, _ := projectroot.BindWorkerPath(d.Roots, folder, e.Path)
+		out = append(out, recordrelations.PathReservationsRow{
+			Path:         e.Path,
+			RootId:       strPtr(rootID),
+			TaskId:       e.JobID,
+			LegLabel:     strPtr(e.LegLabel),
+			RowUntrusted: true,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].TaskId < out[j].TaskId
+	})
+	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
+}
+
+// gap reports one gap of the chat's coordination records when there is one.
+func (d Deps) gap(reason recordrelations.IncompleteReason, lacking bool) []recordrelations.Incomplete {
+	if !lacking {
+		return nil
+	}
+	return []recordrelations.Incomplete{{Reason: reason, Subject: d.effectiveRootSession(), Count: 1}}
+}

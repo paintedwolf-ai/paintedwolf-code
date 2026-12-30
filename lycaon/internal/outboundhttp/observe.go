@@ -162,9 +162,11 @@ func (t *hopTracer) observation(begun, resolved time.Time, method, target string
 // Neither event claims the recipient received anything.
 type dispatchObserver struct {
 	mu          sync.Mutex
-	inFlight    sync.WaitGroup
 	conns       []net.Conn
 	connReady   bool
+	finished    bool
+	inFlight    int
+	drained     chan struct{}
 	onHeaders   func()
 	onBody      func()
 	headersOnce sync.Once
@@ -185,6 +187,11 @@ func observeDispatch(transport *http.Transport, onHeaders, onBody func()) *dispa
 			return nil, err
 		}
 		obs.mu.Lock()
+		if obs.finished {
+			obs.mu.Unlock()
+			_ = conn.Close()
+			return nil, net.ErrClosed
+		}
 		obs.conns = append(obs.conns, conn)
 		obs.mu.Unlock()
 		return &dispatchConn{Conn: conn, obs: obs}, nil
@@ -214,19 +221,55 @@ func (o *dispatchObserver) wrote() {
 	}
 }
 
-// finish closes hop connections and waits for any in-flight write callback to
-// finish before the hop returns or advances to a redirect.
+func (o *dispatchObserver) beginWrite() bool {
+	o.mu.Lock()
+	if o.finished {
+		o.mu.Unlock()
+		return false
+	}
+	o.inFlight++
+	o.mu.Unlock()
+	return true
+}
+
+func (o *dispatchObserver) endWrite() {
+	o.mu.Lock()
+	o.inFlight--
+	var drained chan struct{}
+	if o.finished && o.inFlight == 0 {
+		drained = o.drained
+		o.drained = nil
+	}
+	o.mu.Unlock()
+	if drained != nil {
+		close(drained)
+	}
+}
+
+// finish marks the hop finished, closes hop connections, and waits for any
+// in-flight write callback to finish before the hop returns or advances to a
+// redirect.
 func (o *dispatchObserver) finish() {
 	if o == nil {
 		return
 	}
 	o.mu.Lock()
+	o.finished = true
 	conns := append([]net.Conn(nil), o.conns...)
+	var drained chan struct{}
+	if o.inFlight > 0 {
+		if o.drained == nil {
+			o.drained = make(chan struct{})
+		}
+		drained = o.drained
+	}
 	o.mu.Unlock()
 	for _, conn := range conns {
 		_ = conn.Close()
 	}
-	o.inFlight.Wait()
+	if drained != nil {
+		<-drained
+	}
 }
 
 func (o *dispatchObserver) bodyRead() {
@@ -242,10 +285,14 @@ type dispatchConn struct {
 
 // Write records the hand-off before the bytes can leave. The response can
 // settle the request while a write is still returning, and a value that may
-// have reached the server must never be recorded as undispatched.
+// have reached the server must never be recorded as undispatched. Writes that
+// begin after finish send nothing, report nothing, and return net.ErrClosed,
+// so every byte that leaves was recorded first without exception.
 func (c *dispatchConn) Write(p []byte) (int, error) {
-	c.obs.inFlight.Add(1)
-	defer c.obs.inFlight.Done()
+	if !c.obs.beginWrite() {
+		return 0, net.ErrClosed
+	}
+	defer c.obs.endWrite()
 	if len(p) > 0 {
 		c.obs.wrote()
 	}

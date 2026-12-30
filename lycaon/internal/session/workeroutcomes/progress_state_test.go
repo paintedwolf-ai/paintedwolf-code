@@ -161,15 +161,15 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
 		{ID: "running", ProjectID: session.ProjectID, ParentSessionID: session.ID, Status: api.WorkerStatusRunning},
 		{ID: " overlay ", ProjectID: session.ProjectID, ParentSessionID: session.ID, Status: api.WorkerStatusComplete,
-			Scope: &scope, WorkspaceRoot: "/overlay", MergeStatus: api.WorkerMergeStatusPending},
+			Scope: &scope, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/overlay"}, MergeStatus: api.WorkerMergeStatusPending},
 		{ID: "foreign", ProjectID: session.ProjectID, ParentSessionID: "another", Status: api.WorkerStatusRunning},
 	}}
 	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers: ledger, Workflows: batchFacts,
-		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string {
+		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error) {
 			t.Fatal("lightweight counts read overlay contents")
-			return nil
+			return nil, nil
 		},
 	})
 	delivered := []string{"result-one"}
@@ -196,6 +196,40 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 		next.WorkersDelivered != 2 || !slices.Equal(next.DeliveredJobIDs, delivered) ||
 		next.BatchPhase != batch.PhaseIntegrate || next.BatchSeq != 6 {
 		t.Fatalf("refreshed live counts = %+v", next)
+	}
+}
+
+func TestPendingPathsRequireEveryComparison(t *testing.T) {
+	ctx := t.Context()
+	sess := &api.Session{ID: "coord", ProjectID: "project"}
+	ledger := &liveCountsLedger{}
+	for _, id := range []string{"a", "b"} {
+		ledger.tasks = append(ledger.tasks, api.WorkerTask{
+			ID: id, ProjectID: sess.ProjectID, ParentSessionID: sess.ID, Status: api.WorkerStatusComplete,
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()},
+			MergeStatus: api.WorkerMergeStatusPending,
+		})
+	}
+	failure := errors.New("branch disconnected")
+	readErr := failure
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: ledger,
+		OverlayChanges: func(_ context.Context, task *api.WorkerTask, _ []projectroot.RootRef) ([]string, error) {
+			if task.ID == "b" && readErr != nil {
+				return nil, readErr
+			}
+			return []string{task.ID + ".go"}, nil
+		},
+	})
+	first := state.ForSessionWithReading(ctx, sess)
+	if !errors.Is(first.ParentErr, failure) || first.Parent.Known || !first.State.WorkerReadUnknown || len(first.State.PendingOverlayPaths) != 0 {
+		t.Fatalf("partial comparison published: %+v", first)
+	}
+	readErr = nil
+	next := state.ForSessionWithReading(ctx, sess)
+	slices.Sort(next.State.PendingOverlayPaths)
+	if next.ParentErr != nil || !next.Parent.Known || next.State.WorkerReadUnknown || !slices.Equal(next.State.PendingOverlayPaths, []string{"a.go", "b.go"}) {
+		t.Fatalf("reconnected comparison: %+v", next)
 	}
 }
 
@@ -234,7 +268,7 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 			{ID: "run-1", ProjectID: sess.ProjectID, ParentSessionID: sess.ID, Status: api.WorkerStatusRunning},
 			{ID: "ov-1", ProjectID: sess.ProjectID, ParentSessionID: sess.ID,
 				Status: api.WorkerStatusComplete, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-				WorkspaceRoot: "/tmp/wt", MergeStatus: api.WorkerMergeStatusPending},
+				WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/wt"}, MergeStatus: api.WorkerMergeStatusPending},
 		}},
 		SessionStore:    &progressSessions{},
 		TranscriptStore: &progressSessions{},

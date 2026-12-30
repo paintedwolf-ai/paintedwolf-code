@@ -3,13 +3,16 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,54 +23,92 @@ func (q *SQLQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, er
 
 // EnqueueWithProjectID enqueues a task scoped to a project id.
 func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
-	var jobID string
-	err := q.WithTaskAdmission(ctx, task, func() error {
-		var enqueueErr error
-		jobID, enqueueErr = q.enqueueAdmitted(ctx, projectID, task)
-		return enqueueErr
+	stored, err := q.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, _ TxJobHooks) (string, error) {
+		return prepared.ID, q.store.InsertTask(ctx, prepared)
 	})
-	return jobID, err
+	return stored.ID, err
 }
 
-func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
-	if current, ok := q.idempotentTask(ctx, task); ok {
-		err := compareTaskReceipt(current, task)
-		if err == nil && current.Status == api.WorkerStatusPending {
-			q.NotifyRunnable()
+// EnqueueWithTx runs queue admission and preparation, then lets write insert
+// the task row and stage its outbox event inside the caller's SQL transaction
+// alongside worker and round records. Outbox delivery notifications, board
+// notifications, and worker wakeups run after write commits.
+// When the call's receipt already exists (on entry or after a losing write),
+// EnqueueWithTx skips write and returns the actual stored task without staging
+// an extra event.
+func (q *SQLQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error),
+) (api.WorkerTask, error) {
+	var stored api.WorkerTask
+	err := q.WithTaskAdmission(ctx, task, func() error {
+		current, ok, err := q.idempotentTask(ctx, task)
+		if err != nil {
+			return err
 		}
-		return current.ID, err
-	}
-	if err := q.PrepareEnqueue(ctx, projectID, &task); err != nil {
-		return "", err
-	}
-	if err := q.store.InsertTask(ctx, task); err != nil {
-		if current, ok := q.idempotentTask(ctx, task); ok {
-			receiptErr := compareTaskReceipt(current, task)
-			if receiptErr == nil && current.Status == api.WorkerStatusPending {
+		if ok {
+			err := compareTaskReceipt(current, task)
+			if err == nil && current.Status == api.WorkerStatusPending {
 				q.NotifyRunnable()
 			}
-			return current.ID, receiptErr
+			stored = *current
+			return err
 		}
-		return "", err
-	}
-	q.changes.board(ctx, task, task.ProjectID)
-	q.NotifyRunnable()
-	return task.ID, nil
+		if err := q.PrepareEnqueue(ctx, projectID, &task); err != nil {
+			return err
+		}
+		hooks := TxJobHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				return insertTask(ctx, q.store.queries.WithTx(tx), task)
+			},
+			Announce: func(ctx context.Context, tx *sql.Tx) error {
+				return q.store.emitJobTx(ctx, tx, task.ID)
+			},
+		}
+		id, err := write(ctx, task, hooks)
+		if err != nil {
+			current, ok, lookupErr := q.idempotentTask(ctx, task)
+			if lookupErr != nil {
+				return errors.Join(err, lookupErr)
+			}
+			if ok {
+				receiptErr := compareTaskReceipt(current, task)
+				if receiptErr == nil && current.Status == api.WorkerStatusPending {
+					q.NotifyRunnable()
+				}
+				stored = *current
+				return receiptErr
+			}
+			return err
+		}
+		task.ID = id
+		stored = task
+		q.store.notify()
+		q.changes.board(ctx, task, task.ProjectID)
+		q.NotifyRunnable()
+		return nil
+	})
+	return stored, err
 }
 
-func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool) {
-	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceToolCallID) == "" {
-		return nil, false
+func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool, error) {
+	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceCall.ID) == "" {
+		return nil, false, nil
 	}
-	current, err := q.TaskReceipt(ctx, task.ParentSessionID, task.SourceToolCallID)
-	return current, err == nil && current != nil
+	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceCall.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	return current, current != nil, nil
 }
 
 func compareTaskReceipt(current *api.WorkerTask, proposed api.WorkerTask) error {
-	if current != nil && current.SourceArgsDigest == proposed.SourceArgsDigest && proposed.SourceArgsDigest != "" {
+	if current != nil && current.SourceCall.ArgsDigest == proposed.SourceCall.ArgsDigest && proposed.SourceCall.ArgsDigest != "" {
 		return nil
 	}
-	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceToolCallID)
+	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceCall.ID)
 }
 
 // PrepareEnqueue applies queue invariants without writing.
@@ -84,11 +125,11 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 	if task.ExecutionTarget == "" {
 		task.ExecutionTarget = defaultTarget
 	}
-	scope := enqueueScope(projectID, task)
+	scope := taskbrief.EnqueueScope(projectID, task)
 	if err := ApplyEnqueueDefaults(task, scope, DefaultWorkersConfig()); err != nil {
 		return err
 	}
-	if err := validatePrerequisites(ctx, *task, q.Get); err != nil {
+	if err := validatePrerequisites(ctx, *task, q.reads.Get); err != nil {
 		return err
 	}
 	if task.WorkflowRunID != "" {
@@ -147,12 +188,15 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 	if err := q.StopExecution(ctx, jobID); err != nil {
 		return err
 	}
-	return q.FinishCanceled(ctx, jobID, result)
+	return q.FinishCanceled(ctx, jobID, "", result)
 }
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -169,7 +213,10 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok = q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err = q.reads.ReadTask(fenceCtx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -229,71 +276,89 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 }
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
-func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
-		return err
-	}
+func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
 	if result == nil {
 		q.mu.Lock()
 		deps := q.cancelReports
 		q.mu.Unlock()
-		result = cancellationResultForJob(ctx, q, jobID, deps)
+		var err error
+		if result, err = cancellationResultForJob(ctx, q.reads, jobID, deps); err != nil {
+			return err
+		}
 	}
-	return q.finalizeCanceled(ctx, jobID, result)
+	return q.finalizeCanceled(ctx, jobID, reason, result)
 }
 
-// ReleaseAdmitted makes a job enqueued held claimable once its worker round
-// is recorded. A job already released or canceled is left as it is.
-func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
-	released, err := q.store.ReleaseAdmittedJob(ctx, jobID)
-	if err != nil || !released {
-		return err
-	}
-	q.NotifyRunnable()
-	q.changes.byID(ctx, jobID)
-	return nil
-}
-
-// Hold moves a pending job to held without terminating it.
-func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
-	}
-	if task.Status != api.WorkerStatusPending {
-		return nil
-	}
-	held, err := q.store.HoldJob(ctx, jobID)
+func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
+	// Read the workspace before the cancel clears it.
+	task, ok, err := q.store.readTask(ctx, jobID)
 	if err != nil {
 		return err
 	}
-	if held {
-		q.changes.byID(ctx, jobID)
-	}
-	return nil
-}
-
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	// Read the workspace before the cancel clears it.
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
+		copyCanceledResult(task, result)
 		return nil
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	var kept keptChanges
+	save := func() error {
+		inspected := false
+		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+			kept = q.Branches.keepChanges(ctx, task, false)
+			inspected = true
+		})
+		if err == nil && !inspected && task.WorkspaceRoot != "" {
+			inspect, kindErr := needsRoundInspection(task)
+			if kindErr != nil {
+				kept = holdUnreadableRound(kindErr)
+				return nil
+			}
+			kept.held = q.Branches.keepWorkspace(ctx, task)
+			if inspect {
+				// Mandatory retention can run without surveying this round.
+				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			}
+		}
+		return err
+	}
+	if task.WorkspaceRoot != "" {
+		if err := workspace.WithExclusiveBranch(task.WorkspaceStateRoot, task.WorkspaceRoot, save); err != nil {
+			return err
+		}
+	} else if err := save(); err != nil {
+		return err
+	}
+	stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
+	if result != nil {
+		stopped = *result
+	}
+	stopped.ChangeReport = kept.changes.report(stopped.ChangeReport, kept.checkpointID != "")
+	if stopped.Summary == "" && stopped.ChangeReport != nil {
+		stopped.Summary = cancellationSummary(*task, reason, *stopped.ChangeReport)
+	}
+	kept.describe(q.failureCatalog, task.WorkspaceRoot)
+	kept.addRecoveryNotice(&stopped)
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		won, err = q.store.CancelJob(ctx, jobID, &stopped, kept)
 		return err
 	}); err != nil {
 		return err
 	}
 	if !won {
-		return nil
+		current, found, err := q.store.readTask(ctx, jobID)
+		if err == nil && found {
+			copyCanceledResult(current, result)
+		}
+		return err
 	}
-	if kept == "" {
+	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
+	if result != nil {
+		*result = stopped
+	}
+	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)

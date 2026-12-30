@@ -7,8 +7,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -34,28 +36,55 @@ type OverlayNode struct {
 
 // TreeOverlay stores sparse review paths and their projected additions. Its
 // weighted pages are immutable after publication and need no retained read transaction.
-type TreeOverlay struct{ rows *ProjectionRows }
+type TreeOverlay struct {
+	db      *sql.DB
+	store   *indexStore
+	id      string
+	release func()
+	once    sync.Once
+}
 
 func (c *Directories) NewTreeOverlay(ctx context.Context, projectID string, root Root) (*TreeOverlay, error) {
-	rows, err := c.NewProjectionRows(ctx, projectID, root)
+	store, err := c.trees.indexStore(ctx, projectID, root)
 	if err != nil {
 		return nil, err
 	}
-	return &TreeOverlay{rows: rows}, nil
+	return newTreeOverlay(ctx, store)
 }
-func (o *TreeOverlay) ID() string { return o.rows.id }
-func (o *TreeOverlay) Close()     { o.rows.Close() }
+
+func newTreeOverlay(ctx context.Context, store *indexStore) (*TreeOverlay, error) {
+	db, release, err := store.stores.Directories.acquirePresentation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	store.mu.Lock()
+	if store.retired {
+		store.mu.Unlock()
+		release()
+		return nil, pagedview.ErrExpired
+	}
+	store.overlays++
+	store.mu.Unlock()
+	return &TreeOverlay{db: db, store: store, id: uuid.NewString(), release: func() {
+		store.mu.Lock()
+		store.overlays--
+		store.mu.Unlock()
+		release()
+	}}, nil
+}
+
+func (o *TreeOverlay) Close() { o.once.Do(o.release) }
 
 func (o *TreeOverlay) Add(ctx context.Context, nodes []OverlayNode) error {
 	if len(nodes) > pagedview.MaxRows {
 		return pagedview.ErrRange
 	}
-	unwrite, err := o.rows.store.writer.Write(ctx, o.rows.store.writable)
+	unwrite, err := o.store.writer.Write(ctx, o.store.writable)
 	if err != nil {
 		return err
 	}
 	defer unwrite()
-	tx, err := o.rows.db.BeginTx(ctx, nil)
+	tx, err := o.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -64,15 +93,15 @@ func (o *TreeOverlay) Add(ctx context.Context, nodes []OverlayNode) error {
 		if node.Path == "" || node.Path != path.Clean(node.Path) || strings.HasPrefix(node.Path, "/") || node.Path == ".." || strings.HasPrefix(node.Path, "../") || node.Weight < 0 {
 			return pagedview.ErrRange
 		}
-		if repochange.IsPrivatePath(filepath.Join(o.rows.store.root.Path, filepath.FromSlash(node.Path))) {
+		if repochange.IsPrivatePath(filepath.Join(o.store.root.Path, filepath.FromSlash(node.Path))) {
 			return pagedview.ErrRange
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tree_overlay_nodes(projection,path,parent,depth,directory) VALUES(?,?,?,?,?)`, o.rows.id, node.Path, node.Parent, node.Depth, node.Directory); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tree_overlay_nodes(projection,path,parent,depth,directory) VALUES(?,?,?,?,?)`, o.id, node.Path, node.Parent, node.Depth, node.Directory); err != nil {
 			return err
 		}
 		// A path that contains another deleted path presents as a virtual directory.
 		if node.Directory {
-			if _, err := tx.ExecContext(ctx, "UPDATE tree_overlay_nodes SET directory=1 WHERE projection=? AND path=?", o.rows.id, node.Path); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE tree_overlay_nodes SET directory=1 WHERE projection=? AND path=?", o.id, node.Path); err != nil {
 				return err
 			}
 		}
@@ -89,7 +118,7 @@ func scanOverlayNode(row interface{ Scan(...any) error }) (OverlayNode, error) {
 const overlayColumns = "path,parent,depth,directory,visible,virtual,weight,suppress_empty"
 
 func (o *TreeOverlay) Node(ctx context.Context, rel string) (OverlayNode, error) {
-	node, err := scanOverlayNode(o.rows.db.QueryRowContext(ctx, "SELECT "+overlayColumns+" FROM tree_overlay_nodes WHERE projection=? AND path=?", o.rows.id, rel))
+	node, err := scanOverlayNode(o.db.QueryRowContext(ctx, "SELECT "+overlayColumns+" FROM tree_overlay_nodes WHERE projection=? AND path=?", o.id, rel))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = pagedview.ErrMissing
 	}
@@ -98,7 +127,7 @@ func (o *TreeOverlay) Node(ctx context.Context, rel string) (OverlayNode, error)
 
 // Level gives the builder bounded parent-first or child-first batches.
 func (o *TreeOverlay) Level(ctx context.Context, depth int, after string) ([]OverlayNode, error) {
-	rows, err := o.rows.db.QueryContext(ctx, "SELECT "+overlayColumns+" FROM tree_overlay_nodes WHERE projection=? AND depth=? AND path>? ORDER BY path LIMIT ?", o.rows.id, depth, after, pagedview.MaxRows)
+	rows, err := o.db.QueryContext(ctx, "SELECT "+overlayColumns+" FROM tree_overlay_nodes WHERE projection=? AND depth=? AND path>? ORDER BY path LIMIT ?", o.id, depth, after, pagedview.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +144,7 @@ func (o *TreeOverlay) Level(ctx context.Context, depth int, after string) ([]Ove
 }
 func (o *TreeOverlay) Depth(ctx context.Context) (int, error) {
 	var depth int
-	err := o.rows.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(depth),0) FROM tree_overlay_nodes WHERE projection=?", o.rows.id).Scan(&depth)
+	err := o.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(depth),0) FROM tree_overlay_nodes WHERE projection=?", o.id).Scan(&depth)
 	return depth, err
 }
 
@@ -129,12 +158,12 @@ func (o *TreeOverlay) change(ctx context.Context, nodes []OverlayNode, weights b
 	if len(nodes) > pagedview.MaxRows {
 		return pagedview.ErrRange
 	}
-	unwrite, err := o.rows.store.writer.Write(ctx, o.rows.store.writable)
+	unwrite, err := o.store.writer.Write(ctx, o.store.writable)
 	if err != nil {
 		return err
 	}
 	defer unwrite()
-	tx, err := o.rows.db.BeginTx(ctx, nil)
+	tx, err := o.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -143,13 +172,13 @@ func (o *TreeOverlay) change(ctx context.Context, nodes []OverlayNode, weights b
 		if node.Weight < 0 {
 			return pagedview.ErrWeight
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tree_overlay_nodes SET visible=?,virtual=?,weight=?,suppress_empty=? WHERE projection=? AND path=?", node.Visible, node.Virtual, node.Weight, node.SuppressEmpty, o.rows.id, node.Path); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tree_overlay_nodes SET visible=?,virtual=?,weight=?,suppress_empty=? WHERE projection=? AND path=?", node.Visible, node.Virtual, node.Weight, node.SuppressEmpty, o.id, node.Path); err != nil {
 			return err
 		}
 		if weights && node.Visible && node.Path != "." {
 			// Overlay pages are private until publication, so one generation suffices.
 			pages := newRangeWriter(tx, nil)
-			index, _, err := pages.Open(ctx, o.rows.id, node.Parent)
+			index, _, err := pages.Open(ctx, o.id, node.Parent)
 			if err != nil {
 				return err
 			}
@@ -157,7 +186,7 @@ func (o *TreeOverlay) change(ctx context.Context, nodes []OverlayNode, weights b
 			if err := index.Set(ctx, pagedview.RangeItem[TreeItem]{Key: key, Value: TreeItem{Path: node.Path}, Weight: node.Weight}); err != nil {
 				return err
 			}
-			if err := pages.Save(ctx, o.rows.id, node.Parent, index, DirectoryState{}); err != nil {
+			if err := pages.Save(ctx, o.id, node.Parent, index, DirectoryState{}); err != nil {
 				return err
 			}
 		}
@@ -174,12 +203,12 @@ func OverlayOrder(node OverlayNode) string {
 }
 
 func (o *TreeOverlay) Children(ctx context.Context, dir string) (*pagedview.RangeIndex[TreeItem], error) {
-	index, _, err := newRangeReader(o.rows.db, nil).Open(ctx, o.rows.id, dir)
+	index, _, err := newRangeReader(o.db, nil).Open(ctx, o.id, dir)
 	return index, err
 }
 
 // overlayReleaseStatements drain every table of treeOverlaySchema and
-// rangeSchema owned by one projection, in batches and in release order.
+// rangeSchema owned by one overlay, in batches and in release order.
 var overlayReleaseStatements = []struct{ table, statement string }{
 	{"tree_overlay_nodes", "DELETE FROM tree_overlay_nodes WHERE projection=? AND path IN (SELECT path FROM tree_overlay_nodes WHERE projection=? LIMIT 1000)"},
 	{"range_pages", "DELETE FROM range_pages WHERE scope=? AND id IN (SELECT id FROM range_pages WHERE scope=? LIMIT 1000)"},
@@ -192,16 +221,16 @@ func (o *TreeOverlay) Release(ctx context.Context) error {
 			return err
 		}
 	}
-	return o.rows.Release(ctx)
+	return nil
 }
 
 func (o *TreeOverlay) deleteBatches(ctx context.Context, statement string) error {
 	for {
-		unwrite, err := o.rows.store.writer.Write(ctx, o.rows.store.writable)
+		unwrite, err := o.store.writer.Write(ctx, o.store.writable)
 		if err != nil {
 			return err
 		}
-		result, err := o.rows.db.ExecContext(ctx, statement, o.rows.id, o.rows.id)
+		result, err := o.db.ExecContext(ctx, statement, o.id, o.id)
 		unwrite()
 		if err != nil {
 			return err
@@ -242,11 +271,10 @@ func (o *TreeOverlay) FactFingerprint(ctx context.Context) (pagedview.Fingerprin
 // Fork copies sparse facts in bounded transactions, leaving projected weights
 // behind. An accepted disclosure gets independent immutable range pages.
 func (o *TreeOverlay) Fork(ctx context.Context) (*TreeOverlay, error) {
-	rows, err := newProjectionRows(ctx, o.rows.store)
+	next, err := newTreeOverlay(ctx, o.store)
 	if err != nil {
 		return nil, err
 	}
-	next := &TreeOverlay{rows: rows}
 	after := ""
 	for {
 		last, count, err := o.copyFactBatch(ctx, next, after)
@@ -265,18 +293,18 @@ func (o *TreeOverlay) Fork(ctx context.Context) (*TreeOverlay, error) {
 }
 
 func (o *TreeOverlay) copyFactBatch(ctx context.Context, next *TreeOverlay, after string) (string, int64, error) {
-	unwrite, err := o.rows.store.writer.Write(ctx, o.rows.store.writable)
+	unwrite, err := o.store.writer.Write(ctx, o.store.writable)
 	if err != nil {
 		return "", 0, err
 	}
 	defer unwrite()
-	tx, err := o.rows.db.BeginTx(ctx, nil)
+	tx, err := o.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	result, err := tx.ExecContext(ctx, `INSERT INTO tree_overlay_nodes(projection,path,parent,depth,directory)
- SELECT ?,path,parent,depth,directory FROM tree_overlay_nodes WHERE projection=? AND path>? ORDER BY path LIMIT ?`, next.rows.id, o.rows.id, after, pagedview.MaxRows)
+ SELECT ?,path,parent,depth,directory FROM tree_overlay_nodes WHERE projection=? AND path>? ORDER BY path LIMIT ?`, next.id, o.id, after, pagedview.MaxRows)
 	if err != nil {
 		return "", 0, err
 	}
@@ -288,7 +316,7 @@ func (o *TreeOverlay) copyFactBatch(ctx context.Context, next *TreeOverlay, afte
 		return "", 0, nil
 	}
 	var last string
-	if err := tx.QueryRowContext(ctx, "SELECT path FROM tree_overlay_nodes WHERE projection=? ORDER BY path DESC LIMIT 1", next.rows.id).Scan(&last); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT path FROM tree_overlay_nodes WHERE projection=? ORDER BY path DESC LIMIT 1", next.id).Scan(&last); err != nil {
 		return "", 0, err
 	}
 	return last, count, tx.Commit()
@@ -327,7 +355,7 @@ func (r *TreeOverlayReader) Children(ctx context.Context, dir string) (*pagedvie
 	if index, ok := r.children.Get(dir); ok {
 		return index, nil
 	}
-	index, _, err := newRangeReader(r.overlay.rows.db, r.pages).Open(ctx, r.overlay.rows.id, dir)
+	index, _, err := newRangeReader(r.overlay.db, r.pages).Open(ctx, r.overlay.id, dir)
 	if err == nil {
 		r.children.Put(dir, index, int64(128+len(dir)))
 	}

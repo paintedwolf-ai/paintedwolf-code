@@ -22,6 +22,9 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 	}
 	vars := map[string]any{"project_dir": sess.WorkspacePath}
 	if roots, _, activePath, omitted, ok := p.workspaceRootsForTurn(ctx, sess, turn); ok {
+		if project := p.deps.ProjectDatabases; project != nil {
+			roots = project(ctx, sess.ID, frame.Machine.ProfileID, roots)
+		}
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
 	}
 	coordinator := surface.IsCoordinatorSession(sess)

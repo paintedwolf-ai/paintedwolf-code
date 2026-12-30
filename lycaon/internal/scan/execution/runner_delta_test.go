@@ -1,14 +1,14 @@
 package execution
 
 import (
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +45,7 @@ func TestDiffFindingsTreatsAnAbsentBaseAsAllIntroduced(t *testing.T) {
 
 func TestBaseTargetsNamesChangedAndDeletedFilesOnly(t *testing.T) {
 	store := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 	for _, rel := range []string{"a.go", "pkg/b.go", "pkg/c.go", "gone.go", "other.go"} {
 		writeScanSource(t, root, rel, rel)

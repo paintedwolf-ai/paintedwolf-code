@@ -143,6 +143,12 @@
         "git init-option-bare"
       ],
       "explicit_environment": true,
+      "operation_modes": [
+        {
+          "mode": "create",
+          "writes_operand": 0
+        }
+      ],
       "reads_worktree": false,
       "activity": [
         {
@@ -10405,6 +10411,12 @@
         "git clone-option-nopager-global"
       ],
       "explicit_environment": true,
+      "operation_modes": [
+        {
+          "mode": "create",
+          "writes_operand": 1
+        }
+      ],
       "reads_worktree": false,
       "activity": [
         {

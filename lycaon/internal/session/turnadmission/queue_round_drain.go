@@ -116,8 +116,9 @@ func (d *roundEndDrains) busy() bool {
 	return d.running > 0
 }
 
-// RoundEnd dispatches receipts the turn-end check left
-// queued because the round was still open.
+// RoundEnd reports the end of the chat's round and dispatches receipts that the
+// turn-end check left queued because the round was still open. The report comes
+// after their dispatch, so that a waiting save does not start before them.
 func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil) || m.Gate.InProgress(ctx, sessionID) {
 		return
@@ -127,7 +128,11 @@ func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
 		slog.ErrorContext(ctx, "read queued prompts at round end", "session_id", sessionID, "error", err)
 		return
 	}
-	if len(queued) == 0 || !m.RoundComplete(ctx, sessionID) {
+	if !m.RoundComplete(ctx, sessionID) {
+		return
+	}
+	if len(queued) == 0 {
+		m.MaybePromote(ctx, sessionID)
 		return
 	}
 	// The notifying goroutine may hold the dispatch lane, or carry a lane
@@ -146,6 +151,7 @@ func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
 				LogTurnFailure(drainCtx, sessionID, err)
 			}
 			if !m.roundEndDrains.next(sessionID, work) {
+				m.MaybePromote(drainCtx, sessionID)
 				return
 			}
 		}

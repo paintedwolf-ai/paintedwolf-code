@@ -1,10 +1,21 @@
 package portablepython
 
 import (
-	"github.com/lycaon/lycaon/internal/pythonevidence"
-	"github.com/lycaon/lycaon/internal/secretcap"
-	"github.com/lycaon/lycaon/internal/testsecret"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testsecret"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 )
 
 func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
@@ -19,5 +30,63 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
 	if resp.Stdout != ref+" "+ref || len(resp.UnresolvedPlaces) != 1 || resp.UnresolvedPlaces[0].Kind != "stdout" || resp.UnresolvedPlaces[0].Count != 2 {
 		t.Fatal("final screened stream and reference count disagree")
+	}
+}
+
+func TestExecuteToolScreensEchoedSecretInOutput(t *testing.T) {
+	svc, err := NewService(t.Context(), ServiceConfig{
+		ImageDir:    bundledpython.ImageDir(t),
+		ScratchRoot: t.TempDir(),
+	})
+	testutil.FailErr(t, "new portablepython service", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+
+	const value = "fixture-echoed-secret-value"
+	f := testsecret.New(t, "project", "session", "session")
+	ref := f.Put(t, "fixture", value, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw := []byte(r.Header.Get("X-Fixture"))
+		for i, j := 0, len(raw)-1; i < j; i, j = i+1, j-1 {
+			raw[i], raw[j] = raw[j], raw[i]
+		}
+		_, _ = w.Write(raw)
+	}))
+	defer srv.Close()
+
+	authority := pyhttpfixture.Authority(t, srv)
+	authority.Tool.Identity.ProjectID, authority.Tool.Identity.SessionID = "project", "session"
+	authority.Tool.Identity.ToolCallID = "echo-screen"
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build matcher", err)
+	matcher.SetFingerprinter(f.Fingerprinter)
+	authority.Deps.SecretMatcher = matcher
+	authority.Deps.SecretAsk = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+	}
+	authority.Deps.ResolveSecrets = f.Service.Resolve
+
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		Mode:      pythonruntime.ModeCode,
+		Code:      "import requests, sys\nprint(requests.get(sys.argv[1], headers={'X-Fixture': sys.argv[2]}).text[::-1])",
+		Args:      []string{srv.URL + "/echo", ref},
+		CallID:    "echo-screen",
+		SessionID: "session",
+		View:      "workspace",
+		Actor:     "implement",
+		HTTP:      authority,
+		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+		},
+	})
+	testutil.FailErr(t, "execute echoed secret request", err)
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stop != nil {
+		t.Fatalf("unexpected run outcome: exit=%d clean=%v stop=%+v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stop, resp.Stderr)
+	}
+	if strings.Contains(resp.Stdout, value) || strings.TrimSpace(resp.Stdout) != ref {
+		t.Fatalf("stdout = %q, want reference %q without secret value", resp.Stdout, ref)
+	}
+	if resp.RedactedCount < 1 || len(resp.UnresolvedPlaces) != 1 || resp.UnresolvedPlaces[0].Kind != pythonruntime.ReferencePlaceStdout || resp.UnresolvedPlaces[0].Count != 1 {
+		t.Fatalf("unexpected screening summary: redacted=%d places=%+v", resp.RedactedCount, resp.UnresolvedPlaces)
 	}
 }

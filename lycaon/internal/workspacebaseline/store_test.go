@@ -94,7 +94,7 @@ func TestBaselineKeepsRootQualifiedPaths(t *testing.T) {
 			t.Fatalf("%s: %q exists=%v", path, content, exists)
 		}
 	}
-	changes, err := reader.Changes(t.Context(), roots, branch)
+	changes, err := reader.ChangeSet(t.Context(), roots, branch)
 	testutil.FailErr(t, "compare roots", err)
 	if len(changes) != 0 {
 		t.Fatalf("unchanged roots: %v", changes)

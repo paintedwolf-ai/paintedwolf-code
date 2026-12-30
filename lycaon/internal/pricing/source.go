@@ -17,8 +17,6 @@ const (
 // Source is one pricing feed driver.
 type Source interface {
 	ID() string
-	Kind() string
-	Label() string
 	URL() string
 	Fetch(ctx context.Context) (RateTable, error)
 }
@@ -46,10 +44,8 @@ type feedSource struct {
 	now   func() time.Time
 }
 
-func (s *feedSource) ID() string    { return s.cfg.ID }
-func (s *feedSource) Kind() string  { return s.cfg.Kind }
-func (s *feedSource) Label() string { return s.cfg.Label }
-func (s *feedSource) URL() string   { return s.cfg.URL }
+func (s *feedSource) ID() string  { return s.cfg.ID }
+func (s *feedSource) URL() string { return s.cfg.URL }
 
 func (s *feedSource) Fetch(ctx context.Context) (RateTable, error) {
 	body, err := s.fetch(ctx, s.cfg.URL)

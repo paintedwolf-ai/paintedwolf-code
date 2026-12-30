@@ -28,8 +28,11 @@ func (r *fileMutation) move() error {
 	}
 	destination := operands[len(operands)-1]
 	sources := operands[:len(operands)-1]
-	info, statErr := os.Stat(entryAbs(r.repo.Root, destination))
-	directory := statErr == nil && info.IsDir()
+	info, found, err := r.p.paths.LookupOperand(r.ctx, entryAbs(r.repo.Root, destination))
+	if err != nil {
+		return err
+	}
+	directory := found && info.Mode.IsDir()
 	rawDestination := r.p.Argv.Operands()[len(operands)-1].Value
 	if !directory && len(sources) == 1 && strings.HasSuffix(rawDestination, "/") {
 		r.fail(128, "fatal: destination directory does not exist, source=%s, destination=%s", sources[0], rawDestination)
@@ -81,10 +84,10 @@ func (r *fileMutation) move() error {
 			}
 			continue
 		}
-		if _, err := os.Lstat(entryAbs(r.repo.Root, plan.to)); err == nil {
+		if plan.overwrite {
 			fmt.Fprintf(r.stderr, "warning: overwriting '%s'\n", plan.to)
 		}
-		result, err := r.p.filesystem.Operations.Move.Move(r.ctx, native.MoveInput{Memory: r.p.filesystem.Revisions.Memory, Pairs: []native.FilePair{{From: entryAbs(r.repo.Root, plan.from), To: entryAbs(r.repo.Root, plan.to)}}, Directories: true}, r.reviewContext(plan.expected, func() error {
+		result, err := r.p.filesystem.Operations.Move.Move(r.ctx, native.MoveInput{Memory: r.p.filesystem.Revisions.Memory, Pairs: []native.FilePair{{From: entryAbs(r.repo.Root, plan.from), To: entryAbs(r.repo.Root, plan.to)}}, Directories: true, NoClobber: !plan.overwrite}, r.reviewContext(plan.expected, func() error {
 			if plan.overwrite {
 				return nil
 			}
@@ -100,6 +103,9 @@ func (r *fileMutation) move() error {
 		r.effects = r.effects || len(result.Moved) > 0 || len(result.DestinationCopied) > 0
 		if err != nil {
 			return err
+		}
+		if len(result.Skipped) != 0 {
+			return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": plan.to}}
 		}
 		if err := r.stage(plan.entries, plan.expected, nil); err != nil {
 			return err

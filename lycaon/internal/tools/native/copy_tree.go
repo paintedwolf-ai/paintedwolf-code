@@ -24,8 +24,9 @@ func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.T
 	if _, pinned := sandbox.TurnWritePinFromContext(ctx); pinned {
 		return false
 	}
-	if b != nil && len(b.WriteGlobsForProfile(ctx, tc.ProfileID())) > 0 {
-		return false
+	if b != nil {
+		_, restricted := b.WriteScopeForProfile(ctx, tc.ProfileID())
+		return !restricted
 	}
 	return true
 }
@@ -105,7 +106,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		bytes += observed.Size()
 		return copyTreeWithinCaps(files, bytes, caps, filepath.ToSlash(pair.From))
 	}
-	if err := walkMutationTree(ctx, root, base, ".", inspect, nil, memory); err != nil {
+	if err := walkMutationTree(ctx, root, base, ".", nil, inspect, nil, memory); err != nil {
 		return err
 	}
 	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), 0o755)
@@ -171,7 +172,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		}
 		return preserveMetadata(ctx, tc, filepath.Join(pair.From, rel), resolvedMutationTarget(target))
 	}
-	err = walkMutationTree(ctx, root, base, ".", copyEntry, finishDir, memory)
+	err = walkMutationTree(ctx, root, base, ".", nil, copyEntry, finishDir, memory)
 	err = errors.Join(err, page.Flush())
 	return err
 }

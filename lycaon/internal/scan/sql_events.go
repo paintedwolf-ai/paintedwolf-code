@@ -26,10 +26,10 @@ type scanEventOutbox interface {
 // The innermost attached root determines the event's project.
 func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) error {
 	qtx := s.queries.WithTx(tx)
-	if err := refreshAssessmentRollups(ctx, qtx, id); err != nil {
+	if err := refreshAssessmentRollups(ctx, qtx, s.series, id); err != nil {
 		return err
 	}
-	if err := refreshBoardComparisons(ctx, qtx, id); err != nil {
+	if err := refreshBoardComparisons(ctx, qtx, s.series, id); err != nil {
 		return err
 	}
 	row, err := qtx.GetCodeScan(ctx, id)
@@ -37,7 +37,7 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 		return err
 	}
 	scan := codeScanFromRow(row)
-	if err := hydrateScanFacts(ctx, tx, scan); err != nil {
+	if err := hydrateScanFacts(ctx, qtx, scan); err != nil {
 		return err
 	}
 	if err := publishScanSummary(ctx, qtx, scan); err != nil {
@@ -78,6 +78,14 @@ func (s *transactions) notify() {
 	if s != nil && s.outbox != nil {
 		s.outbox.Notify()
 	}
+}
+
+// readSnapshot runs read inside a single SQLite read snapshot so multi-query
+// scan and pass reads observe one consistent moment.
+func (s *transactions) readSnapshot(ctx context.Context, read func(qtx *db.Queries) error) error {
+	return db.InReadSnapshot(ctx, s.db, func(tx *sql.Tx) error {
+		return read(s.queries.WithTx(tx))
+	})
 }
 
 // inTx commits the mutation and its staged event together, then wakes delivery.
