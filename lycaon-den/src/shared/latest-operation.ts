@@ -16,10 +16,10 @@ export interface OperationTarget<TTarget> {
 
 /** Handle for one captured or started operation. */
 export interface OperationToken {
-  /** True while not invalidated, not finished, and matching its captured target. */
+  /** True while not invalidated and matching its captured target; throws after `finish()`. */
   isCurrent(): boolean;
-  /** Marks this operation done and returns whether it was still current. */
-  finish(): boolean;
+  /** Marks this operation done, optionally runs `onCurrent` if still current, and returns whether it was current. */
+  finish(onCurrent?: () => void): boolean;
 }
 
 /**
@@ -49,7 +49,7 @@ async function runReadWithToken<T>(
     if (token.isCurrent()) handlers.onError?.(error);
     return undefined;
   } finally {
-    if (token.finish()) handlers.onFinally?.();
+    token.finish(() => handlers.onFinally?.());
   }
 }
 
@@ -83,13 +83,22 @@ export class OperationScope<TTarget = void> {
     const isEpochLive = (): boolean => !finished && this.#epoch === epoch;
 
     return {
-      isCurrent: () => isEpochLive() && targetMatches(),
-      finish: () => {
-        if (!isEpochLive()) return false;
+      isCurrent: () => {
+        if (finished) {
+          throw new Error("OperationToken.isCurrent() cannot be called after finish(); use the return value or callback of finish().");
+        }
+        return isEpochLive() && targetMatches();
+      },
+      finish: (onCurrent?: () => void) => {
+        if (!isEpochLive()) {
+          finished = true;
+          return false;
+        }
         const stillCurrent = targetMatches();
         finished = true;
         this.#alive -= 1;
         if (this.#alive === 0) this.#onIdle?.();
+        if (stillCurrent) onCurrent?.();
         return stillCurrent;
       },
     };

@@ -326,4 +326,159 @@ describe("command receipt access", () => {
     expect(access.revision()).toBe(rev2);
     expect(access.rows()).toBe(20);
   });
+
+  it("does not let a single-page reread cancel an in-flight whole-document refresh", async () => {
+    const rev1 = "r1".padEnd(64, "0");
+    const rev2 = "r2".padEnd(64, "0");
+    const rev3 = "r3".padEnd(64, "0");
+    const scopes = Array.from({ length: 65 }, (_, at) => ({ programId: `p${at}` }));
+    let finishRefreshP0!: (page: CommandReceiptDocumentPage) => void;
+    let finishRefreshP64!: (page: CommandReceiptDocumentPage) => void;
+    let phase: "open" | "concurrent" = "open";
+    let refreshP0Started = false;
+    const get = vi.fn(
+      async (
+        _session: string,
+        segmentScopes: readonly string[],
+        window: Window,
+      ): Promise<CommandReceiptDocumentPage> => {
+        const seg = segmentScopes[0]!;
+        if (phase === "open") {
+          return {
+            revision: rev1,
+            total_rows: seg === "p0" ? 5 : 3,
+            settled: false,
+            offset: 0,
+            end_offset: seg === "p0" ? 5 : 3,
+            complete: true,
+            rows: [{ index: 0, text: `{"seg":"${seg}","rev":"r1"}` }],
+          };
+        }
+        if (window.revision === rev1) throw changed();
+        if (seg === "p0" && !refreshP0Started) {
+          refreshP0Started = true;
+          return new Promise<CommandReceiptDocumentPage>((resolve) => {
+            finishRefreshP0 = resolve;
+          });
+        }
+        if (seg === "p64") {
+          return new Promise<CommandReceiptDocumentPage>((resolve) => {
+            finishRefreshP64 = resolve;
+          });
+        }
+        return {
+          revision: rev2,
+          total_rows: 6,
+          settled: false,
+          offset: window.offset,
+          end_offset: window.offset + 1,
+          complete: false,
+          rows: [{ index: window.offset, text: '{"seg":"p0","rev":"r2"}' }],
+        };
+      },
+    );
+
+    const access = await open(get, scopes);
+    expect(access.revision()).toBe(`${rev1}:${rev1}`);
+    phase = "concurrent";
+
+    const refreshPromise = access.refresh(signal());
+    await vi.waitFor(() => {
+      expect(finishRefreshP0).toBeDefined();
+      expect(finishRefreshP64).toBeDefined();
+    });
+
+    const rows = await access.read(0, signal());
+    expect(rows[0]?.text).toContain('"rev":"r2"');
+    expect(access.revision()).toBe(`${rev2}:${rev1}`);
+
+    finishRefreshP0({
+      revision: rev3,
+      total_rows: 12,
+      settled: true,
+      offset: 0,
+      end_offset: 1,
+      complete: false,
+      rows: [{ index: 0, text: '{"seg":"p0","rev":"r3"}' }],
+    });
+    finishRefreshP64({
+      revision: rev3,
+      total_rows: 15,
+      settled: true,
+      offset: 0,
+      end_offset: 1,
+      complete: false,
+      rows: [{ index: 0, text: '{"seg":"p64","rev":"r3"}' }],
+    });
+    await refreshPromise;
+
+    // Refresh completes for segment 1 without reverting segment 0, which was read again after refresh began.
+    expect(access.revision()).toBe(`${rev2}:${rev3}`);
+    expect(access.rows()).toBe(21);
+  });
+
+  it("ignores a stale unpinned page reread that settles after a newer refresh", async () => {
+    const rev1 = "r1".padEnd(64, "0");
+    const rev2 = "r2".padEnd(64, "0");
+    const rev3 = "r3".padEnd(64, "0");
+    let finishStaleRead!: (page: CommandReceiptDocumentPage) => void;
+    let calls = 0;
+    const get = vi.fn(
+      async (
+        _session: string,
+        _scopes: readonly string[],
+        window: Window,
+      ): Promise<CommandReceiptDocumentPage> => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            revision: rev1,
+            total_rows: 5,
+            settled: false,
+            offset: 0,
+            end_offset: 1,
+            complete: false,
+            rows: [{ index: 0, text: '{"rev":"r1"}' }],
+          };
+        }
+        if (window.revision === rev1) throw changed();
+        if (calls === 3) {
+          return new Promise<CommandReceiptDocumentPage>((resolve) => {
+            finishStaleRead = resolve;
+          });
+        }
+        return {
+          revision: rev3,
+          total_rows: 20,
+          settled: true,
+          offset: 0,
+          end_offset: 1,
+          complete: false,
+          rows: [{ index: 0, text: '{"rev":"r3"}' }],
+        };
+      },
+    );
+
+    const access = await open(get);
+    const readPromise = access.read(0, signal());
+    await vi.waitFor(() => expect(finishStaleRead).toBeDefined());
+
+    await access.refresh(signal());
+    expect(access.revision()).toBe(rev3);
+    expect(access.rows()).toBe(20);
+
+    finishStaleRead({
+      revision: rev2,
+      total_rows: 10,
+      settled: false,
+      offset: 0,
+      end_offset: 1,
+      complete: false,
+      rows: [{ index: 0, text: '{"rev":"r2"}' }],
+    });
+    await readPromise;
+
+    expect(access.revision()).toBe(rev3);
+    expect(access.rows()).toBe(20);
+  });
 });

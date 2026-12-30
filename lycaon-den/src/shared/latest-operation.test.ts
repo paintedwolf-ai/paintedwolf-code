@@ -97,7 +97,11 @@ describe("latest-operation guards", () => {
 
       const checkAllInvariants = () => {
         for (const entry of entries) {
-          expect(entry.token.isCurrent()).toBe(modelExpectsLive(entry));
+          if (entry.aliveInModel) {
+            expect(entry.token.isCurrent()).toBe(modelExpectsLive(entry));
+          } else {
+            expect(() => entry.token.isCurrent()).toThrow();
+          }
         }
         const scopeAlive = entries.some(
           (e) => e.kind === "scope" && e.aliveInModel && e.epochAtStart === scopeEpoch,
@@ -293,5 +297,35 @@ describe("latest-operation guards", () => {
     await p2;
     expect(events).toEqual(["ok:fresh", "fin:second"]);
     expect(ops.inFlight()).toBe(false);
+  });
+
+  it("rejects isCurrent() after finish() and runs finish(onCurrent) only when still current", () => {
+    let target = { clientId: "c1", projectId: "p1" };
+    const op = new LatestOperation({
+      current: () => target,
+      equals: sameTarget,
+    });
+
+    const live = op.begin();
+    let liveCleanup = 0;
+    expect(live.finish(() => { liveCleanup += 1; })).toBe(true);
+    expect(liveCleanup).toBe(1);
+    expect(() => live.isCurrent()).toThrow();
+    expect(live.finish(() => { liveCleanup += 1; })).toBe(false);
+    expect(liveCleanup).toBe(1);
+
+    const invalidated = op.begin();
+    op.invalidate();
+    let invalidatedCleanup = 0;
+    expect(invalidated.finish(() => { invalidatedCleanup += 1; })).toBe(false);
+    expect(invalidatedCleanup).toBe(0);
+    expect(() => invalidated.isCurrent()).toThrow();
+
+    const mismatched = op.begin();
+    target = { clientId: "c1", projectId: "p2" };
+    let mismatchedCleanup = 0;
+    expect(mismatched.finish(() => { mismatchedCleanup += 1; })).toBe(false);
+    expect(mismatchedCleanup).toBe(0);
+    expect(() => mismatched.isCurrent()).toThrow();
   });
 });

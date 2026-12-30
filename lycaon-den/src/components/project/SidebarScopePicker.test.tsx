@@ -841,4 +841,92 @@ describe("the scope picker", () => {
     expect(screen.queryByTestId("sidebar-scope-opt-pin-pin-2")).toBeNull();
     expect(screen.getByTestId("sidebar-scope-opt-pin-pin-1")).toBeTruthy();
   });
+
+  it("resets the pin button after a successful pin so another snapshot can be saved", async () => {
+    let finishFirst!: (value: Awaited<ReturnType<LycaonClient["createProjectSourcePin"]>>) => void;
+    const createProjectSourcePin = vi.fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Awaited<ReturnType<LycaonClient["createProjectSourcePin"]>>>((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        id: "pin-second",
+        project_id: "p1",
+        label: "Second snapshot",
+        created_at: "2026-07-31T00:01:00Z",
+      });
+    const client = mockClient({ createProjectSourcePin });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={client} appStore={mockAppStore()} />
+    ));
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    const pinButton = screen.getByTestId("sidebar-scope-pin-current") as HTMLButtonElement;
+    clickScopeControl(pinButton);
+
+    expect(pinButton.disabled).toBe(true);
+    expect(pinButton.textContent).toContain("Saving pin");
+
+    finishFirst({
+      id: "pin-first",
+      project_id: "p1",
+      label: "First snapshot",
+      created_at: "2026-07-31T00:00:00Z",
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-first")).toBeTruthy();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+
+    clickScopeControl(pinButton);
+    await waitFor(() => {
+      expect(createProjectSourcePin).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-second")).toBeTruthy();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+    expect(getSidebarScope("p1")).toEqual({
+      kind: "pin",
+      pinId: "pin-second",
+      label: "Second snapshot",
+    });
+  });
+
+  it("resets the pin button after a failed pin so the user can retry", async () => {
+    const createProjectSourcePin = vi.fn()
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockResolvedValueOnce({
+        id: "pin-retry",
+        project_id: "p1",
+        label: "Retried snapshot",
+        created_at: "2026-07-31T00:02:00Z",
+      });
+    const client = mockClient({ createProjectSourcePin });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={client} appStore={mockAppStore()} />
+    ));
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    const pinButton = screen.getByTestId("sidebar-scope-pin-current") as HTMLButtonElement;
+    clickScopeControl(pinButton);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-pin-error")).toBeTruthy();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+
+    clickScopeControl(pinButton);
+    await waitFor(() => {
+      expect(createProjectSourcePin).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-retry")).toBeTruthy();
+      expect(screen.queryByTestId("sidebar-scope-pin-error")).toBeNull();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+  });
 });
