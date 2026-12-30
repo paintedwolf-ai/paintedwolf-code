@@ -48,7 +48,7 @@ type SessionJobs struct {
 	// reused as a shell reuses them.
 	order         []string
 	numbers       map[string]int
-	publicIDs     map[string]int
+	nativeIDs     map[string]int
 	nextNativeID  int
 	beforeSetStop func(handle string)
 }
@@ -168,7 +168,7 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 		if _, err := j.Registry.CommandLine(j.SessionID, handle); err != nil {
 			delete(j.results, handle)
 			delete(j.processes, handle)
-			delete(j.publicIDs, handle)
+			delete(j.nativeIDs, handle)
 		}
 	}
 	for handle := range j.signals {
@@ -299,24 +299,20 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 func (j *SessionJobs) publicID(handle string) int {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if id := j.publicIDs[handle]; id > 0 {
+	if id := j.nativeIDs[handle]; id > 0 {
 		return id
 	}
 	if pid := j.processes[handle].PID; pid > 0 {
-		if j.publicIDs == nil {
-			j.publicIDs = map[string]int{}
-		}
-		j.publicIDs[handle] = pid
 		return pid
 	}
 	if j.nextNativeID == 0 {
 		j.nextNativeID = 1 << 22
 	}
 	j.nextNativeID++
-	if j.publicIDs == nil {
-		j.publicIDs = map[string]int{}
+	if j.nativeIDs == nil {
+		j.nativeIDs = map[string]int{}
 	}
-	j.publicIDs[handle] = j.nextNativeID
+	j.nativeIDs[handle] = j.nextNativeID
 	return j.nextNativeID
 }
 
@@ -377,10 +373,18 @@ func (j *SessionJobs) record(handle string, result toolcontract.ProducerResult, 
 	delete(j.waiters, handle)
 }
 
-// Resolve maps a job reference to its handle: %N (the Nth job this session
-// started), %% or %+ (the latest), %- (the one before) or a handle as $! and
-// jobs print it. Nothing outside this session's jobs is addressable.
+// Resolve maps a job specifier, public number or handle to a session job.
 func (j *SessionJobs) Resolve(reference string) (string, error) {
+	handle, _ := j.lookup(reference)
+	if handle == "" {
+		return "", unknownJob(reference)
+	}
+	return handle, nil
+}
+
+// lookup returns a descendant candidate only for a PID unrelated to the
+// job table. A stale job reference must never fall through to another process.
+func (j *SessionJobs) lookup(reference string) (handle string, descendant int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	index := -1
@@ -395,31 +399,48 @@ func (j *SessionJobs) Resolve(reference string) (string, error) {
 		}
 	default:
 		if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
-			for handle, id := range j.publicIDs {
-				if id == pid {
-					return handle, nil
-				}
-			}
-			for handle, process := range j.processes {
-				if process.PID != pid {
-					continue
-				}
-				if hostprocess.IsCurrent(process.Identity) || !hostprocess.ProcessExists(pid) {
-					return handle, nil
-				}
-			}
+			return resolveJobPID(pid, j.nativeIDs, j.processes)
 		}
 		if slices.Contains(j.order, reference) {
-			return reference, nil
+			return reference, 0
 		}
 		if _, ok := j.results[reference]; ok {
-			return reference, nil
+			return reference, 0
 		}
 	}
 	if index < 0 || index >= len(j.order) {
-		return "", unknownJob(reference)
+		return "", 0
 	}
-	return j.order[index], nil
+	return j.order[index], 0
+}
+
+func resolveJobPID(pid int, native map[string]int, processes map[string]jobProcess) (string, int) {
+	for handle, id := range native {
+		if id == pid {
+			return handle, 0
+		}
+	}
+	var retained string
+	count := 0
+	for handle, process := range processes {
+		if process.PID != pid {
+			continue
+		}
+		if hostprocess.IsCurrent(process.Identity) {
+			return handle, 0
+		}
+		retained = handle
+		count++
+	}
+	switch {
+	case count == 0:
+		return "", pid
+	case count == 1 && !hostprocess.ProcessExists(pid):
+		// The sole retained result remains waitable after exit.
+		return retained, 0
+	default:
+		return "", 0
+	}
 }
 
 // Unwaited returns the handles bare `wait` should wait on: jobs started by the
@@ -601,15 +622,14 @@ func (j *SessionJobs) Signal(ctx context.Context, reference, signal string) erro
 	if !ok {
 		return refuseSignal("kill", "", signal)
 	}
-	handle, err := j.Resolve(reference)
-	if err != nil {
-		if pid, convErr := strconv.Atoi(reference); convErr == nil && pid > 0 && (pid == os.Getpid() || hostprocess.ProcessExists(pid)) {
+	handle, pid := j.lookup(reference)
+	if handle == "" {
+		if pid > 0 && (pid == os.Getpid() || hostprocess.ProcessExists(pid)) {
 			if err := j.signalDescendant(ctx, pid, name); !errors.Is(err, errDescendantGone) {
 				return err
 			}
-			return unknownJob(reference)
 		}
-		return err
+		return unknownJob(reference)
 	}
 	j.mu.Lock()
 	if j.signals == nil {
