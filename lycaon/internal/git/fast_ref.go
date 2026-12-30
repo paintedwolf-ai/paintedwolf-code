@@ -53,11 +53,20 @@ func ResolveFullRef(ctx context.Context, projectDir, ref string) (string, bool, 
 	if err != nil {
 		return "", false, err
 	}
-	oid, known := referenceFromFiles(repo, ref)
-	if !known {
-		oid, err = resolveOptionalObjectWithGit(ctx, projectDir, ref)
+	var oid string
+	if ref == "HEAD" {
+		_, oid, err = headFromFiles(repo)
+	} else {
+		oid, err = resolveRef(repo, ref)
 	}
-	return oid, oid != "", err
+	if errors.Is(err, errPackedRefsDamaged) {
+		return "", false, err
+	}
+	if err != nil && !errors.Is(err, ErrRefNotFound) {
+		oid, err = resolveOptionalObjectWithGit(ctx, projectDir, ref)
+		return oid, oid != "", err
+	}
+	return oid, oid != "", nil
 }
 
 // ReadBranch returns the current branch name from HEAD, or "" when detached.
@@ -596,7 +605,7 @@ func resolvePackedRefIn(root *os.Root, commonDir, ref string) (string, error) {
 	exists, err := scanPackedRefsIn(root, commonDir, func(oid, name string, extra bool) (bool, error) {
 		if name == ref {
 			if extra {
-				return false, fmt.Errorf("invalid packed-refs line for %q", ref)
+				return false, fmt.Errorf("%w: invalid packed-refs line for %q", errPackedRefsDamaged, ref)
 			}
 			found = oid
 			return true, nil

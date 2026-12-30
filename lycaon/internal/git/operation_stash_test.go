@@ -199,6 +199,7 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 		prepare func(t *testing.T, dir, own string) []gitStep
 		status  OperationStatus
 		step    StashStep
+		refusal string
 		kept    bool
 		text    string
 	}{
@@ -219,7 +220,7 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 				operationWrite(t, dir, "kept.txt", "ignored\n")
 				return nil
 			},
-			status: OperationFailed, step: StashPartlyApplied, kept: true, text: "stashed\n",
+			refusal: ReasonIgnoredFilesInTheWay, kept: true, text: "base\n",
 		},
 		"apply never ran": {
 			prepare: func(*testing.T, string, string) []gitStep {
@@ -282,9 +283,16 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 			steps := tc.prepare(t, dir, own)
 			own = strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "stash@{0}"))
 			result, err := operateWithSteps(t.Context(), t, dir, pop, steps...)
-			testutil.FailErr(t, "pop", err)
-			if !result.Attempted || result.Status != tc.status || result.Stash.Step != tc.step || len(result.Stash.Lost) != 0 {
-				t.Fatalf("result = attempted %t, %s %+v, want %s %q: %s", result.Attempted, result.Status, result.Stash, tc.status, tc.step, result.Diagnostics)
+			if tc.refusal != "" {
+				var opErr *OperationError
+				if !errors.As(err, &opErr) || opErr.Reason != tc.refusal || result.Attempted {
+					t.Fatalf("result = attempted %t, err = %v, want refusal %q", result.Attempted, err, tc.refusal)
+				}
+			} else {
+				testutil.FailErr(t, "pop", err)
+				if !result.Attempted || result.Status != tc.status || result.Stash.Step != tc.step || len(result.Stash.Lost) != 0 {
+					t.Fatalf("result = attempted %t, %s %+v, want %s %q: %s", result.Attempted, result.Status, result.Stash, tc.status, tc.step, result.Diagnostics)
+				}
 			}
 			if kept := slices.Contains(stashObjects(listStashes(t, dir)), own); kept != tc.kept {
 				t.Fatalf("the entry is listed: %t, want %t", kept, tc.kept)
@@ -301,12 +309,14 @@ func TestStashResultStandsWhenHistoryCannotRecordIt(t *testing.T) {
 	dir := operationFixture(t)
 	stashPath(t, dir, "shared.txt", "stashed\n")
 	unrecorded := errors.New("no history")
+	var reported error
 	ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
 		return func(context.Context) error { return unrecorded }, nil
 	})
+	ctx = gitstate.OnUnrecorded(ctx, func(err error) { reported = err })
 	result, err := NewManager().Operate(ctx, dir, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"})
-	if !errors.Is(err, unrecorded) || result.Stash.Step != StashDropped || result.Effect() != toolcontract.EffectCompleted {
-		t.Fatalf("result = %+v (effect=%q), err = %v", result.Stash, result.Effect(), err)
+	if err != nil || !errors.Is(reported, unrecorded) || result.Stash.Step != StashDropped || result.Effect() != toolcontract.EffectCompleted {
+		t.Fatalf("result = %+v (effect=%q), err = %v, reported = %v", result.Stash, result.Effect(), err, reported)
 	}
 }
 
@@ -314,10 +324,11 @@ func TestStashResultStandsWhenHistoryCannotRecordIt(t *testing.T) {
 func TestOperateReportsCompletedEffectWhenHistoryRecordingFails(t *testing.T) {
 	t.Parallel()
 	unrecorded := errors.New("history store closed")
-	failHistory := func(ctx context.Context) context.Context {
-		return gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
+	failHistory := func(ctx context.Context, onReport func(error)) context.Context {
+		ctx = gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
 			return func(context.Context) error { return unrecorded }, nil
 		})
+		return gitstate.OnUnrecorded(ctx, onReport)
 	}
 	for name, setup := range map[string]func(t *testing.T, dir string) OperationRequest{
 		"checkout": func(t *testing.T, dir string) OperationRequest {
@@ -344,9 +355,13 @@ func TestOperateReportsCompletedEffectWhenHistoryRecordingFails(t *testing.T) {
 			t.Parallel()
 			dir := operationFixture(t)
 			req := setup(t, dir)
-			res, err := NewManager().Operate(failHistory(t.Context()), dir, req)
-			if !errors.Is(err, unrecorded) {
-				t.Fatalf("err = %v, want %v", err, unrecorded)
+			var reported error
+			res, err := NewManager().Operate(failHistory(t.Context(), func(e error) { reported = e }), dir, req)
+			if err != nil {
+				t.Fatalf("err = %v, want nil (unrecorded reported via OnUnrecorded)", err)
+			}
+			if !errors.Is(reported, unrecorded) {
+				t.Fatalf("reported = %v, want %v", reported, unrecorded)
 			}
 			if got := res.Effect(); got != toolcontract.EffectCompleted {
 				t.Fatalf("Effect() = %q, want %q (status=%q attempted=%t observed=%t)", got, toolcontract.EffectCompleted, res.Status, res.Attempted, res.AfterObserved)

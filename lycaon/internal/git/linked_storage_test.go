@@ -74,7 +74,7 @@ func TestOperationsInEveryKindOfCheckout(t *testing.T) {
 	commit := func(paths ...string) func(*testing.T, string) error {
 		return func(t *testing.T, dir string) error {
 			operationWrite(t, dir, "shared.txt", "changed\n")
-			oid, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "Change", Paths: paths})
+			oid, err := NewManagerAt(t.TempDir()).Commit(t.Context(), dir, GitCommitOpts{Message: "Change", Paths: paths})
 			if head := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD")); err == nil && oid != head {
 				t.Errorf("commit = %q, want %q", oid, head)
 			}
