@@ -6,12 +6,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // GlobFiles is pathname expansion's view of one invocation's logical paths.
@@ -59,11 +63,11 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(dir), false)
 	if err != nil || bound.Null {
-		return nil, globRefusal(err)
+		return nil, globDirRefusal(err)
 	}
 	file, err := bound.Open()
 	if err != nil {
-		return nil, globRefusal(err)
+		return nil, globDirRefusal(err)
 	}
 	defer func() { _ = file.Close() }()
 	if info, err := file.Stat(); err != nil || !info.IsDir() {
@@ -101,10 +105,10 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err != nil {
-		if refusal := globRefusal(err); refusal != nil {
+		if refusal := globDirRefusal(err); refusal != nil {
 			return commandsurface.GlobEntry{}, false, refusal
 		}
-		return commandsurface.GlobEntry{Dir: true}, true, nil
+		return commandsurface.GlobEntry{}, false, nil
 	}
 	if bound.Null {
 		return commandsurface.GlobEntry{}, false, nil
@@ -114,7 +118,7 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	}
 	stat, err := bound.Stat(false)
 	if err != nil {
-		return commandsurface.GlobEntry{}, false, globRefusal(err)
+		return commandsurface.GlobEntry{}, false, globDirRefusal(err)
 	}
 	link := stat.Mode&os.ModeSymlink != 0
 	return commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}, true, nil
@@ -137,7 +141,7 @@ func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
 		return false, nil
 	}
 	if err == nil {
-		_, err = ResolveRead(ctx, g.Paths.boundary, g.Paths.context, filepath.Join(bound.Resolved.Root.Path, bound.exactRelative))
+		_, err = bound.Stat(false)
 	}
 	if err != nil {
 		return false, globRefusal(err)
@@ -155,6 +159,42 @@ func (g GlobFiles) rootParent(path string) bool {
 	}
 	_, ok := g.Paths.rootParents[filepath.Clean(filepath.FromSlash(path))]
 	return ok
+}
+
+// readableRootPaths collects every root that read binding can admit so
+// wildcard walks pass through their ancestors to reach them.
+func readableRootPaths(tc tools.ToolContext) []string {
+	out := append([]string(nil), actionRootPaths(tc)...)
+	for _, p := range []string{tc.Host.SessionScratchDir, tc.Host.HostDataDir} {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	out = append(out, tc.Files.GrantedWriteRoots...)
+	out = append(out, tc.Files.ReadRoots...)
+	for _, g := range tc.Files.ApprovedFileAccess {
+		if p := strings.TrimSpace(g.Path); p != "" {
+			out = append(out, p)
+		}
+	}
+	if tc.Files.FileChangeReview != nil {
+		for _, g := range tc.Files.PreparedFileAccess {
+			if p := strings.TrimSpace(g.Path); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	grants := tc.Files.PathGrants
+	if tc.Files.PathGrantsSource != nil {
+		grants = tc.Files.PathGrantsSource(tc.ChatSessionID(), strings.TrimSpace(tc.Identity.ProjectID))
+	}
+	for _, g := range grants {
+		if p := strings.TrimSpace(g.Path); p != "" {
+			out = append(out, p)
+		}
+	}
+	out = append(out, confine.DefaultReadRoots()...)
+	return out
 }
 
 // rootParentChains resolves each root's parent chain once per invocation.
@@ -178,6 +218,19 @@ func globOperand(path string) string {
 		return "."
 	}
 	return path
+}
+
+// globDirRefusal also keeps structured read refusals on the directory being
+// walked so a refused folder surfaces its refusal instead of a missing match.
+func globDirRefusal(err error) error {
+	if refusal := globRefusal(err); refusal != nil {
+		return refusal
+	}
+	var reject *toolrejection.ToolReject
+	if errors.As(err, &reject) {
+		return err
+	}
+	return nil
 }
 
 // globRefusal keeps cancellation and resource limits; any other refusal means

@@ -24,6 +24,11 @@ func osDefaultWriteRoots() []string {
 	return append(standardCacheDataRoots(), platformUserCache())
 }
 
+// DefaultReadRoots returns the standing OS folders readable outside the project.
+func DefaultReadRoots() []string {
+	return osDefaultWriteRoots()
+}
+
 // DefaultWriteRootHolds reports whether path lies at or under an OS default
 // write root.
 func DefaultWriteRootHolds(path string) bool {

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -48,7 +49,6 @@ func TestGlobFilesMatchConfinedLogicalPaths(t *testing.T) {
 		{"@ws/*.go", nil},
 		{"./p*/b.go", []string{"./pkg/b.go"}},
 		{filepath.ToSlash(root) + "/*.go", []string{filepath.ToSlash(root) + "/a.go"}},
-		{filepath.ToSlash(outside) + "/*.go", nil},
 		{"@scratch/*", nil},
 		{"missing/*.go", nil},
 	}
@@ -139,5 +139,38 @@ func TestGlobFilesKeepCancellationAndLimits(t *testing.T) {
 	}
 	if entries, err := files.ListDir(t.Context(), "a.go", 10); err != nil || len(entries) != 0 {
 		t.Fatalf("file listed as a directory: %v %v", entries, err)
+	}
+}
+
+func TestGlobFilesOutsideReadableAndRefused(t *testing.T) {
+	tc, _ := readSessionContext(t)
+	outsideParent := t.TempDir()
+	readable := filepath.Join(outsideParent, "nested", "notes")
+	refused := filepath.Join(outsideParent, "blocked", "secret")
+	for _, f := range []string{filepath.Join(readable, "a.go"), filepath.Join(refused, "b.go")} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(f), 0o755))
+		testutil.FailErr(t, "write", os.WriteFile(f, []byte("package p\n"), 0o600))
+	}
+
+	// Refused outside folder surfaces its structured refusal instead of no match.
+	paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "program paths", err)
+	budget := commandsurface.GlobBudget{Matches: 100, Visits: 100}
+	_, err = commandsurface.MatchGlob(t.Context(), projectpaths.GlobFiles{Paths: paths}, filepath.ToSlash(refused)+"/*.go", &budget)
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) {
+		t.Fatalf("refused outside glob error = %v, want *toolrejection.ToolReject", err)
+	}
+
+	// Readable outside folder under a separate parent chain matches by the same check as ls and find.
+	tc.Files.ReadRoots = []string{fspath.CanonicalPath(readable)}
+	paths, err = projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "program paths with read root", err)
+	budget = commandsurface.GlobBudget{Matches: 100, Visits: 100}
+	got, err := commandsurface.MatchGlob(t.Context(), projectpaths.GlobFiles{Paths: paths}, filepath.ToSlash(readable)+"/*.go", &budget)
+	testutil.FailErr(t, "match readable outside folder", err)
+	want := []string{filepath.ToSlash(readable) + "/a.go"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("readable outside glob = %q, want %q", got, want)
 	}
 }
