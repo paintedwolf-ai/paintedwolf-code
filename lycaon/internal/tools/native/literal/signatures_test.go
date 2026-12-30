@@ -1,15 +1,32 @@
 package literal
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+func expectedShortFallback(data []byte) identification {
+	if len(data) == 0 {
+		return identifyEmpty
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return identifyData
+	}
+	for _, b := range data {
+		if b >= utf8.RuneSelf {
+			return identifyText
+		}
+	}
+	return identifyASCII
+}
 
 // TestFileIdentifiesTheVersionedCorpus runs every corpus fixture: complete
 // headers identify, truncated headers never fabricate their format.
@@ -32,25 +49,49 @@ func TestFileIdentifiesTheVersionedCorpus(t *testing.T) {
 	if len(raw.FileSignatures.Fixtures) < 20 {
 		t.Fatalf("corpus fixtures = %d", len(raw.FileSignatures.Fixtures))
 	}
+	headers := map[string]bool{}
+	shorts := map[string]bool{}
+	shortDataCount, shortTextCount := 0, 0
 	for _, fixture := range raw.FileSignatures.Fixtures {
 		data, err := hex.DecodeString(fixture.InputHex)
 		testutil.FailErr(t, fixture.ID, err)
 		got := owners.signatures.identify(data)
 		switch {
 		case fixture.Description != "":
+			if stem, ok := strings.CutSuffix(fixture.ID, "-header"); ok {
+				headers[stem] = true
+			}
 			if got.description != fixture.Description || got.mime != fixture.MIME {
 				t.Errorf("%s = %+v, want %s / %s", fixture.ID, got, fixture.Description, fixture.MIME)
 			}
 		case strings.HasPrefix(fixture.Expected, "data/application/octet-stream"):
-			want := identifyData
-			if got == identifyText || got == identifyASCII {
-				want = got
+			if stem, ok := strings.CutSuffix(fixture.ID, "-short"); ok {
+				shorts[stem] = true
+			}
+			want := expectedShortFallback(data)
+			if want == identifyData {
+				shortDataCount++
+			} else if want == identifyASCII || want == identifyText {
+				shortTextCount++
 			}
 			if got != want {
-				t.Errorf("%s truncated header identified as %+v", fixture.ID, got)
+				t.Errorf("%s truncated header = %+v, want %+v", fixture.ID, got, want)
 			}
 		default:
 			t.Errorf("%s has no expectation", fixture.ID)
+		}
+	}
+	if shortDataCount == 0 || shortTextCount == 0 {
+		t.Fatalf("short corpus fixtures must cover both binary (%d) and text (%d) fallbacks", shortDataCount, shortTextCount)
+	}
+	for stem := range headers {
+		if !shorts[stem] {
+			t.Errorf("header fixture %s-header has no paired %s-short fixture", stem, stem)
+		}
+	}
+	for stem := range shorts {
+		if !headers[stem] {
+			t.Errorf("short fixture %s-short has no paired %s-header fixture", stem, stem)
 		}
 	}
 }
