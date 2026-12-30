@@ -1364,15 +1364,38 @@ describe("atomic home launch replacement and intake sweep safety", () => {
   });
 
   it("preserves a newer waiting draft save when a late-finishing removed-attachment cleanup runs", async () => {
+    let markPutBlobEntered!: () => void;
+    const putBlobEntered = new Promise<void>((resolve) => {
+      markPutBlobEntered = resolve;
+    });
     let releasePutBlob!: () => void;
     const putBlobBlocked = new Promise<void>((resolve) => {
       releasePutBlob = resolve;
     });
+    let holdNextRead = false;
+    let markReadHeld!: () => void;
+    const readHeld = new Promise<void>((resolve) => {
+      markReadHeld = resolve;
+    });
+    let releaseRead!: () => void;
+    const readBlocked = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
     const outbox = homeOutbox();
     const realPutBlob = outbox.putBlob.bind(outbox);
     const putSpy = vi.spyOn(outbox, "putBlob").mockImplementation(async (itemId, bytes) => {
+      markPutBlobEntered();
       await putBlobBlocked;
       await realPutBlob(itemId, bytes);
+    });
+    const realRead = outbox.read.bind(outbox);
+    const readSpy = vi.spyOn(outbox, "read").mockImplementation(async () => {
+      if (holdNextRead) {
+        holdNextRead = false;
+        markReadHeld();
+        await readBlocked;
+      }
+      return realRead();
     });
 
     let comp!: ReturnType<typeof createHomeComposition>;
@@ -1383,7 +1406,7 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     });
 
     try {
-      // 1. Save text and file; putBlob is held.
+      // 1. Save text and file; wait until putBlob is actually entered before removing.
       comp.setText("initial text");
       comp.setAttachments([
         {
@@ -1396,26 +1419,31 @@ describe("atomic home launch replacement and intake sweep safety", () => {
         },
       ]);
       flush();
-      await Promise.resolve();
+      await putBlobEntered;
 
-      // 2. Remove the file and change text; let the new draft save wait.
+      // 2. Remove the file and hold the next manifest read while the newer draft waits.
+      holdNextRead = true;
       comp.setAttachments([]);
       comp.setText("newer text after remove");
       flush();
       flushPaintCallbacks();
 
-      // 3. Release the late putBlob; cleanup must NOT overwrite the waiting newer draft save.
+      // 3. Release putBlob first, wait for the held manifest read, then release the read.
       releasePutBlob();
+      await readHeld;
+      releaseRead();
+
       await vi.waitFor(async () => {
-        const stored = await outbox.read();
+        const stored = await realRead();
         expect(stored.composition?.text).toBe("newer text after remove");
       });
 
       // 4. Reload / restore verifies the new text survived.
-      const storedAfter = await outbox.read();
+      const storedAfter = await realRead();
       expect(storedAfter.composition?.text).toBe("newer text after remove");
       expect(storedAfter.composition?.chips).toEqual([]);
     } finally {
+      readSpy.mockRestore();
       putSpy.mockRestore();
       dispose();
     }
