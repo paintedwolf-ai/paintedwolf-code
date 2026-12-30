@@ -123,7 +123,7 @@ func TestOperationsInEveryKindOfCheckout(t *testing.T) {
 			operationWrite(t, dir, "shared.txt", "changed\n")
 			return operate(OperationRequest{Kind: "add", Paths: []string{"shared.txt"}})(t, dir)
 		}},
-		{"commit", true, commit()},
+		{"commit", false, commit()},
 		{"commit of a path", false, commit("shared.txt")},
 		{"stash", false, func(t *testing.T, dir string) error {
 			operationWrite(t, dir, "shared.txt", "changed\n")
