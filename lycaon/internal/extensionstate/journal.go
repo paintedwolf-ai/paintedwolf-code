@@ -158,10 +158,15 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	if row.Status == journalPrepared && !published {
 		// Verify both files before writing either: restore only when each file
 		// still matches either the recorded previous state or the staged bytes.
-		// On conflict, keep both files untouched, close the conflicting journal
-		// row so startup and later changes proceed, and emit a typed notice once.
-		desiredOK, err := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
-		if err != nil {
+		// Read both files before declaring a conflict so a read error keeps the
+		// journal entry open and propagates to the caller.
+		desiredOK, desiredErr := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
+		lockOK := true
+		var lockErr error
+		if strings.TrimSpace(op.LockPath) != "" {
+			lockOK, lockErr = fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
+		}
+		if err := errors.Join(desiredErr, lockErr); err != nil {
 			return err
 		}
 		if !desiredOK {
@@ -175,30 +180,24 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 			})
 			return nil
 		}
-		if strings.TrimSpace(op.LockPath) != "" {
-			lockOK, err := fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
-			if err != nil {
+		if !lockOK {
+			if err := j.Finish(ctx, row.ID); err != nil {
 				return err
 			}
-			if !lockOK {
-				if err := j.Finish(ctx, row.ID); err != nil {
-					return err
-				}
-				j.notifyConflict(ctx, RecoveryConflictNotice{
-					OperationID: row.ID,
-					Scope:       scope,
-					Path:        op.LockPath,
-				})
-				return nil
-			}
+			j.notifyConflict(ctx, RecoveryConflictNotice{
+				OperationID: row.ID,
+				Scope:       scope,
+				Path:        op.LockPath,
+			})
+			return nil
 		}
 		// Restore the recorded source state.
-		desiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
-		var lockErr error
+		restoreDesiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
+		var restoreLockErr error
 		if strings.TrimSpace(op.LockPath) != "" {
-			lockErr = restoreStateFile(op.LockPath, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone})
+			restoreLockErr = restoreStateFile(op.LockPath, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone})
 		}
-		if err := errors.Join(desiredErr, lockErr); err != nil {
+		if err := errors.Join(restoreDesiredErr, restoreLockErr); err != nil {
 			return err
 		}
 		return j.Finish(ctx, row.ID)
@@ -236,22 +235,27 @@ func fileMatchesPrevOrNext(path string, prev []byte, prevGone bool, next []byte)
 }
 
 // filesMatch reports whether both state files hold the staged replacements.
+// Both files are read before comparing so a read error on the lock file is not
+// masked by a mismatch on the desired file.
 func filesMatch(op Operation) (bool, error) {
-	desired, desiredMissing, err := readCommittedState(op.DesiredPath)
-	if err != nil {
+	desired, desiredMissing, desiredErr := readCommittedState(op.DesiredPath)
+	var (
+		lock        []byte
+		lockMissing bool
+		lockErr     error
+	)
+	hasLock := strings.TrimSpace(op.LockPath) != ""
+	if hasLock {
+		lock, lockMissing, lockErr = readCommittedState(op.LockPath)
+	}
+	if err := errors.Join(desiredErr, lockErr); err != nil {
 		return false, err
 	}
 	if desiredMissing || !bytes.Equal(desired, op.NextDesired) {
 		return false, nil
 	}
-	if strings.TrimSpace(op.LockPath) != "" {
-		lock, lockMissing, err := readCommittedState(op.LockPath)
-		if err != nil {
-			return false, err
-		}
-		if lockMissing || !bytes.Equal(lock, op.NextLock) {
-			return false, nil
-		}
+	if hasLock && (lockMissing || !bytes.Equal(lock, op.NextLock)) {
+		return false, nil
 	}
 	return true, nil
 }

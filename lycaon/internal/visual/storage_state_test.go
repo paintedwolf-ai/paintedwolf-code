@@ -102,6 +102,21 @@ func TestArtifactBlobPruningIsBounded(t *testing.T) {
 	}
 }
 
+func TestArtifactBlobPruningDoesNotTreatReadErrorAsDone(t *testing.T) {
+	dir := t.TempDir()
+	opened, err := os.Open(dir)
+	testutil.FailErr(t, "open dir", err)
+	testutil.FailErr(t, "close dir", opened.Close())
+
+	state := &artifactPruneState{dir: opened}
+	done, err := pruneArtifactBlobBatch(dir, state, func(string) (bool, error) {
+		return true, nil
+	})
+	if err == nil || done {
+		t.Fatalf("pruneArtifactBlobBatch on closed dir = (done=%v, err=%v), want (false, non-nil error)", done, err)
+	}
+}
+
 func TestDurableStoreListProjectAndTree(t *testing.T) {
 	f := newDurableFixture(t, []string{"tree-a", "tree-b"})
 	rawA := onePixelPNG(t)

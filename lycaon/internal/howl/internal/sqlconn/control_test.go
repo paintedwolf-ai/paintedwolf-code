@@ -373,3 +373,28 @@ func TestMeterJoinsInstructionLimitAndCallerCancellation(t *testing.T) {
 	}
 	checkUnmetered(t, c)
 }
+
+type emptySerializeConnector struct{}
+
+func (emptySerializeConnector) Connect(context.Context) (driver.Conn, error) {
+	return emptySerializeConn{}, nil
+}
+
+func (emptySerializeConnector) Driver() driver.Driver { return nil }
+
+type emptySerializeConn struct{}
+
+func (emptySerializeConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (emptySerializeConn) Close() error                        { return nil }
+func (emptySerializeConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (emptySerializeConn) Serialize() ([]byte, error)          { return nil, nil }
+
+func TestSerializeRejectsEmptyDatabaseContent(t *testing.T) {
+	db := sql.OpenDB(emptySerializeConnector{})
+	defer db.Close()
+
+	content, err := Serialize(t.Context(), db)
+	if err == nil || len(content) != 0 {
+		t.Fatalf("Serialize on empty bytes = (%d bytes, %v), want error", len(content), err)
+	}
+}
