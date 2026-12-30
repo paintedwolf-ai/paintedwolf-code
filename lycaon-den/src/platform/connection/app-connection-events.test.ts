@@ -450,4 +450,35 @@ describe("app connection events", () => {
     expect(mod.projectEventsAreSubscribed("proj-2")).toBe(true);
   });
 
+  it("reconciles the active session when attachKnownBackend replaces the connection between header and messages", async () => {
+    const appStore = createFixtureApp();
+    const mod = await loadModule();
+    const initialClient = { listProjects: vi.fn(async () => []) };
+    createLycaonClient.mockReturnValue(initialClient);
+    await mod.connectAppBackend(appStore);
+
+    appStore.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "sess-mid-start",
+      id: "sess-mid-start",
+      project_id: "proj-1",
+      workspace_path: "/tmp/p1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    });
+    reconcileActiveScope.mockClear();
+
+    const replacementClient = { listProjects: vi.fn(async () => []) };
+    createLycaonClient.mockReturnValue(replacementClient);
+    mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:9993", apiToken: "replacement" });
+
+    await vi.waitFor(() => expect(reconcileActiveScope).toHaveBeenCalledTimes(1));
+    expect(reconcileActiveScope.mock.calls[0]?.[1]).toBe(replacementClient);
+  });
+
 });

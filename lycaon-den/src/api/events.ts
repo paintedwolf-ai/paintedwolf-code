@@ -349,6 +349,9 @@ export function subscribeEvents(
   const snapshotReads = sessionSnapshotReadFence(revisionContext);
   const seenEventIds = new Set<string>();
   const seenEventOrder: string[] = [];
+  // One-shot side effects (notices, imperative opens) must not repeat on cursor replay.
+  const sideEffectEventIds = new Set<string>();
+  const sideEffectEventOrder: string[] = [];
   let controller = new AbortController();
   const streams = new Set<Promise<void>>();
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -382,6 +385,16 @@ export function subscribeEvents(
     if (seenEventOrder.length > 4096) {
       const expired = seenEventOrder.shift();
       if (expired) seenEventIds.delete(expired);
+    }
+  };
+
+  const markSideEffectDelivered = (eventId: string) => {
+    if (!eventId || sideEffectEventIds.has(eventId)) return;
+    sideEffectEventIds.add(eventId);
+    sideEffectEventOrder.push(eventId);
+    if (sideEffectEventOrder.length > 4096) {
+      const expired = sideEffectEventOrder.shift();
+      if (expired) sideEffectEventIds.delete(expired);
     }
   };
 
@@ -446,10 +459,11 @@ export function subscribeEvents(
 
   const applyEnvelope = (envelope: EventEnvelope) => {
     traceSourceViewDelivery(envelope, "applying");
+    const firstEffect = !envelope.event_id || !sideEffectEventIds.has(envelope.event_id);
     if (envelope.topic === EVENT_TOPIC.SESSION) {
       const session = envelope.data;
       // An error is independently useful even when its snapshot is superseded.
-      if (session.host_error) {
+      if (session.host_error && firstEffect) {
         publishSessionHostError(session.host_error, session.project_id, session.id);
       }
       const revision = envelope.entity_revision;
@@ -478,7 +492,7 @@ export function subscribeEvents(
     if (envelope.topic !== EVENT_TOPIC.TURN_CLOCK) {
       evictSharedReads(connection);
     }
-    if (envelope.topic === EVENT_TOPIC.GROUNDING) {
+    if (envelope.topic === EVENT_TOPIC.GROUNDING && firstEffect) {
       publishGroundingEventNotice(envelope.data, projectId);
     }
     if (envelope.topic === EVENT_TOPIC.SETTINGS) {
@@ -498,7 +512,7 @@ export function subscribeEvents(
       if (!closed) boardCoalescer?.schedule(boardEvent);
       const handler = handlers.board;
       if (handler) handler(boardEvent, envelope.scope);
-    } else {
+    } else if (envelope.topic !== EVENT_TOPIC.CLI_OPEN || firstEffect) {
       dispatchTopic(envelope, handlers, options.storeActions, options.appStore);
     }
     if (envelope.topic === EVENT_TOPIC.SESSION && options.storeActions) {
@@ -519,7 +533,10 @@ export function subscribeEvents(
   // Rendering may coalesce and sort; replay follows the original arrival prefix.
   const deliveryQueue: EventDeliveryQueue = createEventDeliveryQueue(applyEnvelope, {
     onApplied: (envelopes) => {
-      for (const envelope of envelopes) markDelivered(envelope.event_id);
+      for (const envelope of envelopes) {
+        markDelivered(envelope.event_id);
+        markSideEffectDelivered(envelope.event_id);
+      }
       if (applyFailurePending && !closed) {
         applyFailurePending = false;
         applyRecoveryOpenAttempted = false;
@@ -708,6 +725,10 @@ export function subscribeEvents(
     deliveryQueue.flush();
     if (beforeFlush !== runVersion) return;
     afterCursor = cursor;
+    sessionRevisions.clear();
+    modeRevisions.clear();
+    seenEventIds.clear();
+    seenEventOrder.length = 0;
     applyFailurePending = false;
     applyRecoveryOpenAttempted = false;
     applyRecoveryOpenPending = false;

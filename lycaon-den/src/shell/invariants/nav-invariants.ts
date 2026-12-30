@@ -258,7 +258,7 @@ function assertNav08(): void {
   const lifecycleAst = denTypeScriptFile("chat/session/session-lifecycle.ts").ast;
   const enrichFn = findFunction(lifecycleAst, "enrichCreatedSession");
   expect(enrichFn).toBeDefined();
-  expect(findCallExpressions(enrichFn!, "resumeProjectEventsAfter")).toHaveLength(0);
+  expect(findCallExpressions(enrichFn!, "resumeProjectEventsAfter").length).toBeGreaterThan(0);
 
   // Session navigation builds the create flow from session-creation.ts.
   const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;

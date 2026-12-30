@@ -154,7 +154,6 @@ export async function reconcileActiveScope(
   const request = {};
   bootstrapRequests.set(appStore, request);
   const shouldApply = () => matchesView() && bootstrapRequests.get(appStore) === request;
-  const expectedWorkerEventEpoch = appStore.state.workerEventEpochs[sessionId] ?? 0;
   const continuationFetch = beginContinuationSnapshotFetch(sessionId);
   try {
     const bootstrap = await client.getSessionBootstrap(sessionId, { signal: opts?.signal });
@@ -173,11 +172,7 @@ export async function reconcileActiveScope(
       bootstrap,
       bootstrap.session,
       continuationFetch,
-      expectedWorkerEventEpoch,
     );
-    if (opts?.resumeEvents !== false) {
-      resumeProjectEventsAfter(bootstrap.event_cursor);
-    }
     if (!shouldApply()) return;
     await applySessionTranscriptSnapshot(
       appStore,
@@ -189,6 +184,9 @@ export async function reconcileActiveScope(
     );
     if (!shouldApply()) return;
     applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
+    if (opts?.resumeEvents !== false) {
+      resumeProjectEventsAfter(bootstrap.event_cursor);
+    }
     if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
       completeChatHydrationAndReplay(appStore);
     }

@@ -173,7 +173,6 @@ export async function enrichCreatedSession(
     projectId && sid ? { projectId, sessionId: sid } : null;
   const shouldApply = opts.shouldApply ?? (() => true);
   let epoch = appStore.state.sessionViewEpoch;
-  const expectedWorkerEventEpoch = appStore.state.workerEventEpochs[sid] ?? 0;
   const isCurrent = () => appStore.state.sessionViewEpoch === epoch && shouldApply();
 
   // Start created sessions from an empty cache.
@@ -215,7 +214,6 @@ export async function enrichCreatedSession(
         effectiveBootstrap,
         installedSession,
         continuationFetch,
-        expectedWorkerEventEpoch,
       );
     } finally {
       continuationFetch.finish();
@@ -241,6 +239,7 @@ export async function enrichCreatedSession(
         ? currentAfterTranscript
         : installedSession;
     applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, auxiliarySession);
+    resumeProjectEventsAfter(bootstrap.event_cursor);
     if (scope) rememberSessionChatFromStore(appStore, scope);
   } finally {
     snapshotRead.finish();
@@ -398,7 +397,6 @@ export async function resumeChatSession(
   }
 
   let epoch = appStore.state.sessionViewEpoch;
-  const expectedWorkerEventEpoch = appStore.state.workerEventEpochs[sid] ?? 0;
   const isCurrent = () => appStore.state.sessionViewEpoch === epoch && shouldApply();
   const continuationFetch = beginContinuationSnapshotFetch(sid);
   let bootstrap;
@@ -420,14 +418,12 @@ export async function resumeChatSession(
       bootstrap,
       session,
       continuationFetch,
-      expectedWorkerEventEpoch,
     );
   } finally {
     continuationFetch.finish();
   }
   const { session, transcript } = bootstrap;
   const projectDir = session.workspace_path?.trim() ?? "";
-  resumeProjectEventsAfter(bootstrap.event_cursor);
   // Registration preserves recent ordering.
   if (recents) registerRecentTitle(recents, session);
   await yieldUiThreadIfNeeded(transcript.messages);
@@ -442,6 +438,7 @@ export async function resumeChatSession(
   );
   if (!isCurrent()) return;
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
+  resumeProjectEventsAfter(bootstrap.event_cursor);
   if (scope) rememberSessionChatFromStore(appStore, scope);
 }
 

@@ -77,10 +77,11 @@ export async function openCommandReceiptAccess(options: {
   const [segments, setSegments] = createSignal<readonly Segment[]>(await bootstrap(options.signal));
   let updateOrder = 0;
   const segmentUpdatedAt = groups.map(() => 0);
-  const adopt = (at: number, page: CommandReceiptDocumentPage) => {
+  const adopt = (at: number, page: CommandReceiptDocumentPage, askedAt: number) => {
     const segment: Segment = { scopes: groups[at]!, revision: page.revision, total: page.total_rows, settled: page.settled };
     remember(segment, page);
-    segmentUpdatedAt[at] = ++updateOrder;
+    if (segmentUpdatedAt[at]! > askedAt) return segments()[at]!;
+    segmentUpdatedAt[at] = askedAt;
     setSegments(current => current.map((value, index) => index === at ? segment : value));
     return segment;
   };
@@ -141,6 +142,7 @@ export async function openCommandReceiptAccess(options: {
     return row && { ...row, index: start + local };
   };
   const read = async (index: number, signal: AbortSignal) => {
+    const askedAt = ++updateOrder;
     const { at, local, start } = locate(index);
     const segment = segments()[at]!;
     const window = { offset: local, limit: COMMAND_RECEIPT_VIEWPORT_ROWS };
@@ -152,7 +154,7 @@ export async function openCommandReceiptAccess(options: {
       if (!changed(cause)) throw cause;
       // An unpinned read cannot be refused and carries the revision it read.
       page = await fetchPage(segment.scopes, window, signal);
-      adopt(at, page);
+      adopt(at, page, askedAt);
     }
     return page.rows.map(row => documentRow(start + row.index, row.text));
   };
