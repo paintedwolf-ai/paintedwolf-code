@@ -518,16 +518,33 @@ type loweredPolicyDraw struct {
 }
 
 func (d loweredPolicyDraw) run(t *testing.T) {
+	// Allowed twin: verify the generated form actually reaches d.prog.Command / d.prog.Tool
+	// without any policy rule so a silent refusal or unregistered owner cannot mask policy tests.
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	allowAF, allowMgr := newPipelineApprovalFixtureWith(t, nil, d.identities)
+	allowReached := stubNativeOwners(allowAF, d.prog)
+	allowOperand := filepath.Join(allowAF.Dir, fmt.Sprintf("operand-%d", d.index))
+	testutil.FailErr(t, "seed allowed operand", os.WriteFile(allowOperand, []byte("ok\n"), 0o600))
+	allowLine := fmt.Sprintf(d.form, d.prog.Command+" "+allowOperand)
+	_, allowErr := allowAF.Invoke(t, t.Context(), "command", map[string]any{"command": allowLine}, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		return allowAF.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+	})
+	if allowErr != nil || allowMgr.cardCount() != 0 || allowReached.count(d.prog.Tool) == 0 || allowReached.commandCount(d.prog.Command) == 0 {
+		t.Fatalf("allowed twin seed=%d program=%q tool=%s line=%q: err=%v cards=%d toolCount=%d cmdCount=%d",
+			d.seed, d.prog.Command, d.prog.Tool, allowLine, allowErr, allowMgr.cardCount(), allowReached.count(d.prog.Tool), allowReached.commandCount(d.prog.Command))
+	}
+
 	if d.directIP {
 		t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 	} else {
 		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	}
 	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
-	reached := stubNativeOwners(af)
+	reached := stubNativeOwners(af, d.prog)
 	// Operands stay inside the project: a path reached only when a stage
 	// runs is decided by the frame that resolves it, on its own path card.
 	operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", d.index))
+	testutil.FailErr(t, "seed policy operand", os.WriteFile(operand, []byte("ok\n"), 0o600))
 	line := fmt.Sprintf(d.form, d.prog.Command+" "+operand)
 	args := map[string]any{"command": line}
 	if d.directIP {
@@ -542,23 +559,20 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	if cards > 1 {
 		t.Errorf("one-card violation %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
 	}
-	if d.effect == settings.ApprovalEffectDeny && reached.count(d.prog.Tool) > 0 && containsPattern(d.patterns, d.prog.Tool) {
-		t.Fatalf("%s: denied identity %s ran", draw, d.prog.Tool)
-	}
-	if d.effect == settings.ApprovalEffectDeny && containsPattern(d.patterns, "command") {
-		if invokeErr == nil || cards != 0 {
-			t.Fatalf("%s: denied entry: err=%v cards=%d, want refusal with no card", draw, invokeErr, cards)
+	if d.effect == settings.ApprovalEffectAsk {
+		if invokeErr != nil || cards != 1 || reached.count(d.prog.Tool) == 0 || reached.commandCount(d.prog.Command) == 0 {
+			t.Fatalf("%s: ask policy: err=%v cards=%d toolCount=%d cmdCount=%d, want nil err, 1 card, and executed native op",
+				draw, invokeErr, cards, reached.count(d.prog.Tool), reached.commandCount(d.prog.Command))
 		}
 	}
-}
-
-func containsPattern(patterns []string, want string) bool {
-	for _, p := range patterns {
-		if p == want {
-			return true
+	if d.effect == settings.ApprovalEffectDeny {
+		if reached.count(d.prog.Tool) > 0 || reached.commandCount(d.prog.Command) > 0 {
+			t.Fatalf("%s: denied identity %s (%s) ran", draw, d.prog.Tool, d.prog.Command)
+		}
+		if reject := toolrejection.AsToolReject(invokeErr); reject == nil || cards != 0 {
+			t.Fatalf("%s: denied policy: err=%v reject=%+v cards=%d, want typed refusal with 0 cards", draw, invokeErr, reject, cards)
 		}
 	}
-	return false
 }
 
 func cardTitles(mgr *pipelineCheckpointMgr) string {
@@ -586,8 +600,9 @@ func cardTitles(mgr *pipelineCheckpointMgr) string {
 }
 
 type reachedNatives struct {
-	mu    sync.Mutex
-	tools map[string]int
+	mu       sync.Mutex
+	tools    map[string]int
+	commands map[string]int
 }
 
 func (r *reachedNatives) count(tool string) int {
@@ -596,17 +611,44 @@ func (r *reachedNatives) count(tool string) int {
 	return r.tools[tool]
 }
 
+func (r *reachedNatives) commandCount(cmd string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.commands[cmd]
+}
+
 // stubNativeOwners keeps every native owner's real binding and review and
 // replaces only its effect, so admission is exercised without side effects.
-func stubNativeOwners(af *askComposedFixture) *reachedNatives {
-	reached := &reachedNatives{tools: map[string]int{}}
+// For cataloged programs not registered by the ask fixture (e.g. head), it
+// installs a stub owner bound to prog.Tool so every catalog form reaches
+// native policy evaluation.
+func stubNativeOwners(af *askComposedFixture, prog commandprogramtest.NativeProgram) *reachedNatives {
+	reached := &reachedNatives{tools: map[string]int{}, commands: map[string]int{}}
 	inner := af.Runtime.Owners
 	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		owners, err := inner(tc, paths, mem, spill)
 		if err != nil {
 			return owners, err
 		}
+		if _, exists := owners.Natives[prog.Command]; !exists {
+			cmdName := prog.Command
+			toolName := prog.Tool
+			owners.Natives[cmdName] = command.NativeOperation{
+				Tool: toolName,
+				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+					return command.NativePrepared{
+						Tool:    toolName,
+						Command: cmdName,
+						Review:  commandprogram.ArgvReview{Command: cmdName},
+						Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+						},
+					}, nil
+				},
+			}
+		}
 		for name, op := range owners.Natives {
+			cmdName := name
 			prepare := op.Prepare
 			if prepare == nil {
 				continue
@@ -623,6 +665,7 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 				prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					reached.mu.Lock()
 					reached.tools[tool]++
+					reached.commands[cmdName]++
 					reached.mu.Unlock()
 					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
