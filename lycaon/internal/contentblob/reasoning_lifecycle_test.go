@@ -96,8 +96,8 @@ func TestProjectRemovalReclaimsRetainedReasoning(t *testing.T) {
 	output := settleReasoning(t, history, session)
 	var sha string
 	testutil.FailErr(t, "read project envelope", database.QueryRowContext(t.Context(), `SELECT content_blob_sha256 FROM model_outputs WHERE id=?`, output).Scan(&sha))
-	managed, operation := projectremoval.ManagedFiles{DataDir: dataDir}, uuid.NewString()
 	registry := project.NewSQLRegistry(database)
+	managed, operation := projectremoval.ManagedFiles{DataDir: dataDir, Projects: registry}, uuid.NewString()
 	row, err := registry.GetForRemoval(t.Context(), session.ProjectID)
 	testutil.FailErr(t, "load project for removal", err)
 	testutil.FailErr(t, "prepare project removal", managed.Prepare(t.Context(), row, operation))

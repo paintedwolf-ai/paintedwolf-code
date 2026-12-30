@@ -124,7 +124,7 @@ func TestRecoverContinuesPastUnreadableRemovalAndStopsOnCancel(t *testing.T) {
 func TestRecoverRemovesOnlyTheFilesOfTheRecordedProject(t *testing.T) {
 	o, reg, id := fixture(t)
 	root := t.TempDir()
-	managed := ManagedFiles{DataDir: root}
+	managed := ManagedFiles{DataDir: root, Projects: reg}
 	o.Managed = managed
 	other := uuid.NewString()
 	work := func(dir, project string) string { return filepath.Join(root, dir, project, "work") }
@@ -154,11 +154,11 @@ func TestRecoverRemovesOnlyTheFilesOfTheRecordedProject(t *testing.T) {
 }
 
 func TestRemovalKeepsSavedOrReplacedDraftWorkspace(t *testing.T) {
-	for _, scenario := range []string{"saved", "replaced before receipt", "replaced before cleanup"} {
+	for _, scenario := range []string{"saved", "shared", "replaced before receipt", "replaced before cleanup", "attached during recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			o, reg, id := fixture(t)
 			base := t.TempDir()
-			m := ManagedFiles{DataDir: base}
+			m := ManagedFiles{DataDir: base, Projects: reg}
 			o.Managed = m
 			draft := filepath.Join(base, "drafts", id)
 			save := func(body string) {
@@ -176,7 +176,14 @@ func TestRemovalKeepsSavedOrReplacedDraftWorkspace(t *testing.T) {
 			var result wire.ProjectRemovalResult
 			var err error
 			want := "original"
-			if scenario == "saved" {
+			if scenario == "saved" || scenario == "shared" {
+				if scenario == "shared" {
+					other := uuid.NewString()
+					reg.rows[other] = &project.Project{ID: other, Roots: []project.Root{{Path: draft, IsPrimary: true, Kind: project.RootKindAttached}}}
+					req = review(t, o, id)
+				} else {
+					testutil.FailErr(t, "seed matching name", os.WriteFile(filepath.Join(draft, ".removal-"+req.OperationID), nil, 0600))
+				}
 				result, err = o.Remove(t.Context(), id, req)
 				testutil.FailErr(t, "remove saved project", err)
 			} else {
@@ -189,11 +196,16 @@ func TestRemovalKeepsSavedOrReplacedDraftWorkspace(t *testing.T) {
 					if _, statErr := os.Stat(draft); err != nil || state != wire.ManagedFilesStateRemoved || !errors.Is(statErr, os.ErrNotExist) {
 						t.Fatalf("original cleanup %v, state %v, stat %v", err, state, statErr)
 					}
+				} else if scenario == "attached during recovery" {
+					other := uuid.NewString()
+					reg.rows[other] = &project.Project{ID: other, Roots: []project.Root{{Path: draft, IsPrimary: true, Kind: project.RootKindAttached}}}
 				} else {
 					testutil.FailErr(t, "move draft", os.Rename(draft, draft+".old"))
 				}
-				want = "replacement"
-				save(want)
+				if scenario != "attached during recovery" {
+					want = "replacement"
+					save(want)
+				}
 				testutil.FailErr(t, "resume removal", o.Recover(t.Context()))
 				result, err = o.Result(t.Context(), id, req.OperationID)
 				testutil.FailErr(t, "load receipt", err)

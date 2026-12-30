@@ -43,7 +43,7 @@ func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, proje
 }
 func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 	o, _, id := fixture(t)
-	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir()}, failed: true}
+	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir(), Projects: o.Projects}, failed: true}
 	o.Managed = m
 	req := review(t, o, id)
 	original, staged, err := m.paths(id, req.OperationID)
@@ -83,6 +83,7 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 	m := ManagedFiles{DataDir: t.TempDir()}
 	o, reg, id := fixture(t)
+	m.Projects = reg
 	req := review(t, o, id)
 	original, _, err := m.paths(id, req.OperationID)
 	testutil.FailErr(t, "paths", err)
@@ -134,5 +135,49 @@ func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t 
 	testutil.FailErr(t, "mkdir original", os.MkdirAll(filepath.Join(original, ".removal-"+markerOpID), 0o700))
 	if state, err := m.Remove(t.Context(), projID, markerOpID, true); err != nil || state != wire.ManagedFilesStateRetained {
 		t.Fatalf("non-regular marker = (%q, %v), want retained + nil", state, err)
+	}
+}
+
+func TestCleanupRechecksTheStagedDirectoryOnEveryPass(t *testing.T) {
+	for _, scenario := range []string{"replaced", "legacy marker", "lost generation", "project retained"} {
+		t.Run(scenario, func(t *testing.T) {
+			o, reg, id := fixture(t)
+			m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+			req := review(t, o, id)
+			original, staged, err := m.paths(id, req.OperationID)
+			testutil.FailErr(t, "paths", err)
+			testutil.FailErr(t, "create data", os.MkdirAll(original, 0700))
+			work := original
+			if scenario == "legacy marker" {
+				testutil.FailErr(t, "old marker", os.WriteFile(filepath.Join(original, ".removal-"+req.OperationID), nil, 0600))
+			} else {
+				testutil.FailErr(t, "prepare", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
+			}
+			if scenario == "replaced" {
+				testutil.FailErr(t, "move aside", os.Rename(original, staged))
+				testutil.FailErr(t, "keep original", os.Rename(staged, staged+".old"))
+				testutil.FailErr(t, "replace", os.Mkdir(staged, 0700))
+				work = staged
+			}
+			if scenario == "lost generation" {
+				content := []byte(fmt.Sprintf(`{"project_id":%q,"data":"1:2"}`, id))
+				testutil.FailErr(t, "old identity", os.WriteFile(staged+".json", content, 0600))
+			}
+			file := filepath.Join(work, "work")
+			testutil.FailErr(t, "write", os.WriteFile(file, []byte("keep"), 0600))
+			deleted := scenario != "project retained"
+			if deleted {
+				delete(reg.rows, id)
+			}
+			state, err := m.Remove(t.Context(), id, req.OperationID, deleted)
+			testutil.FailErr(t, "recover", err)
+			body, err := os.ReadFile(file)
+			if state != wire.ManagedFilesStateRetained || err != nil || string(body) != "keep" {
+				t.Fatalf("retained work %q, %v, state %v", body, err, state)
+			}
+			if _, err := os.Stat(staged + ".json"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("proof still present: %v", err)
+			}
+		})
 	}
 }
