@@ -109,6 +109,9 @@ func (s *Service) finalizeResponse(
 		View:       view,
 	}
 	scr := s.executionScreener(ctx, req.HTTP.EchoScreen)
+	recordPersistErr := func(step string, err error) {
+		logPersistErr(ctx, scr, resp.ExecutionID, step, err)
+	}
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
 
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
