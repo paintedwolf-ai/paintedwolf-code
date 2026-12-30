@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 )
 
 type Root struct {
@@ -185,15 +186,85 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		if err != nil {
 			return err
 		}
-		var mountKeys []string
+
+		// Stage any newly opened Ready worker mounts before installing rules or
+		// advancing revision so cancellation never leaves unreceipted intent.
+		type stagedMount struct {
+			key   string
+			ws    WorkerWorkspace
+			mount *workerMount
+		}
+		var staged []stagedMount
+		closeStaged := func() {
+			for _, sm := range staged {
+				sm.mount.close()
+			}
+			staged = nil
+		}
+		seenMount := make(map[string]bool)
+		v.mu.Lock()
+		resolver := v.workerResolver
+		chatID := v.workerChat
+		viewInstanceID := v.instanceID
+		var toStage []WorkerWorkspace
+		if !v.closed && resolver != nil {
+			for _, change := range changes {
+				if !isWorkspaceAddress(change.Address) {
+					continue
+				}
+				wsKey := change.Address.WorkspaceKey
+				if seenMount[wsKey] || !rules.At(Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}).Open {
+					continue
+				}
+				seenMount[wsKey] = true
+				ws, exists := v.workersByKey[wsKey]
+				if !exists || ws.State != workerworkspace.StateReady {
+					continue
+				}
+				if existing := v.workerMounts[wsKey]; existing != nil && (ws.Incarnation == "" || existing.incarnation == ws.Incarnation) {
+					continue
+				}
+				toStage = append(toStage, ws)
+			}
+		}
+		v.mu.Unlock()
+		for _, ws := range toStage {
+			m, mountErr := v.buildWorkerMount(ctx, resolver, chatID, viewInstanceID, ws)
+			if mountErr != nil {
+				if ctx.Err() != nil {
+					closeStaged()
+					return mountErr
+				}
+				continue
+			}
+			staged = append(staged, stagedMount{key: ws.WorkspaceKey, ws: ws, mount: m})
+		}
+
 		var unmountKeys []string
+		var superseded []*workerMount
+		var installed []*workerMount
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
+			closeStaged()
 			return pagedview.ErrExpired
 		}
 		if v.revision != basis {
 			v.mu.Unlock()
+			closeStaged()
+			continue
+		}
+		staleMount := false
+		for _, sm := range staged {
+			cur, exists := v.workersByKey[sm.key]
+			if !exists || cur.State != workerworkspace.StateReady || !workerWorkspaceBindingMatches(sm.ws, cur) || (cur.Incarnation != "" && cur.Incarnation != sm.mount.incarnation) {
+				staleMount = true
+				break
+			}
+		}
+		if staleMount {
+			v.mu.Unlock()
+			closeStaged()
 			continue
 		}
 		v.rules = *rules
@@ -201,13 +272,17 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 			v.revision = uuid.NewString()
 			v.resetPreparationLocked()
 		}
+		for _, sm := range staged {
+			if prev := v.workerMounts[sm.key]; prev != nil {
+				superseded = append(superseded, prev)
+			}
+			v.workerMounts[sm.key] = sm.mount
+			installed = append(installed, sm.mount)
+		}
 		for _, change := range changes {
 			if isWorkspaceAddress(change.Address) {
 				wsKey := change.Address.WorkspaceKey
-				wsOpen := v.rules.At(Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}).Open
-				if wsOpen {
-					mountKeys = append(mountKeys, wsKey)
-				} else {
+				if !v.rules.At(Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}).Open {
 					unmountKeys = append(unmountKeys, wsKey)
 				}
 				continue
@@ -217,16 +292,14 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 			}
 		}
 		v.mu.Unlock()
+		for _, prev := range superseded {
+			prev.close()
+		}
 		for _, key := range unmountKeys {
 			v.releaseWorkerMount(key)
 		}
-		for _, key := range mountKeys {
-			if mountErr := v.ensureWorkerMount(ctx, key); mountErr != nil {
-				// Leave disclosure state intact or return error if canceled.
-				if ctx.Err() != nil {
-					return mountErr
-				}
-			}
+		for _, m := range installed {
+			m.coalescer.Trigger()
 		}
 		// Trigger interactive directory observation for newly opened worker directories.
 		v.mu.Lock()
