@@ -251,6 +251,12 @@ func TestInstructWorkerSameCallRetryAfterWriteFailureLeavesOneClaimableRound(t *
 			if _, _, err := f.runTool(t, InstructWorkerTool, callID, args, false); err == nil {
 				t.Fatalf("%s: first instruct_worker call succeeded despite injected write failure", tc.name)
 			}
+			var leftovers int
+			testutil.FailErr(t, "read jobs after refused round", f.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM worker_jobs WHERE child_session_id = 'inst-retry-child'`).Scan(&leftovers))
+			if leftovers != 1 {
+				t.Fatalf("refused instruction left %d jobs, want only the first", leftovers)
+			}
 			_, err = f.db.ExecContext(ctx, `DROP TRIGGER fail_inst_write;`)
 			testutil.FailErr(t, "drop trigger", err)
 
