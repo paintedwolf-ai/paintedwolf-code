@@ -191,6 +191,24 @@ def replay(args: argparse.Namespace) -> int:
         raise ValueError("manifest environment must be an object")
     if not isinstance(source_root, str) or not os.path.isabs(source_root):
         raise ValueError("manifest source root must be an absolute path")
+    recorded_tests = value.get("failed_tests")
+    recorded_pkg_only = value.get("failed_packages_without_tests")
+    if not isinstance(recorded_tests, list) or not isinstance(recorded_pkg_only, list):
+        raise ValueError("manifest is missing or has damaged failed_tests/failed_packages_without_tests lists")
+    for item in recorded_tests:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("package"), str)
+            or not isinstance(item.get("test"), str)
+            or not item["package"]
+            or not item["test"]
+        ):
+            raise ValueError("manifest contains a malformed failed_tests entry")
+    for item in recorded_pkg_only:
+        if not isinstance(item, str) or not item:
+            raise ValueError("manifest contains a malformed failed_packages_without_tests entry")
+    if not recorded_tests and not recorded_pkg_only:
+        raise ValueError("manifest recorded no failures to replay")
     current_source_root = os.path.abspath(args.current_source_root)
     switches, tool_keys = _plan_requirement_env()
     env_keys = tuple(sorted(set(_BASE_ENV_KEYS) | set(switches) | set(tool_keys)))

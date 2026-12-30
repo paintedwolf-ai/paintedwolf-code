@@ -657,13 +657,66 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         )
         self._commit_package_source("repbadmanifest", "bad_manifest_test.go", source, "Add damaged manifest fixture")
         manifest_path, original = self._run_initial_failure("repbadmanifest")
+        pointer_path = self.artifacts / "last-run" / "latest-go-failure"
+        pointer_before = pointer_path.read_text(encoding="utf-8")
 
-        missing = {k: v for k, v in original.items() if k not in ("failed_tests", "failed_packages_without_tests")}
-        manifest_path.write_text(json.dumps(missing), encoding="utf-8")
-        replay_missing = self._run_replay()
-        self.assertNotEqual(replay_missing.returncode, 0, replay_missing.stdout + "\n" + replay_missing.stderr)
+        cases = [
+            ("missing", {k: v for k, v in original.items() if k not in ("failed_tests", "failed_packages_without_tests")}),
+            ("damaged", {**original, "failed_tests": "not-a-list"}),
+            ("empty", {**original, "failed_tests": [], "failed_packages_without_tests": []}),
+        ]
+        for label, payload in cases:
+            with self.subTest(case=label):
+                manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+                replay = self._run_replay()
+                self.assertNotEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+                self.assertEqual(
+                    pointer_path.read_text(encoding="utf-8"),
+                    pointer_before,
+                    f"refused {label} replay must leave latest-go-failure pointer intact",
+                )
 
-        damaged = {**original, "failed_tests": "not-a-list"}
-        manifest_path.write_text(json.dumps(damaged), encoding="utf-8")
-        replay_damaged = self._run_replay()
-        self.assertNotEqual(replay_damaged.returncode, 0, replay_damaged.stdout + "\n" + replay_damaged.stderr)
+    def test_repeat_tracks_package_failure_without_test_result(self):
+        mode_file = self.root / "repeat-pkg-only-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package reppkgonly\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestMain(m *testing.M) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            '\tif err == nil && strings.TrimSpace(string(mode)) == "fail" {\n'
+            "\t\tos.Exit(1)\n"
+            "\t}\n"
+            "\tos.Exit(m.Run())\n"
+            "}\n\n"
+            "func TestPkgOnly(t *testing.T) {}\n"
+        )
+        self._commit_package_source("reppkgonly", "pkg_only_test.go", source, "Add package-only failure fixture")
+        _, manifest = self._run_initial_failure("reppkgonly")
+        self.assertEqual(manifest["failed_tests"], [])
+        self.assertTrue(any(pkg.endswith("/reppkgonly") for pkg in manifest["failed_packages_without_tests"]), manifest)
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+
+    def test_per_run_subtest_pattern_table(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_digest_mod", SCRIPT.with_name("test-digest.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        dynamic_pairs = [
+            ("pid=1234", "pid=5678", True),
+            ("port=43210", "port=54321", True),
+            ("case-dead1234-end", "case-beef5678-end", True),
+            ("2025-01-01T12:34:56.789Z", "2025-01-01T09:00:00.123456+02:00", True),
+            ("20250101", "20250102", False),
+            ("2025-01-01", "2025-01-02", False),
+        ]
+        for first, second, expect_dynamic in dynamic_pairs:
+            with self.subTest(first=first, second=second):
+                self.assertEqual(mod._has_per_run_segment(first), expect_dynamic)
+                if expect_dynamic:
+                    self.assertEqual(mod._per_run_signature(f"TestX/{first}"), mod._per_run_signature(f"TestX/{second}"))
+        self.assertEqual(mod._per_run_signature("TestX/case-dead1234-end"), "TestX/case-<DYNAMIC>-end")
