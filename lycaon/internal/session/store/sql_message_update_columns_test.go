@@ -32,12 +32,30 @@ func TestUpdateMessageWritesTheDeclaredUpdatableColumns(t *testing.T) {
 	_, err = s.Transcript.UpdateMessage(ctx, sess.ID, replacement.ID, replacement)
 	testutil.FailErr(t, "update", err)
 
+	after, err := s.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read updated message", err)
+	if len(after) != 1 {
+		t.Fatalf("messages after update = %d, want 1", len(after))
+	}
+	got := after[0]
 	for _, column := range messageJSONColumns {
 		var written bool
 		query := "SELECT " + column.name + "_json IS NOT NULL FROM messages WHERE session_id = ? AND id = ?"
 		testutil.FailErr(t, column.name, sqlDB.QueryRowContext(ctx, query, sess.ID, replacement.ID).Scan(&written))
 		if written != column.updatable {
 			t.Errorf("%s written = %v, declared updatable = %v", column.name, written, column.updatable)
+		}
+		gotVal := reflect.ValueOf(column.field(&got)).Elem().Interface()
+		if column.updatable {
+			wantVal := reflect.ValueOf(column.field(&replacement)).Elem().Interface()
+			if !reflect.DeepEqual(gotVal, wantVal) {
+				t.Errorf("%s round-tripped = %#v, want %#v", column.name, gotVal, wantVal)
+			}
+		} else {
+			origVal := reflect.ValueOf(column.field(&stored[0])).Elem().Interface()
+			if !reflect.DeepEqual(gotVal, origVal) {
+				t.Errorf("non-updatable %s changed to %#v, want %#v", column.name, gotVal, origVal)
+			}
 		}
 	}
 }
