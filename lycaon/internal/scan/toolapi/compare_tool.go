@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -134,14 +135,22 @@ func (v ResultViews) runScanCompare(
 			return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}, rejectFmt)
 		}
 	}
-	resp, err := coord.Compare(ctx, resolvedOld, resolvedNew)
+	var compareScope *scanfindings.InventoryScope
+	if scope.Enforced {
+		inv := compareFolder.Inventory
+		compareScope = &inv
+	}
+	oldArg := api.CodeScan{ID: resolvedOld}
+	if oldRec != nil {
+		oldArg = *oldRec
+	}
+	newArg := api.CodeScan{ID: resolvedNew}
+	if newRec != nil {
+		newArg = *newRec
+	}
+	resp, _, err := scanbase.CompareScoped(ctx, coord, oldArg, newArg, compareScope)
 	if err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
-	}
-	if scope.Enforced && resp != nil && (compareFolder.Inventory.Readable != nil || compareFolder.Inventory.Limited()) {
-		scopedOld, _, _ := scope.NarrowScan(*oldRec, compareFolder)
-		scopedNew, _, _ := scope.NarrowScan(*newRec, compareFolder)
-		resp = scanbase.BuildComparison(resolvedOld, resolvedNew, scopedOld.Findings, scopedNew.Findings)
 	}
 	left := scanDisplaySubject(ctx, tctx, coord, []string{resolvedOld})
 	right := scanDisplaySubject(ctx, tctx, coord, []string{resolvedNew})

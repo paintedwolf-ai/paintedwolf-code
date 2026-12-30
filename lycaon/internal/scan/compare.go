@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -238,6 +239,32 @@ func BuildComparison(oldScanID, newScanID string, oldFindings, newFindings []api
 		ResolvedByLevel:   compareFindingsByLevel(resolvedFull),
 		Truncated:         listTruncated,
 	}
+}
+
+// CompareScoped compares oldScan and newScan within scope. When scope restricts
+// or filters readable paths, both scans are narrowed through scope.ViewScan
+// before diffing and capping so hidden findings never displace visible rows or
+// trigger budget truncation. Otherwise it returns coord.Compare unchanged.
+func CompareScoped(ctx context.Context, coord ScanCoordinator, oldScan, newScan api.CodeScan, scope *scanfindings.InventoryScope) (*Comparison, bool, error) {
+	resp, err := coord.Compare(ctx, oldScan.ID, newScan.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if resp == nil || scope == nil || (scope.Readable == nil && !scope.Limited()) {
+		return resp, false, nil
+	}
+	scopedOld, oldCounts := scope.ViewScan(oldScan)
+	scopedNew, newCounts := scope.ViewScan(newScan)
+	withheld := oldCounts.Withheld || newCounts.Withheld
+	oldFindings := scopedOld.Findings
+	if !oldCounts.Known {
+		oldFindings = nil
+	}
+	newFindings := scopedNew.Findings
+	if !newCounts.Known {
+		newFindings = nil
+	}
+	return BuildComparison(oldScan.ID, newScan.ID, oldFindings, newFindings), withheld, nil
 }
 
 // PreviousComplete returns the prior comparable complete scan, within latest's
