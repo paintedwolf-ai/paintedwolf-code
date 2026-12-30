@@ -463,7 +463,7 @@ func startWatchWorker(t *testing.T, database *db.Store, parentID, childID, jobID
 
 func setWatchJobStatus(t *testing.T, database *db.Store, jobID string, status api.WorkerStatus) {
 	t.Helper()
-	_, err := database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ? WHERE id = ?", status, jobID)
+	_, err := database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'pause', '') WHERE id = ?2", status, jobID)
 	testutil.FailErr(t, "set status of "+jobID, err)
 }
 
@@ -862,17 +862,17 @@ func TestSettledRoundSubscriptionsFollowTheAssignment(t *testing.T) {
 					VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', '2026-12-21T12:00:00Z')`,
 					jobID, testdbseed.DefaultProjectID, parent.ID, childID, r.status)
 				testutil.FailErr(t, "insert "+jobID, err)
-				var settledAt, nextRound any
+				var settledAt, checkpoint, nextRound any
 				if r.status != "pending" {
-					settledAt = "2026-12-21T12:01:00Z"
+					settledAt, checkpoint = "2026-12-21T12:01:00Z", ""
 				}
 				if r.hasNext {
 					nextRound = ordinal + 1
 				}
 				_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
-					(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
-					VALUES ('w-1', ?, ?, 'local', 'op-' || ?, '2026-12-21T12:00:00Z', ?, 'dispatch', ?)`,
-					ordinal, jobID, jobID, settledAt, nextRound)
+					(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, started_by, next_round)
+					VALUES ('w-1', ?, ?, 'local', 'op-' || ?, '2026-12-21T12:00:00Z', ?, ?, 'dispatch', ?)`,
+					ordinal, jobID, jobID, settledAt, checkpoint, nextRound)
 				testutil.FailErr(t, "insert round for "+jobID, err)
 			}
 
@@ -970,9 +970,9 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 		parent.ID, testdbseed.DefaultProjectID, childID)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
-		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
-		VALUES ('w-fault', 1, 'job-fault-1', 'local', 'op-rf1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
-		       ('w-fault', 2, 'job-fault-2', 'local', 'op-rf2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, started_by, next_round)
+		VALUES ('w-fault', 1, 'job-fault-1', 'local', 'op-rf1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', '', 'dispatch', 2),
+		       ('w-fault', 2, 'job-fault-2', 'local', 'op-rf2', '2026-12-21T12:01:00Z', NULL, NULL, 'continuation', NULL)`)
 	testutil.FailErr(t, "insert worker rounds", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
@@ -1115,9 +1115,9 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 		parent.ID, testdbseed.DefaultProjectID, childID)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
-		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
-		VALUES ('w-open', 1, 'job-open-1', 'local', 'op-ro1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
-		       ('w-open', 2, 'job-open-2', 'local', 'op-ro2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id, started_by, next_round)
+		VALUES ('w-open', 1, 'job-open-1', 'local', 'op-ro1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', '', 'dispatch', 2),
+		       ('w-open', 2, 'job-open-2', 'local', 'op-ro2', '2026-12-21T12:01:00Z', NULL, NULL, 'continuation', NULL)`)
 	testutil.FailErr(t, "insert worker rounds", err)
 
 	ws := built.CoordinatorRuntime.CoordinatorLoop().Waits.Subscriptions.WatchStore()
