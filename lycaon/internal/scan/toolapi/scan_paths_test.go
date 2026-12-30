@@ -130,3 +130,31 @@ func exerciseScanPackPaths(t *testing.T, accepted bool) {
 		}
 	}
 }
+
+func attachedPackScope(_ context.Context, tc tools.ToolContext) (scantoolapi.CallerScope, error) {
+	var scope scantoolapi.CallerScope
+	for _, root := range tc.Source.Roots {
+		path, err := scanbase.CanonicalPath(root.Path)
+		if err != nil {
+			return scantoolapi.CallerScope{}, err
+		}
+		scope.Folders = append(scope.Folders, scantoolapi.AuthorizedFolder{RootID: root.ID, CanonicalPath: path})
+	}
+	return scope, nil
+}
+
+func TestScanPackCannotEnqueueNamedPathsWithoutScope(t *testing.T) {
+	reg, coordinator, store, root := registerNativeScanTools(t)
+	testdbseed.InsertSession(t, store.DB(), "sess", testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "source.go"), []byte("source"), 0o600))
+	_, err := reg.Run(t.Context(), "scan_pack", map[string]any{"paths": []any{"source.go"}}, scanToolContext("sess", root))
+	var refused *toolrejection.ToolReject
+	if !errors.As(err, &refused) || refused.Code != policycode.SandboxReadPathDenied {
+		t.Fatalf("missing resolver returned %v", err)
+	}
+	rows, err := coordinator.ListBySessionID(t.Context(), "sess")
+	testutil.FailErr(t, "list created scans", err)
+	if len(rows) != 0 {
+		t.Fatalf("missing resolver created %d scans", len(rows))
+	}
+}

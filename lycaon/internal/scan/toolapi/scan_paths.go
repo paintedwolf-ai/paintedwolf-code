@@ -55,17 +55,15 @@ func resolveScanPaths(ctx context.Context, args map[string]any, tctx tools.ToolC
 		if resolved.ScopeRel == "" || root.Path == "" || root.External || root.Outside || resolved.External {
 			return nil, invalidScanPaths(fmt.Sprintf("paths[%d]", i))
 		}
-		if scope.Enforced {
-			canonical, err := scanbase.CanonicalPath(root.Path)
-			if err != nil {
-				return nil, err
-			}
-			folder, ok := scope.FolderForPath(canonical)
-			if !ok || folder.RootID != root.ID || !folder.Inventory.PathReadable(resolved.ScopeRel) {
-				return nil, &toolrejection.ToolReject{Code: policycode.SandboxReadPathDenied, Data: map[string]any{"path": modelPath}}
-			}
-			root.Path = canonical
+		canonical, err := scanbase.CanonicalPath(root.Path)
+		if err != nil {
+			return nil, err
 		}
+		folder, ok := scope.FolderForPath(canonical)
+		if !scope.Enforced || !ok || folder.RootID != root.ID || !folder.Inventory.PathReadable(resolved.ScopeRel) {
+			return nil, &toolrejection.ToolReject{Code: policycode.SandboxReadPathDenied, Data: map[string]any{"path": modelPath}}
+		}
+		root.Path = canonical
 		n, seen := index[root.Path]
 		if !seen {
 			n = len(folders)
