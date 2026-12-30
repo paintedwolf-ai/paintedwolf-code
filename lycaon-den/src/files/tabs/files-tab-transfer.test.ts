@@ -352,4 +352,37 @@ describe("coordinate tab handoff", () => {
     await vi.waitFor(() => expect(f.moved).toHaveBeenCalledWith(f.key));
     expect(f.close).toHaveBeenCalledWith(f.key);
   });
+
+  it("keeps the tab open when pull-off has no openInNewWindow callback", async () => {
+    const f = fixture();
+    const strip = document.createElement("div");
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 30);
+    const tab = document.createElement("div");
+    Object.assign(tab, { setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {} });
+    strip.append(tab);
+    document.body.append(strip);
+    const drag = createFilesTabDrag({
+      projectId: () => PROJECT,
+      state: () => projectFilesState(PROJECT),
+      filesRoots: () => [],
+      tabsElement: () => strip,
+      scrollerElement: () => strip,
+      closeBuffer: f.close,
+      fileTabWindowDrag: () => undefined,
+      openInNewWindow: () => undefined,
+      onFileTabMovedOut: () => f.moved,
+    });
+    tab.addEventListener("pointerdown", (event) => drag.onTabPointerDown(f.key, event));
+    tab.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 3, clientX: 10, clientY: 10 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 3, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.moved).not.toHaveBeenCalled();
+    const source = required(projectFilesState(PROJECT).byKey[f.key]);
+    expect(source.dirty).toBe(true);
+    expect(filesBufferText(source)).toBe("latest draft");
+  });
 });
