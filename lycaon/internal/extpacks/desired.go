@@ -56,6 +56,9 @@ func ValidateDesired(d DesiredState) error {
 		if IsStockPackID(id) {
 			return fmt.Errorf("stock package %s cannot declare an external source", id)
 		}
+		if _, err := normalizeInstallSource(pack.Source); err != nil {
+			return fmt.Errorf("pack %s source: %w", id, err)
+		}
 		if pack.Development {
 			if hasVersion || hasRef {
 				return fmt.Errorf("pack %s development is mutually exclusive with version and ref", id)

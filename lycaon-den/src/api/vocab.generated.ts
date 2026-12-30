@@ -135,6 +135,7 @@ import type {
   IndexWarmingTrigger,
   InvocationEvidencePolicy,
   InvocationLifecycle,
+  InvocationProgramNodeState,
   InvocationRecoveryPolicy,
   InvocationReversibility,
   InvocationStatus,
@@ -1819,6 +1820,11 @@ export const INVOCATION_LIFECYCLE = {
   EFFECT_ATTEMPT: "effect_attempt",
   EPHEMERAL_CONTROL: "ephemeral_control",
 } as const satisfies Record<string, InvocationLifecycle>;
+
+export const INVOCATION_PROGRAM_NODE_STATE = {
+  NOT_STARTED: "not_started",
+  REACHED: "reached",
+} as const satisfies Record<string, InvocationProgramNodeState>;
 
 export const INVOCATION_RECOVERY_POLICY = {
   NONE: "none",
