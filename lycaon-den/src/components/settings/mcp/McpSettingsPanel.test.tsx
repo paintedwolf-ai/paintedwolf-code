@@ -1297,7 +1297,18 @@ describe("McpSettingsPanel", () => {
 
     await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(overrideToggle.disabled).toBe(false));
-    expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
+    expect(overrideToggle.checked).toBe(true);
+    expect(screen.getByTestId("mcp-provider-prov-a")).toBeTruthy();
+    expect(screen.getByTestId("mcp-provider-prov-b")).toBeTruthy();
+    expect(screen.getByTestId("mcp-load-error").textContent).toContain("delete-b-failed");
+
+    // Retrying the toggle only attempts to delete prov-b, proving prov-a reloaded as default.
+    deleteMcpProvider.mockClear();
+    fireEvent.click(overrideToggle);
+    flush();
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledWith("prov-b", "proj-1"));
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-a", "proj-1");
+    await waitFor(() => expect(overrideToggle.disabled).toBe(false));
     unmount();
 
     // Case 2: Partial failure where reconciliation reload ALSO fails.
@@ -1325,7 +1336,9 @@ describe("McpSettingsPanel", () => {
     await waitFor(() => expect(toggle2.disabled).toBe(false));
     expect(deletePartialFail).toHaveBeenCalledWith("prov-a", "proj-1");
     expect(deletePartialFail).toHaveBeenCalledWith("prov-b", "proj-1");
-    expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
+    const errorText = screen.getByTestId("mcp-load-error").textContent ?? "";
+    expect(errorText).toContain("primary-delete-failure");
+    expect(errorText).not.toContain("reload-also-failed");
   });
 
   it("stops remaining project override writes when project changes mid-await", async () => {

@@ -162,6 +162,58 @@ describe("project removal controller",()=>{
     );
   });
 
+  it("re-prompts with the updated running set after the first forced attempt and sends no further force when declined", async () => {
+    const f = fixture();
+    const bg1 = {
+      process_id: "bg_1",
+      project_id: "p",
+      session_id: "s1",
+      command: "python3 -m http.server 8000",
+      working_dir: "/tmp/p",
+      started_at: "2026-04-20T00:00:00Z",
+      running: true,
+      ports: ["127.0.0.1:8000"],
+    };
+    const bg2 = {
+      ...bg1,
+      process_id: "bg_2",
+      command: "npm run dev",
+      ports: ["127.0.0.1:5173"],
+    };
+    f.client.assessProjectRemoval.mockResolvedValueOnce({ ...assessment, background_processes: [bg1] });
+    f.review.mockResolvedValue(["acme/one"]);
+    f.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1, bg2],
+        dependents_digest: "digest-bg1-bg2",
+      });
+
+    await f.remove("p");
+
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+    expect(f.confirm.mock.calls[0]?.[0]?.message).toContain("python3 -m http.server 8000");
+    expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("npm run dev");
+    expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(2);
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      2,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1" }),
+    );
+  });
+
   it("fails closed without forcing deletion when root_busy omits dependents_digest", async () => {
     const f = setup();
     f.client.createProjectRemoval.mockResolvedValueOnce({
