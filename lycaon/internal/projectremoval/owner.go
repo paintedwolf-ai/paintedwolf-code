@@ -14,9 +14,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -203,7 +203,7 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 		Drained: drained, Released: func(then func()) { released = append(released, then) },
 		Progress: func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) },
 		LeavesChanged: func(files []string) error {
-			all := idset.UnionSorted(row.Result.MergedFiles, files)
+			all := projectroot.UnionPaths(row.Result.MergedFiles, files)
 			if slices.Equal(row.Result.MergedFiles, all) {
 				return nil
 			}
@@ -260,7 +260,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 		result.FailureCode, result.Reason = string(failure.Code), failure.Message
 		result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
 		result.FailedOverlays, result.CanceledOverlays = failure.FailedOverlays, failure.CanceledOverlays
-		result.MergedFiles = idset.UnionSorted(result.MergedFiles, failure.MergedFiles)
+		result.MergedFiles = projectroot.UnionPaths(result.MergedFiles, failure.MergedFiles)
 		if len(failure.BackgroundProcesses) > 0 {
 			result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 		}

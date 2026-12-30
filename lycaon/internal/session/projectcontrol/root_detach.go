@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,7 +31,7 @@ type StillInUseError struct {
 // MergedFiles names the files that interrupted merges leave changed, those of
 // the attempt and those of the changes still open.
 func (e *StillInUseError) MergedFiles() []string {
-	return idset.UnionSorted(e.LeftFiles, e.Dependents.MergedFiles())
+	return projectroot.UnionPaths(e.LeftFiles, e.Dependents.MergedFiles())
 }
 
 func (e *StillInUseError) Error() string {

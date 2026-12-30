@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -233,7 +233,7 @@ func inspectPromoteTransaction(dataDir, jobID string, promote PromoteRoots, task
 	})
 	return checkpoint.TransactionRemains{
 		Blocked: errors.Join(shipped.Blocked, current.Blocked),
-		Changed: idset.UnionSorted(shipped.Changed, current.Changed),
+		Changed: projectroot.UnionPaths(shipped.Changed, current.Changed),
 	}
 }
 

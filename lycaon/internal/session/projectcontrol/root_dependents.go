@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -179,7 +178,7 @@ func mergedFiles(changes []RootDependentOverlay) []string {
 	for _, change := range changes {
 		files = append(files, change.MergedFiles...)
 	}
-	return append([]string{}, idset.UnionSorted(files)...)
+	return append([]string{}, projectroot.UnionPaths(files)...)
 }
 
 // Details returns the enumerated dependents for structured root_busy rejects.
