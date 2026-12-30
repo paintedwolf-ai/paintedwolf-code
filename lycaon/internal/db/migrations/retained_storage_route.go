@@ -1,6 +1,10 @@
 package migrations
 
-import sqlite3 "modernc.org/sqlite/lib"
+import (
+	"bytes"
+
+	sqlite3 "modernc.org/sqlite/lib"
+)
 
 // BoundedRetainedStorage requires a measured route with reviewed sorter inputs.
 func (p Plan) BoundedRetainedStorage() bool {
@@ -20,5 +24,8 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// adds empty storage or bounds its rewrite with a declared write estimate,
 	// which Plan.WriteBytes charges separately.
 	step := p.steps[0]
-	return step.ID == "source-manifests-and-command-records" && step.From == p.Source && step.To == p.Target
+	return step.ID == "source-manifests-and-command-records" &&
+		step.From == p.Source &&
+		step.To == p.Target &&
+		bytes.Equal(step.Source, Revision5().Source)
 }
