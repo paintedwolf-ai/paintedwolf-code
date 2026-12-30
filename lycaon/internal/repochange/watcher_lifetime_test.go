@@ -97,7 +97,7 @@ func TestWatcherRetirementCanRetryCanceledJoin(t *testing.T) {
 			}
 		}))
 		refs := &refObserver{root: root, work: &lifetime.registry().work}
-		refs.schedule(t.Context())
+		refs.schedule(t.Context(), HeadMoved)
 		<-entered
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

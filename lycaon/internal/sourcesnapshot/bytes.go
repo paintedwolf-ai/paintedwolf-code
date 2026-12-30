@@ -33,7 +33,7 @@ func (s *Store) Bytes(ctx context.Context, entry Entry) ([]byte, error) {
 	}
 	// Only a repository has an object store to ask; a Git process for a root
 	// outside one is a launch that cannot find anything.
-	if entry.GitOID != "" && gitrepo.FindRoot(entry.RootPath) != "" {
+	if entry.GitOID != "" && gitrepo.MayHold(entry.RootPath) {
 		if raw, err := s.gitObject(ctx, entry); err == nil {
 			return raw, nil
 		}

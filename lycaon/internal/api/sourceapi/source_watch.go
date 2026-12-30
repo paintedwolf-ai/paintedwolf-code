@@ -391,8 +391,11 @@ func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project, attempt
 // A window the watcher could not name needs the full inventory pass, which
 // runs on its own.
 func (s *Watch) observeWorkspaceChanges(ctx context.Context, p *project.Project, batch sourcefeed.ExternalBatch) {
-	if s.Git != nil && (batch.Resync || batch.HeadMoved) {
+	if s.Git != nil && (batch.Resync || batch.GitChanged()) {
 		s.Git.ScheduleWorktreeRefresh(ctx, p.ID)
+	}
+	if batch.LeavesTree() {
+		return
 	}
 	if batch.Resync || batch.HeadMoved || len(batch.Changes) == 0 {
 		s.scheduleWorkspaceInventory(ctx, p)

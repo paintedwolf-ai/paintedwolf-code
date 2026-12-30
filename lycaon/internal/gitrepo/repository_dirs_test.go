@@ -1,6 +1,7 @@
 package gitrepo
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,9 +38,9 @@ func TestRepositoryDirsFollowALinkedWorktree(t *testing.T) {
 	writeText(t, filepath.Join(linked, "commondir"), "../..\n")
 	writeText(t, filepath.Join(root, "feature", ".git"), "gitdir: "+linked+"\n")
 
-	own, shared, ok := RepositoryDirs(filepath.Join(root, "feature"))
-	if !ok || len(shared) != 0 {
-		t.Fatalf("ok %v, shared %v", ok, shared)
+	own, shared, err := RepositoryDirs(filepath.Join(root, "feature"))
+	if err != nil || len(shared) != 0 {
+		t.Fatalf("err %v, shared %v", err, shared)
 	}
 	if want := []string{linked, main, filepath.Join(main, "objects")}; !slices.Equal(own, want) {
 		t.Fatalf("own %v, want %v", own, want)
@@ -57,9 +58,9 @@ func TestRepositoryDirsFollowASymlinkedGitfile(t *testing.T) {
 	writeText(t, filepath.Join(root, "pointers", "feature.gitfile"), "gitdir: "+linked+"\n")
 	testutil.FailErr(t, "link .git", os.Symlink(filepath.Join(root, "pointers", "feature.gitfile"), filepath.Join(root, "feature", ".git")))
 
-	own, _, ok := RepositoryDirs(filepath.Join(root, "feature"))
-	if want := []string{linked, main, filepath.Join(main, "objects")}; !ok || !slices.Equal(own, want) {
-		t.Fatalf("own %v (ok %v), want %v", own, ok, want)
+	own, _, err := RepositoryDirs(filepath.Join(root, "feature"))
+	if want := []string{linked, main, filepath.Join(main, "objects")}; err != nil || !slices.Equal(own, want) {
+		t.Fatalf("own %v (err %v), want %v", own, err, want)
 	}
 }
 
@@ -74,9 +75,9 @@ func TestRepositoryDirsFollowAlternatesAndSymlinks(t *testing.T) {
 	writeText(t, filepath.Join(repo, "objects", "info", "alternates"), "# shared\n../../first/objects\n")
 	writeText(t, filepath.Join(first, "objects", "info", "alternates"), `"`+filepath.Join(second, "objects")+`"`+"\n")
 
-	own, shared, ok := RepositoryDirs(repo)
-	if !ok || !slices.Equal(own, []string{repo, filepath.Join(repo, "objects")}) {
-		t.Fatalf("ok %v, own %v", ok, own)
+	own, shared, err := RepositoryDirs(repo)
+	if err != nil || !slices.Equal(own, []string{repo, filepath.Join(repo, "objects")}) {
+		t.Fatalf("err %v, own %v", err, own)
 	}
 	if want := []string{filepath.Join(first, "objects"), filepath.Join(second, "objects")}; !slices.Equal(shared, want) {
 		t.Fatalf("shared %v, want %v", shared, want)
@@ -86,13 +87,13 @@ func TestRepositoryDirsFollowAlternatesAndSymlinks(t *testing.T) {
 	mkdirs(t, filepath.Join(linked, "refs"))
 	writeText(t, filepath.Join(linked, "HEAD"), "ref: refs/heads/main\n")
 	testutil.FailErr(t, "symlink objects", os.Symlink(filepath.Join(root, "real-objects"), filepath.Join(linked, "objects")))
-	own, _, ok = RepositoryDirs(linked)
-	if !ok || !slices.Contains(own, filepath.Join(root, "real-objects")) {
-		t.Fatalf("ok %v, own %v; want the symlink target", ok, own)
+	own, _, err = RepositoryDirs(linked)
+	if err != nil || !slices.Contains(own, filepath.Join(root, "real-objects")) {
+		t.Fatalf("err %v, own %v; want the symlink target", err, own)
 	}
 
-	if _, _, ok := RepositoryDirs(filepath.Join(root, "first")); ok {
-		t.Fatal("a directory that is not a repository reported one")
+	if _, _, err := RepositoryDirs(filepath.Join(root, "first")); !errors.Is(err, ErrNotRepository) {
+		t.Fatalf("a directory that is not a repository: %v", err)
 	}
 }
 
@@ -117,13 +118,26 @@ func TestRepositoryDirsFollowAWorktreeOfLinkedStorage(t *testing.T) {
 	writeText(t, filepath.Join(linked, "commondir"), "../..\n")
 	writeText(t, filepath.Join(root, "topic", ".git"), "gitdir: "+linked+"\n")
 
-	own, shared, ok := RepositoryDirs(filepath.Join(root, "topic"))
-	if !ok || len(shared) != 0 {
-		t.Fatalf("ok %v, shared %v", ok, shared)
+	own, shared, err := RepositoryDirs(filepath.Join(root, "topic"))
+	if err != nil || len(shared) != 0 {
+		t.Fatalf("err %v, shared %v", err, shared)
 	}
 	want := []string{linked, workdir, source, filepath.Join(source, "objects")}
 	if !slices.Equal(own, want) {
 		t.Fatalf("own %v, want %v", own, want)
+	}
+
+	// Unreadable linked storage is unknown (not ErrNotRepository).
+	if os.Geteuid() != 0 {
+		testutil.FailErr(t, "unreadable source", os.Chmod(source, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(source, 0o700) })
+		if _, err := Discover(filepath.Join(root, "topic")); err == nil || errors.Is(err, ErrNotRepository) {
+			t.Fatalf("Discover with unreadable linked storage = %v, want non-ErrNotRepository error", err)
+		}
+		if _, _, err := RepositoryDirs(filepath.Join(root, "topic")); err == nil || errors.Is(err, ErrNotRepository) {
+			t.Fatalf("RepositoryDirs with unreadable linked storage = %v, want non-ErrNotRepository error", err)
+		}
+		testutil.FailErr(t, "restore source mode", os.Chmod(source, 0o700))
 	}
 }
 
@@ -164,5 +178,20 @@ func TestLinkedStorageMissingAndPartsNotLinkedWith(t *testing.T) {
 	}
 	if got := PartsNotLinkedWith(partial, "refs/heads/x"); len(got) != 0 {
 		t.Fatalf("deep link PartsNotLinkedWith = %v, want empty", got)
+	}
+}
+
+func TestRepositoryDirsRejectsAPartialStoreList(t *testing.T) {
+	for _, name := range []string{"objects", "objects/info/alternates"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			broken := filepath.Join(root, ".git", name)
+			mkdirs(t, filepath.Dir(broken))
+			testutil.FailErr(t, "link store", os.Symlink(broken, broken))
+			own, shared, err := RepositoryDirs(root)
+			if err == nil || errors.Is(err, ErrNotRepository) || len(own)+len(shared) != 0 {
+				t.Fatalf("incomplete layout returned %v, %v, %v", own, shared, err)
+			}
+		})
 	}
 }

@@ -365,9 +365,9 @@ func readStashes(ctx context.Context, dir string, window ...string) ([]StashEntr
 // requireEmptyStashLog confirms that the list has no entry. Git prints nothing
 // for a log that it cannot read.
 func requireEmptyStashLog(dir string) error {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return err
 	}
 	log, err := readRestoreContent(filepath.Join(repo.CommonDir, "logs", "refs", "stash"))
 	if err != nil {

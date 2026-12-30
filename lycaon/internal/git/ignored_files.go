@@ -45,9 +45,9 @@ func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites
 // replacedIgnoredFiles are the ignored files the change replaces with other
 // content, and the folders holding some that give way.
 func replacedIgnoredFiles(ctx context.Context, dir string, writes folderWrites) ([]string, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return nil, ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return nil, err
 	}
 	folder := folderNames{root: repo.Root, names: map[string][]fs.DirEntry{}}
 	// The place that gives way, by each file in it.
@@ -130,9 +130,9 @@ func withoutUnchanged(ctx context.Context, root string, writes folderWrites, rep
 // treeLeft reads the files of a tree.
 func treeLeft(dir, tree string) func(context.Context, []string) (operationIndex, error) {
 	return func(ctx context.Context, paths []string) (operationIndex, error) {
-		repo, ok := gitrepo.Discover(dir)
-		if !ok {
-			return nil, ErrNotRepository
+		repo, err := gitrepo.Discover(dir)
+		if err != nil {
+			return nil, err
 		}
 		left := operationIndex{}
 		args := append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", tree, "--"}, paths...)

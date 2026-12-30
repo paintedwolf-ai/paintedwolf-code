@@ -4,19 +4,26 @@ package gitrepo
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/fspath"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
+
+// ErrNotRepository reports that no repository holds a directory. Any other error
+// of Discover means that it is not known.
+var ErrNotRepository = errors.New("not a git repository")
 
 // dotGit marks a repository top: a directory for an ordinary clone, a pointer file for a
 // linked worktree or a submodule.
 const dotGit = ".git"
 
-// Repo locates a repository; unreadable metadata leaves GitDir and CommonDir empty.
+// Repo locates a repository.
 type Repo struct {
 	// Root is the canonical work-tree top level.
 	Root string
@@ -39,8 +46,15 @@ func (r Repo) WorktreesDir() string {
 //
 // Lstat, so a .git symlink counts by name; a dangling one still marks a boundary.
 func IsRoot(dir string) bool {
+	return checkRoot(dir) == nil
+}
+
+func checkRoot(dir string) error {
 	_, err := os.Lstat(WorktreeEntry(dir))
-	return err == nil
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return ErrNotRepository
+	}
+	return err
 }
 
 // WorktreeEntry names the .git directory or pointer for a worktree.
@@ -49,21 +63,32 @@ func WorktreeEntry(dir string) string {
 }
 
 // Discover returns the repository containing dir, walking up to the filesystem root.
-// The second result is false when no ancestor holds a .git entry.
-func Discover(dir string) (Repo, bool) {
-	root := FindRoot(dir)
-	if root == "" {
-		return Repo{}, false
+// It answers ErrNotRepository when no ancestor holds a .git entry. With any other
+// error the layout is not known, and Root is set if a .git entry was found.
+func Discover(dir string) (Repo, error) {
+	root, err := findRoot(dir)
+	if err != nil {
+		return Repo{}, err
 	}
-	return repoAt(root), true
+	return repoAt(root)
 }
 
-// FindRoot finds the nearest .git entry without opening repository metadata.
-func FindRoot(dir string) string {
+// MayHold reports whether dir is in a repository or could be in one.
+func MayHold(dir string) bool {
+	_, err := findRoot(dir)
+	return !errors.Is(err, ErrNotRepository)
+}
+
+// findRoot finds the nearest .git entry without opening repository metadata.
+func findRoot(dir string) (string, error) {
 	cur := CanonicalDir(dir)
 	for cur != "" {
-		if IsRoot(cur) {
-			return cur
+		err := checkRoot(cur)
+		if err == nil {
+			return cur, nil
+		}
+		if !errors.Is(err, ErrNotRepository) {
+			return "", fmt.Errorf("look for a repository: %w", err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -71,7 +96,7 @@ func FindRoot(dir string) string {
 		}
 		cur = parent
 	}
-	return ""
+	return "", ErrNotRepository
 }
 
 // LocalConfigFiles returns the files whose content decides what `git config --local`
@@ -100,27 +125,52 @@ func CanonicalDir(dir string) string {
 	return fspath.CanonicalPath(abs)
 }
 
-// repoAt fills in the layout for a directory already known to hold a .git entry.
-func repoAt(root string) Repo {
-	repo := Repo{Root: root}
+// repoAt reads the layout for a directory already known to hold a .git entry. What
+// that entry leads to may be missing or unreadable: the root stands, the rest does not.
+func repoAt(root string) (Repo, error) {
+	gitDir, err := gitDirAt(root)
+	if err != nil {
+		return Repo{Root: root}, fmt.Errorf("resolve the repository at %s: %w", root, err)
+	}
+	return layoutAt(root, gitDir)
+}
+
+func layoutAt(root, gitDir string) (Repo, error) {
+	registryDir, err := readRegistryDir(gitDir)
+	if err != nil {
+		return Repo{Root: root}, fmt.Errorf("resolve the repository at %s: %w", root, err)
+	}
+	commonDir, err := SharedGitDir(registryDir)
+	if err != nil {
+		return Repo{Root: root}, fmt.Errorf("resolve the repository at %s: %w", root, err)
+	}
+	return Repo{Root: root, GitDir: gitDir, CommonDir: commonDir, RegistryDir: registryDir}, nil
+}
+
+// gitDirAt resolves the .git entry of root, a directory or a pointer to one.
+func gitDirAt(root string) (string, error) {
 	dot := WorktreeEntry(root)
 	info, err := os.Stat(dot)
 	if err != nil {
-		// Present to Lstat, unreadable to Stat: a dangling symlink, or an untraversable
-		// target. The root stands; the rest does not.
-		return repo
+		return "", err
 	}
 	if info.IsDir() {
-		repo.GitDir = dot
-	} else {
-		repo.GitDir = readGitDirPointer(root, dot)
+		return dot, nil
 	}
-	if repo.GitDir == "" {
-		return repo
+	gitDir, err := readGitDirPointer(root, dot)
+	if err != nil {
+		return "", err
 	}
-	repo.RegistryDir = readRegistryDir(repo.GitDir)
-	repo.CommonDir = SharedGitDir(repo.RegistryDir)
-	return repo
+	// Without its directory, a missing commondir file would say nothing.
+	return gitDir, requireDir(gitDir)
+}
+
+func requireDir(path string) error {
+	info, err := os.Stat(path)
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is not a directory", path)
+	}
+	return err
 }
 
 // gitDirPrefix is the one line a .git pointer file carries.
@@ -146,16 +196,16 @@ func isGitlinkFile(path string, stat func(string) (os.FileInfo, error), read fun
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	line, ok := readFirstLine(read(MaxRefBytes))
-	return ok && strings.HasPrefix(line, gitDirPrefix)
+	line, err := readFirstLine(read(MaxRefBytes))
+	return err == nil && strings.HasPrefix(line, gitDirPrefix)
 }
 
-func readFirstLine(raw []byte, err error) (string, bool) {
+func readFirstLine(raw []byte, err error) (string, error) {
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	line, _, _ := strings.Cut(string(raw), "\n")
-	return strings.TrimSuffix(line, "\r"), true
+	return strings.TrimSuffix(line, "\r"), nil
 }
 
 // ScopeIncludesLinkedCheckout reports whether any scoped path under projectDir
@@ -288,13 +338,17 @@ func dirContainsGitlink(dir string) bool {
 }
 
 // readGitDirPointer resolves a .git file to the git directory it names, relative to the
-// work tree holding it. Anything unparsable returns "" rather than a guess.
-func readGitDirPointer(root, dot string) string {
-	line, ok := readFirstLine(File(dot).Read(MaxRefBytes))
-	if !ok {
-		return ""
+// work tree holding it.
+func readGitDirPointer(root, dot string) (string, error) {
+	line, err := readFirstLine(File(dot).Read(MaxRefBytes))
+	if err != nil {
+		return "", err
 	}
-	return GitDirFromPointer(root, line)
+	gitDir := GitDirFromPointer(root, line)
+	if gitDir == "" {
+		return "", fmt.Errorf("%s names no git directory", dot)
+	}
+	return gitDir, nil
 }
 
 // GitDirFromPointer resolves the first line of a gitfile against its worktree.
@@ -313,25 +367,32 @@ func GitDirFromPointer(root, contents string) string {
 }
 
 // SharedGitDir returns the directory that holds the storage of a Git directory: the one
-// it is linked to, or itself.
-func SharedGitDir(gitDir string) string {
-	if shared := linkedCommonDir(gitDir); shared != "" {
-		return shared
+// it is linked to, or itself. An error means it could not be determined.
+func SharedGitDir(gitDir string) (string, error) {
+	shared, err := linkedCommonDir(gitDir)
+	if err != nil {
+		return "", err
 	}
-	return gitDir
+	if shared != "" {
+		return shared, nil
+	}
+	return gitDir, nil
 }
 
-// readRegistryDir follows the commondir file of a linked worktree. Without one it is
-// gitDir itself; one that does not resolve returns "".
-func readRegistryDir(gitDir string) string {
-	line, exists, ok := readOptionalSingleLine(filepath.Join(gitDir, "commondir"))
-	if !exists {
-		return gitDir
+// readRegistryDir follows the commondir file of a linked worktree. No commondir file means
+// an ordinary repository, where gitDir is its own registry dir. A commondir that exists and
+// does not resolve is an error rather than gitDir.
+func readRegistryDir(gitDir string) (string, error) {
+	pointer := filepath.Join(gitDir, "commondir")
+	line, err := readSingleLine(pointer)
+	if errors.Is(err, fs.ErrNotExist) {
+		return gitDir, nil
 	}
-	if !ok {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("read the common directory from %s: %w", pointer, err)
 	}
-	return CommonDirFromPointer(gitDir, line)
+	registryDir := CommonDirFromPointer(gitDir, line)
+	return registryDir, requireDir(registryDir)
 }
 
 // storageParts are the parts of a Git directory that git-new-workdir links to another one.
@@ -368,24 +429,28 @@ func PartsNotLinkedWith(gitDir, part string) []string {
 }
 
 // linkedTargetDir returns the common directory that every storage part of gitDir
-// links to with its own name, or "" if the storage is not linked as a whole.
-func linkedTargetDir(gitDir string) string {
+// links to with its own name, "" if the storage is not linked as a whole, or an
+// error if a link could not be read.
+func linkedTargetDir(gitDir string) (string, error) {
 	if gitDir == "" {
-		return ""
+		return "", nil
 	}
 	common := ""
 	for _, name := range storageParts {
 		link, err := os.Readlink(filepath.Join(gitDir, name))
 		if err != nil {
-			return ""
+			if errors.Is(err, syscall.EINVAL) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return "", nil
+			}
+			return "", err
 		}
 		target := resolveAgainst(gitDir, link)
 		if filepath.Base(target) != name || common != "" && filepath.Dir(target) != common {
-			return ""
+			return "", nil
 		}
 		common = filepath.Dir(target)
 	}
-	return common
+	return common, nil
 }
 
 // LinkedStorageMissing reports whether part is one of the linked storage parts of gitDir
@@ -394,46 +459,62 @@ func LinkedStorageMissing(gitDir, part string) bool {
 	if !slices.Contains(storageParts, part) {
 		return false
 	}
-	common := linkedTargetDir(gitDir)
-	return common != "" && !isBareRepository(common)
+	common, err := linkedTargetDir(gitDir)
+	if err != nil || common == "" {
+		return false
+	}
+	bare, err := checkBareRepository(common)
+	return err != nil || !bare
 }
 
 // linkedCommonDir returns the Git directory that holds the storage of gitDir, or "" when
 // gitDir has its own. git-new-workdir links each part to the same name in that directory.
-func linkedCommonDir(gitDir string) string {
-	common := linkedTargetDir(gitDir)
-	if common == "" || !isBareRepository(common) {
-		return ""
+func linkedCommonDir(gitDir string) (string, error) {
+	common, err := linkedTargetDir(gitDir)
+	if err != nil || common == "" {
+		return "", err
 	}
-	return common
+	bare, err := checkBareRepository(common)
+	if err != nil {
+		return "", err
+	}
+	if !bare {
+		return "", nil
+	}
+	return common, nil
 }
 
 // WorktreeStorageDir holds what lies in refs and info for one work tree only, such as
 // refs/bisect. Work trees with linked storage share that too.
 func (r Repo) WorktreeStorageDir() string {
-	if linkedCommonDir(r.GitDir) != "" {
+	if shared, err := linkedCommonDir(r.GitDir); err == nil && shared != "" {
 		return r.CommonDir
 	}
 	return r.GitDir
 }
 
 func readOptionalSingleLine(path string) (line string, exists, ok bool) {
+	line, err := readSingleLine(path)
+	return line, !errors.Is(err, fs.ErrNotExist), err == nil
+}
+
+// errMalformedLine means the file was read and does not hold one line.
+var errMalformedLine = errors.New("metadata file does not hold one line")
+
+func readSingleLine(path string) (string, error) {
 	raw, err := File(path).Read(MaxRefBytes)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, false
-	}
 	if err != nil {
-		return "", true, false
+		return "", err
 	}
 	first, rest, cut := strings.Cut(string(raw), "\n")
 	if cut && strings.Trim(rest, "\r\n") != "" {
-		return "", true, false
+		return "", errMalformedLine
 	}
 	first = strings.TrimSuffix(first, "\r")
 	if strings.TrimSpace(first) == "" {
-		return "", true, false
+		return "", errMalformedLine
 	}
-	return first, true, true
+	return first, nil
 }
 
 // CommonDirFromPointer resolves the contents of commondir against its Git directory.

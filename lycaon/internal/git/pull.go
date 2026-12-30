@@ -152,9 +152,9 @@ func fetchPull(ctx context.Context, dir string, operands []string, quiet bool, s
 // markedForMerge reads FETCH_HEAD, whose lines are "<oid>\t<mark>\t<label>".
 // The name FETCH_HEAD resolves to its first line, marked or not.
 func markedForMerge(ctx context.Context, dir string, operands []string) (PullSource, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return PullSource{}, ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return PullSource{}, err
 	}
 	raw, err := gitrepo.File(filepath.Join(repo.GitDir, "FETCH_HEAD")).Read(gitrepo.MaxConfigBytes)
 	if err != nil && !os.IsNotExist(err) {

@@ -76,8 +76,7 @@ func (v *DatabaseView) SnapshotMeta(ctx context.Context) graph.SnapshotMeta {
 
 // HasGitRepository reports whether this root resides in a Git repository.
 func (v *DatabaseView) HasGitRepository(context.Context) bool {
-	_, ok := gitrepo.Discover(v.Root.Path)
-	return ok
+	return gitrepo.MayHold(v.Root.Path)
 }
 
 func (v *DatabaseView) validateScope(ctx context.Context) error {
