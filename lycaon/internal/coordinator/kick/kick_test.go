@@ -587,3 +587,22 @@ func TestWorkerDecisionsProjectOnceForCaptureAndDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedKickPreservesDesignForkCriterion(t *testing.T) {
+	eng := &stubEngine{}
+	k := &KickEngine{}
+	k.SetPromptEngine(eng)
+
+	const wantCriterion = "lowest latency under burst load"
+	k.QueueDeferred("s1", "coordinator-debate-select", WithDesignForkCriterion("  "+wantCriterion+"  "))
+	if id := k.TakePendingKickIDUnless("s1", nil); id != "coordinator-debate-select" {
+		t.Fatalf("TakePendingKickIDUnless = %q, want coordinator-debate-select", id)
+	}
+	_, _, ok, err := k.RenderPendingNudge(t.Context(), "s1", CoordinatorKickRenderContext{Reader: kickTestReader(t)})
+	if !ok || err != nil {
+		t.Fatalf("RenderPendingNudge: ok=%v err=%v", ok, err)
+	}
+	if got, _ := eng.lastData["options_criterion"].(string); got != wantCriterion {
+		t.Fatalf("options_criterion = %q, want %q", got, wantCriterion)
+	}
+}

@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/scan/registry"
+	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -26,10 +28,22 @@ func TestPhaseEnterSecurityRequestsBundledEngines(t *testing.T) {
 	lycaonRoot := filepath.Join(root, "lycaon")
 	baseReg, err := registry.New(ctx, registry.Options{ModuleRoot: lycaonRoot})
 	contractcheck.FailErr(t, "registry.New failed", err)
-	reg := bundledIdentityRegistry{Impl: baseReg}
+
+	const unrelatedID = "unrelated-lint"
+	reg := bundledIdentityRegistry{
+		Impl: baseReg,
+		unrelated: &scannerfixture.MockScanner{
+			IDVal:        unrelatedID,
+			CategoryList: []wire.ScanCategory{wire.ScanCategoryLint},
+		},
+	}
+	if _, err := reg.Get(unrelatedID); err != nil {
+		t.Fatalf("unrelated candidate %q not registered: %v", unrelatedID, err)
+	}
 
 	sqlDB := testdbfixture.Open(t, "phase-enter-bundled.db")
-	testdbseed.InsertWorkflowRun(t, sqlDB, "run-ingest", "session-ingest", testdbseed.DefaultProjectID)
+	run := &wire.WorkflowRun{ID: "run-ingest", SessionID: "session-ingest"}
+	testdbseed.InsertWorkflowRun(t, sqlDB, run.ID, run.SessionID, testdbseed.DefaultProjectID)
 	store := scan.NewSQLStore(sqlDB)
 	coord := scan.NewCoordinator(store, nil, nil)
 	coord.Registry = reg
@@ -51,48 +65,65 @@ func TestPhaseEnterSecurityRequestsBundledEngines(t *testing.T) {
 	projectDir := filepath.Join(root, "lycaon", "test", "testdata", "scan")
 	canonicalDir, err := scan.CanonicalPath(projectDir)
 	contractcheck.FailErr(t, "canonical projectDir", err)
-	run := &wire.WorkflowRun{ID: "run-ingest", SessionID: "session-ingest"}
+	requested := &recordedFullScanRequest{delegate: svc}
+	const entryID int64 = 42
 	obligation := &scan.WorkflowObligation{
 		Triggers: triggers,
-		Full:     svc,
+		Full:     requested,
 	}
-	contractcheck.FailErr(t, "OnPhaseEnter", obligation.OnPhaseEnter(ctx, run, 1, projectDir, map[string]any{
+	contractcheck.FailErr(t, "OnPhaseEnter", obligation.OnPhaseEnter(ctx, run, entryID, projectDir, map[string]any{
 		"categories": []any{"security"},
 		"full":       true,
 	}))
 
-	passes, err := store.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, 1)
+	if requested.calls != 1 || requested.projectDir != projectDir || requested.trigger != wire.ScanTriggerPhaseEnter {
+		t.Fatalf("full scan request = %+v, want 1 phase_enter call for %s", requested, projectDir)
+	}
+	if len(requested.scannerIDs) != 0 {
+		t.Fatalf("requested scannerIDs = %v, want nil/empty for category-scoped phase entry", requested.scannerIDs)
+	}
+	if !slices.Equal(requested.bind.Categories, []wire.ScanCategory{wire.ScanCategorySecurity}) {
+		t.Fatalf("requested bind categories = %v, want [security]", requested.bind.Categories)
+	}
+	if requested.bind.WorkflowRunID != run.ID || requested.bind.SessionID != run.SessionID || requested.bind.WorkflowEntryID != entryID {
+		t.Fatalf("requested bind = %+v, want run=%q session=%q entry=%d", requested.bind, run.ID, run.SessionID, entryID)
+	}
+
+	passes, err := store.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entryID)
 	contractcheck.FailErr(t, "FullPassesForWorkflowEntry", err)
 	if len(passes) != 1 {
-		t.Fatalf("recorded passes = %d, want 1", len(passes))
+		t.Fatalf("full passes for entry %d = %d, want 1", entryID, len(passes))
 	}
 	pass := passes[0]
 	if pass.CanonicalPath != canonicalDir || pass.Trigger != wire.ScanTriggerPhaseEnter {
 		t.Fatalf("recorded pass = (path=%q trigger=%q), want (path=%q trigger=%q)", pass.CanonicalPath, pass.Trigger, canonicalDir, wire.ScanTriggerPhaseEnter)
 	}
-	scannerIDs := pass.ScannerIDs()
-	if len(scannerIDs) != 3 {
-		t.Fatalf("selected scanners = %v, want three bundled engines", scannerIDs)
+	memberCounts := map[string]int{}
+	for _, member := range pass.Members {
+		memberCounts[member.ScannerID]++
 	}
-	got := map[string]bool{}
-	for _, scannerID := range scannerIDs {
-		got[scannerID] = true
+	if len(pass.Members) != 3 || len(memberCounts) != 3 {
+		t.Fatalf("selected pass members = %+v (counts=%v), want 3 distinct bundled engines once each", pass.Members, memberCounts)
+	}
+	if memberCounts[unrelatedID] != 0 {
+		t.Fatalf("unrelated scanner %q unexpectedly selected in pass members: %+v", unrelatedID, pass.Members)
+	}
+
+	wantEngines := map[string]wire.ScanCategory{
+		"lycaon-sca":     wire.ScanCategorySCA,
+		"lycaon-secrets": wire.ScanCategorySecret,
+		"lycaon-sast":    wire.ScanCategorySAST,
+	}
+	for scannerID, wantEngine := range wantEngines {
+		if memberCounts[scannerID] != 1 {
+			t.Fatalf("pass member count for %q = %d, want 1 (all counts=%v)", scannerID, memberCounts[scannerID], memberCounts)
+		}
 		_, err := scan.SelectedScannerContract(ctx, reg, projectDir, scannerID, wire.ScanCategorySecurity)
 		contractcheck.FailErr(t, "SelectedScannerContract "+scannerID, err)
 		scanner, err := reg.Get(scannerID)
 		contractcheck.FailErr(t, "get scanner "+scannerID, err)
-		wantEngine := map[string]wire.ScanCategory{
-			"lycaon-sca":     wire.ScanCategorySCA,
-			"lycaon-secrets": wire.ScanCategorySecret,
-			"lycaon-sast":    wire.ScanCategorySAST,
-		}[scannerID]
 		if !scanHasCategory(scanner.Categories(), wantEngine) || !scanHasCategory(scanner.Categories(), wire.ScanCategorySecurity) {
 			t.Fatalf("scan %s categories = %v, want %s and security", scannerID, scanner.Categories(), wantEngine)
-		}
-	}
-	for _, want := range []string{"lycaon-sca", "lycaon-secrets", "lycaon-sast"} {
-		if !got[want] {
-			t.Fatalf("missing request for scanner %q", want)
 		}
 	}
 }
@@ -106,10 +137,59 @@ func scanHasCategory(have []wire.ScanCategory, want wire.ScanCategory) bool {
 	return false
 }
 
+func scanCategoriesOverlap(have, want []wire.ScanCategory) bool {
+	for _, w := range want {
+		if scanHasCategory(have, w) {
+			return true
+		}
+	}
+	return false
+}
+
+type recordedFullScanRequest struct {
+	delegate   scan.FullScanRequester
+	calls      int
+	projectDir string
+	scannerIDs []string
+	trigger    wire.ScanTrigger
+	bind       scan.FullScanContext
+}
+
+func (r *recordedFullScanRequest) RequestFull(ctx context.Context, projectDir string, scannerIDs []string, trigger wire.ScanTrigger, bind scan.FullScanContext) (scan.FullPass, error) {
+	r.calls++
+	r.projectDir = projectDir
+	r.scannerIDs = append([]string(nil), scannerIDs...)
+	r.trigger = trigger
+	r.bind = bind
+	r.bind.Categories = append([]wire.ScanCategory(nil), bind.Categories...)
+	return r.delegate.RequestFull(ctx, projectDir, scannerIDs, trigger, bind)
+}
+
 // bundledIdentityRegistry supplies a deterministic engine byte identity for
-// bundled scanners when the test binary was built without a staged artifact.
+// bundled scanners when the test binary was built without a staged artifact,
+// and optionally exposes an unrelated scanner candidate for category-scoping checks.
 type bundledIdentityRegistry struct {
 	*registry.Impl
+	unrelated scan.CodeScanner
+}
+
+func (r bundledIdentityRegistry) Get(id string) (scan.CodeScanner, error) {
+	if r.unrelated != nil && id == r.unrelated.ID() {
+		return r.unrelated, nil
+	}
+	return r.Impl.Get(id)
+}
+
+func (r bundledIdentityRegistry) List(categories ...wire.ScanCategory) []scan.ScannerMeta {
+	metas := r.Impl.List(categories...)
+	if r.unrelated != nil && (len(categories) == 0 || scanCategoriesOverlap(r.unrelated.Categories(), categories)) {
+		metas = append(metas, scan.ScannerMeta{
+			ID:         r.unrelated.ID(),
+			Categories: r.unrelated.Categories(),
+			Name:       r.unrelated.ID(),
+		})
+	}
+	return metas
 }
 
 func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir string, categories ...wire.ScanCategory) []scan.ScannerMeta {
@@ -127,6 +207,13 @@ func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir 
 				c.ExclusionsSHA256 = strings.Repeat("c", 64)
 			}
 		}
+	}
+	if r.unrelated != nil && (len(categories) == 0 || scanCategoriesOverlap(r.unrelated.Categories(), categories)) {
+		metas = append(metas, scan.ScannerMeta{
+			ID:         r.unrelated.ID(),
+			Categories: r.unrelated.Categories(),
+			Name:       r.unrelated.ID(),
+		})
 	}
 	return metas
 }

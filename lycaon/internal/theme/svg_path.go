@@ -8,6 +8,7 @@ import (
 type svgPathToken struct {
 	command byte
 	number  float64
+	raw     string
 }
 
 var svgPathArity = map[byte]int{
@@ -50,7 +51,7 @@ func validateSVGPath(raw string) error {
 				if tokens[offset].number < 0 || tokens[offset+1].number < 0 {
 					return fmt.Errorf("arc radii must be non-negative")
 				}
-				if !svgArcFlag(tokens[offset+3].number) || !svgArcFlag(tokens[offset+4].number) {
+				if !svgArcFlag(tokens[offset+3]) || !svgArcFlag(tokens[offset+4]) {
 					return fmt.Errorf("arc flags must be 0 or 1")
 				}
 			}
@@ -223,7 +224,7 @@ func tokenizeSVGPath(raw string) ([]svgPathToken, error) {
 		if err != nil {
 			return nil, err
 		}
-		tokens = append(tokens, svgPathToken{number: value})
+		tokens = append(tokens, svgPathToken{number: value, raw: match})
 		rest = rest[len(match):]
 		if rest == "" {
 			break
@@ -233,6 +234,9 @@ func tokenizeSVGPath(raw string) ([]svgPathToken, error) {
 			trimmed = strings.TrimLeft(trimmed[1:], " \t\n\r")
 			if trimmed == "" || strings.HasPrefix(trimmed, ",") {
 				return nil, fmt.Errorf("invalid comma in path")
+			}
+			if _, ok := svgPathCommand(trimmed[0]); ok {
+				return nil, fmt.Errorf("comma cannot precede a path command")
 			}
 		}
 		rest = trimmed
@@ -253,7 +257,7 @@ func upperSVGPathCommand(raw byte) byte {
 	return raw
 }
 
-func svgArcFlag(value float64) bool { return value == 0 || value == 1 }
+func svgArcFlag(token svgPathToken) bool { return token.raw == "0" || token.raw == "1" }
 
 func pathPrefix(raw string) string {
 	if len(raw) <= 12 {

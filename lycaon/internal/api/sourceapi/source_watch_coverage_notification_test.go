@@ -81,6 +81,7 @@ func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Proje
 		w.watchBindingMu.Unlock()
 		return
 	}
+	delete(w.watchStopped, p.ID)
 	current, err := w.ProjectRegistry.Get(ctx, p.ID)
 	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
 		w.watchBindingMu.Unlock()

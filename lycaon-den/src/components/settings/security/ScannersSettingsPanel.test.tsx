@@ -608,6 +608,45 @@ describe("ScannersSettingsPanel", () => {
     );
   });
 
+  it("reconciles project scanner state when Follow device reset fails", async () => {
+    const overridden = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({
+        ...s,
+        catalog_source: "project" as const,
+      })),
+    };
+    const listProjectScanners = vi.fn().mockResolvedValue(overridden);
+    const deleteProjectScanners = vi.fn().mockRejectedValueOnce(new Error("reset failed"));
+    const client = mockClient({
+      listProjectScanners,
+      deleteProjectScanners,
+    });
+    const { getByTestId } = render(() => (
+      <ScannersSettingsPanel
+        client={client as never}
+        projectId="p1"
+        alwaysProjectScope
+      />
+    ));
+
+    await waitFor(() =>
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("true"),
+    );
+    const loadsBefore = listProjectScanners.mock.calls.length;
+    fireEvent.click(getByTestId("project-override-toggle"));
+
+    await waitFor(() => expect(deleteProjectScanners).toHaveBeenCalledWith("p1"));
+    await waitFor(() =>
+      expect(listProjectScanners.mock.calls.length).toBeGreaterThan(loadsBefore),
+    );
+    expect(
+      getByTestId("project-settings-override").getAttribute("data-enabled"),
+    ).toBe("true");
+  });
+
   it("only selects after creation succeeds and retries slot update without duplicate create even across failed reload", async () => {
     // Device scope: failed create never calls replaceScannerSlot.
     const failCreateClient = mockClient({

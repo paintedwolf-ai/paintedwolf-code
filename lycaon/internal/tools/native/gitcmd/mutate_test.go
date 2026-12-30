@@ -633,3 +633,33 @@ func TestCheckoutDotFromSubfolderPreservesChangesOutsideSubfolder(t *testing.T) 
 		})
 	}
 }
+
+func TestStashPopPrintsRemovedEntryID(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("reset", "--hard", "HEAD")
+	h.git("clean", "-fd")
+
+	h.write("a.txt", "first stash change\n")
+	if r := h.exec("git", "stash", "push", "-m", "first"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("first stash push: %+v %v", r.result, r.err)
+	}
+	firstOID := strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+
+	h.write("b.txt", "second stash change\n")
+	if r := h.exec("git", "stash", "push", "-u", "-m", "second"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("second stash push: %+v %v", r.result, r.err)
+	}
+	topOID := strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+	if firstOID == topOID {
+		t.Fatalf("expected distinct stash OIDs, both %s", firstOID)
+	}
+
+	pop1 := h.exec("git", "stash", "pop", "stash@{1}")
+	if pop1.err != nil || pop1.result.Status != 0 {
+		t.Fatalf("stash pop stash@{1}: %+v %v %s", pop1.result, pop1.err, pop1.stderr)
+	}
+	if !strings.Contains(pop1.stdout, firstOID) || strings.Contains(pop1.stdout, topOID) {
+		t.Fatalf("stash pop stdout = %q, want removed OID %s (not top OID %s)", pop1.stdout, firstOID, topOID)
+	}
+}

@@ -36,6 +36,15 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 	for _, m := range matches {
 		switch ev.Kind {
 		case repochange.WorktreeChanged:
+			if opening, ok := ev.PureOpening(); ok {
+				s.RecordWatchOpening(
+					m.stateKey,
+					m.rootID,
+					observation.WatchEpoch{BootID: opening.Epoch.BootID, Value: opening.Epoch.Value},
+					firstNonEmpty(string(ev.ProducerCause), string(ev.Source), "opening_bind"),
+				)
+				continue
+			}
 			if len(ev.Changes) == 0 {
 				s.RecordWatcherOverflow(m.stateKey, m.rootID, firstNonEmpty(string(ev.Source), "repochange"))
 				continue

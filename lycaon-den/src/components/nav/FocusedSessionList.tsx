@@ -27,7 +27,7 @@ import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
 import { createHeldOrder, type HeldEntry } from "./held-order.ts";
 import { pinnedDragOffset, pinnedDropIndex, pinnedRowShift } from "./pinned-reorder.ts";
 import { createRowTravel, travelKey } from "./row-travel.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { exportSessionTranscript } from "../../settings/storage/data-backup-actions.ts";
 import { useNow } from "../../time/now.ts";
@@ -39,12 +39,13 @@ import {
 import { sessionLifecycleMenuItems } from "../../session/session-lifecycle-menu.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { webkitAtspiWorkaroundActive } from "../../platform/desktop/webkit-atspi-workaround.ts";
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 
 type ActiveChat = { projectId: string; sessionId: string | null };
 type Group = "pinned" | "chats";
 
-const SESSION_TITLE_MAX = 80;
+const SESSION_TITLE_MAX = SCHEMA_BOUNDS.UpdateSessionRequest.title.maxLength;
 /** Past this distance a press on a row is a drag, not a click. */
 const DRAG_THRESHOLD_PX = 4;
 /** Leaving the list by this much pulls the chat into its own window. */
@@ -492,11 +493,11 @@ export function FocusedSessionList(props: Props) {
     items.push(
       contextAction("copyTitle", {
         testId: "session-menu-copy-title",
-        onSelect: () => copyTextToClipboard(row.title),
+        onSelect: () => copyToClipboard(row.title),
       }),
       contextAction("copySessionID", {
         testId: "session-menu-copy-id",
-        onSelect: () => copyTextToClipboard(row.sessionId),
+        onSelect: () => copyToClipboard(row.sessionId),
       }),
       ...sessionLifecycleMenuItems({
         archived: false,

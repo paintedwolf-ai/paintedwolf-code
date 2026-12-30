@@ -138,7 +138,7 @@ describe("code-fold", () => {
   });
 
   it("folds synchronously before parent measurement effects and copies all 400 lines in both surfaces", () => {
-    const copySpy = vi.spyOn(clipboard, "copyTextToClipboard").mockResolvedValue(undefined);
+    const copySpy = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(true);
     const full400 = buildLines(400, "stmt");
     const markdown = `\`\`\`ts\n${full400}\n\`\`\``;
 

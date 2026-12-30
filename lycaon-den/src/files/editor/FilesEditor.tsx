@@ -4,7 +4,7 @@ import type { CodeScanEvent, ProjectRoot, SourceDefinitionCandidate, SourceFileV
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import type { EolKind } from "../../components/source/editor/eol.ts";
 import type { SourceReaderHandle } from "../../components/source/reader/SourceReader.tsx";
 import { LAYOUT_BAND_SCALES, createLayoutBandRef } from "../../layout/layout-bands.ts";
@@ -252,7 +252,7 @@ export function FilesEditor(props: FilesEditorProps) {
             variant="ghost"
             compact
             data-testid="files-editor-copy-unavailable-draft"
-            onClick={() => void copyTextToClipboard(cm.currentView()?.state.doc.toString() ?? filesBufferText(props.buffer))}
+            onClick={() => void copyToClipboard(cm.currentView()?.state.doc.toString() ?? filesBufferText(props.buffer))}
           >
             Copy contents
           </DenButton>

@@ -19,10 +19,11 @@ import { DenRadio } from "../primitives/DenRadio.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 
 type Props = {
   command: ContributionCommand;
+  frameRevision?: string;
   deps: DispatchDeps;
   onBack: () => void;
   onClose: () => void;
@@ -31,8 +32,12 @@ type Props = {
 };
 
 export function ContributionCommandFlow(props: Props) {
-  // A form keeps the editor target the person chose when opening it.
+  // A form keeps the editor target and frame revision the person saw when opening it.
   const invocationContext = untrack(() => commandInvokeContext(props.deps.projectId), false) ?? {};
+  const shownFrameRevision = untrack(
+    () => props.frameRevision ?? props.deps.expectedFrameRevision ?? contributionFrame()?.frame_revision,
+    false,
+  );
   const initialAnswers = untrack(() => {
     const values = { ...props.initialAnswers };
     for (const field of props.command.input ?? []) {
@@ -64,32 +69,78 @@ export function ContributionCommandFlow(props: Props) {
   const currentStep = createMemo(() => steps()[stepIndex()]);
 
   const update = (id: string, value: unknown) => {
-    setAnswers((current) => {
-      const next = { ...current, [id]: value };
-      for (const step of props.command.interaction?.steps ?? []) {
-        if (!predicateHolds(step, next)) delete next[step.id];
-      }
-      return next;
-    });
-    setChoices((current) => {
-      const next = { ...current };
-      for (const step of props.command.interaction?.steps ?? []) {
-        if (step.source && Object.values(step.source.inputs ?? {}).includes(id)) {
-          delete next[step.id];
-          dynamicController?.abort();
-          dynamicController = null;
-          setBusy(false);
+    const previousAnswers = answers();
+    if (Object.is(previousAnswers[id], value)) {
+      setError("");
+      return;
+    }
+    const nextAnswers = { ...previousAnswers, [id]: value };
+    const allSteps = props.command.interaction?.steps ?? [];
+    const changedIds = new Set<string>([id]);
+    const invalidatedChoiceStepIds = new Set<string>();
+
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const step of allSteps) {
+        if (!predicateHolds(step, nextAnswers)) {
+          if (Object.hasOwn(nextAnswers, step.id)) {
+            delete nextAnswers[step.id];
+            changedIds.add(step.id);
+            changed = true;
+          }
+          if (step.source && !invalidatedChoiceStepIds.has(step.id)) {
+            invalidatedChoiceStepIds.add(step.id);
+            changedIds.add(step.id);
+            changed = true;
+          }
+          continue;
+        }
+        if (
+          step.source &&
+          Object.values(step.source.inputs ?? {}).some((inputId) => changedIds.has(inputId))
+        ) {
+          if (!invalidatedChoiceStepIds.has(step.id)) {
+            invalidatedChoiceStepIds.add(step.id);
+            changedIds.add(step.id);
+            changed = true;
+          }
+          if (Object.hasOwn(nextAnswers, step.id)) {
+            delete nextAnswers[step.id];
+            changedIds.add(step.id);
+            changed = true;
+          }
         }
       }
-      return next;
-    });
+    }
+
+    setAnswers(nextAnswers);
+    if (invalidatedChoiceStepIds.size > 0) {
+      setChoices((current) => {
+        const next = { ...current };
+        for (const stepId of invalidatedChoiceStepIds) {
+          delete next[stepId];
+        }
+        return next;
+      });
+      dynamicController?.abort();
+      dynamicController = null;
+      setBusy(false);
+    }
     setError("");
   };
 
   const invoke = async () => {
     setBusy(true);
     setError("");
-    const result = await dispatchContributionCommand(props.command.id, props.deps, invocationContext, answers());
+    const result = await dispatchContributionCommand(
+      props.command.id,
+      shownFrameRevision !== undefined
+        ? { ...props.deps, expectedFrameRevision: shownFrameRevision }
+        : props.deps,
+      invocationContext,
+      answers(),
+    );
     if (disposed) return;
     setBusy(false);
     if (!result.ok) {
@@ -128,18 +179,27 @@ export function ContributionCommandFlow(props: Props) {
     const projectId = props.deps.projectId;
     const frame = contributionFrame();
     if (!client || !projectId || !frame) { setError("This choice source needs an open project."); return; }
+    if (shownFrameRevision !== undefined && frame.frame_revision !== shownFrameRevision) {
+      setError(dispatchFailureMessage({ ok: false, reason: "stale_frame" }) ?? "This command changed after it was opened.");
+      return;
+    }
     dynamicController?.abort();
     const controller = new AbortController();
     dynamicController = controller;
     const inputKey = choiceInputKey(step, answers());
+    const requestRevision = shownFrameRevision ?? frame.frame_revision;
     setBusy(true); setError("");
     try {
       const response = await client.resolveContributionChoices(
         projectId, props.command.id, step.id,
-        { frame_revision: frame.frame_revision, answers: answers() },
+        { frame_revision: requestRevision, answers: answers() },
         controller.signal,
       );
-      if (dynamicController === controller && inputKey === choiceInputKey(step, answers())) {
+      if (
+        dynamicController === controller &&
+        inputKey === choiceInputKey(step, answers()) &&
+        (shownFrameRevision === undefined || contributionFrame()?.frame_revision === shownFrameRevision)
+      ) {
         setChoices((current) => ({ ...current, [step.id]: response.choices }));
       }
     } catch (cause) {
@@ -153,6 +213,16 @@ export function ContributionCommandFlow(props: Props) {
       }
     }
   };
+
+  createEffect(
+    () => shownFrameRevision !== undefined && contributionFrame()?.frame_revision !== shownFrameRevision,
+    (stale) => {
+      if (!stale || !dynamicController) return;
+      dynamicController.abort();
+      dynamicController = null;
+      setBusy(false);
+    },
+  );
 
   createEffect(() => undefined, () => {
     untrack(() => {
@@ -227,7 +297,7 @@ export function ContributionCommandFlow(props: Props) {
           <pre data-testid="contribution-command-output" tabindex="-1" aria-label="Command output">{output()}</pre>
           <div class="den-command-flow__actions">
             <button type="button" data-testid="contribution-command-result-back" onClick={props.onBack}>Back</button>
-            <button data-testid="copy" type="button" onClick={() => void copyTextToClipboard(output() ?? "")}>Copy</button>
+            <button data-testid="copy" type="button" onClick={() => void copyToClipboard(output() ?? "")}>Copy</button>
             <button type="button" class="den-command-flow__primary" onClick={props.onClose}>Close</button>
           </div>
         </Scrollport>
