@@ -3,6 +3,7 @@ package mutation
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -71,6 +72,16 @@ func TestRedirectExactStreamValidatesLengthAndPinnedBase(t *testing.T) {
 
 }
 
+type countingStreamReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *countingStreamReader) Read(p []byte) (int, error) {
+	c.reads++
+	return c.r.Read(p)
+}
+
 func TestExactWriteRejectsAmbiguousOrUnboundedStreamBeforeEffects(t *testing.T) {
 	h := newHarness(t, map[string]string{"out": "original\n"})
 	for _, input := range []native.WriteInput{
@@ -80,9 +91,30 @@ func TestExactWriteRejectsAmbiguousOrUnboundedStreamBeforeEffects(t *testing.T) 
 		{Exact: true, SourceBytes: 1},
 		{Source: strings.NewReader("x"), SourceBytes: 1},
 	} {
+		var counter *countingStreamReader
+		if input.Source != nil {
+			counter = &countingStreamReader{r: input.Source}
+			input.Source = counter
+		}
+		reviewCalls := 0
+		tc := h.tc
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
+			reviewCalls++
+			return nil
+		}
 		input.Path, input.Admission = h.path("out"), native.WriteExecutionPinned
-		if _, err := h.owners.Operations.Write.Apply(t.Context(), input, h.tc); err == nil {
+		result, err := h.owners.Operations.Write.Apply(t.Context(), input, tc)
+		if err == nil {
 			t.Fatal("invalid exact input admitted")
+		}
+		if result.Saved || result.PublishedSHA256 != "" {
+			t.Fatalf("refused exact write reported saved result: %+v", result)
+		}
+		if counter != nil && counter.reads != 0 {
+			t.Fatalf("refused exact write read %d times from stream before rejecting", counter.reads)
+		}
+		if reviewCalls != 0 {
+			t.Fatalf("refused exact write triggered %d file change reviews", reviewCalls)
 		}
 		if h.read("out") != "original\n" {
 			t.Fatal("invalid input changed destination")
