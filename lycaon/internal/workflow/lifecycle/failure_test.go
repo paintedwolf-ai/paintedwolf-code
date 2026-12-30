@@ -214,10 +214,18 @@ func TestFailReturnsReadErrorAndAllowsBrokenDefinitionKeepingChanges(t *testing.
 		}
 		teardowns, err := mgr.Store.Teardowns.PendingTeardowns(ctx)
 		testutil.FailErr(t, "list teardowns", err)
+		foundTeardown := false
 		for _, td := range teardowns {
-			if td.RunID == run.ID && td.AbortDelegation {
+			if td.RunID != run.ID {
+				continue
+			}
+			foundTeardown = true
+			if td.AbortDelegation {
 				t.Fatalf("broken definition teardown aborted delegation (losing worker changes): %+v", td)
 			}
+		}
+		if !foundTeardown {
+			t.Fatalf("expected pending teardown recorded to stop workers for run %s, got %+v", run.ID, teardowns)
 		}
 	})
 }

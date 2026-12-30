@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -201,6 +203,18 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 			t.Errorf("%s: %d groups withheld %v complete %v subtotal %v, want %+v", tc.name,
 				len(preview.Groups), preview.Withheld, preview.ScopeComplete, preview.IsSubtotal, tc)
 		}
+		gotIDs := make([]string, 0, len(preview.Groups))
+		for _, g := range preview.Groups {
+			gotIDs = append(gotIDs, g.ID)
+		}
+		invGroups := scanfindings.InventoryGroups(scanfindings.InventoryFindings(inventory.Scans))
+		wantIDs := make([]string, 0, len(invGroups))
+		for _, g := range invGroups {
+			wantIDs = append(wantIDs, g.ID)
+		}
+		if !slices.Equal(gotIDs, wantIDs) {
+			t.Errorf("%s: preview group IDs %v != inventory group IDs %v", tc.name, gotIDs, wantIDs)
+		}
 		if same, seen := revisions[inventory.Revision]; seen {
 			t.Errorf("%s and %s share a revision but not their contents", tc.name, same)
 		}
@@ -240,6 +254,18 @@ func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
 	groups := scanfindings.InventoryGroups(scanfindings.InventoryFindings(scans))
 	if len(groups) != total {
 		t.Fatalf("inventory groups = %d, want %d", len(groups), total)
+	}
+	verdictReg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register verdict", workflowreview.RegisterSubmitVerdictTool(verdictReg, mgr.Verdicts))
+	_, submitErr := verdictReg.Run(t.Context(), "submit_verdict", map[string]any{
+		"verdict": map[string]any{"verdict": "SELECTED", "claims": []any{}, "set_asides": []any{}},
+	}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: run.SessionID},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+	})
+	reject := toolrejection.AsToolReject(submitErr)
+	if reject == nil || reject.Code != policycode.SubmitVerdictInventoryUnaccounted {
+		t.Fatalf("submit_verdict err = %v, want SubmitVerdictInventoryUnaccounted", submitErr)
 	}
 	issue := &runstate.InventoryIssue{
 		ReportDocumentIssue: guidance.ReportDocumentIssue{

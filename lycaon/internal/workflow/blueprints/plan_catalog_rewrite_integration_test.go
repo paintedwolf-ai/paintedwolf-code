@@ -101,12 +101,17 @@ func TestPlanManifestHasNoImplementWorkflowReadyOnExecute(t *testing.T) {
 	if !ok {
 		t.Fatal("missing plan manifest")
 	}
+	foundExecute := false
 	for _, p := range planManifest.PhaseDefs {
-		if p.ID != "build" {
+		if p.ID != "execute" && p.ID != "build" {
 			continue
 		}
+		foundExecute = true
 		if p.EntryWhen == "implement_workflow_ready" {
-			t.Fatal("build phase must not use implement_workflow_ready entry_when")
+			t.Fatalf("%s phase must not use implement_workflow_ready entry_when", p.ID)
 		}
+	}
+	if !foundExecute {
+		t.Fatalf("plan@1.0.1 missing execute/build phase in %+v", planManifest.Phases)
 	}
 }

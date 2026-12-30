@@ -37,6 +37,7 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"secret with options", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSecret, Options: []string{"a", "b"}, Secret: &workflowdef.SecretInputSpec{Name: "token"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
 		{"secret without name", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSecret, Secret: &workflowdef.SecretInputSpec{Name: " "}}, "ASK_USER_SECRET_METADATA_REQUIRED"},
 		{"text review with options", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: api.FeedbackResponseText, Options: []string{"Approve", "Reject"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
+		{"artifact missing", UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}}, "ASK_USER_COMPARE_ARITY"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

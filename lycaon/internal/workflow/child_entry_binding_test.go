@@ -188,11 +188,12 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 		},
 	}
 	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"), simpleChildManifest("child-y"))
-	f.mgr.Children.Starts = &failNthStartChild{
+	failStarts := &failNthStartChild{
 		StartsRepository: f.mgr.Children.Starts,
 		failOn:           2,
 		err:              errors.New("child-y start failed"),
 	}
+	f.mgr.Children.Starts = failStarts
 
 	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "parent-ab-onenter", WorkflowVersion: "1.0.0", Request: "ab onenter",
@@ -201,8 +202,14 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 
 	childA, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
 	testutil.FailErr(t, "get child A", err)
-	// Completing child A advances parent into phase_b, where StartChild for child-y fails.
-	_, _ = f.mgr.Phases.Advance(ctx, childA.ID)
+	// Completing child A advances parent into phase_b, where StartChild for child-y must be attempted and fail.
+	_, advErr := f.mgr.Phases.Advance(ctx, childA.ID)
+	if !errors.Is(advErr, failStarts.err) {
+		t.Fatalf("Advance child A err = %v, want %v", advErr, failStarts.err)
+	}
+	if failStarts.calls != 2 {
+		t.Fatalf("StartChild calls = %d, want 2 (second child must be attempted)", failStarts.calls)
+	}
 
 	got, err := f.wfStore.Runs.Get(ctx, parent.ID)
 	testutil.FailErr(t, "reload parent in phase_b", err)
