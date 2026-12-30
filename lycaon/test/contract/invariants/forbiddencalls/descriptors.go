@@ -2,6 +2,7 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/build"
 	"go/token"
 	"runtime"
 	"strings"
@@ -72,6 +73,12 @@ func descriptorOpeningOrder() []invariants.Invariant {
 				(door.owner == "newKernel" && runtime.GOOS != "linux") {
 				continue
 			}
+		case "repochange":
+			darwinNative := runtime.GOOS == "darwin" && build.Default.CgoEnabled
+			if (door.owner == "admitFSEventStream" && !darwinNative) ||
+				(door.owner == "fsnotifyMux.subscribe" && darwinNative) {
+				continue
+			}
 		case "hostpower", "gitexec", "confine", "confine/linuxsandbox/sessionipc":
 			if runtime.GOOS != "linux" {
 				continue
@@ -105,10 +112,8 @@ func (door admissionDoor) rule() invariants.Invariant {
 				}
 			}
 			if fn == nil {
-				if door.dir != "repochange" {
-					r.ReportAt(pkg.Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "missing active implementation of %s", door.owner)
-				}
-				return // each platform compiles its own native watch backend
+				r.ReportAt(pkg.Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "missing active implementation of %s", door.owner)
+				return
 			}
 			var firstGate, firstOpen token.Pos
 
