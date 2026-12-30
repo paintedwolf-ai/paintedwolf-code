@@ -63,23 +63,147 @@ export function estimateReplicaBytes(params: {
   return 65536 + params.savedBaseLength * 2 + params.textLength * 12 + params.historyBytes + params.historyLines * 16 + params.checkpointBytes + pendingBytes;
 }
 
+type ClockRange = { start: number; end: number };
+
+function addClockRange(
+  spans: Map<number, ClockRange[]>,
+  client: number,
+  start: number,
+  len: number,
+): void {
+  if (len <= 0) return;
+  let list = spans.get(client);
+  if (!list) {
+    list = [];
+    spans.set(client, list);
+  }
+  list.push({ start, end: start + len });
+}
+
+function spansContain(
+  spans: ReadonlyMap<number, ClockRange[]>,
+  client: number,
+  clock: number,
+): boolean {
+  const list = spans.get(client);
+  if (!list) return false;
+  for (const range of list) {
+    if (clock >= range.start && clock < range.end) return true;
+  }
+  return false;
+}
+
+function spansOverlap(
+  spans: ReadonlyMap<number, ClockRange[]>,
+  client: number,
+  start: number,
+  len: number,
+): boolean {
+  if (len <= 0) return false;
+  const list = spans.get(client);
+  if (!list) return false;
+  const end = start + len;
+  for (const range of list) {
+    if (start < range.end && end > range.start) return true;
+  }
+  return false;
+}
+
+function collectUpdateSpans(encoded: string, spans: Map<number, ClockRange[]>): void {
+  if (!encoded) return;
+  try {
+    const decoded = Y.decodeUpdate(decodeUpdate(encoded));
+    for (const struct of decoded.structs) {
+      addClockRange(spans, struct.id.client, struct.id.clock, struct.length);
+    }
+  } catch {
+    // Malformed update bytes cannot contribute causal spans.
+  }
+}
+
+function updateTouchesSpans(
+  encoded: string,
+  spans: ReadonlyMap<number, ClockRange[]>,
+): boolean {
+  if (!encoded || spans.size === 0) return false;
+  try {
+    const decoded = Y.decodeUpdate(decodeUpdate(encoded));
+    for (const struct of decoded.structs) {
+      if (spansOverlap(spans, struct.id.client, struct.id.clock, struct.length)) {
+        return true;
+      }
+      if (struct instanceof Y.Item) {
+        if (struct.origin && spansContain(spans, struct.origin.client, struct.origin.clock)) {
+          return true;
+        }
+        if (struct.rightOrigin && spansContain(spans, struct.rightOrigin.client, struct.rightOrigin.clock)) {
+          return true;
+        }
+      }
+    }
+    for (const [client, items] of decoded.ds.clients) {
+      for (const item of items) {
+        if (spansOverlap(spans, client, item.clock, item.len)) return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Selects only foreign outbox records that contain refused operations or
+ * demonstrably build on them, leaving independent work of other windows intact.
+ */
 export function selectForeignOutboxRemovals(
   stored: OutboxRecord[],
   clientId: string,
-  retiredRecords: ReadonlyMap<string, PendingDocumentUpdate>,
+  refusedRecords: ReadonlyMap<string, PendingDocumentUpdate>,
   activeRecords: ReadonlyMap<string, PendingDocumentUpdate>,
 ): OutboxRecord[] {
-  const removals: OutboxRecord[] = [];
-  for (const record of stored) {
-    if (record.kind === "checkpoint" && record.clientId !== clientId) {
-      removals.push(record);
-    } else if (
+  if (refusedRecords.size === 0) return [];
+
+  const refusedOpIds = new Set<string>(refusedRecords.keys());
+  const refusedSpans = new Map<number, ClockRange[]>();
+  for (const record of refusedRecords.values()) {
+    collectUpdateSpans(record.update, refusedSpans);
+  }
+
+  const foreignUpdates = stored.filter(
+    (record): record is PendingDocumentUpdate =>
       record.kind === "update" &&
       !record.acknowledged &&
       record.clientId !== clientId &&
-      !retiredRecords.has(record.operationId) &&
-      !activeRecords.has(record.operationId)
-    ) {
+      !activeRecords.has(record.operationId),
+  );
+
+  const removedUpdateIds = new Set<string>();
+  const removals: OutboxRecord[] = [];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const update of foreignUpdates) {
+      if (removedUpdateIds.has(update.operationId)) continue;
+      if (
+        refusedOpIds.has(update.operationId) ||
+        updateTouchesSpans(update.update, refusedSpans)
+      ) {
+        removedUpdateIds.add(update.operationId);
+        refusedOpIds.add(update.operationId);
+        collectUpdateSpans(update.update, refusedSpans);
+        removals.push(update);
+        changed = true;
+      }
+    }
+  }
+
+  for (const record of stored) {
+    if (record.kind !== "checkpoint" || record.clientId === clientId) continue;
+    const carriesRefusedOp = Boolean(
+      record.pendingOperations?.some((opId) => refusedOpIds.has(opId)),
+    );
+    if (carriesRefusedOp || updateTouchesSpans(record.state, refusedSpans)) {
       removals.push(record);
     }
   }
@@ -115,7 +239,7 @@ export function buildRefusalCommitPlan(params: {
   replicaId?: number;
   checkpoint?: ReplicaCheckpoint;
   retired: PendingDocumentUpdate[];
-  foreignRemovals: OutboxRecord[];
+  hasForeignRemovals: boolean;
   captureCheckpoint: () => ReplicaCheckpoint;
   historyRevision: number;
   checkpointBytes: number;
@@ -123,13 +247,13 @@ export function buildRefusalCommitPlan(params: {
   outboxAddress: { documentId: string; projectId: string; rootId: string; fileId: string; path: string };
   clientId: string;
 }) {
-  const replacement = params.replicaId && (params.checkpoint || params.retired.length || params.foreignRemovals.length)
+  const ownRetired = params.retired.filter((record) => record.clientId === params.clientId);
+  const replacement = params.replicaId && (params.checkpoint || params.retired.length || params.hasForeignRemovals)
     ? { checkpoint: params.captureCheckpoint(), revision: params.historyRevision, bytes: params.checkpointBytes, sequence: params.sequence }
     : undefined;
   const writes = replacement ? [replacement.checkpoint] : [];
   const removals: OutboxRecord[] = [
-    ...params.retired,
-    ...params.foreignRemovals,
+    ...ownRetired,
     ...(!replacement && params.checkpoint ? [params.checkpoint] : []),
   ];
   const retention = !replacement && params.checkpoint
