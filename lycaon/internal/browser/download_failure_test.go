@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -26,7 +27,7 @@ func TestDownloadFailuresBeforeReview(t *testing.T) {
 			completeDownload(t, d, "g2", "b.txt", []byte("second"))
 			taken := d.take()
 			defer taken.close()
-			got := taken.publish(t.Context())
+			got := taken.publish(t.Context(), fseffect.Replace)
 			if len(got) != 2 {
 				t.Fatalf("downloads = %+v", got)
 			}
@@ -52,7 +53,7 @@ func TestDownloadFailuresLeaveOtherFilesIntact(t *testing.T) {
 	for i := 1; i < 100; i++ {
 		stage(t, dir, "taken ("+strconv.Itoa(i)+")", nil)
 	}
-	got := taken.publish(t.Context())
+	got := taken.publish(t.Context(), fseffect.Replace)
 	if len(got) != 3 || got[2].State != DownloadCompleted || got[2].Path != filepath.Join(dir, "saved") {
 		t.Fatalf("downloads = %+v", got)
 	}

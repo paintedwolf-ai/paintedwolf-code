@@ -11,6 +11,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 )
@@ -381,7 +382,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 
 func settleCaptureDownloads(ctx context.Context, out *CaptureResult, downloads *takenDownloads, err error) error {
 	if rejected := new(browserengine.RejectError); err == nil || errors.As(err, &rejected) {
-		out.Downloads = downloads.publish(ctx)
+		out.Downloads = downloads.publish(ctx, fseffect.Replace)
 		return err
 	}
 	if dropped := downloads.completedNames(); len(dropped) > 0 {

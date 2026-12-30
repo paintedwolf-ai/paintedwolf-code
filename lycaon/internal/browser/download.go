@@ -25,10 +25,6 @@ const (
 	DownloadPending   = "incomplete"
 )
 
-// publishFile puts reviewed bytes into place when overridden by a test; nil
-// defaults to fseffect.Replace.
-var publishFile func(fseffect.ReplaceRequest) (fseffect.Result, error)
-
 // DownloadRecord describes one attachment the page asked the browser to save.
 // Path is inside the chosen destination. The whole file is there when State is
 // completed, and part of it when State is incomplete and Path is set.
@@ -171,9 +167,11 @@ func (t *takenDownloads) completedNames() []string {
 	return names
 }
 
+type publishAttachment func(fseffect.ReplaceRequest) (fseffect.Result, error)
+
 // publish reviews all completed attachments at the paths they are about to take,
 // then saves the admitted ones. Nothing is written into the destination before.
-func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
+func (t *takenDownloads) publish(ctx context.Context, replace publishAttachment) []DownloadRecord {
 	open := make([]int, 0, len(t.files))
 	for i := range t.records {
 		if t.files[i] != "" {
@@ -211,7 +209,7 @@ func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
 			case refusal != nil:
 				record.State, record.Path, record.Refusal = DownloadDenied, files[n].Path, refusal
 			default:
-				published, err := saveDownload(t.dir, folder, t.files[i], files[n])
+				published, err := saveDownload(t.dir, folder, t.files[i], files[n], replace)
 				switch {
 				case published.Committed():
 					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
@@ -304,16 +302,12 @@ func describeDownload(heldPath string, room int) (DownloadCandidate, error) {
 
 // saveDownload writes the reviewed bytes at the reviewed path, in the folder that
 // was reviewed. It never replaces a file: a taken name returns os.ErrExist.
-func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate) (fseffect.PublicationState, error) {
+func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate, replace publishAttachment) (fseffect.PublicationState, error) {
 	file, err := os.Open(heldPath)
 	if err != nil {
 		return fseffect.PublicationNotCommitted, err
 	}
 	defer func() { _ = file.Close() }()
-	replace := fseffect.Replace
-	if publishFile != nil {
-		replace = publishFile
-	}
 	result, err := replace(fseffect.ReplaceRequest{
 		Location:               fseffect.Location{Root: dir, Rel: filepath.Base(reviewed.Path)},
 		ExpectedParentIdentity: folder,

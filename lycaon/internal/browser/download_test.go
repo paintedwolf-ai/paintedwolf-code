@@ -34,7 +34,7 @@ func finishDownloads(d *pageDownloads, drive, call context.Context) []DownloadRe
 	d.wait(drive)
 	taken := d.take()
 	defer taken.close()
-	return taken.publish(call)
+	return taken.publish(call, fseffect.Replace)
 }
 
 // completeDownload stages one attachment the page finished.
@@ -298,19 +298,13 @@ func TestDownloadReviewOutlivesTheDrive(t *testing.T) {
 	}
 }
 
-func publishDownloadsWith(t *testing.T, publish func(fseffect.ReplaceRequest) (fseffect.Result, error)) {
-	t.Helper()
-	publishFile = publish
-	t.Cleanup(func() { publishFile = nil })
-}
-
 // A name can be taken after the last look at it. The file saved there stays, and
 // the download is reviewed again at its next name.
 func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
 	shortDownloadWaits(t)
 	dir := t.TempDir()
 	taken := filepath.Join(dir, "a.txt")
-	publishDownloadsWith(t, func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+	replace := func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
 		check := req.BeforeCommit
 		req.BeforeCommit = func(target fseffect.Target, staged fseffect.Result) error {
 			err := check(target, staged)
@@ -320,7 +314,7 @@ func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
 			return err
 		}
 		return fseffect.Replace(req)
-	})
+	}
 	var reviewed []string
 	d := newTestDownloads(t.TempDir(), dir, func(_ context.Context, files []DownloadCandidate) []error {
 		for _, file := range files {
@@ -329,7 +323,9 @@ func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
 		return make([]error, len(files))
 	})
 	completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
-	got := finishDownloads(d, t.Context(), t.Context())
+	taken := d.take()
+	defer taken.close()
+	got := taken.publish(t.Context(), replace)
 	if other, err := os.ReadFile(taken); err != nil || string(other) != "other" {
 		t.Errorf("the other program's file = %q, %v", other, err)
 	}
@@ -350,7 +346,7 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 	} {
 		shortDownloadWaits(t)
 		dir := t.TempDir()
-		publishDownloadsWith(t, func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+		replace := func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
 			if reached == fseffect.PublicationNotCommitted {
 				return fseffect.Result{}, os.ErrPermission
 			}
@@ -361,10 +357,12 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 				err = os.ErrPermission
 			}
 			return result, err
-		})
+		}
 		d := newTestDownloads(t.TempDir(), dir, admitAny)
 		completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
-		got := finishDownloads(d, t.Context(), t.Context())
+		taken := d.take()
+		defer taken.close()
+		got := taken.publish(t.Context(), replace)
 		want := DownloadRecord{SuggestedFilename: "a.txt", State: DownloadPending}
 		if reached.Committed() {
 			sum := sha256.Sum256([]byte("bytes"))
