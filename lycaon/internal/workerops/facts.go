@@ -578,6 +578,18 @@ func (r Reader) resultFactsForRound(
 		if err != nil {
 			return workerstate.ResultFacts{}, err
 		}
+		for _, earlier := range rounds[:idx] {
+			if inFlight {
+				break
+			}
+			earlierJob, ok, err := r.readJob(ctx, earlier.JobID)
+			if err != nil {
+				return workerstate.ResultFacts{}, err
+			}
+			if ok && (earlierJob.MergeStatus == api.WorkerMergeStatusApplying || earlierJob.MergeStatus == api.WorkerMergeStatusRebasing) {
+				inFlight = true
+			}
+		}
 		rf.PromotionInFlight = inFlight
 	}
 	return rf, nil

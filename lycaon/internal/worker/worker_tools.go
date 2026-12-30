@@ -427,6 +427,9 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
+		if refusal.View.State == workerstate.Recovering {
+			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
+		}
 		switch refusal.Op {
 		case workerstate.OpCancel:
 			return &toolrejection.ToolReject{Code: policycode.WorkerCancelNotRunning, Data: data}
