@@ -67,7 +67,6 @@ var activityRoles = map[string]string{
 	"code_rewrite":                   "mutation",
 	"command":                        "command",
 	"command_output":                 "command",
-	"command_stop":                   "command",
 	"complete_leg":                   "coordination",
 	"copy":                           "mutation",
 	"delete":                         "mutation",
@@ -191,7 +190,6 @@ var actionLabels = map[string]string{
 	"code_rewrite":                   "Rewrite code",
 	"command":                        "Run command",
 	"command_output":                 "Read command output",
-	"command_stop":                   "Stop command",
 	"complete_leg":                   "Complete leg",
 	"copy":                           "Copy",
 	"delete":                         "Delete",
@@ -324,7 +322,6 @@ func ChatItems() map[string]string {
 var titleFallbacks = map[string]string{
 	"answer_decision":  "Worker decision",
 	"command_output":   "Output from a command",
-	"command_stop":     "Command process",
 	"held_result":      "Held tool call",
 	"held_stop":        "Held tool call",
 	"preview_overlay":  "Worker changes",
@@ -358,7 +355,6 @@ var titleKeys = map[string][]string{
 	"code_rewrite":                   {"pattern", "paths", "path"},
 	"command":                        {"command"},
 	"command_output":                 {},
-	"command_stop":                   {},
 	"complete_leg":                   {"brief"},
 	"copy":                           {"copies"},
 	"delete":                         {"paths"},
@@ -480,6 +476,7 @@ var waitConditionLabels = map[string]string{
 	"next_worker_done":        "Waiting for workers",
 }
 var retiredPresentedAs = map[string]string{
+	"command_stop":                "command",
 	"decline_worker_budget":       "worker_cancel",
 	"delegate_decompose":          "plan_from_blueprint",
 	"delegate_dispatch":           "task",
@@ -502,7 +499,6 @@ var actionNouns = map[string]string{
 	"code_rewrite":        "pattern",
 	"command":             "command",
 	"command_output":      "command",
-	"command_stop":        "command",
 	"copy":                "path",
 	"delete":              "path",
 	"diff":                "path",

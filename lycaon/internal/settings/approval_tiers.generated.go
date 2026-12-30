@@ -111,7 +111,6 @@ var (
 	recoverableOperations = []string{
 		"chmod",
 		"chown",
-		"command_stop",
 		"copy",
 		"delete",
 		"extract_archive",

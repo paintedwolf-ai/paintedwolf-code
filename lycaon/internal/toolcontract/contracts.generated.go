@@ -11,7 +11,6 @@ var compiledContracts = map[string]Contract{
 	"code_rewrite":                   {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
 	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
-	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -124,7 +123,6 @@ const (
 	ToolCodeRewrite                 = "code_rewrite"
 	ToolCommand                     = "command"
 	ToolCommandOutput               = "command_output"
-	ToolCommandStop                 = "command_stop"
 	ToolCompleteLeg                 = "complete_leg"
 	ToolCopy                        = "copy"
 	ToolDelete                      = "delete"
@@ -393,7 +391,6 @@ var compiledFamilies = map[string][]string{
 	"processes": {
 		"process_list",
 		"process_signal",
-		"command_stop",
 	},
 	"terminal": {
 		"terminal_send",
@@ -511,7 +508,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"code_rewrite":                   MultiRootPathConsume,
 	"command":                        MultiRootCommand,
 	"command_output":                 MultiRootNone,
-	"command_stop":                   MultiRootNone,
 	"complete_leg":                   MultiRootNone,
 	"copy":                           MultiRootPathConsume,
 	"delete":                         MultiRootPathConsume,
