@@ -226,7 +226,11 @@ func (b *BranchService) LeasePreparedBranch(ctx context.Context, workerID string
 		return nil, false, errors.New("worker preparation changed")
 	}
 	root := prep.PreparationRef
-	release, err := workspace.AcquireBranchUse(ctx, root)
+	stateRoot, err := b.store.jobs.DataDir()
+	if err != nil {
+		return nil, false, err
+	}
+	release, err := workspace.AcquireBranchUse(ctx, stateRoot, root)
 	if err != nil {
 		return nil, false, err
 	}
@@ -250,10 +254,11 @@ func (b *BranchService) openPreparedTree(ctx context.Context, root string, resto
 		return false, ErrWorkerBranchCleared
 	}
 	ws := b.workspaces()
-	if ws == nil {
+	rebuilder, ok := ws.(CheckpointBranchRebuilder)
+	if !ok {
 		return false, ErrWorkerBranchUnread
 	}
-	rebuilt, err := ws.RebuildRecoveredBranch(ctx, root)
+	rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
 	if err != nil {
 		return false, err
 	}
