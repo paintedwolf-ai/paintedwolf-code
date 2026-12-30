@@ -82,21 +82,6 @@ func (s *Store) snapshotDirty() dirtySnapshot {
 	}
 }
 
-func (s *Store) snapshotVerifiedPaths(paths []string) map[string]uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.verifiedPathSeq) == 0 || len(paths) == 0 {
-		return nil
-	}
-	out := make(map[string]uint64, len(paths))
-	for _, p := range paths {
-		if v, ok := s.verifiedPathSeq[p]; ok {
-			out[p] = v
-		}
-	}
-	return out
-}
-
 // markPathsCleaned records this process's verified sequence for published paths
 // and prunes dirtyPathSeq entries satisfied by verifiedSeq.
 func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
@@ -208,7 +193,6 @@ type coverageSnapshot struct {
 	verifiedScope int
 	owedReads     []string
 	admitsKey     string
-	retry         bool
 }
 
 func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
@@ -249,14 +233,10 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
 		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) ||
-		(ws.retry && !req.WarmOnly) || (ws.admitsKey != "" && ws.admitsKey != req.facts.AdmitsKey) {
+		(ws.admitsKey != "" && ws.admitsKey != req.facts.AdmitsKey) {
 		return 0, 0, nil, false
 	}
 	return ws.verifiedSeq, ws.id, slices.Clone(ws.owedReads), true
-}
-
-func (s *Store) invalidate() {
-	s.markDirty(nil)
 }
 
 func (s *Store) invalidations() uint64 {

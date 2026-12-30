@@ -123,7 +123,7 @@ func TestRestartInvalidationDoesNotReusePreviousProcessSequence(t *testing.T) {
 		t.Fatalf("initial enumerate = %+v", res)
 	}
 	for range 5 {
-		first.Invalidate(func(string) bool { return true })
+		first.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
 		_, err = first.Enumerate(ctx, "k", q)
 		testutil.FailErr(t, "advance first process seq", err)
 	}
@@ -147,7 +147,7 @@ func TestRestartInvalidationDoesNotReusePreviousProcessSequence(t *testing.T) {
 	testutil.FailErr(t, "close in-place", closeErr)
 	testutil.FailErr(t, "preserve mtime", os.Chtimes(target, origInfo.ModTime(), origInfo.ModTime()))
 
-	second.Invalidate(func(string) bool { return true })
+	second.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
 	after, err := second.Enumerate(ctx, "k", q)
 	testutil.FailErr(t, "enumerate after restart invalidation", err)
 	if len(after.Rows) != 1 || after.Rows[0].Name != "BravoTwo" || after.FilesScanned != 1 {
@@ -214,7 +214,7 @@ func TestTombstonesWhenFileReplacedOrUnreadable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, rootDir, q := seedWatched(t)
 			tc.replace(t, rootDir)
-			mgr.Invalidate(func(string) bool { return true })
+			mgr.Invalidate(func(string) ([]string, bool) { return []string{"sub/a.go"}, true })
 
 			rescan, err := mgr.Enumerate(ctx, "k", q)
 			testutil.FailErr(t, "rescan after replacement", err)
@@ -239,7 +239,7 @@ func TestTombstonesWhenFileReplacedOrUnreadable(t *testing.T) {
 		subDir := filepath.Join(rootDir, "sub")
 		testutil.FailErr(t, "chmod sub 0000", os.Chmod(subDir, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(subDir, 0o755) })
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"sub/a.go"}, true })
 
 		rescan, err := mgr.Enumerate(ctx, "k", q)
 		testutil.FailErr(t, "rescan with unreadable dir", err)
@@ -308,7 +308,7 @@ func TestExactNamesWithBackslashAndTrailingSpace(t *testing.T) {
 	// per-path dirty invalidation forces re-reading them.
 	testutil.FailErr(t, "rewrite backslash file", os.WriteFile(filepath.Join(rootDir, bsName), []byte("DECL function BackslashNew\n"), 0o600))
 	testutil.FailErr(t, "rewrite trailing-space file", os.WriteFile(filepath.Join(rootDir, spName), []byte("DECL function TrailingNew\n"), 0o600))
-	mgr.Invalidate(func(string) bool { return true })
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{bsName, spName}, true })
 
 	updated, err := mgr.Enumerate(ctx, "k", q)
 	testutil.FailErr(t, "enumerate after change", err)
@@ -407,7 +407,7 @@ func TestListingDecidesTombstones(t *testing.T) {
 		subDir := filepath.Join(rootDir, "sub")
 		testutil.FailErr(t, "remove sub", os.RemoveAll(subDir))
 		testutil.FailErr(t, "symlink sub->other", os.Symlink("other", subDir))
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"sub", "other/a.go"}, true })
 
 		assertTwoCompleteReads(t, mgr, q, map[string]string{"keep.go": "KeepSym", "other/a.go": "OtherSym"})
 	})
@@ -418,7 +418,7 @@ func TestListingDecidesTombstones(t *testing.T) {
 		realDir := filepath.Join(rootDir, "real")
 		testutil.FailErr(t, "rename sub->real", os.Rename(subDir, realDir))
 		testutil.FailErr(t, "symlink sub->real", os.Symlink("real", subDir))
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"sub", "real"}, true })
 
 		assertTwoCompleteReads(t, mgr, q, map[string]string{"keep.go": "KeepSym", "real/a.go": "SubSym"})
 	})
@@ -428,7 +428,7 @@ func TestListingDecidesTombstones(t *testing.T) {
 		subDir := filepath.Join(rootDir, "sub")
 		testutil.FailErr(t, "remove sub", os.RemoveAll(subDir))
 		testutil.FailErr(t, "write plain file sub", os.WriteFile(subDir, []byte("not a directory\n"), 0o600))
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"sub"}, true })
 
 		assertTwoCompleteReads(t, mgr, q, map[string]string{"keep.go": "KeepSym"})
 	})
@@ -441,7 +441,7 @@ func TestListingDecidesTombstones(t *testing.T) {
 		subDir := filepath.Join(rootDir, "sub")
 		testutil.FailErr(t, "chmod sub 0000", os.Chmod(subDir, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(subDir, 0o755) })
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"sub"}, true })
 
 		first, err := mgr.Enumerate(ctx, "k", q)
 		testutil.FailErr(t, "first read unreadable", err)
@@ -483,13 +483,13 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 		tmpDir := filepath.Join(rootDir, "src_tmp_case")
 		testutil.FailErr(t, "rename src->tmp", os.Rename(filepath.Join(rootDir, "src"), tmpDir))
 		testutil.FailErr(t, "rename tmp->Src", os.Rename(tmpDir, filepath.Join(rootDir, "Src")))
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"src", "Src"}, true })
 
 		assertTwoCompleteReads(t, mgr, q, map[string]string{"keep.go": "KeepSym", "Src/a.go": "SubSym"})
 
 		// Querying with SubtreePrefix in the old case through discovery must use the
 		// listing's exact spelling ("Src/a.go") and never record stale casing.
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"Src"}, true })
 		subQ := q
 		subQ.SubtreePrefix = "src"
 		subRes, err := mgr.Enumerate(ctx, "k", subQ)
@@ -502,7 +502,7 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 
 	t.Run("narrow_rights_caller_does_not_tombstone_hidden_files", func(t *testing.T) {
 		mgr, _, broadQ := seedWatchedSubdir(t, "secret")
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
 
 		for _, tc := range []struct {
 			name   string
@@ -565,7 +565,7 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	ctx := t.Context()
 	mgr, _, baseQ := seedWatchedSubdir(t, "secret")
-	mgr.Invalidate(func(string) bool { return true })
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
 
 	qA := baseQ
 	qA.Boundary = Boundary{
@@ -630,23 +630,24 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 
 	// Dirty keep0.go once so a live file holds a verifiedPathSeq entry alongside
 	// the ephemeral churn.
-	mgr.Invalidate(func(string) bool { return true })
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep0.go"}, true })
 	_, err = mgr.Enumerate(ctx, "k", fullQ)
 	testutil.FailErr(t, "enumerate keep0", err)
 
 	// 1. Many rounds of short-lived files (both never-indexed and indexed-then-deleted).
 	for round := range 40 {
+		unindexed := fmt.Sprintf("ephemeral_unindexed_%02d.go", round)
 		indexed := fmt.Sprintf("ephemeral_indexed_%02d.go", round)
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{unindexed}, true })
 
 		indexedPath := filepath.Join(rootDir, indexed)
 		testutil.FailErr(t, "write ephemeral indexed", os.WriteFile(indexedPath, []byte("DECL function Temp\n"), 0o600))
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{indexed}, true })
 		_, err = mgr.Enumerate(ctx, "k", fullQ)
 		testutil.FailErr(t, "enumerate with ephemeral", err)
 
 		testutil.FailErr(t, "remove ephemeral indexed", os.Remove(indexedPath))
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{indexed}, true })
 	}
 	res, err = mgr.Enumerate(ctx, "k", fullQ)
 	testutil.FailErr(t, "final whole-folder enumerate", err)
@@ -665,7 +666,7 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	}
 
 	// 2. Partial-folder look settles nothing for absent paths.
-	mgr.Invalidate(func(string) bool { return true })
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"partial_ghost.go"}, true })
 	partialQ := fullQ
 	partialQ.SubtreePrefix = "sub"
 	_, err = mgr.Enumerate(ctx, "k", partialQ)
@@ -683,7 +684,7 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 		testutil.FailErr(t, "mkdir blocked", os.MkdirAll(blocked, 0o700))
 		testutil.FailErr(t, "chmod blocked", os.Chmod(blocked, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
-		mgr.Invalidate(func(string) bool { return true })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"blocked/unreadable.go"}, true })
 		_, err = mgr.Enumerate(ctx, "k", fullQ)
 		testutil.FailErr(t, "enumerate with unreadable dir", err)
 		store.mu.Lock()
@@ -702,12 +703,12 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 
 	// 4. A change arriving during a whole-folder look (seq > startSeq) is NOT settled.
 	testutil.FailErr(t, "modify keep0", os.WriteFile(filepath.Join(rootDir, "keep0.go"), []byte("DECL function Keep0V2\n"), 0o600))
-	mgr.Invalidate(func(string) bool { return true })
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep0.go"}, true })
 	injected := false
 	mgr.beforeOpen = func(string) error {
 		if !injected {
 			injected = true
-			mgr.Invalidate(func(string) bool { return true })
+			mgr.Invalidate(func(string) ([]string, bool) { return []string{"arrived_during_scan.go"}, true })
 		}
 		return nil
 	}

@@ -549,9 +549,8 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
-	c.declManager().Invalidate(func(storeRootPath string) bool {
-		_, affected := treeChangesForRoot(rootPath, storeRootPath, paths)
-		return affected
+	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
+		return treeChangesForRoot(rootPath, storeRootPath, paths)
 	})
 }
 

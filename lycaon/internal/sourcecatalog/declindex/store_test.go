@@ -675,8 +675,8 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	// Edit a file in evicted root 1 and invalidate while its DB handle is closed.
 	// Reopening must observe the invalidation and pick up the edited declaration.
 	testutil.FailErr(t, "edit root 1", os.WriteFile(filepath.Join(roots[1], "a.go"), []byte("DECL function G\n"), 0o600))
-	mgr.Invalidate(func(storeRootPath string) bool {
-		return filepath.Clean(storeRootPath) == filepath.Clean(roots[1])
+	mgr.Invalidate(func(storeRootPath string) ([]string, bool) {
+		return nil, filepath.Clean(storeRootPath) == filepath.Clean(roots[1])
 	})
 	res1, err := mgr.Enumerate(t.Context(), "k-1", Query{
 		ProjectID: "p",
@@ -885,7 +885,7 @@ func (e *parseErrorTestExtractor) Provides(context.Context, string, []byte) bool
 func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
 	if relPath == e.brokenFile {
 		e.parseCalls.Add(1)
-		return DeclarationExtraction{Supported: true, Err: errors.New("syntax error")}
+		return DeclarationExtraction{Supported: true, Final: true, Err: errors.New("syntax error")}
 	}
 	return e.base.ExtractDeclarations(ctx, relPath, content)
 }

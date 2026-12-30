@@ -622,7 +622,7 @@ func checkInvalidationsNeverDecide(t *testing.T) {
 					h.addFiles(t, 1, "DECL function Extra\n")
 					invalidate := func(times int) {
 						for range times {
-							h.mgr.Invalidate(func(string) bool { return true })
+							h.mgr.Invalidate(func(string) ([]string, bool) { return nil, true })
 						}
 					}
 					h.query(t)

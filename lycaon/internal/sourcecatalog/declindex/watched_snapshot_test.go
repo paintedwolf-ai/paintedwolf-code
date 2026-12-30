@@ -196,7 +196,7 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 					case "coverage":
 						proof.Valid = false
 					case "dirty":
-						mgr.Invalidate(func(string) bool { return true })
+						mgr.Invalidate(func(string) ([]string, bool) { return nil, true })
 					case "detach":
 						fenced = true
 					}
@@ -231,7 +231,7 @@ func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
 	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Watch", Extractor: stubWatchExtractor{}, WatchState: func(context.Context) WatchProof {
 		// A scan proves the watch before it starts and again after publishing.
 		if proofs++; proofs == 2 {
-			mgr.Invalidate(func(string) bool { return true })
+			mgr.Invalidate(func(string) ([]string, bool) { return nil, true })
 		}
 		return WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1}
 	}}

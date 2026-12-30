@@ -166,8 +166,16 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	}
 
 	proof := currentProof(ctx, req, cleanIdx)
-	if seq, _, _, ok := store.matchesCoverage(proof, meta, req); ok {
-		res, err := finalizeResult(ctx, db, store, req, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, nil, nil, true, admit)
+	if seq, id, owed, ok := store.matchesCoverage(proof, meta, req); ok {
+		state := reconciled{revision: meta.revision}
+		if len(owed) > 0 && !req.keepsFailures() {
+			state, err = m.readOwed(ctx, store, db, req, admit, meta, seq, id, owed)
+			if err != nil {
+				return DeclarationResult{}, err
+			}
+			meta.revision = state.revision
+		}
+		res, err := finalizeResult(ctx, db, store, req, parserVersion, state, meta.totalFiles, nil, nil, true, admit)
 		if err != nil {
 			return res, err
 		}
@@ -262,12 +270,13 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		}
 	}
 
+	dirty := store.snapshotDirty()
 	state := reconciled{revision: meta.revision, incomplete: discoveryIncomplete, reasons: incompleteReasons}
 	var scan scanFiles
 	state, scan, err = m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, parserVersion,
 		admit, catalogClean, restrictedCaller,
-		broadFiles, broadSet, admittedSet, state,
+		broadFiles, broadSet, admittedSet, dirty, state,
 	)
 	if err != nil {
 		return DeclarationResult{
@@ -304,6 +313,18 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		return res, err
 	}
 
+	if req.SubtreePrefix == "." && !restrictedCaller {
+		store.settleAbsentPaths(broadSet, discoveryErrors, verifiedSeq)
+	}
+	if !state.incomplete && len(state.unread) == 0 {
+		var clean []string
+		for p := range admittedSet {
+			if dirty.requiredSeq(p) > dirty.verifiedSeq(p) {
+				clean = append(clean, p)
+			}
+		}
+		store.markPathsCleaned(clean, verifiedSeq)
+	}
 	if req.SubtreePrefix == "." && proof.valid() && !req.WarmOnly && !state.incomplete && len(state.unread) == 0 &&
 		!m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
@@ -311,9 +332,21 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 			complete = req.Admits == nil && req.AdmitsDir == nil && req.facts.AdmitsDir == nil || len(admittedSet) == len(broadSet)
 		}
 		if (complete || req.facts.AdmitsKey != "") && currentProof(ctx, req, cleanIdx) == proof {
+			var owed []string
+			if res.Retry || len(req.Drafts) > 0 {
+				issues, err := loadFileIssues(ctx, db)
+				if err != nil {
+					return DeclarationResult{}, err
+				}
+				for _, item := range issues {
+					if item.state == DeclarationStateError {
+						owed = append(owed, item.path)
+					}
+				}
+			}
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: state.revision, verifiedSeq: verifiedSeq,
-				verifiedScope: req.Scope.Mask(), admitsKey: req.facts.AdmitsKey, retry: res.Retry,
+				verifiedScope: req.Scope.Mask(), admitsKey: req.facts.AdmitsKey, owedReads: owed,
 			})
 		}
 	}
@@ -398,6 +431,7 @@ func (m *Manager) reconcileStore(
 	broadFiles []DiscoveredFile,
 	broadSet map[string]struct{},
 	admittedSet map[string]struct{},
+	dirty dirtySnapshot,
 	state reconciled,
 ) (reconciled, scanFiles, error) {
 	existing, maxGen, err := loadFiles(ctx, db)
@@ -425,6 +459,7 @@ func (m *Manager) reconcileStore(
 	}
 
 	rows := stored(osRoot, opener, m, req)
+	rows.dirty = dirty
 	stale, reused, settled, err := partitionStaleFiles(ctx, rows, broadFiles, admittedSet, existing, parserVersion, boundedWorkers(req.BackgroundWarm))
 	if err != nil {
 		return state, nil, err
@@ -496,7 +531,7 @@ func partitionStaleFiles(
 			continue
 		}
 		rec := existing[f.Path]
-		if f.RevisionKey == "" || rec.parserVersion != parserVersion {
+		if rec.parserVersion != parserVersion {
 			rec = fileRecord{}
 		}
 		files = append(files, f)
@@ -625,7 +660,7 @@ func finalizeResult(
 	if fastWarmPath {
 		// O(1) file count from decl_meta + partial-index scan of ONLY errored/oversized
 		// files, so the whole decl_files table is never read here.
-		result.FilesReused = metaTotalFiles
+		result.FilesReused = max(0, metaTotalFiles-state.scanned)
 		issues, err := loadFileIssues(ctx, db)
 		if err != nil {
 			return DeclarationResult{}, err

@@ -275,7 +275,7 @@ func (m *Manager) evictIdleDBs(keep *Store) {
 
 // Invalidate ends the coverage of every store whose root affected accepts. The
 // next lookup finds the changed files from their own metadata and bytes.
-func (m *Manager) Invalidate(affected func(storeRootPath string) bool) {
+func (m *Manager) Invalidate(affected func(storeRootPath string) ([]string, bool)) {
 	if m == nil {
 		return
 	}
@@ -287,8 +287,8 @@ func (m *Manager) Invalidate(affected func(storeRootPath string) bool) {
 	m.mu.Unlock()
 
 	for _, s := range stores {
-		if affected(s.rootPath) {
-			s.invalidate()
+		if paths, changed := affected(s.rootPath); changed {
+			s.markDirty(paths)
 		}
 	}
 }

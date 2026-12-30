@@ -39,6 +39,7 @@ type persistedRows struct {
 	// keepFailures also accepts a stored failure to read or analyze a file that
 	// has not changed. Otherwise such a file is tried again.
 	keepFailures bool
+	dirty        dirtySnapshot
 }
 
 // verdict is the outcome of checking one stored row. settles marks a
@@ -54,6 +55,14 @@ type verdict struct {
 func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 	if rec.revisionKey == "" {
 		return verdict{}
+	}
+	// Membership-only discoveries carry no metadata. Verify their stored key
+	// against the live entry, never against an old directory listing.
+	if f.RevisionKey == "" {
+		f.CatalogMetaOnly = true
+	}
+	if p.dirty.requiredSeq(f.Path) > p.dirty.verifiedSeq(f.Path) {
+		rec.settled = false
 	}
 	if rec.contentSHA256 == "" {
 		unchanged := f.RevisionKey == rec.revisionKey || f.CatalogMetaOnly && strings.HasPrefix(rec.revisionKey, f.RevisionKey)

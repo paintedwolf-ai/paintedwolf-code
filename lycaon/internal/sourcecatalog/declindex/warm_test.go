@@ -296,7 +296,7 @@ func TestWarmOnlyUncoveredWithCleanCatalogRunsZeroDiscoveries(t *testing.T) {
 		OpenCleanIndex: openClean,
 	})
 	testutil.FailErr(t, "initial enumerate", err)
-	m.Invalidate(func(string) bool { return true })
+	m.Invalidate(func(string) ([]string, bool) { return nil, true })
 
 	catalogDiscs := workcount.For("catalog_declaration_catalog_discoveries")
 	before := catalogDiscs.Count(rootID)

@@ -91,7 +91,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 					return res
 				}
 				invalidate := func() {
-					mgr.Invalidate(func(string) bool { return true })
+					mgr.Invalidate(func(string) ([]string, bool) { return nil, true })
 				}
 				first := enumerate()
 				// A reported change that changed nothing advances nothing.

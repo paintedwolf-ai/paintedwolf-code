@@ -492,3 +492,69 @@ func readFileBounded(file *os.File, sizeHint, maxBytes int64) ([]byte, error) {
 		}
 	}
 }
+
+// readOwed revisits only transient failures on a covered root. A successful
+// read replaces its failure in the store, even if it reveals broken syntax.
+func (m *Manager) readOwed(ctx context.Context, store *Store, db *sql.DB, req Query, admit admission, meta metaRecord, seq, id uint64, owed []string) (reconciled, error) {
+	state := reconciled{revision: meta.revision}
+	var files []DiscoveredFile
+	for _, p := range owed {
+		if _, edited := req.Drafts[p]; !edited && PathInSubtree(p, req.SubtreePrefix) && admit.file(p) {
+			files = append(files, DiscoveredFile{Path: p})
+		}
+	}
+	if len(files) == 0 {
+		return state, nil
+	}
+	root, err := os.OpenRoot(store.rootPath)
+	if err != nil {
+		return state, err
+	}
+	defer func() { _ = root.Close() }()
+	opener := newRootFileOpener(root)
+	opener.beforeOpen, opener.rootID = m.beforeOpen, store.rootID
+	defer func() { _ = opener.Close() }()
+	scanned, rev, failed, reasons, err := scanBatches(ctx, m, store, db, stored(root, opener, m, req), admit,
+		meta.parserVersion, store.nextGeneration(), false, req.Extractor, files, defaultDeclForegroundBatchSize, req.BackgroundWarm)
+	if err != nil {
+		return state, err
+	}
+	state.scanned, state.unpublished = scanned, failed
+	if len(failed) != 0 {
+		state.leaveUnscanned(reasons...)
+	}
+	if rev == 0 {
+		return state, nil
+	}
+	var current metaRecord
+	if m.readMetaHook != nil {
+		current, err = m.readMetaHook(ctx, db)
+	} else {
+		current, err = readMeta(ctx, db)
+	}
+	if err != nil {
+		return state, err
+	}
+	if current.revision != rev || current.parserVersion != meta.parserVersion {
+		return state, pagedview.ErrExpired
+	}
+	issues, err := loadFileIssues(ctx, db)
+	if err != nil {
+		return state, err
+	}
+	left := make(map[string]bool)
+	for _, issue := range issues {
+		if issue.state == DeclarationStateError {
+			left[issue.path] = true
+		}
+	}
+	var resolved []string
+	for _, f := range files {
+		if !left[f.Path] {
+			resolved = append(resolved, f.Path)
+		}
+	}
+	state.revision = rev
+	store.updateCoverageOwed(id, seq, rev, resolved)
+	return state, nil
+}
