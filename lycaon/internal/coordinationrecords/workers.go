@@ -107,8 +107,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			RepliesWaiting: int64(bw.RepliesWaiting),
 			ResultsAhead:   rec.ResultsAhead,
 			AttentionRank:  attentionRank,
-			StartedAt:      rec.CreatedAt,
-			UpdatedAt:      bw.UpdatedAt,
+			StartedAt:      strPtr(rec.CreatedAt),
+			UpdatedAt:      strPtr(bw.UpdatedAt),
 			EndedAt:        endedAt,
 			// An assignment is in the words of the session that reads it, unless it
 			// was copied. The reason for a wait is the worker's.

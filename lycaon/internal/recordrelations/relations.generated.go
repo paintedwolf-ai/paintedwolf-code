@@ -1327,15 +1327,15 @@ type WorkersRow struct {
 	Outcome        *string
 	Round          *int64
 	AttentionRank  *int64
-	StartedAt      string
-	UpdatedAt      string
+	StartedAt      *string
+	UpdatedAt      *string
 	EndedAt        *string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r WorkersRow) values() []any {
-	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, r.State, text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, r.RepliesWaiting, r.ResultsAhead, text(r.Brief), text(r.Scope), text(r.Files), text(r.AfterWorkers), text(r.ReviewOf), text(r.SharedContext), text(r.WorkflowWorkId), text(r.Stop), text(r.StopReason), text(r.Outcome), integer(r.Round), integer(r.AttentionRank), r.StartedAt, r.UpdatedAt, text(r.EndedAt)}
+	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, r.State, text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, r.RepliesWaiting, r.ResultsAhead, text(r.Brief), text(r.Scope), text(r.Files), text(r.AfterWorkers), text(r.ReviewOf), text(r.SharedContext), text(r.WorkflowWorkId), text(r.Stop), text(r.StopReason), text(r.Outcome), integer(r.Round), integer(r.AttentionRank), text(r.StartedAt), text(r.UpdatedAt), text(r.EndedAt)}
 }
 func (r WorkersRow) isUntrusted() bool { return r.RowUntrusted }
 
