@@ -24,7 +24,6 @@ type tally struct {
 type analysis struct {
 	// room is what its statement had to leave free.
 	room        int64
-	navigation  *callIndex
 	writes      pythonMutations
 	origins     origins
 	leftOut     leftOutIndex

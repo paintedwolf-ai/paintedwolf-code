@@ -56,7 +56,7 @@ func (a admission) inBounds(dir string) bool {
 	}
 	out, known := a.bounded[dir]
 	if !known {
-		out = a.boundary.Path(dir, true) != ""
+		out = a.boundary.Path(dir) != ""
 		a.bounded[dir] = out
 	}
 	return !out

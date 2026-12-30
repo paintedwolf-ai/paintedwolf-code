@@ -262,6 +262,15 @@ func (t Tree) attached() string {
 	return filepath.Clean(cmp.Or(t.Within, t.RootPath))
 }
 
+// DeclarationDraftOverlay maps root-relative slash paths to live unsaved
+// editor buffer bytes that supersede persisted rows for those paths.
+type DeclarationDraftOverlay map[string][]byte
+
+// DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
+func DeclarationRowBytes(r DeclarationRow) int64 {
+	return 96 + int64(len(r.Name)+len(r.FoldKey)+len(r.Kind)+len(r.Path)+len(r.RevisionKey))
+}
+
 // Query selects declarations from a root's declaration inventory.
 type Query struct {
 	ProjectID        string

@@ -39,7 +39,6 @@ type Source struct {
 	historyReleases   []func()
 	// listed is the whole listing, and inventory its files with a grammar.
 	listed, inventory []File
-	packages          pythonPackages
 	partial           bool
 	loaded            bool
 	closed            bool
@@ -115,7 +114,6 @@ func (s *Source) Close() error {
 	s.dropSubset()
 	s.dropLive()
 	s.dropInventory()
-	s.packages = nil
 	s.rollback(0)
 	return nil
 }

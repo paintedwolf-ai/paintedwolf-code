@@ -223,7 +223,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	if catalogClean {
 		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
 		workcount.For("catalog_declaration_catalog_discoveries").Add(store.rootID, 1)
-		broadFiles, err = cleanIdx.DiscoverFiles(ctx, subtree)
+		broadFiles, err = cleanIdx.DiscoverFiles(ctx)
 		if err != nil {
 			return DeclarationResult{}, err
 		}
@@ -309,7 +309,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		if (complete || req.facts.AdmitsKey != "") && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: state.revision, verifiedSeq: verifiedSeq,
-				verifiedScope: req.Scope.Mask(), admitsKey: req.facts.AdmitsKey, complete: complete, bounded: req.Boundary != nil, retry: res.Retry,
+				verifiedScope: req.Scope.Mask(), admitsKey: req.facts.AdmitsKey, retry: res.Retry,
 			})
 		}
 	}
