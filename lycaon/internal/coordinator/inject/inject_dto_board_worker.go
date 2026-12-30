@@ -186,17 +186,21 @@ func scannedRootOperand(reader prompts.Reader) string {
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {
-	count := min(len(roots), boardRootViewLimit)
-	views := make([]BoardOrientationRootView, count)
+	limit := min(len(roots), boardRootViewLimit)
+	views := make([]BoardOrientationRootView, 0, limit)
 	remaining := boardMultiRootDataBudget
-	for i := range views {
+	for i := range limit {
 		label := strings.TrimSpace(roots[i].Label)
 		if label == "" {
 			label = "folder"
 		}
 		variable := strings.TrimSpace(roots[i].Variable)
-		views[i] = BoardOrientationRootView{Label: label, Variable: variable, Truncated: roots[i].Truncated}
-		remaining -= len(label) + len(variable) + 12
+		cost := len(label) + len(variable) + 12
+		if cost > remaining {
+			break
+		}
+		views = append(views, BoardOrientationRootView{Label: label, Variable: variable, Truncated: roots[i].Truncated})
+		remaining -= cost
 	}
 	for i := range views {
 		lines := packboard.RepoOrientationLines(roots[i].Brief)
@@ -214,7 +218,7 @@ func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootVie
 			remaining -= len(text) + 1
 		}
 	}
-	return views, len(roots) - count
+	return views, len(roots) - len(views)
 }
 
 // BoardInjectToMap converts the DTO for pongo2 render against its validated Reader.
