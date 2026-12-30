@@ -102,8 +102,8 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 				}
 				if f.candidates[i].APISnippet == "" && c.APISnippet != "" {
 					f.candidates[i].APISnippet = c.APISnippet
-				}
-				if f.candidates[i].APIProviderID == "" && c.APIProviderID != "" {
+					f.candidates[i].APIProviderID = c.APIProviderID
+				} else if f.candidates[i].APISnippet == "" && f.candidates[i].APIProviderID == "" && c.APIProviderID != "" {
 					f.candidates[i].APIProviderID = c.APIProviderID
 				}
 			}

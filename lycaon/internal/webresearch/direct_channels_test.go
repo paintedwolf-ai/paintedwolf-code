@@ -279,6 +279,32 @@ func TestFrontierAdmitPreservesProviderEvidenceOverMemoryCandidate(t *testing.T)
 	})
 }
 
+func TestFrontierAdmitPairsSnippetWithItsProvider(t *testing.T) {
+	fr := newFrontier(5, maxHitsPerHost)
+	const target = "https://example.invalid/docs/widget"
+	fr.admit(indexCandidate{
+		Title:         "Widget",
+		URL:           target,
+		Source:        sourceProviderSeed,
+		APIProviderID: "prov-a",
+		APISnippet:    "",
+	})
+	fr.admit(indexCandidate{
+		Title:         "Widget guide",
+		URL:           target,
+		Source:        sourceProviderSeed,
+		APIProviderID: "prov-b",
+		APISnippet:    "snippet from prov-b",
+	})
+	if len(fr.candidates) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(fr.candidates))
+	}
+	got := fr.candidates[0]
+	if got.APISnippet != "snippet from prov-b" || got.APIProviderID != "prov-b" {
+		t.Fatalf("merged candidate = (provider=%q, snippet=%q), want (prov-b, snippet from prov-b)", got.APIProviderID, got.APISnippet)
+	}
+}
+
 func TestProviderHitIngestedToIndex(t *testing.T) {
 	discovery := NewDiscovery(newTestCrawler())
 	discovery.slots = make(chan struct{}, 1)
