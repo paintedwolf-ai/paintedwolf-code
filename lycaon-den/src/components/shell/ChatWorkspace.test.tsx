@@ -153,6 +153,7 @@ describe("chat workspace composition", () => {
       condition_summary: "Every 90 minutes",
       revision: 1,
       created_at: "2026-04-20T10:00:00Z",
+      updated_at: "2026-04-20T10:00:00Z",
       expires_at: "2099-04-20T10:00:00Z",
       standing_draft: { name: "Build check", prompt: "Check build" },
     };

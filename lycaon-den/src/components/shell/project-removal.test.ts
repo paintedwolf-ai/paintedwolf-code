@@ -168,6 +168,7 @@ describe("project removal controller",()=>{
       process_id: "bg_1",
       project_id: "p",
       session_id: "s1",
+      session_archived: false,
       command: "python3 -m http.server 8000",
       working_dir: "/tmp/p",
       started_at: "2026-04-20T00:00:00Z",
