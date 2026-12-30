@@ -47,7 +47,7 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 	}
 	changes, paths, err := layeredfs.ReadWorkingChanges(backing)
 	if err != nil {
-		return storageInspection{}, err
+		return storageInspection{paths: paths}, err
 	}
 	result := storageInspection{paths: paths}
 	if j.LastPublishedCheckpointID == "" && len(j.ParentCheckpointIDs) > 0 {

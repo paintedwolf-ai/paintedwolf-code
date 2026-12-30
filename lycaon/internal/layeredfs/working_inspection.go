@@ -9,6 +9,7 @@ import (
 
 // ReadWorkingChanges reads a disconnected view without resuming it. A torn
 // tail can be repaired for continued use, but cannot prove it safe to discard.
+// On error the returned paths may be incomplete and cannot authorize removal.
 func ReadWorkingChanges(root string) ([]ChangeEntry, []QualifiedPath, error) {
 	b, err := openBackingDirectories(filepath.Join(root, "working"), filepath.Join(root, "bases"), filepath.Join(root, "journal"))
 	if err != nil {
@@ -26,23 +27,23 @@ func ReadWorkingChanges(root string) ([]ChangeEntry, []QualifiedPath, error) {
 		}
 	}
 	c := &Core{backing: b, state: newViewState(nil), wal: &workingLog{}}
-	snapshot, log, err := b.workingRecords()
-	if err != nil {
-		return nil, nil, err
-	}
+	snapshot, log, readErr := b.workingRecords()
 	touched := make(workingPaths)
 	report, err := c.replayWorkingState(snapshot, log, touched)
-	if err != nil || report.TruncatedBytes != 0 {
-		return nil, nil, errors.Join(ErrWorkingStateUnusable, err)
-	}
-	if err := c.checkWorkingFiles(); err != nil {
-		return nil, nil, err
-	}
 	paths := make([]QualifiedPath, 0, len(touched))
 	for path := range touched {
 		paths = append(paths, path)
 	}
 	sortPaths(paths)
+	if readErr != nil || err != nil || report.TruncatedBytes != 0 {
+		if len(paths) == 0 {
+			paths = nil
+		}
+		return nil, paths, errors.Join(ErrWorkingStateUnusable, readErr, err)
+	}
+	if err := c.checkWorkingFiles(); err != nil {
+		return nil, paths, err
+	}
 	changes, err := c.EnumerateChanges(true)
 	return changes, paths, err
 }
