@@ -278,6 +278,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 	reachable := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"fetch_url"}))
 
 	out, facts := mgr.ToolPolicy.AfterTool(reachable, sess, "http_request", args, `{"status":200}`, 1, raised())
+	out += facts.HostNote
 	for _, want := range []string{
 		`{"status":200}`,
 		"Code: HTTP_REQUEST_WEB_PAGE",
@@ -293,12 +294,14 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 	}
 
 	loadable := toolreach.WithRequest(context.Background(), toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"fetch_url"})))
-	deferred, _ := mgr.ToolPolicy.AfterTool(loadable, sess, "http_request", args, `{"status":200}`, 1, raised())
+	deferred, deferredFacts := mgr.ToolPolicy.AfterTool(loadable, sess, "http_request", args, `{"status":200}`, 1, raised())
+	deferred += deferredFacts.HostNote
 	if !strings.Contains(deferred, "`request_tools(") {
 		t.Fatalf("deferred fetch_url card omits request_tools:\n%s", deferred)
 	}
 
-	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "http_request", args, `{"status":200}`, 1, guidance.ToolResultFacts{})
+	plain, plainFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "http_request", args, `{"status":200}`, 1, guidance.ToolResultFacts{})
+	plain += plainFacts.HostNote
 	if strings.Contains(plain, "HTTP_REQUEST_WEB_PAGE") {
 		t.Fatalf("an exchange with no stated web page carried the card:\n%s", plain)
 	}
@@ -426,6 +429,7 @@ func TestHTTPRequestLoopbackOtherSessionCardAdvisesReportingToUser(t *testing.T)
 	}, &api.FeedbackSubject{Kind: "host", ID: "127.0.0.1:8000"})
 
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "http_request", args, `{"status":200}`, 1, raised)
+	out += facts.HostNote
 	for _, want := range []string{`{"status":200}`, "Code: HTTP_REQUEST_LOOPBACK_OTHER_SESSION", detail} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output missing %q:\n%s", want, out)

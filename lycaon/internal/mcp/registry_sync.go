@@ -233,7 +233,7 @@ func (r *ToolDiscovery) buildToolDefinition(entry MCPProviderEntry, tool *sdkmcp
 			ToolCallID:    tctx.Identity.ToolCallID,
 		})
 		// Invocation scope selects the project overlay and confinement roots.
-		return r.Calls.CallTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args))
+		return r.Calls.callTool(ctx, ScopeFromToolContext(tctx), providerIDCopy, toolNameCopy, cloneToolArgs(args), tctx.Effects.Out)
 	}
 	contract := toolcontract.External("mcp:" + providerID)
 	contract.SecretReferenceSurface = toolcontract.SecretSurfaceMCP

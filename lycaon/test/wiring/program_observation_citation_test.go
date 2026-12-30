@@ -26,7 +26,7 @@ func TestProgramEvidenceQuotesOnlyDeliveredText(t *testing.T) {
 			status := 0
 			invocation := &wire.InvocationReceipt{ID: "invocation", Tool: tc.tool, ToolCallID: "call", Invoked: true}
 			receipt := &wire.CommandProgramReceipt{ID: "program-test", ParentReceiptID: invocation.ID, State: "completed", StatusCode: &status}
-			handle, err := h.Store.Evidence.CommitProgramObservation(t.Context(), sess.ID, tc.tool, receipt, tc.body)
+			handle, err := h.Store.Evidence.CommitProgramObservation(t.Context(), sess.ID, tc.tool, receipt, tc.body, nil)
 			testutil.FailErr(t, "store program evidence", err)
 			ledger, err := h.Store.Evidence.LoadLedger(t.Context(), sess.ID)
 			testutil.FailErr(t, "load program evidence", err)

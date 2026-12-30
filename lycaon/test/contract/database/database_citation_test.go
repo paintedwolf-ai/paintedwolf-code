@@ -36,7 +36,7 @@ func checkQueryCitations(t *testing.T, f *databaseFixture) {
 	testutil.FailErr(t, "load durable command receipt", err)
 	sessions := store.NewSQL(f.Database)
 	sessions.SetDataDir(t.TempDir())
-	handle, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &page.Program, raw)
+	handle, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &page.Program, raw, nil)
 	testutil.FailErr(t, "commit shown command outcome", err)
 	// Exercise mixtures in a single session. A zero count is a shown value,
 	// a clipped query cannot substantiate an omitted row, and a printed
@@ -72,7 +72,7 @@ func checkQueryCitations(t *testing.T, f *databaseFixture) {
 		if receipt.Program.StatusCode == nil || *receipt.Program.StatusCode != out.Status {
 			t.Fatal("lost recorded status", out.ProgramID)
 		}
-		id, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &receipt.Program, raw)
+		id, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &receipt.Program, raw, nil)
 		testutil.FailErr(t, "retain mixed receipt", err)
 		handles = append(handles, id)
 	}
@@ -169,7 +169,7 @@ func checkStaleAndAmbiguousCitations(t *testing.T, f *databaseFixture, sessions 
 		}
 		page, err := f.Recorder.ReadProgramPage(ctx, f.Session, out.ProgramID, "", 20)
 		testutil.FailErr(t, "load control receipt", err)
-		id, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &page.Program, raw)
+		id, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &page.Program, raw, nil)
 		testutil.FailErr(t, "retain control receipt", err)
 		return id, strings.TrimSpace(out.Stdout)
 	}

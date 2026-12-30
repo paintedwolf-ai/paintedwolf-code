@@ -12,7 +12,7 @@ import (
 // It does not interpret the body.
 func ComposeToolResult(content string, facts ToolResultFacts) *api.ToolResult {
 	content = strings.TrimSpace(content)
-	if content == "" {
+	if content == "" && facts.HostNote == "" {
 		return nil
 	}
 	return &api.ToolResult{

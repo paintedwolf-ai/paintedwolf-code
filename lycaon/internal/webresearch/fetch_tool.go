@@ -56,7 +56,8 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if deps.FetchWarmHook != nil && fetched != nil {
 			deps.FetchWarmHook(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID, fetched.URL, fetched.Title, projectDirFrom(tctx))
 		}
-		return appendSecretReceipt(ctx, out), nil
+		recordSecretReceipt(ctx, tctx.Effects.Out)
+		return out, nil
 	})
 }
 

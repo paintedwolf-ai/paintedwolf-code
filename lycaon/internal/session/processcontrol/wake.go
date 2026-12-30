@@ -244,8 +244,8 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 // withPostToolGuidance appends the policy guidance the observation raises for
 // the job's own tool.
 func (m *Service) withPostToolGuidance(ctx context.Context, sess *api.Session, tool, digest string, facts guidance.ToolResultFacts) string {
-	out, _ := m.ToolPolicy.AfterTool(ctx, sess, tool, nil, digest, 0, facts)
-	return out
+	out, post := m.ToolPolicy.AfterTool(ctx, sess, tool, nil, digest, 0, facts)
+	return out + post.HostNote
 }
 
 func CommandCompletionDigest(completion bgprocess.Completion) string {
