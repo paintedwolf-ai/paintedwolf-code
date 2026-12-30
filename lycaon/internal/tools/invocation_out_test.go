@@ -295,6 +295,18 @@ func TestTakeCommittedDrainsOnlyCommittedEffects(t *testing.T) {
 	if out.SourceContext == nil || len(out.SourceContext.Locations) != 1 {
 		t.Fatalf("a drained value refused a location it no longer holds: %+v", out.SourceContext)
 	}
+	// Both RecordDeliveries lists move individually and are cleared on the source.
+	wantUncredited := []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}}
+	wantEmitted := []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}}
+	if !reflect.DeepEqual(taken.RecordDeliveries.Uncredited, wantUncredited) {
+		t.Fatalf("taken RecordDeliveries.Uncredited = %+v, want %+v", taken.RecordDeliveries.Uncredited, wantUncredited)
+	}
+	if !reflect.DeepEqual(taken.RecordDeliveries.Emitted, wantEmitted) {
+		t.Fatalf("taken RecordDeliveries.Emitted = %+v, want %+v", taken.RecordDeliveries.Emitted, wantEmitted)
+	}
+	if len(out.RecordDeliveries.Uncredited) != 0 || len(out.RecordDeliveries.Emitted) != 0 {
+		t.Fatalf("drained out retained RecordDeliveries: %+v", out.RecordDeliveries)
+	}
 	// ChangedFiles moves exactly once: second take is empty and previously seen paths record anew.
 	if !reflect.DeepEqual(taken.ChangedFiles.Paths, []string{"/workspace/a.go"}) || taken.ChangedFiles.Omitted != 1 || !taken.ChangedFiles.Incomplete {
 		t.Fatalf("taken ChangedFiles = %+v, want full committed state", taken.ChangedFiles)
@@ -302,6 +314,9 @@ func TestTakeCommittedDrainsOnlyCommittedEffects(t *testing.T) {
 	second := out.TakeCommitted()
 	if len(second.ChangedFiles.Paths) != 0 || second.ChangedFiles.Omitted != 0 || second.ChangedFiles.Incomplete {
 		t.Fatalf("second TakeCommitted unexpectedly carried ChangedFiles: %+v", second.ChangedFiles)
+	}
+	if len(second.RecordDeliveries.Uncredited) != 0 || len(second.RecordDeliveries.Emitted) != 0 {
+		t.Fatalf("second TakeCommitted unexpectedly carried RecordDeliveries: %+v", second.RecordDeliveries)
 	}
 	out.RecordChangedFile(t.Context(), "/workspace/a.go")
 	if !reflect.DeepEqual(out.ChangedFiles.Paths, []string{"/workspace/a.go"}) {
