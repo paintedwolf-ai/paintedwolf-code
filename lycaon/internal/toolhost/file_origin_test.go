@@ -430,7 +430,18 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 	if _, err := f.Call(t, t.Context(), `mv repo moved; cp page.txt local.txt moved; mkdir repo; cp other.txt repo`); err == nil {
 		t.Fatal("the host did not stop")
 	}
-	assertFileOrigins(t, f, map[string]string{"repo/code.txt": repoURL, "moved/code.txt": ""})
+	// Other programs see both the committed source and the pending destination.
+	assertFileOrigins(t, f, map[string]string{"repo/code.txt": repoURL, "moved/code.txt": repoURL})
+	keys, err := f.Runtime.Provenance.ListRecoverableProgramPublications(t.Context(), "", 2)
+	testutil.FailErr(t, "find interrupted publication", err)
+	if len(keys) != 1 || keys[0].State != "staged" {
+		t.Fatalf("pending publications = %v, want one staged move", keys)
+	}
+	before, err := f.Runtime.Provenance.ExternalCustody(t.Context(), f.Session, f.Dir, keys[0].ProgramID)
+	testutil.FailErr(t, "read origins excluding pending move", err)
+	if before.Of("moved/code.txt", nil).Held || !slices.Equal(before.Of("repo/code.txt", nil).URLs, []string{repoURL}) {
+		t.Fatal("move already visible without the staged publication")
+	}
 	f.Runtime.Provenance = sessionstore.NewSQL(f.Database).Evidence
 	testutil.FailErr(t, "recover publications", f.Runtime.RecoverProgramPublications(t.Context(), func(context.Context, string) (string, error) { return f.OutputDir, nil }))
 	want := map[string]string{"repo/new.txt": "", "repo/other.txt": otherURL, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": ""}
