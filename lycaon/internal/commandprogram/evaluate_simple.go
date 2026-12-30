@@ -447,18 +447,21 @@ func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, e
 		return errors.Join(err, invalid)
 	}
 	call = call.Checked(err)
-	var publishReason string
-	if !call.OutputPublishable() {
-		cmdName := child.displayName
-		if cmdName == "" {
-			cmdName = child.record.Command
-		}
-		publishReason = ineligibilityReason(cmdName, result)
-	}
-	f.publish.markWithReason(call.OutputPublishable(), publishReason)
-	f.state.setSinglePipeStatus(result.Status)
 	control := call.Control()
 	cause := interruptionCause(ctx, f.producerPipe, control, err)
+	consumerClosed := cause == InterruptConsumerClosed && f.producerPipe != nil && f.producerPipe.Completion().Termination == StreamConsumerClosed
+	if !consumerClosed {
+		var publishReason string
+		if !call.OutputPublishable() {
+			cmdName := child.displayName
+			if cmdName == "" {
+				cmdName = child.record.Command
+			}
+			publishReason = ineligibilityReason(cmdName, result)
+		}
+		f.publish.markWithReason(call.OutputPublishable(), publishReason)
+	}
+	f.state.setSinglePipeStatus(result.Status)
 	// Preserve an interruption or refusal before closing a child whose receipt failed.
 	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, control, true, false, cause)
 	child.settle(ctx, result, err)

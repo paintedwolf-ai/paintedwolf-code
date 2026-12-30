@@ -25,11 +25,20 @@ type stagedRedirect struct {
 func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if !publish {
 		err := o.output.Abandon(ctx)
-		if o.errorStream != nil && o.target != "" && !isNullRedirectTarget(o.target) {
+		if o.target != "" && !isNullRedirectTarget(o.target) {
 			if _, isProcSubst := o.output.(*procSubstStagedOutput); !isProcSubst {
-				if _, stopped := o.frame.state.latch.Stop(); !stopped {
-					if reason := o.frame.publish.ineligibilityReason(); reason != "" {
-						_, _ = fmt.Fprintf(o.errorStream, "%s was not written because %s\n", o.target, reason)
+				errStream := o.frame.e.ports.Streams.Error
+				if errStream == nil {
+					errStream = o.errorStream
+				}
+				if errStream != nil {
+					_, stopped := o.frame.state.latch.Stop()
+					reason := o.frame.publish.ineligibilityReason()
+					if !stopped || reason != "" {
+						if reason == "" {
+							reason = "the command did not finish"
+						}
+						_, _ = fmt.Fprintf(errStream, "%s was not written because %s\n", visibleDiagnosticText(o.target), reason)
 					}
 				}
 			}

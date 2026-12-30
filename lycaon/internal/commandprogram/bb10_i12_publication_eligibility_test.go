@@ -256,4 +256,49 @@ func TestAbandonedRedirectReportsReasonToStderr(t *testing.T) {
 	if got := stderr.String(); got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)
 	}
+
+	t.Run("substitution_names_inner_command", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var errBuf bytes.Buffer
+		f.ports.Streams.Error = &errBuf
+		f.publication.published = map[string]string{"out": "seed\n"}
+		out, err := f.run(t, t.Context(), "cat <(fail 1) > out")
+		if err != nil || out.Stop != nil {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		want := "out was not written because fail ended with 1\n"
+		if got := errBuf.String(); got != want {
+			t.Fatalf("stderr = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("stays_on_program_error_stream_when_stderr_redirected", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var errBuf bytes.Buffer
+		f.ports.Streams.Error = &errBuf
+		f.publication.published = map[string]string{"out": "seed\n"}
+		out, err := f.run(t, t.Context(), "{ fail 1 || echo none; } 2> err.txt > out")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		want := "err.txt was not written because fail ended with 1\nout was not written because fail ended with 1\n"
+		if got := errBuf.String(); got != want {
+			t.Fatalf("program stderr = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escapes_control_characters_in_target", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var errBuf bytes.Buffer
+		f.ports.Streams.Error = &errBuf
+		f.ports.ShellVariables = map[string]string{"target": "bad\nname\x1b"}
+		out, err := f.run(t, t.Context(), `{ fail 1 || echo none; } > "$target"`)
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		want := "bad\\nname\\x1b was not written because fail ended with 1\n"
+		if got := errBuf.String(); got != want {
+			t.Fatalf("stderr = %q, want %q", got, want)
+		}
+	})
 }
