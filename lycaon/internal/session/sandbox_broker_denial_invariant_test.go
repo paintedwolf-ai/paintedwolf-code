@@ -485,6 +485,76 @@ func TestSandboxBrokerDenialInvariantCoversEveryAskEntryPoint(t *testing.T) {
 	if !askRaisers["LocalNetworkCheckpointBroker"] {
 		t.Error("the structural scan found no ask raised by LocalNetworkCheckpointBroker; the scan no longer recognizes sandbox asks, so fix denialInvariantCallsAwaitSandboxAsk")
 	}
+
+	// Verify each case in denialInvariantCases actually calls the declared method name.
+	testFile, err := parser.ParseFile(fset, "sandbox_broker_denial_invariant_test.go", nil, 0)
+	testutil.FailErr(t, "parse denial invariant test file", err)
+	var casesFn *ast.FuncDecl
+	for _, decl := range testFile.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "denialInvariantCases" {
+			casesFn = fn
+			break
+		}
+	}
+	if casesFn == nil {
+		t.Fatal("denialInvariantCases declaration not found")
+	}
+	checkedCases := 0
+	ast.Inspect(casesFn.Body, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		var caseName string
+		var reqExpr ast.Expr
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, ok := kv.Key.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			if key.Name == "name" {
+				if bl, ok := kv.Value.(*ast.BasicLit); ok {
+					caseName = strings.Trim(bl.Value, `"`)
+				}
+			}
+			if key.Name == "request" {
+				reqExpr = kv.Value
+			}
+		}
+		if caseName == "" || reqExpr == nil {
+			return true
+		}
+		parts := strings.SplitN(caseName, ".", 2)
+		if len(parts) != 2 {
+			t.Errorf("invalid case name %q", caseName)
+			return false
+		}
+		checkedCases++
+		wantMethod := parts[1]
+		calledMethod := false
+		ast.Inspect(reqExpr, func(inner ast.Node) bool {
+			call, ok := inner.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == wantMethod {
+				calledMethod = true
+				return false
+			}
+			return true
+		})
+		if !calledMethod {
+			t.Errorf("case %q does not invoke method %q in its request driver", caseName, wantMethod)
+		}
+		return false
+	})
+	if checkedCases != len(covered) {
+		t.Errorf("AST driver check inspected %d cases, want %d", checkedCases, len(covered))
+	}
 }
 
 func denialInvariantReceiverName(expr ast.Expr) string {

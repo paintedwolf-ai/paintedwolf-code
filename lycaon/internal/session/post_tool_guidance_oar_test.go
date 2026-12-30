@@ -592,23 +592,20 @@ func TestReplaceLinesBeyondEOFAdviceWorksForAllFileShapes(t *testing.T) {
 			}
 			rendered, fmtErr := formatter.Format(reject.Code.String(), data)
 			testutil.FailErr(t, "format refusal", fmtErr)
-
-			// Follow the rendered advice: if it tells us to use `wc -l`, compute
-			// the wc -l line count (newline count); otherwise use total_lines from the refusal.
-			var start, end int
 			if strings.Contains(rendered, "wc -l") {
-				wcCount := strings.Count(tc.content, "\n")
-				start, end = wcCount, wcCount
-			} else {
-				totalLines, _ := reject.Data["total_lines"].(int)
-				if totalLines != tc.wantLines {
-					t.Fatalf("total_lines = %d, want %d", totalLines, tc.wantLines)
-				}
-				if totalLines == 0 {
-					start, end = 1, 1
-				} else {
-					start, end = totalLines, totalLines
-				}
+				t.Fatalf("rendered refusal advice must not recommend wc -l:\n%s", rendered)
+			}
+			totalLines, ok := reject.Data["total_lines"].(int)
+			if !ok || totalLines != tc.wantLines {
+				t.Fatalf("total_lines = %d (ok=%v), want %d", totalLines, ok, tc.wantLines)
+			}
+			if !strings.Contains(rendered, fmt.Sprintf("%d", tc.wantLines)) {
+				t.Fatalf("rendered refusal advice did not state line count %d:\n%s", tc.wantLines, rendered)
+			}
+
+			start, end := totalLines, totalLines
+			if totalLines == 0 {
+				start, end = 1, 1
 			}
 
 			got, retryErr := native.ReplaceLineRange("sample.txt", tc.content, start, end, "REPLACED")

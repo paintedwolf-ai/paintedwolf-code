@@ -515,19 +515,39 @@ func TestQueueRoundCompleteRequiresIdleWorkerCycle(t *testing.T) {
 }
 
 func TestDrainQueuedNextTurnRespectsHold(t *testing.T) {
-	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	oartest.InstallCloseoutPolicy(t, mgr)
-	const id = "sess-hold"
+	mgr, sessions := newTestManager(t)
+	ctx := context.Background()
+	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{
+		Posture: api.SessionPostureBuild,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session in store", err)
 
-	draft := mgr.Resources.Queue.AppendOrdered(id, "", testutil.HostOwner().ID, "queued", 0, time.Time{}, nil)
-	if _, err := mgr.Resources.Queue.SetHold(id, draft.Revision, true); err != nil {
-		testutil.FailErr(t, "hold queue", err)
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued", promptinput.Input{TurnKind: turnkind.User, Text: "queued"})
+	testutil.FailErr(t, "admit queued prompt", err)
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", 0, time.Time{}, nil)
+	held, err := mgr.Resources.Queue.SetHold(sess.ID, draft.Revision, true)
+	testutil.FailErr(t, "hold queue", err)
+
+	if ran, err := mgr.Submissions.DrainNext(ctx, sess.ID); err != nil || ran {
+		t.Fatalf("DrainNext while held = (%v, %v), want (false, nil)", ran, err)
+	}
+	if got := mgr.Resources.Queue.Snapshot(sess.ID); len(got.QueueItems) != 1 {
+		t.Fatalf("hold should have suppressed drain, draft = %+v", got.QueueItems)
+	}
+	storedRow, err := sessions.Submissions.GetPromptSubmission(ctx, row.ID)
+	testutil.FailErr(t, "get held submission receipt", err)
+	if storedRow.Status != store.PromptSubmissionQueued {
+		t.Fatalf("held submission status = %q, want %q", storedRow.Status, store.PromptSubmissionQueued)
 	}
 
-	mgr.Submissions.DrainNext(context.Background(), id)
-
-	if got := mgr.Resources.Queue.Snapshot(id); len(got.QueueItems) != 1 {
-		t.Fatalf("hold should have suppressed drain, draft = %+v", got.QueueItems)
+	// Releasing hold lets the exact same claimable receipt drain and run.
+	_, err = mgr.Resources.Queue.SetHold(sess.ID, held.Revision, false)
+	testutil.FailErr(t, "release hold", err)
+	if ran, err := mgr.Submissions.DrainNext(ctx, sess.ID); err != nil || !ran {
+		t.Fatalf("DrainNext after releasing hold = (%v, %v), want (true, nil)", ran, err)
+	}
+	if got := mgr.Resources.Queue.Snapshot(sess.ID); len(got.QueueItems) != 0 {
+		t.Fatalf("released drain left items: %+v", got.QueueItems)
 	}
 }
 
