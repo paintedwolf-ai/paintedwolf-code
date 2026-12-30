@@ -452,12 +452,12 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		lock.Unlock()
 		return Result(row)
 	}
-	return m.runClaimed(ctx, row, lock)
+	return m.runClaimed(ctx, turn, row, lock)
 }
 
 // runClaimed runs a claimed receipt and closes it. The receipt of a wake stays
 // claimed if its turn did not begin although nothing refused it.
-func (m *Service) runClaimed(ctx context.Context, row *store.PromptSubmission, lock *promptstate.Lock) (*promptresult.Result, error) {
+func (m *Service) runClaimed(ctx context.Context, turn lifecycle.Turn, row *store.PromptSubmission, lock *promptstate.Lock) (*promptresult.Result, error) {
 	var in promptinput.Input
 	if err := in.ReadJournal(row.InputJSON); err != nil {
 		lock.Unlock()
@@ -489,10 +489,6 @@ func (m *Service) runClaimed(ctx context.Context, row *store.PromptSubmission, l
 	if m.leftToStop(turn, dispatch, runErr) {
 		return resp, runErr
 	}
-	if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
-		return nil, errors.Join(runErr, closeErr)
-	}
-	resp, runErr := m.execute(runCtx, row.SessionID, in, lock)
 	var unbegun *loopwake.UnbegunTurnError
 	if submissionstate.TurnOwed(runCtx) {
 		runErr = loopwake.UnbegunTurn(row.ID, runErr)
