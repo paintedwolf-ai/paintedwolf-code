@@ -150,8 +150,11 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 			return captured, err
 		}
 		if n == 2 {
-			// Fill remaining state memory right before verifyPinned re-reads a.go.
-			free, err := mem.ReserveProgramState(ctx, stateLimit-2048)
+			// Fill remaining state memory right before verifyPinned re-reads a.go,
+			// and grow the file slightly so even dropping the earlier held text
+			// cannot make the second capture fit.
+			testutil.FailErr(t, "grow a.go", os.WriteFile(abs, []byte(body+strings.Repeat("// grow\n", 512)), 0600))
+			free, err := mem.ReserveProgramState(ctx, stateLimit-int64(len(body))-1024)
 			if err != nil {
 				return sourceview.InventoryCapture{}, err
 			}

@@ -537,8 +537,8 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 		if want := 2*packageCount + 2; markerChecks != want {
 			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + 2 source packages)", markerChecks, want)
 		}
-		if want := 2 * (packageCount + 1); dirVisits != want {
-			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings only)", dirVisits, want)
+		if want := 2*(packageCount+1) + 1; dirVisits != want {
+			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings + root)", dirVisits, want)
 		}
 	})
 
