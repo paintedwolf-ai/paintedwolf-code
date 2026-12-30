@@ -203,6 +203,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
 		return Receipt{}, err
 	}
+	op.Instruction = &workerrecords.InstructionRequest{
+		WorkerID: snap.Worker.ID, Body: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, AskMode: in.AskMode,
+	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
 	}
@@ -332,7 +335,7 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 
 // Replay preserves the instruction and profile, but reports the current worker state.
 func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot) (Receipt, bool, error) {
-	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op)
 	if err != nil || !ok {
 		return Receipt{}, false, err
 	}
@@ -400,7 +403,7 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
-	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op)
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
