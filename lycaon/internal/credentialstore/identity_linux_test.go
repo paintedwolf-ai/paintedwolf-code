@@ -163,11 +163,11 @@ func TestRefusedEngineCannotOpenTheVaultOnAnyPath(t *testing.T) {
 		t.Fatalf("refused protection verification: %v", err)
 	}
 	p := c.provider("/cfg/credential-vault.age")
-	if _, err := p.LoadOrCreate(false); !errors.Is(err, ErrLauncherRefused) || identityStatus(errors.Unwrap(err)) == vaultidentity.StatusOK {
-		t.Fatalf("load: %v", err)
+	if _, err := p.LoadOrCreate(false); !errors.Is(err, ErrLauncherRefused) || identityStatus(err) != vaultidentity.StatusRefused {
+		t.Fatalf("load: %v (status=%q)", err, identityStatus(err))
 	}
-	if err := p.Purge(); !errors.Is(err, ErrLauncherRefused) {
-		t.Fatalf("purge: %v", err)
+	if err := p.Purge(); !errors.Is(err, ErrLauncherRefused) || identityStatus(err) != vaultidentity.StatusRefused {
+		t.Fatalf("purge: %v (status=%q)", err, identityStatus(err))
 	}
 	if p.Describe() == "" {
 		t.Fatal("refused provider has no description")

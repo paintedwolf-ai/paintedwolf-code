@@ -186,6 +186,8 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, limit+1))
 }
 
+var replaceVaultFile = fseffect.Replace
+
 func (v *vaultFile) commit(doc vaultDocument) error {
 	plaintext, err := json.Marshal(doc) // #nosec G117 -- age encrypts this payload before it is written.
 	if err != nil {
@@ -205,7 +207,7 @@ func (v *vaultFile) commit(doc vaultDocument) error {
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("finish credential vault encryption: %w", err)
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+	_, err = replaceVaultFile(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(v.path), Source: bytes.NewReader(ciphertext.Bytes()),
 		Mode: fileMode, DirMode: 0o700,
 	})
