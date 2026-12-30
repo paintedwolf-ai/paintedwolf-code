@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -139,6 +140,53 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	testutil.FailErr(t, "marshal anthropic wire request", err)
 	if len(wirePayload) == 0 || len(wireTools) == 0 {
 		t.Fatalf("expected non-empty serialized wire payload and tools")
+	}
+	// Verify projected wire payload keeps standing cache marker, places the actual cue
+	// content outside system, exactly once after the history cache marker and before the board.
+	var decoded struct {
+		System []struct {
+			Text         string         `json:"text"`
+			CacheControl map[string]any `json:"cache_control"`
+		} `json:"system"`
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "decode anthropic wire request", json.Unmarshal(wirePayload, &decoded))
+	sysHasCache := false
+	for _, blk := range decoded.System {
+		if blk.CacheControl != nil {
+			sysHasCache = true
+		}
+		if strings.Contains(blk.Text, cue.Content) {
+			t.Fatalf("completion cue leaked into system prompt: %q", blk.Text)
+		}
+	}
+	if !sysHasCache {
+		t.Fatal("standing system cache_control marker missing after projection")
+	}
+	histMarkerIdx, projectedCueIdx, projectedBoardIdx, cueOccurrences := -1, -1, -1, 0
+	for i, wm := range decoded.Messages {
+		rawMsg := string(wm.Content)
+		if strings.Contains(rawMsg, `"cache_control"`) {
+			histMarkerIdx = i
+		}
+		if strings.Contains(rawMsg, cue.Content) {
+			cueOccurrences++
+			projectedCueIdx = i
+		}
+		if strings.Contains(rawMsg, "## Pack board (host)") {
+			projectedBoardIdx = i
+		}
+	}
+	if histMarkerIdx < 0 {
+		t.Fatal("history cache_control marker missing in projected wire messages")
+	}
+	if cueOccurrences != 1 {
+		t.Fatalf("projected completion cue occurrences = %d, want 1", cueOccurrences)
+	}
+	if projectedBoardIdx < 0 || !(histMarkerIdx < projectedCueIdx && projectedCueIdx < projectedBoardIdx) {
+		t.Fatalf("projected cue placement invalid: histMarker=%d cue=%d board=%d", histMarkerIdx, projectedCueIdx, projectedBoardIdx)
 	}
 	tokens := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages))
 	if tokens <= 0 {
