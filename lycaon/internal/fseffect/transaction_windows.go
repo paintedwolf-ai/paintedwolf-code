@@ -321,7 +321,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			return result, err
 		}
 		if req.ReviewStaged != nil {
-			if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer, nil); err != nil {
+			if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
