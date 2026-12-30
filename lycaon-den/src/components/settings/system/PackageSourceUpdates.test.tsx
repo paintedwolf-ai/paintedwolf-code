@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { UpdatesSettingsPanel } from "./UpdatesSettingsPanel.tsx";
 import { packageFixture, packageSourceFixture, updateServiceFixture } from "../../../settings/system/update-test-fixture.ts";
 import type { PackageSourceFacts } from "../../../settings/system/update-service.ts";
+import dnfCandidateFixture from "../../../settings/system/fixtures/package-source-dnf-candidate.json";
 
 afterEach(cleanup);
 const renderSource = (over: Partial<PackageSourceFacts>) => {
@@ -30,9 +31,13 @@ describe("package-source observations", () => {
     expect(screen.queryByTestId("updates-up-to-date")).toBeNull();
   });
   it("keeps DNF transaction policy unknown even when its query returns a candidate", async () => {
-    renderSource({ availability: "unknown", reason: "policy_unobserved", candidate: { version: "1.2.0-1", architecture: "x86_64", newer_than_installed: true, repositories: [{ id: "chosen-repo", suite: null, trusted: null }] } });
+    const state = packageFixture();
+    state.package!.family = "rpm";
+    state.package!.source = dnfCandidateFixture as unknown as PackageSourceFacts;
+    render(() => <UpdatesSettingsPanel updateService={updateServiceFixture({ getState: async () => state })} />);
     await screen.findByTestId("updates-source-reason");
-    expect(screen.getByTestId("updates-source-candidate")).toBeTruthy();
+    expect(screen.getByTestId("updates-source-candidate").textContent).toContain(dnfCandidateFixture.candidate.version);
+    expect(screen.queryByTestId("updates-database-owner")).toBeNull();
   });
   it("reports a failed fresh source check without a stale candidate", async () => {
     renderSource({ availability: "failed", reason: "query_failed" });

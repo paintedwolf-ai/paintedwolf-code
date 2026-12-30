@@ -11,6 +11,7 @@ import { HostFolderDialog } from "./components/HostFolderDialog.tsx";
 import { TextEditContextMenuHost } from "./components/TextEditContextMenuHost.tsx";
 import {
   bindAppConnection,
+  captureConnectionGuard,
   connectAppBackend,
   disconnectAppBackend,
   getLycaonClient,
@@ -53,9 +54,11 @@ const appStore = createAppStore();
 // Notice scope survives foreground navigation.
 const noticeStore = createNoticeStore();
 const recentsStore = createRecentsStore();
-const projectsStore = createProjectsStore(() => getLycaonClient(), {
-  onProjectEvent,
-});
+const projectsStore = createProjectsStore(
+  () => getLycaonClient(),
+  { onProjectEvent },
+  { captureClientGuard: captureConnectionGuard },
+);
 const attentionStore = createAttentionStore(() => getLycaonClient(), {
   onAttentionEvent,
 });
