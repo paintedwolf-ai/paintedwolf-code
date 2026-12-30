@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -159,23 +158,4 @@ func EnsureOSVCacheDir(dataDir string) (string, error) {
 		return "", fmt.Errorf("create osv cache: %w", err)
 	}
 	return dir, nil
-}
-
-// RemoveDraftScratch deletes the project's engine-managed draft, also where a
-// save left it aside.
-func RemoveDraftScratch(dataDir, projectID string) error {
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return nil
-	}
-	base := strings.TrimSpace(dataDir)
-	if base == "" {
-		var err error
-		base, err = configdir.UserConfigDir()
-		if err != nil {
-			return err
-		}
-	}
-	draft := enginepaths.DraftWorkspaceUnder(base, projectID)
-	return errors.Join(bloblifecycle.RemoveTree(base, draft), bloblifecycle.RemoveTree(base, promotedDraftRemovalPath(draft)))
 }
