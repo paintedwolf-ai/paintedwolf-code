@@ -2,10 +2,14 @@ package commandprogram
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestEvaluateFileDescriptorDuplicationAndOrdering(t *testing.T) {
@@ -169,6 +173,45 @@ func TestEvaluateProcessSubstitutionStreamsConcurrentlyAndSettlesChildren(t *tes
 		out, err := f.run(t, t.Context(), `head -n 1 <(external -- yes); head -n 1 <(while true; do echo loop; done)`)
 		if err != nil || out.Status != 0 || f.stdout.String() != "y\nloop\n" {
 			t.Fatalf("out=%+v stdout=%q err=%v", out, f.stdout.String(), err)
+		}
+	})
+	t.Run("successful statement cancels unread silent process substitution", func(t *testing.T) {
+		f := newEvalFixture(t)
+		holding := make(chan struct{})
+		canceled := make(chan struct{})
+		f.ports.Dispatch = &procSubstTestDispatch{
+			Dispatch: f.ports.Dispatch,
+			handlers: map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
+				"readfirst": func(_ context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+					rc, err := openFirstProcSubst(req)
+					if err != nil {
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+					}
+					buf := make([]byte, len("first\n"))
+					_, _ = io.ReadFull(rc, buf)
+					<-holding
+					_ = rc.Close()
+					_, _ = streams.Output.Write(buf)
+					return completedOutcome(0), nil
+				},
+				"hold": func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+					close(holding)
+					<-ctx.Done()
+					close(canceled)
+					return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+				},
+			},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		out, err := f.run(t, ctx, `readfirst <(echo first; hold)`)
+		if err != nil || out.Stop != nil || out.Status != 0 || f.stdout.String() != "first\n" {
+			t.Fatalf("out=%+v stdout=%q err=%v", out, f.stdout.String(), err)
+		}
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("silent process substitution producer was not canceled after statement ended")
 		}
 	})
 	t.Run("output process substitution streams and publishes", func(t *testing.T) {

@@ -237,11 +237,16 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 	for _, entry := range entries {
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
+			if stmtErr != nil || stopped {
+				entry.cancel(cancelCause)
+			}
 		} else {
 			_ = entry.pipe.CloseConsumer()
-		}
-		if stmtErr != nil || stopped {
-			entry.cancel(cancelCause)
+			if stmtErr != nil || stopped {
+				entry.cancel(cancelCause)
+			} else {
+				entry.cancel(ErrConsumerClosed)
+			}
 		}
 	}
 	var firstErr error
@@ -283,7 +288,11 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 		result = stop.Result
 	}
 	entry.run.settle(ctx, result, err)
-	f.publish.mark(result.PublicationEligible)
+	var publishReason string
+	if !result.PublicationEligible {
+		publishReason = ineligibilityReason(entry.part.Operator, result)
+	}
+	f.publish.markWithReason(result.PublicationEligible, publishReason)
 	if g.state.latch.Contained() {
 		// The consumer closed the stream; the producer's receipt keeps the
 		// interruption and the consuming program continues.
