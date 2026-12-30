@@ -82,7 +82,7 @@ type Reach struct {
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
 	// Withheld lists relations whose required tool the profile does not allow.
-	Withheld map[Name]bool
+	Withheld         map[Name]bool
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
