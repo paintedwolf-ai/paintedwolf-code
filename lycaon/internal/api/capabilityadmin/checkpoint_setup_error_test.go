@@ -2,6 +2,7 @@ package capabilityadmin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,18 +79,10 @@ func TestRealizeApprovedEntryReturnsApprovalSetupErrorOnReadOnlyParent(t *testin
 		t.Fatal("expected realizeApprovedEntry to fail under 0555 parent")
 	}
 	var setupErr *ApprovalSetupError
-	if !strings.Contains(err.Error(), "approval setup") || !asApprovalSetupError(err, &setupErr) {
+	if !strings.Contains(err.Error(), "approval setup") || !errors.As(err, &setupErr) {
 		t.Fatalf("err = %T (%v), want *ApprovalSetupError", err, err)
 	}
 	if setupErr.Refusal.Kind != osrefusal.KindFilePermissions {
 		t.Fatalf("refusal kind = %q, want %q", setupErr.Refusal.Kind, osrefusal.KindFilePermissions)
 	}
-}
-
-func asApprovalSetupError(err error, target **ApprovalSetupError) bool {
-	if e, ok := err.(*ApprovalSetupError); ok {
-		*target = e
-		return true
-	}
-	return false
 }

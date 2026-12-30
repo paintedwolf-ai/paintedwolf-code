@@ -203,7 +203,7 @@ type RefusalsFacts struct {
 	OwnSocketReferences         []string
 	OwnSocketReferenceAvailable bool
 	// RefusedSocketHostResources are available resources whose local service a refused socket is.
-	RefusedSocketHostResources []string
+	RefusedSocketHostResources    []string
 	RefusedConnectPorts           []string
 	RefusedListenPorts            []string
 	RefusedListenAnyPort          bool

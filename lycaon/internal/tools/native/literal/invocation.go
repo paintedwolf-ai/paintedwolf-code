@@ -142,7 +142,6 @@ type failureReason string
 var (
 	reasonNotFound    = failureReason(projectpaths.UtilityMessage(syscall.ENOENT))
 	reasonIsDirectory = failureReason(projectpaths.UtilityMessage(syscall.EISDIR))
-	reasonPermission  = failureReason(projectpaths.UtilityMessage(syscall.EACCES))
 )
 
 // ordinary classifies an input failure the utility reports on stderr and
@@ -161,8 +160,7 @@ func ordinary(err error) (failureReason, bool) {
 	if errors.As(err, &pathErr) {
 		return "", false
 	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	if errors.Is(err, fs.ErrNotExist) {
 		return reasonNotFound, true
 	}
 	if permMsg, ok := projectpaths.PermissionUtilityMessage(err); ok {

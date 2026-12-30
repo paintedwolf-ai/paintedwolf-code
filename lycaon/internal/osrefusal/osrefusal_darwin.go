@@ -57,7 +57,7 @@ func modePermitsCreate(mode uint16, uid, gid uint32) bool {
 	if euid == 0 {
 		return true
 	}
-	if uid == uint32(euid) {
+	if euid > 0 && int64(uid) == int64(euid) {
 		return mode&0o300 == 0o300
 	}
 	if inGroup(gid) {
