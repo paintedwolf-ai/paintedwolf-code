@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -87,6 +88,10 @@ func runScanEnginesCheck(moduleRoot, projectDir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	return writeScanEnginesCheck(os.Stdout, cfg, projectDir, dryRun)
+}
+
+func writeScanEnginesCheck(w io.Writer, cfg *scancatalog.ScannerConfig, projectDir string, dryRun bool) error {
 	ok := true
 	for _, report := range scancatalog.CheckCatalog(cfg, projectDir) {
 		status := "ok"
@@ -94,14 +99,14 @@ func runScanEnginesCheck(moduleRoot, projectDir string, args []string) error {
 			status = "fail"
 			ok = false
 		}
-		fmt.Printf("%s: %s\n", report.ID, status)
+		fmt.Fprintf(w, "%s: %s\n", report.ID, status)
 		if len(report.Issues) > 0 {
 			for _, issue := range report.Issues {
-				fmt.Printf("  - %s: %s\n", issue.Code, issue.Detail)
+				fmt.Fprintf(w, "  - %s: %s\n", issue.Code, issue.Detail)
 			}
 		}
 		if dryRun && len(report.ExpandedCommand) > 0 {
-			fmt.Printf("  argv: %q\n", report.ExpandedCommand)
+			fmt.Fprintf(w, "  argv: %q\n", report.ExpandedCommand)
 		}
 	}
 	if !ok {
