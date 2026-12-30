@@ -87,7 +87,9 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
-	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req))...), nil
+	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req, func() map[string]uint64 {
+		return s.Jobs.Output.Forgotten(s.SessionID)
+	}))...), nil
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
@@ -168,14 +170,27 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 // outputMissing says whether the read asked for output of a command this host
 // has let go. A number belongs to one run of the app, so a command of an
 // earlier run lacks nothing from this run's.
-func (l look) outputMissing(req recordrelations.Request) func(taskID string) bool {
+func (l look) outputMissing(req recordrelations.Request, currentForgotten func() map[string]uint64) func(taskID string) bool {
 	first := req.Above["seq"] + 1
 	if one, ok := req.Equal["seq"].(int64); ok {
 		first = max(first, one)
 	}
 	_, thisRun := req.Equal["epoch"]
+	var (
+		loaded  bool
+		current map[string]uint64
+	)
 	return func(taskID string) bool {
 		last, ours := l.forgotten[taskID]
+		if !ours {
+			if _, held := l.live[taskID]; held && currentForgotten != nil {
+				if !loaded {
+					current = currentForgotten()
+					loaded = true
+				}
+				last, ours = current[taskID]
+			}
+		}
 		if ours {
 			return int64(last) >= first //nolint:gosec // A count of chunks fits.
 		}
