@@ -1,14 +1,23 @@
 package command
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -204,5 +213,69 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	}, `{"body":`+string(encodedFull)+`}`)
 	if len(docs.remembered) != 0 {
 		t.Fatalf("stale revision with identical bytes must not credit read basis, got %+v", docs.remembered)
+	}
+}
+
+type failAfterReader struct {
+	data []byte
+	err  error
+}
+
+func (r *failAfterReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
+	runtime := &ProgramRuntime{
+		Recorder:  invocation.NewSQLRecorder(testdbfixture.Open(t, "output-fail.db")),
+		Blobs:     blobstore.Store{Root: t.TempDir()},
+		Projector: captureprojection.New(&secretmatch.Matcher{}, nil),
+	}
+	account := runtime.sessionResources("session")
+	account.limit = 1 << 20
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20})
+	testutil.FailErr(t, "program memory", err)
+	run := &programRun{memory: memory}
+	run.root.Identity.ProgramID = "program-fail"
+
+	// Non-limit mid-stream failure after spilling past the 4 KiB preview must close
+	// the spill and return its session quota.
+	readFault := errors.New("stream read fault")
+	payload := bytes.Repeat([]byte("screened data\n"), 2048)
+	spill, _, err := runtime.retainScreenedOutput(
+		t.Context(), run,
+		&failAfterReader{data: payload, err: readFault},
+		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"},
+	)
+	if spill != nil {
+		_ = spill.Close()
+		t.Fatalf("failed stream returned non-nil spill: %+v", spill)
+	}
+	if !errors.Is(err, readFault) {
+		t.Fatalf("err = %v, want %v", err, readFault)
+	}
+	if account.spill != 0 {
+		t.Fatalf("failed stream leaked %d bytes of session spill quota", account.spill)
+	}
+
+	// Valid contrast: a clean stream reserves spill quota until closed.
+	run.root.Identity.ProgramID = "program-ok"
+	cleanSpill, _, err := runtime.retainScreenedOutput(
+		t.Context(), run,
+		bytes.NewReader(payload),
+		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"},
+	)
+	testutil.FailErr(t, "retain clean stream", err)
+	if cleanSpill == nil || account.spill == 0 {
+		t.Fatalf("clean stream spill=%v quota=%d, want active reservation", cleanSpill, account.spill)
+	}
+	testutil.FailErr(t, "close clean spill", cleanSpill.Close())
+	if account.spill != 0 {
+		t.Fatalf("clean spill close leaked %d bytes of session spill quota", account.spill)
 	}
 }
