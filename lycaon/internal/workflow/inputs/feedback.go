@@ -198,7 +198,7 @@ func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessio
 		}
 		key = intakeKey
 		messageID = runstate.FeedbackMessageID(vars, key)
-		vars, err := runstate.ApplyIntakeResponseWithComment(vars, def, def.ID, response, comment)
+		vars, err := runstate.ApplyIntakeResponse(vars, def, def.ID, response, comment)
 		if err != nil {
 			return nil, false, err
 		}
