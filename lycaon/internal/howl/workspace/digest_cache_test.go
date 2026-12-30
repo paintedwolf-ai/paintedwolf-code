@@ -35,6 +35,12 @@ func (b *fixedDigestBudget) Reserve(_ context.Context, _ string, n int64) (func(
 	}, nil
 }
 
+type digestTestRegistry struct{ inv Inventory }
+
+func (r digestTestRegistry) Snapshot(_ context.Context, _ Scope) (Inventory, error) {
+	return r.inv, nil
+}
+
 func TestDigestCacheEvictsUnderBudgetAndDrainsOnDirectoryClose(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -50,7 +56,7 @@ func TestDigestCacheEvictsUnderBudgetAndDrainsOnDirectoryClose(t *testing.T) {
 
 	dir := NewDirectory(filepath.Join(t.TempDir(), "session"), func() error { return nil })
 	scope := Scope{Project: "p", Session: "s", Actor: "reader"}
-	reg := fakeRegistry{Inventory{Scope: scope, Roots: []Root{{ID: "r1", Label: "root", Visible: true, ReadOnly: true, Authority: "visible"}}}}
+	reg := digestTestRegistry{Inventory{Scope: scope, Roots: []Root{{ID: "r1", Label: "root", Visible: true, ReadOnly: true, Authority: "visible"}}}}
 	frame, err := dir.Capture(ctx, reg, scope)
 	testutil.FailErr(t, "capture frame", err)
 

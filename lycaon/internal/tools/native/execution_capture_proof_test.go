@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -31,9 +32,9 @@ func TestReadOpenedWithMarksWriteDuringReadUnstable(t *testing.T) {
 	file, err := os.Open(path)
 	testutil.FailErr(t, "open", err)
 
-	var got DiskReadProof
+	var got fspath.DiskReadProof
 	var observed bool
-	ctx := WithDiskReadObserver(t.Context(), func(proof DiskReadProof) {
+	ctx := fspath.WithDiskReadObserver(t.Context(), func(proof fspath.DiskReadProof) {
 		got = proof
 		observed = true
 	})

@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -173,8 +172,8 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 		if v.Capture == nil {
 			return databaseCapture{}, graph.ErrRevoked
 		}
-		var proof native.DiskReadProof
-		readCtx := native.WithDiskReadObserver(ctx, func(p native.DiskReadProof) {
+		var proof fspath.DiskReadProof
+		readCtx := fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
 			proof = p
 		})
 		text, close, err := v.Capture(readCtx, abs)

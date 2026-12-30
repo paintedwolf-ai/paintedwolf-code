@@ -47,33 +47,6 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
 }
 
-// DiskReadProof records the file observation taken before and after reading
-// an open file descriptor, along with whether the file's change floor settled.
-type DiskReadProof struct {
-	Observation fspath.FileObservation
-	Settled     bool
-	Stable      bool
-}
-
-type diskReadObserverKey struct{}
-
-// WithDiskReadObserver attaches a callback that receives the file-change proof
-// recorded on the open file descriptor during a disk read.
-func WithDiskReadObserver(ctx context.Context, fn func(DiskReadProof)) context.Context {
-	if fn == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, diskReadObserverKey{}, fn)
-}
-
-func diskReadObserverFromContext(ctx context.Context) func(DiskReadProof) {
-	if ctx == nil {
-		return nil
-	}
-	fn, _ := ctx.Value(diskReadObserverKey{}).(func(DiskReadProof))
-	return fn
-}
-
 // readOpenedBytes takes ownership of the checked descriptor, including
 // close failures, budget reservation and the content observation.
 func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) (data []byte, release func(), finalErr error) {
@@ -135,14 +108,14 @@ func (e ExecutionRevisions) readOpenedWith(ctx context.Context, tc tools.ToolCon
 	if finalErr != nil {
 		return nil, nil, finalErr
 	}
-	if observer := diskReadObserverFromContext(ctx); observer != nil {
+	if observer := fspath.DiskReadObserverFromContext(ctx); observer != nil {
 		afterInfo, afterErr := file.Stat()
 		var obsAfter fspath.FileObservation
 		if afterErr == nil {
 			obsAfter = fspath.ObserveFile(afterInfo)
 		}
 		stable := !resolved.Compressed && afterErr == nil && obsBefore.Known && obsAfter == obsBefore
-		observer(DiskReadProof{
+		observer(fspath.DiskReadProof{
 			Observation: obsBefore,
 			Settled:     stable && floor.Settles(obsBefore),
 			Stable:      stable,

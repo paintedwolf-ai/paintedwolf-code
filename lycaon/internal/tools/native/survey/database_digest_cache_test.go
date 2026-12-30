@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/testfixture"
 	"golang.org/x/sys/unix"
@@ -282,7 +281,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		baseCapture := v.Capture
 		v.Capture = func(ctx context.Context, path string) (string, func(), error) {
 			// Replace observer with one that forces Settled=false.
-			return baseCapture(native.WithDiskReadObserver(ctx, func(native.DiskReadProof) {}), path)
+			return baseCapture(fspath.WithDiskReadObserver(ctx, func(fspath.DiskReadProof) {}), path)
 		}
 		_, err = v.Files(t.Context())
 		testutil.FailErr(t, "Files on unsettled fs", err)
