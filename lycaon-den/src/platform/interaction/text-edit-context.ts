@@ -474,13 +474,7 @@ type NativePasteGuard = {
   cancel: () => void;
 };
 
-type PendingKeyboardPaste = {
-  target: Node;
-  expiresAt: number;
-};
-
-const NATIVE_PASTE_GUARD_TIMEOUT_MS = 1_000;
-const KEYBOARD_PASTE_WINDOW_MS = 250;
+const NATIVE_PASTE_POST_RESOLVE_TIMEOUT_MS = 4_000;
 
 let nativePasteSeq = 0;
 let activeNativePaste: NativePasteGuard | null = null;
@@ -500,25 +494,6 @@ function isFocusedEditableTarget(snap: EditableSnapshot, target: EventTarget | n
     return target === snap.el;
   }
   return target === snap.el || snap.el.contains(target);
-}
-
-function isPasteShortcut(event: KeyboardEvent): boolean {
-  const key = event.key.toLowerCase();
-  if ((key === "v" || event.code === "KeyV") && (event.metaKey || (event.ctrlKey && !event.altKey))) {
-    return true;
-  }
-  if (event.key === "Insert" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    return true;
-  }
-  return false;
-}
-
-function isSameEditableTarget(a: Node | null, b: EventTarget | null): boolean {
-  if (!a || !(b instanceof Node)) return false;
-  if (a === b || a.contains(b) || b.contains(a)) return true;
-  const aEditable = findTextEditable(a instanceof Element ? a : a.parentElement);
-  const bEditable = findTextEditable(b instanceof Element ? b : b.parentElement);
-  return aEditable !== null && aEditable === bEditable;
 }
 
 export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
@@ -561,70 +536,55 @@ export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
     const live = resolveWritableTarget(snap, expected);
     if (!live || live.kind !== pre.kind) return;
 
-    let settled = false;
-    let pendingKeyboardPaste: PendingKeyboardPaste | null = null;
-    let guardTimer: ReturnType<typeof setTimeout> | null = null;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPasteShortcut(event)) return;
-      const target =
-        event.target instanceof Node
-          ? event.target
-          : document.activeElement;
-      if (!target) return;
-      pendingKeyboardPaste = {
-        target,
-        expiresAt: Date.now() + KEYBOARD_PASTE_WINDOW_MS,
-      };
-    };
-    const onNativePaste = (event: Event) => {
-      if (
-        pendingKeyboardPaste &&
-        Date.now() <= pendingKeyboardPaste.expiresAt &&
-        isSameEditableTarget(pendingKeyboardPaste.target, event.target)
-      ) {
-        pendingKeyboardPaste = null;
-        return;
-      }
-      if (settled || token !== nativePasteSeq) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        return;
-      }
-      if (
-        !isFocusedEditableTarget(snap, event.target) ||
-        resolveWritableTarget(snap, expected) === null
-      ) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        return;
-      }
-      settled = true;
-    };
+    let active = true;
+    let expireTimer: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
-      if (guardTimer !== null) {
-        clearTimeout(guardTimer);
-        guardTimer = null;
+      if (!active) return;
+      active = false;
+      if (expireTimer !== null) {
+        clearTimeout(expireTimer);
+        expireTimer = null;
       }
-      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("keydown", onUserAction, true);
+      document.removeEventListener("pointerdown", onUserAction, true);
       document.removeEventListener("paste", onNativePaste, true);
       if (activeNativePaste?.token === token) {
         activeNativePaste = null;
       }
     };
-    guardTimer = setTimeout(cleanup, NATIVE_PASTE_GUARD_TIMEOUT_MS);
+    const onUserAction = () => {
+      cleanup();
+    };
+    const onNativePaste = (event: Event) => {
+      if (!active || token !== nativePasteSeq) {
+        cleanup();
+        return;
+      }
+      if (
+        isFocusedEditableTarget(snap, event.target) &&
+        resolveWritableTarget(snap, expected) !== null
+      ) {
+        cleanup();
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
     activeNativePaste = {
       token,
-      cancel: () => {
-        settled = true;
-        cleanup();
-      },
+      cancel: cleanup,
     };
-    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keydown", onUserAction, true);
+    document.addEventListener("pointerdown", onUserAction, true);
     document.addEventListener("paste", onNativePaste, true);
     try {
       await invoke("paste_into_focused_view");
-    } finally {
+    } catch (error) {
       cleanup();
+      throw error;
+    }
+    if (active && token === nativePasteSeq) {
+      expireTimer = setTimeout(cleanup, NATIVE_PASTE_POST_RESOLVE_TIMEOUT_MS);
     }
     return;
   }
