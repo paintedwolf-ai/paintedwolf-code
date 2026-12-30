@@ -35,16 +35,17 @@ func (p *programHost) replay(t *testing.T) *replaySession {
 func (s *replaySession) call(t *testing.T, tool string, args map[string]any) *wire.ToolResult {
 	t.Helper()
 	s.calls++
-	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: fmt.Sprintf("%s%s%d", t.Name(), tool, s.calls), Name: tool, Args: args}}
+	callID := fmt.Sprintf("%s%s%d", t.Name(), tool, s.calls)
+	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: callID, Name: tool, Args: args}}
 	runCommandWithApprovals(t, s.commandProgramSession)
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == wire.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.Tool == tool {
+		if msgs[i].Role == wire.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.ToolCallID == callID && msgs[i].ToolResult.Tool == tool {
 			return msgs[i].ToolResult
 		}
 	}
-	t.Fatalf("no result for %s", tool)
+	t.Fatalf("no result for %s (%s)", tool, callID)
 	return nil
 }
 
