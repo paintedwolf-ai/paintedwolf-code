@@ -387,3 +387,78 @@ class GenerationNoticesTests(unittest.TestCase):
             result = self._run_catalog_render(root, og)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("specifies both pin and explicit version/source_url", result.stderr)
+
+    def test_chrome_pin_parser_ignores_commented_out_constants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            og = self._copy_notice_inputs(root)
+            chrome_pin_path = root / "lycaon/internal/browserengine/chrome_pin.go"
+            before = chrome_pin_path.read_text()
+            commented = (
+                '// const PinnedChromeHeadlessShell = "0.0.0.1"\n'
+                '/* const PinnedChromeHeadlessShell = "0.0.0.2" */\n'
+                + before
+            )
+            chrome_pin_path.write_text(commented)
+            result = self._run_catalog_render(root, og)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("0.0.0.1", result.stdout)
+            self.assertNotIn("0.0.0.2", result.stdout)
+
+    def test_each_rust_crate_group_is_printed_under_its_own_heading(self):
+        module = Path(__file__).with_name("licenses-assemble.ts").resolve()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            og = self._copy_notice_inputs(root)
+            go_csv = root / "go.csv"
+            go_csv.write_text("example.com/mod,https://example.com/mod,MIT\n")
+            go_save = root / "go-save"
+            (go_save / "example.com/mod").mkdir(parents=True)
+            (go_save / "example.com/mod/LICENSE").write_text("MIT fixture\n")
+            npm_md = root / "npm.md"
+            npm_md.write_text("## Den npm packages\n\n- fixture-npm 1.0.0 (MIT)\n")
+            groups = [
+                ("tauri", "tauri-only-crate", "## Rust crates (Tauri"),
+                ("doc", "doccore-only-crate", "## Rust crates (Document core"),
+                ("decide", "decide-only-crate", "## Rust crates (Decision engine"),
+                ("gen", "gen-only-crate", "## Rust crates (Generation engine"),
+            ]
+            paths = {}
+            for key, crate_name, _heading in groups:
+                p = root / f"{key}.json"
+                p.write_text(json.dumps({
+                    "licenses": [{
+                        "id": "MIT",
+                        "text": f"license for {crate_name}",
+                        "used_by": [{"crate": {"name": crate_name, "version": "1.0.0"}}],
+                    }],
+                }))
+                paths[key] = p
+            out = root / "THIRD_PARTY_NOTICES.md"
+            result = subprocess.run(
+                [
+                    "bun", str(module),
+                    "--go-csv", str(go_csv),
+                    "--go-save", str(go_save),
+                    "--npm-md", str(npm_md),
+                    "--crates-json", str(paths["tauri"]),
+                    "--document-crates-json", str(paths["doc"]),
+                    "--decide-crates-json", str(paths["decide"]),
+                    "--generation-crates-json", str(paths["gen"]),
+                    "--opengrep-artifact", str(og),
+                    "--out", str(out),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            doc = out.read_text()
+            sections = doc.split("\n## ")
+            for _key, crate_name, heading in groups:
+                matching = [s for s in sections if ("## " + s).startswith(heading)]
+                self.assertEqual(len(matching), 1, f"expected heading {heading!r}")
+                section_body = matching[0]
+                self.assertIn(crate_name, section_body)
+                for _other_key, other_crate, _other_heading in groups:
+                    if other_crate != crate_name:
+                        self.assertNotIn(other_crate, section_body)
