@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -55,10 +55,15 @@ func TestExtractArchiveToolRejectsEntryLimit(t *testing.T) {
 			if !ok || len(paths) != entryLimit || reject.Data["extracted_entries"] != entryLimit || reject.Data["extracted_bytes"] != int64(entryLimit) {
 				t.Fatalf("partial extraction facts = %#v", reject.Data)
 			}
-			for _, path := range paths {
-				if !strings.HasPrefix(path, "out/") {
-					t.Fatalf("extracted path missing destination: %q", path)
-				}
+			diskPaths := make([]string, 0, len(files))
+			for _, entry := range files {
+				diskPaths = append(diskPaths, filepath.ToSlash(filepath.Join("out", entry.Name())))
+			}
+			gotPaths := slices.Clone(paths)
+			slices.Sort(gotPaths)
+			slices.Sort(diskPaths)
+			if !slices.Equal(gotPaths, diskPaths) {
+				t.Fatalf("extracted_paths multiset mismatch: got %v, disk %v", gotPaths, diskPaths)
 			}
 
 		})
