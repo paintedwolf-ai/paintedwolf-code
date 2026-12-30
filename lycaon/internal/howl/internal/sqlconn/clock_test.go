@@ -109,7 +109,8 @@ func TestStatementClockOwnWorkLongerThanLimitEndsStatement(t *testing.T) {
 		}
 		childCancelCtx, childCancel := context.WithCancel(ctx)
 		defer childCancel()
-		childValueCtx := context.WithValue(ctx, struct{}{}, "v")
+		type clockTestKey struct{}
+		childValueCtx := context.WithValue(ctx, clockTestKey{}, "v")
 		childTimeoutCtx, childTimeoutCancel := context.WithTimeout(ctx, time.Hour)
 		defer childTimeoutCancel()
 

@@ -84,6 +84,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	// A differently scoped analysis spends the budget differently, so
 	// reusing it would make one statement's rows depend on earlier ones.
 	switch s.liveReuse(want, prefix) {
+	case liveKeep:
 	case liveTrim:
 		s.live = nil
 		s.rollback(s.liveMark)
