@@ -104,15 +104,18 @@ func runPatch(inv *invocation) error {
 // is computed. A later section on a file an earlier one produces continues
 // from that result: it takes over the earlier capture and publication.
 func (inv *invocation) capturePatch(sections []*patchSection) error {
-	// Every target must be known before even a draft can be saved.
-	saved := map[string]bool{"": true}
-	for _, section := range sections {
-		for _, abs := range []string{section.target.OldAbs, section.target.NewAbs} {
-			if !saved[abs] {
-				if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, abs, false); err != nil {
-					return err
+	dryRun := inv.flag("--dry-run")
+	if !dryRun {
+		// Every target must be known before even a draft can be saved.
+		saved := map[string]bool{"": true}
+		for _, section := range sections {
+			for _, abs := range []string{section.target.OldAbs, section.target.NewAbs} {
+				if !saved[abs] {
+					if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, abs, false); err != nil {
+						return err
+					}
+					saved[abs] = true
 				}
-				saved[abs] = true
 			}
 		}
 	}
@@ -122,6 +125,12 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 		if earlier, ok := produced[section.target.OldAbs]; ok && section.target.OldAbs != "" {
 			section.from = earlier
 			section.target = PatchTarget{OldAbs: earlier.target.OldAbs, NewAbs: section.target.NewAbs, Exists: earlier.target.Exists, source: earlier.target.source, destination: earlier.target.destination}
+		} else if dryRun {
+			target, err := inv.captureDryRunPatchTarget(execution, section.target.OldAbs, section.target.NewAbs)
+			if err != nil && !errors.Is(err, ErrPatchTargetMissing) {
+				return err
+			}
+			section.target = target
 		} else {
 			target, err := inv.owners.CapturePatchTarget(inv.ctx, inv.tc, execution, section.target.OldAbs, section.target.NewAbs)
 			if err != nil && !errors.Is(err, ErrPatchTargetMissing) {
@@ -134,6 +143,34 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 		}
 	}
 	return nil
+}
+
+// captureDryRunPatchTarget pins a dry-run section without saving open drafts.
+func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs string) (PatchTarget, error) {
+	target := PatchTarget{OldAbs: oldAbs, NewAbs: newAbs}
+	if oldAbs != "" {
+		captured, err := inv.owners.Revisions.CaptureBytes(inv.ctx, inv.tc, oldAbs, inv.owners.limit("stream_bytes"))
+		if err != nil {
+			if _, ok := ordinary(err); ok {
+				return target, errors.Join(ErrPatchTargetMissing, err)
+			}
+			return target, err
+		}
+		defer captured.Close()
+		if err := inv.owners.Pins.AppendRevisionPin(inv.ctx, executionID, captured.Revision); err != nil {
+			return target, err
+		}
+		target.Exists, target.Before, target.source = true, append([]byte(nil), captured.Bytes...), captured.Revision
+	}
+	if newAbs != "" {
+		pinned, err := inv.owners.captureDestination(inv.ctx, inv.tc, executionID, newAbs)
+		if err != nil {
+			return target, err
+		}
+		target.destination = pinned.pin
+		target.NewExists = pinned.pin.Mode != toolcontract.AbsentRevision
+	}
+	return target, nil
 }
 
 // computePatchSection applies one section to its captured bytes and decides
