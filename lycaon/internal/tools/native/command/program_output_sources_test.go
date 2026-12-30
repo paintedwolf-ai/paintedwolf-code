@@ -3,6 +3,9 @@ package command
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -256,5 +260,183 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 	}
 	if got := reasonForEmittedRecordPin(pinPiped, nil, nil); got != "" {
 		t.Fatalf("piped pin with no settled stage = %q want empty", got)
+	}
+}
+
+func TestSettleRecordProvenancePipedThenRedirectedPreservesCut(t *testing.T) {
+	out := &tools.ToolInvocationOut{}
+	run := &programRun{
+		tc: tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-piped-redir"},
+			Effects:  tools.InvocationEffects{Out: out},
+		},
+	}
+	pipeA := new(byte)
+	out.AddEmittedRecordPin(tools.EmittedRecordPin{
+		SourceID:     "record:messages/m1",
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		RecordID:     "m1",
+		Sink:         tools.RecordSinkPiped,
+		Pipe:         pipeA,
+	})
+	out.AddEmittedRecordPin(tools.EmittedRecordPin{
+		SourceID:     "record:messages/m1",
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		RecordID:     "m1",
+		Sink:         tools.RecordSinkRedirected,
+	})
+
+	settleRecordProvenance(run, nil, map[string]bool{})
+	if len(out.RecordDeliveries.Uncredited) != 1 ||
+		out.RecordDeliveries.Uncredited[0].RecordID != "m1" ||
+		out.RecordDeliveries.Uncredited[0].Reason != "cut" {
+		t.Fatalf("uncredited = %+v, want one cut entry for m1", out.RecordDeliveries.Uncredited)
+	}
+}
+
+type stubRecordSourceObserver struct {
+	ref string
+}
+
+func (s stubRecordSourceObserver) CommitDeliveredSource(context.Context, string, evidence.DeliveredSourceObservation) (string, error) {
+	return s.ref, nil
+}
+
+func TestCommitRecordDeliveryCreditsWhenOwnerAcknowledgesDespiteReceiptFailure(t *testing.T) {
+	db := testdbfixture.Open(t, "record-delivery-receipt-fail.db")
+	const sessionID = "sess-record-receipt-fail"
+	testdbseed.InsertSession(t, db, sessionID, testdbseed.DefaultProjectID)
+	recorder := invocation.NewSQLRecorder(db)
+	blobs := blobstore.Store{Root: t.TempDir()}
+	runtime := &ProgramRuntime{
+		Recorder:   recorder,
+		Blobs:      blobs,
+		Projector:  captureprojection.New(&secretmatch.Matcher{}, nil),
+		Provenance: noopProgramProvenance{},
+	}
+
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20})
+	testutil.FailErr(t, "program memory", err)
+	parsed, lease, err := parseProgram(t.Context(), memory, "command", "echo ok")
+	testutil.FailErr(t, "parse program", err)
+	defer func() { _ = parsed.Close() }()
+	defer lease.Close()
+
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("command contract missing")
+	}
+	parentReceipt, err := recorder.Begin(t.Context(), invocation.Start{
+		ProjectID:  testdbseed.DefaultProjectID,
+		SessionID:  sessionID,
+		ToolCallID: "call-rec",
+		ToolName:   "command",
+		Args:       map[string]any{"command": "echo ok"},
+		Contract:   contract,
+	})
+	testutil.FailErr(t, "begin parent invocation", err)
+
+	out := &tools.ToolInvocationOut{}
+	run := &programRun{
+		source:        "echo ok",
+		memory:        memory,
+		parentReceipt: parentReceipt.ID,
+		tc: tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: sessionID, ToolCallID: "call-rec"},
+			Effects:  tools.InvocationEffects{Out: out},
+		},
+	}
+	run.root.Identity = toolcontract.ExecutionIdentity{
+		ProgramID:   "prog-rec-receipt-fail",
+		ExecutionID: "exec-rec-root",
+	}
+
+	admission := runtime.sessionResources(sessionID)
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, sessionID, admission)
+	testutil.FailErr(t, "new program output retention", err)
+	testutil.FailErr(t, "restore output retention", outputs.Restore(t.Context()))
+	defer func() { _ = outputs.Close(t.Context()) }()
+
+	screening := captureprojection.StreamOptions{
+		WorkingMemory: memory,
+		Bounds: secretmatch.StreamBounds{
+			InputBytes:   invocation.MaximumProgramInputBytes,
+			OutputBytes:  invocation.MaximumProgramInputBytes,
+			MemoryBytes:  32 << 20,
+			DetectorWork: 1 << 30,
+		},
+	}
+	testutil.FailErr(t, "beginProgram", runtime.beginProgram(t.Context(), run, outputs, lease.Plan, captureprojection.Scope{SessionID: sessionID}, screening))
+
+	const body = "delivered record body\n"
+	sum := sha256.Sum256([]byte(body))
+	pin := toolcontract.SourcePin{
+		SourceID:       "record:messages/m1",
+		Representation: toolcontract.UTF8SourceBytes,
+		SHA256:         hex.EncodeToString(sum[:]),
+		StartByte:      0,
+		EndByte:        int64(len(body)),
+	}
+	mapping := toolcontract.StreamSourceMapping{
+		Source:          pin,
+		SourceStartByte: 0,
+		SourceEndByte:   int64(len(body)),
+		OutputStartByte: 0,
+		OutputEndByte:   int64(len(body)),
+	}
+	store := recorder.ProgramBlobStore(t.Context(), blobs)
+	store.Dir = tooloutput.ToolOutputSpillDir
+	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(body))), tooloutput.StreamSpillOptions{
+		Store:         store,
+		ClaimID:       run.root.Identity.ExecutionID + ":stdout",
+		MaximumBytes:  1024,
+		PreviewBytes:  64,
+		Admission:     admission,
+		WorkingMemory: memory,
+		RetainedState: admission,
+	})
+	testutil.FailErr(t, "retain stdout stream", err)
+	ref := invocation.ProgramOutputReference(run.root.Identity.ProgramID, "stdout")
+	_, err = outputs.Attach(t.Context(), run.root.Identity.ProgramID, invocation.RetainedOutput{
+		ExecutionID: run.root.Identity.ExecutionID,
+		Stream:      "stdout",
+		Reference:   ref,
+		Complete:    true,
+		Mappings:    []toolcontract.StreamSourceMapping{mapping},
+	}, spill)
+	testutil.FailErr(t, "attach stdout stream", err)
+
+	_, err = db.ExecContext(t.Context(), `CREATE TRIGGER fail_record_delivery_receipt BEFORE INSERT ON invocation_program_deliveries BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END`)
+	testutil.FailErr(t, "install receipt failure trigger", err)
+
+	out.AddEmittedRecordPin(tools.EmittedRecordPin{
+		SourceID:     pin.SourceID,
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		RecordID:     "m1",
+		Sink:         tools.RecordSinkStdout,
+	})
+	credited := map[string]bool{}
+	commitRecordDelivery(
+		t.Context(),
+		recorder,
+		admission,
+		run,
+		stubRecordSourceObserver{ref: "ev-ref-1"},
+		run.root.Identity.ProgramID,
+		ref,
+		parentReceipt.ID,
+		[]evidence.DeliveredLine{{Mapping: mapping, Bytes: []byte(body)}},
+		credited,
+	)
+	settleRecordProvenance(run, []toolcontract.StreamSourceMapping{mapping}, credited)
+
+	if !credited[pin.SourceID] {
+		t.Fatal("record acknowledged by evidence owner was not marked credited after receipt failure")
+	}
+	if len(out.RecordDeliveries.Uncredited) != 0 {
+		t.Fatalf("acknowledged record was falsely reported uncredited/cut: %+v", out.RecordDeliveries.Uncredited)
 	}
 }
