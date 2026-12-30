@@ -59,7 +59,6 @@ func webNames(d *document, i int, module string) {
 		}
 		named = true
 		if typeOnly || strings.HasPrefix(u.raw(j), "type ") {
-			importRow(d, j, module, symbol, alias)
 			d.links.mask(d.scope[j], j, alias)
 			continue
 		}
