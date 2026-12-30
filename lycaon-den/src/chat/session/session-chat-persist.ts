@@ -71,6 +71,24 @@ function isPersistedMessageRow(value: unknown): value is Message {
   if (value.kind !== undefined && (typeof value.kind !== "string" || !value.kind.trim())) return false;
   if (value.seq !== undefined && (typeof value.seq !== "number" || !Number.isFinite(value.seq))) return false;
   if (value.ord !== undefined && (typeof value.ord !== "number" || !Number.isFinite(value.ord))) return false;
+  if (value.tool_calls !== undefined) {
+    if (!Array.isArray(value.tool_calls)) return false;
+    for (const call of value.tool_calls) {
+      if (!isRecord(call) || typeof call.id !== "string" || typeof call.name !== "string") return false;
+    }
+  }
+  if (value.tool_result !== undefined) {
+    if (
+      !isRecord(value.tool_result) ||
+      typeof value.tool_result.tool_call_id !== "string" ||
+      typeof value.tool_result.tool !== "string"
+    ) {
+      return false;
+    }
+  }
+  if ("parts" in value && value.parts !== undefined) {
+    if (!Array.isArray(value.parts) || !value.parts.every(isRecord)) return false;
+  }
   return true;
 }
 
