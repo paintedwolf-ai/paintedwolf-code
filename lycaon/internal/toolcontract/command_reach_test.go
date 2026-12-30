@@ -66,31 +66,34 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 
 }
 
-// The indexed-search capability holds while every command declared in its
+// A search capability holds while every command declared in its
 // group is reachable, so refusing any one of their policy identities removes it.
-func TestIndexedSearchGroupFollowsPolicyIdentities(t *testing.T) {
-	programs := CapabilityGroupCommands(CapabilityIndexedSearch)
+func TestSearchGroupsFollowPolicyIdentities(t *testing.T) {
+	for _, group := range []string{CapabilityFileSearch, CapabilityProjectTags} {
+		t.Run(group, func(t *testing.T) { groupFollowsPolicyIdentities(t, group) })
+	}
+}
+
+func groupFollowsPolicyIdentities(t *testing.T, group string) {
+	t.Helper()
+	programs := CapabilityGroupCommands(group)
 	if len(programs) == 0 {
-		t.Fatal("catalog declares no indexed-search command")
+		t.Fatal("catalog declares no search command")
 	}
 	reachable := func(held map[string]bool) bool {
 		return !slices.ContainsFunc(programs, func(name string) bool { return !CommandLanguageReachable(name, held) })
 	}
 	if !reachable(map[string]bool{"command": true}) {
-		t.Fatal("read-only command surface should reach every indexed-search command")
+		t.Fatal("read-only command surface should reach every search command")
 	}
 	identities, err := policyIdentitiesByCommand()
 	if err != nil {
 		t.Fatalf("policy identities by command: %v", err)
 	}
 	for _, name := range programs {
-		denied := identities[name]
-		if len(denied) == 0 {
-			denied = []string{name}
-		}
-		for _, identity := range denied {
+		for _, identity := range policyIdentities(identities, name) {
 			if reachable(map[string]bool{"command": true, ReachCommandDeniedPrefix + identity: true}) {
-				t.Fatalf("denying %s identity %s kept indexed search reachable", name, identity)
+				t.Fatalf("denying %s identity %s kept the search reachable", name, identity)
 			}
 		}
 	}

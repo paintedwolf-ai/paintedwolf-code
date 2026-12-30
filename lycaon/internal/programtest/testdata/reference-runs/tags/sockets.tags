@@ -1,0 +1,4 @@
+!_TAG_FILE_FORMAT	2	/extended/
+!_TAG_FILE_SORTED	1	/sorted/
+SearchSocket	demo.c	/^int SearchSocket(void) {return 2;}$/;"	f	line:2
+SearchSource	demo.c	/^int SearchSource(void) {return 1;}$/;"	f	line:1

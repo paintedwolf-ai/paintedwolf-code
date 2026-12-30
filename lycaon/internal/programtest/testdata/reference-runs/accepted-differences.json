@@ -1,0 +1,433 @@
+[
+  {
+    "reason": "The help is our own, from the catalog.",
+    "runs": {
+      "oracle-readtags-help": {
+        "own_help": "command"
+      },
+      "oracle-readtags-help-expression": {
+        "own_help": "filter"
+      },
+      "oracle-fzf-help": {
+        "own_help": "command"
+      },
+      "oracle-fzf-help-short": {
+        "own_help": "command"
+      },
+      "oracle-readtags-option-short-h": {
+        "own_help": "command"
+      },
+      "oracle-readtags-option-short-H": {
+        "own_help": "filter"
+      }
+    }
+  },
+  {
+    "reason": "An expression that cannot be read is reported in our words: the option, the fault and its place.",
+    "runs": {
+      "oracle-readtags-override-sort-detection": {
+        "stderr": "readtags: yes: invalid sort method: expected unsorted, sorted, or foldcase\n"
+      },
+      "readtags-dda2d2c29c": {
+        "stderr": "readtags: -F: unbound-variable: foo (byte 1)\n"
+      },
+      "readtags-3b70d8587c": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 10)\n"
+      },
+      "readtags-554680bcfa": {
+        "stderr": "readtags: invalid regular expression \"(\": unmatched ( or \\(\n"
+      },
+      "readtags-0f4c08983d": {
+        "stderr": "readtags: -F: unbound-variable: quote (byte 1)\n"
+      },
+      "readtags-f6f716f788": {
+        "stderr": "readtags: -F: empty expression (byte 0)\n"
+      },
+      "readtags-774ab2b882": {
+        "stderr": "readtags: -F: empty expression (byte 0)\n"
+      },
+      "readtags-ef454d69d4": {
+        "stderr": "readtags: -F: empty expression (byte 0)\n"
+      },
+      "readtags-8daada7baf": {
+        "stderr": "readtags: -F: unterminated string literal (byte 0)\n"
+      },
+      "readtags-80ec7ebd28": {
+        "stderr": "readtags: invalid regular expression \"(\": unmatched ( or \\(\n"
+      },
+      "readtags-5b862ff9a4": {
+        "stderr": "readtags: invalid regular expression \"(\": unmatched ( or \\(\n"
+      },
+      "readtags-4a5086942d": {
+        "stderr": "readtags: -F: unbound-variable: foo (byte 13)\n"
+      },
+      "readtags-0c1fd06d39": {
+        "stderr": "readtags: -F: unbound-variable: & (byte 1)\n"
+      },
+      "readtags-16635317ff": {
+        "stderr": "readtags: -F: unbound-variable: <> (byte 1)\n"
+      },
+      "readtags-a15ac0993d": {
+        "stderr": "readtags: -F: unbound-variable: *- (byte 1)\n"
+      },
+      "readtags-83f8a22430": {
+        "stderr": "readtags: -F: unbound-variable: <or> (byte 1)\n"
+      },
+      "readtags-97004fde34": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 1)\n"
+      },
+      "readtags-00228542d4": {
+        "stderr": "readtags: -F: unbound-variable: foo (byte 7)\n"
+      },
+      "readtags-ed9131ca58": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 7)\n"
+      },
+      "readtags-3e93a64aa9": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 8)\n"
+      },
+      "readtags-ceb3a3e328": {
+        "stderr": "readtags: -F: unbound-variable: println (byte 1)\n"
+      },
+      "readtags-5f4a33ef15": {
+        "stderr": "readtags: -F: empty call (byte 0)\n"
+      },
+      "readtags-e69d314217": {
+        "stderr": "readtags: -F: unterminated list (byte 0)\n"
+      },
+      "readtags-f8568be129": {
+        "stderr": "readtags: -F: unterminated list (byte 0)\n"
+      },
+      "readtags-a286dc57d7": {
+        "stderr": "readtags: -F: unterminated list (byte 0)\n"
+      },
+      "readtags-e793363977": {
+        "stderr": "readtags: -F: unexpected closing parenthesis (byte 0)\n"
+      },
+      "readtags-34a596a4eb": {
+        "stderr": "readtags: -F: unterminated pattern (byte 0)\n"
+      },
+      "readtags-e89a9eca5b": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 9)\n"
+      },
+      "readtags-6b7e8dae03": {
+        "stderr": "readtags: -F: unbound-variable: * (byte 1)\n"
+      },
+      "readtags-66e37f8171": {
+        "stderr": "readtags: -F: unbound-variable: = (byte 1)\n"
+      },
+      "readtags-5c599af66d": {
+        "stderr": "readtags: -F: unbound-variable: string? (byte 1)\n"
+      },
+      "readtags-6e9a15a13e": {
+        "stderr": "readtags: -Q: unbound-variable: list (byte 1)\n"
+      },
+      "readtags-6e5eb049f9": {
+        "stderr": "readtags: -Q: unbound-variable: foo (byte 1)\n"
+      },
+      "readtags-f74df44a39": {
+        "stderr": "readtags: -Q: unbound-variable: & (byte 1)\n"
+      },
+      "readtags-f11fb4b5be": {
+        "stderr": "readtags: -Q: unbound-variable: <> (byte 1)\n"
+      },
+      "readtags-69b6c42f6d": {
+        "stderr": "readtags: -Q: unbound-variable: *- (byte 1)\n"
+      },
+      "readtags-7814fb83f3": {
+        "stderr": "readtags: -Q: unbound-variable: <or> (byte 1)\n"
+      },
+      "readtags-d8e3ac5d69": {
+        "stderr": "readtags: -Q: empty call (byte 0)\n"
+      },
+      "readtags-ceee0d3e71": {
+        "stderr": "readtags: -S: unbound-variable: list (byte 5)\n"
+      },
+      "readtags-0ec38f643b": {
+        "stderr": "readtags: -S: empty call (byte 0)\n"
+      },
+      "readtags-60d2992575": {
+        "stderr": "readtags: -S: unbound-variable: list (byte 1)\n"
+      },
+      "readtags-313ba8ac9d": {
+        "stderr": "readtags: -S: unbound-variable: foo (byte 1)\n"
+      },
+      "readtags-4d189453ea": {
+        "stderr": "readtags: -S: unbound-variable: nosuch (byte 9)\n"
+      },
+      "readtags-1b66eaf160": {
+        "stderr": "readtags: -Q: unbound-variable: nosuch (byte 1)\n"
+      },
+      "readtags-ca6f69f45a": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 1)\n"
+      },
+      "readtags-f92dea9d62": {
+        "stderr": "readtags: -F: unbound-variable: nosuch (byte 1)\n"
+      },
+      "readtags-52bacb4637": {
+        "stderr": "readtags: -Q: empty expression (byte 0)\n"
+      },
+      "readtags-20c623a4fb": {
+        "stderr": "readtags: -S: empty expression (byte 0)\n"
+      },
+      "readtags-7d9bdfb59d": {
+        "stderr": "readtags: -Q: unterminated list (byte 0)\n"
+      }
+    }
+  },
+  {
+    "reason": "The message shows the whole value that was called.",
+    "runs": {
+      "readtags-ce31a3236e": {
+        "stderr": "GOT ERROR in FORMATTING: callable-required: (1)\n"
+      },
+      "readtags-4875d62e05": {
+        "stderr": "GOT ERROR in FORMATTING: callable-required: (1)\n"
+      }
+    }
+  },
+  {
+    "reason": "An unexpected result is reported like every other error of an evaluation.",
+    "runs": {
+      "readtags-19a6870899": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/\n"
+      },
+      "readtags-6e096af8b9": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/\n"
+      },
+      "readtags-1d7db3a6d6": {
+        "stderr": "#/a\\/b/i\nGOT ERROR in FORMATTING: unexpected-value: #/a\\/b/i\n"
+      },
+      "readtags-1b5eaff2bc": {
+        "stderr": "()\nGOT ERROR in FORMATTING: unexpected-value: ()\n"
+      },
+      "readtags-74309738a5": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: ()\n"
+      },
+      "readtags-8b4a2242f2": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: ()\n"
+      },
+      "readtags-66cbc9482f": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: ()\n"
+      },
+      "readtags-4e41c7d767": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: ()\n"
+      },
+      "readtags-328630d809": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/i\n"
+      },
+      "readtags-e31d376fd2": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/\n"
+      },
+      "readtags-90c71b1783": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/i\n"
+      },
+      "readtags-4a13565e63": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/i\n"
+      },
+      "readtags-0a16bc9918": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/a/i\n"
+      },
+      "readtags-cea74810e4": {
+        "stderr": "GOT ERROR in FORMATTING: unexpected-value: #/All/\n"
+      },
+      "readtags-e5544080cd": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: \"a\"\n"
+      },
+      "readtags-3f0c3ec64b": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: \"a\"\n"
+      },
+      "readtags-c05dc8398a": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: #t\n"
+      },
+      "readtags-54ad665383": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: #f\n"
+      },
+      "readtags-5b82fed3ff": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: #f\n"
+      },
+      "readtags-f360eefa0c": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: #f\n"
+      },
+      "readtags-a5264982e9": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: #f\n"
+      },
+      "readtags-25f0f346a0": {
+        "stderr": "GOT ERROR in SORTING: unexpected-value: \"a\"\n"
+      }
+    }
+  },
+  {
+    "reason": "Numbers are whole, decimal and of 64 bits, and the message says which was not.",
+    "runs": {
+      "readtags-684210eb24": {
+        "stderr": "readtags: -F: not a whole number in range: 1.5 (byte 0)\n"
+      },
+      "readtags-b0369f75ee": {
+        "stderr": "GOT ERROR in FORMATTING: integer-out-of-range: +\n"
+      },
+      "readtags-be5ebd00fb": {
+        "stderr": "readtags: -F: not a whole number in range: 99999999999999999999 (byte 0)\n"
+      },
+      "readtags-694af8ece5": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: 0x10\n"
+      }
+    }
+  },
+  {
+    "reason": "A name in a message stands as it was typed, without bars around it.",
+    "runs": {
+      "readtags-812c9ecb94": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: 'x\n"
+      },
+      "readtags-4d80d66cf9": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: #x\n"
+      },
+      "readtags-973513578c": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: #\\a\n"
+      },
+      "readtags-3f87cf56fd": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: #tt\n"
+      },
+      "readtags-8046e2952d": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: +\n"
+      },
+      "readtags-c4f463dd54": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: +\n"
+      },
+      "readtags-48fbafe39e": {
+        "stderr": "GOT ERROR in FORMATTING: integer-required: +\n"
+      },
+      "readtags-89e11bf597": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: -\n"
+      },
+      "readtags-9acdf3e9f0": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: -\n"
+      },
+      "readtags-9b53a98ce6": {
+        "stderr": "GOT ERROR in FORMATTING: integer-required: -\n"
+      },
+      "readtags-3514ed1dbe": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: #true\n"
+      },
+      "readtags-836802b2e9": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: #false\n"
+      },
+      "readtags-052bf86fec": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: .\n"
+      },
+      "readtags-e9520c9c04": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: [1]\n"
+      },
+      "readtags-fe56ee107c": {
+        "stderr": "GOT ERROR in FORMATTING: unbound-variable: 1a\n"
+      },
+      "readtags-8888cf93bb": {
+        "stderr": "GOT ERROR in SORTING: integer-required: *-\n"
+      }
+    }
+  },
+  {
+    "reason": "Whole numbers have 64 bits.",
+    "runs": {
+      "readtags-153f5bd927": {
+        "status": 0,
+        "stdout": "2147483648",
+        "stderr": ""
+      },
+      "readtags-0c48253152": {
+        "status": 0,
+        "stdout": "-2147483649",
+        "stderr": ""
+      }
+    }
+  },
+  {
+    "reason": "A wrong call is reported when it is evaluated, not while the expression is read.",
+    "runs": {
+      "readtags-fb836ca035": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: printX\n"
+      },
+      "readtags-15c0d92bc4": {
+        "stderr": "GOT ERROR in FORMATTING: wrong-type-argument: string->regexp\n"
+      },
+      "readtags-ea605e965f": {
+        "stderr": "GOT ERROR in FORMATTING: wrong-type-argument: string->regexp\n"
+      },
+      "readtags-2d972afd59": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: string->regexp\n"
+      },
+      "readtags-1bcb5c67d4": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: regexp-quote\n"
+      },
+      "readtags-d652b0a01a": {
+        "stderr": "GOT ERROR in FORMATTING: wrong-type-argument: string->regexp\n"
+      },
+      "readtags-e9613b4171": {
+        "stderr": "GOT ERROR in FORMATTING: wrong-type-argument: string->regexp\n"
+      }
+    }
+  },
+  {
+    "reason": "A term without parentheses is a call without arguments.",
+    "runs": {
+      "readtags-6003f6d0d0": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: $\n"
+      },
+      "readtags-a2c99220d5": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: -\n"
+      },
+      "readtags-1dfa38b3f5": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: -\n"
+      },
+      "readtags-02bea9c83f": {
+        "stderr": "GOT ERROR in FORMATTING: too-few-arguments: +\n"
+      }
+    }
+  },
+  {
+    "reason": "A command's result is text, and shows a byte that is not UTF-8 as U+FFFD.",
+    "runs": {
+      "readtags-62cf5ab5de": {
+        "stdout": "��"
+      }
+    }
+  },
+  {
+    "reason": "string->regexp reads :case-fold also when its text is known only from the tag.",
+    "runs": {
+      "readtags-976f56db4b": {
+        "status": 0,
+        "stdout": "\n",
+        "stderr": ""
+      }
+    }
+  },
+  {
+    "reason": "An option outside the declared grammar is refused before the program starts.",
+    "runs": {
+      "readtags-7f7710d0fa": {
+        "status": 2,
+        "stderr": "readtags: request: Supported form: catalogued option [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      }
+    }
+  },
+  {
+    "reason": "An error in the test of an if is reported. The reference takes it as true, and prints a wrong answer.",
+    "runs": {
+      "readtags-6629090543": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "GOT ERROR in FORMATTING: wrong-type-argument: member\n"
+      }
+    }
+  },
+  {
+    "reason": "The reference was built without its version number.",
+    "runs": {
+      "oracle-fzf-version": {
+        "stdout": "0.73.1\n"
+      }
+    }
+  }
+]

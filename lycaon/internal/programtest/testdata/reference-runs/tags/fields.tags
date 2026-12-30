@@ -1,0 +1,6 @@
+!_TAG_FILE_FORMAT	2	/extended format/
+!_TAG_FILE_SORTED	1	/0=unsorted, 1=sorted, 2=foldcase/
+!_TAG_PROC_CWD	/workspace/repo/	//
+BuildIndex	src/../src/index.go	/^func BuildIndex() {$/;"	kind:function	line:12	access:public	signature:()	language:Go	extras:exported	file:	end:28	nth:2
+SearchSource	src/search.go	42;"	kind:struct	line:42	scope:package:search	typeref:typename:struct	inherits:Base,Reader	roles:def,export	implementation:concrete	xpath:/pkg/search
+Zeta	./z.go	7;"	kind:variable	line:7

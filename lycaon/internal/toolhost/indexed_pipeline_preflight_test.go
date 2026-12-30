@@ -18,6 +18,7 @@ import (
 )
 
 func TestIndexedPipeline100kParityAndWork(t *testing.T) {
+	t.Parallel()
 	dirs, filesPerDir := 1000, 100
 	wantCrossbar, wantDecls := 10, 250
 	warmups, repetitions := 2, 5
@@ -34,12 +35,8 @@ func TestIndexedPipeline100kParityAndWork(t *testing.T) {
 		plansMu.Unlock()
 	}
 
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-
 	env := newPipeSemanticsEnv(t)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 
 	ownerToolsOn := pipeSemanticsOwnerTools(env.Fixture)
 	ownerToolsOn.catalog = cat

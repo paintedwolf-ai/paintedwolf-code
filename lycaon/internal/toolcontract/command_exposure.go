@@ -75,32 +75,40 @@ func (d OperationDefinition) validateNativeCommandsUncached() error {
 	return nil
 }
 
+// policyIdentitiesByCommand lists, for each command, its own name and then the
+// tools whose work it does. A policy that names any of them names the command.
 var policyIdentitiesByCommand = sync.OnceValues(func() (map[string][]string, error) {
 	catalog, err := operationLanguage()
 	if err != nil {
 		return nil, err
 	}
-	links := make(map[string][]string, len(catalog.Commands))
+	identities := make(map[string][]string, len(catalog.Commands))
 	for _, disposition := range catalog.Tools {
 		for _, form := range disposition.CommandForms {
-			links[form] = append(links[form], disposition.Tool)
+			if identities[form] == nil {
+				identities[form] = []string{form}
+			}
+			if disposition.Tool != form {
+				identities[form] = append(identities[form], disposition.Tool)
+			}
 		}
 	}
-	return links, nil
+	return identities, nil
 })
 
-// CommandIdentities contains the command name and its immutable catalog links.
-type CommandIdentities struct {
-	command string
-	linked  []string
+func policyIdentities(index map[string][]string, command string) []string {
+	if identities, ok := index[command]; ok {
+		return identities
+	}
+	return []string{command}
 }
+
+// CommandIdentities are the names by which a policy can mean one command.
+type CommandIdentities struct{ names []string }
 
 // All visits the command first, followed by its existing operation identities.
 func (ids CommandIdentities) All(yield func(string) bool) {
-	if !yield(ids.command) {
-		return
-	}
-	for _, identity := range ids.linked {
+	for _, identity := range ids.names {
 		if !yield(identity) {
 			return
 		}
@@ -113,5 +121,5 @@ func CommandPolicyIdentities(command string) (CommandIdentities, error) {
 	if err != nil {
 		return CommandIdentities{}, err
 	}
-	return CommandIdentities{command: command, linked: index[command]}, nil
+	return CommandIdentities{names: policyIdentities(index, command)}, nil
 }

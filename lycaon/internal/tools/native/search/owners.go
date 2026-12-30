@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -132,11 +132,7 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Re
 			return nil, fmt.Errorf("search utility %s is not in the language catalog", name)
 		}
 		if o.ops[name] == "" {
-			if name == "fzf" {
-				o.ops[name] = name
-			} else {
-				return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
-			}
+			return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
 		}
 	}
 	return o, nil
@@ -298,7 +294,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "readtags" {
+	if p.Argv.Help {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}

@@ -136,7 +136,12 @@ func (c *Catalog) SetScopes(scopes ScopeProvider) func(context.Context) error {
 	}
 }
 
-func New() *Catalog {
+// New returns a catalog that keeps its generations in the engine's cache folder.
+func New() *Catalog { return NewIn("") }
+
+// NewIn returns a catalog that keeps its generations in dir; an empty dir is the
+// engine's cache folder.
+func NewIn(dir string) *Catalog {
 	catalog := &Catalog{
 		records:     make(map[string]*record),
 		rootLimit:   defaultRootRecordLimit,
@@ -145,7 +150,7 @@ func New() *Catalog {
 		now:         time.Now, build: buildSnapshot,
 		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
 	}
-	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
+	catalog.Trees = &TreeStores{treeDir: dir, broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
 	return catalog
