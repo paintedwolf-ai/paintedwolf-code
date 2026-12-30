@@ -78,6 +78,7 @@ type Service struct {
 	overlayPromoter           OverlayPromoter
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map
+	reassignedFromRoot        sync.Map
 	lastSessionPosture        sync.Map
 	pendingPostureBaselines   sync.Map
 	lastSessionExternalHidden sync.Map

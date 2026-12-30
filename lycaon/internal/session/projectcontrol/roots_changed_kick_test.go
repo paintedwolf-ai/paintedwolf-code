@@ -433,7 +433,9 @@ func TestEnqueueRootsChangedKickSessionFolderFallsBackAfterDetach(t *testing.T) 
 
 	detached, err := reg.DetachRoot(ctx, created.ID, created.Roots[1].ID)
 	testutil.FailErr(t, "detach web", err)
-	svc.EnqueueRootsChangedKick(ctx, created.ID, project.RootRefsFrom(detached.Before), project.RootRefsFrom(detached.After))
+	afterRefs := project.RootRefsFrom(detached.After)
+	svc.ReassignSessionsAfterRootDetach(ctx, created.ID, created.Roots[1].ID, afterRefs)
+	svc.EnqueueRootsChangedKick(ctx, created.ID, project.RootRefsFrom(detached.Before), afterRefs)
 
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-roots-changed" {
 		t.Fatalf("detach pending kick = %q", got)
@@ -449,6 +451,33 @@ func TestEnqueueRootsChangedKickSessionFolderFallsBackAfterDetach(t *testing.T) 
 	}
 	if strings.Contains(text, "(session folder)") {
 		t.Fatalf("detached root must not carry the session folder marker:\n%s", text)
+	}
+}
+
+func TestPostureAndExternalChangeNoticeSurvivesEitherOrder(t *testing.T) {
+	ctx := t.Context()
+	for _, order := range []string{"external_first", "posture_first"} {
+		t.Run(order, func(t *testing.T) {
+			svc, kicks, _ := newRootsKickHarness(t, "proj-1", "root-1")
+			// Establish baseline observations.
+			svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureAuto)
+			svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureAuto, false)
+
+			if order == "external_first" {
+				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureAuto, true)
+				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureStrict)
+				// Revert external access; review posture is still changed so the notice must survive.
+				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureStrict, false)
+			} else {
+				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureStrict)
+				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureStrict, true)
+				// Revert review posture; external access is still changed so the notice must survive.
+				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureAuto)
+			}
+			if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-posture-changed" {
+				t.Fatalf("%s: pending kick = %q, want coordinator-posture-changed", order, got)
+			}
+		})
 	}
 }
 
