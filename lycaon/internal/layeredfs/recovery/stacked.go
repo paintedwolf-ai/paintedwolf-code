@@ -158,7 +158,7 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 	abort := func(cause error) (*StackedWorkerSession, error) {
 		var released error
 		if req.Release != nil {
-			released = req.Release(ctx, view)
+			released = req.Release(context.WithoutCancel(ctx), view)
 		}
 		return nil, errors.Join(cause, released, c.ReleaseClaim(claimID), releaseGitLease())
 	}

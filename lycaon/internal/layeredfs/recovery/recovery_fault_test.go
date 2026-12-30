@@ -609,6 +609,10 @@ func TestCancelAndReleasePropagatesGitReleaseFailureAndSucceedsOnRetry(t *testin
 	}))
 
 	// Block GitManager.ReleaseView from removing its lease file on the first CancelAndRelease call.
+	leasesBefore := fx.gitMgr.Store().ActiveLeases()
+	if leasesBefore == 0 {
+		t.Fatal("expected at least one active git lease before CancelAndRelease")
+	}
 	leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
 	testutil.FailErr(t, "chmod leases 0500", os.Chmod(leasesDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o700) })
@@ -618,6 +622,9 @@ func TestCancelAndReleasePropagatesGitReleaseFailureAndSucceedsOnRetry(t *testin
 	}); err == nil {
 		t.Fatal("expected CancelAndRelease to return error when GitManager.ReleaseView fails")
 	}
+	if got := fx.gitMgr.Store().ActiveLeases(); got != leasesBefore {
+		t.Fatalf("ActiveLeases after failed CancelAndRelease = %d, want %d", got, leasesBefore)
+	}
 
 	// Verify release was NOT recorded as committed while GitManager.ReleaseView failed.
 	jAfterFail, err := fx.coord.LoadWorkerJournal(workerID)
@@ -626,7 +633,8 @@ func TestCancelAndReleasePropagatesGitReleaseFailureAndSucceedsOnRetry(t *testin
 		t.Fatalf("journal ActivePhase = %q, want %q (must not record release committed on GitManager failure)", jAfterFail.ActivePhase, recovery.PhaseRelease)
 	}
 
-	// Restore leases directory permissions and verify a repeated CancelAndRelease finishes cleanly.
+	// Restore leases directory permissions and verify a repeated CancelAndRelease finishes cleanly
+	// and actually releases the retained Git lease.
 	testutil.FailErr(t, "restore leases 0700", os.Chmod(leasesDir, 0o700))
 	res, err := fx.coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 		WorkerID: workerID, ViewID: view.ViewID, Adapter: fx.mountedAdp, View: view,
@@ -634,6 +642,9 @@ func TestCancelAndReleasePropagatesGitReleaseFailureAndSucceedsOnRetry(t *testin
 	testutil.FailErr(t, "retry CancelAndRelease", err)
 	if !res.ReleaseReceipt.Settled {
 		t.Fatalf("expected Settled=true on retry CancelAndRelease, got %+v", res.ReleaseReceipt)
+	}
+	if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+		t.Fatalf("ActiveLeases after retry CancelAndRelease = %d, want 0", got)
 	}
 	jFinal, err := fx.coord.LoadWorkerJournal(workerID)
 	testutil.FailErr(t, "load journal after retry", err)
