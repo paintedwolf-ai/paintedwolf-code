@@ -142,15 +142,14 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 
 // moveAgentEntry renames a file or folder, and reports what became of it.
 func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
-	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	change := evidence.FileChange{Kind: evidence.FileMoved, Path: to.Abs, From: []string{from.Abs}, Folder: folder}
+	recordOrigins, err := evidence.BeginFileChanges(ctx, change)
 	if err != nil {
 		return err
 	}
 	done, err := renameAgentEntry(ctx, tctx, from, to, summary, memory)
-	change := evidence.FileChange{Path: to.Abs, From: []string{from.Abs}, Folder: folder}
 	switch {
 	case done.moved == fseffect.Made:
-		change.Kind = evidence.FileMoved
 		recordOrigins(change)
 	case done.moved == fseffect.PerhapsMade:
 		change.Kind = evidence.FileJoined

@@ -73,3 +73,16 @@ func (o *tempOrigins) Removed(name string, folder bool) {
 	defer o.mu.Unlock()
 	o.record(evidence.FileChange{Kind: evidence.FileRemoved, Path: path, Folder: folder})
 }
+
+func (o *tempOrigins) BeforeWrite(name string) error {
+	_, err := evidence.BeginFileChanges(o.ctx, evidence.FileChange{Kind: evidence.FileJoined, Path: o.resolve(name), Program: true})
+	return err
+}
+
+func (o *tempOrigins) BeforeMove(from, to string, folder bool) error {
+	_, err := evidence.BeginFileChanges(o.ctx, evidence.FileChange{
+		Kind: evidence.FileMoved, Path: filepath.Join(o.dir, filepath.FromSlash(to)),
+		From: []string{filepath.Join(o.dir, filepath.FromSlash(from))}, Folder: folder,
+	})
+	return err
+}

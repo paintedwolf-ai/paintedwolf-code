@@ -20,8 +20,9 @@ type EvidenceRepository interface {
 	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error)
 	EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error)
-	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error)
+	ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error)
 	ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error)
+	RecoverDirectWrites(ctx context.Context) error
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 	MarkProgramPublicationDamaged(ctx context.Context, sessionID, programID, damagedError string) error

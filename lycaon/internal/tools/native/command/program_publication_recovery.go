@@ -19,6 +19,9 @@ import (
 
 // RecoverProgramPublications replays sealed output publication after restart.
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
+	if err := r.Provenance.RecoverDirectWrites(ctx); err != nil {
+		return err
+	}
 	const batchSize = 64
 	var after string
 	for {

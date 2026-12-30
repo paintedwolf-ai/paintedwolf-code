@@ -633,6 +633,8 @@ func (r *recordingTempObserver) Changed(path string, replaced bool) {
 	}
 	r.changes = append(r.changes, tag+path)
 }
+func (*recordingTempObserver) BeforeWrite(string) error              { return nil }
+func (*recordingTempObserver) BeforeMove(string, string, bool) error { return nil }
 func (r *recordingTempObserver) Moved(_, _ string, _ bool) {}
 func (r *recordingTempObserver) Removed(_ string, _ bool)  {}
 

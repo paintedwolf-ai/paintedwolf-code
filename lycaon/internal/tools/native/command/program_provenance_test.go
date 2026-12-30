@@ -56,7 +56,7 @@ func (f *fakeProvenanceStore) EvidenceVersion(_ context.Context, _ string) (evid
 	return evidence.CustodyVersion{MaxCustodySeq: seq}, nil
 }
 
-func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.RecordedOrigins, error) {
+func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _, _ string) (evidence.RecordedOrigins, error) {
 	f.mu.Lock()
 	err := f.custodyErr
 	seq := f.custodySeq
@@ -349,12 +349,11 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 		External:     true,
 		ObservedURLs: []string{"https://ext.example/dl.txt"},
 		WroteStdout:  true,
-		WrittenFiles: []string{"dl.txt"},
 	})
-	tracker.addExchange(evidence.ExchangeProvenance{
-		External:     false,
-		WrittenFiles: []string{"local.txt"},
-	})
+	record, err := run.fileChangeObserver(t.Context(), tracker)()
+	testutil.FailErr(t, "begin downloads", err)
+	record(evidence.FileChange{Path: "dl.txt", External: true, HasURLs: true, URLs: []string{"https://ext.example/dl.txt"}},
+		evidence.FileChange{Path: "local.txt", HasURLs: true})
 	run.recordReadPath(context.Background(), tracker, "alpha.txt")
 	run.finishOpTracker(context.Background(), tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 
@@ -688,11 +687,11 @@ func (c *cancelCheckingProvenance) ListRecoverableProgramPublications(context.Co
 	return nil, nil
 }
 
-func (c *cancelCheckingProvenance) ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error) {
+func (c *cancelCheckingProvenance) ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return c.fakeProvenanceStore.ExternalCustody(ctx, sessionID, projectDir)
+	return c.fakeProvenanceStore.ExternalCustody(ctx, sessionID, projectDir, excludeWrite)
 }
 
 func (c *cancelCheckingProvenance) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
@@ -801,7 +800,7 @@ type interleavingScenario struct {
 	name            string
 	initialF        string // "" if local, URL if outside
 	aFetchURL       string // "" if A overwrites F locally, URL if A fetches F from outside
-	aDownloadsLocal bool   // true: A downloads from a local address via ExchangeProvenance
+	aDownloadsLocal bool   // true: A downloads from a local address through the publication observer
 	bFetchURL       string // "" if B overwrites F locally or copies, URL if B fetches F from outside
 	bCopiesToG      bool   // true: B copies F->G; false: B writes F
 }
@@ -923,7 +922,10 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 						case 0: // read/begin
 							if sc.aDownloadsLocal {
 								trackerA = runA.beginOpTracker()
-								_ = runA.observeSources(ctx, trackerA)
+								observed := runA.observeSources(ctx, trackerA)
+								var err error
+								obsA, err = evidence.BeginFileChanges(observed, evidence.FileChange{Path: fAbs, HasURLs: true})
+								testutil.FailErr(t, "begin local download", err)
 							} else {
 								var err error
 								obsA, err = runA.fileChangeObserver(ctx, nil)()
@@ -933,10 +935,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 							disk["f.txt"] = sc.aFetchURL
 						case 2: // record
 							if sc.aDownloadsLocal {
-								trackerA.addExchange(evidence.ExchangeProvenance{
-									External:     false,
-									WrittenFiles: []string{fAbs},
-								})
+								obsA(evidence.FileChange{Path: fAbs, HasURLs: true})
 								runA.finishOpTracker(ctx, trackerA, outputStreamClass{}, false, outputStreamClass{}, false)
 							} else if sc.aFetchURL != "" {
 								obsA(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs, HasURLs: true, URLs: []string{sc.aFetchURL}})
@@ -988,7 +987,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 					}
 				}
 
-				origins, err := st.Evidence.ExternalCustody(ctx, sessID, dir)
+				origins, err := st.Evidence.ExternalCustody(ctx, sessID, dir, "")
 				testutil.FailErr(t, "final custody", err)
 				for _, file := range []string{"f.txt", "g.txt"} {
 					wantURL := disk[file]
@@ -1019,19 +1018,74 @@ func TestExchangeWithoutAddressKeepsOutsideContent(t *testing.T) {
 	tracker.addExchange(evidence.ExchangeProvenance{
 		External:     true,
 		WroteStdout:  true,
-		WrittenFiles: []string{"saved"},
 		JoinedFiles:  []string{"combined"},
 		WrittenTrees: []string{"folder"},
 	})
 	run.finishOpTracker(t.Context(), tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 	got, err := run.programHTTPProvenance(t.Context())
 	testutil.FailErr(t, "collect exchange origins", err)
-	if !got.UntrustedContent || len(got.ObservedURLs) != 0 || len(got.Origins) != 3 {
+	if !got.UntrustedContent || len(got.ObservedURLs) != 0 || len(got.Origins) != 2 {
 		t.Fatalf("exchange without address = %+v", got)
 	}
 	for _, origin := range got.Origins {
 		if !origin.External || len(origin.URLs) != 0 || origin.Folder != (origin.Path == "folder") {
 			t.Fatalf("file origin = %+v", origin)
 		}
+	}
+}
+
+func (*cancelCheckingProvenance) RecoverDirectWrites(context.Context) error { return nil }
+
+func TestDirectWriteOriginsAcrossInterruption(t *testing.T) {
+	for _, outcome := range []string{"interrupted", "published", "refused"} {
+		t.Run(outcome, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			database := testdbfixture.Open(t, "direct.db")
+			for _, id := range []string{"child", "chat", "other"} {
+				testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
+			}
+			st := sessionstore.NewSQL(database)
+			rt := &ProgramRuntime{Provenance: st.Evidence}
+			tc := newInterleavingRun(st, "child", dir).tc
+			tc.Identity.RootSessionID = "chat"
+			tracked, finish, err := rt.TrackSources(ctx, "python", tc)
+			testutil.FailErr(t, "start direct call", err)
+			change := evidence.FileChange{Path: filepath.Join(dir, "derived"), Kind: evidence.FileWritten, Program: true}
+			MarkUntrustedOutput(tracked)
+			published, err := evidence.BeginFileChanges(tracked, change)
+			testutil.FailErr(t, "announce write", err)
+			check := func(want bool) {
+				t.Helper()
+				for _, id := range []string{"child", "chat", "other"} {
+					got, err := rt.Provenance.ExternalCustody(ctx, id, dir, "")
+					testutil.FailErr(t, "read custody", err)
+					content := got.Of("derived")
+					if content.Held != (want && id != "other") || len(content.URLs) != 0 || got.Of("sibling").Held {
+						t.Fatalf("%s origin = %+v, want held=%v for the writing sessions", id, content, want)
+					}
+				}
+			}
+			check(true)
+			if outcome != "refused" {
+				testutil.FailErr(t, "write derived file", os.WriteFile(change.Path, []byte("outside"), 0o600))
+			}
+			if outcome == "published" {
+				published(change)
+			}
+			if outcome != "interrupted" {
+				testutil.FailErr(t, "finish direct call", finish())
+			}
+			rt = &ProgramRuntime{Provenance: sessionstore.NewSQL(database).Evidence}
+			for range 2 {
+				testutil.FailErr(t, "recover direct writes", rt.RecoverProgramPublications(ctx, nil))
+				check(outcome != "refused")
+				version, err := rt.Provenance.EvidenceVersion(ctx, "chat")
+				testutil.FailErr(t, "read settled version", err)
+				if version.HasStaged {
+					t.Fatal("write intent survived settlement")
+				}
+			}
+		})
 	}
 }

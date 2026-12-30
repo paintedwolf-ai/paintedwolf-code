@@ -100,13 +100,14 @@ func (inv *invocation) publishCreated(operand string, data []byte, sources []str
 		inv.fail(operand, "already exists")
 		return false, nil
 	}
-	recordOrigins, err := evidence.BeginFileChanges(inv.ctx)
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: bound.Resolved.Abs, From: sources}
+	recordOrigins, err := evidence.BeginFileChanges(inv.ctx, change)
 	if err != nil {
 		return false, err
 	}
 	result, err := inv.owners.publish(inv.ctx, inv.tc, target, data)
 	if result.Accepted {
-		recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: bound.Resolved.Abs, From: sources})
+		recordOrigins(change)
 	}
 	if err != nil {
 		return false, err

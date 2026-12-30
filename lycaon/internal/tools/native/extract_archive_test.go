@@ -629,7 +629,7 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 			testutil.FailErr(t, "InterruptRunning", err)
 			testutil.FailErr(t, "AbandonProgramPublication", st.Evidence.AbandonProgramPublication(ctx, sessionID, progID))
 
-			origins, err := st.Evidence.ExternalCustody(ctx, sessionID, tmpDir)
+			origins, err := st.Evidence.ExternalCustody(ctx, sessionID, tmpDir, "")
 			testutil.FailErr(t, "ExternalCustody", err)
 			wantCount := fileCount
 			if tc.stopLast {
@@ -689,7 +689,7 @@ func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
 					"c.txt": "gamma-33",
 				})
 				var recorded []string
-				obsCtx := evidence.WithFileChangeObserver(ctx, func() (func(...evidence.FileChange), error) {
+				obsCtx := evidence.WithFileChangeObserver(ctx, func(...evidence.FileChange) (func(...evidence.FileChange), error) {
 					return func(changes ...evidence.FileChange) {
 						for _, ch := range changes {
 							rel, err := filepath.Rel(tmpDir, ch.Path)
@@ -753,7 +753,7 @@ func TestExtractUnreadableOriginsAtSecondPortionMarksEffectCarriedOut(t *testing
 
 	portions := 0
 	var recorded []string
-	obsCtx := evidence.WithFileChangeObserver(ctx, func() (func(...evidence.FileChange), error) {
+	obsCtx := evidence.WithFileChangeObserver(ctx, func(...evidence.FileChange) (func(...evidence.FileChange), error) {
 		return func(changes ...evidence.FileChange) {
 			for _, ch := range changes {
 				rel, err := filepath.Rel(tmpDir, ch.Path)
@@ -811,7 +811,7 @@ func TestExtractRecordsAllOriginsInOneBatchedCall(t *testing.T) {
 
 	recordCalls := 0
 	totalChanges := 0
-	obsCtx := evidence.WithFileChangeObserver(ctx, func() (func(...evidence.FileChange), error) {
+	obsCtx := evidence.WithFileChangeObserver(ctx, func(...evidence.FileChange) (func(...evidence.FileChange), error) {
 		return func(changes ...evidence.FileChange) {
 			recordCalls++
 			totalChanges += len(changes)

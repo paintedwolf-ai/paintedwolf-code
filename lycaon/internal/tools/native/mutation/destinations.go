@@ -3,6 +3,7 @@ package mutation
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -47,12 +48,20 @@ func (d *Destinations) Capture(ctx context.Context, operand string) (Destination
 
 // Publish lands data at the captured destination; a moved destination
 // conflicts with COMMAND_REVISION_CONFLICT and nothing is retried.
-func (d *Destinations) Publish(ctx context.Context, destination Destination, data []byte) (bool, error) {
+func (d *Destinations) Publish(ctx context.Context, destination Destination, data []byte, content evidence.ExternalContent) error {
 	if destination.null {
-		return false, nil
+		return nil
+	}
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: destination.target.abs, HasURLs: true, External: content.Held, URLs: content.URLs}
+	record, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return err
 	}
 	result, err := d.owners.publish(ctx, d.tools, destination.target, data)
-	return result.Accepted, err
+	if result.Accepted {
+		record(change)
+	}
+	return err
 }
 
 // ReadSource pins and returns one text input (for example a cookie file),

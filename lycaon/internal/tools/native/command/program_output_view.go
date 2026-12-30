@@ -45,9 +45,16 @@ func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
 }
 
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
-	published, err := o.StagedOutput.Publish(ctx)
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.content.Held {
+		if err := o.run.journalOrigins(ctx, []evidence.FileOrigin{{
+			Path: o.path, External: true, URLs: append([]string{}, o.content.URLs...),
+		}}); err != nil {
+			return commandprogram.OutputPublished{}, err
+		}
+	}
+	published, err := o.StagedOutput.Publish(ctx)
 	switch {
 	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
 	case published.Appended:

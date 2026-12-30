@@ -79,47 +79,28 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 
 // capture pins an optional destination operand before the request is sent;
 // "-" for -D means stdout.
-func (inv *invocation) capture(file *fileOperand) (*mutation.Destination, string, error) {
+func (inv *invocation) capture(file *fileOperand) (*mutation.Destination, error) {
 	operand := file.path()
 	if operand == "" || operand == "-" {
-		return nil, "", nil
-	}
-	var displayPath string
-	if inv.program.Paths != nil {
-		if bound, err := inv.program.Paths.Bind(inv.ctx, operand, true); err == nil && !bound.Null {
-			displayPath = bound.Resolved.DisplayPath
-		}
+		return nil, nil
 	}
 	dest, err := inv.dests.Capture(inv.ctx, operand)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return &dest, displayPath, nil
-}
-
-func (inv *invocation) recordWrittenFile(path string) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return
-	}
-	for _, existing := range inv.provenance.WrittenFiles {
-		if existing == path {
-			return
-		}
-	}
-	inv.provenance.WrittenFiles = append(inv.provenance.WrittenFiles, path)
+	return &dest, nil
 }
 
 func (inv *invocation) run() error {
-	output, outputPath, err := inv.capture(inv.opts.output)
+	output, err := inv.capture(inv.opts.output)
 	if err != nil {
 		return err
 	}
-	headerFile, headerPath, err := inv.capture(inv.opts.dumpHeader)
+	headerFile, err := inv.capture(inv.opts.dumpHeader)
 	if err != nil {
 		return err
 	}
-	jarFile, jarPath, err := inv.capture(inv.opts.cookieJar)
+	jarFile, err := inv.capture(inv.opts.cookieJar)
 	if err != nil {
 		return err
 	}
@@ -173,6 +154,7 @@ func (inv *invocation) run() error {
 		return err
 	}
 	resp := ex.Response
+	content := evidence.ExternalContent{Held: ex.External, URLs: ex.ObservedURLs}
 	inv.exchange = &ex
 	inv.transfer = Transfer{
 		Status: resp.Status, FinalURL: ex.FinalURL, SentBytes: ex.SentBodyBytes, SentSHA256: ex.SentBodySHA256,
@@ -209,10 +191,7 @@ func (inv *invocation) run() error {
 			inv.provenance.WroteStdout = true
 		}
 	} else if headerFile != nil {
-		written, err := inv.dests.Publish(inv.ctx, *headerFile, []byte(headers))
-		if ex.External && written {
-			inv.recordWrittenFile(headerPath)
-		}
+		err := inv.dests.Publish(inv.ctx, *headerFile, []byte(headers), content)
 		if err != nil {
 			return err
 		}
@@ -238,10 +217,7 @@ func (inv *invocation) run() error {
 	sum := sha256.Sum256(received)
 	inv.transfer.EmittedBytes, inv.transfer.EmittedSHA256 = int64(len(received)), hex.EncodeToString(sum[:])
 	if output != nil {
-		written, err := inv.dests.Publish(inv.ctx, *output, body.Bytes())
-		if ex.External && written {
-			inv.recordWrittenFile(outputPath)
-		}
+		err := inv.dests.Publish(inv.ctx, *output, body.Bytes(), content)
 		if err != nil {
 			return err
 		}
@@ -257,10 +233,7 @@ func (inv *invocation) run() error {
 		}
 	}
 	if jarFile != nil {
-		written, err := inv.dests.Publish(inv.ctx, *jarFile, jar.netscape())
-		if ex.External && written {
-			inv.recordWrittenFile(jarPath)
-		}
+		err := inv.dests.Publish(inv.ctx, *jarFile, jar.netscape(), content)
 		if err != nil {
 			return err
 		}

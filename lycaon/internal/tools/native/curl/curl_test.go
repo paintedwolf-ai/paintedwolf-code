@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"path/filepath"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -540,10 +541,20 @@ func TestCurlExchangeProvenanceReporting(t *testing.T) {
 	extBase := "http://api.external.example:" + port
 	h := newHarness(t)
 
+	var files []evidence.FileChange
 	runObserved := func(args ...string) (run, []evidence.ExchangeProvenance) {
 		var observed []evidence.ExchangeProvenance
 		ctx := evidence.WithExchangeProvenanceObserver(t.Context(), func(prov evidence.ExchangeProvenance) {
 			observed = append(observed, prov)
+		})
+		files = nil
+		ctx = evidence.WithFileChangeObserver(ctx, func(writes ...evidence.FileChange) (func(...evidence.FileChange), error) {
+			return func(done ...evidence.FileChange) {
+				if len(writes) != 1 || len(done) != 1 || writes[0].Path != done[0].Path || !writes[0].External {
+					t.Fatalf("announced %+v, published %+v", writes, done)
+				}
+				files = append(files, done...)
+			}, nil
 		})
 		res := h.curl(ctx, args...)
 		return res, observed
@@ -551,13 +562,13 @@ func TestCurlExchangeProvenanceReporting(t *testing.T) {
 
 	// 1. External stdout body reports External=true, WroteStdout=true.
 	_, obs := runObserved("-s", "--resolve", resolveArg, extBase+"/data")
-	if len(obs) != 1 || !obs[0].External || !obs[0].WroteStdout || obs[0].WroteStderr || len(obs[0].WrittenFiles) != 0 {
+	if len(obs) != 1 || !obs[0].External || !obs[0].WroteStdout || obs[0].WroteStderr || len(files) != 0 {
 		t.Fatalf("external stdout provenance = %+v", obs)
 	}
 
-	// 2. External -o file without stdout headers reports WrittenFiles=["saved.txt"] and WroteStdout=false.
+	// 2. External -o file without stdout headers reports the published file and no stdout.
 	_, obs = runObserved("-s", "--resolve", resolveArg, "-o", "saved.txt", extBase+"/data")
-	if len(obs) != 1 || !obs[0].External || obs[0].WroteStdout || obs[0].WroteStderr || len(obs[0].WrittenFiles) != 1 || obs[0].WrittenFiles[0] != "saved.txt" {
+	if len(obs) != 1 || !obs[0].External || obs[0].WroteStdout || obs[0].WroteStderr || len(files) != 1 || !files[0].External || filepath.Base(files[0].Path) != "saved.txt" {
 		t.Fatalf("external -o provenance = %+v", obs)
 	}
 

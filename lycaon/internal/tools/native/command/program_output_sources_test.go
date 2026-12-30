@@ -108,7 +108,7 @@ func (noopProgramProvenance) ListRecoverableProgramPublications(context.Context,
 	return nil, nil
 }
 
-func (noopProgramProvenance) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
+func (noopProgramProvenance) ExternalCustody(context.Context, string, string, string) (evidence.RecordedOrigins, error) {
 	return sessionOrigins{}, nil
 }
 
@@ -275,3 +275,5 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 		t.Fatalf("piped pin with no settled stage = %q want empty", got)
 	}
 }
+
+func (noopProgramProvenance) RecoverDirectWrites(context.Context) error { return nil }

@@ -135,6 +135,7 @@ func (r Record) EffectiveCoversUpTo() int {
 
 // Ledger is the handle-keyed evidence ledger for citation grounding.
 type Ledger struct {
+	pending           map[string]FileOrigin
 	Handles           map[string]Record   // handle → record (single store)
 	ByPath            map[string][]string // normalized path → handles (newest last)
 	byPathOrder       map[string][]string // normalized path → handles in chronological assembly order
