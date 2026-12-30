@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -291,7 +290,7 @@ func generalRulePrecedenceLess(a, b ApprovalRule, action hitl.ProposedAction) bo
 }
 
 func toolMatchRank(r ApprovalRule, action hitl.ProposedAction) int {
-	pattern, tool := strings.TrimSpace(r.Pattern), strings.TrimSpace(action.Invocation.Tool)
+	pattern, tool := strings.TrimSpace(r.Pattern), matchedToolName(r.Pattern, action.Invocation)
 	switch {
 	case pattern == tool:
 		return 2
@@ -375,43 +374,24 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 // A form-specific rule follows only the bound command. Other forms of
 // the operation may have different effects.
 func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
-	if ruleNamesTool(pattern, invocation.Tool) {
-		return invocation.Tool
+	pattern = strings.TrimSpace(pattern)
+	tool := strings.TrimSpace(invocation.Tool)
+	names, err := toolcontract.OperationNames(tool)
+	if err != nil {
+		names = []string{tool}
 	}
-	for _, name := range []string{invocation.NativeCommand, invocation.EntryTool} {
-		if name != "" && matchToolPattern(pattern, name) {
+	names = append(names, invocation.NativeCommand, invocation.EntryTool)
+	for _, name := range names {
+		if name != "" && (pattern == name || matchGlob(pattern, name)) {
+			return name
+		}
+	}
+	for _, name := range []string{tool, invocation.NativeCommand, invocation.EntryTool} {
+		if name != "" && matchToolClass(pattern, name) {
 			return name
 		}
 	}
 	return ""
-}
-
-// ruleNamesTool reports whether a tool rule names tool or another name of the
-// same operation, so a rule stored for a retired tool still judges the command
-// that does its work.
-func ruleNamesTool(pattern, tool string) bool {
-	if matchToolPattern(pattern, tool) {
-		return true
-	}
-	names, err := toolcontract.OperationNames(strings.TrimSpace(tool))
-	return err == nil && slices.ContainsFunc(names, func(name string) bool {
-		return strings.TrimSpace(pattern) == name || matchGlob(pattern, name)
-	})
-}
-
-func matchToolPattern(pattern, tool string) bool {
-	pattern = strings.TrimSpace(pattern)
-	tool = strings.TrimSpace(tool)
-	if pattern == "" || tool == "" {
-		return false
-	}
-	if pattern == tool {
-		return true
-	}
-	if matchGlob(pattern, tool) {
-		return true
-	}
-	return matchToolClass(pattern, tool)
 }
 
 // ToolClassWrite is the approval-rule pattern naming every tool that writes a
