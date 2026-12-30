@@ -11,25 +11,59 @@ import (
 func TestSynthesisRunnerBoundsStalledWorkAndCancelsWithoutJoining(t *testing.T) {
 	runner := NewSynthesisRunner()
 	release := make(chan struct{})
-	started := make(chan context.Context, synthesisConcurrency)
-	for i := 0; i < synthesisConcurrency; i++ {
-		if !runner.Start(t.Context(), fmt.Sprint(i), func(ctx context.Context) { started <- ctx; <-release }) {
-			t.Fatal("available slot declined")
+	type startedJob struct {
+		key string
+		ctx context.Context
+	}
+	started := make(chan startedJob, synthesisConcurrency)
+
+	// Start slot 0 first and verify duplicate admission is rejected even while
+	// spare concurrency slots remain available.
+	if !runner.Start(t.Context(), "0", func(ctx context.Context) {
+		started <- startedJob{key: "0", ctx: ctx}
+		<-release
+	}) {
+		t.Fatal("initial slot declined")
+	}
+	if runner.Start(t.Context(), "0", func(context.Context) { t.Error("duplicate work ran with spare slots") }) {
+		t.Fatal("duplicate synthesis admission with spare slots")
+	}
+
+	for i := 1; i < synthesisConcurrency; i++ {
+		key := fmt.Sprint(i)
+		if !runner.Start(t.Context(), key, func(ctx context.Context) {
+			started <- startedJob{key: key, ctx: ctx}
+			<-release
+		}) {
+			t.Fatalf("available slot %s declined", key)
 		}
 	}
-	first := <-started
+
+	ctxs := make(map[string]context.Context, synthesisConcurrency)
+	for range synthesisConcurrency {
+		job := testutil.Receive(t, "synthesis job starts", started)
+		ctxs[job.key] = job.ctx
+	}
 	if runner.Start(t.Context(), "excess", func(context.Context) { t.Error("excess work ran") }) {
 		t.Fatal("unbounded synthesis admission")
 	}
-	if runner.Start(t.Context(), "0", func(context.Context) { t.Error("duplicate work ran") }) {
-		t.Fatal("duplicate synthesis admission")
-	}
+
+	// Cancel only session "0" before Stop: its context must cancel immediately
+	// without joining, while every peer session stays live.
 	runner.Cancel("0")
+	testutil.AwaitClosed(t, "session 0 synthesis context cancels", ctxs["0"].Done())
+	for key, ctx := range ctxs {
+		if key == "0" {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("peer session %q was canceled by Cancel(\"0\"): %v", key, err)
+		}
+	}
+
 	runner.Stop()
-	select {
-	case <-first.Done():
-	case <-t.Context().Done():
-		t.Fatal("synthesis cancellation did not reach the provider")
+	for key, ctx := range ctxs {
+		testutil.AwaitClosed(t, fmt.Sprintf("session %s synthesis context cancels on stop", key), ctx.Done())
 	}
 	if runner.Start(t.Context(), "after stop", func(context.Context) { t.Error("sealed work ran") }) {
 		t.Fatal("admitted work after stop")
