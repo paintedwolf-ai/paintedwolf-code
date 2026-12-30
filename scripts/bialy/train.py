@@ -417,9 +417,9 @@ def evaluate(model, loader, device, select):
                     m["fp"] += int(((pred == 1) & (target == 0) & weight).sum())
                     m["fn"] += int(((pred == 0) & (target == 1) & weight).sum())
                     m["tn"] += int(((pred == 0) & (target == 0) & weight).sum())
-                if weight.any():
-                    n += 1
-                    correct += int(((pred == target) & weight).sum() == weight.sum())
+                c_inc, n_inc = score_multilabel_row(logits[i].tolist(), target.tolist(), weight.tolist())
+                correct += c_inc
+                n += n_inc
     names = {v: k for k, v in QTYPES.items()}
     by_type = {names[t]: round(c / max(m, 1), 3) for t, (c, m) in per_type.items() if m}
     if within_one[1]:
