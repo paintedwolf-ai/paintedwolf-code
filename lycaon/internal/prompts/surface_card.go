@@ -27,24 +27,24 @@ type SurfaceCardVars struct {
 	MayEdit       bool
 	MayRun        bool
 	MayDispatch   bool
-	// OnlyTools enumerates sticky tools when no rule or capability summarizes them.
+	// OnlyTools enumerates offered tools when no rule or capability summarizes them.
 	OnlyTools []string
 }
 
-// An empty catalog label selects the execution-mode family during rendering.
-func CoordinatorSurfaceCardVars(card SurfaceCard, sticky []string, commandMutates bool) SurfaceCardVars {
+// A missing label suppresses the card even when tools are available.
+func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutates bool) SurfaceCardVars {
 	out := SurfaceCardVars{
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
 	}
-	stickySet := toolNameSet(sticky)
-	out.MayEdit = stickySet[toolcontract.ToolRestoreVersion] || (stickySet[toolcontract.ToolCommand] && commandMutates)
-	out.MayRun = stickySet["verify"] || (stickySet[toolcontract.ToolCommand] && commandMutates)
-	out.MayDispatch = anyPresent(surfaceCardDispatchTools, stickySet)
+	offeredSet := toolNameSet(offered)
+	out.MayEdit = offeredSet[toolcontract.ToolRestoreVersion] || (offeredSet[toolcontract.ToolCommand] && commandMutates)
+	out.MayRun = offeredSet[toolcontract.ToolVerify] || (offeredSet[toolcontract.ToolCommand] && commandMutates)
+	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
 
 	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
-		if names := presentNames(sticky, stickySet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
+		if names := presentNames(offered, offeredSet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
 			out.OnlyTools = names
 		}
 	}
@@ -60,11 +60,11 @@ func anyPresent(names []string, set map[string]bool) bool {
 	return false
 }
 
-// presentNames returns sticky names in roster order, minus the ambient tools
+// presentNames returns offered names in roster order, minus the ambient tools
 // every surface carries.
-func presentNames(sticky []string, set map[string]bool) []string {
-	out := make([]string, 0, len(sticky))
-	for _, name := range sticky {
+func presentNames(offered []string, set map[string]bool) []string {
+	out := make([]string, 0, len(offered))
+	for _, name := range offered {
 		name = strings.TrimSpace(name)
 		if name == "" || name == toolcontract.ToolRecall || !set[name] {
 			continue
