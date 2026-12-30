@@ -22,6 +22,14 @@ from typing import Any
 
 from wea.observers import blocked_native_den, read_host_process_table
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.receipt_sink import PUBLIC_NATIVE_RECEIPT_KEYS, emit_native_receipt, token_forbidden_values
+
+_MACOS_NATIVE_RECEIPT_KEYS: tuple[str, ...] = (
+    *PUBLIC_NATIVE_RECEIPT_KEYS,
+    "seat",
+    "owned_pid",
+    "fixture_session_id",
+)
 
 
 def _api_readback(api_url: str, token: str, path: str) -> Any:
@@ -154,12 +162,20 @@ def capture_owned_window_screenshot(window_id: int, dest_path: pathlib.Path, *, 
     }
 
 
-def _write_receipt(out: pathlib.Path, receipt: dict[str, Any]) -> dict[str, Any]:
-    (out / "native-den-macos-receipt.json").write_text(
-        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+def _write_receipt(
+    out: pathlib.Path,
+    receipt: dict[str, Any],
+    *,
+    token: str | None = None,
+) -> dict[str, Any]:
+    return emit_native_receipt(
+        out / "native-den-macos-receipt.json",
+        receipt,
+        default_schema="wea-native-den-macos-v1",
+        default_tier="native-den-macos",
+        allowlist=_MACOS_NATIVE_RECEIPT_KEYS,
+        forbidden_values=token_forbidden_values(token),
     )
-    return receipt
 
 
 def run_macos_native_den(
@@ -197,7 +213,7 @@ def run_macos_native_den(
             "blocked_reason": "unverified_product_engine_provenance",
             "provenance": prov,
             "passed": False,
-        })
+        }, token=token)
 
     if not session_id:
         return _write_receipt(out, {
@@ -207,7 +223,7 @@ def run_macos_native_den(
             "blocked_reason": "missing_fixture_session_id",
             "provenance": prov,
             "passed": False,
-        })
+        }, token=token)
 
     den_proc: subprocess.Popen[bytes] | None = None
     try:
@@ -236,7 +252,7 @@ def run_macos_native_den(
                 "blocked_reason": "no_owned_app_pid_attributed",
                 "provenance": prov,
                 "passed": False,
-            })
+            }, token=token)
 
         ps_table = read_host_process_table([owned_pid])
         if str(owned_pid) not in ps_table["alive"]:
@@ -248,7 +264,7 @@ def run_macos_native_den(
                 "provenance": prov,
                 "host_processes": ps_table,
                 "passed": False,
-            })
+            }, token=token)
 
         window_id = _resolve_owned_window_id(owned_pid)
         if window_id is None:
@@ -260,7 +276,7 @@ def run_macos_native_den(
                 "provenance": prov,
                 "host_processes": ps_table,
                 "passed": False,
-            })
+            }, token=token)
 
         # Verify target fixture session exists on the attached API before driving input.
         try:
@@ -278,7 +294,7 @@ def run_macos_native_den(
                 "fixture_session_id": session_id,
                 "provenance": prov,
                 "passed": False,
-            })
+            }, token=token)
         focus_before = _read_focused_element(owned_pid)
         try:
             keyboard_log = _send_owned_keystrokes(owned_pid, [48, 48, 53])  # Tab, Tab, Escape
@@ -295,7 +311,7 @@ def run_macos_native_den(
                 "provenance": prov,
                 "host_processes": ps_table,
                 "passed": False,
-            })
+            }, token=token)
         focus_after = _read_focused_element(owned_pid)
         session_after = _api_readback(api_url, token, f"/v1/sessions/{session_id}")
         screenshot = capture_owned_window_screenshot(window_id, out / "macos-native-den.png")
@@ -328,7 +344,7 @@ def run_macos_native_den(
             },
             "screenshot": screenshot,
             "passed": passed,
-        })
+        }, token=token)
     finally:
         # Stop ONLY the process launched by this driver.
         if den_proc is not None and den_proc.poll() is None:
@@ -374,8 +390,13 @@ def run_macos_tauri_native(
     )
 
     def _save(data: dict[str, Any]) -> dict[str, Any]:
-        receipt_path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        return data
+        return emit_native_receipt(
+            receipt_path,
+            data,
+            default_schema="wea-native-den-macos-tauri-v1",
+            default_tier="native-den-tauri-app",
+            forbidden_values=token_forbidden_values(token),
+        )
 
     if platform.system() != "Darwin":
         return _save(blocked_native_den(
