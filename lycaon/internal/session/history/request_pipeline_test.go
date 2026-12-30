@@ -130,11 +130,45 @@ func TestRowBoundHoldsAcrossALongActiveTurn_AC_KV_03(t *testing.T) {
 		t.Fatalf("row bound %d is out of the fixture's reach", maxRows)
 	}
 	starts := map[int64]bool{}
+	var firstStart, prevStart int64
 	for step := range 200 {
-		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, "small")...))
+		exchangeID := 5000 + step
+		body := fmt.Sprintf("small-%d", step)
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(exchangeID, body)...))
 		loaded, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		starts[firstRetainedOrd(loaded)] = true
+		assertPairedExchanges(t, loaded)
+		if countID(loaded, "opener") != 1 {
+			t.Fatalf("step %d: opener count = %d, want 1", step, countID(loaded, "opener"))
+		}
+		// Retained canonical rows must stay within the row bound (plus opener/notice overhead).
+		canonicalCount := 0
+		for _, r := range loaded {
+			if r.Ord > 0 {
+				canonicalCount++
+			}
+		}
+		if canonicalCount > maxRows+1 {
+			t.Fatalf("step %d: retained canonical rows = %d, exceeds row bound %d (+opener)", step, canonicalCount, maxRows)
+		}
+		// The newest complete exchange must always be present at the tail.
+		wantAssistant := fmt.Sprintf("assistant-%d", exchangeID)
+		wantResult := fmt.Sprintf("result-%d", exchangeID)
+		if len(loaded) < 2 || loaded[len(loaded)-2].ID != wantAssistant || loaded[len(loaded)-1].ID != wantResult {
+			t.Fatalf("step %d: newest exchange (%s, %s) missing at tail", step, wantAssistant, wantResult)
+		}
+		start := firstRetainedOrd(loaded)
+		if firstStart == 0 {
+			firstStart = start
+		}
+		if start < prevStart {
+			t.Fatalf("step %d: retained start regressed from %d to %d", step, prevStart, start)
+		}
+		prevStart = start
+		starts[start] = true
+	}
+	if len(starts) < 2 || prevStart <= firstStart {
+		t.Fatalf("row bound never advanced history start: starts=%d first=%d last=%d", len(starts), firstStart, prevStart)
 	}
 	// One move per 32-row cycle over 400 rows.
 	if len(starts) > 400/PrefixGridRowStep+1 {
@@ -159,14 +193,36 @@ func TestFitHoldsItsCutWhenBodiesBoundIt_AC_KV_04(t *testing.T) {
 	moved := 0
 	const appends = 64
 	for step := range appends {
-		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, body)...))
-		_, wire := request.render(t)
+		exchangeID := 5000 + step
+		marker := fmt.Sprintf("step-%d-body ", step)
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(exchangeID, marker+body)...))
+		rows, wire := request.render(t)
+		if input := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(rows)); input > cfg.HardCeilingTokens {
+			t.Fatalf("step %d: %d tokens over the %d ceiling", step, input, cfg.HardCeilingTokens)
+		}
+		assertPairedExchanges(t, rows)
+		if len(wire) != len(rows) {
+			t.Fatalf("step %d: wire length %d != fitted length %d", step, len(wire), len(rows))
+		}
+		wantCall := fmt.Sprintf("call-%d", exchangeID)
+		wantAssistant := fmt.Sprintf("assistant-%d", exchangeID)
+		wantResult := fmt.Sprintf("result-%d", exchangeID)
+		if len(rows) < 2 || rows[len(rows)-2].ID != wantAssistant || rows[len(rows)-1].ID != wantResult {
+			t.Fatalf("step %d: newest exchange (%s, %s) missing at tail of fitted rows", step, wantAssistant, wantResult)
+		}
+		tailWire := wire[len(wire)-2] + wire[len(wire)-1]
+		if !strings.Contains(tailWire, wantCall) || !strings.Contains(tailWire, marker) {
+			t.Fatalf("step %d: newest paired exchange (%s, %q) missing from wire tail", step, wantCall, marker)
+		}
 		if previous != nil && commonPrefix(previous, wire) != len(previous) {
 			moved++
 		}
 		previous = wire
 	}
 	t.Logf("moved %d of %d", moved, appends-1)
+	if moved == 0 {
+		t.Fatal("body-bounded fit never triggered a cut transition")
+	}
 	if moved*4 > appends {
 		t.Fatalf("cut moved on %d of %d appends", moved, appends-1)
 	}

@@ -88,6 +88,16 @@ type stagingPublicOutcome struct {
 	retainedHandles   map[string][]string
 	tailMessageIDs    []string
 	tailOrdinals      []int64
+	factTexts         []string
+	appliedSummary    string
+	projectedSummary  string
+}
+
+func normalizeFixtureFactText(text string) string {
+	if idx := strings.LastIndex(text, " page "); idx > 0 {
+		return strings.TrimSpace(text[:idx])
+	}
+	return strings.TrimSpace(text)
 }
 
 type durableHistoryHarness struct {
@@ -238,8 +248,8 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 
 	// Verify both the production Load->ApplyView path and Project emit ordered
 	// canonical rows represented once with one summary and matching tails.
-	tailIDs, tailOrds := assertOrderedPromptProjection(t, "Load->ApplyView", applied)
-	projIDs, projOrds := assertOrderedPromptProjection(t, "Project", projected)
+	tailIDs, tailOrds, appliedSummary := assertOrderedPromptProjection(t, "Load->ApplyView", applied)
+	projIDs, projOrds, projectedSummary := assertOrderedPromptProjection(t, "Project", projected)
 	if !slices.Equal(tailIDs, projIDs) || !slices.Equal(tailOrds, projOrds) {
 		t.Fatalf("Load->ApplyView vs Project canonical tail mismatch:\n Load->ApplyView ids=%v ords=%v\n Project         ids=%v ords=%v",
 			tailIDs, tailOrds, projIDs, projOrds)
@@ -249,6 +259,13 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 	for _, src := range cont.Sources {
 		if len(src.Handles) > 0 {
 			retainedHandles[src.MessageID] = append([]string(nil), src.Handles...)
+		}
+	}
+	factTexts := make([]string, 0, len(cont.Summary.Facts))
+	for _, fact := range cont.Summary.Facts {
+		normalized := normalizeFixtureFactText(fact.Text)
+		if normalized != "" {
+			factTexts = append(factTexts, normalized)
 		}
 	}
 
@@ -263,19 +280,24 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 		retainedHandles:   retainedHandles,
 		tailMessageIDs:    tailIDs,
 		tailOrdinals:      tailOrds,
+		factTexts:         factTexts,
+		appliedSummary:    appliedSummary,
+		projectedSummary:  projectedSummary,
 	}
 }
 
-func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Message) ([]string, []int64) {
+func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Message) ([]string, []int64, string) {
 	t.Helper()
 	seenIDs := make(map[string]bool, len(msgs))
 	summaryCount := 0
+	var summaryContent string
 	var tailIDs []string
 	var tailOrds []int64
 	var lastOrd int64
 	for _, msg := range msgs {
 		if messageview.IsCompactionSummary(msg.ContentParts) {
 			summaryCount++
+			summaryContent = msg.Content
 			continue
 		}
 		if msg.ID != "" {
@@ -296,7 +318,7 @@ func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Messag
 	if summaryCount != 1 {
 		t.Fatalf("%s: compaction summary count = %d, want 1", label, summaryCount)
 	}
-	return tailIDs, tailOrds
+	return tailIDs, tailOrds, summaryContent
 }
 
 func assertEquivalentPublicOutcome(t *testing.T, label string, got, want stagingPublicOutcome) {
@@ -319,6 +341,20 @@ func assertEquivalentPublicOutcome(t *testing.T, label string, got, want staging
 		gotHandles, ok := got.retainedHandles[id]
 		if !ok || !slices.Equal(gotHandles, wantHandles) {
 			t.Fatalf("%s retained handles for %s = %v, want %v", label, id, gotHandles, wantHandles)
+		}
+	}
+	if len(want.factTexts) == 0 {
+		t.Fatalf("%s baseline has no summary facts", label)
+	}
+	if !slices.Equal(got.factTexts, want.factTexts) {
+		t.Fatalf("%s recovered summary facts = %v, want %v", label, got.factTexts, want.factTexts)
+	}
+	for _, fact := range want.factTexts {
+		if !strings.Contains(got.appliedSummary, fact) {
+			t.Fatalf("%s Load->ApplyView summary missing recovered fact %q:\n%s", label, fact, got.appliedSummary)
+		}
+		if !strings.Contains(got.projectedSummary, fact) {
+			t.Fatalf("%s Project summary missing recovered fact %q:\n%s", label, fact, got.projectedSummary)
 		}
 	}
 }
@@ -647,6 +683,14 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingCompetingPublication(t 
 	if got.generation != competingGen || got.reason != messageview.ContinuationReasonSummarized {
 		t.Fatalf("stale staging replaced competing generation: got gen=%d reason=%q, want gen=%d",
 			got.generation, got.reason, competingGen)
+	}
+	const wantCompetingFact = "Competing publication settled fact"
+	if !slices.Contains(got.factTexts, wantCompetingFact) {
+		t.Fatalf("competing publication fact missing from continuation: got=%v", got.factTexts)
+	}
+	if !strings.Contains(got.appliedSummary, wantCompetingFact) || !strings.Contains(got.projectedSummary, wantCompetingFact) {
+		t.Fatalf("competing publication fact missing from rendered continuation:\napplied=%s\nprojected=%s",
+			got.appliedSummary, got.projectedSummary)
 	}
 }
 
