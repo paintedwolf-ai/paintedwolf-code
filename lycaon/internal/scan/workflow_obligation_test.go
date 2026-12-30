@@ -321,12 +321,22 @@ func TestWorkflowGateReportsWhatItCouldNotRead(t *testing.T) {
 		ID: "scan-1", ScannerID: "lycaon-sast", AssessmentID: "pass-1",
 		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
 	}
-	ledger := frozenPassLedger{stubWorkflowScanLedger{scans: []api.CodeScan{scan}, passes: []FullPass{{ID: "pass-1"}}}}
+	baseLedger := frozenPassLedger{stubWorkflowScanLedger{scans: []api.CodeScan{scan}, passes: []FullPass{{ID: "pass-1"}}}}
 	unread := errors.New("unread")
-	for _, step := range []string{"run", "proofs"} {
+	for _, step := range []string{"run", "proofs", "first_proof_read", "second_proof_read"} {
 		t.Run(step, func(t *testing.T) {
+			var passes WorkflowPassReader = baseLedger
+			if step == "first_proof_read" {
+				passes = &failingProofReadLedger{frozenPassLedger: baseLedger, failOnCall: 1, err: unread}
+			} else if step == "second_proof_read" {
+				passes = &failingProofReadLedger{frozenPassLedger: baseLedger, failOnCall: 2, err: unread}
+			}
+			reconcile := func(context.Context, string) error { return nil }
+			if step == "proofs" {
+				reconcile = func(context.Context, string) error { return unread }
+			}
 			obligation := &WorkflowObligation{
-				Reads: ledger, Passes: ledger,
+				Reads: baseLedger, Passes: passes,
 				Params: func(context.Context, string, string, string) (map[string]any, error) {
 					return map[string]any{"categories": []any{"security"}, "full": true}, nil
 				},
@@ -336,13 +346,28 @@ func TestWorkflowGateReportsWhatItCouldNotRead(t *testing.T) {
 					}
 					return &api.WorkflowRun{SessionID: "sess-a"}, nil
 				},
-				ReconcileProofs: func(context.Context, string) error { return unread },
+				ReconcileProofs: reconcile,
 			}
 			if got, err := obligation.Status(t.Context(), "run-1", "ingest"); !errors.Is(err, unread) {
 				t.Fatalf("status = %+v, err = %v, want the failed read", got, err)
 			}
 		})
 	}
+}
+
+type failingProofReadLedger struct {
+	frozenPassLedger
+	calls      int
+	failOnCall int
+	err        error
+}
+
+func (l *failingProofReadLedger) ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error) {
+	l.calls++
+	if l.calls == l.failOnCall {
+		return nil, l.err
+	}
+	return l.frozenPassLedger.ListPassRootProofs(ctx, passID)
 }
 
 // A phase scans every folder of its project, or says why it could not.

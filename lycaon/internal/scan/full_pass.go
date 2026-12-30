@@ -594,11 +594,14 @@ func (s *FullPassStore) FullPassForReceipt(ctx context.Context, id string) (*Ful
 
 func loadScanPathsWith(ctx context.Context, qtx *db.Queries, id string) ([]string, error) {
 	pathsJSON, err := qtx.GetScanPathsJSON(ctx, id)
-	if db.IsNoRows(err) || pathsJSON == "" {
+	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if pathsJSON == "" {
+		return nil, nil
 	}
 	var paths []string
 	if err := json.Unmarshal([]byte(pathsJSON), &paths); err != nil {
