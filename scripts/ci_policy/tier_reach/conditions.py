@@ -100,10 +100,16 @@ class Index:
 
     def subtests(self, function):
         """The subtests a test starts with a function literal, and theirs, as far as they can skip."""
+        for subtest, _ in self.subtest_chains(function):
+            yield subtest
+
+    def subtest_chains(self, function, ancestors=()):
+        """Each subtest paired with its chain of enclosing subtests (outermost to innermost)."""
         self.clauses(function, test=True)
         for subtest in self.subtests_memo.get(id(function), []):
-            yield subtest
-            yield from self.subtests(subtest)
+            chain = (*ancestors, subtest)
+            yield subtest, chain
+            yield from self.subtest_chains(subtest, chain)
 
     def clauses(self, function, depth=0, test=False):
         """Lists of conditions, each list a conjunction under which the function skips."""

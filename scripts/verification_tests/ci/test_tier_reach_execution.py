@@ -435,7 +435,7 @@ class TierReachTests(unittest.TestCase):
         for expression, expected in {
             "matrix.nix && 'a' || 'b'": "b", "matrix.shell && 'a' || 'b'": "a", "matrix.absent": "",
             "matrix.minutes == 5": True, "inputs.profile != 'FAST'": False, "!(runner.os == 'Linux')": False,
-            "inputs.other": None, "inputs.other && matrix.nix": False, "inputs.other || matrix.shell": None,
+            "inputs.other": None, "inputs.other && matrix.nix": None, "inputs.other || matrix.shell": None,
             "inputs.other == 'x'": None, "format('{0}/x', runner.temp)": None, "matrix.nix && format('it''s') || ''": "",
             "steps.off.outputs.path": "", "steps.on.outputs.path": None, "steps.maybe.outputs.path": None,
             "steps.on.outcome": None, "steps.never.outputs.path": "", "steps.program.outputs.any": None,
@@ -468,6 +468,73 @@ class TierReachTests(unittest.TestCase):
         present = "lycaon-den/src-tauri/src/protected_launch/none.rs:non_unix_targets_are_never_protected"
         self.assertEqual(tier_reach.missing_rust({present}), [])
         self.assertEqual(len(tier_reach.missing_rust({present + "_gone"})), 1)
+
+    def test_multi_target_lane_retains_its_arguments(self):
+        fake_catalog = copy.deepcopy(planning.catalog())
+        fake_catalog["ci"] = {
+            "multi": {
+                "runner": "ubuntu-24.04",
+                "targets": ["test:short", "test:digest"],
+                "arguments": ["-run=^TestOnly$"],
+                "profiles": ["integration"],
+                "changes": ["always"],
+            }
+        }
+        with patch.object(tier_runs, "lane_environments", return_value={"multi": [{}]}), \
+                patch.object(tier_runs, "catalog", return_value=fake_catalog):
+            runs = tier_runs.lane_runs({}, MODULE, {})
+        self.assertEqual(len(runs), 2)
+        self.assertTrue(all(r.run == "^TestOnly$" for r in runs), [(r.label, r.run) for r in runs])
+
+    def test_sibling_subtest_run_filter_does_not_count_as_reaching_skipped_subtest(self):
+        plain = run("plain")
+        sibling = run("sibling", name="^TestSubtests$/^always runs$", environment={"EXAMPLE_PAIR": "x"})
+        findings = tier_reach.unreached(self.index, [plain, sibling], set(), set())
+        found = {f.split(":", 2)[1] for f in findings if f.startswith("sub/")}
+        self.assertIn("TestSubtests/needs a pair", found)
+
+    def test_nested_subtest_inherits_enclosing_subtest_skip_conditions(self):
+        nested_file = self.root / "sub" / "nested_test.go"
+        nested_file.write_text(textwrap.dedent("""
+            package sub
+
+            import (
+            	"os"
+            	"testing"
+            )
+
+            func TestNestedGate(t *testing.T) {
+            	t.Run("outer", func(t *testing.T) {
+            		if os.Getenv("OUTER_GATE") == "" {
+            			t.Skip("outer")
+            		}
+            		t.Run("inner", func(t *testing.T) {})
+            	})
+            }
+        """).lstrip())
+        index = Index(self.root, MODULE)
+        findings = tier_reach.unreached(index, [run("plain")], set(), set())
+        found = {f.split(":", 2)[1] for f in findings if f.startswith("sub/nested_test.go:")}
+        self.assertIn("TestNestedGate/outer", found)
+        self.assertIn("TestNestedGate/outer/inner", found)
+        reached = tier_reach.unreached(index, [run("open", environment={"OUTER_GATE": "1"})], set(), set())
+        self.assertEqual([f for f in reached if f.startswith("sub/nested_test.go:")], [])
+
+    def test_unnamed_testing_parameter_is_recognized_as_a_go_test(self):
+        from ci_policy.tier_reach.source import test_kind
+        unnamed = self.root / "pkg" / "unnamed_test.go"
+        unnamed.write_text("package pkg\n\nimport \"testing\"\n\nfunc TestUnnamed(*testing.T) {}\nfunc FuzzUnnamed(*testing.F) {}\n")
+        parsed = parse_file(unnamed, "pkg")
+        kinds = {f.name: test_kind(f) for f in parsed.functions}
+        self.assertEqual(kinds["TestUnnamed"], "T")
+        self.assertEqual(kinds["FuzzUnnamed"], "F")
+
+    def test_unknown_conjunction_and_printf_format_output_stay_unknown(self):
+        steps = [{"id": "fmt", "run": "printf '%s=%s\\n' path \"$x\" >> \"$GITHUB_OUTPUT\""}]
+        values = Values({"nix": False}, {}, "Linux", steps)
+        self.assertIsNone(values.evaluate("inputs.other && matrix.nix"))
+        self.assertIsNone(values.text("${{ inputs.other && matrix.nix }}"))
+        self.assertIsNone(values.evaluate("steps.fmt.outputs.path"))
 
 
 if __name__ == "__main__":

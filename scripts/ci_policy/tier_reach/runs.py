@@ -69,22 +69,36 @@ class Run:
         return not (self.exclude and re.search(self.exclude, f"{self.module}/{directory}"))
 
     def selects_name(self, name):
-        if self.run is not None and not re.search(top_level(self.run), name):
-            return False
-        return self.skip is None or not re.search(top_level(self.skip), name)
+        parts = name.split("/")
+        if self.run is not None:
+            for element, part in zip(split_pattern(self.run), parts):
+                if not re.search(element, part):
+                    return False
+        if self.skip is not None:
+            skip_parts = split_pattern(self.skip)
+            if len(parts) >= len(skip_parts) and all(re.search(element, part) for element, part in zip(skip_parts, parts)):
+                return False
+        return True
 
 
-def top_level(pattern):
-    """The element of a -run pattern that applies to top-level tests: up to the first unbracketed slash."""
-    depth = 0
+def split_pattern(pattern):
+    """The slash-separated elements of a -run/-skip pattern, splitting only at bracket depth zero."""
+    elements, start, depth = [], 0, 0
     for index, character in enumerate(pattern):
         if character == "[":
             depth += 1
         elif character == "]":
             depth -= 1
         elif character == "/" and depth == 0:
-            return pattern[:index]
-    return pattern
+            elements.append(pattern[start:index])
+            start = index + 1
+    elements.append(pattern[start:])
+    return elements
+
+
+def top_level(pattern):
+    """The element of a -run pattern that applies to top-level tests: up to the first unbracketed slash."""
+    return split_pattern(pattern)[0]
 
 
 def platform(runner):
@@ -270,7 +284,7 @@ def lane_runs(workflows, module, taskfile):
         lane = catalog()["ci"][name]
         goos, goarch, _ = platform(lane.get("runner", "ubuntu-24.04"))
         for target in lane["targets"]:
-            cli = lane.get("arguments", []) if len(lane["targets"]) == 1 else []
+            cli = lane.get("arguments", [])
             for environment in environments:
                 runs += go_runs([target], cli, f"lane {name}", goos, goarch, environment, module, taskfile)
     return runs
