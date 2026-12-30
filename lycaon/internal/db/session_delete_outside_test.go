@@ -307,7 +307,9 @@ func TestMaintenancePassBoundsAndFairProgressWithPendingDeletedSession(t *testin
 }
 
 func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *testing.T) {
-	store := openTestDB(t)
+	storePath := filepath.Join(t.TempDir(), "store.db")
+	store, err := Open(storePath)
+	testutil.FailErr(t, "open store", err)
 	ctx := t.Context()
 	const (
 		projectID     = "proj-empty-sess-reclaim"
@@ -327,7 +329,8 @@ func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *te
 	testutil.FailErr(t, "orphan outside file", err)
 
 	// Commit logical delete for unrelatedSess (which has ZERO source_chat_files rows)
-	// and simulate restart before foreground reclamation runs.
+	// and close + reopen the same path to simulate a real restart before
+	// foreground reclamation runs.
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin delete tx", err)
 	removed, gotProject, err := DeleteSessionTreeOnly(ctx, tx, unrelatedSess)
@@ -338,26 +341,48 @@ func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *te
 	}
 
 	var pendingBefore int
-	testutil.FailErr(t, "count pending before maintenance", store.QueryRowContext(ctx,
+	testutil.FailErr(t, "count pending before restart", store.QueryRowContext(ctx,
 		`SELECT count(*) FROM session_delete_reclamations WHERE session_id = ?`, unrelatedSess).Scan(&pendingBefore))
 	if pendingBefore != 1 {
 		t.Fatalf("pending reclamation for zero-chat-file session = %d, want 1", pendingBefore)
 	}
+	testutil.FailErr(t, "close store before simulated restart", store.Close())
+
+	reopened, err := Open(storePath)
+	testutil.FailErr(t, "reopen store after simulated restart", err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	if auditPending, err := reopened.IntegrityAuditPending(ctx); err != nil {
+		testutil.FailErr(t, "check integrity audit after reopen", err)
+	} else if auditPending {
+		testutil.FailErr(t, "complete integrity audit after reopen", AuditIntegrity(ctx, reopened))
+	}
+
+	var pendingAfterReopen int
+	testutil.FailErr(t, "count pending after reopen", reopened.QueryRowContext(ctx,
+		`SELECT count(*) FROM session_delete_reclamations WHERE session_id = ?`, unrelatedSess).Scan(&pendingAfterReopen))
+	if pendingAfterReopen != 1 {
+		t.Fatalf("pending reclamation lost across reopen: got %d, want 1", pendingAfterReopen)
+	}
 
 	cfg := DefaultRetention()
 	cfg.Enabled = true
+	progressedPasses := 0
 	for range 10 {
-		rep, err := RunMaintenancePass(ctx, store, cfg, true)
+		rep, err := RunMaintenancePass(ctx, reopened, cfg, true)
 		testutil.FailErr(t, "maintenance pass", err)
 		if !rep.HasRowProgress() {
 			break
 		}
+		progressedPasses++
+	}
+	if progressedPasses == 0 {
+		t.Fatal("maintenance reported no row progress for pending outside reclamation after reopen")
 	}
 
 	var orphanCount, keptCount, pendingAfter int
-	testutil.FailErr(t, "count orphan", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, orphanFile).Scan(&orphanCount))
-	testutil.FailErr(t, "count kept", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, keptFile).Scan(&keptCount))
-	testutil.FailErr(t, "count pending after", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingAfter))
+	testutil.FailErr(t, "count orphan", reopened.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, orphanFile).Scan(&orphanCount))
+	testutil.FailErr(t, "count kept", reopened.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, keptFile).Scan(&keptCount))
+	testutil.FailErr(t, "count pending after", reopened.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingAfter))
 	if orphanCount != 0 || keptCount != 1 || pendingAfter != 0 {
 		t.Fatalf("after restart recovery: orphan=%d kept=%d pending=%d, want 0/1/0", orphanCount, keptCount, pendingAfter)
 	}
