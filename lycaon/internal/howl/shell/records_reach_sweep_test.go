@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -130,16 +131,17 @@ func everyonesRows() *recordrelations.Readers {
 			}, nil, nil
 		},
 		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
+			one := int64(1)
 			return []recordrelations.WorkerRoundsRow{
-				{WorkerId: "w1", Round: 1, Seq: 1, FromActor: "coordinator", Text: strPtr("w1")},
-				{WorkerId: "w2", Round: 1, Seq: 1, FromActor: "coordinator", Text: strPtr("w2")},
+				{WorkerId: "w1", Round: &one, Seq: &one, FromActor: strPtr("coordinator"), Text: strPtr("w1")},
+				{WorkerId: "w2", Round: &one, Seq: &one, FromActor: strPtr("coordinator"), Text: strPtr("w2")},
 			}, nil, nil
 		},
 		ReviewSubjects: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewSubjectsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ReviewSubjectsRow{{AssignmentId: "given", Subject: "{}"}, {AssignmentId: "other", Subject: "{}"}}, nil, nil
 		},
 		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.ProcessesRow{{Pid: 7, Name: "server", State: "running"}}, nil, nil
+			return []recordrelations.ProcessesRow{{Pid: 7, Name: "server", State: strPtr("running")}}, nil, nil
 		},
 		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.SourceChangesRow{
@@ -306,13 +308,16 @@ func (s twoWorkerRosterStub) WorkerTasks(context.Context, string) ([]api.WorkerT
 func (s twoWorkerRosterStub) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
 	return nil, nil
 }
+func (s twoWorkerRosterStub) WorkerTouchedPaths(context.Context, string) ([]layeredfs.QualifiedPath, bool, error) {
+	return nil, true, nil
+}
 
 type twoWorkerOverlayStub struct {
 	entries []coordinationrecords.OverlayPathEntry
 }
 
-func (s twoWorkerOverlayStub) OverlayPaths(context.Context, string) ([]coordinationrecords.OverlayPathEntry, error) {
-	return s.entries, nil
+func (s twoWorkerOverlayStub) OverlayPaths(context.Context, string, string, string) ([]coordinationrecords.OverlayPathEntry, []recordrelations.Incomplete, error) {
+	return s.entries, nil, nil
 }
 
 type twoWorkerReviewStub struct {

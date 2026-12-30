@@ -95,7 +95,7 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 
 	// 5. A refusal that names no visible database offers the first one, as
 	// writable as that database is.
-	readOnly := workspace.QuotedOperand("db", "readonly.db")
+	readOnly := recordrelations.QuotedOperand("db", "readonly.db")
 	writable := capture([]workspace.Root{{ID: "w", Label: "w", Variable: "w", Authority: "one", Visible: true}})
 	for name, tc := range map[string]struct {
 		frame *workspace.Frame

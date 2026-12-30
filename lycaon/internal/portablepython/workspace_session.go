@@ -361,7 +361,7 @@ func (s *workspaceSession) fetch(count uint8) (workspaceReply, *shell.Cursor, er
 		if err != nil {
 			return out, c.Cursor, err
 		}
-		fits, err := out.addRow(row, c.Incomplete(), limit)
+		fits, err := out.addRow(row, c.Incomplete(), c.IncompleteReasons(), limit)
 		if err != nil {
 			return out, c.Cursor, err
 		}

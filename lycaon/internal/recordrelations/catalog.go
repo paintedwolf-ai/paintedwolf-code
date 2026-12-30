@@ -46,6 +46,12 @@ func Kinds() []Kind { return slices.Clone(allKinds) }
 // ValidKind reports whether k is one of the five closed record kinds.
 func ValidKind(k Kind) bool { return slices.Contains(allKinds, k) }
 
+// ParseKind parses a closed record kind name.
+func ParseKind(raw string) (Kind, bool) {
+	k := Kind(strings.TrimSpace(raw))
+	return k, ValidKind(k)
+}
+
 // ExecutionCapability marks a relation whose admitted statement starts a
 // host producer (command runner or readiness prober). Empty means passive.
 type ExecutionCapability string

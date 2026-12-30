@@ -217,7 +217,7 @@ func projectViewTail(ctx context.Context, sessionID string, cutoffs *cutoffTrack
 	if _, ok := api.LastUserIntentMessage(tail); !ok && snap.CurrentIntentRow != nil && api.IsUserIntentMessage(*snap.CurrentIntentRow) {
 		tail = messageview.PreserveRequestIntent(tail, []api.Message{*snap.CurrentIntentRow})
 	}
-	workStart, _, _, workAdvanced := cutoffs.holdWorkingSetMark(key, sess.ID, tail, activeTurnAllocation(cfg))
+	workStart, _, _, workAdvanced := cutoffs.holdWorkingSetMark(key, sessionID, tail, activeTurnAllocation(cfg))
 	splice := planViewSplice(tail, view, workStart)
 	viewBounds := indexDraftExchanges(view.Messages)
 	byID := make(map[string]api.Message, len(canonical))

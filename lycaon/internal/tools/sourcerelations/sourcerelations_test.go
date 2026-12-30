@@ -77,6 +77,21 @@ func (s staticBoundary) ProfileRecordsReach(_ context.Context, _, _ string, top 
 	return out, true
 }
 
+func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
+	if !s.profileOK {
+		return recordrelations.Reach{}, false
+	}
+	out := s.reach
+	if len(denied) > 0 {
+		out.DeniedKinds = denied
+	}
+	if len(asked) > 0 {
+		out.AskKinds = asked
+	}
+	out.Topology = top
+	return out, true
+}
+
 func (s staticBoundary) AssertReadScope(_ context.Context, _, relPath, _ string) error {
 	if s.deniedPaths[relPath] {
 		return errors.New("path denied by read scope")
