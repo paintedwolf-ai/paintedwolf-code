@@ -16,10 +16,17 @@ export type TranscriptOrder = {
   drawsWhileRunning: (tool: string) => boolean;
 };
 
+export const UNORDERED = Number.MAX_SAFE_INTEGER;
+
+/** A message without a durable ordinal sorts last. */
+export function messageOrd(message: Message): number {
+  return message.ord ?? UNORDERED;
+}
+
 export function buildTranscriptOrder(
   messages: readonly Message[],
   opts: TranscriptBuildOptions = {},
-  position: (message: Message) => number = (message) => message.ord ?? 0,
+  position: (message: Message) => number = messageOrd,
 ): TranscriptOrder {
   const ordById = new Map<string, number>();
   const noteIds = new Set<string>();
@@ -58,8 +65,6 @@ export type TranscriptOrdSortKey = {
   /** Position within the tier. */
   index: number;
 };
-
-export const UNORDERED = Number.MAX_SAFE_INTEGER;
 
 /** A call's row sits at its assistant row when drawn while running, otherwise at its result. */
 export function callOrd(part: ToolPartView, order: TranscriptOrder): number {
@@ -157,7 +162,7 @@ export function transcriptItemOrd(
   let first: number | undefined;
   for (const id of transcriptRowMessageIds(item)) {
     const ord = ordById.get(id);
-    if (ord !== undefined && ord > 0 && (first === undefined || ord < first)) first = ord;
+    if (ord !== undefined && ord > 0 && ord !== UNORDERED && (first === undefined || ord < first)) first = ord;
   }
   return first;
 }

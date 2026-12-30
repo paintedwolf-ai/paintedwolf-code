@@ -5,7 +5,7 @@ import {
   runsByIdMap,
 } from "../../workflow/workflow-run-stack.ts";
 import { messagesToTranscriptItems } from "../transcript/projection/transcript-items.ts";
-import { buildTranscriptOrder, sortItemsInOrder, transcriptItemOrdKey } from "../transcript/projection/transcript-item-order.ts";
+import { buildTranscriptOrder, messageOrd, sortItemsInOrder, transcriptItemOrdKey } from "../transcript/projection/transcript-item-order.ts";
 import { type RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import {
   checkpointToolCallId,
@@ -270,9 +270,7 @@ export function buildChatTranscriptBlocks(
     runsByIdMap(runs),
     resolveLeafRun(activeRun, runs),
   );
-  const ordered = [...messages].sort(
-    (a, b) => (a.ord ?? Number.MAX_SAFE_INTEGER) - (b.ord ?? Number.MAX_SAFE_INTEGER),
-  );
+  const ordered = [...messages].sort((a, b) => messageOrd(a) - messageOrd(b));
   return buildSpanBlocks(ordered, runMap, options);
 }
 
