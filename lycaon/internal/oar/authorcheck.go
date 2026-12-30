@@ -103,6 +103,37 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		return nil, fmt.Errorf("conformance runner: %w", err)
 	}
 
+	fixtures, err := loadRuleCheckFixtures(fixtureFiles)
+	if err != nil {
+		return nil, err
+	}
+
+	admitted, unselected, out, err := loadRuleCheckAdmitted(loader, opts, ruleDirs)
+	if err != nil {
+		return nil, err
+	}
+
+	// Standalone fixture mode: no rules were admitted (only .json fixtures were
+	// passed), so run the generic fixture corpus as-is.
+	if len(admitted) == 0 && len(ruleDirs) == 0 && opts.EffectiveCatalog == nil {
+		return runStandaloneFixtures(ctx, runner, fixtures), nil
+	}
+
+	fixturesByRule, bindErrors, err := bindRuleCheckFixtures(admitted, unselected, fixtures)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, bindErrors...)
+
+	for _, item := range admitted {
+		out = append(out, checkAdmittedRule(ctx, runner, item, fixturesByRule[item.rule]))
+	}
+
+	sortRuleCheckResults(out)
+	return out, nil
+}
+
+func loadRuleCheckFixtures(fixtureFiles []fixtureFileRef) ([]fixtureEntry, error) {
 	var fixtures []fixtureEntry
 	var rawFixtures []ConformanceFixture
 	for _, ref := range fixtureFiles {
@@ -118,80 +149,85 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 	if err := ValidateUniqueFixtureIDs(rawFixtures); err != nil {
 		return nil, err
 	}
+	return fixtures, nil
+}
 
+func loadRuleCheckAdmitted(loader *Loader, opts RuleCheckOptions, ruleDirs []ruleCheckDir) ([]admittedRule, []*Rule, []RuleCheckResult, error) {
 	var out []RuleCheckResult
 	var admitted []admittedRule
 	var unselected []*Rule
 	if opts.EffectiveCatalog != nil {
 		rs, err := loader.LoadEffectivePolicyWithCatalog(opts.EffectiveCatalog)
 		if err != nil {
-			return nil, fmt.Errorf("load effective policy: %w", err)
+			return nil, nil, nil, fmt.Errorf("load effective policy: %w", err)
 		}
 		for _, rule := range rs.All() {
 			admitted = append(admitted, admittedRule{rule: rule, fallback: rule.Source})
 		}
-	} else {
-		for _, dir := range ruleDirs {
-			rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
-			if err != nil {
-				out = append(out, loadErrorResults(dir, err)...)
+		return admitted, unselected, out, nil
+	}
+	for _, dir := range ruleDirs {
+		rs, err := loader.LoadDir(extpacks.OnDisk(dir.dir))
+		if err != nil {
+			out = append(out, loadErrorResults(dir, err)...)
+			continue
+		}
+		matchedFiles := make(map[string]bool, len(dir.files))
+		for _, rule := range rs.All() {
+			cleanSource := filepath.Clean(rule.Source)
+			if len(dir.files) > 0 && !dir.files[cleanSource] {
+				unselected = append(unselected, rule)
 				continue
 			}
-			matchedFiles := make(map[string]bool, len(dir.files))
-			for _, rule := range rs.All() {
-				cleanSource := filepath.Clean(rule.Source)
-				if len(dir.files) > 0 && !dir.files[cleanSource] {
-					unselected = append(unselected, rule)
-					continue
+			matchedFiles[cleanSource] = true
+			admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
+		}
+		if len(dir.files) > 0 {
+			missing := make([]string, 0)
+			for file := range dir.files {
+				if !matchedFiles[file] {
+					missing = append(missing, file)
 				}
-				matchedFiles[cleanSource] = true
-				admitted = append(admitted, admittedRule{rule: rule, fallback: dir.label})
 			}
-			if len(dir.files) > 0 {
-				missing := make([]string, 0)
-				for file := range dir.files {
-					if !matchedFiles[file] {
-						missing = append(missing, file)
-					}
-				}
-				sort.Strings(missing)
-				for _, file := range missing {
-					out = append(out, RuleCheckResult{
-						Path:   file,
-						Code:   RuleCheckLoadError,
-						Detail: "named rule file produced no rule",
-					})
-				}
+			sort.Strings(missing)
+			for _, file := range missing {
+				out = append(out, RuleCheckResult{
+					Path:   file,
+					Code:   RuleCheckLoadError,
+					Detail: "named rule file produced no rule",
+				})
 			}
 		}
 	}
+	return admitted, unselected, out, nil
+}
 
-	// Standalone fixture mode: no rules were admitted (only .json fixtures were
-	// passed), so run the generic fixture corpus as-is.
-	if len(admitted) == 0 && len(ruleDirs) == 0 && opts.EffectiveCatalog == nil {
-		for _, entry := range fixtures {
-			res := RuleCheckResult{
-				RuleID:    fixtureRuleID(entry.fx),
-				Path:      fixtureName(entry.fx),
-				Scenarios: 1,
-			}
-			if err := runner.RunFixture(ctx, entry.fx); err != nil {
-				res.Code = RuleCheckScenarioMismatch
-				res.Detail = err.Error()
-			}
-			out = append(out, res)
+func runStandaloneFixtures(ctx context.Context, runner *ConformanceRunner, fixtures []fixtureEntry) []RuleCheckResult {
+	out := make([]RuleCheckResult, 0, len(fixtures))
+	for _, entry := range fixtures {
+		res := RuleCheckResult{
+			RuleID:    fixtureRuleID(entry.fx),
+			Path:      fixtureName(entry.fx),
+			Scenarios: 1,
 		}
-		sortRuleCheckResults(out)
-		return out, nil
+		if err := runner.RunFixture(ctx, entry.fx); err != nil {
+			res.Code = RuleCheckScenarioMismatch
+			res.Detail = err.Error()
+		}
+		out = append(out, res)
 	}
+	sortRuleCheckResults(out)
+	return out
+}
 
+func bindRuleCheckFixtures(admitted []admittedRule, unselected []*Rule, fixtures []fixtureEntry) (map[*Rule][]ConformanceFixture, []RuleCheckResult, error) {
 	admittedRules := make([]*Rule, 0, len(admitted))
 	for _, item := range admitted {
 		admittedRules = append(admittedRules, item.rule)
 	}
 	idx, err := NewAdmittedRuleIndex(admittedRules)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var corpusIdx *AdmittedRuleIndex
 	if len(unselected) > 0 {
@@ -200,18 +236,19 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		allRules = append(allRules, unselected...)
 		corpusIdx, err = NewAdmittedRuleIndex(allRules)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
 	fixturesByRule := map[*Rule][]ConformanceFixture{}
+	var bindErrors []RuleCheckResult
 	for _, entry := range fixtures {
 		bound, rules, bindErr := idx.BindFixture(entry.fx)
 		if bindErr != nil {
 			if !entry.explicit && corpusIdx != nil && fixtureTargetsUnselectedSibling(entry.fx, idx, corpusIdx) {
 				continue
 			}
-			out = append(out, RuleCheckResult{
+			bindErrors = append(bindErrors, RuleCheckResult{
 				RuleID:    fixtureRuleID(entry.fx),
 				Path:      fixtureName(entry.fx),
 				Code:      RuleCheckScenarioMismatch,
@@ -222,41 +259,38 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 		}
 		fixturesByRule[rules[0]] = append(fixturesByRule[rules[0]], bound)
 	}
+	return fixturesByRule, bindErrors, nil
+}
 
-	for _, item := range admitted {
-		rule := item.rule
-		res := RuleCheckResult{RuleID: rule.ID, Path: ruleSourcePath(rule, item.fallback)}
-		// A literal outside a fact's declared values never matches, so the
-		// rule would load and silently never fire.
-		if err := ValidateConditionFactValues(rule.When, nil); err != nil {
-			res.Code = RuleCheckConditionInvalid
-			res.Detail = err.Error()
-			out = append(out, res)
-			continue
-		}
-		for _, fx := range fixturesByRule[rule] {
-			res.Scenarios++
-			if err := runner.RunFixture(ctx, fx); err != nil {
-				res.Code = RuleCheckScenarioMismatch
-				res.Detail = fmt.Sprintf("%s: %v", fixtureName(fx), err)
-				break
-			}
-		}
-		// Scenarios are the copy contract: render this Code with
-		// these vars and it says these things.
-		if res.Code == "" {
-			rendered, mismatch := checkRenderScenarios(rule)
-			res.Scenarios += rendered
-			if mismatch != "" {
-				res.Code = RuleCheckScenarioMismatch
-				res.Detail = mismatch
-			}
-		}
-		out = append(out, res)
+func checkAdmittedRule(ctx context.Context, runner *ConformanceRunner, item admittedRule, fixtures []ConformanceFixture) RuleCheckResult {
+	rule := item.rule
+	res := RuleCheckResult{RuleID: rule.ID, Path: ruleSourcePath(rule, item.fallback)}
+	// A literal outside a fact's declared values never matches, so the
+	// rule would load and silently never fire.
+	if err := ValidateConditionFactValues(rule.When, nil); err != nil {
+		res.Code = RuleCheckConditionInvalid
+		res.Detail = err.Error()
+		return res
 	}
-
-	sortRuleCheckResults(out)
-	return out, nil
+	for _, fx := range fixtures {
+		res.Scenarios++
+		if err := runner.RunFixture(ctx, fx); err != nil {
+			res.Code = RuleCheckScenarioMismatch
+			res.Detail = fmt.Sprintf("%s: %v", fixtureName(fx), err)
+			break
+		}
+	}
+	// Scenarios are the copy contract: render this Code with
+	// these vars and it says these things.
+	if res.Code == "" {
+		rendered, mismatch := checkRenderScenarios(rule)
+		res.Scenarios += rendered
+		if mismatch != "" {
+			res.Code = RuleCheckScenarioMismatch
+			res.Detail = mismatch
+		}
+	}
+	return res
 }
 
 func sortRuleCheckResults(out []RuleCheckResult) {
