@@ -8,6 +8,45 @@ import (
 )
 
 func TestProjectDisableCapabilityMatchesEveryInventoryFloor(t *testing.T) {
+	// Independent table pinning the expected project-disable capability for each scope class.
+	explicitCases := []struct {
+		name           string
+		kind           string
+		deviceResolved bool
+		wantAllowed    bool
+	}{
+		{"shared guidance unresolved", "guidance", false, true},
+		{"shared guidance resolved", "guidance", true, true},
+		{"shared workflows unresolved", WorkflowsKindRoot, false, true},
+		{"shared workflows resolved", WorkflowsKindRoot, true, true},
+		{"additive policy unresolved", "policy", false, true},
+		{"additive policy resolved", "policy", true, false},
+		{"device-only detection packs unresolved", DetectionPackKindRoot, false, false},
+		{"device-only detection packs resolved", DetectionPackKindRoot, true, false},
+		{"unknown kind unresolved", "unknown/future-kind", false, false},
+		{"unknown kind resolved", "unknown/future-kind", true, false},
+	}
+	for _, tc := range explicitCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ProjectDisableAllowed(tc.kind, tc.deviceResolved); got != tc.wantAllowed {
+				t.Fatalf("ProjectDisableAllowed(%q, %t) = %t, want %t", tc.kind, tc.deviceResolved, got, tc.wantAllowed)
+			}
+			id := tc.kind + "/fixture"
+			contributions := map[string][]UnitContribution{}
+			if tc.deviceResolved {
+				contributions[id] = []UnitContribution{{PackID: "fixture/pack"}}
+			}
+			desired := DesiredState{Disabled: []string{id}}
+			provenance := DesiredProvenance{Disabled: map[string]DesiredOrigin{id: OriginProject}}
+			filtered, diagnostics := filterAdditiveDesired(desired, provenance, contributions, map[string]string{id: tc.kind})
+			if (len(filtered.Disabled) == 1) != tc.wantAllowed || (len(diagnostics) == 0) != tc.wantAllowed {
+				t.Fatalf("filterAdditiveDesired(%q, device_resolved=%t): wantAllowed=%t filtered=%v diagnostics=%v",
+					tc.kind, tc.deviceResolved, tc.wantAllowed, filtered.Disabled, diagnostics)
+			}
+		})
+	}
+
+	// Exhaustive propagation across every inventoried kind root plus unknown.
 	for _, kind := range append(UnitKindRoots(), "unknown/future-kind") {
 		for _, deviceResolved := range []bool{false, true} {
 			id := kind + "/fixture"
