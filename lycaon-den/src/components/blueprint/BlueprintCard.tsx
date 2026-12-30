@@ -55,6 +55,24 @@ export function BlueprintCard(props: Props) {
     setReviseText("");
   });
 
+  // A refresh can replace the text without changing the transcript revision.
+  // Record it only after an expanded render, so folding it later remains safe.
+  const [shownContent, setShownContent] = createSignal<string | null>(null);
+  createEffect(
+    () => ({
+      content: props.view.showActions && !props.loading ? props.content : null,
+      open: expanded(),
+    }),
+    ({ content, open }) => {
+      if (content === null || content === shownContent()) return;
+      if (open) setShownContent(content);
+      else setExpanded(true);
+    },
+  );
+  const canApprove = () =>
+    props.view.canApprove && !props.loading && props.onApprove &&
+    props.content !== null && props.content === shownContent();
+
   const submitRevision = () => {
     const text = reviseText().trim();
     if (!text) return;
@@ -219,8 +237,10 @@ export function BlueprintCard(props: Props) {
               <DenButton
                 variant="primary"
                 data-testid="blueprint-approve"
-                disabled={!props.view.canApprove || props.loading || !props.onApprove}
-                onClick={() => props.onApprove?.()}
+                disabled={!canApprove()}
+                onClick={() => {
+                  if (canApprove()) props.onApprove?.();
+                }}
               >
                 {BLUEPRINT_CARD_COPY.approve}
               </DenButton>
