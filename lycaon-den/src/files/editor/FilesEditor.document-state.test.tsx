@@ -417,7 +417,7 @@ describe("bars above the editor", () => {
     expect(saveAs).toHaveBeenCalledOnce();
   });
 
-  it("renders read-only worker banner and omits replace/version controls for worker files", () => {
+  it("renders read-only worker banner and omits replace/version controls for worker files", async () => {
     const key = openFilesBuffer(PROJECT, {
       rootId: "r1",
       rootLabel: "repo",
@@ -463,7 +463,17 @@ describe("bars above the editor", () => {
     fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
     expect(onOpenCurrent).toHaveBeenCalledOnce();
     // Clicking the toolbar copy button exercises worker Copy path in FilesEditorChrome.
-    const copyBtn = screen.queryByTestId("files-editor-copy-toolbar");
-    if (copyBtn) fireEvent.click(copyBtn);
+    const writeText = vi.fn(async () => undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      expect(screen.queryByTestId("file-version-trigger")).toBeNull();
+      expect(document.querySelectorAll("[data-state-action]")).toHaveLength(0);
+      const copyBtn = screen.getByTestId("files-editor-copy-toolbar");
+      fireEvent.click(copyBtn);
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
   });
 });
