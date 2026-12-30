@@ -103,8 +103,7 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 
 func advisedWaitArgs(t *testing.T, workerName, jobID string) map[string]any {
 	t.Helper()
-	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
-	testutil.FailErr(t, "load coordinator profile", err)
+	reader := declaredRequestReader(t)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	advice, err := engine.Render(t.Context(), "partials/coordinator-needs-decision-resume.md", reader.Facts())
 	testutil.FailErr(t, "render decision guidance", err)
