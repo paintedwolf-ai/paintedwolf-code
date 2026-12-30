@@ -449,7 +449,6 @@ func ExternalCustody(ev Ledger, paths []string) ExternalContent {
 			}
 			i = j
 		}
-		}
 	}
 	return out
 }

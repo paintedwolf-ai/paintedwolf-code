@@ -165,7 +165,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		defer release()
 		frozenSource, err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths)
 		if err != nil {
-			return err
+			return result, err
 		}
 		source = frozenSource
 	}
