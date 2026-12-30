@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -272,18 +271,12 @@ func (o *ProjectRulesOverlay) loadProjectRulesFromDir(projectDir string) (Projec
 		if err != nil {
 			return ProjectRules{}, fmt.Errorf("%s: %w", path, err)
 		}
-		valid := cfg.Rules[:0]
 		for i, rule := range cfg.Rules {
 			if err := validateProjectRule(o.registry, rule); err != nil {
-				if !errors.Is(err, conditions.ErrUnknownPosture) {
-					return ProjectRules{}, fmt.Errorf("%s rule %d: %w", path, i+1, err)
-				}
-				slog.Warn("Rejected project rule", "file", path, "rule", i+1, "error", err)
-				continue
+				return ProjectRules{}, fmt.Errorf("%s rule %d (%s): %w", path, i+1, rule.Code, err)
 			}
-			valid = append(valid, rule)
 		}
-		merged = mergeProjectRuleDefinitions(merged, valid)
+		merged = mergeProjectRuleDefinitions(merged, cfg.Rules)
 	}
 	return ProjectRules{Rules: merged}, nil
 }

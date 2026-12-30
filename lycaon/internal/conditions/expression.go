@@ -1,8 +1,8 @@
 package conditions
 
 import (
-	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/boolexpr"
 	"github.com/lycaon/lycaon/internal/session/posture"
@@ -10,14 +10,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ErrUnknownPosture distinguishes a misspelled posture from an unregistered predicate.
-var ErrUnknownPosture = fmt.Errorf("%w: unknown posture", ErrUnknownCondition)
-
 // CheckPostureArgument checks both supported spellings of a posture comparison.
 func CheckPostureArgument(name string) error {
 	for _, prefix := range []string{"posture_is:", "posture_is_"} {
 		if arg, ok := strings.CutPrefix(name, prefix); ok && !posture.Valid(api.SessionPosture(arg)) {
-			return fmt.Errorf("%w %q", ErrUnknownPosture, arg)
+			return fmt.Errorf("%w: posture %q, expected one of %v", ErrUnknownCondition, arg, api.AllSessionPostureValues())
 		}
 	}
 	return nil
@@ -29,19 +26,10 @@ func (r *ConditionRegistry) ParseExpression(expr string) (boolexpr.Node, error) 
 	if err != nil {
 		return nil, err
 	}
-	// An unknown posture can invalidate one project rule. It must not
-	// conceal a different condition error that invalidates the file.
-	var postures error
 	for _, name := range boolexpr.CollectIdents(node) {
 		if err := r.Resolve(name); err != nil {
-			if !errors.Is(err, ErrUnknownPosture) {
-				return nil, err
-			}
-			postures = errors.Join(postures, err)
+			return nil, err
 		}
-	}
-	if postures != nil {
-		return nil, postures
 	}
 	return node, nil
 }

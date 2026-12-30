@@ -272,7 +272,7 @@ func writeProjectRule(t *testing.T, rootDir, message string) {
 	}
 }
 
-func TestProjectPostureRefusalPreservesSiblingRulesAndReloads(t *testing.T) {
+func TestProjectPostureErrorsBlockCachedRulesUntilCorrected(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
 	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
@@ -285,26 +285,24 @@ func TestProjectPostureRefusalPreservesSiblingRulesAndReloads(t *testing.T) {
 		data := "rules:\n  - when: " + expr + "\n    code: FIRST\n  - when: tool_is_write\n    code: " + projectDeclaredCode + "\n"
 		testutil.FailErr(t, "write project rules", os.WriteFile(filepath.Join(root, "site.yaml"), []byte(data), 0o644))
 	}
-	check := func(tool string, allow bool, code policycode.Code) {
-		t.Helper()
-		out, err := overlay.Evaluate(reg, rules.EvalContext{EvalContext: conditions.EvalContext{
-			SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: tool, ProjectDir: dir,
-		}})
-		testutil.FailErr(t, "evaluate rules", err)
-		if out.Allowed != allow || out.Code != code {
-			t.Fatalf("%s: got %+v, want allowed=%v code=%v", tool, out, allow, code)
-		}
-	}
+	eval := rules.EvalContext{EvalContext: conditions.EvalContext{
+		SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir,
+	}}
+	write("posture_is:spec")
+	testutil.FailErr(t, "warm project rules", overlay.WarmOverlays([]string{dir}))
 	for _, expr := range []string{"not posture_is:spce", "not posture_is_spce"} {
 		write(expr)
-		testutil.FailErr(t, "load valid siblings", overlay.WarmOverlays([]string{dir}))
-		check("write", false, declared)
-		check("read_path", true, policycode.Code{})
-		write("not posture_is:spec")
-		check("read_path", false, policycode.ApprovalRuleDenied)
-	}
-	write("posture_is:spce or unknown_condition")
-	if err := overlay.WarmOverlays([]string{dir}); !conditions.IsUnknownCondition(err) || errors.Is(err, conditions.ErrUnknownPosture) {
-		t.Fatalf("unrelated unknown predicate must still block loading: %v", err)
+		if err := overlay.WarmOverlays([]string{dir}); !conditions.IsUnknownCondition(err) {
+			t.Fatalf("loading %s returned %v, want unknown condition", expr, err)
+		}
+		if out, err := overlay.Evaluate(reg, eval); out != nil || !conditions.IsUnknownCondition(err) {
+			t.Fatalf("invalid configuration yielded %+v, %v", out, err)
+		}
+		write("posture_is:spec")
+		out, err := overlay.Evaluate(reg, eval)
+		testutil.FailErr(t, "reload corrected rules", err)
+		if out.Allowed || out.Code != declared {
+			t.Fatalf("corrected configuration yielded %+v, want project denial", out)
+		}
 	}
 }
