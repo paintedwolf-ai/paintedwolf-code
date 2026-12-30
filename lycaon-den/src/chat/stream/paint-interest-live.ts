@@ -1,4 +1,4 @@
-import { createEffect, createMemo, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { hasPromptInFlight } from "../session/session-activity.ts";
@@ -27,24 +27,38 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
     () => paintedLiveTargets(opts),
     { equals: samePaintedLiveTargets },
   );
+  const [reconnectAttempt, setReconnectAttempt] = createSignal(0);
 
   createEffect(() => {
     const client = opts.client();
     if (!client) return;
     const currentTargets = targets();
-    if (currentTargets.length) return { client, targets: currentTargets };
+    const attempt = reconnectAttempt();
+    if (currentTargets.length) return { client, targets: currentTargets, attempt };
   }, request => untrack(() => {
     if (!request) return;
     const ac = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRetry = () => {
+      if (ac.signal.aborted || retryTimer !== undefined) return;
+      const delayMs = Math.min(2_000, 100 * 2 ** Math.min(request.attempt, 4));
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (!ac.signal.aborted) setReconnectAttempt((n) => n + 1);
+      }, delayMs);
+    };
     for (const target of request.targets) {
       void followSessionLiveStream({
         client: request.client,
         appStore: opts.appStore,
         target,
         signal: ac.signal,
-      }).catch(() => undefined);
+      }).catch(() => scheduleRetry());
     }
-    return () => ac.abort();
+    return () => {
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      ac.abort();
+    };
   }, false));
 }
 
