@@ -91,3 +91,25 @@ func TestDisplayRootsFollowTheSessionsWorkingRoots(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundWorktreeReadFailurePreservesTheBinding(t *testing.T) {
+	sess := &api.Session{ID: "chat", ProjectID: "project"}
+	row := &store.WorktreeBinding{SessionID: sess.ID, WorktreeID: "checkout", WorktreePath: t.TempDir(), Toplevel: t.TempDir()}
+	svc := New(fakeScopeStore{
+		sessions: map[string]*api.Session{sess.ID: sess},
+		bindings: map[string]*store.WorktreeBinding{sess.ID: row},
+	})
+	svc.SetProjects(fakeProjects{sess.ProjectID: {ID: sess.ProjectID}})
+	for _, check := range []func() error{
+		func() error { return svc.CheckReady(t.Context(), sess.ID) },
+		func() error { _, err := svc.Roots(t.Context(), sess); return err },
+	} {
+		if err := check(); err == nil || errors.Is(err, ErrWorktreeStale) {
+			t.Fatalf("unreadable repository classified as a stale checkout: %v", err)
+		}
+	}
+	row.WorktreePath = filepath.Join(row.WorktreePath, "removed")
+	if err := svc.CheckReady(t.Context(), sess.ID); !errors.Is(err, ErrWorktreeStale) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing checkout: %v", err)
+	}
+}

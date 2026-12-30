@@ -103,7 +103,7 @@ func (m *Service) CheckReady(ctx context.Context, sessionID string) error {
 	if !bound {
 		return nil
 	}
-	return checkWorktree(ctx, git.NewManager(), b)
+	return CheckWorktree(ctx, git.NewManager(), b)
 }
 
 func (m *Service) project(ctx context.Context, projectID string) *project.Project {
@@ -140,7 +140,7 @@ func (m *Service) checkedWorktreeRoots(ctx context.Context, sess *api.Session, r
 	if !bound {
 		return refs, nil
 	}
-	if err := checkWorktree(ctx, git.NewManager(), binding); err != nil {
+	if err := CheckWorktree(ctx, git.NewManager(), binding); err != nil {
 		return nil, err
 	}
 	return project.SubstituteWorktreeRoots(refs, binding), nil

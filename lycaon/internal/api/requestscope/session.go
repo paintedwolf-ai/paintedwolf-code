@@ -113,8 +113,8 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 			Branch:       row.Branch,
 			BaseBranch:   row.BaseBranch,
 		}
-		if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
-			return SessionProject{}, sessionscope.ErrWorktreeStale
+		if err := sessionscope.CheckWorktree(ctx, git.NewManager(), binding); err != nil {
+			return SessionProject{}, err
 		}
 		roots = project.SubstituteWorktreeRoots(roots, binding)
 		scope.Project = project.WithWorktree(p, binding)
@@ -165,8 +165,8 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 				Branch:       row.Branch,
 				BaseBranch:   row.BaseBranch,
 			}
-			if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
-				return SessionProject{}, sessionscope.ErrWorktreeStale
+			if err := sessionscope.CheckWorktree(ctx, git.NewManager(), binding); err != nil {
+				return SessionProject{}, err
 			}
 			roots = project.SubstituteWorktreeRoots(roots, binding)
 			curProject = project.WithWorktree(curProject, binding)

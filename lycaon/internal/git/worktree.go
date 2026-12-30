@@ -171,13 +171,16 @@ func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch s
 
 func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch string) error {
 	if strings.TrimSpace(path) == "" {
-		return fmt.Errorf("worktree path must be absolute")
+		return fmt.Errorf("%w: worktree path must be absolute", ErrWorktreeMismatch)
 	}
 	path = filepath.Clean(path)
 	if path == "." || !filepath.IsAbs(path) {
-		return fmt.Errorf("worktree path must be absolute")
+		return fmt.Errorf("%w: worktree path must be absolute", ErrWorktreeMismatch)
 	}
 	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: worktree path: %w", ErrWorktreeMismatch, err)
+	}
 	if err != nil {
 		return fmt.Errorf("worktree path: %w", err)
 	}
@@ -197,13 +200,22 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 	if err != nil {
 		return err
 	}
+	var unread error
 	for _, entry := range entries {
 		entryPath, resolveErr := filepath.EvalSymlinks(entry.Path)
+		if errors.Is(resolveErr, os.ErrNotExist) {
+			continue
+		}
 		if resolveErr != nil {
+			unread = resolveErr
 			continue
 		}
 		entryPath, absErr := filepath.Abs(entryPath)
-		if absErr != nil || filepath.Clean(entryPath) != path {
+		if absErr != nil {
+			unread = absErr
+			continue
+		}
+		if filepath.Clean(entryPath) != path {
 			continue
 		}
 		if strings.TrimSpace(branch) != "" && entry.Branch != branch {
@@ -217,6 +229,9 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, current, branch)
 		}
 		return nil
+	}
+	if unread != nil {
+		return unread
 	}
 	return fmt.Errorf("%w: worktree is not registered: %s", ErrWorktreeMismatch, path)
 }
