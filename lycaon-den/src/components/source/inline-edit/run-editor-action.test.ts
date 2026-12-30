@@ -118,6 +118,7 @@ describe("runSelectionVerbAction revision refusal", () => {
       projectId: "proj-no-rev",
       sessionId: "sess-1",
       rootId: "root-1",
+      checkoutTarget: "project",
       path: "src/example.ts",
       bufferKey: "root-1:src/example.ts",
       documentId: null,

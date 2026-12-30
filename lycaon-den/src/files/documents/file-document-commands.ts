@@ -17,6 +17,7 @@ import {
   UNKNOWN_CHECKOUT_WRITE_ERROR,
   workspaceRootCheckout,
 } from "../source/files-checkout-scope.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferEditorDocument, discardFilesBufferDraft, markFilesBufferLoading, setFilesBufferEol } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
@@ -166,7 +167,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
 
   const makeBufferEditable = (buffer: FileBuffer) => {
     const c = client();
-    if (!c || isWorkerFileBuffer(buffer) || !buffer.baseSha256 || !buffer.rootId) return;
+    if (!c || isWorkerFileBuffer(buffer) || isOutsideRoot(projectId(), buffer.rootId) || !buffer.baseSha256 || !buffer.rootId) return;
     const change = beginEditorStateChange();
     setSaveError(null);
     const worktreeId = bufferCheckoutWorktreeId(projectId(), buffer, activeProjectWorktreeIds(projectId()));

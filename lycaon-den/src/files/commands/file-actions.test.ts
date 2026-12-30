@@ -68,8 +68,30 @@ describe("file actions", () => {
       content: "x\n",
       encoding: "utf-8",
       baseSha256: "old",
+      checkout: { checkoutTarget: "project" },
     });
     expect(res).toEqual({ ok: false, conflict: true });
+  });
+
+  it("forwards the required checkout target to replaceProjectSource without root lookup", async () => {
+    resetProjectFilesForTests();
+    const replaceProjectSource = vi.fn().mockResolvedValue({ sha256: "next-sha", size_bytes: 4 });
+    const client = stubClient({ replaceProjectSource });
+    const res = await writeFileContent(client, "p-unregistered", {
+      rootId: "r-unregistered",
+      path: "a.ts",
+      content: "next",
+      encoding: "utf-8",
+      baseSha256: "old",
+      checkout: { worktreeId: "wt-explicit" },
+    }, "sess-1");
+    expect(res).toEqual({ ok: true, sha256: "next-sha" });
+    expect(replaceProjectSource).toHaveBeenCalledWith(
+      "p-unregistered",
+      expect.objectContaining({ path: "a.ts", root_id: "r-unregistered", content: "next", base_sha256: "old" }),
+      "sess-1",
+      { worktreeId: "wt-explicit" },
+    );
   });
 
   it("maps a 404 restoring a version to conflict, same as a 409", async () => {

@@ -30,6 +30,14 @@ vi.mock("../../components/source/editor/codemirror-theme.ts", async (importOrigi
 });
 
 import { createFilesEditorActions } from "./files-editor-actions.ts";
+import { filesContextMenuItems, type FilesContextMenuActions } from "../commands/project-files-context-menu.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
+import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
+import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
+import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
+import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
+import { bindFilesCommands } from "../commands/files-command-bindings.ts";
+import { createAppStore } from "../../store/app-state.ts";
 import {
   completeFilesEditorAttach,
   destroyFilesEditor,
@@ -44,6 +52,9 @@ afterEach(() => {
   disposers.splice(0).forEach((dispose) => dispose());
   resetFilesEditorHostForTests();
   resetProjectFilesForTests();
+  resetDispatcherForTests();
+  resetContributionStoreForTest();
+  clearOutsideRoot("proj-editor-actions");
   vi.clearAllMocks();
 });
 
@@ -69,6 +80,7 @@ function makeBuffer(key: string, path: string): FileBuffer {
 
 function setupActionsFixture(opts?: { attachView?: boolean }) {
   const f = filesControllerFixture("proj-editor-actions");
+  publishProjectFolders(f.projectId, "root");
   const [currentProjectId, setCurrentProjectId] = createSignal(f.projectId);
   const bufA = makeBuffer("root:src/a.ts", "src/a.ts");
   const bufB = makeBuffer("root:src/b.ts", "src/b.ts");
@@ -76,6 +88,7 @@ function setupActionsFixture(opts?: { attachView?: boolean }) {
   const copyAbsolutePathRef = vi.fn();
   const copyRelativePathRef = vi.fn();
   const runGoToDefinition = vi.fn();
+  const setSaveError = vi.fn();
 
   const hostA = document.createElement("div");
   document.body.appendChild(hostA);
@@ -118,7 +131,7 @@ function setupActionsFixture(opts?: { attachView?: boolean }) {
       versionForBuffer: () => null,
       editorPaneEl: () => hostA,
       ensureCleanDiskForEditorAction: async () => "proceed",
-      setSaveError: vi.fn(),
+      setSaveError,
       copyAbsolutePathRef,
       copyRelativePathRef,
       runGoToDefinition,
@@ -146,6 +159,8 @@ function setupActionsFixture(opts?: { attachView?: boolean }) {
     copyAbsolutePathRef,
     copyRelativePathRef,
     runGoToDefinition,
+    setSaveError,
+    client: f.client,
   };
 }
 
@@ -255,7 +270,7 @@ describe("editor context menu origin lifetime", () => {
 
     // 1. Live invocations trigger each callback's own observable effect.
     menuActions.editorAddSelectionToChat!();
-    menuActions.editorSymbol!.rename();
+    menuActions.editorSymbol!.rename!();
     menuActions.editorSelectionVerb!("explain");
     menuActions.editorEmphasizeScope!();
     menuActions.editorSecret!.markSelection!();
@@ -274,7 +289,7 @@ describe("editor context menu origin lifetime", () => {
     flush();
 
     menuActions.editorAddSelectionToChat!();
-    menuActions.editorSymbol!.rename();
+    menuActions.editorSymbol!.rename!();
     menuActions.editorSelectionVerb!("explain");
     menuActions.editorEmphasizeScope!();
     menuActions.editorSecret!.markSelection!();
@@ -298,7 +313,7 @@ describe("editor context menu origin lifetime", () => {
     menuActions2.editorCopyRelativePath!();
     menuActions2.editorSymbol!.goToDefinition();
     menuActions2.editorAddSelectionToChat!();
-    menuActions2.editorSymbol!.rename();
+    menuActions2.editorSymbol!.rename!();
     menuActions2.editorSelectionVerb!("explain");
     menuActions2.editorEmphasizeScope!();
     menuActions2.editorSecret!.markSelection!();
@@ -353,5 +368,152 @@ describe("editor context menu origin lifetime", () => {
     await vi.waitFor(() =>
       expect(mockEmphasizeScopePreview).toHaveBeenCalledExactlyOnceWith(liveFixture.viewA, 1, 1),
     );
+  });
+});
+
+describe("outside tab editor actions", () => {
+  it("omits selection actions, inline edit, and rename on outside tabs while keeping normal tabs complete", () => {
+    seedStockFrame();
+    const f = setupActionsFixture();
+    const outsideBuf = {
+      ...makeBuffer("outside:tmp/notes.ts", "tmp/notes.ts"),
+      rootId: "outside-root",
+      rootLabel: "Outside project",
+      fileId: "file-outside-1",
+    } as unknown as FileBuffer;
+    recordOutsideRoot(f.projectId, "outside-root");
+
+    const editableEl = document.createElement("div");
+    editableEl.setAttribute("contenteditable", "true");
+    document.body.appendChild(editableEl);
+    disposers.push(() => editableEl.remove());
+
+    const baseMenuActions = {
+      openFile: vi.fn(),
+      openInNewWindow: vi.fn(),
+      newFile: vi.fn(),
+      newFolder: vi.fn(),
+      rename: vi.fn(),
+      moveTo: vi.fn(),
+      duplicate: vi.fn(),
+      moveToTrash: vi.fn(),
+      copyPath: vi.fn(),
+      copyRelativePath: vi.fn(),
+      addToChat: vi.fn(),
+      openTab: vi.fn(),
+      closeTab: vi.fn(),
+      closeOtherTabs: vi.fn(),
+      closeTabsToRight: vi.fn(),
+      closeAllTabs: vi.fn(),
+      togglePinTab: vi.fn(),
+      renameTab: vi.fn(),
+      trashTab: vi.fn(),
+      copyTabPath: vi.fn(),
+      copyTabRelativePath: vi.fn(),
+      addTabToChat: vi.fn(),
+      copyPathLine: vi.fn(),
+      copyRelativePathLine: vi.fn(),
+      addPathLineToChat: vi.fn(),
+      revealInTree: vi.fn(),
+      tabRevealInTree: () => ({ onSelect: vi.fn() }),
+    } as unknown as FilesContextMenuActions;
+
+    const editorTarget = {
+      surface: "editor" as const,
+      hasSelection: true,
+      textEdit: {
+        kind: "editable" as const,
+        snapshot: { el: editableEl, start: 0, end: 5, range: null, readOnly: false },
+      },
+    };
+
+    // Normal tab offers selection actions, inline edit, and rename.
+    const normalMenuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+    expect(normalMenuActions.editorSelectionVerb).toBeTypeOf("function");
+    expect(normalMenuActions.editorSymbol.rename).toBeTypeOf("function");
+    const normalItems = filesContextMenuItems(editorTarget, { ...baseMenuActions, ...normalMenuActions })!;
+    expect(normalItems.find((i) => i.testId === "files-ctx-editor-rename")).toBeDefined();
+    expect(normalItems.find((i) => i.testId === "files-ctx-editor-inline-edit")).toBeDefined();
+    expect(normalItems.find((i) => i.testId === "files-ctx-editor-ask")).toBeDefined();
+
+    // Outside tab omits selection actions, inline edit, and rename, while keeping allowed actions.
+    f.setActive(outsideBuf);
+    flush();
+    const outsideMenuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+    expect(outsideMenuActions.editorSelectionVerb).toBeUndefined();
+    expect(outsideMenuActions.editorSymbol.rename).toBeUndefined();
+    const outsideItems = filesContextMenuItems(editorTarget, { ...baseMenuActions, ...outsideMenuActions })!;
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-rename")).toBeUndefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-inline-edit")).toBeUndefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-ask")).toBeUndefined();
+
+    // Still offered on outside tabs: copy, copy path, go to definition, secret actions, add selection to chat.
+    expect(outsideItems.find((i) => i.label === "Copy")).toBeDefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-copy-path")).toBeDefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-copy-relative-path")).toBeDefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-go-to-definition")).toBeDefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-mark-secret")).toBeDefined();
+    expect(outsideItems.find((i) => i.testId === "files-ctx-editor-add-to-chat")).toBeDefined();
+  });
+
+  it("does nothing on inline edit and rename shortcuts for an outside tab without requests or checkout errors", () => {
+    const f = setupActionsFixture();
+    const outsideBuf = {
+      ...makeBuffer("outside:tmp/notes.ts", "tmp/notes.ts"),
+      rootId: "outside-root",
+      rootLabel: "Outside project",
+      fileId: "file-outside-1",
+    } as unknown as FileBuffer;
+    recordOutsideRoot(f.projectId, "outside-root");
+    f.setActive(outsideBuf);
+    flush();
+
+    const getSourceSpy = vi.fn();
+    f.client.getProjectSource = getSourceSpy as never;
+
+    createRoot((dispose) => {
+      disposers.push(dispose);
+      bindFilesCommands({
+        scope: {
+          projectId: () => f.projectId,
+          client: () => f.client,
+          sourceSessionId: () => "session-1",
+          activeBuffer: () => outsideBuf,
+          state: () => ({ activeKey: outsideBuf.key, byKey: { [outsideBuf.key]: outsideBuf }, order: [outsideBuf.key] }) as unknown as ProjectFilesState,
+          aimedKey: () => outsideBuf.key,
+          versionForBuffer: () => null,
+          setSaveError: f.setSaveError,
+        },
+        appStore: createAppStore(),
+        tree: () => ({ startCreate: vi.fn(), collapseAll: vi.fn(), expandAll: vi.fn(), confirmChange: vi.fn(), revealPath: vi.fn() }),
+        createTargetDir: () => ({ rootId: "outside-root", dir: "." }),
+        showFilesTree: vi.fn(),
+        toggleFilesTree: vi.fn(),
+        onCloseTabIdle: vi.fn(),
+        treeReveal: { unavailable: () => null },
+        revealInTree: vi.fn(),
+        editorPaneEl: () => undefined,
+        readerHandles: new Map(),
+        tabs: { moveTab: vi.fn(), cycleTab: vi.fn(), restoreJumpEntry: vi.fn(), openFilesList: vi.fn(), reopenClosedTab: vi.fn() },
+        requestCloseTab: vi.fn(),
+        documents: { performSave: vi.fn(async () => true), toggleLineEndings: vi.fn() },
+        versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
+        restoration: { runSelectedVersionRestore: vi.fn(async () => {}), runFileRevert: vi.fn(async () => {}), runEditorHunkReject: vi.fn(async () => {}) },
+        editorActions: f.actions,
+        runSourceHistory: vi.fn(async () => {}),
+        runGoToDefinition: f.runGoToDefinition,
+      });
+    });
+    flush();
+
+    expect(f.actions.buildEditorActionContext()).toBeNull();
+    expect(invokeCommand("editor.inlineEdit")).toBe("ran");
+    expect(invokeCommand("editor.renameSymbol")).toBe("ran");
+
+    expect(mockBeginRenameCard).not.toHaveBeenCalled();
+    expect(mockResolveScopeForView).not.toHaveBeenCalled();
+    expect(mockRunSelectionVerbAction).not.toHaveBeenCalled();
+    expect(getSourceSpy).not.toHaveBeenCalled();
+    expect(f.setSaveError).not.toHaveBeenCalled();
   });
 });

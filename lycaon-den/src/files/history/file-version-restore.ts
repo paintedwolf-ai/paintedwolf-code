@@ -22,6 +22,7 @@ import {
 } from "../commands/file-mutations.ts";
 import { fileBasename } from "../review/review-model.ts";
 import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR, type CheckoutWriteTarget } from "../source/files-checkout-scope.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
@@ -57,11 +58,15 @@ export function versionRestoreOffered(
 }
 
 export function versionRestoreDisabledReason(args: {
+  projectId: string;
   buffer: FileBuffer;
   history: FileVersionHistory;
   version: FileVersionView;
   restoring: boolean;
 }): string | null {
+  if (isOutsideRoot(args.projectId, args.buffer.rootId)) {
+    return "Outside files cannot be restored from version history.";
+  }
   if (args.restoring) return "Restoring this version…";
   if (args.buffer.dirty) {
     return "Save or discard the current draft before restoring a version.";
@@ -90,6 +95,7 @@ export function versionRestoreDisabledReason(args: {
 
 /** Returns why a listed state cannot be restored. */
 export function listedRestoreDisabledReason(args: {
+  projectId: string;
   buffer: FileBuffer;
   history: FileVersionHistory;
   restoring: boolean;
@@ -97,6 +103,9 @@ export function listedRestoreDisabledReason(args: {
     | { kind: "version"; version: SourceFileVersion }
     | { kind: "commit"; entry: FileHistoryCommit };
 }): string | null {
+  if (isOutsideRoot(args.projectId, args.buffer.rootId)) {
+    return "Outside files cannot be restored from version history.";
+  }
   if (args.restoring) return "Restoring…";
   if (args.buffer.dirty) {
     return "Save or discard the current draft before restoring.";

@@ -35,6 +35,7 @@ import type { FilesEditorScope } from "../components/files-scope.ts";
 import { editorReplica } from "../documents/editor-document.ts";
 import { editorStateAction, resolveEditorIdentity } from "../documents/editor-identity.ts";
 import { versionRestoreOffered } from "../history/file-version-restore.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FileVersionView } from "../history/file-version.ts";
 import { navigateEditorChange } from "./editor-change-navigation.ts";
 import {
@@ -242,6 +243,14 @@ export function useFilesEditorCodeMirror(options: {
         return null;
       }
       if (action?.id === "restore-deleted" && !features.deletionRestore()) return null;
+      if (
+        (action?.id === "restore-version" ||
+          action?.id === "restore-deleted" ||
+          action?.id === "make-editable") &&
+        isOutsideRoot(options.projectId(), options.buffer().rootId)
+      ) {
+        return null;
+      }
       return action;
     });
 

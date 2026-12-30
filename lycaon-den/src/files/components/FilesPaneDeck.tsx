@@ -25,6 +25,7 @@ import { FilesEditor } from "../editor/FilesEditor.tsx";
 import { FilesImageViewer } from "../editor/FilesImageViewer.tsx";
 import type { createFileRestoration } from "../history/file-restoration-commands.ts";
 import { listedRestoreDisabledReason, versionRestoreDisabledReason } from "../history/file-version-restore.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { createFilesReviewNavigation } from "../history/files-review-navigation.ts";
 import type { createFilesVersionHistory } from "../history/files-version-history.ts";
 import { selectedFileVersion } from "../history/files-version-selection.ts";
@@ -255,6 +256,7 @@ export function FilesPaneDeck(props: {
                           const version = props.versions.versionForBuffer(buf);
                           if (!version) return null;
                           return versionRestoreDisabledReason({
+                            projectId: props.projectId,
                             buffer: buf,
                             history: props.history.versionHistoryForBuffer(buf),
                             version,
@@ -290,6 +292,7 @@ export function FilesPaneDeck(props: {
                         }
                         listedRestoreReason={(row) =>
                           listedRestoreDisabledReason({
+                            projectId: props.projectId,
                             buffer: buf,
                             history: props.history.versionHistoryForBuffer(buf),
                             restoring: props.restoringVersion,
@@ -302,7 +305,7 @@ export function FilesPaneDeck(props: {
                         stateActionBusy={props.documents.changingEditorState() || props.restoringVersion}
                         onOpenCurrent={() => props.documents.openCurrentProjectFile(buf)}
                         onOpenWorker={props.onOpenWorker}
-                        onMakeEditable={props.client ? () => props.documents.makeBufferEditable(buf) : undefined}
+                        onMakeEditable={props.client && !isOutsideRoot(props.projectId, buf.rootId) ? () => props.documents.makeBufferEditable(buf) : undefined}
                         onChooseLineEndings={(eol) => props.documents.chooseLineEndings(buf, eol)}
                         onRetryEditing={() => props.retryEditorOpening(key)}
                         onCursor={(line, col) => { if (props.activePane === paneKey) props.onCursor({ line, col }); }}

@@ -1,6 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
-import { checkoutWriteTargetFor, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
 import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
@@ -76,14 +75,10 @@ export async function writeFileContent(
     content: string;
     encoding: SourceEncoding;
     baseSha256: string;
-    checkout?: CheckoutWriteTarget;
+    checkout: CheckoutWriteTarget;
   },
   sessionId?: string,
 ): Promise<FilePutResult> {
-  const target = args.checkout ?? checkoutWriteTargetFor(projectId, args.rootId);
-  if (!target) {
-    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
-  }
   try {
     const res = await client.replaceProjectSource(
       projectId,
@@ -96,7 +91,7 @@ export async function writeFileContent(
         base_sha256: args.baseSha256,
       },
       sessionId,
-      target,
+      args.checkout,
     );
     return { ok: true, sha256: res.sha256 };
   } catch (err) {
