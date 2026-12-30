@@ -290,7 +290,7 @@ func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
 	}
 	dir := t.TempDir()
 	broker, err := frame.StoredBroker(dir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
-		return emptyGraph{}, io.NopCloser(strings.NewReader("")), nil
+		return nil, io.NopCloser(strings.NewReader("")), nil
 	})
 	testutil.FailErr(t, "open read-only database", err)
 	in := shell.Invocation{Broker: broker, Budget: parityBudget{}, Args: []string{filepath.Join(dir, "root.db"), "INSERT INTO work VALUES (1)"}}

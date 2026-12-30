@@ -33,7 +33,7 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 		stop.Data["database_statement"] != int64(2) {
 		t.Fatalf("unexpected stop.Data = %+v", stop.Data)
 	}
-	if got := databaseGuestRefusal(err); got != "COMMAND_RECORDS_NOT_AVAILABLE" {
+	if got, _ := databaseGuestRefusal(err); got != "COMMAND_RECORDS_NOT_AVAILABLE" {
 		t.Fatalf("databaseGuestRefusal = %q, want COMMAND_RECORDS_NOT_AVAILABLE", got)
 	}
 }
@@ -57,7 +57,7 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 	if stop.Data["records_save_target"] != "notes" {
 		t.Fatalf("records_save_target = %v, want notes", stop.Data["records_save_target"])
 	}
-	if got := databaseGuestRefusal(cause); got != "COMMAND_RECORDS_COPY_REFUSED" {
+	if got, _ := databaseGuestRefusal(cause); got != "COMMAND_RECORDS_COPY_REFUSED" {
 		t.Fatalf("databaseGuestRefusal = %q, want COMMAND_RECORDS_COPY_REFUSED", got)
 	}
 }

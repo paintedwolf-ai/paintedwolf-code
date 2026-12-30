@@ -223,16 +223,16 @@ func (m *recordsTestCheckpointMgr) checkpointResponse() *hitl.CheckpointResponse
 	if m.approve.Load() {
 		return &hitl.CheckpointResponse{
 			CheckpointID: "cp-records-1",
-			Status:       hitl.DecisionStatusApproved,
+			Status:       api.CheckpointStatusApproved,
 			Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_records_once"},
 		}
 	}
 	if m.expire.Load() {
-		return &hitl.CheckpointResponse{CheckpointID: "cp-records-1", Status: hitl.DecisionStatusExpired}
+		return &hitl.CheckpointResponse{CheckpointID: "cp-records-1", Status: api.CheckpointStatusExpired}
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: "cp-records-1",
-		Status:       hitl.DecisionStatusRejected,
+		Status:       api.CheckpointStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false},
 	}
 }

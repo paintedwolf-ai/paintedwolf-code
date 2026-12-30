@@ -145,7 +145,8 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 		testutil.FailErr(t, "read "+string(rel), err)
 		meta, _ := recordrelations.Lookup(string(rel))
 		var out []map[string]any
-		for _, row := range reach.FilterReadRows(rel, rows, scope) {
+		filtered, _ := reach.FilterReadRows(rel, rows, recordrelations.Request{}, scope)
+		for _, row := range filtered {
 			named := map[string]any{}
 			for i, column := range meta.Columns {
 				named[column] = row.Values[i]
