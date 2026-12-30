@@ -20,7 +20,7 @@ export async function searchWorkerItem(item: DisplayTranscriptItem, sessionId: s
       if (signal.aborted || found.length >= 10000) break;
       const result = await searchToolPart(part, sessionId, query, sensitive, signal);
       if (result.incomplete) incomplete = true;
-      found.push(...result.matches.map(match => ({ ...match, toolCallId: part.toolCallId })));
+      found.push(...result.matches.map(match => ({ ...match, toolCallId: match.toolCallId ?? part.toolCallId })));
     }
     return { matches: found.slice(0, 10000), incomplete };
   }

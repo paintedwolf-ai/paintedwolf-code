@@ -231,6 +231,7 @@ export function createTranscriptViewportController(opts: {
     clearDisclosureMotion();
     openTailDisclosures.clear();
     pendingRestore = null;
+    navigation.invalidate();
     proseDelivery.cancel();
     setFollowing(true);
   };
@@ -260,14 +261,18 @@ export function createTranscriptViewportController(opts: {
     if (!runtimeBound || restoreLoading) return;
     restoreLoading = true;
     const generation = sessionGeneration;
+    let loadFailed = false;
     void view
       .ensureRowLoaded(wanted.rowKey)
-      .catch(() => undefined)
+      .catch(() => {
+        loadFailed = true;
+      })
       .then(() => {
         // Session changes invalidate pending loads.
         if (generation !== sessionGeneration) return;
         restoreLoading = false;
         if (pendingRestore !== wanted) return;
+        if (loadFailed) return;
         if (view.offsetForPosition(wanted) !== null) {
           applyPendingRestore();
           return;

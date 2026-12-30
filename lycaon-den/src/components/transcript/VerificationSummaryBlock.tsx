@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo } from "solid-js";
 import type {
   CompletionReportRequestedCheck,
   CompletionReportVerificationAttempt,
@@ -232,12 +232,7 @@ function AttemptRow(props: {
   const attempt = () => props.attempt;
   const activeRevealSessionId = () => (props.revealSessionId ?? props.sessionId)?.trim() || "";
   let revealEpoch = 0;
-  let disposed = false;
   createEffect(activeRevealSessionId, () => {
-    revealEpoch++;
-  });
-  onCleanup(() => {
-    disposed = true;
     revealEpoch++;
   });
   const tone = () => attemptStatusTone(attempt());
@@ -310,8 +305,9 @@ function AttemptRow(props: {
                     const reveal = target();
                     const displayName = attempt().display_name;
                     const seq = ++revealEpoch;
+                    // Scrolling toward a distant call may unmount this summary row in the
+                    // virtualizer; only a newer reveal click or session switch cancels it.
                     const isStale = () =>
-                      disposed ||
                       seq !== revealEpoch ||
                       activeRevealSessionId() !== reveal.sessionId;
                     const warnMissing = () => {

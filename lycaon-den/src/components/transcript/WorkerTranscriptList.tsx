@@ -14,6 +14,7 @@ import {
   TranscriptDisclosureProvider,
 } from "../../chat/transcript/presentation/disclosure-state.tsx";
 import type { reviewTurnsByAssistant } from "../../chat/transcript/presentation/review-turns.ts";
+import type { TranscriptRevealAnchor } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { ArtifactDedupProvider } from "../../chat/visual/artifact-dedup-context.tsx";
 import type { CanonicalArtifactPlacements } from "../../chat/visual/visual-artifact-canonical.ts";
@@ -51,6 +52,7 @@ export type WorkerTranscriptListProps = {
   visibleTurnActive: boolean;
   recovery?: MessageRecoveryHandlers;
   workerRounds?: WorkerRoundJoin;
+  ensureAnchorLoaded?: (anchor: TranscriptRevealAnchor) => Promise<void>;
 };
 
 export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
@@ -91,7 +93,9 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
               const target = viewport.stream();
               if (target) commitStreamScroll(target, offset, "reveal", { glide: opts.glide });
             },
-            ensureAnchorLoaded: async () => {},
+            ensureAnchorLoaded: async (anchor) => {
+              await props.ensureAnchorLoaded?.(anchor);
+            },
             ensureRowLoaded: async () => {},
             readingDay: () => null,
           }),

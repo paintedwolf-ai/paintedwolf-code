@@ -3,9 +3,11 @@ import type { WorkerTask } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { observeScrollportOffset } from "../../platform/scrolling/scrollport-offset.ts";
 import { cancelScrollportFrame, scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
-import { LOAD_MORE_VIEWPORTS } from "../transcript/layout/transcript-load-more.ts";
+import { LOAD_MORE_VIEWPORTS, revealAnchorResident } from "../transcript/layout/transcript-load-more.ts";
+import type { TranscriptRevealAnchor } from "../transcript/presentation/transcript-reveal-target.ts";
 import {
   DEFAULT_TRANSCRIPT_PAGE_LIMIT,
+  contiguousWindowRows,
   transcriptPageQuery,
   transcriptPageRequest,
   transcriptPageRequestKey,
@@ -30,6 +32,27 @@ export async function loadWorkerTranscriptPage(
     ...transcriptPageQuery(request),
   });
   return appStore.actions.loadWorkerTranscriptPage(sessionId, request, page);
+}
+
+/** Loads older worker transcript pages until an anchor is resident or history is exhausted. */
+export async function ensureWorkerTranscriptRevealAnchorLoaded(
+  client: LycaonClient,
+  appStore: AppStore,
+  worker: WorkerTask,
+  anchor: TranscriptRevealAnchor,
+): Promise<boolean> {
+  const sessionId = workerTranscriptKey(worker);
+  if (!sessionId) return false;
+  const resident = (): boolean => {
+    const entry = appStore.state.workerTranscripts[sessionId];
+    if (!entry) return false;
+    return revealAnchorResident(contiguousWindowRows(entry.window), anchor);
+  };
+  if (resident()) return true;
+  while (await loadWorkerTranscriptPage(client, appStore, worker, "older")) {
+    if (resident()) return true;
+  }
+  return resident();
 }
 
 /** Resolves the next transcript edge to fetch based on reader position and resident range. */

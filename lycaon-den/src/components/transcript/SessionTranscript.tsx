@@ -92,6 +92,8 @@ type Props = {
   hasMoreBefore?: boolean;
   /** The worker layout's rounds, joined to its rows by job ID. */
   workerRounds?: WorkerRoundJoin;
+  /** Loads older worker pages when revealing an anchor outside the loaded window. */
+  ensureWorkerAnchorLoaded?: (anchor: import("../../chat/transcript/presentation/transcript-reveal-target.ts").TranscriptRevealAnchor) => Promise<void>;
 };
 
 export type TranscriptTailSlot = SlotContent & {
@@ -559,6 +561,7 @@ export function SessionTranscript(props: Props) {
               visibleTurnActive={props.visibleTurnActive ?? false}
               recovery={props.recovery}
               workerRounds={props.workerRounds}
+              ensureAnchorLoaded={props.ensureWorkerAnchorLoaded}
             />
           }
         >
