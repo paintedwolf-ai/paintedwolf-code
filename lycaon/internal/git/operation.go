@@ -44,15 +44,15 @@ type OperationRequest struct {
 
 // RepositoryState is observed even when Git reports a failed or partial effect.
 type RepositoryState struct {
-	Branch    string   `json:"branch"`
-	Head      string   `json:"head"`
-	Index     string   `json:"index"`
-	MergeHead string   `json:"merge_head,omitempty"`
+	Branch          string   `json:"branch"`
+	Head            string   `json:"head"`
+	Index           string   `json:"index"`
+	MergeHead       string   `json:"merge_head,omitempty"`
 	Conflicts       []string `json:"conflicts"`
 	ConflictEntries []string `json:"-"`
 	Dirty           bool     `json:"dirty"`
-	Stash     string   `json:"stash_oid,omitempty"`
-	StashLog  string   `json:"stash_log,omitempty"`
+	Stash           string   `json:"stash_oid,omitempty"`
+	StashLog        string   `json:"stash_log,omitempty"`
 }
 
 // OperationStatus is how one Git operation ended.
