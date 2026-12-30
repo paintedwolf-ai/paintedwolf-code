@@ -44,7 +44,14 @@ func Compile(patterns []string) RuleSet {
 }
 
 func compilePattern(raw string) (compiledRule, bool) {
-	pattern := filepath.ToSlash(strings.TrimSpace(raw))
+	return compilePatternWithTrim(raw, true)
+}
+
+func compilePatternWithTrim(raw string, trimSpaces bool) (compiledRule, bool) {
+	if trimSpaces {
+		raw = strings.TrimSpace(raw)
+	}
+	pattern := filepath.ToSlash(raw)
 	if pattern == "" {
 		return compiledRule{}, false
 	}
@@ -97,8 +104,18 @@ func Match(pattern, relPath string) bool {
 // Covers matches a scope pattern against a recorded name, including any
 // surrounding spaces. A non-glob path also covers its descendants.
 func Covers(pattern, relPath string) bool {
-	pattern = normalizePattern(pattern)
-	relPath = recordedPath(relPath)
+	return coversWithTrim(pattern, relPath, true, false)
+}
+
+// CoversRecorded reports scope coverage while preserving spaces on both the
+// pattern and the recorded relative path.
+func CoversRecorded(pattern, relPath string) bool {
+	return coversWithTrim(pattern, relPath, false, false)
+}
+
+func coversWithTrim(pattern, relPath string, trimPattern, trimRel bool) bool {
+	pattern = normalizePatternWithTrim(pattern, trimPattern)
+	relPath = normalizeRelWithTrim(relPath, trimRel)
 	if pattern == "" || relPath == "" {
 		return false
 	}
@@ -106,7 +123,7 @@ func Covers(pattern, relPath string) bool {
 		return true
 	}
 	if strings.ContainsAny(pattern, "*?[") {
-		rule, ok := compilePattern(pattern)
+		rule, ok := compilePatternWithTrim(pattern, trimPattern)
 		return ok && rule.match(splitCandidate(relPath))
 	}
 	return relPath == pattern || strings.HasPrefix(relPath, pattern+"/")
@@ -115,7 +132,7 @@ func Covers(pattern, relPath string) bool {
 // NormalizeRel returns a clean slash-form relative path. Paths that are empty,
 // name the root, or escape it return empty.
 func NormalizeRel(value string) string {
-	return recordedPath(strings.TrimSpace(value))
+	return normalizeRelWithTrim(value, true)
 }
 
 // EscapeLiteral returns a portable glob pattern that matches only relPath
@@ -149,7 +166,16 @@ func EscapeLiteral(relPath string) (string, bool) {
 	return out.String(), true
 }
 
-func recordedPath(value string) string {
+// NormalizeRecordedRel returns a clean slash-form relative path without
+// trimming spaces from recorded file names.
+func NormalizeRecordedRel(value string) string {
+	return normalizeRelWithTrim(value, false)
+}
+
+func normalizeRelWithTrim(value string, trimSpaces bool) string {
+	if trimSpaces {
+		value = strings.TrimSpace(value)
+	}
 	value = filepath.ToSlash(value)
 	value = strings.TrimPrefix(value, "./")
 	value = strings.Trim(value, "/")
@@ -159,8 +185,11 @@ func recordedPath(value string) string {
 	return value
 }
 
-func normalizePattern(value string) string {
-	value = filepath.ToSlash(strings.TrimSpace(value))
+func normalizePatternWithTrim(value string, trimSpaces bool) string {
+	if trimSpaces {
+		value = strings.TrimSpace(value)
+	}
+	value = filepath.ToSlash(value)
 	if value == "." || value == "./" {
 		return "."
 	}
