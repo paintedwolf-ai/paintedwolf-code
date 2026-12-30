@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/token"
 	"os"
@@ -227,6 +228,12 @@ func TestAgentProcessStartBehaviorRespectsLaunchDraftSave(t *testing.T) {
 		out, err := fix.Invoke(t, `/bin/sh -c 'echo started > ran.txt'`, tc)
 		if err == nil && out.Status == 0 && out.Refusal == nil {
 			t.Fatalf("expected process start to fail when draft save fails, got %+v", out)
+		}
+		reportsSaveErr := (err != nil && strings.Contains(err.Error(), "draft save failed")) ||
+			(out.Refusal != nil && strings.Contains(fmt.Sprintf("%+v", out.Refusal), "draft save failed")) ||
+			strings.Contains(out.Stderr, "draft save failed")
+		if !reportsSaveErr {
+			t.Fatalf("failure did not report draft save error: err=%v status=%d stderr=%q refusal=%+v", err, out.Status, out.Stderr, out.Refusal)
 		}
 		if docs.calls != 1 {
 			t.Fatalf("SaveForAgentLaunch calls = %d, want 1", docs.calls)
