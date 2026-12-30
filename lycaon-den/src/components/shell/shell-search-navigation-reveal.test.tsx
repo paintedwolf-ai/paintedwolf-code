@@ -111,6 +111,7 @@ function fixture(sessionId: string, held?: string, viewportStream?: HTMLElement)
   const calls = vi.spyOn(reveal, "revealChicklet");
   const jump = (anchor: TranscriptRevealAnchor) => {
     navigation.revealFromSearch(anchor, "p1", sessionId);
+    flush();
     const result = calls.mock.results.at(-1);
     if (result?.type !== "return") throw new Error("Search did not start a reveal");
     return result.value;
