@@ -173,7 +173,7 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 				}
 				return
 			}
-			if !retried || err != nil || !BranchTreePresent(root) {
+			if present, readErr := BranchTreePresent(root); readErr != nil || !retried || err != nil || !present {
 				t.Fatalf("copy retry=%v err=%v", retried, err)
 			}
 		})
@@ -350,7 +350,7 @@ func TestRejectedFirstRecordAllowsSameWorkerToStart(t *testing.T) {
 	}
 	b, err := m.CreateWorkerWorkspace(ctx, source, "new")
 	testutil.FailErr(t, "retry same worker", err)
-	if b.Root != root || !BranchTreePresent(root) {
+	if present, readErr := BranchTreePresent(root); readErr != nil || b.Root != root || !present {
 		t.Fatalf("worker restarted at %s, want complete tree at %s", b.Root, root)
 	}
 	testutil.FailErr(t, "finish retried worker", m.DestroyWorkerWorkspace(ctx, b))

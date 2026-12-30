@@ -529,7 +529,7 @@ func TestReleasedInterruptedCopySettlesOnlyAtStartup(t *testing.T) {
 	for range 2 {
 		testutil.FailErr(t, "settle copy at startup", f.boot().RecoverWorkerViews(ctx))
 		meta, err := workspace.LoadJobMeta(dir)
-		if err != nil || !meta.Settled || meta.SnapshotComplete || meta.PreparationKind != "" || workspace.BranchTreePresent(root) {
+		if present, readErr := workspace.BranchTreePresent(root); readErr != nil || err != nil || !meta.Settled || meta.SnapshotComplete || meta.PreparationKind != "" || present {
 			t.Fatalf("unfinished copy after settlement: %+v err=%v", meta, err)
 		}
 	}

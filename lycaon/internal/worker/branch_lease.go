@@ -151,7 +151,12 @@ func ensureWorkerBranch(ctx context.Context, stateRoot string, task *api.WorkerT
 		release()
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, err)
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, BranchEnsureReport{}, err
+	}
+	if present {
 		workspace.TouchBranchUse(stateRoot, root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
@@ -247,7 +252,11 @@ func (b *BranchService) openPreparedTree(ctx context.Context, root string, resto
 	if snap, ok := workspace.BranchWorkspaceState(root); ok && snap.Readiness == claim.StateRecoveryRequired {
 		return false, ErrWorkerBranchUnread
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		return false, err
+	}
+	if present {
 		return false, nil
 	}
 	if !restore {
@@ -287,7 +296,12 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if err != nil {
 		return nil, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if present {
 		if opts.Touch {
 			workspace.TouchBranchUse(opts.StateRoot, root)
 		}
