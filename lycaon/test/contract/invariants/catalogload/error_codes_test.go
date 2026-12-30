@@ -38,11 +38,11 @@ func respond(s *Responder) {
 		t.Fatal("errorCodeInventory did not run")
 	}
 	for _, code := range []string{"invalid_json", "rejected", "invalid_request", "body_too_large", "invalid_query"} {
-		if !got.handlers[code] {
+		if _, ok := got.handlers[code]; !ok {
 			t.Errorf("nested responder emission missing: %s", code)
 		}
 	}
-	if got.handlers["test_only"] {
+	if _, ok := got.handlers["test_only"]; ok {
 		t.Fatal("scanner included a test fixture emission")
 	}
 }

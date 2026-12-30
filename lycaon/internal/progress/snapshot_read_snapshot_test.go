@@ -35,7 +35,7 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 		}
 	}()
 	_, err = writerTx.ExecContext(t.Context(),
-		`UPDATE session_progress_headers SET document_version = 2 WHERE session_id = ?`, "session")
+		`UPDATE session_progress SET document_version = 2 WHERE session_id = ?`, "session")
 	testutil.FailErr(t, "uncommitted header update", err)
 
 	// Snapshot must return the last committed version promptly without waiting on the writer.

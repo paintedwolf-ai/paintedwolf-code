@@ -12,11 +12,13 @@ func TestLegacyNonUUIDWaitingRowMigratesOnceAndPreservesUUIDAcrossRestart(t *tes
 	ctx := t.Context()
 	sqlDB := testDB(t)
 
+	projectID := uuid.NewString()
+
 	// 1. Seed a waiting legacy row with old shared_findings:<chat>:<number> event_id.
 	_, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO event_outbox(topic, project_id, session_id, facet, event_id, entity_revision, data_json, created_at)
 		VALUES (?, ?, ?, 'shared_findings', ?, 1, '{"ok":true}', '2026-12-29T00:00:00Z')`,
-		string(api.EventTopicFindings), "proj-1", "sess-1", "shared_findings:sess-1:1")
+		string(api.EventTopicFindings), projectID, "sess-1", "shared_findings:sess-1:1")
 	testutil.FailErr(t, "insert legacy row", err)
 
 	// First drain fails during Publish after persisting the migrated UUID.
@@ -52,7 +54,7 @@ func TestLegacyNonUUIDWaitingRowMigratesOnceAndPreservesUUIDAcrossRestart(t *tes
 	_, err = sqlDB.ExecContext(ctx, `
 		INSERT INTO event_outbox(topic, project_id, session_id, facet, event_id, entity_revision, data_json, created_at)
 		VALUES (?, ?, ?, 'shared_findings', ?, 1, '{"ok":true}', '2026-12-29T00:00:01Z')`,
-		string(api.EventTopicFindings), "proj-1", "sess-1", validID)
+		string(api.EventTopicFindings), projectID, "sess-1", validID)
 	testutil.FailErr(t, "insert valid uuid row", err)
 
 	// 3. A malformed scope (missing required project_id/session_id) is refused and dropped, never published.
