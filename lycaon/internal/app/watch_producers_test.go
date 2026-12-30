@@ -42,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -175,9 +176,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	if !snap.HasWorkerCycle || len(snap.SettledWorkers) != 1 || snap.SettledWorkers[0].Status != api.WorkerSummaryStatusComplete {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
-	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
-	if gotParent != parent.ID || gotJob != "job-p1" {
-		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
+	if settled := snap.SettledWorkers[0]; settled.JobID != "job-p1" || settled.WorkerHandle != "worker-job-p1" {
+		t.Fatalf("settled worker of %s = %+v, want worker-job-p1 and its job", parent.ID, settled)
 	}
 }
 
@@ -252,7 +252,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	mgr := b.sessions.Manager
 	mgr.Coordinator.Workers.OnWatchTerminal(t.Context(), parent.ID, "job-1")
-	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "fixer", "notice", "notice", "occ-1", "working")
+	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", watchkind.WorkerEventNotice, "notice", "occ-1", "working")
 	_ = mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,
@@ -277,13 +277,17 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	testutil.FailErr(t, "register unknown status watch", err)
 	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
-		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		_, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		testutil.FailErr(t, "report "+st, err)
 	}
-	if bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done") {
+	told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done")
+	testutil.FailErr(t, "reject unknown status", err)
+	if told {
 		t.Fatal("unknown summary status must be rejected")
 	}
 
-	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	_, err = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	testutil.FailErr(t, "repeat failed job", err)
 	probe.expectMatch(t, failure, "worker_failed")
 	probe.expectMatch(t, held, "next_worker_done")
 	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown.Handle); err != nil || insp.LatestMatch != nil {
@@ -408,7 +412,9 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		live := register("live", job)
 		if status.IsTerminal() {
 			finishWatchWorker(t, database, job, status)
-			if !bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done") {
+			told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done")
+			testutil.FailErr(t, "report worker terminal", err)
+			if !told {
 				t.Errorf("%s: the end of the round reached no watch", status)
 			}
 		} else {
@@ -1081,7 +1087,7 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close built app", built.Close()) })
 
 	testdbseed.InsertProjectRoot(t, built.DB, testdbseed.DefaultProjectID, root)
-	parent, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := built.Sessions.Store.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
 
 	sqlDB, ok := built.DB.(*db.Store)
