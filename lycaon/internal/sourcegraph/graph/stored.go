@@ -276,13 +276,16 @@ func (s *Stored) moduleOrigins(lang, module, name string) ([]decl, certainty, st
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := s.leftOut.moduleLeftOut(lang, module, name); leftOut {
-		return nil, uncertainLeftOut, set
-	}
 	files := s.modules[moduleKey(lang, module)]
 	files = files[:min(len(files), MaxCandidates+1)]
 	if s.asked(files...) {
 		return nil, uncertainLeftOut, module
+	}
+	if len(files) > 1 {
+		return nil, uncertainAmbiguous, ""
+	}
+	if set, leftOut := s.leftOut.moduleLeftOut(lang, module, name); leftOut {
+		return nil, uncertainLeftOut, set
 	}
 	var matched []decl
 	for _, file := range files {
@@ -291,9 +294,6 @@ func (s *Stored) moduleOrigins(lang, module, name string) ([]decl, certainty, st
 		}
 		// The first declaration of a file is the module itself.
 		matched = append(matched, decl{file: file.Path})
-	}
-	if len(matched) > 1 {
-		return nil, uncertainAmbiguous, ""
 	}
 	return matched, certain, ""
 }

@@ -331,23 +331,20 @@ func (a *analysis) moduleOrigins(lang, module, name string) ([]decl, certainty, 
 	if module == "" {
 		return nil, certain, ""
 	}
+	k := moduleKey(lang, module)
+	docs := a.modules[k]
+	if len(docs) > 1 {
+		return nil, uncertainAmbiguous, ""
+	}
 	if set, leftOut := a.leftOut.moduleLeftOut(lang, module, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
-	k := moduleKey(lang, module)
-	docs := a.modules[k]
 	var matched []decl
 	for _, candidate := range docs {
 		if candidate.unit.malformed && candidate.unit.loss.rebinds() {
 			return nil, uncertainLeftOut, module
 		}
 		matched = append(matched, candidate.decls[0])
-		if len(matched) > MaxCandidates {
-			break
-		}
-	}
-	if len(matched) > 1 {
-		return nil, uncertainAmbiguous, ""
 	}
 	return matched, certain, ""
 }

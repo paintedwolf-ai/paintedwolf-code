@@ -93,7 +93,7 @@ func loadImport(d *document, i int) {
 		if !has(crateLanguages, d.unit.file.Lang) {
 			return
 		}
-		if j := d.unit.field(i, "argument"); j >= 0 {
+		if j := d.unit.field(i, "argument"); j >= 0 && d.unit.nodes[i].Damage == 0 {
 			useCrateTree(d, i, j, "")
 		} else {
 			d.gap(i, "imports", "unsupported_import")
