@@ -435,9 +435,9 @@ func TestOwnerCreatedReadOnlyWriteSyncAndFaultPropagation(t *testing.T) {
 	if vb, vc, _ := nfsserver.PendingUnstableStats(env.Server, "view-ro-sync"); vb != 0 || vc != 0 {
 		t.Fatalf("expected zero pending unstable chunks after FlushForCheckpoint, got vb=%d vc=%d", vb, vc)
 	}
-	// Reopen a fresh Core from the backing directory without releasing viewCore first to prove
-	// FlushForCheckpoint persisted both the journal snapshot and flushed file bytes on disk.
-	reopened, err := layeredfs.New(layeredfs.Config{
+	// Resume a fresh Core from the backing directory without releasing viewCore first to prove
+	// FlushForCheckpoint persisted both the journal/working state and flushed file bytes on disk.
+	reopened, _, err := layeredfs.Resume(layeredfs.Config{
 		ViewID:     "view-ro-sync",
 		BackingDir: filepath.Join(env.StateDir, "view-ro-sync"),
 		Roots: []layeredfs.RootSpec{
@@ -446,7 +446,7 @@ func TestOwnerCreatedReadOnlyWriteSyncAndFaultPropagation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("reopen layeredfs after FlushForCheckpoint: %v", err)
+		t.Fatalf("resume layeredfs after FlushForCheckpoint: %v", err)
 	}
 	defer func() { _ = reopened.ReleaseView() }()
 	if changes, err := reopened.EnumerateChanges(true); err != nil || len(changes) == 0 {
