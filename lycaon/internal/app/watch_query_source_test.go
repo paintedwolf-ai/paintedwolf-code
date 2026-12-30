@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+ "strings"
 	"testing"
 	"time"
 
@@ -205,6 +206,26 @@ func subscribableRelations() []recordrelations.Relation {
 	return out
 }
 
+// A generated calendar reads minutes in a requested interval. The calendar
+// tests exercise those observations with a clock instead of a stored row.
+func snapshotRelations() []recordrelations.Relation {
+ return slices.DeleteFunc(subscribableRelations(),func(rel recordrelations.Relation)bool{
+ return slices.ContainsFunc(rel.Watch.RevisionInputs,func(in recordrelations.WatchRevisionInput)bool{return in.Generated})
+ })
+}
+
+// Include every declared kind so a write to any contributing table is visible.
+func (f *watchReadFixture) rowsOf(rel recordrelations.Relation, projection string) string {
+ stmt:="SELECT "+projection+" FROM "+string(rel.Name)
+ spec,_:=f.catalog.LookupRelation("main",string(rel.Name))
+ if spec.QuestionRelation{
+ var kinds []string
+ for _,kind:=range slices.Sorted(maps.Keys(spec.Kinds)){kinds=append(kinds,sqlshape.FormatSQLLiteral(sqlshape.TextParam(kind)))}
+ stmt+=" WHERE kind IN ("+strings.Join(kinds,",")+")"
+ }
+ return stmt
+}
+
 // rowIdentity holds, by row field, the values that make a row the session's own.
 type rowIdentity map[string]string
 
@@ -233,6 +254,11 @@ func oneRowReaders(untrusted bool, during func(context.Context) ([]recordrelatio
 				}
 				rows := reflect.MakeSlice(result, 1, 1)
 				fillRow(rows.Index(0), identity, untrusted)
+ switch r:=rows.Index(0).Addr().Interface().(type){
+ case *recordrelations.TasksRow:r.Kind="worker"
+ case *recordrelations.EventsRow:r.Kind="worker_finished"
+ case *recordrelations.RequirementsRow:r.Kind="workers_idle"
+ }
 				return []reflect.Value{rows, reflect.ValueOf(gaps), reflect.ValueOf(&err).Elem()}
 			}))
 		}
@@ -274,9 +300,9 @@ func fillRow(row reflect.Value, identity rowIdentity, untrusted bool) {
 // rows for every relation the catalog lets a session subscribe to.
 func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
-	for _, relation := range subscribableRelations() {
+	for _, relation := range snapshotRelations() {
 		t.Run(string(relation.Name), func(t *testing.T) {
-			database, statement := f.operand(relation), "SELECT * FROM "+string(relation.Name)
+			database, statement := f.operand(relation), f.rowsOf(relation,"*")
 			snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, f.request(database, statement)))
 			testutil.FailErr(t, "evaluate", err)
 			watched := make([][]sqlshape.ParamValue, len(snap.Rows))
@@ -342,14 +368,14 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 		"partial": func(context.Context) ([]recordrelations.Incomplete, error) { return oneGap(), nil },
 	} {
 		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds()...)
-		for _, relation := range subscribableRelations() {
+		for _, relation := range snapshotRelations() {
 			if relation.Name == "git_refs" || relation.Name == "git_status" {
 				continue
 			}
 			t.Run(name+"/"+string(relation.Name), func(t *testing.T) {
-				statement := "SELECT 1 WHERE (SELECT count(*) FROM " + string(relation.Name) + ") < 100"
+				statement := f.rowsOf(relation,"count(*)")
 				if name == "failed" {
-					statement = "SELECT * FROM " + string(relation.Name)
+					statement = f.rowsOf(relation,"*")
 				}
 				snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, f.request(f.operand(relation), statement)))
 				if err == nil && snap.Complete {
@@ -417,11 +443,11 @@ func TestWatchReportsAFailedRootRead(t *testing.T) {
 // Untrusted rows stay marked through the watch.
 func TestWatchRowsKeepTheirTrust(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(true, nil), recordrelations.Kinds()...)
-	for _, relation := range subscribableRelations() {
+	for _, relation := range snapshotRelations() {
 		if len(relation.Untrusted) == 0 {
 			continue
 		}
-		statement := "SELECT " + relation.Untrusted[0] + " FROM " + string(relation.Name)
+		statement := f.rowsOf(relation,relation.Untrusted[0])
 		snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, f.request(f.operand(relation), statement)))
 		testutil.FailErr(t, statement, err)
 		if len(snap.Rows) != 1 || !snap.Rows[0].Untrusted {
@@ -440,21 +466,22 @@ func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
 	}
 }
 
-// A snapshot is committed only while every revision and database it read is
-// unchanged.
+// A host snapshot stays true after a later commit. A changed observation or
+// replaced database invalidates its read.
 func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	ctx := t.Context()
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
 	advances := int64(0)
-	for _, relation := range subscribableRelations() {
-		for _, input := range relation.Watch.RevisionInputs {
-			sub := f.subscription(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
+	for _, relation := range snapshotRelations() {
+		sub := f.subscription(t, f.request(f.operand(relation), f.rowsOf(relation,"*")))
+		for _, input := range sub.Analysis.RevisionInputs {
+ if input.Contract==sqlshape.ContractClock{continue}
 			snap, err := f.evaluator.Evaluate(ctx, f.route, sub)
 			testutil.FailErr(t, "evaluate", err)
 			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || !ok {
 				t.Fatalf("%s: unchanged basis = %v, %v", relation.Name, ok, err)
 			}
-			if input.Contract == recordrelations.WatchContractTransactional {
+			if input.Contract == sqlshape.ContractTransactional {
 				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES (?1, 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
@@ -465,7 +492,7 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				}
 				f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: []string{"", f.route.SessionID}[advances%2]}, advances)
 			}
-			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok {
+			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok != (input.Contract==sqlshape.ContractTransactional) {
 				t.Errorf("%s: basis after %s%s advanced = %v, %v", relation.Name, input.Store, input.Table, ok, err)
 			}
 		}
@@ -490,20 +517,19 @@ func TestAWriteDuringALook(t *testing.T) {
 	var write func(context.Context)
 	f = newWatchReadFixture(t, oneRowReaders(false, func(ctx context.Context) ([]recordrelations.Incomplete, error) { write(ctx); return nil, nil }), recordrelations.Kinds()...)
 	advances := int64(0)
-	for _, relation := range subscribableRelations() {
+	for _, relation := range snapshotRelations() {
 		if relation.Name == recordrelations.GitRefs || relation.Name == recordrelations.GitStatus {
 			continue // the fixture reads these from the repository
 		}
 		t.Run(string(relation.Name), func(t *testing.T) {
-			stands := true
-			for _, input := range relation.Watch.RevisionInputs {
-				stands = stands && input.Contract == recordrelations.WatchContractTransactional
-			}
+			sub := f.subscription(t, f.request(f.operand(relation), f.rowsOf(relation,"*")))
+            inputs:=slices.DeleteFunc(slices.Clone(sub.Analysis.RevisionInputs),func(in sqlshape.RevisionInput)bool{return in.Contract==sqlshape.ContractClock})
+            stands:=!slices.ContainsFunc(inputs,func(in sqlshape.RevisionInput)bool{return in.Contract==sqlshape.ContractObserved})
 			written := 0
 			write = func(ctx context.Context) {
 				written++
-				for _, input := range relation.Watch.RevisionInputs {
-					if input.Contract == recordrelations.WatchContractObserved {
+				for _, input := range inputs {
+					if input.Contract == sqlshape.ContractObserved {
 						advances++
 						f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: f.route.SessionID}, advances)
 						continue
@@ -512,7 +538,6 @@ func TestAWriteDuringALook(t *testing.T) {
 					testutil.FailErr(t, "advance "+input.Table, err)
 				}
 			}
-			sub := f.subscription(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
 			look := func() queryengine.EvalSnapshot {
 				t.Helper()
 				snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
@@ -527,7 +552,7 @@ func TestAWriteDuringALook(t *testing.T) {
 				t.Fatalf("the look holds = %t, %v, want %t", valid, err, stands)
 			}
 			write = func(context.Context) {}
-			if later := look(); !later.Position.MovedSince(during.Position) {
+			if later := look(); later.Position.MovedSince(during.Position)!=(len(inputs)>0) {
 				t.Fatalf("the write does not show: %+v, then %+v", during.Position, later.Position)
 			}
 		})
@@ -561,18 +586,6 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 	}
 }
 
-// eventsCatalog presents events as an occurrence relation.
-type eventsCatalog struct{ sqlshape.CatalogView }
-
-func (c eventsCatalog) LookupRelation(schema, name string) (sqlshape.RelationSpec, bool) {
-	spec, ok := c.CatalogView.LookupRelation(schema, name)
-	if ok && name == string(recordrelations.Events) {
-		spec.Watchable, spec.Kind, spec.OccurrenceKey, spec.EpochColumn = true, sqlshape.RelationOccurrence, "seq", "epoch"
-		spec.RevisionInputs = []sqlshape.RevisionInput{{Database: queryengine.HostStoreDatabase, Store: "main", Table: "event_log", Contract: sqlshape.ContractTransactional}}
-	}
-	return spec, ok
-}
-
 // keptEvents is a log of events that holds the numbers from oldest to latest,
 // and records which of them were read.
 type keptEvents struct {
@@ -587,7 +600,7 @@ func (k *keptEvents) bind(rowIdentity) *recordrelations.Readers {
 		Events: func(_ context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
 			var rows []recordrelations.EventsRow
 			for seq := k.oldest; seq <= k.latest; seq++ {
-				if req.From == nil || seq >= *req.From {
+				if seq > req.Above["seq"] {
 					rows = append(rows, recordrelations.EventsRow{Seq: seq, Epoch: k.epoch, Kind: "worker_finished"})
 					k.read = append(k.read, seq)
 				}
@@ -607,20 +620,12 @@ func occurrenceNumbers(snap queryengine.EvalSnapshot) (out []int64) {
 	return out
 }
 
-func newEventsFixture(t *testing.T, bind func(rowIdentity) *recordrelations.Readers) *watchReadFixture {
-	t.Helper()
-	f := newWatchReadFixture(t, bind, recordrelations.Kinds()...)
-	f.catalog = eventsCatalog{f.catalog}
-	f.evaluator = f.newEvaluator()
-	return f
-}
-
 // A bound that cannot be read is an outage, at registration and at every look:
 // neither an empty log nor a loss.
 func TestABoundThatCannotBeReadIsNotKnown(t *testing.T) {
 	log := &keptEvents{epoch: "e1", oldest: 1, latest: 3}
-	f := newEventsFixture(t, log.bind)
-	req := f.request("$db/records.db", "SELECT seq, epoch FROM events")
+	f := newWatchReadFixture(t, log.bind, recordrelations.Kinds()...)
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
 	for _, unknown := range []error{nil, errors.New("the log does not answer")} {
@@ -641,8 +646,8 @@ func TestABoundThatCannotBeReadIsNotKnown(t *testing.T) {
 // condition.
 func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 	const last = 2*queryengine.OccurrencePageSize + 10
-	f := newEventsFixture(t, (&keptEvents{epoch: "e1", oldest: 1, latest: last}).bind)
-	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE seq <> ?; ")
+	f := newWatchReadFixture(t, (&keptEvents{epoch: "e1", oldest: 1, latest: last}).bind, recordrelations.Kinds()...)
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished' AND seq <> ?; ")
 	req.Mode, req.Params = sqlshape.ModeOccurrence, []sqlshape.ParamValue{sqlshape.IntParam(15)}
 	sub := f.subscription(t, req)
 	sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough = "e1", 10
@@ -679,7 +684,7 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 	const examined = 40
 	log := &keptEvents{epoch: "e1", oldest: 1, latest: examined + 2}
-	f := newEventsFixture(t, log.bind)
+	f := newWatchReadFixture(t, log.bind, recordrelations.Kinds()...)
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
