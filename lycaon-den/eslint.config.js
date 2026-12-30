@@ -1,8 +1,41 @@
+import fs from "node:fs";
+import path from "node:path";
 import solid from "eslint-plugin-solid/configs/typescript";
 import tailwind from "eslint-plugin-tailwindcss";
 import tseslint from "typescript-eslint";
 import invariants from "./eslint/invariants/index.js";
 import den from "./eslint/plugin.js";
+
+const testCodeRule = JSON.parse(
+  fs.readFileSync(
+    path.resolve(import.meta.dirname, "../lycaon/test/contract/maintainability/test-code.json"),
+    "utf8",
+  ),
+);
+
+const denTestCodeFiles = [
+  "e2e/**/*.{ts,tsx}",
+  ...testCodeRule.directories.flatMap((dir) => [
+    `src/${dir}/**/*.{ts,tsx}`,
+    `src/**/${dir}/**/*.{ts,tsx}`,
+    `shared/${dir}/**/*.ts`,
+    `shared/**/${dir}/**/*.ts`,
+  ]),
+  ...testCodeRule.names
+    .filter((glob) => !/\.(rs|go|py)$/.test(glob))
+    .flatMap((glob) => {
+      if (glob.endsWith(".*")) {
+        const stem = glob.slice(0, -2);
+        return [
+          `src/**/${stem}.{ts,tsx}`,
+          `src/**/${stem}.*.{ts,tsx}`,
+          `shared/**/${stem}.ts`,
+          `shared/**/${stem}.*.ts`,
+        ];
+      }
+      return [`src/**/${glob}.{ts,tsx}`, `shared/**/${glob}.ts`];
+    }),
+];
 
 export default tseslint.config(
   {
@@ -130,6 +163,12 @@ export default tseslint.config(
       "den/no-redeclared-vocab-groups": "error",
       "den/no-vocab-literal-comparisons": "error",
       "den/require-exhaustive-vocab-defaults": "error",
+    },
+  },
+  {
+    files: denTestCodeFiles,
+    rules: {
+      "den/no-unscoped-real-time-in-tests": "error",
     },
   },
   {
