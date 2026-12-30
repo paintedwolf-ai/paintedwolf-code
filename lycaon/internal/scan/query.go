@@ -319,25 +319,60 @@ func guidanceForFindings(findings []api.SecurityFinding, guidance []api.ScanGuid
 	if len(findings) == 0 || len(guidance) == 0 {
 		return nil
 	}
-	byRule := map[string][]api.ScanGuidanceSummary{}
-	for _, g := range guidance {
-		byRule[g.RuleID] = append(byRule[g.RuleID], g)
+	type ruleFileKey struct {
+		rule string
+		file string
 	}
-	out := make([]api.ScanGuidanceSummary, 0, len(findings))
+	byCluster := make(map[guidanceClusterKey]int, len(guidance))
+	byRuleFile := make(map[ruleFileKey][]int, len(guidance))
+	var general []int
+	for i, g := range guidance {
+		if g.RuleID == "" && g.File == "" {
+			general = append(general, i)
+			continue
+		}
+		k := guidanceSummaryClusterKey(g)
+		if k.code != "" {
+			if _, exists := byCluster[k]; !exists {
+				byCluster[k] = i
+			}
+		}
+		rf := ruleFileKey{rule: g.RuleID, file: g.File}
+		byRuleFile[rf] = append(byRuleFile[rf], i)
+	}
+	emitted := make([]bool, len(guidance))
+	out := make([]api.ScanGuidanceSummary, 0, len(findings)+len(general))
+	emit := func(idx int) {
+		if emitted[idx] {
+			return
+		}
+		emitted[idx] = true
+		out = append(out, guidance[idx])
+	}
 	for _, f := range findings {
-		rows := byRule[f.RuleID]
+		k := findingClusterKey(f)
+		if k.code != "" {
+			if idx, ok := byCluster[k]; ok {
+				emit(idx)
+			}
+			continue
+		}
+		rows := byRuleFile[ruleFileKey{rule: f.RuleID, file: k.file}]
 		if len(rows) == 0 {
 			continue
 		}
-		uri, line := primaryLocation(f)
+		_, line := primaryLocation(f)
 		matched := rows[0]
-		for _, g := range rows {
-			if g.File == uri && (line == 0 || g.Line == line) {
-				matched = g
+		for _, idx := range rows {
+			if line == 0 || guidance[idx].Line == line {
+				matched = idx
 				break
 			}
 		}
-		out = append(out, matched)
+		emit(matched)
+	}
+	for _, idx := range general {
+		emit(idx)
 	}
 	return out
 }

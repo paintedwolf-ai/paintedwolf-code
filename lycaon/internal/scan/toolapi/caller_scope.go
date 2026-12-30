@@ -249,25 +249,10 @@ func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQ
 		return nil, err
 	}
 	page := filtered[start:end]
-	pageRules := make(map[string]bool, len(page))
-	for _, f := range page {
-		if f.RuleID != "" {
-			pageRules[f.RuleID] = true
-		}
-	}
-	guidance := make([]api.ScanGuidanceSummary, 0, len(scoped.Guidance))
-	for _, g := range scoped.Guidance {
-		if len(page) == 0 {
-			continue
-		}
-		if g.RuleID == "" || pageRules[g.RuleID] {
-			guidance = append(guidance, g)
-		}
-	}
 	return &api.ScanQueryResponse{
 		ScanID:     scoped.ID,
 		Findings:   page,
-		Guidance:   guidance,
+		Guidance:   scanbase.GuidanceForFindings(page, scoped.Guidance),
 		TotalMatch: len(filtered),
 		Truncated:  truncated,
 		NextCursor: nextCursor,
