@@ -293,7 +293,8 @@ func (r *ToolApprovalCoalesce) ClearPending(chatSessionID, grantKey, checkpointI
 	}
 }
 
-// ForgetSession clears pending actions for the chat.
+// ForgetSession clears pending actions for the chat and wakes any waiters on
+// open reservations.
 func (r *ToolApprovalCoalesce) ForgetSession(chatSessionID string) {
 	chat, err := identitykey.Of(chatSessionID)
 	if r == nil || err != nil {
@@ -301,6 +302,13 @@ func (r *ToolApprovalCoalesce) ForgetSession(chatSessionID string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if g, ok := r.byChat.Load(chat.String()); ok && g != nil {
+		for _, entry := range g.pending {
+			if entry != nil {
+				closeReady(entry.ready)
+			}
+		}
+	}
 	r.byChat.Delete(chat.String())
 }
 
