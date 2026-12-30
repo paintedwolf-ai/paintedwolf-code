@@ -205,6 +205,46 @@ class WebKitAtspiTextAttributesTests(unittest.TestCase):
         rc = self._run_with_desktop(lambda: desktop)
         self.assertEqual(rc, 2)
 
+    def test_inserted_sibling_before_failing_node_does_not_mask_failure(self) -> None:
+        calls = {"count": 0}
+        ok_item = _FakeNode(_FakeAtspi.Role.LIST_ITEM, "ok", text=_FakeText("a"))
+        inserted = _FakeNode(_FakeAtspi.Role.PARAGRAPH, "inserted", text=_FakeText("new"))
+        failing = _FakeNode(_FakeAtspi.Role.PARAGRAPH, "broken", text=_FakeText("bad", fail_on_attr=True))
+
+        def desktop_provider() -> _FakeNode:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, failing])
+            else:
+                # A healthy sibling is inserted at failing's old index; failing shifts to index 2.
+                app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, inserted, failing])
+            return _FakeNode("desktop", "desktop", children=[app])
+
+        with patch.object(scan, "SURFACES", [("s1", None)]):
+            rc = self._run_with_desktop(desktop_provider)
+        self.assertEqual(rc, 1)
+
+    def test_missing_child_and_excessive_depth_return_unverified(self) -> None:
+        class _NullChildNode(_FakeNode):
+            def get_child_count(self) -> int:
+                return 2
+
+            def get_child_at_index(self, index: int) -> _FakeNode | None:
+                return self._children[0] if index == 0 else None
+
+        ok_item = _FakeNode(_FakeAtspi.Role.LIST_ITEM, "ok", text=_FakeText("a"))
+        app_missing = _NullChildNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item])
+        self.assertEqual(self._run_with_desktop(lambda: _FakeNode("desktop", "desktop", children=[app_missing])), 2)
+
+        deep = _FakeNode(_FakeAtspi.Role.PARAGRAPH, "leaf", text=_FakeText("leaf"))
+        for i in range(125):
+            deep = _FakeNode(_FakeAtspi.Role.PARAGRAPH, f"n{i}", children=[deep])
+        app_deep = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, deep])
+        self.assertEqual(self._run_with_desktop(lambda: _FakeNode("desktop", "desktop", children=[app_deep])), 2)
+
+
+WebKitAtspiScannerTests = WebKitAtspiTextAttributesTests
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -94,11 +94,11 @@ async function playback(page: Page, bytes: Buffer, seekDuration?: number) {
     });
     video.src = url; await loaded;
     const duration = video.duration;
-    await video.play();
     await waitVideoEvent("playback progress", (done, fail) => {
       video.ontimeupdate = () => { if (video.currentTime > 0.15) done(); };
       video.onended = () => fail(new Error(`video ended at ${video.currentTime}s before reaching 0.15s`));
       video.onerror = () => fail(new Error(`video error ${video.error?.code}`));
+      video.play().catch((err) => fail(err instanceof Error ? err : new Error(String(err))));
       return () => { video.ontimeupdate = null; video.onended = null; video.onerror = null; };
     });
     video.pause();
