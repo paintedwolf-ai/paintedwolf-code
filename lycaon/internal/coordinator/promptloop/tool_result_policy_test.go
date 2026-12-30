@@ -132,7 +132,7 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 	projected := loop.Tools.truncateToolResultForSession(
 		context.Background(), "read", projection, rawContent, maxBytes, 0, sess,
 	)
-	if !strings.Contains(projected.content, "Code: TOOL_OUTPUT_TRUNCATED") {
+	if !projected.facts.HasCode(policycode.ToolOutputTruncated) || projected.facts.HostNote == "" {
 		t.Fatalf("test does not exercise the inline cap: %q", projected.content[:min(len(projected.content), 200)])
 	}
 	assertNoSecretFragment(t, "model-visible tool result", projected.content)
@@ -152,9 +152,13 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 	_, err = loop.Batch.persistClassifiedToolOutcome(
 		context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName: "read", toolArgs: rawArgs, toolMsg: toolMsg,
+			presentation: toolPresentation{note: projected.facts.HostNote},
 		}, &last, &promptLoopTurnState{},
 	)
 	testutil.FailErr(t, "commit capped tool result", err)
+	if len(appended) != 1 || appended[0].Content != projected.content+projected.facts.HostNote {
+		t.Fatal("delivery did not preserve the screened body and its notice")
+	}
 	for _, msg := range appended {
 		assertNoSecretFragment(t, "appended transcript row", msg.Content)
 		if msg.ToolResult != nil {
