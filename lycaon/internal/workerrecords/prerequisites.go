@@ -2,6 +2,10 @@ package workerrecords
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -81,4 +85,144 @@ func (s *Store) Dependencies(ctx context.Context, actor Actor, workerID string) 
 		out = append(out, Dependency{ProducerWorkerID: d.ProducerWorkerID.String, BaseResultID: d.BaseResultID.String})
 	}
 	return out, nil
+}
+
+// BaseResultByJob returns the base result handle recorded in worker_dependencies
+// for the worker owning jobID, or "" when the job has no worker or no base dependency.
+func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, error) {
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", err
+	}
+	rows, err := s.q.ListWorkerDependencies(ctx, round.WorkerID)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range rows {
+		if d.BaseResultID.Valid && strings.TrimSpace(d.BaseResultID.String) != "" {
+			return strings.TrimSpace(d.BaseResultID.String), nil
+		}
+	}
+	return "", nil
+}
+
+// ResultUnchanged reports whether jobID's stored job row proves the worker
+// completed with zero file changes (status = 'complete', merge_status = 'aborted',
+// and a present report). Failed or canceled jobs never count as unchanged. If an
+// aborted complete row contradicts itself by carrying a sealed overlay or
+// recorded changed paths, ResultUnchanged returns an error rather than true.
+func (s *Store) ResultUnchanged(ctx context.Context, jobID string) (bool, error) {
+	var status, mergeStatus, overlayID, resultJSON string
+	err := s.handle.QueryRowContext(ctx,
+		`SELECT COALESCE(status, ''), COALESCE(merge_status, ''), COALESCE(workspace_overlay_id, ''), COALESCE(result_json, '') FROM worker_jobs WHERE id = ?`,
+		strings.TrimSpace(jobID),
+	).Scan(&status, &mergeStatus, &overlayID, &resultJSON)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(status) != "complete" || strings.TrimSpace(mergeStatus) != "aborted" {
+		return false, nil
+	}
+	raw := strings.TrimSpace(resultJSON)
+	if raw == "" {
+		return false, nil
+	}
+	if strings.TrimSpace(overlayID) != "" {
+		return false, fmt.Errorf("worker %s has aborted complete status with sealed overlay %q", jobID, overlayID)
+	}
+	var parsed struct {
+		ChangeReport *struct {
+			ChangedPaths []string `json:"changed_paths"`
+		} `json:"change_report"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return false, err
+	}
+	if parsed.ChangeReport != nil && len(parsed.ChangeReport.ChangedPaths) > 0 {
+		return false, fmt.Errorf("worker %s has aborted complete status with %d changed paths in report", jobID, len(parsed.ChangeReport.ChangedPaths))
+	}
+	return true, nil
+}
+
+// FolderSource describes where a recorded job's workspace folders can be read:
+// its recorded workspace_roots_json (for jobs created with folder recording),
+// plus its branch folder path on disk for older jobs without a recorded list.
+type FolderSource struct {
+	JobID          string
+	ResultID       string
+	RootsJSON      string
+	WorkspaceRel   string
+	DataDir        string
+	PreparationRef string
+}
+
+// CheckpointFolderSource returns the folder source of the job that produced
+// checkpointID, or ok=false when no round recorded that checkpoint.
+func (s *Store) CheckpointFolderSource(ctx context.Context, checkpointID string) (FolderSource, bool, error) {
+	checkpointID = strings.TrimSpace(checkpointID)
+	if checkpointID == "" {
+		return FolderSource{}, false, nil
+	}
+	var src FolderSource
+	err := s.handle.QueryRowContext(ctx, `
+		SELECT r.job_id,
+		       COALESCE(r.result_id, ''),
+		       COALESCE(j.workspace_roots_json, ''),
+		       COALESCE(j.workspace_relpath, ''),
+		       COALESCE((
+		           SELECT p.preparation_ref
+		           FROM worker_workspace_preparations p
+		           WHERE p.worker_id = r.worker_id
+		           ORDER BY p.binding_generation DESC
+		           LIMIT 1
+		       ), '')
+		FROM worker_rounds r
+		LEFT JOIN worker_jobs j ON j.id = r.job_id
+		WHERE r.checkpoint_id = ?
+		ORDER BY r.ordinal DESC
+		LIMIT 1`, checkpointID,
+	).Scan(&src.JobID, &src.ResultID, &src.RootsJSON, &src.WorkspaceRel, &src.PreparationRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FolderSource{}, false, nil
+	}
+	if err != nil {
+		return FolderSource{}, false, err
+	}
+	src.DataDir = db.DataDir(s.handle)
+	return src, true, nil
+}
+
+// JobFolderSource returns the folder source of jobID, or ok=false when no
+// worker_jobs row exists for that job.
+func (s *Store) JobFolderSource(ctx context.Context, jobID string) (FolderSource, bool, error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return FolderSource{}, false, nil
+	}
+	var src FolderSource
+	err := s.handle.QueryRowContext(ctx, `
+		SELECT j.id,
+		       COALESCE(r.result_id, ''),
+		       COALESCE(j.workspace_roots_json, ''),
+		       COALESCE(j.workspace_relpath, ''),
+		       COALESCE((
+		           SELECT p.preparation_ref
+		           FROM worker_workspace_preparations p
+		           WHERE p.worker_id = r.worker_id
+		           ORDER BY p.binding_generation DESC
+		           LIMIT 1
+		       ), '')
+		FROM worker_jobs j
+		LEFT JOIN worker_rounds r ON r.job_id = j.id
+		WHERE j.id = ?
+		LIMIT 1`, jobID,
+	).Scan(&src.JobID, &src.ResultID, &src.RootsJSON, &src.WorkspaceRel, &src.PreparationRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FolderSource{}, false, nil
+	}
+	if err != nil {
+		return FolderSource{}, false, err
+	}
+	src.DataDir = db.DataDir(s.handle)
+	return src, true, nil
 }

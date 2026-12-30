@@ -331,6 +331,17 @@ type WorkerFolders struct {
 	IsolatedWorkspace  bool   `json:"-"`
 }
 
+// WorkerJobRoot records one resolved folder captured when a worker job is created.
+type WorkerJobRoot struct {
+	ID        string `json:"id"`
+	Label     string `json:"label,omitempty"`
+	Variable  string `json:"variable,omitempty"`
+	Path      string `json:"path"`
+	IsPrimary bool   `json:"is_primary,omitempty"`
+	External  bool   `json:"external,omitempty"`
+	Outside   bool   `json:"outside,omitempty"`
+}
+
 type WorkerTask struct {
 	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
@@ -351,6 +362,7 @@ type WorkerTask struct {
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
 	WorkspaceKind     WorkerWorkspaceKind     `json:"workspace_kind,omitempty"`
+	WorkspaceRoots    []WorkerJobRoot         `json:"-"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`

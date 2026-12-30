@@ -534,6 +534,27 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			})
 		}
 	}
+	if baseRef := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseRef != "" {
+		if s.Lanes == nil || s.Lanes.Records == nil {
+			return promoteWork{}, fmt.Errorf(
+				"%w: result %s depends on base %s, but worker records are unavailable",
+				ErrStackedBaseUnavailable, overlayID, baseRef,
+			)
+		}
+		baseRes, err := s.Lanes.Records.BaseResultByJob(ctx, task.ID)
+		if err != nil {
+			return promoteWork{}, err
+		}
+		if baseRes == "" {
+			baseTask, ok := s.Queue.Get(baseRef)
+			if !ok || baseTask == nil || baseTask.MergeStatus != api.WorkerMergeStatusMerged {
+				return promoteWork{}, fmt.Errorf(
+					"%w: result %s depends on unknown base %s; inspect its changes with preview_overlay, then reject_overlay and start a new worker from current source to apply the needed changes",
+					ErrStackedBaseUnavailable, overlayID, baseRef,
+				)
+			}
+		}
+	}
 	lease, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return promoteWork{}, err
@@ -563,9 +584,14 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
+	paths := workercompletion.EntryPaths(entries)
+	if err := s.validatePromoteTargets(ctx, overlayID, task, roots, checkpointID, paths); err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, bound: bound, review: review, shownFiles: shownFiles, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, bound: bound, review: review, shownFiles: shownFiles, entries: entries, paths: paths, lease: lease,
 	}, nil
 }
 

@@ -50,13 +50,39 @@ func (c *Coordinator) ResolveStackedPromotionPlan(ctx context.Context, req Stack
 	return resolveStackedPromotionPlan(ctx, c, req)
 }
 
-func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req StackedPromotionRequest) (*StackedPromotionPlan, error) {
-	if strings.TrimSpace(req.ChildCheckpointID) == "" || req.Promoter == nil {
-		return nil, fmt.Errorf("recovery: ChildCheckpointID and Promoter are required")
+// EffectiveManifest composes the effective manifest for a stacked checkpoint
+// across its unlanded ancestor chain without persisting or previewing it.
+func (c *Coordinator) EffectiveManifest(ctx context.Context, childCheckpointID string, _ map[string]string) (checkpoint.Manifest, error) {
+	if strings.TrimSpace(childCheckpointID) == "" {
+		return checkpoint.Manifest{}, fmt.Errorf("recovery: ChildCheckpointID is required")
 	}
-	_, newestToOldest, err := c.OpenCheckpointChainLayers(ctx, []string{req.ChildCheckpointID})
+	res, err := resolveEffectiveStackedManifest(ctx, c, childCheckpointID, nil)
 	if err != nil {
-		return nil, err
+		return checkpoint.Manifest{}, err
+	}
+	return res.effective, nil
+}
+
+type resolvedStackedManifest struct {
+	effective            checkpoint.Manifest
+	resolvedIDs          []string
+	landedIDs            []string
+	unlandedIDs          []string
+	includedAncestorIDs  []string
+	chainManifests       map[string]checkpoint.Manifest
+	ancestorStates       map[string]ancestorLandingState
+	ancestorObservations map[string]checkpoint.TargetObservation
+}
+
+func resolveEffectiveStackedManifest(
+	ctx context.Context,
+	c *Coordinator,
+	childCheckpointID string,
+	promoter *checkpoint.Promoter,
+) (resolvedStackedManifest, error) {
+	_, newestToOldest, err := c.OpenCheckpointChainLayers(ctx, []string{childCheckpointID})
+	if err != nil {
+		return resolvedStackedManifest{}, err
 	}
 	chain := slices.Clone(newestToOldest)
 	slices.Reverse(chain)
@@ -72,7 +98,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		}
 		hasFact, dropped, hadDirect, err := c.loadCheckpointLandingOutcome(m.CheckpointID)
 		if err != nil {
-			return nil, err
+			return resolvedStackedManifest{}, err
 		}
 		if hasFact {
 			ancestorStates[m.CheckpointID] = ancestorLandingState{
@@ -83,52 +109,57 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		}
 	}
 
-	type landedPathHistory struct {
-		contribs       []checkpoint.ManifestEntry
-		contributorIDs []string
-	}
-	landedHistory := make(map[layeredfs.QualifiedPath]*landedPathHistory)
-	for _, m := range chain[:len(chain)-1] {
-		st := ancestorStates[m.CheckpointID]
-		if !st.landed {
-			continue
+	var undoneEntries map[layeredfs.QualifiedPath]checkpoint.ManifestEntry
+	var ancestorObservations map[string]checkpoint.TargetObservation
+	if promoter != nil {
+		type landedPathHistory struct {
+			contribs       []checkpoint.ManifestEntry
+			contributorIDs []string
 		}
-		for _, e := range m.Entries {
-			if st.dropped[e.Path] {
+		landedHistory := make(map[layeredfs.QualifiedPath]*landedPathHistory)
+		for _, m := range chain[:len(chain)-1] {
+			st := ancestorStates[m.CheckpointID]
+			if !st.landed {
 				continue
 			}
-			hist, exists := landedHistory[e.Path]
-			if !exists {
-				hist = &landedPathHistory{}
-				landedHistory[e.Path] = hist
+			for _, e := range m.Entries {
+				if st.dropped[e.Path] {
+					continue
+				}
+				hist, exists := landedHistory[e.Path]
+				if !exists {
+					hist = &landedPathHistory{}
+					landedHistory[e.Path] = hist
+				}
+				hist.contribs = append(hist.contribs, e)
+				hist.contributorIDs = append(hist.contributorIDs, m.CheckpointID)
 			}
-			hist.contribs = append(hist.contribs, e)
-			hist.contributorIDs = append(hist.contributorIDs, m.CheckpointID)
 		}
-	}
-	histories := make([][]checkpoint.ManifestEntry, 0, len(landedHistory))
-	for _, hist := range landedHistory {
-		histories = append(histories, hist.contribs)
-	}
-	slices.SortFunc(histories, func(a, b []checkpoint.ManifestEntry) int {
-		ap, bp := a[0].Path, b[0].Path
-		return strings.Compare(ap.RootID+":"+ap.Rel, bp.RootID+":"+bp.Rel)
-	})
-	undoneSuffixes, ancestorObservations, err := req.Promoter.ObserveUndonePathHistory(histories)
-	if err != nil {
-		return nil, err
-	}
-	undoneEntries := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(undoneSuffixes))
-	for p, suffix := range undoneSuffixes {
-		undoneEntries[p] = suffix.Entry
-		hist := landedHistory[p]
-		for _, cid := range hist.contributorIDs[suffix.StartIdx:] {
-			st := ancestorStates[cid]
-			if st.undone == nil {
-				st.undone = make(map[layeredfs.QualifiedPath]bool)
+		histories := make([][]checkpoint.ManifestEntry, 0, len(landedHistory))
+		for _, hist := range landedHistory {
+			histories = append(histories, hist.contribs)
+		}
+		slices.SortFunc(histories, func(a, b []checkpoint.ManifestEntry) int {
+			ap, bp := a[0].Path, b[0].Path
+			return strings.Compare(ap.RootID+":"+ap.Rel, bp.RootID+":"+bp.Rel)
+		})
+		var undoneSuffixes map[layeredfs.QualifiedPath]checkpoint.UndonePathSuffix
+		undoneSuffixes, ancestorObservations, err = promoter.ObserveUndonePathHistory(histories)
+		if err != nil {
+			return resolvedStackedManifest{}, err
+		}
+		undoneEntries = make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(undoneSuffixes))
+		for p, suffix := range undoneSuffixes {
+			undoneEntries[p] = suffix.Entry
+			hist := landedHistory[p]
+			for _, cid := range hist.contributorIDs[suffix.StartIdx:] {
+				st := ancestorStates[cid]
+				if st.undone == nil {
+					st.undone = make(map[layeredfs.QualifiedPath]bool)
+				}
+				st.undone[p] = true
+				ancestorStates[cid] = st
 			}
-			st.undone[p] = true
-			ancestorStates[cid] = st
 		}
 	}
 
@@ -155,6 +186,34 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 
 	childManifest := chain[len(chain)-1]
 	effective := composeEffectiveStackedManifest(childManifest, chain, ancestorStates, undoneEntries)
+	return resolvedStackedManifest{
+		effective:            effective,
+		resolvedIDs:          resolvedIDs,
+		landedIDs:            landedIDs,
+		unlandedIDs:          unlandedIDs,
+		includedAncestorIDs:  includedAncestorIDs,
+		chainManifests:       chainManifests,
+		ancestorStates:       ancestorStates,
+		ancestorObservations: ancestorObservations,
+	}, nil
+}
+
+func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req StackedPromotionRequest) (*StackedPromotionPlan, error) {
+	if strings.TrimSpace(req.ChildCheckpointID) == "" || req.Promoter == nil {
+		return nil, fmt.Errorf("recovery: ChildCheckpointID and Promoter are required")
+	}
+	res, err := resolveEffectiveStackedManifest(ctx, c, req.ChildCheckpointID, req.Promoter)
+	if err != nil {
+		return nil, err
+	}
+	effective := res.effective
+	resolvedIDs := res.resolvedIDs
+	landedIDs := res.landedIDs
+	unlandedIDs := res.unlandedIDs
+	includedAncestorIDs := res.includedAncestorIDs
+	chainManifests := res.chainManifests
+	ancestorStates := res.ancestorStates
+	ancestorObservations := res.ancestorObservations
 	if err := saveManifestToCheckpointStore(c, effective); err != nil {
 		return nil, err
 	}

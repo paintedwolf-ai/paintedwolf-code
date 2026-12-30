@@ -11,6 +11,7 @@ import (
 // Preparation references one workspace preparation for a worker.
 type Preparation struct {
 	SourceResultID    string `json:"source_result_id,omitempty"`
+	BaseResultID      string `json:"base_result_id,omitempty"`
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
 }
@@ -25,11 +26,12 @@ type PreparationReceipt struct {
 // generations never go backwards.
 func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, workerID string, prep Preparation) (PreparationReceipt, error) {
 	prep.SourceResultID = strings.TrimSpace(prep.SourceResultID)
+	prep.BaseResultID = strings.TrimSpace(prep.BaseResultID)
 	prep.PreparationRef = strings.TrimSpace(prep.PreparationRef)
 	if prep.BindingGeneration < 0 {
 		return PreparationReceipt{}, ErrInvalidPreparation
 	}
-	return run(ctx, s, actor, op, "record_preparation", []any{workerID, prep}, func(q *db.Queries, _ *sql.Tx) (PreparationReceipt, error) {
+	return run(ctx, s, actor, op, "record_preparation", []any{workerID, prep}, func(q *db.Queries, tx *sql.Tx) (PreparationReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return PreparationReceipt{}, err
@@ -56,10 +58,16 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 		}
 		if err := q.InsertWorkerWorkspacePreparation(ctx, db.InsertWorkerWorkspacePreparationParams{
 			WorkerID: w.ID, Generation: generation, SourceResultID: nullString(prep.SourceResultID),
+			BaseResultID:      prep.BaseResultID,
 			PreparationRef:    prep.PreparationRef,
 			BindingGeneration: prep.BindingGeneration, OperationID: op.ID, CreatedAt: s.stamp(),
 		}); err != nil {
 			return PreparationReceipt{}, err
+		}
+		if prep.BaseResultID == "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM worker_dependencies WHERE worker_id = ? AND dependency_key = 'base'`, w.ID); err != nil {
+				return PreparationReceipt{}, err
+			}
 		}
 		return PreparationReceipt{WorkerID: w.ID, Generation: generation}, nil
 	})
@@ -69,6 +77,7 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 type PreparationRecord struct {
 	Generation        int64  `json:"generation"`
 	SourceResultID    string `json:"source_result_id,omitempty"`
+	BaseResultID      string `json:"base_result_id,omitempty"`
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
 	CreatedAt         string `json:"created_at"`
@@ -92,6 +101,7 @@ func (s *Store) LatestPreparation(ctx context.Context, actor Actor, workerID str
 	}
 	return PreparationRecord{
 		Generation: p.Generation, SourceResultID: p.SourceResultID.String,
+		BaseResultID:   p.BaseResultID,
 		PreparationRef: p.PreparationRef, BindingGeneration: p.BindingGeneration, CreatedAt: p.CreatedAt,
 	}, true, nil
 }

@@ -2,13 +2,12 @@ package worker
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,13 +20,13 @@ type WorkerLanes struct {
 	Records *workerrecords.Store
 	State   workerlane.LaneState
 	// Checkpoints confirms a stacked worker's base result can still be
-	// reconstructed before its first lane is prepared from it.
+	// reconstructed before its lane is prepared from it.
 	Checkpoints workerlane.Checkpoints
 }
 
 // ErrStackedBaseUnavailable refuses a stacked worker whose base result
 // cannot be named or reconstructed.
-var ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
+var ErrStackedBaseUnavailable = workerlane.ErrStackedBaseUnavailable
 
 // laneRound selects the record that owns a folder. A read without a
 // subject runs on the project. A failed lookup cannot make that choice.
@@ -66,7 +65,7 @@ func (l *WorkerLanes) laneRound(ctx context.Context, task *api.WorkerTask) (*wor
 
 func (l *WorkerLanes) prepare(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round workerrecords.Round) (string, error) {
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
-	assignment, err := l.assignment(ctx, task, round)
+	assignment, err := l.assignment(round)
 	if err != nil {
 		return "", err
 	}
@@ -103,6 +102,9 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 	if err != nil {
 		return false, err
 	}
+	if id := strings.TrimSpace(task.ProjectID); id != "" {
+		ctx = workspace.WithWorkspaceProject(ctx, id)
+	}
 	_, refreshed, err := l.Lanes.RefreshIdle(ctx, workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
@@ -118,28 +120,12 @@ func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) (bool, er
 }
 
 // assignment is a round's lane assignment: a reviewer reads its sealed
-// subject; a stacked write task starts on its base job's settled result.
-func (l *WorkerLanes) assignment(ctx context.Context, task *api.WorkerTask, round workerrecords.Round) (workerlane.Assignment, error) {
+// subject; a write worker's base is read from worker_dependencies by FactsFor.
+func (l *WorkerLanes) assignment(round workerrecords.Round) (workerlane.Assignment, error) {
 	if subject, ok, err := round.Subject(); err != nil {
 		return workerlane.Assignment{}, err
 	} else if ok {
 		return workerlane.Assignment{Reviewer: true, SubjectResultID: subject.ResultID}, nil
 	}
-	a := workerlane.Assignment{Write: true}
-	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
-	if baseJob == "" {
-		return a, nil
-	}
-	names, ok, err := l.Records.NamesByJob(ctx, baseJob)
-	if err != nil {
-		return a, err
-	}
-	if !ok || names.Handle == "" {
-		return a, fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, baseJob)
-	}
-	if l.Checkpoints == nil {
-		return a, fmt.Errorf("%w: no checkpoint store", ErrStackedBaseUnavailable)
-	}
-	a.BaseResultID = names.Handle
-	return a, nil
+	return workerlane.Assignment{Write: true}, nil
 }

@@ -158,6 +158,7 @@ type RoundSpec struct {
 	InstructionLastSeq  int64           `json:"instruction_last_seq,omitempty"`
 	ExecutionTarget     string          `json:"execution_target"`
 	ReviewSubject       json.RawMessage `json:"review_subject,omitempty"`
+	BaseResultID        string          `json:"base_result_id,omitempty"`
 }
 
 // RoundReceipt names an admitted round.
@@ -171,6 +172,7 @@ type RoundReceipt struct {
 // and its job must belong to the worker's sessions.
 func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
+	spec.BaseResultID = strings.TrimSpace(spec.BaseResultID)
 	if _, _, err := validateRoundSpec(spec); err != nil {
 		return RoundReceipt{}, err
 	}
@@ -234,6 +236,29 @@ func admitRoundRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 	}); err != nil {
 		return RoundReceipt{}, err
 	}
+	if spec.BaseResultID != "" {
+		existingDeps, depErr := q.ListWorkerDependencies(ctx, w.ID)
+		if depErr != nil {
+			return RoundReceipt{}, depErr
+		}
+		var existingBase string
+		for _, d := range existingDeps {
+			if d.BaseResultID.Valid && strings.TrimSpace(d.BaseResultID.String) != "" {
+				existingBase = strings.TrimSpace(d.BaseResultID.String)
+				break
+			}
+		}
+		switch {
+		case existingBase == "":
+			if err := q.InsertWorkerDependency(ctx, db.InsertWorkerDependencyParams{
+				WorkerID: w.ID, BaseResultID: nullString(spec.BaseResultID), OperationID: op.ID, CreatedAt: now,
+			}); err != nil {
+				return RoundReceipt{}, err
+			}
+		case existingBase != spec.BaseResultID:
+			return RoundReceipt{}, ErrBaseResultMismatch
+		}
+	}
 	return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil
 }
 
@@ -291,6 +316,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		req.Charter = &norm
 	}
 	req.RoundSpec.JobID = strings.TrimSpace(req.RoundSpec.JobID)
+	req.RoundSpec.BaseResultID = strings.TrimSpace(req.RoundSpec.BaseResultID)
 	reviewSubject, review, err := validateRoundSpec(req.RoundSpec)
 	if err != nil {
 		return StartWorkerResult{}, err

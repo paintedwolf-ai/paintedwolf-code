@@ -1,0 +1,26 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_TARGET_MISMATCH
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.root_label, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_MISMATCH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land into folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}: it no longer matches this chat''s workspace{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was kept pending because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %} does not match this chat''s current workspace{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
+cause: 'The worker result was recorded without job folders and targets a different folder than the one this chat now uses.'
+why: 'Landing into the old folder would write changes outside the chat''s current worktree or attached folder.'
+fix: 'Inspect the result, reject or shelve it, and re-run the worker in the chat''s current workspace if the change is still needed.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: 'Branch on Code; do not retry landing into a mismatched workspace'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      overlay_id: result-legacy
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      reason: chat currently points to /tmp/worktree instead

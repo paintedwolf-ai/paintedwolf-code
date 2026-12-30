@@ -2364,7 +2364,10 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
         'pause', 'decision'
     )) CHECK ((hold_reason != '') = (status = 'held')),
     -- Whether a read-only job requires its own isolated workspace view at claim.
-    isolated_workspace INTEGER NOT NULL DEFAULT 0 CHECK (isolated_workspace IN (0, 1))
+    isolated_workspace INTEGER NOT NULL DEFAULT 0 CHECK (isolated_workspace IN (0, 1)),
+    workspace_roots_json TEXT NOT NULL DEFAULT '' CHECK (
+        workspace_roots_json = '' OR json_valid(workspace_roots_json)
+    )
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -5858,6 +5861,7 @@ CREATE TABLE worker_workspace_preparations (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL CHECK (generation > 0),
     source_result_id TEXT REFERENCES worker_results(id) ON DELETE SET NULL,
+    base_result_id TEXT NOT NULL DEFAULT '',
     preparation_ref TEXT NOT NULL DEFAULT '',
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),

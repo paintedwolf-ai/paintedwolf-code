@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -99,6 +100,20 @@ func applyPlannedWorkerTask(
 	return &w, mergedAfter, files, nil
 }
 
+func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.WorkerTask) (string, error) {
+	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
+	if baseJob == "" {
+		return "", nil
+	}
+	names, ok, err := deps.WorkerRecords.NamesByJob(ctx, baseJob)
+	if err != nil {
+		return "", err
+	}
+	if !ok || strings.TrimSpace(names.Handle) == "" {
+		return "", fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, baseJob)
+	}
+	return names.Handle, nil
+}
 func workerNameArg(args map[string]any) (string, error) {
 	raw, ok := args["name"]
 	if !ok || raw == nil {
@@ -116,7 +131,7 @@ func taskWorkerOp(tctx tools.ToolContext, part string) workerrecords.Op {
 	return workerrecords.Op{ID: "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + strings.TrimSpace(tctx.Identity.ToolCallID) + ":" + part}
 }
 
-func buildTaskWorkerSpec(ctx context.Context, deps TaskToolDeps, task api.WorkerTask, name string, charter api.WorkerTaskCharter) workerrecords.WorkerSpec {
+func buildTaskWorkerSpec(ctx context.Context, deps TaskToolDeps, task api.WorkerTask, name string, charter api.WorkerTaskCharter, baseResultID string) workerrecords.WorkerSpec {
 	mode := workerrecords.ScopeRead
 	if task.EffectiveScope().IsWrite() {
 		mode = workerrecords.ScopeWrite
@@ -132,16 +147,17 @@ func buildTaskWorkerSpec(ctx context.Context, deps TaskToolDeps, task api.Worker
 	return workerrecords.WorkerSpec{
 		Name: name, AgentType: task.AgentType, ScopeMode: mode, Charter: charter,
 		BaseSHA:       baseSHA,
+		BaseResultID:  baseResultID,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	}
 }
 
-func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubject) (workerrecords.RoundSpec, error) {
+func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubject, baseResultID string) (workerrecords.RoundSpec, error) {
 	target := string(task.ExecutionTarget)
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
 	}
-	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
+	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target, BaseResultID: baseResultID}
 	if subject != nil {
 		var err error
 		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
@@ -165,6 +181,10 @@ func startAtomicTask(
 	subject *workerrecords.ReviewSubject,
 ) (api.WorkerTask, workerrecords.WorkerReceipt, error) {
 	actor := coordinatorActor(tctx)
+	baseResultID, err := resolveTaskBaseResultID(ctx, deps, task)
+	if err != nil {
+		return task, workerrecords.WorkerReceipt{}, err
+	}
 	req := workerrecords.StartWorkerRequest{
 		Actor:    actor,
 		WorkerOp: taskWorkerOp(tctx, "worker"),
@@ -185,7 +205,7 @@ func startAtomicTask(
 				return deps.Plan.SupersedeSettledWorkflowWorkerTx(ctx, tx, actor, taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID)
 			}
 		}
-		req.WorkerSpec = buildTaskWorkerSpec(ctx, deps, task, name, charter)
+		req.WorkerSpec = buildTaskWorkerSpec(ctx, deps, task, name, charter, baseResultID)
 	}
 
 	var (
@@ -193,7 +213,7 @@ func startAtomicTask(
 		wrote   bool
 	)
 	stored, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error) {
-		roundSpec, err := buildTaskRoundSpec(prepared, subject)
+		roundSpec, err := buildTaskRoundSpec(prepared, subject, baseResultID)
 		if err != nil {
 			return "", err
 		}
@@ -297,6 +317,11 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 		}
 		if err != nil {
 			return nil, err
+		}
+		if len(tctx.Source.Roots) > 0 {
+			if err := workerlane.New(nil, deps.WorkerRecords).CheckResultWorkspace(ctx, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
+				return nil, workerToolReject("task", "", "", err, handle)
+			}
 		}
 		scope.BaseOverlayID = ref.JobID
 	}

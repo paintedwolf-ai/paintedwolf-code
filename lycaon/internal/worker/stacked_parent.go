@@ -18,11 +18,25 @@ type sealedOverlayPublisher interface {
 // stackedParentCheckpoint names the immutable checkpoint a stacked worker starts from. A worker whose
 // base already landed, or that has no base, starts from the live project. A parent still producing
 // its result has nothing immutable to stack on: its working tree is never a source.
-func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
+func stackedParentCheckpoint(
+	ctx context.Context,
+	task *api.WorkerTask,
+	roots []projectroot.RootRef,
+	baseJobOf func(context.Context, *api.WorkerTask) (string, error),
+	lookup func(context.Context, string) (*api.WorkerTask, bool),
+	publisher sealedOverlayPublisher,
+) (string, error) {
 	if task == nil {
 		return "", fmt.Errorf("worker task required")
 	}
-	baseID := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
+	if baseJobOf == nil {
+		return "", nil
+	}
+	baseID, err := baseJobOf(ctx, task)
+	if err != nil {
+		return "", err
+	}
+	baseID = strings.TrimSpace(baseID)
 	if baseID == "" {
 		return "", nil
 	}
@@ -46,8 +60,8 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	if !base.EffectiveScope().IsWrite() {
 		return "", fmt.Errorf("base overlay %q has no complete branch", baseID)
 	}
-	if base.WorkspaceOverlayPath != "" {
-		return publishCapture(ctx, base, roots, lookup, publisher)
+	if strings.TrimSpace(base.WorkspaceOverlayPath) != "" {
+		return publishCapture(ctx, base, roots, baseJobOf, lookup, publisher)
 	}
 	if _, checkpointID, published := workspace.BranchCheckpoint(base.WorkspaceRoot); published {
 		return checkpointID, nil
@@ -55,16 +69,16 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	return "", fmt.Errorf("base overlay %q has no published result to stack on", baseID)
 }
 
-func publishCapture(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
+func publishCapture(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, baseJobOf func(context.Context, *api.WorkerTask) (string, error), lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
 	if publisher == nil {
 		return "", fmt.Errorf("worker %q has no checkpoint store", task.ID)
 	}
-	parent, err := stackedParentCheckpoint(ctx, task, roots, lookup, publisher)
+	parent, err := stackedParentCheckpoint(ctx, task, roots, baseJobOf, lookup, publisher)
 	if err != nil {
 		return "", err
 	}
 	return publisher.PublishSealedOverlayCheckpoint(ctx, workspace.SealedOverlay{
 		JobID: task.ID, ProjectID: task.ProjectID, BaselinePath: task.WorkspaceBaselinePath,
-		OverlayPath: task.WorkspaceOverlayPath, Roots: roots, ParentCheckpointID: parent,
+		OverlayPath: strings.TrimSpace(task.WorkspaceOverlayPath), Roots: roots, ParentCheckpointID: parent,
 	})
 }
