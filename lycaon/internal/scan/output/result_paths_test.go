@@ -65,3 +65,23 @@ func TestNormalizeResultPathsHandlesFileURIAndPreservesNonFileURI(t *testing.T) 
 		t.Fatalf("non-file URI = %q", result.Findings[1].Locations[0].URI)
 	}
 }
+
+func TestNormalizeResultPathsKeepsDistinctFileURIQueryAndFragmentSeparate(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "snapshot")
+	base := "file://" + filepath.ToSlash(filepath.Join(root, "src", "main.go"))
+	result := &scanoutput.Result{Findings: []api.SecurityFinding{
+		findingstest.Finding("r", api.FindingLevelHigh, "q1", base+"?rev=1", 1),
+		findingstest.Finding("r", api.FindingLevelHigh, "q2", base+"?rev=2", 1),
+		findingstest.Finding("r", api.FindingLevelHigh, "f1", base+"#sec1", 1),
+		findingstest.Finding("r", api.FindingLevelHigh, "f2", base+"#sec2", 1),
+	}}
+	scanoutput.NormalizeResultPaths(result, root)
+	seen := map[string]bool{}
+	for i, f := range result.Findings {
+		uri := f.Locations[0].URI
+		if seen[uri] {
+			t.Fatalf("finding[%d] URI %q collided with another distinct path", i, uri)
+		}
+		seen[uri] = true
+	}
+}

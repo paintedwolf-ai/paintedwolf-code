@@ -133,10 +133,29 @@ func TestExportSARIFGroupsRunsByDriver(t *testing.T) {
 func TestExportSARIFTruncationProperty(t *testing.T) {
 	data, err := ExportSARIF(nil, true)
 	if err != nil {
-		t.Fatalf("ExportSARIF: %v", err)
+		t.Fatalf("ExportSARIF(truncated=true): %v", err)
 	}
-	if !strings.Contains(string(data), `"truncated":true`) {
-		t.Fatalf("missing truncated property: %s", data)
+	report, err := sarif.FromBytes(data)
+	if err != nil {
+		t.Fatalf("parse truncated SARIF: %v", err)
+	}
+	if len(report.Runs) != 1 || report.Runs[0].Properties == nil || report.Runs[0].Properties["truncated"] != true {
+		t.Fatalf("truncated run properties = %#v, want runs[0].properties.truncated=true", report.Runs)
+	}
+
+	untruncated, err := ExportSARIF(nil, false)
+	if err != nil {
+		t.Fatalf("ExportSARIF(truncated=false): %v", err)
+	}
+	untruncReport, err := sarif.FromBytes(untruncated)
+	if err != nil {
+		t.Fatalf("parse untruncated SARIF: %v", err)
+	}
+	if len(untruncReport.Runs) != 1 {
+		t.Fatalf("untruncated runs = %d, want 1", len(untruncReport.Runs))
+	}
+	if val, ok := untruncReport.Runs[0].Properties["truncated"]; ok && val == true {
+		t.Fatalf("untruncated run unexpectedly marked truncated=true: %#v", untruncReport.Runs[0].Properties)
 	}
 }
 

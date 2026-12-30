@@ -54,9 +54,18 @@ func TestLoadMapperGolden(t *testing.T) {
 
 func TestLoadMapperRejectsBadIDs(t *testing.T) {
 	configDir := t.TempDir()
+	// Positive control: a valid mapper ID loads cleanly.
+	writeMapper(t, configDir, "valid_mapper", semgrepLiteMapper)
+	if _, err := scanoutput.LoadMapper(configDir, "valid_mapper"); err != nil {
+		t.Fatalf("baseline valid mapper rejected: %v", err)
+	}
 	for _, id := range []string{"", "UPPER", "1leading", "has/slash", "has..dots", "../escape"} {
-		if _, err := scanoutput.LoadMapper(configDir, id); err == nil {
+		_, err := scanoutput.LoadMapper(configDir, id)
+		if err == nil {
 			t.Fatalf("id %q: expected error", id)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("id %q: failed with ErrNotExist (%v) instead of invalid mapper id rejection", id, err)
 		}
 	}
 }
