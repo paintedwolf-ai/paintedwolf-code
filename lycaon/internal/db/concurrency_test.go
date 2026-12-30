@@ -62,12 +62,10 @@ func TestReadTransactionKeepsAConsistentSnapshot(t *testing.T) {
 	tx, err := store.BeginReadTx(t.Context())
 	testutil.FailErr(t, "begin read", err)
 	t.Cleanup(func() { _ = tx.Rollback() })
-	var value string
-	testutil.FailErr(t, "establish snapshot",
-		tx.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'visible'`).Scan(&value))
 
 	_, err = store.ExecContext(t.Context(), `UPDATE store_meta SET value = 'after' WHERE key = 'visible'`)
 	testutil.FailErr(t, "update through writer", err)
+	var value string
 	testutil.FailErr(t, "read snapshot",
 		tx.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'visible'`).Scan(&value))
 	if value != "before" {
