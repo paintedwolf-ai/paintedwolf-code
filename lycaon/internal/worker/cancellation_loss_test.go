@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -264,5 +265,61 @@ func TestReleaseFolderReturnsTrueOnWriteLoss(t *testing.T) {
 	}
 	if _, statErr := os.Stat(task.WorkspaceRoot); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("folder still exists after release with write loss: %v", statErr)
+	}
+}
+
+type mixedLossDestroyManager struct {
+	WorkerWorkspaceManager
+	destroyErr error
+}
+
+func (m *mixedLossDestroyManager) DestroyWorkerWorkspace(context.Context, *workspace.Binding) error {
+	return m.destroyErr
+}
+
+func TestIsOnlyWriteLossRejectsMixedErrorsAndReleaseFolderReturnsFalse(t *testing.T) {
+	lossErr := &adapter.ReleaseWriteLossError{
+		ViewID:    "view-mixed",
+		AdapterID: adapter.AdapterFUSELinux,
+		Details:   []string{cancelLossReason},
+	}
+	otherErr := &workspace.SettlementError{Err: errors.New("still mounted")}
+	mixedErr := errors.Join(lossErr, otherErr)
+
+	if !isOnlyWriteLoss(lossErr) {
+		t.Fatal("isOnlyWriteLoss(lossErr) = false, want true")
+	}
+	if !isOnlyWriteLoss(fmt.Errorf("wrapped: %w", lossErr)) {
+		t.Fatal("isOnlyWriteLoss(wrapped lossErr) = false, want true")
+	}
+	if isOnlyWriteLoss(mixedErr) {
+		t.Fatal("isOnlyWriteLoss(joined loss + other error) = true, want false")
+	}
+	if isOnlyWriteLoss(errors.Join(fmt.Errorf("outer: %w", lossErr), otherErr)) {
+		t.Fatal("isOnlyWriteLoss(wrapped loss + other error) = true, want false")
+	}
+	if isOnlyWriteLoss(nil) {
+		t.Fatal("isOnlyWriteLoss(nil) = true, want false")
+	}
+
+	ctx := t.Context()
+	f, _, _ := newCancelLossFixture(t)
+	task := f.claim(t)
+	won, err := f.queue.store.CancelJob(ctx, task.ID, &api.WorkerResult{Status: string(api.WorkerStatusCanceled)}, keptChanges{})
+	if err != nil || !won {
+		t.Fatalf("CancelJob: won=%v err=%v", won, err)
+	}
+
+	gone, err := f.queue.store.releaseBranch(ctx, task.ID, true, &mixedLossDestroyManager{
+		WorkerWorkspaceManager: f.manager,
+		destroyErr:             mixedErr,
+	})
+	if gone {
+		t.Fatalf("releaseBranch gone = true on write loss joined with another error, want false (err=%v)", err)
+	}
+	var gotLoss *adapter.ReleaseWriteLossError
+	var gotBlocked *workspace.SettlementError
+	if !errors.As(err, &gotLoss) || !errors.As(err, &gotBlocked) {
+		t.Fatalf("releaseBranch err = %v, want both ReleaseWriteLossError and SettlementError", err)
 	}
 }

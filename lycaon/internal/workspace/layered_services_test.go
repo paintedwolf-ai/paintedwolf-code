@@ -160,6 +160,61 @@ func TestDestroyReportsLostWritesWhileCompletingRelease(t *testing.T) {
 	}
 }
 
+func TestDestroyRetainsWriteLossWhenForgetReleasedViewFails(t *testing.T) {
+	manager, selector := fixtureMountedManager(t, nil)
+	mount := &writeLossMount{Mounted: selector.LinuxAdapter.(*adaptertest.Mounted)}
+	selector.LinuxAdapter = mount
+	binding, _, err := manager.CreateWorkerBranch(t.Context(), singleRoot(t), "primary", "job-forget-retry")
+	testutil.FailErr(t, "create mounted branch", err)
+	if binding.View == nil || !mount.IsViewActive(binding.View.ViewID) {
+		t.Fatal("worker did not acquire a mounted view")
+	}
+	references := 0
+	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
+			return false, errors.New("missing proof for the worker's backing storage")
+		}
+		references++
+		return true, nil
+	}
+
+	// Obstruct ForgetReleasedView after the adapter releases the view with lost writes.
+	branches := filepath.Dir(filepath.Dir(binding.Root))
+	claimPath := filepath.Join(branches, ".adapter", "recovery", "retention", "claim-unsettled-"+binding.View.ViewID+".json")
+	testutil.FailErr(t, "obstruct unsettled claim path", os.MkdirAll(claimPath, 0o755))
+
+	err = manager.DestroyWorkerWorkspace(t.Context(), binding)
+	var blocked *workspace.SettlementError
+	var loss *adapter.ReleaseWriteLossError
+	if !errors.As(err, &blocked) || !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || len(loss.Details) != 1 {
+		t.Fatalf("first destroy = %v, want SettlementError joined with ReleaseWriteLossError", err)
+	}
+	if mount.released != binding.View.ViewID || mount.IsViewActive(binding.View.ViewID) || references != 0 {
+		t.Fatalf("first destroy state: released=%q active=%v references=%d", mount.released, mount.IsViewActive(binding.View.ViewID), references)
+	}
+	if _, statErr := os.Stat(binding.Root); statErr != nil {
+		t.Fatalf("branch folder should remain in custody after ForgetReleasedView failure: %v", statErr)
+	}
+
+	// Remove the obstruction and retry; the lost writes from the first attempt must still be reported.
+	testutil.FailErr(t, "remove claim obstruction", os.Remove(claimPath))
+
+	err = manager.DestroyWorkerWorkspace(t.Context(), binding)
+	if references != 1 {
+		t.Fatalf("retry references = %d, want 1 (err=%v)", references, err)
+	}
+	for _, path := range []string{binding.Root, enginepaths.MetaDirForBranchRoot(binding.Root)} {
+		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("retry retained %s: %v", path, statErr)
+		}
+	}
+	loss = nil
+	blocked = nil
+	if !errors.As(err, &loss) || loss.ViewID != binding.View.ViewID || loss.AdapterID != mount.ID() || len(loss.Details) != 1 || errors.As(err, &blocked) {
+		t.Fatalf("retry destroy = %v, want preserved ReleaseWriteLossError without SettlementError", err)
+	}
+}
+
 func TestRebuildRefusesABranchHoldingALiveView(t *testing.T) {
 	manager, selector := fixtureMountedManager(t, nil)
 	roots := singleRoot(t)

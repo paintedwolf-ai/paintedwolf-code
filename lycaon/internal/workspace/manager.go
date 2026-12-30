@@ -351,7 +351,8 @@ func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string, los
 // holds has nothing left to release.
 func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string, losses *releaseLosses) error {
 	receipt, err := adp.Release(context.WithoutCancel(ctx), viewID)
-	if adapterErr, ok := err.(*adapter.AdapterError); ok && adapterErr.ReasonCode == adapter.ReasonViewNotFound {
+	var adapterErr *adapter.AdapterError
+	if errors.As(err, &adapterErr) && adapterErr.ReasonCode == adapter.ReasonViewNotFound {
 		return nil
 	}
 	if err != nil {

@@ -132,6 +132,7 @@ type branchLayeredView struct {
 	services  *layeredServices
 	workerID  string
 	viewID    string
+	losses    releaseLosses
 }
 
 // bindViewConsumer creates the view's one consumer Engine and its checkpoint publisher. The Engine
@@ -207,15 +208,19 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 	if err == nil {
 		var receipt adapter.ReleaseReceipt
 		receipt, err = view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention)
-		losses.record(receipt)
+		view.losses.record(receipt)
 	}
 	if err == nil {
 		err = view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
+	}
+	if len(view.losses) != 0 {
+		*losses = append(*losses, view.losses...)
 	}
 	if err != nil {
 		consumer.RestoreEngine(view.engine, branchRoot)
 		return err
 	}
+	view.losses = nil
 	return nil
 }
 
