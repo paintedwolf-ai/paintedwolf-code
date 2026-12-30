@@ -48,7 +48,7 @@ type lineageHistory struct {
 
 func newLineageHistory(t *testing.T, seed uint64) *lineageHistory {
 	t.Helper()
-	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
+	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")})
 	coordinator, err := f.manager.CheckpointCoordinator()
 	testutil.FailErr(t, "checkpoint coordinator", err)
 	f.lanes.Checkpoints = coordinator
@@ -514,7 +514,7 @@ func TestAWorkerWhoseBaseWasRejectedFirstIsToldSo(t *testing.T) {
 
 // A worker cannot start on a round that has no result yet.
 func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
-	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")}, false)
+	f := newRetainedLaneFixture(t, map[string][]byte{"seed.txt": []byte("seed")})
 	f.startRound(t, "job-base", true)
 	second, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-second"}, workerrecords.WorkerSpec{Name: "second", AgentType: "implementer", ScopeMode: "write"})
 	testutil.FailErr(t, "create worker", err)

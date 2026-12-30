@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -1030,7 +1031,7 @@ func TestStoppingDamagedWriteJobPreservesLaneFolderAndNextRoundContinues(t *test
 			initial := map[string][]byte{
 				"main.go": []byte("package main\nfunc a() {}\n"),
 			}
-			f := newRetainedLaneFixture(t, initial, false)
+			f := newRetainedLaneFixture(t, initial)
 			r1 := f.startRound(t, "job-r1", true)
 			laneRoot := r1.WorkspaceRoot
 			wantContent := "package main\nfunc a() {}\n"
@@ -1075,7 +1076,7 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 				ctx := t.Context()
 				const origBody = "package main\nfunc a() {}\n"
 				const editedBody = "package main\nfunc a() { /* kept */ }\n"
-				f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte(origBody)}, false)
+				f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte(origBody)})
 
 				r1 := f.startRound(t, "job-r1", true)
 				testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte(editedBody), 0o644))
@@ -1133,4 +1134,121 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 			})
 		}
 	}
+}
+
+type retainedLaneFixture struct {
+	source     string
+	roots      []projectroot.RootRef
+	db         *db.Store
+	queue      *SQLQueue
+	promotions *PromotionStore
+	manager    *workspace.Manager
+	records    *workerrecords.Store
+	lanes      *WorkerLanes
+	merge      *MergeService
+	coord      workerrecords.Actor
+	workerID   string
+	dataDir    string
+}
+
+func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte) *retainedLaneFixture {
+	t.Helper()
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval source", err)
+	for rel, data := range initialFiles {
+		full := filepath.Join(source, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(full), 0o755))
+		testutil.FailErr(t, "seed "+rel, os.WriteFile(full, data, 0o644))
+	}
+	sqlDB := testdbfixture.Open(t, "retained-lane.db")
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
+	roots := []projectroot.RootRef{{ID: "root-id", Label: "primary", Path: source, IsPrimary: true}}
+
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	now := timelayout.Format(time.Now().UTC())
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert child session", err)
+
+	services := NewSQLServices(sqlDB, 4)
+	q := services.Queue
+	dataDir := testbaseline.DataDir(t, sqlDB)
+	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(manager)
+	records := workerrecords.New(sqlDB)
+	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)}
+	q.Branches.SetWorkerLanes(lanes)
+
+	session.SetRoundCheckpoints(records.RoundByJob)
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
+
+	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-worker"}, workerrecords.WorkerSpec{
+		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	merge := &MergeService{
+		Queue: services.Tasks, Branches: q.Branches, Store: services.Promotions,
+		Sessions: services.Tasks, DataDir: dataDir, Workspace: manager, Lanes: lanes,
+	}
+	return &retainedLaneFixture{
+		source: source, roots: roots, db: sqlDB, queue: q,
+		promotions: services.Promotions, manager: manager, records: records,
+		lanes: lanes, merge: merge, coord: coord, workerID: w.WorkerID, dataDir: dataDir,
+	}
+}
+
+func (f *retainedLaneFixture) startRound(t *testing.T, jobID string, first bool) *api.WorkerTask {
+	t.Helper()
+	_, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		WorkspacePath: f.source, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		AgentType: "implementer", Prompt: "round " + jobID, Brief: "round " + jobID,
+	})
+	testutil.FailErr(t, "enqueue "+jobID, err)
+	if first {
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	} else {
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local", Instruction: "next " + jobID})
+	}
+	testutil.FailErr(t, "admit/start "+jobID, err)
+	claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim "+jobID, err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed %+v, want %s", claimed, jobID)
+	}
+	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+	testutil.FailErr(t, "claim branch "+jobID, err)
+	branch.ClaimToken = claimed.ClaimToken
+	return branch
+}
+
+func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) *api.WorkerTask {
+	t.Helper()
+	won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
+	}
+	// The worker's next round starts once the coordinator has this outcome.
+	testutil.FailErr(t, "deliver outcome "+task.ID, f.queue.MarkOutcomeDelivered(t.Context(), task.ID))
+	done, ok := f.queue.reads.Get(task.ID)
+	if !ok || done == nil {
+		t.Fatalf("completed task %s missing", task.ID)
+	}
+	return done
+}
+
+func (f *retainedLaneFixture) restartEngine(t *testing.T) {
+	t.Helper()
+	nextMgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, err := nextMgr.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover worker views after restart", err)
+	f.manager = nextMgr
+	f.queue.Branches.SetWorkerWorkspaceManager(nextMgr)
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue.reads)}
+	f.queue.Branches.SetWorkerLanes(f.lanes)
+	f.merge.Workspace = nextMgr
+	f.merge.Lanes = f.lanes
 }

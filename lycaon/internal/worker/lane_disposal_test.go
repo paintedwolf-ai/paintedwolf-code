@@ -183,7 +183,7 @@ func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	return api.WorkerFailure{Message: missing.Folder}
 }
 
-func newSettlementFixture(t *testing.T) *layeredWorkerFixture {
+func newDisposalFixture(t *testing.T) *layeredWorkerFixture {
 	t.Helper()
 	selector := platform.NewSelector(platform.Config{})
 	selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
@@ -202,7 +202,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 		for _, fault := range faults {
 			t.Run(string(end)+"/"+fault, func(t *testing.T) {
 				ctx := t.Context()
-				f := newSettlementFixture(t)
+				f := newDisposalFixture(t)
 				task := f.claim(t)
 				q := f.queue
 				q.SetFailureRenderer(recoveryRenderer{})
@@ -473,7 +473,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 func runSettledChangesAfterFolderChangesCase(t *testing.T, end api.WorkerStatus, fault, checks string) {
 	t.Helper()
 	ctx := t.Context()
-	f := newSettlementFixture(t)
+	f := newDisposalFixture(t)
 	repos := store.NewSQL(f.db)
 	host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	host.Workers.Summaries.SetTasks(f.queue.reads)
