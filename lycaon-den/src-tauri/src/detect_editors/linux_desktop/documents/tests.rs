@@ -10,11 +10,12 @@ struct Flatpak {
 
 impl Flatpak {
     fn new(mode: &str, stdout: &[u8]) -> Self {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
         let dir = TempDir::new("flatpak-documents");
         let program = dir.join("flatpak");
-        std::fs::write(
-            &program,
-            "#!/bin/sh\n\
+        let script = "#!/bin/sh\n\
              dir=$(dirname \"$0\")\n\
              printf '%s\\037' \"$@\" >> \"$dir/calls\"\n\
              printf '\\n' >> \"$dir/calls\"\n\
@@ -27,10 +28,17 @@ impl Flatpak {
              orphan-hang) sleep 30 & echo $! > \"$dir/bg.pid\"; exec sleep 30;;\n\
              orphan-exit) sleep 30 & echo $! > \"$dir/bg.pid\"; cat \"$dir/stdout\"; exit 0;;\n\
              hang) exec sleep 30;;\n\
-             esac\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+             esac\n";
+        // Write and chmod the executable script in a short-lived child so this multithreaded
+        // test process never holds a writable fd to the script inode across concurrent forks (ETXTBSY).
+        let mut writer = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 0700 \"$1\"", "--"])
+            .arg(&program)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writer.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        assert!(writer.wait().unwrap().success());
         std::fs::write(dir.join("mode"), mode).unwrap();
         std::fs::write(dir.join("stdout"), stdout).unwrap();
         Self { dir }
