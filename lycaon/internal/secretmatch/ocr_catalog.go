@@ -79,6 +79,7 @@ func parseOCRConfusions(raw []byte) (ocrConfusionCatalog, error) {
 			return ocrConfusionCatalog{}, fmt.Errorf("secretmatch: ocr confusion class %d requires at least two glyphs", i)
 		}
 		runes := make([]rune, 0, len(cls.Glyphs))
+		seenInClass := make(map[rune]struct{}, len(cls.Glyphs))
 		var regexClass, keywordClass, lowerClass []rune
 		for _, g := range cls.Glyphs {
 			if utf8.RuneCountInString(g) != 1 {
@@ -91,6 +92,10 @@ func parseOCRConfusions(raw []byte) (ocrConfusionCatalog, error) {
 			if _, dup := cat.canonical[r]; dup {
 				return ocrConfusionCatalog{}, fmt.Errorf("secretmatch: ocr confusion glyph %q is listed twice", g)
 			}
+			if _, dup := seenInClass[r]; dup {
+				return ocrConfusionCatalog{}, fmt.Errorf("secretmatch: ocr confusion glyph %q is listed twice", g)
+			}
+			seenInClass[r] = struct{}{}
 			runes = append(runes, r)
 			regexClass = append(regexClass, r)
 			for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {

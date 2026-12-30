@@ -97,11 +97,16 @@ func TestUseHistoryNeverCarriesTheValueOrItsArgument(t *testing.T) {
 
 	history, err := service.Uses(t.Context(), testdbseed.DefaultProjectID, meta.Reference, 0)
 	testutil.FailErr(t, "read uses", err)
-	for _, use := range history.Items {
-		joined := use.ToolName + use.Outcome + use.SessionID + use.ChatSessionID + use.UsedAt
-		if strings.Contains(joined, secret) || strings.Contains(joined, "Authorization") {
-			t.Fatalf("use record carried call material: %+v", use)
-		}
+	if history.Count != 1 || len(history.Items) != 1 {
+		t.Fatalf("history = %+v, want 1 populated use record", history)
+	}
+	use := history.Items[0]
+	if use.ToolName != "command" || use.Outcome != UseResolved || use.SessionID != "root-1" || use.ChatSessionID != "root-1" || use.UsedAt == "" {
+		t.Fatalf("unexpected use record fields: %+v", use)
+	}
+	joined := use.ToolName + use.ToolCallID + use.Outcome + use.Delivery + use.SessionID + use.ChatSessionID + use.UsedAt
+	if strings.Contains(joined, secret) || strings.Contains(joined, "Authorization") {
+		t.Fatalf("use record carried call material: %+v", use)
 	}
 }
 

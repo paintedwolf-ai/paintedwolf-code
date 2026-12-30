@@ -78,12 +78,12 @@ func TestInspectGuessableValueHitsWithoutTheList(t *testing.T) {
 func TestInspectQuoteStripAndCaseFold(t *testing.T) {
 	ins := testInspector(t)
 	quoted := ins.Inspect("command", map[string]any{"command": `htpasswd -b user "password"`})
-	if !hasAssignment(quoted, "htpasswd") {
-		t.Fatalf("quoted mint must hit: assignments=%v", assignments(quoted))
+	if len(quoted) != 1 || quoted[0].Assignment != "htpasswd" || quoted[0].Value != "password" {
+		t.Fatalf("quoted mint = %+v, want htpasswd=password", quoted)
 	}
 	folded := ins.Inspect("command", map[string]any{"command": "htpasswd -b user Password"})
-	if !hasAssignment(folded, "htpasswd") {
-		t.Fatalf("case-fold mint must hit: assignments=%v", assignments(folded))
+	if len(folded) != 1 || folded[0].Assignment != "htpasswd" || folded[0].Value != "Password" {
+		t.Fatalf("case-fold mint = %+v, want htpasswd=Password", folded)
 	}
 }
 
