@@ -380,7 +380,7 @@ func (s *Source) fileCap() int {
 // sources leaves out the manifests that are in no supported language. Only a
 // query that names one gets an answer about it.
 func sources(files []File) []File {
-	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && isManifest(f.Path) })
+	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && IsManifest(f.Path) })
 }
 
 func (s *Source) list(ctx context.Context) error {

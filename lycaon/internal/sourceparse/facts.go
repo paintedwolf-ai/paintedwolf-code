@@ -13,6 +13,9 @@ import (
 
 // Language recognizes a file's language as an outline does.
 func Language(ctx context.Context, name string, head []byte) string {
+	if graph.IsManifest(name) {
+		return filekind.LanguageForPath(name)
+	}
 	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head, Mode: filekind.DepthDeep})
 }
 
@@ -30,7 +33,7 @@ func (p *Parser) FactsOf(ctx context.Context, name string, src []byte, doc *repo
 
 func (p *Parser) facts(ctx context.Context, name string, src []byte, held *repomap.Document) *filefacts.File {
 	head := src[:min(len(src), filekind.HeadBytes)]
-	f := graph.File{Path: name, Lang: filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head}), Size: int64(len(src))}
+	f := graph.File{Path: name, Lang: Language(ctx, name, head), Size: int64(len(src))}
 	if f.Lang == "" {
 		return nil
 	}

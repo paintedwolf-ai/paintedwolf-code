@@ -141,14 +141,6 @@ func (v *DatabaseView) captureOversizedDraft(ctx context.Context, name string, d
 	}, nil
 }
 
-// databaseLanguage recognizes a file's language as an outline does.
-func databaseLanguage(ctx context.Context, name string, head []byte) string {
-	if graph.ReadsPath(name) {
-		// A manifest without a grammar has no language to look for in its text.
-		return filekind.LanguageForPath(name)
-	}
-	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head, Mode: filekind.DepthDeep})
-}
 func databaseFile(ctx context.Context, name, text string) graph.File {
 	head := []byte(text[:min(len(text), filekind.HeadBytes)])
 	return graph.File{Path: name, Lang: sourceparse.Language(ctx, name, head), Digest: textfile.StringSHA256(text), Size: int64(len(text))}

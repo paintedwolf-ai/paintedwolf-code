@@ -73,7 +73,8 @@ func manifestOf(name string) (manifestReader, bool) {
 	return m, ok
 }
 
-func isManifest(name string) bool {
+// IsManifest reports whether the layout uses the named file.
+func IsManifest(name string) bool {
 	_, ok := manifestOf(name)
 	return ok
 }
