@@ -73,6 +73,7 @@ async fn generated_large_transfer_has_bounded_buffers_and_verified_bytes() {
         .send()
         .await
         .expect("scale response");
+    let mut observed_saving = false;
     receive_archive(response, &target, &dir, |phase, count, _| {
         if phase == "saving" {
             assert_eq!(count, length);
@@ -80,10 +81,15 @@ async fn generated_large_transfer_has_bounded_buffers_and_verified_bytes() {
                 std::fs::read(&target).expect("old backup before commit"),
                 b"previous"
             );
+            observed_saving = true;
         }
     })
     .await
     .expect("scale save");
+    assert!(
+        observed_saving,
+        "saving phase must be observed while the previous destination file is still intact"
+    );
     sender.join().expect("scale sender");
     assert_eq!(
         std::fs::metadata(&target).expect("saved metadata").len(),
@@ -115,7 +121,7 @@ async fn generated_large_transfer_has_bounded_buffers_and_verified_bytes() {
         std::fs::write(report, serde_json::to_vec_pretty(&serde_json::json!({
             "bytes": length, "seconds_including_readback": started.elapsed().as_secs_f64(),
             "process_peak_resident_bytes": peak_bytes, "fixture_buffer_bytes": BUFFER_BYTES,
-            "sha256": expected, "integrity_verified": true, "old_destination_preserved_until_commit": true
+            "sha256": expected, "integrity_verified": true, "old_destination_preserved_until_commit": observed_saving
         })).expect("serialize report")).expect("write measurement");
         if length >= 1 << 30 {
             assert!(
