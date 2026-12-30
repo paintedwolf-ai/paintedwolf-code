@@ -64,7 +64,14 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 	roundNotice := anchor.InformRender(anchor.WorkerRoundNotice)
 	return func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if m.workflows == nil {
+				return false
+			}
+			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if err != nil {
+				slog.WarnContext(ctx, "Read review verdict; its guidance stays queued", "session_id", sessionID, "error", err)
+			}
+			return !pending
 		}
 		if id == roundNotice {
 			if m.rounds == nil {
@@ -234,13 +241,6 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
-	}
-	if m.state != nil {
-		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
-			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
-			rc.PartialWorkers = len(names)
-			rc.PartialWorkerNames = names
-		}
 	}
 	if !sess.IsWorkerChild() {
 		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)

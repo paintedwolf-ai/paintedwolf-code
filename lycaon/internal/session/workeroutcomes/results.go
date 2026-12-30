@@ -33,8 +33,13 @@ type SessionLimits interface {
 	Effective(context.Context, *api.Session) settings.SessionLimits
 }
 
+type ResultTasks interface {
+	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+}
+
 type Results struct {
-	tasks          JobReader
+	tasks          ResultTasks
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
 	proofs         TerminalProofs
@@ -51,10 +56,10 @@ type Results struct {
 
 // ResultNotices describes a settled worker round for its coordinator's
 // notice. The attempt identifies the job claim that produced it.
-type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
+type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
 
 type ResultPorts struct {
-	Tasks          JobReader
+	Tasks          ResultTasks
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
 	Proofs         TerminalProofs
@@ -70,7 +75,7 @@ func NewResults(ports ResultPorts) *Results {
 	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
-func (m *Results) SetWorkers(tasks JobReader)               { m.tasks = tasks }
+func (m *Results) SetWorkers(tasks ResultTasks)             { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
@@ -104,28 +109,27 @@ func (m *Results) RecordTerminalProof(ctx context.Context, parentID, jobID, stat
 	if strings.TrimSpace(jobID) == "" {
 		return nil
 	}
-	summary, err := m.workerSummaryStatusForJob(ctx, parentID, jobID)
-	if err != nil {
-		return err
-	}
-	if summary != "" {
+	if summary := m.workerSummaryStatusForJob(ctx, parentID, jobID); summary != "" {
 		status = summary
 	}
 	return m.proofs.RecordWorkerTerminalProof(ctx, parentID, jobID, status)
 }
 
-func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID string) (string, error) {
+func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID string) string {
+	if m == nil {
+		return ""
+	}
 	tags, err := m.summaries.Tags(ctx, parentID)
 	if err != nil {
-		return "", fmt.Errorf("read the worker's summary status: %w", err)
+		return ""
 	}
 	jobID = strings.TrimSpace(jobID)
 	for _, tag := range tags {
 		if strings.TrimSpace(tag.WorkerID) == jobID {
-			return strings.TrimSpace(string(tag.Status)), nil
+			return strings.TrimSpace(string(tag.Status))
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // EnvelopeForTerminal builds terminal worker identity and digest references;
@@ -196,37 +200,35 @@ func (m *Results) readJob(ctx context.Context, jobID string) (*api.WorkerTask, e
 	return task, nil
 }
 
-// TaskByID returns a worker job snapshot for outcome bridging.
+// TaskByID returns a worker job snapshot for outcome bridging, propagating read errors.
 func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, bool, error) {
 	task, err := m.readJob(ctx, jobID)
 	if err != nil || task == nil {
 		return SummaryInput{}, false, err
 	}
+	return summaryInputFromTask(task), true, nil
+}
+
+func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 	out := SummaryInput{
 		JobID:           task.ID,
 		Attempt:         task.Attempt,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
-		WorkerRecordID:  task.WorkerRecordID,
-		Round:           task.Round,
-		ResultHandle:    task.ResultHandle,
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
-		CompletedAt:     task.CompletedAt,
 	}
 	if task.Result != nil {
-		out.NextRound = task.Result.NextRound
-		out.NextRefused = task.Result.NextRefused
-		out.Provenance = task.Result.Provenance
+		out.ChangeReport = task.Result.ChangeReport
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
 	}
-	return out, true, nil
+	return out
 }
 
 // ProjectResult projects a committed result to the parent transcript.
@@ -243,6 +245,7 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 		return string(api.WorkerSummaryStatusCanceled), err
 	}
 	task.Summary = result.Summary
+	task.ChangeReport = result.ChangeReport
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
 	task.Status = result.Status
 	task.HintCode = result.HintCode

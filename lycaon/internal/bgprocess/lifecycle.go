@@ -276,6 +276,17 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 	return nil
 }
 
+// ProgramsLeft reports whether the stop of any job of a session was incomplete. It
+// still says so once the session's jobs are gone.
+func (r *ProcessLifecycle) ProgramsLeft(sessionID string) bool {
+	if r == nil {
+		return false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	return r.jobs.leftPrograms[strings.TrimSpace(sessionID)]
+}
+
 // StopUnderRoot stops and awaits live background jobs matching handles or running under rootPath.
 func (r *ProcessLifecycle) StopUnderRoot(
 	ctx context.Context,

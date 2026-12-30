@@ -194,7 +194,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		} else {
 			out.Message = "full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition, then call scan_summary with this pass_id for its scan_ids and cross-engine aggregate. Do not re-run scan_pack for the same scope."
 		}
-		return encodeScanPackResult(out)
+		return v.encodeScanPackResult(out)
 	}
 	out.UncoveredRoots = uncoveredPassRoots(scopedPass.RequiredRoots)
 	scopedCoverage := scopedPass.Coverage()
