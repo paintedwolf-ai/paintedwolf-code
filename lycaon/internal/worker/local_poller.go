@@ -7,13 +7,14 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,7 +58,9 @@ type LocalWorkerPoller struct {
 	sem              chan struct{}
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
-	outcomeLocks     promptstate.MutexRegistry
+	maintaining      atomic.Bool
+	deliveriesOnce   sync.Once
+	deliveries       *OutcomeDelivery
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason
@@ -169,9 +172,7 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	if p.Queue == nil || p.Tasks == nil || p.Executor == nil || p.Outcomes == nil {
 		return errors.New("local worker poller: queue, tasks, executor, and outcome recorder required")
 	}
-	if err := p.maintain(ctx); err != nil {
-		workerPollerLog.Warn("worker queue maintenance failed", "error", err)
-	}
+	p.startMaintenance(ctx)
 	p.claimAvailable(ctx)
 	interval := p.MaintenanceInterval
 	if interval <= 0 {
@@ -201,12 +202,29 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 			p.claimAvailable(ctx)
 		case <-ticker.C:
 			tick.Wake()
-			if err := p.maintain(ctx); err != nil {
-				workerPollerLog.Warn("worker queue maintenance failed", "error", err)
-			}
+			p.startMaintenance(ctx)
 			p.claimAvailable(ctx)
 		}
 	}
+}
+
+// startMaintenance renews the live claims and runs one round of maintenance beside
+// the claim loop: a round waits for the programs of the workers that it settles. While
+// one still runs, no other is started.
+func (p *LocalWorkerPoller) startMaintenance(ctx context.Context) {
+	p.renewActiveClaims(ctx)
+	if !p.maintaining.CompareAndSwap(false, true) {
+		return
+	}
+	p.inflight.Add(1)
+	go func() {
+		defer p.inflight.Done()
+		defer p.notifyCapacity() // a round can free workers to claim
+		defer p.maintaining.Store(false)
+		if err := p.maintain(ctx); err != nil {
+			workerPollerLog.Warn("worker queue maintenance failed", "error", err)
+		}
+	}()
 }
 
 func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
@@ -214,6 +232,9 @@ func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	p.renewActiveClaims(ctx)
 	if err := p.deliverPendingOutcomes(ctx); err != nil {
 		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
+	}
+	if err := workspace.RecoverHeldBranches(ctx); err != nil {
+		workerPollerLog.Warn("worker folder stays held", "error", err)
 	}
 	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
 		return fmt.Errorf("resume ready waits: %w", err)
@@ -673,6 +694,21 @@ func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.Worker
 
 func terminalOutcomeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), workerOutcomeDeliveryLimit)
+}
+
+func (p *LocalWorkerPoller) outcomeDelivery() *OutcomeDelivery {
+	p.deliveriesOnce.Do(func() {
+		p.deliveries = NewOutcomeDelivery(p.Queue, p.Tasks, p.Outcomes)
+	})
+	return p.deliveries
+}
+
+func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
+	return p.outcomeDelivery().DeliverPending(ctx)
+}
+
+func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
+	return p.outcomeDelivery().deliver(ctx, task)
 }
 
 func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID string) {

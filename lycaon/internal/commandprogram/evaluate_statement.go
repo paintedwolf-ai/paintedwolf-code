@@ -83,6 +83,11 @@ func restoreStatementState(f *frame, saved statementFrameState) {
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
 func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig signal, err error) {
 	defer func() { err = f.state.latch.withRecordingError(err) }()
+	if f.resumable {
+		inner, leave := f.atRootCommand(s)
+		defer leave()
+		f = inner
+	}
 	if ctx.Err() != nil {
 		return signal{}, f.interrupt(ctx)
 	}

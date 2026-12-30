@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	"github.com/lycaon/lycaon/internal/project"
@@ -96,6 +97,7 @@ func newProjectBackgroundTestEnv(t *testing.T) *projectBackgroundTestEnv {
 		},
 		Publish:        publisher.PublishProcess,
 		PublishProject: publisher.PublishProjectBackground,
+		Runs:           mgr.Processes.Runs,
 	})
 	t.Cleanup(func() { _ = bgReg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bgReg)
@@ -497,9 +499,11 @@ func TestProjectBackgroundStopRecordsPersonActionAndNotifiesOwningChat(t *testin
 		t.Fatalf("processes after stop = %+v, want running=false reason=stopped_by_user", listResp.Processes)
 	}
 
-	// Owning chat must have coordinator-process-finished queued for its next turn.
-	if kickID, ok := env.sessions.Runner.Coordinator.Kicks().PeekPendingKickID(sess1.ID); !ok || kickID != "coordinator-process-finished" {
-		t.Fatalf("pending kick for owning chat = (%q, %v), want coordinator-process-finished", kickID, ok)
+	// The owning chat is owed the end at its next turn.
+	owed, err := owedresults.Open(ctx, env.store.DB(), sess1.ID)
+	testutil.FailErr(t, "read owed results", err)
+	if len(owed) != 1 || owed[0].Kind != owedresults.KindProcess || owed[0].SourceID != h1 || owed[0].StartsTurn {
+		t.Fatalf("owed to the owning chat = %+v, want the end of %s at its next turn", owed, h1)
 	}
 
 	// SessionSummary.BackgroundRunning must now be 0.

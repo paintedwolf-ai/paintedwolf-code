@@ -261,6 +261,11 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 			}
 			exact[i] = handle
 		}
+		if named {
+			defer request.HoldJobs(request.Argv[1:], exact)()
+		} else if len(exact) > 0 {
+			defer request.HoldBareWait(request.Argv[0], exact)()
+		}
 		last := readResult(0)
 		for _, handle := range exact {
 			result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))

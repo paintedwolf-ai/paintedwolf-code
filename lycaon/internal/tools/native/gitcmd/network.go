@@ -174,7 +174,6 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
-	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
@@ -197,33 +196,40 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		flags = append(flags, "--single-branch")
 	}
 	resolvedURL := resolveLocalCloneSource(dir, rawURL)
-	var code int
-	diagnostics, code, err = git.CloneCommand(ctx, resolvedURL, boundDest.Resolved.Abs, flags, out)
+	result, err := git.CloneCommand(ctx, resolvedURL, boundDest.Resolved.Abs, flags, out)
+	diagnostics, code := result.Diagnostics, result.ExitCode
 	if err == nil {
 		exitCode = code
 	}
 	failed = err != nil || code != 0 || out.err != nil
-	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0, trees: []string{boundDest.Resolved.Abs}})
+	read := networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0}
+	if result.Effect != toolcontract.EffectNone {
+		read.trees = []string{boundDest.Resolved.Abs}
+	}
+	reportNetworkRead(ctx, admitted, read)
 	if out.err != nil {
-		return settleMutationError(out.err, toolcontract.EffectUnknown)
+		return settleMutationError(errors.Join(out.err, result.RollbackErr), result.Effect)
 	}
 	if len(diagnostics) > 0 {
 		_, _ = stderr.Write(diagnostics)
 	}
+	if result.RollbackErr != nil {
+		writeLine(stderr, result.RollbackErr.Error())
+	}
 	if err != nil {
 		if errors.Is(err, git.ErrCloneDestinationExists) {
 			_, _ = fmt.Fprintf(stderr, "fatal: destination path '%s' already exists and is not an empty directory.\n", filepath.Base(boundDest.Resolved.Abs))
-			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: result.Effect}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		return settleGitError(err, stderr, result.Effect)
 	}
 	if code != 0 {
 		if refusal := launch.refusal(p.command.spec.Name); refusal != nil {
-			return settleMutationError(refusal, toolcontract.EffectNone)
+			return settleMutationError(refusal, result.Effect)
 		}
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: result.Effect}, nil
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: result.Effect}, nil
 }
 
 // admittedRemotes is what a network command was authorized to reach: its

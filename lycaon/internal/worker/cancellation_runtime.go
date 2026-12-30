@@ -69,7 +69,7 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string,
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+		return retainer.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
 	}
 	return nil
 }

@@ -18549,10 +18549,11 @@ components:
         - unknown
     BackgroundProcessTerminationReason:
       type: string
-      description: 'Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
+      description: 'Why a background process ended: natural exit, timeout, a stop with or without a known requester, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
       enum:
         - exited
         - timed_out
+        - stopped
         - stopped_by_agent
         - stopped_by_user
         - chat_deleted
@@ -26025,7 +26026,12 @@ components:
             $ref: '#/components/schemas/QueueItem'
         hold:
           type: boolean
-          description: When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder).
+          description: When true, round-end draining is suppressed (either because the user paused the queue or because at least one window holds an arranging hold).
+        arranging_clients:
+          type: array
+          items:
+            type: string
+          description: Window client_ids that currently hold an arranging hold on the queue. Stored beside the pause so holds survive host restarts; cleared per window when arranging ends, or all at once when the user resumes or sends the queue or when the last waiting message is removed.
         sending:
           type: boolean
           description: True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back.
@@ -26078,6 +26084,12 @@ components:
         hold:
           x-go-pointer: true
           type: boolean
+        transient:
+          type: boolean
+          description: When true on op "hold", toggles the arranging hold owned by client_id while that window arranges waiting prompts; it survives host restarts and leaves any explicit pause or other windows' holds unchanged.
+        client_id:
+          type: string
+          description: Window client_id owning an arranging hold when op is "hold" and transient is true.
         text:
           x-go-pointer: true
           type: string
@@ -31667,6 +31679,7 @@ components:
         - project_approvals_need_repair
         - root_not_found
         - root_busy
+        - local_data_in_use
         - duplicate_root
         - duplicate_root_label
         - project_removal_assessment_changed

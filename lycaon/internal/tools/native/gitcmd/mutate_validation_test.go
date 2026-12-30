@@ -201,6 +201,10 @@ func TestCloneAndPullValidationAndFailurePathsReportNoEffect(t *testing.T) {
 		t.Fatalf("clone missing branch: result=%+v err=%v stderr=%q", missingBranch.result, missingBranch.err, missingBranch.stderr)
 	}
 
+	if _, err := os.Lstat(filepath.Join(h.root, "clone-missing-branch")); !os.IsNotExist(err) {
+		t.Fatalf("failed clone claimed no effect but left its destination: %v", err)
+	}
+
 	// Pull and clone fail with EffectNone when launch binding fails.
 	h.owners.Launch = failingLaunch
 	for _, argv := range [][]string{

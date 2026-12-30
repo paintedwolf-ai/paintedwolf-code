@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -24,13 +23,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	var failure store.PromptSubmissionFailure
 	if runErr != nil {
 		status = store.PromptSubmissionFailed
-		failure.Message = runErr.Error()
-		// Preserve the structured code before serializing the error.
-		if descriptors.Classify(runErr) != descriptors.NoLimit {
-			failure.Code = string(api.NoticeCodePromptFileLimit)
-		} else if code, ok := noticeerr.CodeOf(runErr); ok {
-			failure.Code = string(code)
-		}
+		failure = store.PromptSubmissionFailureFromError(runErr)
 		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.PromptSubmissionInterrupted
 		}
@@ -46,11 +39,16 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	hostCtx := context.WithoutCancel(ctx)
 	err := m.submissionStore.FinishPromptSubmission(hostCtx, row.ID, row.ClaimToken, status, resultJSON, failure)
 	if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
-		// Stop may settle the same claim before the provider unwinds.
+		// Stop may settle the same claim before the provider unwinds, or
+		// refuseTurn may have failed it atomically with the retained message.
 		current, readErr := m.submissionStore.GetPromptSubmission(hostCtx, row.ID)
-		if readErr == nil && current != nil && row.ClaimToken != "" &&
-			current.ClaimToken == row.ClaimToken && current.Status == store.PromptSubmissionInterrupted {
-			return lifecycle.ErrStopping
+		if readErr == nil && current != nil && row.ClaimToken != "" && current.ClaimToken == row.ClaimToken {
+			if current.Status == store.PromptSubmissionInterrupted {
+				return lifecycle.ErrStopping
+			}
+			if current.Status == store.PromptSubmissionFailed && status == store.PromptSubmissionFailed {
+				return nil
+			}
 		}
 	}
 	return err

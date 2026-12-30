@@ -22,6 +22,7 @@ func execNativeTarget(path string, argv []string) (err error) {
 	if releaseFD < 0 || helperPinnedCwdFDArg < 0 || helperPinnedExecutableFDArg < 0 {
 		return syscall.EINVAL
 	}
+	stage := byte(launchExecFailed)
 	defer func() {
 		if err == nil {
 			return
@@ -31,7 +32,7 @@ func execNativeTarget(path string, argv []string) (err error) {
 			errno = syscall.EIO
 		}
 		var record [5]byte
-		record[0] = launchExecFailed
+		record[0] = stage
 		binary.LittleEndian.PutUint32(record[1:], uint32(errno))
 		_, _ = unix.Write(readyFD, record[:])
 	}()
@@ -70,6 +71,7 @@ func execNativeTarget(path string, argv []string) (err error) {
 	}
 	_ = unix.Close(helperPinnedExecutableFDArg)
 	helperPinnedExecutableFDArg = -1
+	stage = launchExecReturned
 	return unix.Exec(path, argv, os.Environ())
 }
 func validateNativeEntry(path string, fd int) error {

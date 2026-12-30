@@ -17,9 +17,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -155,44 +153,45 @@ func overlayNewSQLFixture(t *testing.T, initialFiles map[string][]byte) *overlay
 	parent := "overlay-parent"
 	testdbseed.InsertSessionWithRoot(t, sqlDB, parent, testdbseed.DefaultProjectID, primary)
 
-	f := &overlaySQLFixture{dbPath: dbPath, sqlDB: sqlDB, dataDir: dataDir, primary: primary, parent: parent}
-	f.connect(t)
-	return f
+	svcs := NewSQLServices(sqlDB, 8)
+	svcs.Queue.Branches.SetBaselineStore(
+		workspacebaseline.New(sqlDB, sourceblob.New(filepath.Join(dataDir, "source-content")), filepath.Join(dataDir, "worker-baselines")),
+	)
+	merge := &MergeService{
+		Queue:    svcs.Queue.reads,
+		Branches: svcs.Queue.Branches,
+		Store:    svcs.Promotions,
+		Reject:   overlayRejectFormatter(t),
+		DataDir:  dataDir,
+	}
+	return &overlaySQLFixture{
+		dbPath:  dbPath,
+		sqlDB:   sqlDB,
+		dataDir: dataDir,
+		primary: primary,
+		parent:  parent,
+		svcs:    svcs,
+		merge:   merge,
+	}
 }
 
+// overlayReopen closes the current SQLite handle and opens a fresh one on the same DB file
+// to simulate a full process restart with fresh SQLServices and MergeService.
 func (f *overlaySQLFixture) reopen(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "close db before restart", f.sqlDB.Close())
 	f.sqlDB = testdbfixture.OpenPath(t, f.dbPath)
-	f.connect(t)
-}
-
-func (f *overlaySQLFixture) connect(t *testing.T) {
-	t.Helper()
 	f.svcs = NewSQLServices(f.sqlDB, 8)
-	manager := promotionWorkspace(t, enginepaths.WorkerBranchesRootUnder(f.dataDir))
-	t.Cleanup(manager.CloseRecovery)
-	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(manager)
 	f.svcs.Queue.Branches.SetBaselineStore(
 		workspacebaseline.New(f.sqlDB, sourceblob.New(filepath.Join(f.dataDir, "source-content")), filepath.Join(f.dataDir, "worker-baselines")),
 	)
 	f.merge = &MergeService{
-		Workspace: manager,
-		Queue:     f.svcs.Queue.reads,
-		Branches:  f.svcs.Queue.Branches,
-		Store:     f.svcs.Promotions,
-		Reject:    overlayRejectFormatter(t),
-		DataDir:   f.dataDir,
+		Queue:    f.svcs.Queue.reads,
+		Branches: f.svcs.Queue.Branches,
+		Store:    f.svcs.Promotions,
+		Reject:   overlayRejectFormatter(t),
+		DataDir:  f.dataDir,
 	}
-}
-
-func readBoundWorker(t *testing.T, reads *TaskReads, jobID string) *api.WorkerTask {
-	t.Helper()
-	task, found, err := reads.ReadTask(t.Context(), jobID)
-	if err != nil || !found || task.WorkspaceRoot == "" || task.WorkspaceStateRoot == "" {
-		t.Fatalf("read bound worker %s: %+v, %v", jobID, task, err)
-	}
-	return task
 }
 
 // overlaySeedPendingWorker enqueues a write worker, captures a durable baseline of primary,
@@ -252,7 +251,8 @@ func (f *overlaySQLFixture) seedPendingWorker(
 		testutil.FailErr(t, "delete "+rel, os.Remove(filepath.Join(branch, filepath.FromSlash(rel))))
 	}
 
-	claimed = readBoundWorker(t, f.svcs.Queue.reads, jobID)
+	claimed.WorkspaceRoot = branch
+	claimed.WorkspaceBaselinePath = baselinePath
 	won, err := f.svcs.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "done " + jobID})
 	testutil.FailErr(t, "complete "+jobID, err)
 	if !won {
@@ -707,10 +707,10 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) ReadTask(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
-	task, ok, err := o.queue.reads.ReadTask(ctx, id)
-	if err != nil || !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false, err
+func (o *overlayOutcomeTracker) TaskByID(_ context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok := o.queue.reads.Get(id)
+	if !ok || task == nil {
+		return workeroutcomes.SummaryInput{}, false, nil
 	}
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: task.ParentSessionID,
@@ -744,21 +744,12 @@ func (o *overlayOutcomeTracker) RecordTerminalProof(context.Context, string, str
 	return nil
 }
 
-func (o *overlayOutcomeTracker) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
 func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 	o.mu.Lock()
 	o.delivered++
 	o.mu.Unlock()
 }
 
-func (o *overlayOutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
-func (o *overlayOutcomeTracker) ShouldNudge(context.Context, string, string, string) bool {
-	return false
-}
 func (o *overlayOutcomeTracker) Arm(context.Context, string, string) {}
 
 type overlayFailAckQueue struct {
@@ -1084,7 +1075,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	f.reopen(t)
 	exec := &overlayBarrierExecutor{}
 	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
+	bridge := &SessionOutcomeBridge{Workers: tracker, Results: tracker, Closure: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Queue.reads, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
 
@@ -1189,9 +1180,9 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 
 	// Side 1: crash during parent projection (ProjectResult fails before RecordTerminalProof / ack).
 	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
-	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Loop: tracker1, Results: tracker1, State: tracker1, Closure: tracker1}
+	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Results: tracker1, Closure: tracker1}
 	poller1 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
-	if err := poller1.deliverPendingOutcomes(ctx); err == nil {
+	if err := poller1.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected projection failure")
 	}
 	if tracker1.delivered != 0 {
@@ -1213,9 +1204,9 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	failAckQ := &overlayFailAckQueue{SQLQueue: f.svcs.Queue}
 	failAckQ.failAck.Store(true)
 	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Loop: tracker2, Results: tracker2, State: tracker2, Closure: tracker2}
+	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Results: tracker2, Closure: tracker2}
 	poller2 := NewLocalWorkerPoller(failAckQ, failAckQ.reads, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
-	if err := poller2.deliverPendingOutcomes(ctx); err == nil {
+	if err := poller2.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected ack failure")
 	}
 	if tracker2.projections != 1 || tracker2.proofs != 1 || tracker2.delivered != 0 {
@@ -1225,9 +1216,9 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	// Restart again: pending outcome replays cleanly, marks delivered, and result handle stays intact.
 	f.reopen(t)
 	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Loop: tracker3, Results: tracker3, State: tracker3, Closure: tracker3}
+	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Results: tracker3, Closure: tracker3}
 	poller3 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
-	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.deliverPendingOutcomes(ctx))
+	testutil.FailErr(t, "DeliverPending after restart 2", poller3.Outcomes.DeliverPending(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {
 		t.Fatalf("post-restart counts: projections=%d proofs=%d delivered=%d", tracker3.projections, tracker3.proofs, tracker3.delivered)
 	}
@@ -1449,6 +1440,8 @@ func TestBaselineManifestRetentionAndDeletionRefCount(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim 2 after restart", err)
 	overlayWriteFiles(t, branch, map[string][]byte{"alpha.go": []byte("package alpha\nconst A = 2\n")})
+	claimed2.WorkspaceRoot = branch
+	claimed2.WorkspaceBaselinePath = baselinePath
 	won, err := f.svcs.Queue.Complete(ctx, claimed2, api.WorkerResult{Status: "complete", Summary: "done after retry+restart"})
 	testutil.FailErr(t, "Complete", err)
 	if !won {

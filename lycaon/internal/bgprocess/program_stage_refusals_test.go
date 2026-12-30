@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -55,7 +56,9 @@ func newNoticeRecorder() *noticeRecorder {
 	return &noticeRecorder{notices: make(chan RefusalNotice, 8)}
 }
 
-func (n *noticeRecorder) publish(_ context.Context, notice RefusalNotice) { n.notices <- notice }
+func (n *noticeRecorder) publish(_ context.Context, notice RefusalNotice) {
+	n.notices <- notice
+}
 
 func (n *noticeRecorder) next(t *testing.T) RefusalNotice {
 	t.Helper()
@@ -134,14 +137,17 @@ func TestAttachedStageReportsRefusalsFromBeforeAndAfterItAttached(t *testing.T) 
 
 	r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
 	first := notices.next(t)
-	if first.Unshown != 1 || len(first.Observation.Refusals.Refusals) != 1 || first.Observation.Refusals.Refusals[0].Recovery != confine.RecoverHostExecution {
-		t.Fatalf("refusal recorded before attach = %+v", first)
+	obs, total, unshown, ok := r.RefusalObservation("session", first.Handle)
+	if !ok || unshown != 1 || total != 1 || len(obs.Refusals.Refusals) != 1 || obs.Refusals.Refusals[0].Recovery != confine.RecoverHostExecution {
+		t.Fatalf("refusal recorded before attach = (%+v, total=%d, unshown=%d, ok=%v)", obs, total, unshown, ok)
 	}
+	r.Output.ConfirmRefusalsDelivered("session", first.Handle, total)
 
 	lease.refuse("network-bind", "/Users/person/.lima/colima/ssh.sock", confine.RecoverHostExecution)
 	second := notices.next(t)
-	if second.Unshown != 1 || len(second.Observation.Refusals.Refusals) != 2 {
-		t.Fatalf("refusal recorded after attach = %+v", second)
+	obs, total, unshown, ok = r.RefusalObservation("session", second.Handle)
+	if !ok || unshown != 1 || total != 2 || len(obs.Refusals.Refusals) != 2 {
+		t.Fatalf("refusal recorded after attach = (%+v, total=%d, unshown=%d, ok=%v)", obs, total, unshown, ok)
 	}
 	notices.none(t)
 }
@@ -155,8 +161,9 @@ func TestStageLaunchedAfterContinuationCountsTowardTheJob(t *testing.T) {
 	settleSecond := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(second))
 
 	second.refuse("file-write-create", "/opt/shared/out", confine.RecoverWriteRoot)
-	if notice := notices.next(t); notice.Unshown != 1 {
-		t.Fatalf("second stage notice = %+v", notice)
+	notice := notices.next(t)
+	if _, _, unshown, ok := r.RefusalObservation("session", notice.Handle); !ok || unshown != 1 {
+		t.Fatalf("second stage notice = %+v, unshown=%d ok=%v", notice, unshown, ok)
 	}
 	settleSecond(second.Refusals(), nil)
 	snapshot, err := r.Output.ReadRawOutput("session", handle, 0)
@@ -182,7 +189,18 @@ func TestQuietStagesScheduleNoRefusalNotice(t *testing.T) {
 	}
 }
 
-func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
+// lastEnd keeps the end a job was recorded with.
+type lastEnd struct {
+	processruns.Recorder
+	end processruns.End
+}
+
+func (l *lastEnd) End(ctx context.Context, run processruns.Run, end processruns.End) (bool, error) {
+	l.end = end
+	return l.Recorder.End(ctx, run, end)
+}
+
+func TestStoppedJobRecordCountsRefusalsNothingShowed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		refuse  bool
@@ -192,8 +210,8 @@ func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
 		{"quiet", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			completions := make(chan Completion, 1)
-			r := NewRegistry(DefaultConfig(), Hooks{Complete: func(_ context.Context, completion Completion) { completions <- completion }})
+			completions, runs := make(chan Completion, 1), &lastEnd{Recorder: processruns.Discard}
+			r := NewRegistry(DefaultConfig(), Hooks{Runs: runs, Complete: func(_ context.Context, completion Completion) { completions <- completion }})
 			handle, _ := runningProgram(t, r, ProgramHistory{Boundary: confine.Boundary{Applied: true}})
 			lease := &recordingLease{}
 			settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
@@ -207,8 +225,8 @@ func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
 			_, err := r.Lifecycle.Stop("session", handle, TerminationStoppedByAgent)
 			testutil.FailErr(t, "stop program job", err)
 			completion := <-completions
-			if completion.TerminationReason != TerminationStoppedByAgent || completion.UnshownRefusals != tc.unshown {
-				t.Fatalf("completion termination=%s unshown=%d, want stopped_by_agent/%d", completion.TerminationReason, completion.UnshownRefusals, tc.unshown)
+			if completion.TerminationReason != TerminationStoppedByAgent || runs.end.UnshownRefusals != tc.unshown {
+				t.Fatalf("completion termination=%s unshown=%d, want stopped_by_agent/%d", completion.TerminationReason, runs.end.UnshownRefusals, tc.unshown)
 			}
 		})
 	}

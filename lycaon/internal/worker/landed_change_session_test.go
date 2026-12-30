@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -43,8 +42,7 @@ func TestInsertLandedChangeAccumulatesSessionPathDeltas(t *testing.T) {
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
 	defer func() { _ = tx.Rollback() }()
-	q := db.New(tx)
-	testutil.FailErr(t, "insert first session landed change", insertLandedChangeTx(ctx, q, obligation.Plan{
+	testutil.FailErr(t, "insert first session landed change", insertLandedChangeTx(ctx, tx, obligation.Plan{
 		ID:                   "lc-1",
 		WorkerJobID:          "job-land-1",
 		CanonicalPath:        root,
@@ -59,7 +57,7 @@ func TestInsertLandedChangeAccumulatesSessionPathDeltas(t *testing.T) {
 		ExecutionFingerprint: "exec-fp-1",
 		FingerprintScheme:    "v1",
 	}))
-	testutil.FailErr(t, "insert second session landed change", insertLandedChangeTx(ctx, q, obligation.Plan{
+	testutil.FailErr(t, "insert second session landed change", insertLandedChangeTx(ctx, tx, obligation.Plan{
 		ID:                   "lc-2",
 		WorkerJobID:          "job-land-2",
 		CanonicalPath:        root,

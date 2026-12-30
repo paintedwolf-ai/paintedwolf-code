@@ -25,18 +25,6 @@ func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(
 	})
 }
 
-func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	rows := []api.Message{msg}
-	err := m.append(ctx, sessionID, rows, func(stamped []api.Message) (err error) {
-		stamped[0], err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], notice)
-		return err
-	})
-	if err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
-}
-
 func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, write func([]api.Message) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")

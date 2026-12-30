@@ -14,10 +14,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, files []git.RestoreFile) error {
+func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, root, tool string, files []git.RestoreFile) error {
 	changes := make([]tools.FileChange, 0, len(files))
 	for _, file := range files {
-		absolute := filepath.Join(tools.HostWriteRoot(tc), file.Path)
+		absolute := filepath.Join(root, file.Path)
 		if err := assertGitOperationPath(ctx, boundary, tc, absolute, tool); err != nil {
 			return err
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -46,9 +47,6 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 			return "", missingCommandHandleReject(t.Registry, tctx.Identity.SessionID, handle)
 		}
 		if reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(err), snapshot.Output.ExitCode, nil); reject != nil {
-			if snapshot.Output.ExitCode != nil {
-				t.Registry.Observe(tctx.Identity.SessionID, handle)
-			}
 			return "", reject
 		}
 		return "", err
@@ -64,7 +62,9 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
-	snapshot.ExitObservation.Observe()
+	if snapshot.Output.ExitCode != nil {
+		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+	}
 	return string(encoded), nil
 }
 
@@ -235,9 +235,9 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 	if err != nil {
 		return "", fmt.Errorf("command_stop encode: %w", err)
 	}
-	// The job's completion still delivers refusals this result does not show.
-	if out.ExitCode != nil {
-		t.Registry.ObserveStopResult(tctx.Identity.SessionID, handle)
+	// Refusals this result does not show stay owed.
+	if out.ExitCode != nil && t.Registry.Output.UnshownRefusals(tctx.Identity.SessionID, handle) == 0 {
+		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	}
 	return string(encoded), nil
 }

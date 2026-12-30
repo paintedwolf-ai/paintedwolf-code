@@ -31,7 +31,11 @@ func (c *CoordinatorImpl) bindContexts(ctx context.Context, rec *api.CodeScan, a
 	if assessmentID == "" && workflowRunID == "" && sessionID == "" {
 		return rec, nil
 	}
-	return c.runs.BindContexts(ctx, rec.ID, assessmentID, workflowRunID, sessionID)
+	bound, err := c.runs.BindContexts(ctx, rec.ID, assessmentID, workflowRunID, sessionID)
+	if err == nil && sessionID != "" {
+		c.ReportEnded(ctx, rec.ID)
+	}
+	return bound, err
 }
 
 func projectScanContexts(rec *api.CodeScan, assessmentID, workflowRunID, sessionID string) *api.CodeScan {

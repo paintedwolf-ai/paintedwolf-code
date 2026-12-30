@@ -203,9 +203,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		} else if len(request.WatchHandles) == 1 {
 			meta.handle = request.WatchHandles[0]
 		}
-		if status == string(WaitTriggerProcessDone) {
-			ObserveProcessWait(sessionID, selResult.Winner, loop.loopDeps().ObserveProcess)
-		}
+		showCommandEnds(tctx, selResult.Winner)
 		out, err := literaljson.Marshal(WaitToolResult{
 			Status:        status,
 			Conditions:    []awaitstore.Condition{selResult.Winner},

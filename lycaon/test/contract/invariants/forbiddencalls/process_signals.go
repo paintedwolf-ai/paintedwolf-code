@@ -43,6 +43,7 @@ var processSignals = []invariants.Invariant{{
 }}
 
 var rawSignalAdapters = []invariants.Exemption{
+	{Call: "check", Finding: "violation", Key: "internal/exec/internal/procsignal", Reason: "sends the signals of internal/exec, the one package that can import it"},
 	{Call: "check", Finding: "violation", Key: "internal/osprocess", Reason: "owns typed process identity and signaling"},
 	{Call: "check", Finding: "violation", Key: "internal/hostprocess", Reason: "owns platform process handles"},
 	{Call: "check", Finding: "violation", Key: "internal/launchguard", Reason: "owns raw launch guardian process handles"},

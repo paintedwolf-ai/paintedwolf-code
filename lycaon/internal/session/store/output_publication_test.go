@@ -72,7 +72,7 @@ func TestModelOutputStagingFailureLeavesTheResponseUnpublished(t *testing.T) {
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	input := ModelOutput{
 		ID: "output", TurnAttemptID: turn.Attempt.ID, SessionID: sess.ID,

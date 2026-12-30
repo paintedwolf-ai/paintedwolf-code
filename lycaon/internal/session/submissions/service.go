@@ -30,6 +30,7 @@ type Submissions interface {
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
+	QueueHold(ctx context.Context, sessionID string) (store.QueueHoldState, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
@@ -64,14 +65,11 @@ type Service struct {
 	continueUser    ContinueUser
 	roundComplete   RoundComplete
 	hostBlocked     HostBlocked
-	observeProcess  func(sessionID, handle string)
 }
 
 func New(sessionStore Sessions, submissionStore Submissions, people People, q *queue.Store, gate *lifecycle.State, recovery *recovery.Service, spend *spendguard.Service, drafts *draftqueue.Service, state *submissionstate.Service, locks *promptstate.MutexRegistry, execute Execute, continuation ContinueUser, round RoundComplete, blocked HostBlocked) *Service {
 	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, people: people, queue: q, Gate: gate, Recovery: recovery, Spend: spend, Drafts: drafts, SubmissionState: state, promptLocks: locks, execute: execute, continueUser: continuation, roundComplete: round, hostBlocked: blocked}
 }
-
-func (m *Service) SetProcessObserver(observe func(string, string)) { m.observeProcess = observe }
 
 // LockAdmission serializes admission and operations that check the latest prompt.
 func (m *Service) LockAdmission(sessionID string) func() {

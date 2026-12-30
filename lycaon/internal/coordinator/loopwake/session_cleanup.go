@@ -51,13 +51,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	}
 }
 func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
-	trimmed := strings.TrimSpace(sessionID)
-	l.deliveryMu.Lock()
-	retiredEntry, retiredWakes := l.retireBatchResumeLocked(trimmed)
-	value, ok := l.waitWinners.LoadAndDelete(trimmed)
-	l.deliveryMu.Unlock()
-	routeBatchWakes(retiredEntry, retiredWakes)
-	if ok {
+	if value, ok := l.waitWinners.LoadAndDelete(strings.TrimSpace(sessionID)); ok {
 		winner := value.(*waitWinner)
 		winner.handoff.Resolve(actionoutcome.WakeResult(reason))
 		l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)

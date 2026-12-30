@@ -167,10 +167,11 @@ func TestWakeQueuedDuringPromptExecutionDrainsOnRelease(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&deps)
 	engine.SetDeps(deps)
 
 	finishExecution := engine.Admission.BeginPromptExecution(t.Context(), "s1")
-	engine.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, engine, "s1", finishedWorker("job-1"))
 	if prompts.Load() != 0 {
 		t.Fatal("a wake during execution must wait for the turn")
 	}

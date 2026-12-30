@@ -98,7 +98,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
 				settled := ending.jobResult(run)
 				if delivery != nil {
-					settled.ExitAlreadyObserved = !<-delivery
+					settled.EndReturned = !<-delivery
 				}
 				return settled, errors.Join(ending.err, attachErr)
 			},

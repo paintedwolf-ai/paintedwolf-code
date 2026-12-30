@@ -369,7 +369,7 @@ func seedAgentUpgradeNoticeSessions(t *testing.T, ctx context.Context, dir, dbPa
 	ask := api.SessionModeAsk
 	sess, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create Ask session", err)
-	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st1.DB(), sess.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "latch Ask turn start", err)
 	testutil.FailErr(t, "append turn 1 messages", st1.Transcript.AppendMessages(ctx, sess.ID,
 		api.Message{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect in Ask"},
@@ -383,7 +383,7 @@ func seedAgentUpgradeNoticeSessions(t *testing.T, ctx context.Context, dir, dbPa
 	testutil.FailErr(t, "create unstarted Ask session", err)
 	_, err = st1.Sessions.SetMode(ctx, ordinary.ID, api.SessionModeAgent)
 	testutil.FailErr(t, "switch unstarted session to Agent", err)
-	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: ordinary.ID, ProjectID: ordinary.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: ordinary.ID, ProjectID: ordinary.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st1.DB(), ordinary.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "start ordinary Agent turn", err)
 
 	testutil.FailErr(t, "close store before next turn", sqlDB1.Close())

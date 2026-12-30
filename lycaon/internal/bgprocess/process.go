@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -43,33 +44,54 @@ type Process struct {
 }
 
 type processRuntimeState struct {
-	stopped                 bool
-	exitCode                int
-	hasExit                 bool
-	settledProcesses        int
-	activityState           api.CommandActivityState
-	startedAt               time.Time
-	finishedAt              time.Time
-	timeout                 time.Duration
-	reason                  TerminationReason
-	terminalPublished       bool
-	terminalUnshownRefusals *int
-	stopResultReported      bool
-	discarded               bool
-	done                    chan struct{}
-	cancel                  context.CancelFunc
-	cancelCause             context.CancelCauseFunc
-	onStop                  func(TerminationReason)
-	stopClosed              chan struct{}
-	async                   *exec.AsyncPipeline
+	stopped           bool
+	exitCode          int
+	hasExit           bool
+	settledProcesses  int
+	activityState     api.CommandActivityState
+	startedAt         time.Time
+	finishedAt        time.Time
+	timeout           time.Duration
+	reason            TerminationReason
+	terminalPublished bool
+	discarded         bool
+	done              chan struct{}
+	cancel            context.CancelFunc
+	cancelCause       context.CancelCauseFunc
+	onStop            func(TerminationReason)
+	stopClosed        chan struct{}
+	async             *exec.AsyncPipeline
 	// personWaits counts open waits on a person; personWaited sums the closed ones.
 	personWaits         int
 	personWaitSince     time.Time
 	personWaited        time.Duration
 	completedPersonWait *time.Duration
-	exitObservation     *ExitObservation
 	programStopCode     string
 	unstarted           UnstartedStatements
+	// stopLeft is what a stop of the job could not end.
+	stopLeft error
+}
+
+// noteStopLocked keeps what a stop of the job reported as incomplete, and for its
+// session longer than the job itself.
+func (r *processTable) noteStopLocked(p *Process, err error) {
+	if !errors.Is(err, exec.ErrStopIncomplete) {
+		return
+	}
+	p.stopLeft = err
+	if r.leftPrograms == nil {
+		r.leftPrograms = make(map[string]bool)
+	}
+	r.leftPrograms[p.SessionID] = true
+}
+
+func (p *Process) settledLocked() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Process) livenessLocked() api.JobLiveness {
@@ -148,8 +170,10 @@ type processConfinementState struct {
 	program            programStages
 	settledObservation *confine.Observation
 	programReceipt     *ProgramReceipt
-	// refusalsShown counts the refusals a result has already shown.
-	refusalsShown int
+	// refusals tracks the highest refusal count delivered to the model.
+	refusals refusalWatermark
+	// refusalCtx retains the detached process context for post-ack remainder notices.
+	refusalCtx context.Context
 	// refusalNotice gathers a burst of refusals before one notice.
 	refusalNotice   *time.Timer
 	livenessUnknown bool

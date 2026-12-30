@@ -1,0 +1,13 @@
+spec_version: "1.0"
+id: WORKER_PROGRAMS_LEFT_RUNNING
+kind: hint
+# The host adds `what` to the remaining risk of a worker's report when it could
+# not end every program the worker had started. The reader is the coordinator.
+x-paintedwolf-audience:
+  - coordinator
+x-paintedwolf-category: recoverable
+message: 'Worker programs left running'
+what: 'A program this worker started may still be running, because the host could not stop it. The worker''s folder is kept until that program has ended.'
+cause: 'The host stopped the worker''s commands when its round ended, and at least one program did not end or could not be checked.'
+why: 'That program can still write to the worker''s folder and use what it had opened.'
+fix: 'Review the worker''s result as usual, and tell the user that a program may still be running.'

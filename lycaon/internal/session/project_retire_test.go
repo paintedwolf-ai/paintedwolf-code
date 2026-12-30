@@ -141,18 +141,3 @@ func TestChatDeleteDisposesItsResourceScope(t *testing.T) {
 		t.Fatalf("kept chat lookup: %v", err)
 	}
 }
-
-func TestTerminalWorkerTransitionForgetsItsWakeDigest(t *testing.T) {
-	mgr, _ := newTestManager(t)
-	mgr.Workers.Digests.Put("job-done", "done digest")
-	mgr.Workers.Digests.Put("job-running", "running digest")
-
-	mgr.Coordinator.Workers.Terminal(context.Background(), "parent", "job-done")
-
-	if got := mgr.Workers.Digests.Take("job-done"); got != "" {
-		t.Fatalf("terminal job digest = %q, want forgotten", got)
-	}
-	if got := mgr.Workers.Digests.Take("job-running"); got != "running digest" {
-		t.Fatalf("running job digest = %q, want kept", got)
-	}
-}

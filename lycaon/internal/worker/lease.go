@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,10 +35,21 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 	var errs []error
 	for _, id := range ids {
 		task, ok := tasks.Get(id)
-		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, tasks, id) || jobstate.LeaseHeld(task.LeaseExpiresAt, time.Now()) {
+		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, tasks, id) || task.LeaseExpiresAt == nil || task.LeaseExpiresAt.After(time.Now()) {
 			continue
 		}
-		won, _, err := settleFailedClaim(ctx, queue, tasks, task, errors.New(workerClaimExpiredError))
+		var won bool
+		var err error
+		lostAgain, lostErr := queue.TurnLostAgain(ctx, id)
+		if lostErr != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, lostErr))
+			continue
+		}
+		if task.Attempt < maxWorkerExecutionAttempts && !lostAgain {
+			won, err = queue.Retry(ctx, task, errors.New(workerClaimExpiredError))
+		} else {
+			won, err = queue.Fail(ctx, task, errors.New(workerClaimExpiredError))
+		}
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -131,7 +132,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 
 		fRefused := newProgramFixture(t)
 		fRefused.Context = func(_ string, tc *tools.ToolContext) {
-			tc.Source.RecordViewProcess = func(int) error { return errors.New("injected start refusal") }
+			tc.Source.RecordViewProcess = func(osprocess.Incarnation) error { return errors.New("injected start refusal") }
 		}
 		_, _ = fRefused.call(t, t.Context(), `external -- /bin/echo refused-start`)
 		if got := capture.snapshot(); len(got) != 0 {

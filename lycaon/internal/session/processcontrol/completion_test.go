@@ -32,7 +32,6 @@ type completionFixture struct {
 	wakes     []anchor.ID
 	emitted   []anchor.ID
 	envelopes []anchor.Envelope
-	dropped   []string
 	waiting   bool
 	// watched is a command the parked wait watches rather than names.
 	watched string
@@ -50,25 +49,6 @@ func (*completionFixture) AfterTool(_ context.Context, _ *api.Session, _ string,
 func (f *completionFixture) Emit(_ context.Context, _ string, id anchor.ID, env anchor.Envelope) {
 	f.emitted = append(f.emitted, id)
 	f.envelopes = append(f.envelopes, env)
-}
-func (f *completionFixture) DropSubject(_ string, _ anchor.ID, subject string) bool {
-	kept := f.envelopes[:0]
-	keptIDs := f.emitted[:0]
-	dropped := false
-	for i, env := range f.envelopes {
-		if env.Subject == subject && f.emitted[i] == anchor.ProcessFinished {
-			dropped = true
-			continue
-		}
-		kept = append(kept, env)
-		keptIDs = append(keptIDs, f.emitted[i])
-	}
-	f.envelopes = kept
-	f.emitted = keptIDs
-	if dropped {
-		f.dropped = append(f.dropped, subject)
-	}
-	return dropped
 }
 func (f *completionFixture) SessionSleepingOnProcess(_, handle string) bool {
 	return f.waiting && handle == "handle"
@@ -104,44 +84,22 @@ func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) 
 		!strings.Contains(report, "program_stop_code=COMMAND_OPTION_UNSUPPORTED") {
 		t.Fatalf("retained report=%q found=%v", report, ok)
 	}
-	if len(f.wakes) != 1 || len(f.emitted) != 0 {
-		t.Fatalf("wake=%v emit=%v", f.wakes, f.emitted)
+	if len(f.wakes) != 1 {
+		t.Fatalf("wake=%v", f.wakes)
 	}
 	f.waiting = false
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: "session", Handle: "another", OriginTool: "command", FinishedAt: now})
-	if len(f.emitted) != 1 || len(f.wakes) != 1 {
+	if len(f.wakes) != 1 || len(f.emitted) != 0 {
 		t.Fatalf("unsubscribed completion wake=%v emit=%v", f.wakes, f.emitted)
 	}
 	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now, Unshown: 2})
-	if len(f.emitted) != 2 {
+	if len(f.emitted) != 1 {
 		t.Fatalf("unsubscribed refusal=%v", f.emitted)
 	}
 	f.waiting = true
 	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now})
 	if len(f.wakes) != 2 || f.wakes[1] != anchor.ProcessRefused {
 		t.Fatalf("refusal wake=%v", f.wakes)
-	}
-	seen := &bgprocess.ExitObservation{}
-	seen.Observe()
-	seenCompletion := bgprocess.Completion{SessionID: "session", Handle: "seen", ExitObservation: seen, FinishedAt: now}
-	service.HandleCommandCompletion(t.Context(), seenCompletion)
-	if len(f.emitted) != 2 {
-		t.Fatalf("observed exit emitted guidance: %v", f.emitted)
-	}
-	if _, found := service.Report("session", "seen"); !found {
-		t.Fatal("observed exit lost the report for an explicit wait")
-	}
-
-	newExit := &bgprocess.ExitObservation{}
-	seenCompletion.Handle, seenCompletion.ExitObservation = "fresh", newExit
-	service.HandleCommandCompletion(t.Context(), seenCompletion)
-	service.Observe("session", "fresh")
-	var observed bool
-	testutil.FailErr(t, "read terminal observation", service.database.QueryRowContext(t.Context(),
-		"SELECT observed FROM command_completions WHERE session_id = ? AND handle = ?", "session", "fresh",
-	).Scan(&observed))
-	if !observed || len(f.emitted) != 3 {
-		t.Fatalf("retained report was not observed: delivered=%t signals=%v", observed, f.emitted)
 	}
 	if _, found := service.Report("foreign", "handle"); found {
 		t.Fatal("foreign session read completion report")
@@ -251,42 +209,6 @@ func TestHandleSubjectResolvesHeldAndUnknownHandles(t *testing.T) {
 	}
 }
 
-func TestTwoUserStoppedCommandsBetweenTurnsQueueSeparatelyWithCommandLinesAndReason(t *testing.T) {
-	f := &completionFixture{}
-	service := newCompletionFixtureService(t, f)
-	service.SetLoop(f, f)
-	now := time.Now()
-
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:         "session",
-		Handle:            "bg-1",
-		OriginTool:        "command",
-		TerminationReason: bgprocess.TerminationStoppedByUser,
-		ExitCode:          -1,
-		FinishedAt:        now,
-		Stages:            []hostcmd.StageResult{{Command: "npm run dev"}},
-	})
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:         "session",
-		Handle:            "bg-2",
-		OriginTool:        "command",
-		TerminationReason: bgprocess.TerminationStoppedByUser,
-		ExitCode:          -1,
-		FinishedAt:        now,
-		Stages:            []hostcmd.StageResult{{Command: "tail -f app.log"}},
-	})
-
-	if len(f.envelopes) != 2 {
-		t.Fatalf("emitted envelopes = %d, want 2", len(f.envelopes))
-	}
-	if f.envelopes[0].Subject != "bg-1" || !strings.Contains(f.envelopes[0].CommandCompletionDigest, "termination=stopped_by_user") || !strings.Contains(f.envelopes[0].CommandCompletionDigest, "command=npm run dev") {
-		t.Fatalf("first envelope = %+v", f.envelopes[0])
-	}
-	if f.envelopes[1].Subject != "bg-2" || !strings.Contains(f.envelopes[1].CommandCompletionDigest, "termination=stopped_by_user") || !strings.Contains(f.envelopes[1].CommandCompletionDigest, "command=tail -f app.log") {
-		t.Fatalf("second envelope = %+v", f.envelopes[1])
-	}
-}
-
 func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	f := &completionFixture{waiting: true, watched: "watched"}
 	service := newCompletionFixtureService(t, f)
@@ -304,87 +226,49 @@ func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	}
 }
 
-func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
-	f := &completionFixture{}
-	service := newCompletionFixtureService(t, f)
-	service.SetLoop(f, f)
-	now := time.Now()
-
-	for _, teardownReason := range []bgprocess.TerminationReason{
-		bgprocess.TerminationChatDeleted,
-		bgprocess.TerminationProjectDeleted,
-		bgprocess.TerminationAppQuit,
-		bgprocess.TerminationWorkerCompleted,
-		bgprocess.TerminationWorkerCancelled,
+// Only an end that its session outlives is reported, and it wakes nobody who does not wait.
+func TestACompletionIsReportedToASessionThatOutlivesIt(t *testing.T) {
+	for reason, outlived := range map[bgprocess.TerminationReason]bool{
+		bgprocess.TerminationChatDeleted:     false,
+		bgprocess.TerminationProjectDeleted:  false,
+		bgprocess.TerminationAppQuit:         false,
+		bgprocess.TerminationWorkerCompleted: false,
+		bgprocess.TerminationWorkerCancelled: false,
+		bgprocess.TerminationStoppedByAgent:  true,
+		bgprocess.TerminationExited:          true,
+		bgprocess.TerminationTimedOut:        true,
+		bgprocess.TerminationStoppedByUser:   true,
+		bgprocess.TerminationRootDetached:    true,
 	} {
-		service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-			SessionID:         "session",
-			Handle:            "h-" + string(teardownReason),
-			OriginTool:        "command",
-			TerminationReason: teardownReason,
-			FinishedAt:        now,
+		t.Run(string(reason), func(t *testing.T) {
+			f := &completionFixture{}
+			service := newCompletionFixtureService(t, f)
+			service.SetLoop(f, f)
+			service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
+				SessionID: "session", Handle: "handle", OriginTool: "command", TerminationReason: reason, FinishedAt: time.Now(),
+			})
+			_, reported := service.Report("session", "handle")
+			if reported != outlived || len(f.emitted)+len(f.wakes) != 0 {
+				t.Fatalf("reported=%t emitted=%v wakes=%v", reported, f.emitted, f.wakes)
+			}
 		})
-	}
-	if len(f.emitted) != 0 || len(f.wakes) != 0 {
-		t.Fatalf("teardown completions delivered to session: emitted=%v wakes=%v", f.emitted, f.wakes)
-	}
-
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:         "session",
-		Handle:            "h-agent",
-		OriginTool:        "command",
-		TerminationReason: bgprocess.TerminationStoppedByAgent,
-		FinishedAt:        now,
-	})
-	if len(f.emitted) != 0 {
-		t.Fatalf("stopped_by_agent emitted unrequested completion kick: %v", f.emitted)
-	}
-
-	for _, liveReason := range []bgprocess.TerminationReason{
-		bgprocess.TerminationExited,
-		bgprocess.TerminationTimedOut,
-		bgprocess.TerminationStoppedByUser,
-		bgprocess.TerminationRootDetached,
-	} {
-		service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-			SessionID:         "session",
-			Handle:            "h-" + string(liveReason),
-			OriginTool:        "command",
-			TerminationReason: liveReason,
-			FinishedAt:        now,
-		})
-	}
-	if len(f.emitted) != 4 {
-		t.Fatalf("live session completions emitted = %d, want 4", len(f.emitted))
 	}
 }
 
-func TestStoppedJobDeliversRefusalsNothingShowed(t *testing.T) {
-	f := &completionFixture{}
-	service := newCompletionFixtureService(t, f)
-	service.SetLoop(f, f)
-	refused := confine.Observation{Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
-		{Operation: "network-bind", Target: "/Users/person/.lima/colima/ha.sock", Count: 1, Recovery: confine.RecoverHostExecution},
-	}}}
-	stopped := bgprocess.Completion{
+func TestReportShowsTheInterruptionThenTheRefusalThenTheRemedy(t *testing.T) {
+	service := newCompletionFixtureService(t, &completionFixture{})
+	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID: "session", Handle: "h-refused", OriginTool: "command", ExitCode: 130,
 		TerminationReason: bgprocess.TerminationStoppedByAgent, FinishedAt: time.Now(),
-		ProgramStop: bgprocess.ProgramStop{Code: "TOOL_OWNER_INTERRUPTED"}, Observation: refused, UnshownRefusals: 1,
-	}
-	service.HandleCommandCompletion(t.Context(), stopped)
-	if len(f.emitted) != 1 || f.emitted[0] != anchor.ProcessFinished {
-		t.Fatalf("stopped job with unshown refusals emitted %v", f.emitted)
-	}
-	digest := f.envelopes[0].CommandCompletionDigest
-	stop, refusal, remedy := strings.Index(digest, "program_stop_code=TOOL_OWNER_INTERRUPTED"), strings.Index(digest, "sandbox_refusals:"), strings.Index(digest, "policy guidance")
+		ProgramStop: bgprocess.ProgramStop{Code: "TOOL_OWNER_INTERRUPTED"},
+		Observation: confine.Observation{Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+			{Operation: "network-bind", Target: "/Users/person/.lima/colima/ha.sock", Count: 1, Recovery: confine.RecoverHostExecution},
+		}}},
+	})
+	report, _ := service.Report("session", "h-refused")
+	stop, refusal, remedy := strings.Index(report, "program_stop_code=TOOL_OWNER_INTERRUPTED"), strings.Index(report, "sandbox_refusals:"), strings.Index(report, "policy guidance")
 	if stop < 0 || refusal < stop || remedy < refusal {
-		t.Fatalf("digest does not show the interruption, then the refusal, then the remedy:\n%s", digest)
-	}
-
-	stopped.Handle, stopped.UnshownRefusals = "h-shown", 0
-	service.HandleCommandCompletion(t.Context(), stopped)
-	if len(f.emitted) != 1 {
-		t.Fatalf("stopped job whose refusals were shown emitted again: %v", f.emitted)
+		t.Fatalf("report does not show the interruption, then the refusal, then the remedy:\n%s", report)
 	}
 }
 
@@ -410,7 +294,6 @@ func TestCommandCompletionDigestIncludesGitTransportAndEffectCertainty(t *testin
 	service := newCompletionFixtureService(t, f)
 	service.Background = bg
 	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
-	service.Observe("session", "unreported-handle")
 
 	completion := bgprocess.Completion{
 		SessionID:         "session",
@@ -474,7 +357,7 @@ func stopAndWait(t *testing.T, bg *bgprocess.Registry, handle string, reason bgp
 	}
 }
 
-func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T) {
+func TestCommandCompletionReachesItsWatch(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
@@ -488,7 +371,6 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 	service.SetLoop(f, f)
 	service.SetWatches(watches)
 
-	// Explicit watch claims completion without enqueueing a fallback kick, while recording verification.
 	rec1, err := watches.Register(t.Context(), watch.RegisterRequest{
 		Owner:      owner,
 		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-watched"}}},
@@ -511,60 +393,11 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 		t.Fatal("expected completion report published before presentation routing")
 	}
 	if len(f.emitted) != 0 || len(f.wakes) != 0 {
-		t.Fatalf("explicit watch completion leaked kick=%v wake=%v", f.emitted, f.wakes)
+		t.Fatalf("explicit watch completion leaked guidance=%v wake=%v", f.emitted, f.wakes)
 	}
 	view1, err := watches.Inspect(t.Context(), owner, rec1.Handle)
 	testutil.FailErr(t, "inspect watched completion", err)
 	if view1.PendingMatches != 1 {
 		t.Fatalf("pending watch matches = %d, want 1", view1.PendingMatches)
-	}
-
-	// Uncovered completion queues one fallback kick; a later watch claim transfers and drops that queued kick.
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:  "session",
-		Handle:     "cmd-transfer",
-		OriginTool: "command",
-		RunID:      "occ-transfer",
-		Stages:     []hostcmd.StageResult{{Command: "echo transfer"}},
-		FinishedAt: now,
-	})
-	if len(f.emitted) != 1 || len(f.captures) != 2 {
-		t.Fatalf("fallback kick emitted=%d captures=%d, want 1 and 2", len(f.emitted), len(f.captures))
-	}
-	_, err = watches.Register(t.Context(), watch.RegisterRequest{
-		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-transfer"}}},
-	})
-	testutil.FailErr(t, "register transfer watch", err)
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:  "session",
-		Handle:     "cmd-transfer",
-		OriginTool: "command",
-		RunID:      "occ-transfer",
-		FinishedAt: now,
-	})
-	if len(f.emitted) != 0 || len(f.dropped) != 1 || f.dropped[0] != "cmd-transfer" {
-		t.Fatalf("expected queued kick dropped on watch claim: emitted=%v dropped=%v", f.emitted, f.dropped)
-	}
-
-	// An already-admitted kick supplies its receipt ID without leaving a second pending notification.
-	_, err = watch.ClaimPresentation(t.Context(), watches, owner, "occ-admitted", watch.ClaimFallbackKick, true, "msg-kick-receipt-1")
-	testutil.FailErr(t, "seed admitted kick", err)
-	recAdmitted, err := watches.Register(t.Context(), watch.RegisterRequest{
-		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-admitted"}}},
-	})
-	testutil.FailErr(t, "register post-admission watch", err)
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:  "session",
-		Handle:     "cmd-admitted",
-		OriginTool: "command",
-		RunID:      "occ-admitted",
-		FinishedAt: now,
-	})
-	viewAdmitted, err := watches.Inspect(t.Context(), owner, recAdmitted.Handle)
-	testutil.FailErr(t, "inspect post-admission watch", err)
-	if viewAdmitted.PendingMatches != 0 || len(viewAdmitted.RetainedRefs) != 1 || viewAdmitted.RetainedRefs[0] != "msg-kick-receipt-1" {
-		t.Fatalf("expected admitted receipt attached with 0 pending matches: %+v", viewAdmitted)
 	}
 }

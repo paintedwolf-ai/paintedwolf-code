@@ -186,6 +186,7 @@ export const API_ERROR_CODE_GROUPS = {
   project_approvals_need_repair: [],
   root_not_found: [],
   root_busy: [],
+  local_data_in_use: [],
   duplicate_root: [],
   duplicate_root_label: [],
   project_removal_assessment_changed: [],
@@ -1994,17 +1995,17 @@ export function isWorkerStatusUnsuccessful(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unsuccessful");
 }
 
-export type WorkerSummaryStatusGroup = "finished" | "job_final" | "reactable" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
+export type WorkerSummaryStatusGroup = "finished" | "job_final" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
 
 /** The groups each WorkerSummaryStatus value belongs to. */
 export const WORKER_SUMMARY_STATUS_GROUPS = {
-  complete: ["satisfies_dependents", "succeeded", "finished", "reactable", "job_final"],
-  partial: ["finished", "reactable", "job_final", "unfinished"],
-  failed: ["reactable", "job_final"],
+  complete: ["satisfies_dependents", "succeeded", "finished", "job_final"],
+  partial: ["finished", "job_final", "unfinished"],
+  failed: ["job_final"],
   canceled: ["job_final"],
   held: ["resumable"],
-  open: ["satisfies_dependents", "succeeded", "reactable", "resumable", "job_final"],
-  needs_decision: ["reactable", "resumable", "unfinished"],
+  open: ["satisfies_dependents", "succeeded", "resumable", "job_final"],
+  needs_decision: ["resumable", "unfinished"],
 } as const satisfies Record<WorkerSummaryStatus, readonly WorkerSummaryStatusGroup[]>;
 
 /** Whether value is a WorkerSummaryStatus this build knows. */
@@ -2026,13 +2027,6 @@ export function isWorkerSummaryStatusFinished(value: string | undefined): boolea
  */
 export function isWorkerSummaryStatusJobFinal(value: string | undefined): boolean {
   return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("job_final");
-}
-
-/**
- * reactable: A result in this state wakes the coordinator.
- */
-export function isWorkerSummaryStatusReactable(value: string | undefined): boolean {
-  return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("reactable");
 }
 
 /**

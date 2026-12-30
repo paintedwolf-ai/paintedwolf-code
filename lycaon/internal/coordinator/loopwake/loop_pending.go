@@ -20,10 +20,11 @@ type wakeDedupKey struct {
 	attempt int
 	outcome string
 	leaseID string
+	owed    bool
 }
 
 func (k wakeDedupKey) active() bool {
-	return k.jobID != "" || k.leaseID != ""
+	return k.owed || k.jobID != "" || k.leaseID != ""
 }
 
 // pendingLoopWake preserves wake ordering across prompt execution.
@@ -45,8 +46,13 @@ type pendingLoopWake struct {
 	settlementContinuation bool
 	workflowRelease        bool
 	recoverOwedOnRetry     bool
-	retryEpisode           uint64
-	dedupKey               wakeDedupKey
+	// owed marks a wake for the session's open result rows. One turn shows them
+	// all, so a session has at most one.
+	owed bool
+	// asksOwed repeats a question about the open rows that could not be read.
+	asksOwed     bool
+	retryEpisode uint64
+	dedupKey     wakeDedupKey
 }
 
 type sessionNudgeQueue struct {

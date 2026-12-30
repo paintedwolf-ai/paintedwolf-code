@@ -55,65 +55,65 @@ func splitStreamBudgets(totalBudget, stdoutBytes, stderrBytes int) (stdoutBudget
 	return stdoutBudget, stderrBudget
 }
 
-func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, error) {
+func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, bool, error) {
 	programID := run.root.Identity.ProgramID
 	files, err := r.retainChangedFiles(ctx, run, outputs, scope)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	staged, err := r.screenProgramOutputs(ctx, run, stdout, stderr, scope, files)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	defer staged.close()
 	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
 	for i := range staged {
 		if err := attachProgramStream(ctx, r.Recorder, run, outputs, &staged[i]); err != nil {
-			return ProgramOutcome{}, err
+			return ProgramOutcome{}, false, err
 		}
 	}
 	preProjection, err := invocation.ProjectProgramForPublication(ctx, r.Recorder, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	assembled, err := buildProgramOutcome(programID, preProjection, result, run)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	facts.apply(&assembled)
 	assembled.OutputLimit = staged.screeningLimit(assembled.State, preProjection.Program.StatusCode)
 	fitted, err := fitReceipt(ctx, run, staged, assembled, files, facts)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	for _, stream := range staged {
 		if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
-			return ProgramOutcome{}, err
+			return ProgramOutcome{}, false, err
 		}
 	}
 	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	if err := r.Provenance.StageProgramPublication(ctx, target, prov); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	if err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	out, err := buildProgramOutcome(programID, projection, result, run)
 	if err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	if run.tc.Effects.Out != nil {
 		receipt, activityErr := r.Recorder.ActivitySummary(ctx, run.tc.Identity.SessionID, programID)
@@ -134,7 +134,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
 		if err != nil {
 			if !recordOutputScreenLimit(run.tc, &out, projection.Program.StatusCode, err) {
-				return out, err
+				return out, projection.HasAdmittedActivity, err
 			}
 			break
 		}
@@ -144,10 +144,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	}
 	out = applyChangedFiles(out, fitted)
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, err
+		return ProgramOutcome{}, false, err
 	}
 	run.statePrintedPages()
-	return out, nil
+	return out, projection.HasAdmittedActivity, nil
 }
 
 func buildProgramOutcome(programID string, projection invocation.ProgramProjection, result toolcontract.ProducerResult, run *programRun) (ProgramOutcome, error) {
@@ -157,20 +157,27 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 			settledProcesses = o.Facts.Confine.SettledProcesses
 		})
 	}
+	out, err := projectProgramOutcome(programID, projection)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	out.Status, out.StopCode = result.Status, result.StopCode.String()
+	out.ProgressUpdate, out.SettledProcesses = run.progressOutcome, settledProcesses
+	return out, nil
+}
+
+// projectProgramOutcome reads the same ledger facts for an immediate
+// receipt and one delivered after the program was parked.
+func projectProgramOutcome(programID string, projection invocation.ProgramProjection) (ProgramOutcome, error) {
 	out := ProgramOutcome{
 		ProgramID:                programID,
-		hasAdmittedActivity:      projection.HasAdmittedActivity,
 		DetailRef:                projection.DetailReference,
 		State:                    projection.Program.State,
-		Status:                   result.Status,
-		StopCode:                 result.StopCode.String(),
 		ExecutedChildren:         projection.ExecutedChildren,
 		CompletedEffects:         projection.CompletedEffects,
 		UncertainEffects:         projection.UncertainEffects,
 		NativeGaps:               projection.NativeGaps,
 		OmittedNonzeroExecutions: projection.OmittedNonzero,
-		ProgressUpdate:           run.progressOutcome,
-		SettledProcesses:         settledProcesses,
 	}
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)

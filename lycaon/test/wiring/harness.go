@@ -115,7 +115,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	t.Cleanup(func() { restoreTreePermissions(filepath.Join(testDir, "source-snapshots")) })
 	dbPath := filepath.Join(testDir, "wiring-test.db")
 	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
-		cloneDatabaseBaseline(t, dbPath)
+		CloneDatabaseBaseline(t, dbPath)
 	} else {
 		testutil.FailErr(t, "inspect store", err)
 	}
@@ -145,6 +145,8 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		cfg.TestScanRegistry = o.scanRegistry
 	case o.useBundledScanners:
 		cfg.TestAdvisoryDatabase = scantest.OSVExport(t)
+	case o.scanner != nil:
+		cfg.TestScanRegistry = &scannerfixture.MockRegistry{Scanner: o.scanner}
 	default:
 		cfg.TestScanRegistry = &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{
 			// Match the bundled secret scanner categories.

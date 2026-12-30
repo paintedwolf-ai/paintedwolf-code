@@ -78,6 +78,7 @@ func appendRewindRows(t *testing.T, st *Repositories, sessionID, runID string, k
 					}
 					execution, err := st.Turns.BeginTurn(ctx, TurnStart{
 						SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginLoopWake, InputJSON: `{}`,
+						SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sessionID, string(TurnOriginLoopWake))},
 					})
 					testutil.FailErr(t, "begin turn", err)
 					outputID := uuid.NewString()

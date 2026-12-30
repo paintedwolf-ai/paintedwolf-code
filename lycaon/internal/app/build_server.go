@@ -233,6 +233,9 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if b.workerRuntime != nil {
 		b.server.Server.Admin.Project.Sandboxes.SettleWorker = b.workerRuntime.SandboxSettler()
 		b.server.Server.Admin.Project.Sandboxes.Records = b.workerRuntime.Records
+		b.sessions.Manager.Workers.Summaries.SetProgramsLeft(func(task *wire.WorkerTask) bool {
+			return b.workerRuntime.Workspace.ProgramsLeft(task.WorkspaceRoot)
+		})
 		if err := b.registerRecovery(bootrecovery.Entry{
 			Name: "worker-views", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 			Run: b.workerRuntime.RecoverWorkerViews,
@@ -436,7 +439,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	if err := b.sessions.Manager.Workers.Results.ValidateWorkflow(); err != nil {
 		return err
 	}
-	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Loop: b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: b.sessions.Manager.Workers.Results, State: b.sessions.Manager.Workers.State, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
+	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Results: b.sessions.Manager.Workers.Results, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {

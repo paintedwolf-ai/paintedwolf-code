@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -260,9 +261,28 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	return nil
 }
 
+// editorTurnReps are the readers of the two editor presets: turns in a chat the
+// user addresses, without a coordinator surface.
+func editorTurnReps(ctx context.Context, reps []workerRep) ([]workerRep, error) {
+	overlay, err := stockWorkerOverlay(reps)
+	if err != nil {
+		return nil, err
+	}
+	var out []workerRep
+	for _, profileID := range []string{editorturn.InspectToolProfileID, editorturn.ToolProfileID} {
+		rep, err := stockEditorRep(ctx, overlay, profileID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rep)
+	}
+	return out, nil
+}
+
 // workerKicks renders every worker kick for leg-holding workers, the canonical
 // fixture across every worker authority and each further fixture across one
-// worker per distinct reader.
+// worker per distinct reader. A notice shared with chats also renders for the
+// editor turns.
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
 	var holding []workerRep
 	for _, wr := range allReps {
@@ -271,9 +291,22 @@ func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry,
 		}
 	}
 	reps := newWorkerRecipients(holding)
+	editorReps, err := editorTurnReps(ctx, allReps)
+	if err != nil {
+		return err
+	}
+	editors := newWorkerRecipients(editorReps)
 	distinct := distinctReaderIndexes(len(reps), func(i int) prompts.Reader { return reps[i].auth.Reader })
 	for _, kick := range kicks {
+		shared := strings.HasPrefix(kick, "coordinator-")
 		for envIdx, envBase := range k.envelopes(anchorReg, kick) {
+			if shared {
+				for _, editor := range editors {
+					if err := k.workerKick(ctx, kick, envBase, editor); err != nil {
+						return err
+					}
+				}
+			}
 			indexes := distinct
 			if envIdx == 0 {
 				indexes = allIndexes(len(reps))
@@ -458,7 +491,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                            4200,
 		"spend_under_cent":                  true,
 		"latest_message_seq":                4,
-		"worker_result":                     map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
+		"worker_result":                     map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}, "leg_id": "leg-alpha", "earlier_rounds": []int{1, 2}},
 		"worker_digest":                     "2 files updated",
 		"evidence_digest":                   "[read#1] a.go:1",
 		"last_worker_decision_request":      map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},
@@ -493,6 +526,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"in_flight":                "queued",
 		"spend_under_cent":         false,
 		"estimated_spend_usd":      "0.04",
+		"worker_result":            map[string]any{"worker": "impl-1", "leg_status": "complete", "result_handle": "res-2", "earlier_rounds": []int{1}},
 		"command_external_changed": true,
 		"command_external_shown":   false,
 		"advance_when_gate_met":    "host",

@@ -574,6 +574,7 @@ func checkWW03ExactHandleAndStaleRetry(t *testing.T, tctx tools.ToolContext) {
 // next_worker_done, all_workers_idle, overlay_promote_pending, scan_done,
 // and interleaved round notice & reply-needed message (qualifying + nonqualifying control for each).
 func TestWW03C04WorkersWorkflow(t *testing.T) {
+	var owed *owedLedger
 	newEngine := func() (*LoopEngine, *map[string][]anchor.ID) {
 		loop := NewLoopEngine()
 		deps := loopDepsForTest()
@@ -584,6 +585,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 		deps.QueueInform = func(_ context.Context, sid string, inform anchor.ID, _ anchor.Envelope) {
 			informs[sid] = append(informs[sid], inform)
 		}
+		owed = trackOwed(&deps)
 		loop.SetDeps(deps)
 		return loop, &informs
 	}
@@ -645,8 +647,8 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 		loop.Waits.EnterSleep(t.Context(), "scan-s", deadline, "wait scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 		loop.Waits.EnterSleep(t.Context(), "proc-s", deadline, "wait proc", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
-		loop.Nudges.NudgeScanFinished(t.Context(), "scan-s", "scan-42", anchor.Envelope{})
-		loop.Nudges.NudgeScanFinished(t.Context(), "proc-s", "scan-42", anchor.Envelope{})
+		owed.finish(t, loop, "scan-s", finishedScan("scan-42"))
+		owed.finish(t, loop, "proc-s", finishedScan("scan-42"))
 
 		if loop.Waits.IsSleeping("scan-s") {
 			t.Fatal("scan_done nudge did not wake scan-s")
@@ -849,7 +851,7 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 				testutil.FailErr(t, "park wait for git ssh transport refusal", err)
 
 				digest := "handle=command-1 state=running\ngit_ssh_transport_refusal code=" + code + " host=github.com port=22"
-				loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusalDigest: digest})
+				loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string { return digest }})
 				testutil.WaitFor(t, "git ssh refusal delivered", func() bool { return len(delivered()) == 1 })
 				loop.Turns.WaitForAsyncTurns(t.Context())
 
@@ -930,13 +932,13 @@ func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
 	testutil.FailErr(t, "park before refusal via real toolexecution.Executor", err)
 
 	// Nonqualifying control: refusal on unrelated handle does not wake.
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusalDigest: "unrelated refusal"})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusal: func(context.Context) string { return "unrelated refusal" }})
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("unrelated refusal broke wait on command-1")
 	}
 
 	// Live refusal wakes wait with Outcome="refused" while process remains running.
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusalDigest: refusalReport})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusal: func(context.Context) string { return refusalReport }})
 	testutil.WaitFor(t, "refusal delivered", func() bool {
 		mu.Lock()
 		defer mu.Unlock()

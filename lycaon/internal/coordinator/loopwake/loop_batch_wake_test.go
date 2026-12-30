@@ -358,12 +358,11 @@ func TestStackedWakeFactsAreConsumedByOneObservedPrompt(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&deps)
 	engine.SetDeps(deps)
 	finishExecution := engine.Admission.BeginPromptExecution(t.Context(), "s1")
 	for _, jobID := range []string{"implementation-job", "verifier-job"} {
-		engine.Nudges.NudgeAfterWorkerJobTerminal(
-			t.Context(), "s1", jobID, anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-		)
+		owed.finish(t, engine, "s1", finishedWorker(jobID))
 	}
 	engine.Nudges.Nudge(context.Background(), "s1", anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 	if prompts.Load() != 0 {

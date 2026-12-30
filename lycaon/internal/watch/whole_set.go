@@ -58,8 +58,16 @@ func wholeSetInterruptSignature(reason workeroutcomes.WaitInterruptReason, handl
 	return string(reason) + ":" + strings.Join(clean, ",")
 }
 
+const wholeSetInterruptPrefix = "all_workers_idle_interrupt:"
+
+// wholeSetInterruptOccurrenceID counts the interrupts of one watch; two watches
+// can give different interrupts the same id.
 func wholeSetInterruptOccurrenceID(altIdx, ep int, sig string) string {
-	return fmt.Sprintf("all_workers_idle_interrupt:%d:ep%d:%s", altIdx, ep, sig)
+	return fmt.Sprintf("%s%d:ep%d:%s", wholeSetInterruptPrefix, altIdx, ep, sig)
+}
+
+func isWholeSetInterrupt(occurrenceID string) bool {
+	return strings.HasPrefix(occurrenceID, wholeSetInterruptPrefix)
 }
 
 func updateWatchCursorsIfGeneration(
@@ -151,19 +159,19 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 		sourceKind := wholeSetInterruptSourceKind(reason)
 		sig := wholeSetInterruptSignature(reason, snap.WholeSetInterruptHandles)
 		return MatchInput{
-			SourceKind:            sourceKind,
-			OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
-			Outcome:               awaitstore.Outcome(reason),
-			ParentGenerationGuard: guard,
-			Evidence: map[string]any{
-				"kind":    sourceKind,
-				"outcome": string(reason),
-				"workers": snap.WholeSetInterruptHandles,
-			},
-		}, map[string]string{
-			levelInterruptSigCursorKey(altIdx): sig,
-			levelInterruptEpCursorKey(altIdx):  "1",
-		}, true
+				SourceKind:            sourceKind,
+				OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
+				Outcome:               awaitstore.Outcome(reason),
+				ParentGenerationGuard: guard,
+				Evidence: map[string]any{
+					"kind":    sourceKind,
+					"outcome": string(reason),
+					"workers": snap.WholeSetInterruptHandles,
+				},
+			}, map[string]string{
+				levelInterruptSigCursorKey(altIdx): sig,
+				levelInterruptEpCursorKey(altIdx):  "1",
+			}, true
 	default:
 		// Unknown and undeclared reasons never certify the set.
 		return MatchInput{}, nil, false

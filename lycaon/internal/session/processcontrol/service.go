@@ -3,7 +3,7 @@ package processcontrol
 import (
 	"context"
 	"log/slog"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -31,16 +32,11 @@ type ToolPolicy interface {
 type Guidance interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
-type SubjectDropper interface {
-	DropSubject(sessionID string, id anchor.ID, subject string) bool
-}
 type Waits interface {
 	SessionSleepingOnProcess(sessionID, handle string) bool
-	// SessionSleepingOnRefusal also covers a process the session watches.
-	SessionSleepingOnRefusal(sessionID, handle string) bool
 }
 type Nudges interface {
-	NudgeProcessRefused(context.Context, string, string, anchor.Envelope)
+	NudgeProcessRefused(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket
 	NudgeProcessFinished(context.Context, string, string, anchor.Envelope)
 }
 type Service struct {
@@ -72,44 +68,21 @@ func (s *Service) screenRunCommand(ctx context.Context, start processruns.Start)
 	return output.ScreenCommand(ctx, captureprojection.ScopeFor(start.ProjectID, start.RootSessionID, start.SessionID), start.Command)
 }
 
-func (s *Service) Observe(sessionID, handle string) {
-	s.observe(context.Background(), sessionID, handle)
-}
-
-func (s *Service) observe(ctx context.Context, sessionID, handle string) {
-	s.Background.Observe(sessionID, handle)
-	if s.database == nil {
-		return
-	}
-	ctx = context.WithoutCancel(ctx)
-	if _, err := s.database.ExecContext(ctx, `
-		UPDATE command_completions SET observed = 1
-		WHERE session_id = ? AND handle = ? AND observed = 0
-	`, sessionID, strings.TrimSpace(handle)); err != nil {
-		slog.ErrorContext(ctx, "observe command completion", "session_id", sessionID, "handle", handle, "err", err)
-	}
-}
-
 // SetCommandEnded sets what hears the project of every visible command that ended.
 func (s *Service) SetCommandEnded(fn func(ctx context.Context, projectID string)) {
 	s.commandEnded = fn
 }
 
 func (s *Service) SetLoop(waits Waits, nudges Nudges) { s.waits, s.nudges = waits, nudges }
-func (s *Service) SetWatches(watches *watch.Store) {
-	s.watches = watches
-	if watches != nil {
-		watches.SetProcessKickTransfer(s.dropQueuedProcessKick)
-		watches.SetProcessObserver(s.Observe)
-	}
-}
+func (s *Service) SetWatches(watches *watch.Store)    { s.watches = watches }
 
-// LedgerJobs returns the session's command-job ledger annotated with any active watch handle.
+// LedgerJobs returns the session's running commands, those whose exit it has
+// not been shown, and any watch on them.
 func (s *Service) LedgerJobs(sessionID string) []bgprocess.JobSnapshot {
 	if s == nil || s.Background == nil {
 		return nil
 	}
-	jobs := s.Background.LedgerJobs(sessionID)
+	jobs := s.unshownJobs(sessionID, s.Background.LedgerJobs(sessionID))
 	if len(jobs) == 0 || !s.watches.Configured() {
 		return jobs
 	}
@@ -121,6 +94,22 @@ func (s *Service) LedgerJobs(sessionID string) []bgprocess.JobSnapshot {
 		jobs[i].WatchHandle = watched[jobs[i].Handle]
 	}
 	return jobs
+}
+
+func (s *Service) unshownJobs(sessionID string, jobs []bgprocess.JobSnapshot) []bgprocess.JobSnapshot {
+	if !slices.ContainsFunc(jobs, func(job bgprocess.JobSnapshot) bool { return job.Exited }) {
+		return jobs
+	}
+	ctx := context.Background()
+	rows, err := owedresults.Open(ctx, s.database, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "read commands the session is owed", "session_id", sessionID, "err", err)
+	}
+	return slices.DeleteFunc(jobs, func(job bgprocess.JobSnapshot) bool {
+		return job.Exited && !slices.ContainsFunc(rows, func(row owedresults.Row) bool {
+			return row.Occurrence == owedresults.Occurrence{Kind: owedresults.KindProcess, SourceID: job.Handle, Attempt: int64(job.Attempt)}
+		})
+	})
 }
 
 func (s *Service) HasActionableWatches(ctx context.Context, sessionID string) bool {

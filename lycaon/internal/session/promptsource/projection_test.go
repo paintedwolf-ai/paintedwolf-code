@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -129,6 +130,7 @@ func TestProjectionBuildForwardsSettledModelOutputIteration(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	turn, err := sessionStore.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, sessionStore.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 

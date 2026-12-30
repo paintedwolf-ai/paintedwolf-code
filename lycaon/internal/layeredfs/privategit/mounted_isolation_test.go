@@ -70,7 +70,8 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 		t.Fatalf("expected direct git diff with glob pathspec to observe clean_042.txt edit, got (code %d, err %v):\n%s", code, err, string(directDiff))
 	}
 
-	testutil.FailErr(t, "write worker_edit.txt", os.WriteFile(filepath.Join(wtDir, "worker_edit.txt"), []byte("worker-new\n"), 0o644))
+	err = os.WriteFile(workerFile(t, mgr, "view-mounted", "worker_edit.txt"), []byte("worker-new\n"), 0o644)
+	testutil.FailErr(t, "write worker_edit.txt", err)
 	exec := NewGitExecutor(mgr, "view-mounted")
 	_, err = exec.Run(t.Context(), ".", "add", "worker_edit.txt")
 	testutil.FailErr(t, "git add", err)

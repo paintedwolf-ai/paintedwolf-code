@@ -22,9 +22,10 @@ type Transcript interface {
 type Turns interface {
 	BeginTurn(ctx context.Context, in store.TurnStart) (store.TurnExecution, error)
 	ClearContinuationHandoff(ctx context.Context, sessionID string) error
-	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status store.TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string) error
+	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status store.TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, stoppedBy store.TurnStop) error
 	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnHeadState(ctx context.Context, sessionID string) (store.TurnHeadState, error)
+	LatestTurnState(ctx context.Context, sessionID string) (store.TurnState, error)
 	RecoverTurns(ctx context.Context) ([]store.Turn, error)
 	RecoverTurnsForSession(ctx context.Context, sessionID string) ([]store.Turn, error)
 	SettleAbandonedTurnClocks(ctx context.Context) (int, error)

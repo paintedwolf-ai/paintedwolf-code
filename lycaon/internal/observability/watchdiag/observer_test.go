@@ -275,11 +275,10 @@ func TestRedactionScrubsSecretsAndDigestsPaths(t *testing.T) {
 }
 
 type workloadCounts struct {
-	deliveriesCommitted    int
-	presentationsCommitted int
-	turnsAdmitted          int
-	turnsBlockedByStop     int
-	workUnitsExecuted      int
+	deliveriesCommitted int
+	turnsAdmitted       int
+	turnsBlockedByStop  int
+	workUnitsExecuted   int
 }
 
 func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts, LocalReport) {
@@ -298,14 +297,12 @@ func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts
 		snapshot := cleanWatchObservation(base)
 		snapshot.WatchID = fmt.Sprintf("watch-parity-%d", i)
 		snapshot.Deliveries[0].WatchID = snapshot.WatchID
-		snapshot.Presentations[0].WatchID = snapshot.WatchID
 		snapshot.StopFence.StopEpoch = stopEpoch
 
 		// Product decision: admit watch turn only strictly before Stop fence.
 		turnEpoch := int64(i + 1)
 		if turnEpoch < stopEpoch {
 			counts.deliveriesCommitted++
-			counts.presentationsCommitted++
 			counts.turnsAdmitted++
 			snapshot.AdmittedTurns[0].StopEpoch = turnEpoch
 			snapshot.AdmittedTurns[0].Admitted = true

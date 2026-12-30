@@ -56,6 +56,12 @@ func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 	})
 }
 
+// HasOutcomeDelivery reports whether post-terminal side effects for jobID have been acknowledged.
+func (s *SQLStore) HasOutcomeDelivery(ctx context.Context, jobID string) (bool, error) {
+	n, err := s.queries.HasWorkerOutcomeDelivery(ctx, jobID)
+	return n > 0, err
+}
+
 type workerListScope struct {
 	projectID, sessionID, workflowRunID string
 	cancellationRequestedOnly           bool

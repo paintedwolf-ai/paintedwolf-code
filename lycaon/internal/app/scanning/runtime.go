@@ -99,6 +99,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	store.Ignores.SecretIgnores = deps.ScanIgnores
 
 	coord := scan.NewCoordinator(store, deps.GitMgr, deps.Snapshots)
+	coord.OnEnded = deps.OnScanDone
 	if deps.Settings != nil {
 		coord.Settings = deps.Settings.SecurityScanners
 	}
@@ -182,6 +183,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		cadence = scancadence.New(store, coord, scannerReg, deps.Settings.SecurityScanners, gatesCfg, triggers)
 		cadence.Ignores.OverlayRootsApply = filterPaths
 		cadence.Preempt = runner.Preempt
+		cadence.ReportEnded = coord.ReportEnded
 		cadence.Scopes = scopes
 		releaseCadence := cadence.ObserveRepochange()
 		if deps.Resources != nil {

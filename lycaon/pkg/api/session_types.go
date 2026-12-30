@@ -393,13 +393,6 @@ const (
 	MessageReferenceKindSearchHit      MessageReferenceKind = "search_hit"
 )
 
-// WorkerResultRef binds a result to its winning job claim.
-type WorkerResultRef struct {
-	JobID    string `json:"job_id"`
-	ResultID string `json:"result_id"`
-	Attempt  int    `json:"attempt"`
-}
-
 type Message struct {
 	ID        string           `json:"id"`
 	Role      MessageRole      `json:"role"`
@@ -466,6 +459,15 @@ type Message struct {
 	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
+	// ShownEnds lists the finished work whose end this message shows.
+	// Storing the message closes what the session is owed for them.
+	ShownEnds []ShownEnd `json:"-"`
+}
+
+// ShownEnd names one piece of finished work by its kind and its own id.
+type ShownEnd struct {
+	Kind     string
+	SourceID string
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.

@@ -502,7 +502,7 @@ func TestClaimPromptSubmissionsRollsBackPartialBatch(t *testing.T) {
 	}
 }
 
-func TestListQueuedUserPromptSubmissionsUsesSequenceNotWallClock(t *testing.T) {
+func TestListRunnablePromptSubmissionsUsesSequenceNotWallClock(t *testing.T) {
 	ctx := context.Background()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())

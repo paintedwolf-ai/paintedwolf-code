@@ -44,8 +44,17 @@ components:
         hold:
           type: boolean
           description: >-
-            When true, round-end draining is suppressed while the user edits the queue
-            (drag, link, reorder).
+            When true, round-end draining is suppressed (either because the user paused
+            the queue or because at least one window holds an arranging hold).
+        arranging_clients:
+          type: array
+          items:
+            type: string
+          description: >-
+            Window client_ids that currently hold an arranging hold on the queue. Stored
+            beside the pause so holds survive host restarts; cleared per window when
+            arranging ends, or all at once when the user resumes or sends the queue or
+            when the last waiting message is removed.
         sending:
           type: boolean
           description: >-
@@ -104,6 +113,17 @@ components:
         hold:
           x-go-pointer: true
           type: boolean
+        transient:
+          type: boolean
+          description: >-
+            When true on op "hold", toggles the arranging hold owned by client_id while
+            that window arranges waiting prompts; it survives host restarts and leaves
+            any explicit pause or other windows' holds unchanged.
+        client_id:
+          type: string
+          description: >-
+            Window client_id owning an arranging hold when op is "hold" and transient
+            is true.
         text:
           x-go-pointer: true
           type: string

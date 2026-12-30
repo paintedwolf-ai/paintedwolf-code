@@ -1320,6 +1320,15 @@ host_facts:
  - name: paintedwolf.git_ignored_files_in_the_way
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_view_unavailable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_view_sync_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_command_failed
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_pull_branch
    type: string
    diagnostic: true
@@ -2466,6 +2475,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.worker_leg
    type: bool
+   observation: True in a worker's session, which reaches the user only through its coordinator; false in the session the user addresses.
  - name: paintedwolf.workflow_id
    type: string
    diagnostic: true

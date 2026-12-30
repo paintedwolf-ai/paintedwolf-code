@@ -155,6 +155,8 @@ export interface AppState {
   /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
   queueDraft?: QueueDraft;
+  /** Per-session queue drafts, keyed by session id. */
+  queueDrafts: Record<string, QueueDraft>;
   latestCodeScan?: CodeScanEvent;
   activeWorkflowRun?: WorkflowRun;
   workflowRuns: WorkflowRun[];

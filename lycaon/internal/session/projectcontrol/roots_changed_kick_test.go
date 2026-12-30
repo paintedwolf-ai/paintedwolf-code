@@ -38,6 +38,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(anchorReg)
 
 	var history projectroot.History
@@ -145,6 +146,7 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(anchorReg)
 
 	sessions := &detachSessions{sessions: []*api.Session{
@@ -222,6 +224,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(anchorReg)
 
 	sess := &api.Session{
@@ -335,6 +338,7 @@ func newRootsKickHarness(t *testing.T, projectID, rootID string) (*Service, *kic
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(anchorReg)
 
 	var history projectroot.History

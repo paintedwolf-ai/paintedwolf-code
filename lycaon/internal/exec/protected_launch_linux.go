@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/netip"
+	"path/filepath"
 	"os"
 	"os/exec"
 	"strconv"
@@ -259,17 +260,26 @@ func validFileLayout(layout string) bool {
 	return true
 }
 
-// relayedExecutable checks a program the broker will start. Inside the
-// protected launch's module view the caller's programs sit on noexec mounts, so
-// asking the kernel whether this process may execute them always answers no;
-// the broker starts them outside, where the caller's own authority decides.
-// Here a regular file with an execute bit is a program.
+// The module view marks the caller's mounts noexec. Only the broker sees
+// the execute permissions the program will actually have.
 func relayedExecutable(path string) (string, error) {
-	info, err := os.Stat(path) // #nosec G703 -- the caller's program path; only its mode is read before the broker starts it outside the module view
+	state := protectedState()
+	if state.err != nil {
+		return "", state.err
+	}
+	candidate := path
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		candidate = cwd + "/" + path
+	}
+	ok, err := launchbroker.Executable(state.broker, candidate)
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+	if !ok {
 		return "", &os.PathError{Op: "lookpath", Path: path, Err: fs.ErrPermission}
 	}
 	return path, nil

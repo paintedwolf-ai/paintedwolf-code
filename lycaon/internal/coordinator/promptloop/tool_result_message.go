@@ -76,6 +76,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		TrustTier:       api.ContentTrustTierUntrusted,
 		Content:         content,
 		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
+		ShownEnds:       run.captures.shownEnds,
 		ToolResult:      result,
 	}
 }

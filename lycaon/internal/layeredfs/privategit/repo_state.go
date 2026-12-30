@@ -297,6 +297,7 @@ func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
 }
 
 func verifyEstablishedPrivateRepo(
+	ctx context.Context,
 	mgr *Manager,
 	view *managedView,
 	viewID, repoRel string,
@@ -345,11 +346,11 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
-		tipOIDs, _, err := opened.tips(context.Background(), mgr.store.ObjectsDir())
+		tipOIDs, _, err := opened.tips(ctx, mgr.store.ObjectsDir())
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
-		reachable, err := opened.retain(context.Background(), mgr.store, tipOIDs)
+		reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
 		if err != nil {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository objects for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
@@ -376,7 +377,7 @@ func verifyEstablishedPrivateRepo(
 			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
 		}
 	}
-	tipOIDs, _, rErr := opened.tips(context.Background(), mgr.store.ObjectsDir())
+	tipOIDs, _, rErr := opened.tips(ctx, mgr.store.ObjectsDir())
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}

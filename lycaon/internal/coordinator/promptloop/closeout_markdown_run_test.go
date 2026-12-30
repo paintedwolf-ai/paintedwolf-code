@@ -130,7 +130,7 @@ func newMarkdownRun(t *testing.T, completions ...*modelcall.Completion) *markdow
 func (r *markdownRun) run(t *testing.T, history []api.Message) (*promptloop.PromptRunResult, api.Message) {
 	t.Helper()
 	ctx := t.Context()
-	execution, err := r.store.Turns.BeginTurn(ctx, store.TurnStart{SessionID: r.session.ID, ProjectID: r.session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	execution, err := r.store.Turns.BeginTurn(ctx, store.TurnStart{SessionID: r.session.ID, ProjectID: r.session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, r.store.DB(), r.session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	result, err := promptloop.NewPromptLoopForTest(r.deps).Run(ctx, promptloop.PromptRunInput{
 		SessionID: r.session.ID, Session: r.session, TurnID: execution.Turn.ID, AttemptID: execution.Attempt.ID,

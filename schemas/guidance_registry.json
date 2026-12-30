@@ -200,7 +200,7 @@
       "summary": "{{ tool }} received a {{ paintedwolf.type }} step{% if paintedwolf.index %} (actions[{{ paintedwolf.index }}]){% endif %} with fields it does not read: {{ paintedwolf.unused_fields }}."
     },
     "CAPTURE_DOWNLOAD_DIR_DENIED": {
-      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user for a destination",
+      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} for a destination",
       "category": "recoverable",
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
@@ -645,7 +645,7 @@
     },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
       "category": "control-plane",
-      "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
+      "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Report that the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
     },
     "COORDINATOR_BATCH_ALREADY_CLOSED": {
       "branch_instruction": "Do not repeat the board or the closing report for the batch that is already closed.",
@@ -1117,7 +1117,7 @@
       "summary": "The bundled Git engine is unavailable."
     },
     "GIT_INTERNALS_WRITE_DENIED": {
-      "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user to apply `.git` changes in their terminal; do not retry the write",
+      "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to apply `.git` changes in their terminal; do not retry the write",
       "category": "recoverable",
       "emit": "guard:git_internals_write",
       "summary": "Cannot write {{ paintedwolf.path }} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
@@ -1150,7 +1150,7 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
@@ -1177,7 +1177,7 @@
       "summary": "The Git remote's host was not authorized."
     },
     "GIT_REPO_CONFIG_UNSAFE": {
-      "branch_instruction": "Report the refusal to the user; do not retry the git tool for this repository",
+      "branch_instruction": "Report the refusal to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %}; do not retry the git tool for this repository",
       "category": "recoverable",
       "emit": "guard:git_repo_config",
       "summary": "Cannot run git here — this repository's own config declares commands the app will not run ({{ paintedwolf.keys }})."
@@ -1195,7 +1195,7 @@
       "summary": "git_restore refused path {{ paintedwolf.path }}."
     },
     "GIT_SIGNING_UNSUPPORTED": {
-      "branch_instruction": "Commit or tag from your terminal; do not retry unsigned here",
+      "branch_instruction": "Do not retry unsigned here",
       "category": "recoverable",
       "emit": "guard:git_signing",
       "summary": "This action asked for a signed commit or tag; signing is not supported yet."
@@ -2014,7 +2014,7 @@
       "summary": "A persistent terminal cannot carry instruction-file write approval."
     },
     "POSTURE_UNKNOWN": {
-      "branch_instruction": "Continue after the session has a registered posture.",
+      "branch_instruction": "Do not retry; each tool call in this session gets the same refusal",
       "category": "recoverable",
       "emit": "rule:coordinator",
       "summary": "The host could not find the rules for this session's posture."
@@ -2032,7 +2032,7 @@
       "summary": "The answer used markdown image syntax with {{ paintedwolf.offender_count }} visual artifact id(s) as the URL. Bare UUIDs in markdown are not resolved — that renders as a broken image."
     },
     "PROCESS_NOT_OWNED": {
-      "branch_instruction": "Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user to stop it themselves.",
+      "branch_instruction": "Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to stop it themselves.",
       "category": "policy",
       "emit": "guard:host_process",
       "summary": "The target process was not started by this session."
@@ -2505,7 +2505,7 @@
       "summary": "The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}."
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Ask the person to export the needed content or change the app settings.",
+      "branch_instruction": "Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."
@@ -2958,7 +2958,7 @@
       "summary": "Variable `${{ paintedwolf.unset_variable }}` is unset{% if paintedwolf.prefix_assignment_unseen %} when this command's arguments expand{% endif %}."
     },
     "SECURITY_DISABLED": {
-      "branch_instruction": "Branch on Code; enable Security scanners in Settings before retrying scan tools",
+      "branch_instruction": "Branch on Code; retry scan tools only after the user enables Security scanners in Settings",
       "category": "recoverable",
       "emit": "guard:security",
       "summary": "Security scanners are disabled for this device."
@@ -3837,6 +3837,10 @@
       "category": "recoverable",
       "emit": "guard:instruct_worker",
       "summary": "No worker in this session has that name."
+    },
+    "WORKER_PROGRAMS_LEFT_RUNNING": {
+      "category": "recoverable",
+      "summary": "A program this worker started may still be running, because the host could not stop it. The worker's folder is kept until that program has ended."
     },
     "WORKER_REPORT_REQUIRED": {
       "branch_instruction": "Reuse completed work and its evidence.",

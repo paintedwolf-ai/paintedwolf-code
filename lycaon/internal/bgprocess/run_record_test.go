@@ -39,15 +39,16 @@ const (
 
 // runLedger records what a registry commits and what was visible at that moment.
 type runLedger struct {
-	mu        sync.Mutex
-	registry  *bgprocess.Registry
-	starts    []processruns.Start
-	ends      []processruns.End
-	early     []string
-	completed []bool
-	refuse    error
-	refuseEnd error
-	onEnd     func(processruns.Start)
+	mu           sync.Mutex
+	registry     *bgprocess.Registry
+	starts       []processruns.Start
+	backgrounded []processruns.Run
+	ends         []processruns.End
+	early        []string
+	completed    []bool
+	refuse       error
+	refuseEnd    error
+	onEnd        func(processruns.Start)
 	// onStart runs once, before the first start is recorded.
 	onStart func()
 	// notices names what announced an ended job.
@@ -73,6 +74,13 @@ func (l *runLedger) Start(ctx context.Context, start processruns.Start) (process
 	}
 	l.starts = append(l.starts, start)
 	return processruns.Discard.Start(ctx, start)
+}
+
+func (l *runLedger) Background(_ context.Context, run processruns.Run) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.backgrounded = append(l.backgrounded, run)
+	return nil
 }
 
 func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.End) (bool, error) {
@@ -232,6 +240,9 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
 						t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
 					}
+					if ledger.starts[0].Backgrounded == (launch == string(bgprocess.JobModeAwaited)) || len(ledger.backgrounded) != 0 {
+						t.Fatalf("start %+v, backgrounded later %v", ledger.starts[0], ledger.backgrounded)
+					}
 					if len(ledger.ends) != 1 {
 						t.Fatalf("terminal records = %+v, want one", ledger.ends)
 					}
@@ -257,8 +268,8 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 }
 
 // A reader that finds a job ended has all of its output, even where it ends in
-// the start of a protected value, and nothing announces the end before a reader
-// can find it.
+// the start of a protected value, and no reader or notice shows the end before
+// it is recorded.
 func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
 		t.Run(launch, func(t *testing.T) {
@@ -275,6 +286,22 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				}
 				for _, chunk := range read.Output.Chunks {
 					output.WriteString(chunk.Text)
+				}
+				if known, running := registry.State(start.SessionID, start.Handle); !known || !running || !read.Output.Running || read.Output.ExitCode != nil {
+					t.Errorf("the end was shown before its record: known=%t running=%t output=%+v", known, running, read.Output)
+				}
+				if !registry.HasRunning(start.SessionID) || len(bgprocess.DeliverableFinishedHandles(registry, start.SessionID, nil)) != 0 {
+					t.Error("the session was told that its last command had ended before the record")
+				}
+				for _, job := range registry.Output.List(t.Context(), start.SessionID) {
+					if !job.Running || job.ExitCode != nil {
+						t.Errorf("the list showed the exit before its record: %+v", job)
+					}
+				}
+				for _, job := range registry.LedgerJobs(start.SessionID) {
+					if job.Exited {
+						t.Errorf("the ledger listed the exit before its record: %+v", job)
+					}
 				}
 				rows, err := registry.Output.Rows(t.Context(), start.SessionID, registry.Output.LastNumber(start.SessionID), start.Handle)
 				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
@@ -293,6 +320,12 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 
 			ledger.mu.Lock()
 			defer ledger.mu.Unlock()
+			if _, running := registry.State(runSession, handle); running {
+				t.Fatal("a recorded end still reads as running")
+			}
+			if wasAwaited := launch == string(bgprocess.JobModeAwaited); wasAwaited != (len(ledger.backgrounded) == 1) {
+				t.Fatalf("recorded as backgrounded %d times", len(ledger.backgrounded))
+			}
 			if output.String() != lastLines || delivered != int64(len(lastLines)) || len(early) != 0 || len(ledger.ends) != 1 {
 				t.Fatalf("at the end: output %q, rows through %d, announced by %v, %d terminal records", output.String(), delivered, early, len(ledger.ends))
 			}
@@ -512,5 +545,36 @@ func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestProgramRunAndStageKeepTheClassifiedOutcomeBesideRawStatus(t *testing.T) {
+	for _, tc := range []struct {
+		state   api.CommandActivityState
+		status  int
+		outcome processruns.Outcome
+	}{
+		{api.CommandActivityStateCompleted, 1, processruns.OutcomeSucceeded},
+		{api.CommandActivityStateFailed, 1, processruns.OutcomeFailed},
+		{api.CommandActivityStateRefused, 0, processruns.OutcomeFailed},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			ledger, registry := newRunLedger(t)
+			handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: runSession, CommandLine: "comparison",
+				Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+					return bgprocess.ProgramJobResult{ExitCode: tc.status, ActivityState: tc.state}, nil
+				},
+			})
+			testutil.FailErr(t, "start job", err)
+			_, _, err = registry.Lifecycle.Wait(t.Context(), runSession, handle)
+			testutil.FailErr(t, "await recorded job", err)
+			snap, err := registry.Snapshot(t.Context(), runSession, handle, 64)
+			testutil.FailErr(t, "read stages", err)
+			if len(ledger.ends) != 1 || ledger.ends[0].Outcome != tc.outcome || ledger.ends[0].ExitCode == nil || *ledger.ends[0].ExitCode != tc.status ||
+				len(snap.Stages) != 1 || snap.Stages[0].Failed != (tc.outcome == processruns.OutcomeFailed) {
+				t.Fatalf("ends=%+v stages=%+v", ledger.ends, snap.Stages)
+			}
+		})
 	}
 }

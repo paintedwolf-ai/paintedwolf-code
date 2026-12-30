@@ -111,6 +111,36 @@ func (r *Registry) RequireRunning(sessionID, handle string) error {
 	return nil
 }
 
+// JobStatus is a lightweight snapshot of a job's lifecycle state.
+type JobStatus struct {
+	Running           bool
+	HasExit           bool
+	TerminationReason TerminationReason
+	ExitCode          int
+}
+
+// JobStatus reports the job's current lifecycle state without reading output.
+func (r *Registry) JobStatus(sessionID, handle string) (JobStatus, bool) {
+	if r == nil {
+		return JobStatus{}, false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil {
+		return JobStatus{}, false
+	}
+	st := JobStatus{
+		Running:  proc.running,
+		HasExit:  proc.hasExit,
+		ExitCode: proc.exitCode,
+	}
+	if proc.hasExit {
+		st.TerminationReason = proc.reason
+	}
+	return st, true
+}
+
 // State reports ownership and liveness without reading command output.
 func (r *Registry) State(sessionID, handle string) (known, running bool) {
 	if r == nil {
@@ -201,7 +231,6 @@ type RawOutput struct {
 
 // OutputSnapshot combines process output with its confinement.
 type OutputSnapshot struct {
-	ExitObservation   *ExitObservation
 	ProgramStopCode   string
 	Unstarted         UnstartedStatements
 	Activity          *api.BackgroundProcessActivity
@@ -229,7 +258,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	}
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
-	observation, stopCode, unstarted := proc.exitObservationLocked(), proc.programStopCode, proc.unstarted
+	stopCode, unstarted := proc.programStopCode, proc.unstarted
 	activity := proc.settledActivityLocked()
 	var terminationReason TerminationReason
 	if hasExit {
@@ -249,7 +278,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Unstarted: unstarted, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ProgramStopCode: stopCode, Unstarted: unstarted, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.

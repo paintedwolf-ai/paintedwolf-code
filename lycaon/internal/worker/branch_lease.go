@@ -99,7 +99,7 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 		if err := workspace.BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
 			return err
 		}
-		task, found, err := b.store.readTask(ctx, branchName(branchRoot))
+		task, found, err := b.store.readTask(ctx, workspace.BranchName(branchRoot))
 		if err != nil {
 			return err
 		}

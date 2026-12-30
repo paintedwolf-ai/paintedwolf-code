@@ -167,7 +167,7 @@ func TestCommandEntryRestartSettlesAParkedProgramFromItsReceipts(t *testing.T) {
 	_, err := f.Recorder.InterruptRunning(t.Context())
 	testutil.FailErr(t, "interrupt receipts at boot", err)
 	restarted := f.engine(t)
-	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
+	restarted.Subscriptions.SetLostProgramResult(f.Runtime.LostResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
 	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != policycode.ToolOwnerInterrupted.String() {

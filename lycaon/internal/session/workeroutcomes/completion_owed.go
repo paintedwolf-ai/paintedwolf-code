@@ -14,13 +14,12 @@ import (
 
 // ResultFacts holds live completion facts for a worker job.
 type ResultFacts struct {
-	Presented       bool
 	Disposition     string
 	Acknowledged    bool
 	DecisionPending bool
 }
 
-// Decisions and pending changes can still require action after presentation.
+// Owed reports whether the result still asks for a decision or an acknowledgement.
 func (f ResultFacts) Owed() bool {
 	if f.DecisionPending {
 		return true
@@ -28,7 +27,7 @@ func (f ResultFacts) Owed() bool {
 	if f.OverlayPending() {
 		return true
 	}
-	return !f.Acknowledged && !f.Presented
+	return !f.Acknowledged
 }
 
 // OverlayPending reports whether the result's changes still await promote,
@@ -67,6 +66,10 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 	if m == nil || jobID == "" {
 		return true, facts, nil
 	}
+	task, err := m.readJob(ctx, jobID)
+	if err != nil {
+		return true, ResultFacts{}, err
+	}
 	var factsLoaded bool
 	if m.resultFacts != nil {
 		disp, ack, ok, err := m.resultFacts(ctx, jobID)
@@ -93,10 +96,8 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			}
 		}
 	}
-	if !factsLoaded && m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			facts.Disposition = dispositionFromTask(task)
-		}
+	if !factsLoaded {
+		facts.Disposition = dispositionFromTask(task)
 	}
 	closure := m.closureArmedForJob(ctx, sessionID, jobID)
 	if closure {
@@ -108,13 +109,6 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			return true, ResultFacts{}, fmt.Errorf("read worker decision for %s: %w", jobID, err)
 		}
 		facts.DecisionPending = pending
-	}
-	if m.presentation != nil {
-		_, presented, err := m.presentation(ctx, sessionID, jobID)
-		if err != nil {
-			return true, ResultFacts{}, err
-		}
-		facts.Presented = presented
 	}
 	return closure || facts.Owed(), facts, nil
 }
@@ -154,6 +148,10 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	facts := ResultFacts{Disposition: "none"}
 	var attempt int
 	var decision api.WorkerDecisionRequest
+	task, err := m.readJob(ctx, jobID)
+	if err != nil {
+		return CompletionObservation{}, err
+	}
 	var notice map[string]any
 	var hasNotice bool
 	if m.resultNotices != nil {
@@ -183,10 +181,8 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Acknowledged = ack
 		}
 	}
-	if !hasNotice && m.resultFacts == nil && m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			facts.Disposition = dispositionFromTask(task)
-		}
+	if !hasNotice && m.resultFacts == nil {
+		facts.Disposition = dispositionFromTask(task)
 	}
 	closure := m.closureArmedForJob(ctx, sessionID, jobID)
 	if closure {
@@ -204,19 +200,6 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 		if pending {
 			decision = req
 		}
-	}
-	if m.presentation != nil {
-		ordinal, presented, err := m.presentation(ctx, sessionID, jobID)
-		if err != nil {
-			return CompletionObservation{}, err
-		}
-		if !facts.DecisionPending {
-			if hasNotice && ordinal > 0 && attempt != ordinal {
-				return CompletionObservation{}, ErrTornWorkerRead
-			}
-			attempt = ordinal
-		}
-		facts.Presented = presented
 	}
 	return CompletionObservation{
 		Owed:      closure || facts.Owed(),

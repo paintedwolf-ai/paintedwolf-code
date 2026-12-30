@@ -80,7 +80,14 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 		}
 		scans = visible
 	}
-	return marshalDrilldownJSON(NewListScansResponse(ctx, scans))
+	out, err := marshalDrilldownJSON(NewListScansResponse(ctx, scans))
+	if err != nil {
+		return "", err
+	}
+	for _, scan := range scans {
+		showScanEnd(tctx.Effects.Out, scan.ID, scan.Status)
+	}
+	return out, nil
 }
 
 func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
@@ -149,7 +156,12 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if trimmed := scanbase.ApplyScanView(rec, view); trimmed != nil {
 		rec = trimmed
 	}
-	return marshalDrilldownJSON(rec)
+	out, err := marshalDrilldownJSON(rec)
+	if err != nil {
+		return "", err
+	}
+	showScanEnd(tctx.Effects.Out, rec.ID, rec.Status)
+	return out, nil
 }
 
 // stateFindings puts a completed scan's findings by severity on the call's

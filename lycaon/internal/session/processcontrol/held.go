@@ -36,7 +36,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
+	if err := m.recordReport(context.Background(), sessionID, 0, fact, status.SettledAt, publishedAt); err != nil {
 		return
 	}
 	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
@@ -51,7 +51,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:    string(status.Settled.Outcome),
 		RecordedAt: publishedAt,
 	})
-	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
+	m.nudgeProcessWait(context.Background(), sessionID, handle, env)
 }
 
 // HandleState answers for a background handle of either kind.

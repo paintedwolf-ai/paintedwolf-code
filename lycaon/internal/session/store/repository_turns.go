@@ -14,7 +14,8 @@ type TurnRepository interface {
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase TurnPhase, checkpointJSON string) error
 	ClearContinuationHandoff(ctx context.Context, sessionID string) error
 	ConfigureModelLimit(ctx context.Context, sessionID string, limit int) error
-	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string) error
+	SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error
+	SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error
 	FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error)
 	HasTurnDecision(ctx context.Context, sessionID string) (bool, error)
 	LatestTurnClock(ctx context.Context, sessionID string) (TurnClock, bool, error)
@@ -22,6 +23,7 @@ type TurnRepository interface {
 	LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error)
 	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnHeadState(ctx context.Context, sessionID string) (TurnHeadState, error)
+	LatestTurnState(ctx context.Context, sessionID string) (TurnState, error)
 	ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error)
 	ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error)

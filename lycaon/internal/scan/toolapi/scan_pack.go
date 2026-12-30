@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -76,6 +77,21 @@ type ResultViews struct {
 	Reads        *scanbase.ReadStore
 	FullPasses   *scanbase.FullPassStore
 	ResolveScope func(ctx context.Context, tctx tools.ToolContext) (CallerScope, error)
+	// call is the tool call the views answer; nil outside one.
+	call *tools.ToolInvocationOut
+}
+
+// answering returns the views for one tool call.
+func (v ResultViews) answering(tctx tools.ToolContext) ResultViews {
+	v.call = tctx.Effects.Out
+	return v
+}
+
+// showScanEnd records that a call's result states how the scan ended.
+func showScanEnd(call *tools.ToolInvocationOut, scanID string, status api.CodeScanStatus) {
+	if scanbase.StatusTerminal(status) {
+		call.AddShownEnd(owedresults.KindScan.End(scanID))
+	}
 }
 
 func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, options ReceiptOptions) (string, error) {
@@ -83,7 +99,7 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 	if err != nil {
 		return "", err
 	}
-	return encodeScanPackResult(out)
+	return v.encodeScanPackResult(out)
 }
 
 // Include unstarted members; aggregate results only after every member finishes.
@@ -178,7 +194,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		} else {
 			out.Message = "full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition, then call scan_summary with this pass_id for its scan_ids and cross-engine aggregate. Do not re-run scan_pack for the same scope."
 		}
-		return encodeScanPackResult(out)
+		return v.encodeScanPackResult(out)
 	}
 	out.UncoveredRoots = uncoveredPassRoots(scopedPass.RequiredRoots)
 	scopedCoverage := scopedPass.Coverage()
@@ -215,7 +231,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 		out.Message = finishedPackCompleteMessage(out, out.CoverageStatus != api.ScanCoverageComplete, len(out.ScanIDs))
 	}
-	return encodeScanPackResult(out)
+	return v.encodeScanPackResult(out)
 }
 
 func scanDetailsUnavailable(rec *api.CodeScan, counts scanfindings.ScanCounts) bool {
@@ -597,10 +613,13 @@ func scanPackIdentity(scanIDs []string) string {
 	return fmt.Sprintf("pack:%x", hash[:8])
 }
 
-func encodeScanPackResult(out ScanPackToolResult) (string, error) {
+func (v ResultViews) encodeScanPackResult(out ScanPackToolResult) (string, error) {
 	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", err
+	}
+	for _, row := range out.PerScan {
+		showScanEnd(v.call, row.ScanID, row.Status)
 	}
 	return string(raw), nil
 }

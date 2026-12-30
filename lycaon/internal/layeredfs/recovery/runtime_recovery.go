@@ -141,7 +141,7 @@ const (
 	ReasonSalvageFailed        RecoveryReason = "salvage_failed"
 )
 
-// WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker.
+// WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker branch.
 type WorkerRuntimeReport struct {
 	WorkerID     string
 	ViewID       string
@@ -162,7 +162,7 @@ type RuntimeBlockedError struct {
 }
 
 func (e *RuntimeBlockedError) Error() string {
-	return fmt.Sprintf("recovery: worker %s runtime %s (%s): %v", e.Report.WorkerID, e.Report.Disposition, e.Report.Reason, e.Report.Err)
+	return fmt.Sprintf("recovery: worker branch %s runtime %s (%s): %v", e.Report.WorkerID, e.Report.Disposition, e.Report.Reason, e.Report.Err)
 }
 
 func (e *RuntimeBlockedError) Unwrap() error { return e.Report.Err }

@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -85,8 +86,14 @@ func runBrokerRelay(args []string) int {
 		os.Stderr,
 		files...,
 	)
-	// The supervisor holds its own copies now; the startup report must reach
-	// end-of-file once that supervisor is done with it.
+	// Only the relay can confirm that the broker delivered the final status.
+	// Its report follows the supervisor's own end report on the same pipe.
+	var delivery *os.File
+	if args[0] == supervisorCommand {
+		delivery = files[len(files)-1]
+		defer func() { _ = delivery.Close() }()
+		files = files[:len(files)-1]
+	}
 	for _, file := range files {
 		_ = file.Close()
 	}
@@ -95,7 +102,7 @@ func runBrokerRelay(args []string) int {
 		fmt.Fprintf(os.Stderr, "broker relay: %v\n", err)
 		return 125
 	}
-	return relayEvents(channel, events)
+	return relayEvents(channel, events, delivery)
 }
 
 func relayDescriptorFiles(layout string) ([]*os.File, error) {
@@ -126,7 +133,7 @@ func relayDescriptorFiles(layout string) ([]*os.File, error) {
 
 // relayEvents forwards signals to the brokered supervisor and returns, or
 // re-raises, its exit.
-func relayEvents(channel *os.File, signals <-chan os.Signal) int {
+func relayEvents(channel *os.File, signals <-chan os.Signal, delivery *os.File) int {
 	reports := make(chan launchbroker.Event, 2)
 	go func() {
 		for {
@@ -166,10 +173,16 @@ func relayEvents(channel *os.File, signals <-chan os.Signal) int {
 					_ = unix.Kill(pid, s)
 				}
 				held = nil
-			case event.Exited && event.Signal != 0:
-				exitWithSignal(syscall.Signal(event.Signal))
-				return 128 + event.Signal
 			case event.Exited:
+				if delivery != nil {
+					if err := json.NewEncoder(delivery).Encode(true); err != nil {
+						return 125
+					}
+				}
+				if event.Signal != 0 {
+					exitWithSignal(syscall.Signal(event.Signal))
+					return 128 + event.Signal
+				}
 				return event.Code
 			}
 		}

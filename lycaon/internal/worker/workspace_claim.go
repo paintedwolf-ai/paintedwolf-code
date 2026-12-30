@@ -85,6 +85,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
+		if workspace.BranchHeld(task.WorkspaceRoot) {
+			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, workspace.ErrBranchInUse)
+		}
 		return task, nil
 	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
@@ -214,7 +217,7 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 	}
 	if !won {
 		if !owned {
-			binding = &workspace.Binding{ID: task.ID}
+			binding = &workspace.Binding{}
 		}
 		if err := b.adoptExistingWorkerWorkspace(ctx, task, binding, ws); err != nil {
 			return err
@@ -393,17 +396,9 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 			}
 		}
 		out = append(out, BranchJob{
-			ID: row.ID, ProjectID: row.ProjectID, Branch: branchName(db.StringFromNull(row.WorkspaceRelpath)),
+			ID: row.ID, ProjectID: row.ProjectID, Branch: workspace.BranchName(db.StringFromNull(row.WorkspaceRelpath)),
 			Sealed: branchJobSealed(status, mergeStatus, overlayID, branchRoot),
 		})
 	}
 	return out, nil
-}
-
-// branchName is the directory a branch root names, or "" for none.
-func branchName(root string) string {
-	if root = strings.TrimSpace(root); root == "" {
-		return ""
-	}
-	return filepath.Base(filepath.Clean(root))
 }

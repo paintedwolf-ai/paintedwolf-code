@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -400,41 +401,11 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 }
 
 func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error {
-	if err := gitargv.ValidateCloneURL(url); err != nil {
-		return err
+	result, err := CloneCommand(ctx, url, destDir, nil, io.Discard)
+	if err == nil && result.ExitCode != 0 {
+		err = fmt.Errorf("git clone failed: %s", strings.TrimSpace(string(result.Diagnostics)))
 	}
-	parent, err := absProjectDir(filepath.Dir(destDir))
-	if err != nil {
-		return err
-	}
-	parent, err = filepath.EvalSymlinks(parent)
-	if err != nil {
-		return fmt.Errorf("resolve clone parent: %w", err)
-	}
-	destDir = filepath.Join(parent, filepath.Base(destDir))
-	// Source-first locking serializes local source writes.
-	resolvedURL, releaseSource, err := gitlease.CloneSource(ctx, parent, url)
-	if err != nil {
-		return err
-	}
-	defer releaseSource()
-	release, err := gitlease.Path(ctx, destDir)
-	if err != nil {
-		return err
-	}
-	defer release()
-	owned, err := claimCloneDestination(destDir)
-	if err != nil {
-		return err
-	}
-	out, code, err := gitexec.Run(ctx, parent, []string{"clone", "--", resolvedURL, destDir}, networkOpts(resolvedURL, 10*time.Minute))
-	if err != nil {
-		return owned.failed(err)
-	}
-	if code != 0 {
-		return owned.failed(fmt.Errorf("git clone failed: %s", strings.TrimSpace(string(out))))
-	}
-	return nil
+	return errors.Join(err, result.RollbackErr)
 }
 
 // Stash saves the working tree (including untracked files) to a new stash entry.

@@ -2,8 +2,6 @@ package workeroutcomes
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -24,15 +22,14 @@ func (s stubDecisionLookup) GetByJob(context.Context, string) (api.WorkerDecisio
 
 type stubTaskLookup struct {
 	task *api.WorkerTask
-	err  error
 }
 
 func (s stubTaskLookup) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	if s.task == nil {
-		return nil, false, s.err
+		return nil, false, nil
 	}
 	cp := *s.task
-	return &cp, true, s.err
+	return &cp, true, nil
 }
 
 type repoTranscriptWriter struct {
@@ -75,7 +72,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		Options:        []string{"yes", "no"},
 	}}
 	cards := workerresults.NewCards(data.Transcript, repoTranscriptWriter{repo: data.Transcript}, nil, nil)
-	newSummaries := func(tasks workerresults.TaskLookup) *Summaries {
+	newSummaries := func(tasks JobReader) *Summaries {
 		s := NewSummaries(SummaryPorts{
 			SessionStore:    data.Sessions,
 			TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript},
@@ -105,17 +102,6 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		ReportEvaluated: true,
 	}
 
-	// A job that cannot be read leaves no summary without its facts.
-	unreadable := errors.New("job unreadable")
-	if _, err := newSummaries(stubTaskLookup{err: unreadable}).Append(ctx, parent.ID, input); !errors.Is(err, unreadable) {
-		t.Fatalf("append with an unreadable job = %v, want %v", err, unreadable)
-	}
-	unwritten, err := data.Transcript.GetMessages(ctx, parent.ID)
-	testutil.FailErr(t, "get parent messages", err)
-	if slices.ContainsFunc(unwritten, api.IsWorkerCompletionRecordMessage) {
-		t.Fatal("an unreadable job left a completion row")
-	}
-
 	// 1. Initial projection with originating attempt 2.
 	status, err := newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, Attempt: 2}}).Append(ctx, parent.ID, input)
 	testutil.FailErr(t, "initial needs_decision append", err)
@@ -123,7 +109,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		t.Fatalf("status = %q, want needs_decision", status)
 	}
 
-	// 2. Replay after queue loss (nil TaskLookup) retains decision:attempt:2 and deduplicates.
+	// 2. Replay after queue loss (nil TaskReader) retains decision:attempt:2 and deduplicates.
 	_, err = newSummaries(nil).Append(ctx, parent.ID, input)
 	testutil.FailErr(t, "replay with nil tasks", err)
 

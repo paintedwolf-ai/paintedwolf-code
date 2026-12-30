@@ -120,18 +120,13 @@ type terminalWaitHarness struct {
 	credGate    *gatedCredentialFiles
 	clock       *programtest.ManualClock
 	parkCalls   atomic.Int32
-	unsolicited atomic.Int32
 	resumeDone  chan awaitstore.Condition
 	completions <-chan bgprocess.Completion
 }
 
 func (h *terminalWaitHarness) RecordSourceRunTerminal(context.Context, *api.Session, string, string, tools.SourceRunCapture, time.Time) {
 }
-func (h *terminalWaitHarness) Emit(_ context.Context, _ string, id anchor.ID, _ anchor.Envelope) {
-	if id == anchor.ProcessFinished {
-		h.unsolicited.Add(1)
-	}
-}
+func (*terminalWaitHarness) Emit(context.Context, string, anchor.ID, anchor.Envelope) {}
 
 func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	t.Helper()
@@ -209,7 +204,6 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 			if err := h.storage.Transcript.AppendMessages(ctx, sessionID, msg); err != nil {
 				return nil, err
 			}
-			loopwake.ObserveProcessWait(sessionID, delivery.Condition, h.procCtrl.Observe)
 			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, LeaseID: delivery.LeaseID,
 				Handle: firstHandle(delivery.Condition.Handles), Tool: "wait",
@@ -223,7 +217,6 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 			ProcessState:   h.procCtrl.HandleState,
 			ProcessSubject: h.procCtrl.HandleSubject,
 			ProcessReport:  h.procCtrl.Report,
-			ObserveProcess: h.procCtrl.Observe,
 		},
 	})
 	return loop
@@ -284,7 +277,6 @@ func (h *terminalWaitHarness) runAgentToolTurn(ctx context.Context, call api.Too
 
 func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrText string) (string, bgprocess.Completion) {
 	h.t.Helper()
-	obs := &bgprocess.ExitObservation{}
 	handle, err := h.bg.StartProgram(h.t.Context(), bgprocess.ProgramJobSpec{
 		SessionID: sessionID,
 		ProjectID: testdbseed.DefaultProjectID,
@@ -308,7 +300,6 @@ func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrTex
 		ExitCode:          0,
 		FinishedAt:        h.clock.Now(),
 		Tail:              snap.Tail,
-		ExitObservation:   obs,
 	}
 }
 

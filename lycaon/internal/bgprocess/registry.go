@@ -84,11 +84,13 @@ type processTable struct {
 	deletingProjects map[string]bool
 	deletingSessions map[string]bool
 	sequences        map[string]*outputSequence
-	closed           bool
-	maxBackground    int
-	maxAwaited       int
-	maxRecent        int
-	onHandleEvicted  func(sessionID, handle string)
+	// leftPrograms are the sessions of which a stop was incomplete.
+	leftPrograms    map[string]bool
+	closed          bool
+	maxBackground   int
+	maxAwaited      int
+	maxRecent       int
+	onHandleEvicted func(sessionID, handle string)
 }
 
 // Terminal owns held PTY interaction and sealed captures.

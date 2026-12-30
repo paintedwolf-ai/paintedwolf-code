@@ -320,7 +320,6 @@ def extract_parity_metrics(bundle: dict[str, Any]) -> dict[str, Any]:
         "armed_wait_lease_count": armed_leases,
         "committed_collect_deliveries": committed_collect,
         "committed_ambient_wake_deliveries": committed_ambient_wake,
-        "storage_watch_presentation_claims": int(storage_counts.get("watch_presentation_claims", 0)),
         "storage_watch_deliveries": int(storage_counts.get("watch_deliveries", 0)),
         "storage_watch_registrations": int(storage_counts.get("watch_registrations", 0)),
         "storage_wait_leases": int(storage_counts.get("wait_leases", 0)),

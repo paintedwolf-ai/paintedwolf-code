@@ -38,6 +38,9 @@ type recordingParking struct {
 type recordedPark struct {
 	park    tools.ProgramPark
 	settled chan settledProgram
+
+	mu     sync.Mutex
+	resume json.RawMessage
 }
 
 type settledProgram struct {
@@ -74,7 +77,7 @@ func (p *recordingParking) ParkProgram(_ context.Context, _ tools.ToolContext, p
 		p.refused <- struct{}{}
 		return nil, tools.ErrWaitEnded
 	}
-	parked := &recordedPark{park: park, settled: make(chan settledProgram, 1)}
+	parked := &recordedPark{park: park, settled: make(chan settledProgram, 1), resume: park.Resume()}
 	p.parked <- parked
 	return parked, nil
 }
@@ -94,6 +97,19 @@ func (p *recordedPark) Promote(ctx context.Context, start func() (tools.Promoted
 		}
 	}
 	return err
+}
+
+func (p *recordedPark) KeepResume(_ context.Context, resume json.RawMessage) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.resume = resume
+	return nil
+}
+
+func (p *recordedPark) kept() json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.resume
 }
 
 func (p *recordedPark) LeaseID() string { return "lease-" + p.park.ProgramID }

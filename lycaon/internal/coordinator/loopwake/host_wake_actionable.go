@@ -97,6 +97,10 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		if deps.HasRequest != nil && !deps.HasRequest(ctx, in.SessionID, msgs) {
 			return api.WakeReasonNoRequest
 		}
+		// An open row is new work whatever the history says.
+		if in.Owed {
+			return ""
+		}
 		// A phase-scoped wake (held-step handoff or explicit phase-entry prompt)
 		// applies only while that same run still stands in that phase and revision.
 		if in.Wake == anchor.PhaseAdvanced {

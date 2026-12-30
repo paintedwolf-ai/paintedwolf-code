@@ -60,11 +60,13 @@ func TestRecoverTurnsForSessionLeavesOtherSessionsAlone(t *testing.T) {
 	turnA, err := st.Turns.BeginTurn(ctx, TurnStart{
 		ID: uuid.NewString(), SessionID: a.ID, ProjectID: a.ProjectID,
 		Origin: TurnOriginUser, InputJSON: `{}`,
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), a.ID, string(TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn a", err)
 	turnB, err := st.Turns.BeginTurn(ctx, TurnStart{
 		ID: uuid.NewString(), SessionID: b.ID, ProjectID: b.ProjectID,
 		Origin: TurnOriginUser, InputJSON: `{}`,
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), b.ID, string(TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn b", err)
 	testutil.FailErr(t, "mark a busy", st.Sessions.SetSessionStatus(ctx, a.ID, api.SessionStatusBusy))
@@ -103,6 +105,7 @@ func TestSettledModelOutputRepairsProjection(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	execution, err := st.Turns.BeginTurn(ctx, TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: `{}`,
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	outputID := uuid.NewString()
@@ -257,7 +260,7 @@ func TestReadModelOutputsReturnsASessionsOutputsWithTheirBodies(t *testing.T) {
 	for _, id := range []string{"reader", "other"} {
 		testdbseed.InsertSession(t, handle, id, testdbseed.DefaultProjectID)
 	}
-	turn, err := st.Turns.BeginTurn(t.Context(), TurnStart{SessionID: "reader", ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginUser, InputJSON: `{}`})
+	turn, err := st.Turns.BeginTurn(t.Context(), TurnStart{SessionID: "reader", ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginUser, InputJSON: `{}`, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), "reader", string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	for i, content := range []string{"First.", ""} {
 		_, err := st.Turns.SettleModelOutput(t.Context(), ModelOutput{ID: uuid.NewString(), TurnAttemptID: turn.Attempt.ID, SessionID: "reader",
@@ -288,7 +291,7 @@ func TestTouchTurnProgressAdvancesOnlyARunningTurn(t *testing.T) {
 	st := NewSQL(handle)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	turn, err := st.Turns.BeginTurn(ctx, TurnStart{ID: uuid.NewString(), SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: `{}`})
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{ID: uuid.NewString(), SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: `{}`, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	const old = "2026-01-01T00:00:00Z"
 	_, err = handle.ExecContext(ctx, `UPDATE turns SET progressed_at = ? WHERE id = ?`, old, turn.Turn.ID)

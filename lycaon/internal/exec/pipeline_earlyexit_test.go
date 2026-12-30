@@ -82,3 +82,17 @@ func TestRunPipelineRedirectSamePathKeepsBothStreams(t *testing.T) {
 		t.Fatalf("file = %q, want both streams", body)
 	}
 }
+
+func TestSIGPIPEWithoutAnEarlyReaderRemainsAFailure(t *testing.T) {
+	for _, host := range []bool{false, true} {
+		stages := []Stage{{Name: "/bin/sh", Args: []string{"-c", "kill -PIPE $$"}}}
+		if !host {
+			stages = append(stages, Stage{Name: "cat"})
+		}
+		result, err := RunPipeline(t.Context(), stages, ExecOpts{Launch: HostLaunch("signal test"), HostConsumer: host})
+		testutil.FailErr(t, "run signaled producer", err)
+		if result.ExitCode != 141 || result.Signal != "SIGPIPE" || !result.Stages[0].Failed || result.Stages[0].ExpectedConsumerClosure() {
+			t.Fatalf("host consumer %t: result=%+v", host, result)
+		}
+	}
+}

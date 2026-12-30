@@ -46,6 +46,17 @@ func WalkSimpleCommands(statements []Statement, visit func(SimpleCommand)) {
 	}})
 }
 
+// WalkWordNodes visits every WordNode anywhere in stmts, including redirects,
+// here-documents, assignments, tests, arithmetic, and nested substitutions.
+func WalkWordNodes(stmts []Statement, visit func(WordNode)) {
+	if visit == nil {
+		return
+	}
+	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, _ Place) {
+		visit(node)
+	}})
+}
+
 // StaticWordText returns the literal text of word when it contains only
 // statically known literal/quoted parts (no expansions or substitutions).
 func StaticWordText(word DeferredWord) (string, bool) {

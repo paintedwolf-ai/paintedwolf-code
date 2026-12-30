@@ -179,9 +179,8 @@ func setupDescendantTree(t *testing.T, workload, exitMode string, detach bool) (
 }
 
 // TestPipelineDrainInvariant_NormalExit verifies that an adversarial descendant
-// tree holding output pipes open via slow bytes or /dev/zero is bounded by the
-// 5s drain ceiling, reaps the process group cleanly with no zombies, and unblocks
-// reader goroutines.
+// tree holding output pipes open via slow bytes or /dev/zero ends with its command,
+// leaves no zombies in the process group, and unblocks reader goroutines.
 func TestPipelineDrainInvariant_NormalExit(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

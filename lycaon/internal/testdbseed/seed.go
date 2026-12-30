@@ -232,3 +232,45 @@ func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {
 	`, jobID, DefaultProjectID, childSessionID, now)
 	testutil.FailErr(t, "insert worker job", err)
 }
+
+// InsertWorkerRound starts the round of a dispatched worker job: the next round
+// of the worker its child session belongs to, or a new worker's first.
+func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
+	t.Helper()
+	now, newWorker := formatTime(time.Now().UTC()), "worker-"+jobID
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		SELECT ?1, project_id, parent_session_id, child_session_id, substr(?1, 1, 64), 'implementer', 'write', ?1, ?2, ?2
+		FROM worker_jobs j WHERE id = ?3
+			AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.child_session_id = j.child_session_id)`,
+		newWorker, now, jobID)
+	testutil.FailErr(t, "insert worker", err)
+	var workerID string
+	testutil.FailErr(t, "find the job's worker", sqlDB.QueryRowContext(t.Context(), `SELECT w.id
+		FROM worker_jobs j JOIN workers w ON w.id = ? OR w.child_session_id = j.child_session_id
+		WHERE j.id = ?`, newWorker, jobID).Scan(&workerID))
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		SELECT id, next_round_ordinal, ?, 'local', ?, ?, 'work' FROM workers WHERE id = ?`,
+		jobID, "round-"+jobID, now, workerID)
+	testutil.FailErr(t, "insert worker round", err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE workers SET next_round_ordinal = next_round_ordinal + 1 WHERE id = ?`, workerID)
+	testutil.FailErr(t, "advance the worker's rounds", err)
+}
+
+// InsertPromptReceipt seeds the claimed receipt that a turn of the given origin
+// begins from, and returns its ID.
+func InsertPromptReceipt(t testing.TB, sqlDB store, sessionID, origin string) string {
+	t.Helper()
+	id, now := uuid.NewString(), formatTime(time.Now().UTC())
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO prompt_submissions (
+			id, session_id, admission_seq, project_id, input_digest, input_json, status, claim_token, created_at, started_at, origin, submitted_by
+		)
+		SELECT ?1, id, (SELECT COALESCE(MAX(admission_seq), 0) + 1 FROM prompt_submissions WHERE session_id = ?2),
+			project_id, 'digest', '{}', 'running', ?1, ?3, ?3, ?4, CASE WHEN ?4 = 'user' THEN owner_person_id END
+		FROM sessions WHERE id = ?2
+	`, id, sessionID, now, origin)
+	testutil.FailErr(t, "insert prompt receipt", err)
+	return id
+}

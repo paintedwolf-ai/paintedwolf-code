@@ -8,16 +8,14 @@ import (
 	"strings"
 )
 
-func processGroupEntries(group int) ([]groupProcessMemory, error) {
-	dirEntries, err := os.ReadDir("/proc")
+func processGroupMemory(group int) (processMemorySample, error) {
+	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil, err
+		return processMemorySample{}, err
 	}
-	pageSize := int64(os.Getpagesize())
-	var entries []groupProcessMemory
-	for _, entry := range dirEntries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
+	var memory processMemorySample
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
 			continue
 		}
 		path := filepath.Join("/proc", entry.Name(), "stat")
@@ -26,19 +24,18 @@ func processGroupEntries(group int) ([]groupProcessMemory, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return processMemorySample{}, err
 		}
 		pgid, pages, err := linuxProcessMemory(string(raw))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return processMemorySample{}, fmt.Errorf("%s: %w", path, err)
 		}
-		entries = append(entries, groupProcessMemory{
-			PID:      pid,
-			PGID:     pgid,
-			RSSBytes: pages * pageSize,
-		})
+		if pgid == group {
+			memory.RSSBytes += pages * int64(os.Getpagesize())
+			memory.Processes++
+		}
 	}
-	return entries, nil
+	return memory, nil
 }
 
 func linuxProcessMemory(stat string) (int, int64, error) {

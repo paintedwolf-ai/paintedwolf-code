@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestProcessFormattingDoesNotFabricateStatisticsOrOwnership(t *testing.T) {
@@ -38,12 +40,37 @@ func TestNumericJobReferenceRefusesReusedKernelInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe current process: %v", err)
 	}
+	current := process
 	process.Instance += "-stale"
-	jobs := &SessionJobs{processes: map[string]jobProcess{"owned": {Identity: process}}, order: []string{"owned"}, numbers: map[string]int{"owned": 1}}
-	if handle, err := jobs.Resolve(strconv.Itoa(process.PID)); err == nil {
+	jobs := &SessionJobs{processes: map[string]jobProcess{"owned": {PID: process.PID, Identity: process}}, order: []string{"owned"}, numbers: map[string]int{"owned": 1}}
+	ref := strconv.Itoa(jobs.publicID("owned"))
+	if ref != strconv.Itoa(process.PID) {
+		t.Fatalf("public number = %q, want PID %d", ref, process.PID)
+	}
+	if handle, err := jobs.Resolve(ref); err == nil {
 		t.Fatalf("stale PID resolved to %q", handle)
+	}
+	if reject := toolrejection.AsToolReject(jobs.Signal(t.Context(), ref, "TERM")); reject == nil || reject.Code != policycode.CommandJobUnknown {
+		t.Fatalf("stale job signal = %v", reject)
+	}
+	jobs.processes["live"] = jobProcess{PID: current.PID, Identity: current}
+	if handle, err := jobs.Resolve(ref); err != nil || handle != "live" {
+		t.Fatalf("current job = %q, %v", handle, err)
 	}
 	if handle, err := jobs.Resolve("%1"); err != nil || handle != "owned" {
 		t.Fatalf("stable job reference = %q, %v", handle, err)
+	}
+}
+
+func TestWaitReferenceRequiresUniqueRetainedProcess(t *testing.T) {
+	const exited = 1<<31 - 1
+	jobs := &SessionJobs{processes: map[string]jobProcess{"first": {PID: exited}}}
+	ref := strconv.Itoa(jobs.publicID("first"))
+	if handle, err := jobs.Resolve(ref); err != nil || handle != "first" {
+		t.Fatalf("retained job = %q, %v", handle, err)
+	}
+	jobs.processes["later"] = jobProcess{PID: exited}
+	if handle, err := jobs.Resolve(ref); err == nil {
+		t.Fatalf("ambiguous PID resolved to %q", handle)
 	}
 }

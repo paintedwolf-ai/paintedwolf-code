@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -95,7 +96,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if attemptRows != 1 {
 		return JobCompletion{}, fmt.Errorf("running worker %s missing active attempt", id)
 	}
-	if !suspended {
+	if suspended {
+		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerQuestion, id); err != nil {
+			return JobCompletion{}, err
+		}
+	} else {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,
@@ -116,6 +121,12 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 			SettledAt: db.NullString(completedAt), CheckpointID: checkpointID, JobID: id,
 		}); err != nil {
+			return JobCompletion{}, err
+		}
+		if err := owedresults.WithdrawQuestionTx(ctx, tx, id); err != nil {
+			return JobCompletion{}, err
+		}
+		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
 			return JobCompletion{}, err
 		}
 	}
@@ -217,6 +228,12 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: kept.checkpointID, JobID: claimed.ID}); err != nil {
+		return false, err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, claimed.ID); err != nil {
+		return false, err
+	}
+	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

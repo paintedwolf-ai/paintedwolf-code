@@ -38,7 +38,7 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 		return fmt.Errorf("registry, coordinator, scan registry, and full scan requester required")
 	}
 	if err := reg.Register("scan_pack", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		return results.runScanPack(ctx, args, tctx, coord, scannerReg, full, rejectFmt, secStore)
+		return results.answering(tctx).runScanPack(ctx, args, tctx, coord, scannerReg, full, rejectFmt, secStore)
 	}); err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 		if securityScannersOff(secStore) {
 			return "", securityDisabledReject(rejectFmt)
 		}
-		return results.runScanSummary(ctx, args, tctx, coord, rejectFmt)
+		return results.answering(tctx).runScanSummary(ctx, args, tctx, coord, rejectFmt)
 	}); err != nil {
 		return err
 	}
@@ -71,7 +71,15 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 			}
 			return accounting.QueryWorkflowInventory(ctx, tctx.Identity.SessionID, args)
 		}
-		return results.runScanQuery(ctx, args, tctx, coord, rejectFmt)
+		out, err := results.runScanQuery(ctx, args, tctx, coord, rejectFmt)
+		if err != nil {
+			return "", err
+		}
+		// A query answers for complete scans only.
+		for _, id := range drilldownStringSliceArg(args, "scan_ids") {
+			showScanEnd(tctx.Effects.Out, id, api.CodeScanStatusComplete)
+		}
+		return out, nil
 	}); err != nil {
 		return err
 	}

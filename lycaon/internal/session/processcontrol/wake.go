@@ -3,7 +3,9 @@ package processcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -22,20 +24,13 @@ import (
 )
 
 // nudgeProcessWait wakes only the owning session's matching process subscription.
-func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, wake anchor.ID, env anchor.Envelope) bool {
+func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, env anchor.Envelope) bool {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	waits, nudges := m.waits, m.nudges
 	if waits == nil || nudges == nil {
 		return false
-	}
-	if wake == anchor.ProcessRefused {
-		if !waits.SessionSleepingOnRefusal(sessionID, handle) {
-			return false
-		}
-		nudges.NudgeProcessRefused(ctx, sessionID, handle, env)
-		return true
 	}
 	if !waits.SessionSleepingOnProcess(sessionID, handle) {
 		return false
@@ -110,8 +105,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
-	if err != nil {
+	if err := m.recordReport(ctx, completion.SessionID, completion.Attempt, fact, completion.FinishedAt, publishedAt); err != nil {
 		return
 	}
 	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
@@ -124,47 +118,12 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Outcome:    string(completion.TerminationReason),
 		RecordedAt: publishedAt,
 	})
-	env := anchor.Envelope{
-		Subject:                 handle,
-		CommandCompletionDigest: digest,
-	}
-	if completion.ExitObservation != nil {
-		env.CommandExitObservation = completion.ExitObservation
-	}
-
-	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
-		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
-		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
-			return
-		}
-	}
-
 	if m.watches != nil {
-		pres, _ := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
-		if pres.TransferredKick {
-			m.dropQueuedProcessKick(completion.SessionID, handle)
-		}
-		if pres.Claimed {
-			completion.ExitObservation.Observe()
-			m.observe(ctx, completion.SessionID, handle)
-			return
-		}
+		_, _ = m.watches.RecordProcessDone(ctx, completion.SessionID, fact)
 	}
-
-	// A stop reports the exit, not refusals the job met before it.
-	stoppedQuietly := completion.TerminationReason == bgprocess.TerminationStoppedByAgent && completion.UnshownRefusals == 0
-	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
-		return
-	}
-	if sess == nil || !sess.IsWorkerChild() {
-		if m.watches != nil {
-			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
-			if err == nil && !dec.Granted {
-				return
-			}
-		}
-		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
-	}
+	m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.Envelope{
+		Subject: handle, CommandCompletionDigest: digest,
+	})
 }
 
 func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, publishedAt time.Time) {
@@ -201,20 +160,94 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
-func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
-	if m.watches == nil {
-		return
-	}
-	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
-	if dec.TransferredKick {
-		m.dropQueuedProcessKick(sessionID, handle)
-	}
-	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+// refusalDelivery ties one offered refusal notice to the exact count rendered
+// into the text that reaches the model, advancing the watermark only on ack or
+// settled wait delivery.
+type refusalDelivery struct {
+	bg        *bgprocess.Registry
+	sessionID string
+	handle    string
+	mu        sync.Mutex
+	delivered int
 }
 
-func (m *Service) dropQueuedProcessKick(sessionID, handle string) {
-	if dropper, ok := m.Guidance.(SubjectDropper); ok {
-		dropper.DropSubject(sessionID, anchor.ProcessFinished, handle)
+func (d *refusalDelivery) recordRendered(total int) {
+	d.mu.Lock()
+	if total > d.delivered {
+		d.delivered = total
+	}
+	d.mu.Unlock()
+}
+
+func (d *refusalDelivery) Observe() {
+	if d == nil || d.bg == nil {
+		return
+	}
+	d.mu.Lock()
+	shown := d.delivered
+	d.mu.Unlock()
+	if shown > 0 {
+		d.bg.Output.ConfirmRefusalsDelivered(d.sessionID, d.handle, shown)
+	}
+}
+
+func (d *refusalDelivery) Observed() bool {
+	if d == nil || d.bg == nil {
+		return false
+	}
+	// Once the job leaves the registry (its completion already reported all
+	// refusals) or every refusal has already been delivered, suppress the kick.
+	_, total, unshown, ok := d.bg.RefusalObservation(d.sessionID, d.handle)
+	return !ok || (total > 0 && unshown <= 0)
+}
+
+func (m *Service) refusalEnvelope(notice bgprocess.RefusalNotice) anchor.Envelope {
+	delivery := &refusalDelivery{bg: m.Background, sessionID: notice.SessionID, handle: notice.Handle}
+	return anchor.Envelope{
+		Subject:                strings.TrimSpace(notice.Handle),
+		CommandExitObservation: delivery,
+		CommandRefusal: func(renderCtx context.Context) string {
+			return m.renderCommandRefusal(renderCtx, notice, delivery)
+		},
+	}
+}
+
+// NudgeUnshownProcessRefusal checks once after wait registration whether any
+// watched command already has unshown refusals and, if so, ends the wait via
+// the same refusal-nudge path as a live refusal notice.
+func (m *Service) NudgeUnshownProcessRefusal(ctx context.Context, sessionID string, handles []string, anyProcess bool) {
+	if m == nil || m.Background == nil || m.nudges == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	candidates := append([]string(nil), handles...)
+	if anyProcess {
+		for _, job := range m.Background.ActiveJobs(sessionID) {
+			if h := strings.TrimSpace(job.Handle); h != "" && !slices.Contains(candidates, h) {
+				candidates = append(candidates, h)
+			}
+		}
+	}
+	for _, handle := range candidates {
+		_, _, unshown, ok := m.Background.RefusalObservation(sessionID, handle)
+		if !ok || unshown <= 0 {
+			continue
+		}
+		notice, ok := m.Background.UnshownRefusalNotice(sessionID, handle)
+		if !ok {
+			continue
+		}
+		ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, m.refusalEnvelope(notice))
+		if ticket == nil {
+			continue
+		}
+		if state, _, ok := ticket.State(); ok {
+			switch state {
+			case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
+				return
+			case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateDropped, api.WakeStateSuperseded:
+				continue
+			}
+		}
 	}
 }
 
@@ -223,22 +256,62 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
 		return
 	}
-	sess, err := m.store.Get(ctx, notice.SessionID)
-	if err != nil || sess == nil {
+	env := m.refusalEnvelope(notice)
+	if m.nudges != nil {
+		if ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, env); ticket != nil {
+			if state, reason, ok := ticket.State(); ok {
+				switch state {
+				case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
+					return
+				case api.WakeStateDropped:
+					if reason == api.WakeReasonUserStopped || reason == api.WakeReasonSessionClosed {
+						return
+					}
+				case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateSuperseded:
+					// Not taken by a wait; fall through to queue guidance.
+				default:
+					return
+				}
+			}
+		}
+	}
+	if m.Guidance == nil {
 		return
 	}
-	digest := m.withPostToolGuidance(ctx, sess, notice.OriginTool, commandRefusalDigest(notice),
-		guidance.ToolResultFacts{Confine: notice.Observation})
-	env := anchor.Envelope{
-		Subject:              strings.TrimSpace(notice.Handle),
-		CommandRefusalDigest: digest,
+	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
+}
+
+func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice, delivery *refusalDelivery) string {
+	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
+	var obs confine.Observation
+	var unshown int
+	if m.Background != nil {
+		liveObs, total, remaining, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
+		if !ok || (total > 0 && remaining <= 0) {
+			return ""
+		}
+		obs = liveObs
+		unshown = remaining
+		if delivery != nil && total > 0 {
+			delivery.recordRendered(total)
+		}
 	}
-	if m.nudgeProcessWait(ctx, notice.SessionID, notice.Handle, anchor.ProcessRefused, env) {
-		return
+	obs.Running = status.Running
+	digest := commandRefusalDigest(notice, obs, unshown, status, known)
+	if m.store != nil && m.ToolPolicy != nil {
+		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
+			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest,
+				guidance.ToolResultFacts{Confine: obs})
+		}
 	}
-	if !sess.IsWorkerChild() {
-		m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
+	return digest
+}
+
+func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
+	if m == nil || m.Background == nil {
+		return bgprocess.JobStatus{}, false
 	}
+	return m.Background.JobStatus(sessionID, handle)
 }
 
 // withPostToolGuidance appends the policy guidance the observation raises for
@@ -248,10 +321,12 @@ func (m *Service) withPostToolGuidance(ctx context.Context, sess *api.Session, t
 	return out
 }
 
+const maxReportedCommandBytes = 1024
+
 func CommandCompletionDigest(completion bgprocess.Completion) string {
 	const (
 		maxTailBytes    = 4096
-		maxCommandBytes = 1024
+		maxCommandBytes = maxReportedCommandBytes
 	)
 	tail := truncateUTF8Tail(strings.TrimSpace(completion.Tail), maxTailBytes)
 	finishedAt := completion.FinishedAt.UTC().Format(time.RFC3339Nano)
@@ -308,15 +383,24 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	return digest
 }
 
-func commandRefusalDigest(notice bgprocess.RefusalNotice) string {
+func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, unshown int, status bgprocess.JobStatus, known bool) string {
 	const maxCommandBytes = 1024
-	digest := fmt.Sprintf("handle=%s tool=%s mode=%s state=running elapsed=%s unshown_refusals=%d",
-		notice.Handle, notice.OriginTool, notice.Mode,
-		time.Since(notice.StartedAt).Round(time.Millisecond), notice.Unshown)
+	stateField := "state=unknown"
+	switch {
+	case status.Running:
+		stateField = "state=running"
+	case known && status.HasExit:
+		stateField = fmt.Sprintf("state=finished termination=%s exit_code=%d", status.TerminationReason, status.ExitCode)
+	case known:
+		stateField = "state=finished"
+	}
+	digest := fmt.Sprintf("handle=%s tool=%s mode=%s %s elapsed=%s unshown_refusals=%d",
+		notice.Handle, notice.OriginTool, notice.Mode, stateField,
+		time.Since(notice.StartedAt).Round(time.Millisecond), unshown)
 	if len(notice.Stages) > 0 {
 		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxCommandBytes)
 	}
-	return digest + sandboxRefusalLines(notice.Observation)
+	return digest + sandboxRefusalLines(obs)
 }
 
 // sandboxRefusalLines includes recovery options and reporting gaps.

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -41,6 +42,7 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			t.Fatal("terminal completed before its output drained")
 		default:
 		}
+		reg.Lifecycle.killProcess(proc, TerminationStoppedByUser)
 		proc.screen.Write([]byte("READY\r\n"))
 		close(proc.ptyOutputDone)
 		synctest.Wait()
@@ -48,6 +50,9 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 		case <-proc.done:
 		default:
 			t.Fatal("terminal did not complete after output drained")
+		}
+		if proc.reason != TerminationExited || proc.stopped || proc.exitCode != 0 {
+			t.Fatalf("late stop replaced PTY exit: %q, stopped=%t, status=%d", proc.reason, proc.stopped, proc.exitCode)
 		}
 		if proc.finalScreen == nil || !strings.Contains(strings.Join(proc.finalScreen.Lines, "\n"), "READY") {
 			t.Fatalf("final screen lost terminal output: %+v", proc.finalScreen)
@@ -334,6 +339,35 @@ func TestUnconfirmedPTYClosePreservesSettlementAcrossDelayedProjectHook(t *testi
 		}
 		if len(projEvents) != 2 || projEvents[0].Action != "ended" || projEvents[1].Action != "liveness_changed" || projEvents[0].Revision <= projEvents[1].Revision {
 			t.Fatalf("project events = %+v, want ended with higher revision than delayed liveness_changed", projEvents)
+		}
+	})
+}
+
+type leftoverPTY struct{ exitedPTY }
+
+func (leftoverPTY) Close() error { return exec.ErrStopIncomplete }
+
+func TestPTYCloseReportsWhatTheStopLeftRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry(DefaultConfig(), Hooks{})
+		reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+		proc := &Process{
+			Handle: "pty-1", SessionID: "sess-leftover", RootSessionID: "sess-leftover",
+			kind: processKindPTY, mode: JobModeBackground, running: true,
+			processRuntimeState: processRuntimeState{done: make(chan struct{})},
+			processIOState: processIOState{
+				buffer: newRingBuffer(DefaultRingBufferBytes, &outputSequence{}, func() time.Duration { return 0 }), pty: leftoverPTY{},
+				ptyOutputDone: make(chan struct{}), screen: newPTYScreen(80, 24),
+			},
+		}
+		reg.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
+		close(proc.ptyOutputDone)
+		go reg.Terminal.waitPTY(t.Context(), proc)
+		synctest.Wait()
+		closed, err := reg.Terminal.ClosePTY(proc.SessionID, proc.Handle)
+		testutil.FailErr(t, "close the terminal", err)
+		if closed.Failure == nil || closed.Failure.Detail != exec.ErrStopIncomplete.Error() {
+			t.Fatalf("close reported %+v, want what is left running", closed.Failure)
 		}
 	})
 }

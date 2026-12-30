@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,7 +23,9 @@ type terminalCloseResult struct {
 	Running  bool            `json:"running,omitempty"`
 	Liveness api.JobLiveness `json:"liveness,omitempty"`
 	ExitCode *int            `json:"exit_code,omitempty"`
-	Closed   bool            `json:"closed"`
+	// ExecFailure names what the stop left running.
+	ExecFailure *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
+	Closed      bool                 `json:"closed"`
 	confine.Report
 }
 
@@ -50,12 +53,13 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 
 func terminalClosePayload(tctx tools.ToolContext, id string, res bgprocess.PTYCloseResult) terminalCloseResult {
 	return terminalCloseResult{
-		ID:       id,
-		Running:  res.Running,
-		Liveness: res.Liveness,
-		ExitCode: res.ExitCode,
-		Closed:   true,
-		Report:   stampBoundary(tctx, CloseToolName, closeObservation(res)),
+		ID:          id,
+		Running:     res.Running,
+		Liveness:    res.Liveness,
+		ExitCode:    res.ExitCode,
+		ExecFailure: res.Failure,
+		Closed:      true,
+		Report:      stampBoundary(tctx, CloseToolName, closeObservation(res)),
 	}
 }
 

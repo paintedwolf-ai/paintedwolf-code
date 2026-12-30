@@ -64,6 +64,8 @@ type PipelineResult struct {
 	// Stderr is separate only when requested.
 	Stderr   []byte
 	TimedOut bool
+	// Interrupted records cancellation observed before the stages settled.
+	Interrupted error
 	// SettledProcesses counts processes the host ended when the launch settled
 	// after the command's own processes exited.
 	SettledProcesses int
@@ -225,8 +227,8 @@ type wiredStage struct {
 	guard   runGuard
 	cleanup func()
 	// stdout is the read end of the pipe into the next stage.
-	stdout *os.File
-	// pipeWriter is the parent's copy of the pipe's write end, closed once the stage starts.
+	stdout     *os.File
+	consumer   *consumerWriter
 	pipeWriter *os.File
 }
 
@@ -360,33 +362,41 @@ func wirePipelineStages(
 	for i, stage := range stages {
 		guard, err := newRunGuard(opts.ProcessPriority)
 		if err != nil {
-			releaseWired(wired[:i])
-			return nil, err
+			return nil, errors.Join(err, releaseWired(wired[:i]))
 		}
 		cmd, cleanup, err := prepareNativeCommand(runCtx, stage.Name, stage.Args, opts, stage.Env, "")
 		if err != nil {
-			guard.release()
-			releaseWired(wired[:i])
-			return nil, err
+			return nil, errors.Join(err, guard.release(), releaseWired(wired[:i]))
 		}
 		cmd, cleanup, err = superviseCommand(cmd, cleanup, opts.ProcessPriority)
 		if err != nil {
-			guard.release()
-			releaseWired(wired[:i])
-			return nil, err
+			return nil, errors.Join(err, guard.release(), releaseWired(wired[:i]))
 		}
 		guard.configure(cmd)
 		wired[i] = wiredStage{cmd: cmd, guard: guard, cleanup: cleanup}
 		if i < len(stages)-1 {
 			reader, writer, err := os.Pipe()
 			if err != nil {
-				releaseWired(wired[:i+1])
-				return nil, err
+				return nil, errors.Join(err, releaseWired(wired[:i+1]))
 			}
 			wired[i].stdout, wired[i].pipeWriter = reader, writer
 		}
 		cmd.Stdout = stageSinkWriter(stage.Streams.StdoutSink(), wired[i].pipeWriter, call, files)
 		cmd.Stderr = stageSinkWriter(stage.Streams.StderrSink(), wired[i].pipeWriter, call, files)
+		if writer := wired[i].pipeWriter; writer != nil {
+			sink := &consumerWriter{dest: writer, pipe: writer}
+			if cmd.Stdout == writer {
+				cmd.Stdout = sink
+				wired[i].consumer = sink
+			}
+			if cmd.Stderr == writer {
+				cmd.Stderr = sink
+				wired[i].consumer = sink
+			}
+		} else if opts.HostConsumer && stage.Streams.StdoutSink().Kind == argv.SinkStdout && cmd.Stdout != nil {
+			wired[i].consumer = &consumerWriter{dest: cmd.Stdout}
+			cmd.Stdout = wired[i].consumer
+		}
 	}
 	return wired, nil
 }
@@ -409,6 +419,8 @@ func stageSinkWriter(sink argv.Sink, pipe *os.File, call callStreams, files *sta
 	}
 }
 
+// startWiredStages starts every stage, or ends those it started. The caller
+// releases them in either case.
 func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, dir string, firstStage int, started func(pid int)) error {
 	record := plan.startRecorder(dir)
 	for i := range wired {
@@ -417,26 +429,23 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			err = wired[i].cmd.Start()
 		}
 		if err != nil {
+			closePipelineReaders(wired)
 			killWired(wired[:i])
 			reapWired(wired[:i])
-			releaseWired(wired[:i+1])
 			return err
 		}
-		if wired[i].pipeWriter != nil {
+		if wired[i].pipeWriter != nil && wired[i].consumer == nil {
 			_ = wired[i].pipeWriter.Close()
 			wired[i].pipeWriter = nil
 		}
-		err = wired[i].guard.onStarted(wired[i].cmd)
-		if err == nil && record != nil {
-			err = record(wired[i].cmd.Process.Pid)
-		}
+		err = wired[i].guard.onStarted(wired[i].cmd, record)
 		if err == nil {
 			err = plan.confirmStage(ctx, wired[i].cmd, firstStage+i)
 		}
 		if err != nil {
+			closePipelineReaders(wired)
 			killWired(wired[:i+1])
 			reapWired(wired[:i+1])
-			releaseWired(wired[:i+1])
 			return err
 		}
 		if started != nil {
@@ -447,13 +456,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			started(pid)
 		}
 	}
-	// Parent pipe handles must close after every stage starts.
-	for i := range wired {
-		if wired[i].stdout != nil {
-			_ = wired[i].stdout.Close()
-			wired[i].stdout = nil
-		}
-	}
+	closePipelineReaders(wired)
 	return nil
 }
 
@@ -470,13 +473,16 @@ func reapWired(stages []wiredStage) {
 	}
 }
 
-func waitWiredStages(runCtx context.Context, wired []wiredStage) (timedOut bool, waitErrs []error) {
+func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted error, waitErrs []error) {
 	waitErrs = make([]error, len(wired))
 	waitDone := make(chan struct{})
 	go func() {
 		var stages sync.WaitGroup
 		for i := range wired {
 			stages.Go(func() {
+				if pipe := wired[i].pipeWriter; pipe != nil {
+					defer func() { _ = pipe.Close() }()
+				}
 				if wired[i].guard != nil {
 					waitErrs[i] = wired[i].guard.wait(wired[i].cmd)
 				} else {
@@ -490,12 +496,12 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (timedOut bool,
 	select {
 	case <-waitDone:
 	case <-runCtx.Done():
-		timedOut = errors.Is(runCtx.Err(), context.DeadlineExceeded)
+		interrupted = runCtx.Err()
 		// Synchronous teardown keeps the following wait ordered.
 		terminateWired(wired)
 		<-waitDone
 	}
-	return timedOut, waitErrs
+	return interrupted, waitErrs
 }
 
 // RunPipeline executes connected stages and returns the first counted failure.
@@ -582,7 +588,7 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 		res.Stderr = errCapture.Bytes()
 	}
 	if commitErr := redirect.commit(ctx); commitErr != nil {
-		return res, fmt.Errorf("%w: %w", ErrRedirectCommit, commitErr)
+		err = errors.Join(err, fmt.Errorf("%w: %w", ErrRedirectCommit, commitErr))
 	}
 	return res, err
 }
@@ -619,7 +625,9 @@ func terminateWired(stages []wiredStage) {
 	}
 }
 
-func releaseWired(stages []wiredStage) {
+// releaseWired frees the stages' resources and returns what stops left running.
+func releaseWired(stages []wiredStage) error {
+	var left []error
 	for i := range stages {
 		if stages[i].stdout != nil {
 			_ = stages[i].stdout.Close()
@@ -631,7 +639,8 @@ func releaseWired(stages []wiredStage) {
 			stages[i].cleanup()
 		}
 		if stages[i].guard != nil {
-			stages[i].guard.release()
+			left = append(left, stages[i].guard.release())
 		}
 	}
+	return errors.Join(left...)
 }

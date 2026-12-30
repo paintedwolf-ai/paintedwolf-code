@@ -216,7 +216,7 @@ func (l *toolBatch) retirePendingMidTurnNoteRepair(ctx context.Context, sessionI
 func (l *toolBatch) commitMidTurnNote(ctx context.Context, sessionID string, history []api.Message, note api.Message, lastToolTS *time.Time, st *promptLoopTurnState) ([]api.Message, error) {
 	stampCommitOrderTS(&note, lastToolTS)
 	stored, transient := l.Projection.storageSafeMessage(ctx, note)
-	if err := l.Projection.persistStorageSafeMessages(ctx, sessionID, []api.Message{stored}); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
+	if err := l.Projection.persistStorageSafeMessages(ctx, sessionID, []api.Message{stored}, nil); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
 		return history, err
 	}
 	return foldStorageSafeMessages(history, []api.Message{stored}, []*api.Message{transient}, st), nil

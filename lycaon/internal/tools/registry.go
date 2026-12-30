@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -136,7 +137,7 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
-	// RecordDeliveries is what the call's record reads earned as evidence.
+	// RecordDeliveries is what the call showed of the host's records.
 	RecordDeliveries RecordDeliveries
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
@@ -235,13 +236,16 @@ type SourceDeliveryTag struct {
 	Handle, Coverage string
 }
 
-// RecordDeliveries is what a call's record reads earned as evidence.
+// RecordDeliveries is what a call showed of the host's records: what its reads
+// earned as evidence, and the finished work it reported.
 type RecordDeliveries struct {
 	// Uncredited lists evidence relations read without earning credit.
 	Uncredited []UncreditedRecordRead
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends names the finished work whose end the result shows.
+	Ends []api.ShownEnd
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
@@ -324,12 +328,13 @@ type InvocationSource struct {
 	// WorkerBranchName is what the worker's folder is called over all its rounds. WorkerBranchRoot can
 	// narrow to one repository of it.
 	WorkerBranchName string
+	WorkerBranchID   string
 	// ReadOnly forbids this invocation to change project files: path
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
-	RecordViewProcess func(pid int) error
+	RecordViewProcess func(osprocess.Incarnation) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.
 	WorkerViewBoundary func() confine.ViewBoundary
 	// WorkerBaselinePath is the manifest sealed when the branch was prepared.

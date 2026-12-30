@@ -137,9 +137,16 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
-		return api.WakeReasonNonActionable
-	}
+	// The answer already committed leaves nothing else to wake for.
+	deps.HostWakeActionable = BuildHostWakeActionable(HostWakeActionableDeps{
+		GetMessages: func(context.Context, string) ([]api.Message, error) {
+			return []api.Message{
+				{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Scan the paths."},
+				{Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft, DraftStatus: api.DraftStatusCommitted, Visibility: api.MessageVisibilityTranscript, Content: "The scan is running."},
+			}, nil
+		},
+	})
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
@@ -151,15 +158,7 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 		Options:        []string{"retry scan_list", "manual audit"},
 		BlockerClass:   api.WorkerBlockerDecision,
 	}, "fixer")
-	loop.Nudges.NudgeAfterWorkerJobTerminal(
-		context.Background(),
-		"s1",
-		"job-decision",
-		anchor.WorkerTaskFinished,
-		anchor.WorkerTaskFinished,
-		"",
-		env,
-	)
+	owed.finish(t, loop, "s1", OwedResult{Wake: anchor.WorkerTaskFinished, Subject: "job-decision", Env: env, EndsWait: true, StartsTurn: true})
 	testutil.WaitFor(t, "the needs-decision wake runs a prompt", func() bool { return prompts.Load() >= 1 })
 	if loop.Waits.IsSleeping("s1") {
 		t.Fatal("needs_decision must break sleep")
@@ -178,12 +177,13 @@ func TestLoopSubscriptionFiltersPerJobWake(t *testing.T) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "batch scouts", []WaitTrigger{
 		WaitTriggerTimer,
 		WaitTriggerAllWorkersIdle,
 	}, nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	owed.finish(t, loop, "s1", finishedWorker("job-1"))
 	if prompts != 0 {
 		t.Fatalf("prompts=%d want 0 filtered wake", prompts)
 	}

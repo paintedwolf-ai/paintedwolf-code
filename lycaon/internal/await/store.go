@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrGenerationMismatch reports that the parent session's durable worker
@@ -30,10 +29,6 @@ var ErrProgressVersionMismatch = errors.New("session progress document version c
 type ParentGenerationGuard struct {
 	ParentSessionID string
 	Expected        int64
-}
-
-func sqlPlaceholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
 // IdleSettlementGuard names the parent worker generation and session progress
@@ -78,14 +73,6 @@ type CalendarSpec struct {
 	Times []string `json:"times"`
 }
 
-// WorkerClaim identifies one worker wake before its result is looked up.
-type WorkerClaim struct {
-	JobID   string
-	Attempt int
-}
-
-type BatchClaims map[WorkerClaim]struct{}
-
 // AllWorkersIdle identifies a whole-set worker resume.
 const AllWorkersIdle = "all_workers_idle"
 
@@ -117,6 +104,9 @@ type Condition struct {
 	Calendar     *CalendarSpec `json:"calendar,omitempty"`
 	// ProgramID names the command program a parked call waits on.
 	ProgramID string `json:"program_id,omitempty"`
+	// ProgramResume is the program owner's record of how to continue the
+	// program if the host loses it.
+	ProgramResume json.RawMessage `json:"program_resume,omitempty"`
 	// Report is the host's account of a settled wake: how a job or a parked
 	// program ended, or what the kernel refused a job while it runs.
 	Report string `json:"report,omitempty"`
@@ -142,74 +132,6 @@ type Lease struct {
 }
 
 type Store struct{ DB db.Handle }
-
-// ParentSessionsWithWorkerState returns the distinct parent sessions that boot
-// recovery must read: those with an unsettled job, an undelivered settled
-// outcome, an unaccounted result, a pending decision or an unresolved overlay.
-// These are the categories a parent reading counts as outstanding, and the job
-// status sets come from api.WorkerStatus, so a new status lands in one of them.
-func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
-	if s == nil || s.DB == nil {
-		return nil, nil
-	}
-	var unsettled, settled []any
-	for _, status := range api.AllWorkerStatusValues() {
-		if status.IsTerminal() {
-			settled = append(settled, string(status))
-		} else {
-			unsettled = append(unsettled, string(status))
-		}
-	}
-	args := append(append(append([]any{}, unsettled...), settled...), string(api.WorkerStatusComplete), string(api.WorkerMergeStatusPending))
-	rows, err := s.DB.QueryContext(ctx, `
-		SELECT DISTINCT parent_session_id FROM (
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN (`+sqlPlaceholders(len(unsettled))+`)
-			UNION
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN (`+sqlPlaceholders(len(settled))+`)
-			  AND wod.worker_job_id IS NULL
-			UNION
-			SELECT wj.parent_session_id
-			FROM worker_results wr
-			JOIN worker_jobs wj ON wj.id = wr.worker_job_id
-			LEFT JOIN worker_result_dispositions wrd ON wrd.result_id = wr.id
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wrd.accounted_at IS NULL
-			UNION
-			SELECT wj.parent_session_id
-			FROM worker_decisions wd
-			JOIN worker_jobs wj ON wj.id = wd.job_id
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			UNION
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status = ?
-			  AND wj.merge_status = ?
-		)
-		ORDER BY 1`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if id = strings.TrimSpace(id); id != "" {
-			out = append(out, id)
-		}
-	}
-	return out, rows.Err()
-}
 
 // VerifyIdleSettlement checks inside a single SQLite transaction that both the
 // parent session's durable worker generation and the session's durable progress
@@ -308,6 +230,21 @@ func (s *Store) armWithGuard(ctx context.Context, lease Lease, guard *ParentGene
 		return Lease{}, err
 	}
 	return lease, nil
+}
+
+// KeepProgramResume replaces the program owner's record on an armed lease. A
+// lease that has settled keeps what it had.
+func (s *Store) KeepProgramResume(ctx context.Context, leaseID string, resume json.RawMessage) error {
+	if s == nil || s.DB == nil {
+		return fmt.Errorf("wait lease store is not configured")
+	}
+	record := string(resume)
+	if record == "" {
+		record = "null"
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET conditions_json = json_set(conditions_json, '$[0].program_resume', json(?)), updated_at = ? WHERE id = ? AND status = 'armed' AND json_extract(conditions_json, '$[0].program_id') IS NOT NULL`,
+		record, time.Now().UTC().Format(time.RFC3339Nano), leaseID)
+	return err
 }
 
 // SettleLease resolves only the named lease.
