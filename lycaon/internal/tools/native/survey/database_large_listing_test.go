@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -208,5 +209,63 @@ func TestDatabaseViewFileChangedBetweenListingAndReadRevokesWithoutDeliveringNew
 	}
 	if len(snap.Tables["definitions"]) != 0 {
 		t.Fatalf("Load(definitions) delivered %d rows after disk edit, want 0", len(snap.Tables["definitions"]))
+	}
+}
+
+func TestDatabaseViewPlainReadErrorReportsUnreadableNotChange(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ioErr error
+	}{
+		{"too_many_open_files", &os.PathError{Op: "open", Path: "/secret/internal/path/a.go", Err: syscall.EMFILE}},
+		{"disk_io_error", &os.PathError{Op: "read", Path: "/secret/internal/path/a.go", Err: syscall.EIO}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.go"), []byte("package sample\n\nfunc Only() {}\n"), 0600))
+
+			v, src, frame, mem := newBoundedDatabaseView(t, root, 64<<20)
+			origCapture := v.Capture
+			var calls atomic.Int32
+			v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+				if calls.Add(1) == 2 {
+					return "", nil, tc.ioErr
+				}
+				return origCapture(ctx, abs)
+			}
+
+			dbDir := t.TempDir()
+			broker, err := frame.StoredBroker(dbDir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+				return src, io.NopCloser(strings.NewReader("")), nil
+			})
+			testutil.FailErr(t, "stored broker", err)
+			dbPath := filepath.Join(dbDir, frame.Entries()[0].Name)
+
+			res, runErr := shell.Run(t.Context(), shell.Invocation{
+				Args:   []string{dbPath, "SELECT count(*) FROM files"},
+				Broker: broker,
+				Budget: projectpaths.DatabaseBudget{Memory: mem},
+			})
+			if runErr == nil {
+				t.Fatal("expected sqlite3 command to fail on plain OS read error")
+			}
+			if errors.Is(runErr, graph.ErrRevoked) {
+				t.Fatalf("plain read error misclassified as ErrRevoked: %v", runErr)
+			}
+			if !errors.Is(runErr, workspace.ErrUnreadable) {
+				t.Fatalf("plain read error = %v, want workspace.ErrUnreadable", runErr)
+			}
+			if strings.Contains(runErr.Error(), "/secret/internal/path") {
+				t.Fatalf("plain read error leaked OS path: %v", runErr)
+			}
+			kind := shell.Kind(runErr)
+			if kind != shell.Unreadable {
+				t.Fatalf("shell.Kind = %q, want %q (err=%v)", kind, shell.Unreadable, runErr)
+			}
+			stop := projectpaths.DatabaseStop(kind, runErr, res)
+			if stop.Code != policycode.CommandDatabaseStateUnverified || stop.Data["database_reason"] != string(shell.Unreadable) {
+				t.Fatalf("DatabaseStop = code=%q data=%v, want %q / %q", stop.Code, stop.Data, policycode.CommandDatabaseStateUnverified, shell.Unreadable)
+			}
+		})
 	}
 }

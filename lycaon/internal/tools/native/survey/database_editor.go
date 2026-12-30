@@ -10,9 +10,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -30,7 +32,8 @@ func databaseIdentityBytes(f graph.File) int64 {
 }
 
 // classifyViewError keeps reached limits and caller cancellation as their own
-// reasons; every other failure on a pinned view reports graph.ErrRevoked.
+// reasons, maps genuine file/access changes to graph.ErrRevoked, and reports
+// plain OS/storage read errors as workspace.ErrUnreadable without leaking paths.
 func classifyViewError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -48,7 +51,15 @@ func classifyViewError(ctx context.Context, err error) error {
 	if errors.As(err, &memLimit) {
 		return errors.Join(graph.ErrLimit, err)
 	}
-	return graph.ErrRevoked
+	if errors.Is(err, graph.ErrRevoked) ||
+		errors.Is(err, fs.ErrNotExist) ||
+		errors.Is(err, fs.ErrPermission) ||
+		errors.Is(err, errDirectoryReplaced) ||
+		errors.Is(err, git.ErrBlobTooLarge) ||
+		toolrejection.AsToolReject(err) != nil {
+		return graph.ErrRevoked
+	}
+	return workspace.ErrUnreadable
 }
 
 // Route every draft through the same attached-root and branch checks as an
