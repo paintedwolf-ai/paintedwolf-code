@@ -13,9 +13,9 @@ var generalTagsQueries = map[string]string{
 	"c": `
 (function_definition
   declarator: (function_declarator declarator: (identifier) @name)) @definition.function
-(struct_specifier name: (type_identifier) @name) @definition.type
-(union_specifier name: (type_identifier) @name) @definition.type
-(enum_specifier name: (type_identifier) @name) @definition.type
+(struct_specifier name: (type_identifier) @name body: (_)) @definition.type
+(union_specifier name: (type_identifier) @name body: (_)) @definition.type
+(enum_specifier name: (type_identifier) @name body: (_)) @definition.type
 (type_definition declarator: (type_identifier) @name) @definition.type
 (declaration
   (type_qualifier) @_qual
@@ -33,10 +33,10 @@ var generalTagsQueries = map[string]string{
 (function_definition
   declarator: (function_declarator
     declarator: [(identifier) (field_identifier)] @name)) @definition.function
-(class_specifier name: (type_identifier) @name) @definition.class
-(struct_specifier name: (type_identifier) @name) @definition.type
-(union_specifier name: (type_identifier) @name) @definition.type
-(enum_specifier name: (type_identifier) @name) @definition.type
+(class_specifier name: (type_identifier) @name body: (_)) @definition.class
+(struct_specifier name: (type_identifier) @name body: (_)) @definition.type
+(union_specifier name: (type_identifier) @name body: (_)) @definition.type
+(enum_specifier name: (type_identifier) @name body: (_)) @definition.type
 (namespace_definition name: (namespace_identifier) @name) @definition.module
 (alias_declaration name: (type_identifier) @name) @definition.type
 (declaration

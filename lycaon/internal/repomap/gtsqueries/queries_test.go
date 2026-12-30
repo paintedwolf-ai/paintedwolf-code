@@ -244,3 +244,85 @@ func TestEveryGrammarHasTags(t *testing.T) {
 		}
 	}
 }
+
+func TestCAndCPPQueriesCaptureDefinitionsNotUses(t *testing.T) {
+	captureNames := func(t *testing.T, langName, src string) map[string][]uint32 {
+		t.Helper()
+		entry := grammars.DetectLanguageByName(langName)
+		if entry == nil {
+			t.Fatalf("missing grammar %s", langName)
+		}
+		lang := entry.Language()
+		q, err := gts.NewQuery(generalTagsQueries[langName], lang)
+		testutil.FailErr(t, "compile "+langName+" query", err)
+		parser := gts.NewParser(lang)
+		tree, err := parser.Parse([]byte(src))
+		testutil.FailErr(t, "parse "+langName, err)
+		defer tree.Release()
+		out := make(map[string][]uint32)
+		for _, m := range q.Execute(tree) {
+			for _, cap := range m.Captures {
+				if cap.Name == "name" {
+					name := cap.Node.Text([]byte(src))
+					out[name] = append(out[name], cap.Node.StartPoint().Row+1)
+				}
+			}
+		}
+		return out
+	}
+
+	cSrc := `struct device;
+struct device {
+	int id;
+};
+int open_dev(struct device *d);
+int close_dev(struct device *d);
+struct device *alloc_dev(void);
+typedef struct raw_buf buf_t;
+enum mode { MODE_A = 1 };
+enum mode current_mode(enum mode m);
+union payload { int i; };
+union payload read_payload(union payload *p);
+`
+	cCaps := captureNames(t, "c", cSrc)
+	if rows := cCaps["device"]; len(rows) != 1 || rows[0] != 2 {
+		t.Fatalf("C device captures = %v, want single definition at line 2", rows)
+	}
+	if rows := cCaps["raw_buf"]; len(rows) != 0 {
+		t.Fatalf("C raw_buf captures = %v, want none", rows)
+	}
+	if rows := cCaps["buf_t"]; len(rows) != 1 || rows[0] != 8 {
+		t.Fatalf("C buf_t captures = %v, want single typedef at line 8", rows)
+	}
+	if rows := cCaps["mode"]; len(rows) != 1 || rows[0] != 9 {
+		t.Fatalf("C mode captures = %v, want single enum definition at line 9", rows)
+	}
+	if rows := cCaps["payload"]; len(rows) != 1 || rows[0] != 11 {
+		t.Fatalf("C payload captures = %v, want single union definition at line 11", rows)
+	}
+
+	cppSrc := `class Widget;
+class Widget {
+public:
+	int id;
+};
+void draw(class Widget *w);
+struct Node;
+struct Node {
+	int v;
+};
+void walk(struct Node *n, struct Node *m, struct Node *k);
+enum Color { Red };
+enum Color paint(enum Color c);
+`
+	cppCaps := captureNames(t, "cpp", cppSrc)
+	if rows := cppCaps["Widget"]; len(rows) != 1 || rows[0] != 2 {
+		t.Fatalf("C++ Widget captures = %v, want single class definition at line 2", rows)
+	}
+	if rows := cppCaps["Node"]; len(rows) != 1 || rows[0] != 8 {
+		t.Fatalf("C++ Node captures = %v, want single struct definition at line 8", rows)
+	}
+	if rows := cppCaps["Color"]; len(rows) != 1 || rows[0] != 12 {
+		t.Fatalf("C++ Color captures = %v, want single enum definition at line 12", rows)
+	}
+}
