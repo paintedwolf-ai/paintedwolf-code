@@ -22,12 +22,11 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// HoldSpaceReserve sets room aside while there is some, and reports whether it is set aside. A worker
-// that fills the volume leaves no block for even the record of its own retention, and without one its
-// cancel can never finish.
-func (c *Coordinator) HoldSpaceReserve() bool {
+// ensureSpaceReserve sets room aside while there is some. A worker that fills the volume leaves
+// no block for even the record of its own retention, and without one its cancel can never finish.
+func (c *Coordinator) ensureSpaceReserve() {
 	if _, err := os.Lstat(filepath.Join(c.cfg.RootDir, spaceReserveName)); err == nil {
-		return true
+		return
 	}
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: c.cfg.RootDir, Rel: spaceReserveName},
@@ -37,10 +36,9 @@ func (c *Coordinator) HoldSpaceReserve() bool {
 	if err != nil {
 		slog.Warn("worker recovery has no space reserve", "error", err)
 	}
-	return err == nil
 }
 
-// ReleaseSpaceReserve reports whether it freed anything. HoldSpaceReserve sets it aside again.
+// ReleaseSpaceReserve reports whether it freed anything. The next engine start sets it aside again.
 func (c *Coordinator) ReleaseSpaceReserve() bool {
 	return os.Remove(filepath.Join(c.cfg.RootDir, spaceReserveName)) == nil
 }

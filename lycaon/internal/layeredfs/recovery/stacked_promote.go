@@ -73,7 +73,14 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 			continue
 		}
 		if !slices.Contains(req.Unlanded, m.CheckpointID) {
-			ancestorStates[m.CheckpointID] = ancestorLandingState{landed: true}
+			dropped, err := c.loadCheckpointDroppedPaths(m.CheckpointID)
+			if err != nil {
+				return nil, err
+			}
+			ancestorStates[m.CheckpointID] = ancestorLandingState{
+				landed:  true,
+				dropped: dropped,
+			}
 		}
 	}
 
@@ -238,7 +245,6 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	return rec, nil
 }
 
-
 // SettleStackedPromotion closes a stacked promotion once its commit fact is durable.
 func (c *Coordinator) SettleStackedPromotion(childCheckpointID string) error {
 	m, err := c.cfg.CheckpointStore.LoadManifest(childCheckpointID)
@@ -264,7 +270,6 @@ func recordPromotionTransition(c *Coordinator, workerID string, state Transition
 	}
 	return err
 }
-
 
 func saveManifestToCheckpointStore(c *Coordinator, m checkpoint.Manifest) error {
 	cpDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", m.CheckpointID)

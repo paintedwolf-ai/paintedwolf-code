@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -161,11 +160,6 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		if err := applyPrivateGitSnapshotToView(ctx, c, view, req.ChildWorkerID, manifests[0].PrivateGit); err != nil {
 			return abort(err)
 		}
-		if c.cfg.GitManager != nil {
-			if err := c.cfg.GitManager.RecordInitialState(ctx, view.ViewID); err != nil {
-				return abort(err)
-			}
-		}
 	}
 	// A materialized child has no view to rebuild; its claim alone keeps the chain retained.
 	if _, jErr := c.LoadWorkerJournal(req.ChildWorkerID); view.Facts.PreparationKind == adapter.PreparationMounted || jErr == nil {
@@ -220,11 +214,7 @@ func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.Prepare
 
 func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEntry) error {
 	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		// A parent directory already replaced by a file took this path with it.
-		if err := os.RemoveAll(matPath); err != nil && !errors.Is(err, syscall.ENOTDIR) {
-			return err
-		}
-		return nil
+		return os.RemoveAll(matPath)
 	}
 	if e.DirectoryReplaced {
 		if err := os.RemoveAll(matPath); err != nil {

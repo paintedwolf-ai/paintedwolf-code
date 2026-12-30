@@ -332,9 +332,6 @@ func publishGitCommitInView(t *testing.T, fx *recoveryFixture, workerID, viewID,
 			FormatVersion: recovery.FormatVersion, WorkerID: workerID, ViewID: view.ViewID, TaskID: "task", ProjectID: "project",
 			AdapterID: fx.mountedAdp.ID(), LastPublishedCheckpointID: checkpointID,
 		}))
-		testutil.FailErr(t, "record landing", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-			CheckpointID: checkpointID, WorkerID: workerID, ProjectID: "project",
-		}))
 	}
 	_, err = fx.mountedAdp.Release(ctx, view.ViewID)
 	testutil.FailErr(t, "release view", err)
