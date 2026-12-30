@@ -144,7 +144,7 @@ func newOpenChangeWorld(t *testing.T, h *wiring.Harness, base string, c openChan
 			testutil.FailErr(t, "edit the note", os.WriteFile(w.note, []byte(noteEdited), 0o600))
 		}
 	default:
-		testutil.FailErr(t, "set merge status", jobs.SetMergeStatus(t.Context(), w.job, wire.WorkerMergeStatus(c.change)))
+		testutil.FailErr(t, "set merge status", jobs.SetMergeStatuses(t.Context(), []worker.MergeStatusUpdate{{JobID: w.job, Status: wire.WorkerMergeStatus(c.change)}}))
 	}
 	if c.chatDeleted {
 		req := AuthedRequest(t, http.MethodDelete, "/v1/sessions/"+w.chat, nil)
@@ -163,7 +163,7 @@ func newOpenChangeWorld(t *testing.T, h *wiring.Harness, base string, c openChan
 
 func (w *openChangeWorld) beginMerge(jobs *worker.SQLStore) {
 	w.t.Helper()
-	testutil.FailErr(w.t, "open the change", jobs.SetMergeStatus(w.t.Context(), w.job, wire.WorkerMergeStatusPending))
+	testutil.FailErr(w.t, "open the change", jobs.SetMergeStatuses(w.t.Context(), []worker.MergeStatusUpdate{{JobID: w.job, Status: wire.WorkerMergeStatusPending}}))
 	if _, claimed, err := jobs.BeginMergeApply(w.t.Context(), w.job); err != nil || !claimed {
 		w.t.Fatalf("claim the merge = %v, %v", claimed, err)
 	}

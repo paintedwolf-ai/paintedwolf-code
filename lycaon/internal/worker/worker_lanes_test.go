@@ -973,15 +973,20 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 		if i != 0 {
 			child := name + "-session"
 			testdbseed.InsertChildSession(t, f.database, child, "coord")
+			baseNames, ok, err := f.records.NamesByJob(ctx, writer.ID)
+			testutil.FailErr(t, "lookup base result", err)
+			if !ok || baseNames.Handle == "" {
+				t.Fatalf("missing result handle for base job %s", writer.ID)
+			}
 			w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: name}, workerrecords.WorkerSpec{
-				Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
+				Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child, BaseResultID: baseNames.Handle,
 			})
 			testutil.FailErr(t, "create writer", err)
 			f.workerID = w.WorkerID
 			scope := api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: writer.ID}
 			writer = f.claimAs(t, name, child, "implementer", scope, func() {
 				_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: name + "-admit"}, w.WorkerID, workerrecords.RoundSpec{
-					JobID: name, ExecutionTarget: "local",
+					JobID: name, ExecutionTarget: "local", BaseResultID: baseNames.Handle,
 				})
 				testutil.FailErr(t, "admit writer", err)
 			})

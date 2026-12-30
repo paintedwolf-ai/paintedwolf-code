@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -44,7 +45,11 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 	testutil.FailErr(t, "enqueue stacked", err)
 	if baseID != "" {
 		records := workerrecords.New(f.db)
-		f.queue.Branches.SetWorkerLanes(&WorkerLanes{Records: records})
+		f.queue.Branches.SetWorkerLanes(&WorkerLanes{
+			Records: records,
+			Lanes:   workerlane.New(f.manager, records),
+			State:   workerlane.NewM14State(f.queue.reads),
+		})
 		if f.db != nil {
 			testdbseed.InsertSession(t, f.db, "stacked-coord", testdbseed.DefaultProjectID)
 			_, _ = f.db.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?) AND COALESCE(parent_session_id, '') = ''`, baseID, id)
@@ -1208,10 +1213,14 @@ func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 					if rel != "" {
 						id += "-ws"
 					}
+					holdReason := ""
+					if st == api.WorkerStatusHeld {
+						holdReason = "waiting"
+					}
 					_, err := sqlDB.ExecContext(ctx, `
-						INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)
-						VALUES (?, ?, 'pred-sess', 'implementer', ?, ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
-						id, testdbseed.DefaultProjectID, string(st), sc.raw, rel, string(ms),
+						INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)
+						VALUES (?, ?, 'pred-sess', 'implementer', ?, ?, ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+						id, testdbseed.DefaultProjectID, string(st), holdReason, sc.raw, rel, string(ms),
 					)
 					testutil.FailErr(t, "seed "+id, err)
 
