@@ -373,9 +373,9 @@ func gitTransportLines(obs confine.Observation) string {
 }
 
 func truncateUTF8Head(value string, maxBytes int) string {
-	return runeclamp.ClampBytes(strings.ToValidUTF8(value, "�"), maxBytes)
+	return runeclamp.FitBytes(strings.ToValidUTF8(value, "�"), maxBytes)
 }
 
 func truncateUTF8Tail(value string, maxBytes int) string {
-	return runeclamp.ClampBytesTail(strings.ToValidUTF8(value, "�"), maxBytes)
+	return runeclamp.FitBytesTail(strings.ToValidUTF8(value, "�"), maxBytes)
 }

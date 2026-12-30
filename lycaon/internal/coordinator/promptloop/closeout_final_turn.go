@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 
@@ -12,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,22 +112,20 @@ func (l *turnCloseout) hostClosingDraft(ctx context.Context, sessionID string, s
 		cause = TurnCloseoutReasonText(TurnCloseoutIterationCap)
 	}
 	// A closing still states the cause when the evidence cannot be read.
-	ev, _ := guidance.UnionCloseoutEvidence(ctx, l.Deps.EvidenceLedger, sessionID, st.history)
-	return guidance.ParseCloseoutDraft(guidance.HostClosingMarkdown(cause, ev.Ledger, latestProgress(st.history)), citationmd.Options{})
+	ev, err := guidance.UnionCloseoutEvidence(ctx, l.Deps.EvidenceLedger, sessionID, st.history)
+	return guidance.ParseCloseoutDraft(
+		guidance.HostClosingMarkdownKnown(cause, ev.CurrentTurnLedger(), err == nil, l.closingProgress(ctx, sessionID)),
+		citationmd.Options{},
+	)
 }
 
-// latestProgress is the checklist the model last set.
-func latestProgress(history []api.Message) string {
-	for i := len(history) - 1; i >= 0; i-- {
-		for j := len(history[i].ToolCalls) - 1; j >= 0; j-- {
-			call := history[i].ToolCalls[j]
-			if call.Name != toolcontract.ToolUpdateProgress {
-				continue
-			}
-			if content, ok := call.Args["content"].(string); ok && strings.TrimSpace(content) != "" {
-				return strings.TrimSpace(content)
-			}
-		}
+func (l *turnCloseout) closingProgress(ctx context.Context, sessionID string) string {
+	if l == nil || l.Deps.ProgressSnapshot == nil {
+		return ""
 	}
-	return ""
+	snap, err := l.Deps.ProgressSnapshot(ctx, sessionID)
+	if err != nil || len(snap.Rows) == 0 {
+		return ""
+	}
+	return progress.RenderMarkdown(snap.Rows)
 }

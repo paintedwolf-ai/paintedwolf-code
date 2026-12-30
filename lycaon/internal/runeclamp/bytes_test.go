@@ -137,11 +137,12 @@ func TestFitBytesProperties(t *testing.T) {
 		limits := []int{-3, 0, 1, 2, 3, 4, 5, 12, 15, len(s) - 1, len(s), len(s) + 4}
 		for _, maxBytes := range limits {
 			assertFit("FitBytes", s, maxBytes, Marker, fitHead, FitBytes(s, maxBytes))
+			assertFit("FitBytesTail", s, maxBytes, Marker, fitTail, FitBytesTail(s, maxBytes))
 			assertFit("FitBytesMiddle", s, maxBytes, Marker, fitMiddle, FitBytesMiddle(s, maxBytes))
 			for _, mark := range markers {
 				assertFit("FitBytesWithMarker", s, maxBytes, mark, fitHead, FitBytesWithMarker(s, maxBytes, mark))
 				assertFit("FitBytesTailWithMarker", s, maxBytes, mark, fitTail, FitBytesTailWithMarker(s, maxBytes, mark))
-				assertFit("fitBytes(middle)", s, maxBytes, mark, fitMiddle, fitBytes(s, maxBytes, mark, fitMiddle))
+				assertFit("FitBytesMiddleWithMarker", s, maxBytes, mark, fitMiddle, FitBytesMiddleWithMarker(s, maxBytes, mark))
 			}
 		}
 	}

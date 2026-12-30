@@ -31,7 +31,32 @@ import {
 import { composerDraftForSession } from "../../chat/composer/composer-drafts.ts";
 import type { ResolveCheckpointRequest, Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 
-const runRewind = vi.hoisted(() => vi.fn(async () => ({})));
+import { setComposerDraft } from "../../chat/composer/composer-drafts.ts";
+import { clearPendingAttachments } from "../../chat/composer/composer-attachment-store.ts";
+
+const runRewind = vi.hoisted(() =>
+  vi.fn(async (_deps?: unknown, target?: { text?: string }) => {
+    const restoredPrompt = target?.text ?? "";
+    setComposerDraft(SESSION, restoredPrompt);
+    clearPendingAttachments(SESSION);
+    return {
+      response: { restored_prompt: restoredPrompt },
+      destination: { projectId: PROJECT, sessionId: SESSION },
+      restoredPrompt,
+      fallbackText: restoredPrompt,
+      preRewindDraft: "",
+      preRewindAttachmentIds: [],
+      pending: [],
+      rebuilt: true,
+      droppedCount: 0,
+      staging: { ok: true as const },
+      transcriptRefreshed: true,
+      draftRestored: true,
+      attachmentsCleared: true,
+      userEditedDuringRestore: false,
+    };
+  }),
+);
 vi.mock("../../chat/recovery/session-recovery.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../chat/recovery/session-recovery.ts")>()),
   runRewind,

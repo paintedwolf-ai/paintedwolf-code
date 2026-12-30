@@ -60,14 +60,14 @@ function client(refresh = initial): LycaonClient {
   return stubClient({
     getHostResources: vi.fn().mockResolvedValue(initial),
     refreshHostResources: vi.fn().mockResolvedValue(refresh),
-    updateHostResource: vi.fn().mockImplementation(async (_id, access) => ({
+    updateHostResource: vi.fn().mockImplementation(async (id: string, body: { access: HostResourcesResponse["resources"][number]["access_setting"] }) => ({
       ...initial,
       resources: initial.resources.map((item) =>
-        item.id === "docker"
+        item.id === id
           ? {
               ...item,
-              access: access === "inherit" ? "allow" : access,
-              access_setting: access,
+              access: body.access === "inherit" ? "allow" : body.access,
+              access_setting: body.access,
             }
           : item,
       ),
@@ -97,7 +97,22 @@ describe("HostResourcesSettingsPanel", () => {
   });
 
   it("changes access through the lossless resource policy endpoint", async () => {
-    const mock = client();
+    const mock = stubClient({
+      getHostResources: vi.fn().mockResolvedValue(initial),
+      refreshHostResources: vi.fn().mockResolvedValue(initial),
+      updateHostResource: vi.fn().mockImplementation(async (id: string, body: { access: HostResourcesResponse["resources"][number]["access_setting"] }) => ({
+        ...initial,
+        resources: initial.resources.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                access: "deny" as const,
+                access_setting: body.access,
+              }
+            : item,
+        ),
+      })),
+    });
     render(() => <HostResourcesSettingsPanel client={mock} />);
     await screen.findByText("1 of 2 available");
     fireEvent.click(screen.getByTestId("resource-row-docker"));
@@ -110,6 +125,10 @@ describe("HostResourcesSettingsPanel", () => {
     await waitFor(() =>
       expect(mock.updateHostResource).toHaveBeenCalledWith("docker", { access: "ask" }),
     );
+    await waitFor(() => {
+      expect(screen.getByTestId("resource-access-docker").textContent).toContain("Ask before use");
+      expect(screen.getByTestId("host-resources-detail").textContent).toContain("Blocked");
+    });
   });
 
   it("shows an exact ask even when broader effective policy blocks the resource", async () => {

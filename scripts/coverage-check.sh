@@ -10,11 +10,15 @@ cd "${ROOT}/lycaon"
 
 MIN="$(python3 "$ROOT/scripts/coverage_policy.py" "${COVERAGE_MIN-$(python3 "$ROOT/scripts/coverage_policy.py" get go.total)}")"
 
+baseline="$(mktemp -t lycaon-coverage-base.XXXXXX)"
 profile="$(mktemp -t lycaon-coverage.XXXXXX)"
-trap 'rm -f "${profile}"' EXIT
+trap 'rm -f "${baseline}" "${profile}"' EXIT
 
-echo "Running go test -short -coverprofile on ./internal/..."
-bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage -- -coverprofile="${profile}" ./internal/...
+echo "Running go test -short -covermode=atomic -coverprofile on ./internal/..."
+bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage -- -covermode=atomic -coverprofile="${baseline}" ./internal/...
+
+echo "Measuring linked Snib invariant binaries into internal/* profile"
+python3 "$ROOT/scripts/verification_lifecycle/snib_coverage.py" measure-internal --baseline "${baseline}" --output "${profile}" --name check:coverage
 
 COVERAGE_PROFILE="$profile" bash "$ROOT/scripts/coverage-packages.sh"
 

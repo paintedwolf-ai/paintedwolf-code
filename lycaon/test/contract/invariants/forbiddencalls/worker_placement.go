@@ -64,7 +64,7 @@ func checkPlacementCalls(r *invariants.Run, dir string, rules []placementCall) {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				fn := f.EnclosingFunc(ref.Pos)
 				if fn == nil || !slices.Contains(rule.owners, invariants.FuncName(fn)) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s must be reached through %v", ref.Object, rule.owners)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must be reached through %v", ref.Object, rule.owners)
 					return
 				}
 				seen++

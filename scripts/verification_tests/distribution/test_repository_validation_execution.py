@@ -345,8 +345,6 @@ class PublishValidationAndIndexMatchingTests(unittest.TestCase):
         self.catalog = trust(self.work / "trust")
 
     def test_publish_validates_all_rows_architecture_and_channel_before_first_upload(self):
-        gen_root = self.work / "generations"
-        gen_root.mkdir()
         planned = [
             {"name": "deb", "family": "deb", "manifest": {"packages": [{"architecture": "amd64"}]}},
             {"name": "pacman-x86_64", "family": "pacman", "manifest": {"architecture": "x86_64", "packages": []}},
@@ -355,48 +353,88 @@ class PublishValidationAndIndexMatchingTests(unittest.TestCase):
             {"name": "pacman-x86_64-withdrawal", "family": "pacman", "manifest": {"architecture": "x86_64", "packages": []}},
             {"name": "pacman-aarch64-withdrawal", "family": "pacman", "manifest": {"architecture": "aarch64", "packages": []}},
         ]
-        # Second pacman row (aarch64) falsely carries x86_64 architecture.
-        index_rows = []
-        for row in planned:
-            rel = f"preview/{row['name']}"
-            row_dir = gen_root / rel
-            row_dir.mkdir(parents=True)
-            receipt = {"family": row["family"], "channel": "preview", "version": "0.0.1", "packages": []}
-            if row["family"] == "pacman":
-                receipt["architecture"] = "x86_64"  # Duplicate x86_64 in aarch64 slot!
-            (row_dir / "generation.json").write_text(json.dumps(receipt))
-            index_rows.append({"name": rel, "family": row["family"]})
-        (gen_root / "generations.json").write_text(json.dumps(index_rows))
 
-        retain_calls = []
-        publish_calls = []
+        def build_tree(root: Path, overrides: dict[str, dict]) -> None:
+            root.mkdir(parents=True, exist_ok=True)
+            index_rows = []
+            for row in planned:
+                rel = f"preview/{row['name']}"
+                row_dir = root / rel
+                row_dir.mkdir(parents=True)
+                receipt = {"family": row["family"], "channel": "preview", "version": "0.0.1", "packages": []}
+                if row["family"] == "pacman":
+                    receipt["architecture"] = row["manifest"]["architecture"]
+                receipt.update(overrides.get(row["name"], {}))
+                (row_dir / "generation.json").write_text(json.dumps(receipt))
+                index_rows.append({"name": rel, "family": row["family"]})
+            (root / "generations.json").write_text(json.dumps(index_rows))
+
         fake_transport = SimpleNamespace(current=lambda *_a, **_kw: None)
+        cases = (
+            ("offer-arch", {"pacman-aarch64": {"architecture": "x86_64"}}),
+            ("offer-channel", {"pacman-aarch64": {"channel": "stable"}}),
+            ("companion-arch", {"pacman-aarch64-withdrawal": {"architecture": "x86_64"}}),
+            ("companion-channel", {"pacman-aarch64-withdrawal": {"channel": "stable"}}),
+        )
+        for label, overrides in cases:
+            with self.subTest(case=label):
+                gen_root = self.work / f"generations-{label}"
+                build_tree(gen_root, overrides)
+                retain_calls, publish_calls = [], []
+                with (
+                    patch.object(release_repositories, "plan", return_value=planned),
+                    patch.object(release_repositories.ReleaseAuthority, "check", return_value=None),
+                ):
+                    with self.assertRaisesRegex(ValueError, "architecture|channel|differs"):
+                        release_repositories.publish(
+                            [gen_root],
+                            self.work,
+                            "0.0.1",
+                            "a" * 40,
+                            ["preview"],
+                            "https://rehearsal.example.invalid",
+                            lambda _src: None,
+                            publishers={
+                                "deb": lambda *a, **kw: publish_calls.append(("deb", a)),
+                                "pacman": lambda *a, **kw: publish_calls.append(("pacman", a)),
+                            },
+                            retain=lambda *a, **kw: retain_calls.append(a),
+                            rehearsal=True,
+                            catalog=self.catalog,
+                            storage_prefix="release-system-tests/preflight",
+                            transport=fake_transport,
+                        )
+                self.assertEqual(retain_calls, [], f"{label}: must fail before retaining any companion withdrawal")
+                self.assertEqual(publish_calls, [], f"{label}: must fail before publishing any earlier family")
 
+        # Valid whole-tree control passes preflight and invokes publishers.
+        valid_root = self.work / "generations-valid"
+        build_tree(valid_root, {})
+        retain_calls, publish_calls = [], []
         with (
             patch.object(release_repositories, "plan", return_value=planned),
             patch.object(release_repositories.ReleaseAuthority, "check", return_value=None),
         ):
-            with self.assertRaisesRegex(ValueError, "architecture|channel|differs"):
-                release_repositories.publish(
-                    [gen_root],
-                    self.work,
-                    "0.0.1",
-                    "a" * 40,
-                    ["preview"],
-                    "https://rehearsal.example.invalid",
-                    lambda _src: None,
-                    publishers={
-                        "deb": lambda *a, **kw: publish_calls.append(("deb", a)),
-                        "pacman": lambda *a, **kw: publish_calls.append(("pacman", a)),
-                    },
-                    retain=lambda *a, **kw: retain_calls.append(a),
-                    rehearsal=True,
-                    catalog=self.catalog,
-                    storage_prefix="release-system-tests/preflight",
-                    transport=fake_transport,
-                )
-        self.assertEqual(retain_calls, [], "must fail before retaining any companion withdrawal")
-        self.assertEqual(publish_calls, [], "must fail before publishing any earlier family")
+            release_repositories.publish(
+                [valid_root],
+                self.work,
+                "0.0.1",
+                "a" * 40,
+                ["preview"],
+                "https://rehearsal.example.invalid",
+                lambda _src: None,
+                publishers={
+                    "deb": lambda *a, **kw: publish_calls.append(("deb", a)) or {},
+                    "pacman": lambda *a, **kw: publish_calls.append(("pacman", a)) or {},
+                },
+                retain=lambda *a, **kw: retain_calls.append(a),
+                rehearsal=True,
+                catalog=self.catalog,
+                storage_prefix="release-system-tests/preflight",
+                transport=fake_transport,
+            )
+        self.assertEqual(len(retain_calls), 3)
+        self.assertEqual(len(publish_calls), 3)
 
     def test_apt_admit_requires_indexed_packages_to_match_manifest_and_allows_empty_withdrawal(self):
         # Empty Packages index beside non-empty receipt["packages"] must be refused.
@@ -483,10 +521,12 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
                 patch.object(package_probe, "authority", return_value={"kind": "owned-disposable-guest"}),
                 patch.object(package_probe, "fixed_diagnostic", side_effect=fake_diag),
                 patch.object(package_probe, "profiles", return_value=[]),
+                patch.object(package_probe.subprocess, "run", side_effect=AssertionError("must not invoke host subprocess.run")) as run_mock,
             ):
                 report = package_probe.run(tree, require_baseline_refusal=True, host=HOST)
             self.assertEqual(report["status"], "failed", report)
             self.assertIn("signal", report.get("error", {}).get("message", "").lower(), report)
+            run_mock.assert_not_called()
 
     def _run_rehearsal_with_wrong_key_installer(self, work: Path, wrong_key_install):
         local_active: dict[str, dict] = {}
@@ -678,15 +718,22 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             "cases": ["native-makepkg"],
             "generations": [{"version": "0.0.1"}],
         }
-        for missing_field in ("format_version", "cases", "generations"):
-            with self.subTest(missing_field=missing_field), tempfile.TemporaryDirectory() as tmp:
+        bad_receipts = [
+            ("missing_format_version", {k: v for k, v in complete_receipt.items() if k != "format_version"}),
+            ("missing_cases", {k: v for k, v in complete_receipt.items() if k != "cases"}),
+            ("missing_generations", {k: v for k, v in complete_receipt.items() if k != "generations"}),
+            ("bool_format_version", {**complete_receipt, "format_version": True}),
+            ("float_format_version", {**complete_receipt, "format_version": 1.0}),
+            ("empty_generation_entry", {**complete_receipt, "generations": [{}]}),
+        ]
+        for label, partial in bad_receipts:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 receipt_out = work / "out.json"
                 identity = work / "id_ed25519"
                 known_hosts = work / "known_hosts"
                 identity.write_text("key")
                 known_hosts.write_text("host")
-                partial = {k: v for k, v in complete_receipt.items() if k != missing_field}
 
                 def fake_check_output(cmd, **_kwargs):
                     if "mktemp" in cmd[-1]:

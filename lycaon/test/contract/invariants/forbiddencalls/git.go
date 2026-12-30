@@ -15,19 +15,19 @@ var gitDoor = []invariants.Invariant{{
 	Claim:   "Every git subprocess goes through gitexec: no PATH lookup, no fixed binary path, no direct exec, and no scoped config writes.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gitexec")},
 	Exempt: []invariants.Exemption{
-		{Key: "test/contract/invariants/forbiddencalls/git.go:<package>", Reason: "the check names the forbidden path to detect and report it"},
+		{Call: "check", Finding: "violation", Key: "test/contract/invariants/forbiddencalls/git.go:<package>", Reason: "the check names the forbidden path to detect and report it"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.Contains(value, "/usr/bin/git") {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "literal /usr/bin/git")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "literal /usr/bin/git")
 				}
 			})
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			for _, finding := range scanGitOneDoor(f) {
-				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
+				r.ReportAt(finding.pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(finding.pos)}, "%s", finding.what)
 			}
 		}
 	},
@@ -189,16 +189,16 @@ var gitChanges = []invariants.Invariant{{
 		invariants.Func("internal/gitlease", "Repository"), invariants.Func("internal/gitexec", "Change"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
-		{Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
-		{Key: "internal/git:restoreReview.resolveTargets", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
-		{Key: "internal/git:restoreReview.prepareFiles", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
-		{Key: "internal/git:prepareOperation", Reason: "rehearses in a private copy of the repository"},
-		{Key: "internal/git:gitBranchManager.PushRef", Reason: "a push changes nothing here and stops with the request"},
-		{Key: "internal/git:Manager.FetchPull", Reason: "a fetch stops with the request; Operate takes what it brought"},
-		{Key: "internal/git:Manager.NetworkCommand", Reason: "transfers stop with the request"},
-		{Key: "internal/git:CloneCommand", Reason: "a stopped clone says what became of the folder it claimed"},
-		{Key: "internal/git:gitBranchManager.Clone", Reason: "a stopped clone leaves no repository behind"},
+		{Call: "check", Finding: "violation", Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
+		{Call: "check", Finding: "violation", Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
+		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.resolveTargets", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
+		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.prepareFiles", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
+		{Call: "check", Finding: "violation", Key: "internal/git:prepareOperation", Reason: "rehearses in a private copy of the repository"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.PushRef", Reason: "a push changes nothing here and stops with the request"},
+		{Call: "check", Finding: "violation", Key: "internal/git:Manager.FetchPull", Reason: "a fetch stops with the request; Operate takes what it brought"},
+		{Call: "check", Finding: "violation", Key: "internal/git:Manager.NetworkCommand", Reason: "transfers stop with the request"},
+		{Call: "check", Finding: "violation", Key: "internal/git:CloneCommand", Reason: "a stopped clone says what became of the folder it claimed"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.Clone", Reason: "a stopped clone leaves no repository behind"},
 	},
 	Check: func(r *invariants.Run) {
 		lease := []invariants.Identity{
@@ -216,15 +216,15 @@ var gitChanges = []invariants.Invariant{{
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 					begins = true
 					if pos := requestUsedAfter(fn, ref); pos.IsValid() {
-						r.ReportAt(pos, f.Site(pos), "uses the request's context after the change has begun; use its effect")
+						r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "uses the request's context after the change has begun; use its effect")
 					}
 				}, begin)
-				exempt := (leased.IsValid() && !begins || rehearsed.IsValid()) && r.Exempt(f.Dir+":"+invariants.FuncName(fn))
+				exempt := (leased.IsValid() && !begins || rehearsed.IsValid()) && r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Dir + ":" + invariants.FuncName(fn)})
 				if leased.IsValid() && !begins && !exempt {
-					r.ReportAt(leased, f.Site(leased), "leases a repository without beginning its change through gitstate.BeginMutation")
+					r.ReportAt(leased, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(leased)}, "leases a repository without beginning its change through gitstate.BeginMutation")
 				}
 				if rehearsed.IsValid() && !exempt {
-					r.ReportAt(rehearsed, f.Site(rehearsed), "takes a rehearsal's effect; a change to a repository begins through gitstate.BeginMutation")
+					r.ReportAt(rehearsed, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(rehearsed)}, "takes a rehearsal's effect; a change to a repository begins through gitstate.BeginMutation")
 				}
 				for door, first := range gitReadDoors {
 					r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
@@ -233,7 +233,7 @@ var gitChanges = []invariants.Invariant{{
 							return
 						}
 						if words := argvWords(fn, call.Args[first:]); len(words) > 0 && !readsOnly(words) {
-							r.ReportAt(ref.Pos, f.Site(ref.Pos), "runs git %s as a read; a change takes its effect through gitexec.Change", words[0])
+							r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "runs git %s as a read; a change takes its effect through gitexec.Change", words[0])
 						}
 					}, door)
 				}
@@ -249,12 +249,12 @@ var gitChanges = []invariants.Invariant{{
 		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/git", "refuseReplacingIgnored"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/git:gitCommitManager.Commit", Reason: "its commit takes arguments built elsewhere; it writes the index and the branch"},
-		{Key: "internal/git:gitBranchManager.CreateBranch", Reason: "checks out the current commit under a new name, so no file changes"},
-		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "its arguments are built step by step; init writes only the new Git folder"},
-		{Key: "internal/git:gitBranchManager.AddWorktree", Reason: "its arguments are built elsewhere; Git refuses a target folder that holds anything"},
-		{Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "deletes the folder with the ignored files in it; docs/git.md names it as the exception"},
-		{Key: "internal/git:changeBisect", Reason: "runs the change it is given; both callers write only session files and refs"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitCommitManager.Commit", Reason: "its commit takes arguments built elsewhere; it writes the index and the branch"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.CreateBranch", Reason: "checks out the current commit under a new name, so no file changes"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.InitCommand", Reason: "its arguments are built step by step; init writes only the new Git folder"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.AddWorktree", Reason: "its arguments are built elsewhere; Git refuses a target folder that holds anything"},
+		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "deletes the folder with the ignored files in it; docs/git.md names it as the exception"},
+		{Call: "check", Finding: "violation", Key: "internal/git:changeBisect", Reason: "runs the change it is given; both callers write only session files and refs"},
 	},
 	Check: func(r *invariants.Run) {
 		begin := invariants.Identity{Pkg: gitstatePkg, Name: "BeginMutation"}
@@ -272,8 +272,8 @@ var gitChanges = []invariants.Invariant{{
 				asks := false
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { begun = ref.Pos }, begin)
 				r.RefsTo(f, fn.Body, func(invariants.Reference) { asks = true }, ask)
-				if begun.IsValid() && !asks && mayWriteFolder(functions, fn.Name.Name) && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
-					r.ReportAt(begun, f.Site(begun), "begins a change that can write files in the folder without refuseReplacingIgnored")
+				if begun.IsValid() && !asks && mayWriteFolder(functions, fn.Name.Name) && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Dir + ":" + invariants.FuncName(fn)}) {
+					r.ReportAt(begun, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(begun)}, "begins a change that can write files in the folder without refuseReplacingIgnored")
 				}
 			})
 		}
@@ -481,7 +481,7 @@ var gitArgv = []invariants.Invariant{{
 					if argvConstant(elt) || terminated || leftmostIsStringConstant(elt) || i > 0 && argvFlagLiteral(lit.Elts[i-1]) {
 						continue
 					}
-					r.ReportAt(elt.Pos(), f.Site(elt.Pos()), "caller value in an option position; insert gitargv.EndOfOptions before it")
+					r.ReportAt(elt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(elt.Pos())}, "caller value in an option position; insert gitargv.EndOfOptions before it")
 				}
 			}, gitRun)
 		}
