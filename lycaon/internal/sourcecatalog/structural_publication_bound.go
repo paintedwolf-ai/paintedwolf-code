@@ -23,10 +23,19 @@ type sharedCompaction struct {
 	drained       bool
 }
 
+type compactionFlightKind uint8
+
+const (
+	compactionCandidate compactionFlightKind = iota
+	compactionHead
+	compactionCheckpoint
+)
+
 type compactionFlight struct {
 	done       chan struct{}
 	cancel     context.CancelFunc
-	shared     bool
+	kind       compactionFlightKind
+	sourceGen  int64
 	generation int64
 	err        error
 }
@@ -79,7 +88,7 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 		if flight := c.active; flight != nil {
 			c.mu.Unlock()
 			pin.Release()
-			if !flight.shared {
+			if flight.kind == compactionCandidate {
 				select {
 				case <-ctx.Done():
 					return false, ctx.Err()
@@ -89,6 +98,9 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 			}
 			retPin, err := c.await(ctx, s, flight)
 			if err != nil {
+				if flight.kind != compactionHead && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					continue
+				}
 				return false, err
 			}
 			if retPin == nil {
@@ -103,7 +115,7 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 			pin.Release()
 			return false, nil
 		}
-		flight := c.startLocked(ctx, s, pin, true)
+		flight := c.startLocked(ctx, s, pin, true, compactionHead)
 		c.mu.Unlock()
 
 		retPin, err := c.await(ctx, s, flight)
@@ -139,7 +151,7 @@ func (c *sharedCompaction) compact(ctx context.Context, s *indexStore, source *G
 		if flight != nil {
 			c.mu.Unlock()
 			pin.Release()
-			if !flight.shared {
+			if flight.kind == compactionCandidate {
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
@@ -147,17 +159,25 @@ func (c *sharedCompaction) compact(ctx context.Context, s *indexStore, source *G
 				}
 				continue
 			}
-			return c.await(ctx, s, flight)
+			retPin, err := c.await(ctx, s, flight)
+			if err != nil {
+				sameWork := flight.kind == compactionCheckpoint && flight.sourceGen == source.Generation
+				if !sameWork && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					continue
+				}
+				return nil, err
+			}
+			return retPin, nil
 		}
-		flight = c.startLocked(ctx, s, pin, freezeBeforeCopy)
+		flight = c.startLocked(ctx, s, pin, freezeBeforeCopy, compactionCheckpoint)
 		c.mu.Unlock()
 		return c.await(ctx, s, flight)
 	}
 }
 
-func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *GenerationPin, freezeBeforeCopy bool) *compactionFlight {
+func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *GenerationPin, freezeBeforeCopy bool, kind compactionFlightKind) *compactionFlight {
 	flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel, shared: true}
+	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel, kind: kind, sourceGen: pin.Generation}
 	c.active = flight
 	go func() {
 		var (
@@ -200,7 +220,7 @@ func (c *sharedCompaction) await(ctx context.Context, s *indexStore, flight *com
 		return nil, ctx.Err()
 	case <-flight.done:
 	}
-	if !flight.shared {
+	if flight.kind == compactionCandidate {
 		return nil, nil
 	}
 	if flight.err != nil {
