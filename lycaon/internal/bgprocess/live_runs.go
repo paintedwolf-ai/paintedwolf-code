@@ -13,10 +13,10 @@ var monotonicOrigin = time.Now()
 
 func monotonic() time.Duration { return time.Since(monotonicOrigin) }
 
-// Moment takes what one statement reads of the commands. begin takes the
-// database snapshot. The order is what makes it one view: ends the database
-// refused are written first, the snapshot has every end that this host no
-// longer holds, and the last output follows them all.
+// Moment captures live evidence around the statement's read transaction.
+// Another relation may have pinned it before a job started or ended. The
+// reader bounds output by the jobs in that transaction and reports gaps
+// for buffers that have since been dropped.
 func (r *Registry) Moment(ctx context.Context, begin func() (*sql.Tx, error)) (processruns.Moment, error) {
 	if err := r.Output.runs.WriteOwed(ctx); err != nil {
 		slog.DebugContext(ctx, "process ends are still not recorded", "err", err)
