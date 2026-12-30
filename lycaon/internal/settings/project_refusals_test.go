@@ -153,3 +153,49 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 		t.Fatalf("a readable review.yaml did not apply as written: %+v", got.ReviewPaths)
 	}
 }
+
+func TestProjectSettingsDoNotFollowAnOutsideOverlay(t *testing.T) {
+	device, project, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	verify, err := NewVerifyStoreAt(filepath.Join(device, "verify.yaml"), filepath.Join(device, "detect.json"))
+	testutil.FailErr(t, "open verify", err)
+	review, err := NewReviewStoreAt(filepath.Join(device, "review.yaml"))
+	testutil.FailErr(t, "open review", err)
+	limits, err := NewLimitsStoreAt(filepath.Join(device, "limits.yaml"))
+	testutil.FailErr(t, "open limits", err)
+	policy, err := llm.NewPolicyStoreAt(filepath.Join(device, "models.yaml"))
+	testutil.FailErr(t, "open model policy", err)
+	for name, body := range map[string]string{
+		settingsoverlay.BasenameVerify:      "test: check\n",
+		settingsoverlay.BasenameReview:      "review_paths: []\n",
+		settingsoverlay.BasenameApprovals:   "{}\n",
+		settingsoverlay.BasenameLimits:      "{}\n",
+		settingsoverlay.BasenameModelPolicy: "{}\n",
+	} {
+		file := writeProjectFile(t, outside, name, body)
+		testutil.FailErr(t, "create project overlay", os.MkdirAll(settingsoverlay.Dir(project), 0o700))
+		testutil.FailErr(t, "link file", os.Symlink(file, settingsoverlay.ProjectOverlayPath(project, name)))
+	}
+	for name, store := range map[string]projectStore{"review": review, "verify": verify, "limits": limits} {
+		if got := store.ProjectRejected(project); len(got) != 1 {
+			t.Errorf("%s accepted an outside file: %v", name, got)
+		}
+	}
+	if got := verify.VerifyTestCommand(project); got != "" {
+		t.Errorf("accepted outside test command %q", got)
+	}
+	if got := readProjectApprovals(project); len(got.Rejected) == 0 {
+		t.Error("accepted outside approvals")
+	}
+	if _, err := policy.Get(llm.SettingsScopeProject, project); err == nil {
+		t.Error("accepted outside model policy")
+	}
+	writeProjectFile(t, outside, settingsoverlay.FormatFileName, "overlay_format: 3\n")
+	linked := t.TempDir()
+	testutil.FailErr(t, "link overlay", os.Symlink(settingsoverlay.Dir(outside), settingsoverlay.Dir(linked)))
+	if _, err := settingsoverlay.ReadFormat(linked); err == nil {
+		t.Error("accepted format through outside folder")
+	}
+	if err := settingsoverlay.EnsureCurrentFormat(linked); err == nil {
+		t.Error("accepted preimage through outside folder")
+	}
+}
