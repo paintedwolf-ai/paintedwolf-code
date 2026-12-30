@@ -729,10 +729,10 @@ describe("createChatBlueprintState", () => {
   });
 
   it("invalidates readiness and refetches when plan_revision_at transitions from missing to known or run changes", async () => {
-    let resolveSecond!: (value: { path: string; title: string; content: string }) => void;
+    let resolveSecond!: (value: { path: string; title: string; content: string; tasks: { id: string; title: string; files: string[]; default: boolean }[] }) => void;
     const listBlueprints = vi.fn().mockResolvedValue([{ id: "bp-1", path: BLUEPRINT_PATH }]);
     const getBlueprint = vi.fn()
-      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan A", content: "# Plan A\n" })
+      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan A", content: "# Plan A\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] })
       .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
     mocks.client = stubClient({ listBlueprints, getBlueprint } as never);
 
@@ -754,7 +754,7 @@ describe("createChatBlueprintState", () => {
     expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("blocked");
     await vi.waitFor(() => expect(getBlueprint).toHaveBeenCalledTimes(2));
 
-    resolveSecond({ path: BLUEPRINT_PATH, title: "Plan B", content: "# Plan B\n" });
+    resolveSecond({ path: BLUEPRINT_PATH, title: "Plan B", content: "# Plan B\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] });
     await vi.waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
     expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan B\n");
     dispose();
@@ -765,7 +765,7 @@ describe("createChatBlueprintState", () => {
     const fireWorkflowTransition = vi.fn();
     mocks.client = stubClient({
       listBlueprints: vi.fn().mockResolvedValue([{ id: "bp-1", path: BLUEPRINT_PATH }]),
-      getBlueprint: vi.fn().mockResolvedValue({ id: "bp-1", path: BLUEPRINT_PATH, title: "Cached", content: "# Cached\n" }),
+      getBlueprint: vi.fn().mockResolvedValue({ id: "bp-1", path: BLUEPRINT_PATH, title: "Cached", content: "# Cached\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] }),
       fireWorkflowTransition,
     } as never);
     const errors: unknown[] = [];
