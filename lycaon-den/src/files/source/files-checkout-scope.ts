@@ -1,4 +1,6 @@
+import type { CheckoutWriteTarget } from "../../api/http.ts";
 import { findInventoryWorktree, worktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
+export type { CheckoutWriteTarget };
 import { WORKTREE_KIND_LABELS } from "../../components/git/git-worktree-inspection.ts";
 import { projectFilesStateIfPresent, type FileBuffer, type WorkspaceRootCheckout } from "../documents/files-buffer-state.ts";
 
@@ -151,6 +153,50 @@ export function bufferCheckoutWorktreeId(
     if (trunkId) return trunkId;
   }
   return fallbackWorktreeIds && fallbackWorktreeIds.length > 0 ? fallbackWorktreeIds : undefined;
+}
+
+/** Resolves the explicit checkout write target for a displayed tree root, or null when unknown. */
+export function resolveRootWriteTarget(
+  projectId: string,
+  rootId: string,
+  displayedRootPath?: string,
+): CheckoutWriteTarget | null {
+  const root = workspaceRootCheckout(projectId, rootId);
+  if (!root) return null;
+  if (displayedRootPath && root.path && root.path !== displayedRootPath) return null;
+  const wid = root.worktreeId?.trim() || worktreeIdFromBranchId(root.branchId);
+  if (wid) return { worktreeId: wid };
+  if (root.branchId === "") return { checkoutTarget: "project" };
+  return null;
+}
+
+/** Resolves the explicit checkout write target for a buffer, or null when unknown or unavailable. */
+export function resolveBufferWriteTarget(
+  projectId: string,
+  buffer: Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>,
+): CheckoutWriteTarget | null {
+  if (buffer.checkoutUnavailable) return null;
+  const explicit = buffer.worktreeId?.trim() || worktreeIdFromBranchId(buffer.branchId);
+  if (explicit) return { worktreeId: explicit };
+  if (buffer.branchId === "") {
+    const trunkId = projectFolderWorktreeId(projectId, buffer.rootId);
+    return trunkId ? { worktreeId: trunkId } : { checkoutTarget: "project" };
+  }
+  return resolveRootWriteTarget(projectId, buffer.rootId);
+}
+
+/** Converts an explicit worktree selector into a CheckoutWriteTarget, or resolves the root's checkout. */
+export function checkoutWriteTargetFor(
+  projectId: string,
+  rootId: string,
+  explicitWorktreeId?: string | readonly string[],
+): CheckoutWriteTarget {
+  const single = singleCheckoutWorktreeId(explicitWorktreeId);
+  if (single) return { worktreeId: single };
+  if (Array.isArray(explicitWorktreeId) && explicitWorktreeId.length > 0) {
+    return { worktreeId: explicitWorktreeId };
+  }
+  return resolveRootWriteTarget(projectId, rootId) ?? { checkoutTarget: "project" };
 }
 
 /** Short disambiguating label for a buffer's checkout when same-named files are open across checkouts. */

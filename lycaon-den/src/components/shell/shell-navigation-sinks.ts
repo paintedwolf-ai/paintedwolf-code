@@ -182,6 +182,9 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
     });
   });
   const unregisterOpenFilesSurface = registerOpenFilesSurfaceSink((req) => {
+    if (shell.state.activeProjectId !== req.projectId) {
+      shell.beginStageSwitch({ projectId: req.projectId, kind: "cross-project" });
+    }
     applyOpenFilesSurfaceRequest(req, projects.byId(req.projectId)?.roots ?? []);
     openStageWithPlacement("files", "routed");
   });

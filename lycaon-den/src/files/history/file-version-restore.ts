@@ -21,6 +21,7 @@ import {
   restoreFileVersion,
 } from "../commands/file-mutations.ts";
 import { fileBasename } from "../review/review-model.ts";
+import { resolveBufferWriteTarget } from "../source/files-checkout-scope.ts";
 import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
@@ -149,6 +150,7 @@ export async function restoreRetainedVersion(args: {
       error: "Reload the working file before restoring.",
     };
   }
+  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer) ?? { checkoutTarget: "project" as const };
   const result = await restoreFileVersion(
     args.client,
     args.projectId,
@@ -158,6 +160,7 @@ export async function restoreRetainedVersion(args: {
       rootId: args.buffer.rootId,
       path: args.buffer.path,
       base,
+      checkout,
     },
     args.sessionId,
   );
@@ -174,6 +177,7 @@ export async function restoreRetainedVersion(args: {
         rootId: response.root_id,
         path: response.path,
         base: restored,
+        checkout,
       }
     : restoreUndoWithoutVersion(args.buffer, base, restored);
   return {
@@ -201,6 +205,7 @@ export async function restoreListedCommit(args: {
       error: "Reload the working file before restoring.",
     };
   }
+  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer) ?? { checkoutTarget: "project" as const };
   const result = await restoreCommitState(
     args.client,
     args.projectId,
@@ -212,6 +217,7 @@ export async function restoreListedCommit(args: {
       sourcePath: args.entry.commit.source_path,
       blobOid,
       base,
+      checkout,
     },
     args.sessionId,
   );
@@ -228,6 +234,7 @@ export async function restoreListedCommit(args: {
         rootId: response.root_id,
         path: response.path,
         base: restored,
+        checkout,
       }
     : restoreUndoWithoutVersion(args.buffer, base, restored);
   return {

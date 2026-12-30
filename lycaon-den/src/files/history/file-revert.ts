@@ -236,6 +236,14 @@ export async function rejectHunkInFile(
   target: HunkRejectTarget,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(target.path);
+  const checkoutId = singleCheckoutWorktreeId(target.worktreeId);
+  if (checkoutId === null) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Could not determine a single checkout to reject this change.",
+    };
+  }
   if (target.tip?.state === SOURCE_TIP_STATE.ABSENT) {
     if (!target.encoding) {
       return { ok: false, conflict: false, error: "File is no longer editable." };
@@ -250,7 +258,7 @@ export async function rejectHunkInFile(
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
         encoding: target.encoding,
-        worktreeId: target.worktreeId,
+        worktreeId: checkoutId,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },
@@ -264,7 +272,7 @@ export async function rejectHunkInFile(
       const live = await client.getProjectSource(projectId, target.path, {
         rootId: target.rootId || undefined,
         sessionId: target.sessionId,
-        worktreeId: target.worktreeId,
+        worktreeId: checkoutId,
       });
       encoding = live.encoding;
       baseSha = live.sha256?.trim() || "";
@@ -286,7 +294,7 @@ export async function rejectHunkInFile(
         rootId: target.rootId,
         path: target.path,
         baseSha256: baseSha,
-        worktreeId: target.worktreeId,
+        worktreeId: checkoutId,
       },
       target.sessionId,
       {
@@ -296,7 +304,7 @@ export async function rejectHunkInFile(
           path: target.path,
           content: disk,
           encoding,
-          worktreeId: target.worktreeId,
+          worktreeId: checkoutId,
         },
         label: `Rejected hunk in ${name}`,
       },
@@ -312,7 +320,7 @@ export async function rejectHunkInFile(
       content: next,
       encoding,
       baseSha256: baseSha,
-      worktreeId: target.worktreeId,
+      worktreeId: checkoutId,
     },
     target.sessionId,
     { undoContent: disk, label: `Rejected hunk in ${name}` },

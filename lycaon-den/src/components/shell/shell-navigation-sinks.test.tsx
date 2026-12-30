@@ -99,6 +99,8 @@ describe("shell navigation sink lifetime", () => {
     calls.openStageWithPlacement.mockClear();
     openFilesSurface({ kind: "stage", projectId: "project" });
     expect(calls.openStageWithPlacement).toHaveBeenCalledWith("files", "routed");
+    openFilesSurface({ kind: "stage", projectId: "other-project" });
+    expect(shell.state.activeProjectId).toBe("other-project");
     view.unmount(); expect(seams.status).toBeNull(); expect(seams.notice).toBeNull(); expect(seams.detach).toHaveBeenCalledOnce();
     const stopItems = vi.fn(); const stopWorkspace = vi.fn(); finishItems(stopItems); finishWorkspace(stopWorkspace);
     await Promise.resolve();

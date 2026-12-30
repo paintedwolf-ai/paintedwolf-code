@@ -335,6 +335,9 @@ export function FilesPaneDeck(props: {
                             rootLabel: buf.rootLabel,
                             path: buf.path,
                             jobId: buf.jobId,
+                            ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey } : {}),
+                            ...(buf.branchId !== undefined ? { branchId: buf.branchId } : {}),
+                            ...(buf.worktreeId ? { worktreeId: buf.worktreeId } : {}),
                             intent: "permanent",
                             revealLine: line,
                           });

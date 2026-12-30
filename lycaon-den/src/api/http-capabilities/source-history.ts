@@ -1,4 +1,4 @@
-import { formatQuery, type JsonRequester } from "../http.ts";
+import { checkoutTargetQuery, formatQuery, type CheckoutWriteTarget, type JsonRequester } from "../http.ts";
 import type {
   SourcePinList,
   SourceWalkResponse,
@@ -82,13 +82,15 @@ export interface SourceHistoryClient {
     projectId: string,
     versionId: string,
     req: SourceVersionRestoreRequest,
-    sessionId?: string,
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<SourceVersionRestoreResponse>;
   restoreProjectSourceCommitState(
     projectId: string,
     commit: string,
     req: SourceCommitRestoreRequest,
-    sessionId?: string,
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<SourceCommitRestoreResponse>;
   getFileBriefing(
     projectId: string,
@@ -226,14 +228,14 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
         })}`,
         { signal: opts?.signal },
       ),
-    restoreProjectSourceVersion: (projectId, versionId, req, sessionId) =>
+    restoreProjectSourceVersion: (projectId, versionId, req, sessionId, target) =>
       j(
-        `/v1/projects/${projectId}/source/versions/${encodeURIComponent(versionId)}/restore${formatQuery({ session_id: sessionId })}`,
+        `/v1/projects/${projectId}/source/versions/${encodeURIComponent(versionId)}/restore${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
-    restoreProjectSourceCommitState: (projectId, commit, req, sessionId) =>
+    restoreProjectSourceCommitState: (projectId, commit, req, sessionId, target) =>
       j(
-        `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId })}`,
+        `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
     getFileBriefing: (projectId, opts, sessionId) =>

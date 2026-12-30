@@ -233,7 +233,7 @@ pub fn ipc_begin_native_file_tab_drag(
             root_id: Some(root_id),
             path: Some(path),
             worktree_id: worktree_id.filter(|v| !v.trim().is_empty()),
-            branch_id: branch_id.filter(|v| !v.trim().is_empty()),
+            branch_id: branch_id.map(|v| v.trim().to_string()),
             stage_id: None,
         };
         transfers().begin(token.clone(), &initiator, view).map_err(refused)?;

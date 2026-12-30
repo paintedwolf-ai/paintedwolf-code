@@ -83,7 +83,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       rootLabel: root.label,
       path: event.path,
       ...(event.worktreeId ? { worktreeId: event.worktreeId } : {}),
-      ...(event.branchId ? { branchId: event.branchId } : {}),
+      ...(event.branchId !== undefined ? { branchId: event.branchId } : {}),
       intent: "permanent",
     });
     const order = projectFilesState(projectId()).order;
@@ -381,8 +381,10 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
         const runTransfers = transfers;
         const originOpening = runTransfers.captureOpening(originProjectId, key);
         if (!originOpening) return;
-        void Promise.resolve(openInNewWindow()?.(key, position)).then(
+        void runTransfers.publishDraft(key, originProjectId, originOpening).then(
           async () => {
+            if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
+            await openInNewWindow()?.(key, position);
             if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
             // Pull-off moves the source tab.
             await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
