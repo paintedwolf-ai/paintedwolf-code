@@ -520,8 +520,6 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     if (revisionChanged && approval && lastRevisionAwaiting) {
       setRevisionChangedAtReview(true);
     }
-    // A revised blueprint replaces its text in place.
-    if (revisionChanged && path) fetchBlueprint(path);
     lastBlueprintRevision = revision;
     lastRevisionAwaiting = approval;
   }, false));
