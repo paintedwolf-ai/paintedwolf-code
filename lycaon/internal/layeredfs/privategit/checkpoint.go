@@ -338,8 +338,14 @@ func exportBoundary(ctx context.Context, view *managedView, check *checkRepo) []
 	if query.Len() == 0 {
 		return nil
 	}
+	// A destination ref can still name an object the destination lost.
+	args := []string{"cat-file", "--batch-check=%(objectname)"}
+	found, code, err := gitexec.Run(ctx, view.trunkDir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()})
+	if err != nil || code != 0 || !bytes.Equal(found, query.Bytes()) {
+		return nil
+	}
 	var present bytes.Buffer
-	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
+	if err := check.run(ctx, args, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
 		return nil
 	}
 	var boundary []string

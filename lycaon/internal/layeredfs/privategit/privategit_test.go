@@ -736,19 +736,27 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 	// Make the destination trunk repository unreadable so exportBoundary cannot query it.
 	testutil.FailErr(t, "remove trunk .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
 
-	exportDir := t.TempDir()
-	testutil.FailErr(t, "ExportCheckpointObjects", mgr.ExportCheckpointObjects(ctx, viewID, cp, exportDir))
+	checkExport := func(t *testing.T) {
+		t.Helper()
+		exportDir := t.TempDir()
+		testutil.FailErr(t, "ExportCheckpointObjects", mgr.ExportCheckpointObjects(ctx, viewID, cp, exportDir))
 
-	idxMatches, err := filepath.Glob(filepath.Join(exportDir, "pack", "*.idx"))
-	testutil.FailErr(t, "glob exported pack idx", err)
-	if len(idxMatches) == 0 {
-		t.Fatalf("expected exported pack index in %s", filepath.Join(exportDir, "pack"))
+		idxMatches, err := filepath.Glob(filepath.Join(exportDir, "pack", "*.idx"))
+		testutil.FailErr(t, "glob exported pack idx", err)
+		if len(idxMatches) == 0 {
+			t.Fatalf("expected exported pack index in %s", filepath.Join(exportDir, "pack"))
+		}
+		packListing := gittest.Run(t, exportDir, "verify-pack", "-v", idxMatches[0])
+		if !strings.Contains(packListing, childOID) {
+			t.Fatalf("exported pack missing child commit %s:\n%s", childOID, packListing)
+		}
+		if !strings.Contains(packListing, parentOID) {
+			t.Fatalf("exported pack omitted unlanded parent commit %s:\n%s", parentOID, packListing)
+		}
 	}
-	packListing := gittest.Run(t, exportDir, "verify-pack", "-v", idxMatches[0])
-	if !strings.Contains(packListing, childOID) {
-		t.Fatalf("exported pack missing child commit %s:\n%s", childOID, packListing)
-	}
-	if !strings.Contains(packListing, parentOID) {
-		t.Fatalf("exported pack omitted unlanded parent commit %s when trunk was unreadable:\n%s", parentOID, packListing)
-	}
+	t.Run("unreadable", checkExport)
+	gittest.Init(t, srcDir)
+	t.Run("empty", checkExport)
+	testutil.FailErr(t, "write dangling ref", os.WriteFile(filepath.Join(srcDir, ".git", "refs", "heads", "missing"), []byte(parentOID+"\n"), 0o644))
+	t.Run("missing object", checkExport)
 }
