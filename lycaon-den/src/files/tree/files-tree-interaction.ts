@@ -23,7 +23,6 @@ import {
   activeProjectWorktreeIds,
   checkoutWriteTargetFor,
   UNKNOWN_CHECKOUT_WRITE_ERROR,
-  workspaceRootCheckout,
 } from "../source/files-checkout-scope.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { type FilesTreeHandle, type FilesTreeSelection } from "../tree/files-tree-context.ts";
@@ -91,18 +90,21 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   const sourceHistory = createSourceHistoryCommands(scope);
   const { noteLifecycleChange, runSourceHistory } = sourceHistory;
   let tree: FilesTreeHandle | undefined;
-  const applyPendingTreeReveal = () => {
+  const applyPendingTreeReveal = (checkouts = state().rootCheckouts) => {
     if (!tree) return;
     const req = takeProjectFilesRevealRequest(props.projectId, (candidate) => {
       if (!candidate.worktreeId) return true;
-      const checkout = workspaceRootCheckout(props.projectId, candidate.rootId);
+      const checkout = checkouts[candidate.rootId.trim()];
       return Boolean(checkout && checkout.worktreeId === candidate.worktreeId);
     });
     if (req) revealInTree(req.rootId, req.path, req.isDir, req.workspaceKey);
   };
   onCleanup(onProjectFilesRevealRequest(applyPendingTreeReveal));
-  createEffect(() => workerWorkspacesForProject(props.projectId), () => applyPendingTreeReveal());
-  createEffect(() => filesWorkspaceId(), () => applyPendingTreeReveal());
+  createEffect(() => ({
+    workers: workerWorkspacesForProject(props.projectId),
+    workspace: filesWorkspaceId(),
+    checkouts: state().rootCheckouts,
+  }), ({ checkouts }) => untrack(() => applyPendingTreeReveal(checkouts)));
   const browse = async (rootId: string, dir: string) => {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");

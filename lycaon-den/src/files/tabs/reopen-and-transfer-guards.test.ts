@@ -12,7 +12,11 @@ import {
   pushProjectJump,
   resetProjectJumpHistoryForTests,
 } from "../components/project-files-jump-bridge.ts";
-import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { createFilesTabDrag } from "./files-tab-drag.ts";
+import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
+import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
+import { filesBufferText, projectFilesState } from "../documents/files-buffer-state.ts";
 import {
   closeFilesBuffer,
   openFilesBuffer,
@@ -287,12 +291,16 @@ describe("reopen checkout scope and tab transfer guards", () => {
     expect(projectFilesState("p1").byKey[key]?.documentId).toBe("doc-2");
   });
 
-  it("preserves explicit empty branchId on external tab drop even when target window shows a linked worktree", async () => {
-    const { adoptFilesWorkspaceRoots } = await import("../documents/files-buffer-state.ts");
-    const { createFilesTabDrag } = await import("./files-tab-drag.ts");
+  it("preserves explicit empty branchId on external tab drop even when target window shows a linked worktree", () => {
     adoptFilesWorkspaceRoots("p1", {
       workspace_id: "ws-linked",
-      roots: [{ id: "r1", label: "repo", path: "/wt", is_primary: true, kind: "attached", branch_id: "worktree:wt-linked", worktree_id: "wt-linked" }],
+      session_scoped: true,
+      roots: [{
+        id: "r1", path: "/wt", branch_id: "worktree:wt-linked", worktree_id: "wt-linked",
+        watch: { state: "live", recursive: true, unwatched_directories: 0 },
+      }],
+      outside_root_id: "outside",
+      inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
     });
     const drag = createFilesTabDrag({
       projectId: () => "p1",
@@ -303,18 +311,20 @@ describe("reopen checkout scope and tab transfer guards", () => {
       fileTabWindowDrag: () => undefined,
       openInNewWindow: () => undefined,
       onFileTabMovedOut: () => undefined,
-      closeBuffer: () => undefined,
+      closeBuffer: () => null,
     });
     expect(drag.acceptExternalTabDrop({
-      kind: "drop",
+      phase: "drop",
+      dragLabel: "drag-main",
+      transfer: true,
       projectId: "p1",
       rootId: "r1",
       path: "src/main.ts",
       branchId: "",
-      x: 10,
-      y: 10,
-      label: "main.ts",
-    } as never, null)).toBe(true);
+      positionX: 10,
+      positionY: 10,
+      title: "main.ts",
+    }, null)).toBe(true);
     const active = projectFilesState("p1").byKey[projectFilesState("p1").activeKey!];
     expect(active?.branchId).toBe("");
     expect(active?.worktreeId).toBeUndefined();
@@ -322,17 +332,19 @@ describe("reopen checkout scope and tab transfer guards", () => {
 
   it("publishes dirty draft before opening a new window on non-native tab pull-off", async () => {
     const editorDoc = await import("../documents/editor-document.ts");
-    const order: string[] = [];
-    const publishSpy = vi.spyOn(editorDoc, "publishEditorDocumentDraft").mockImplementation(async () => {
-      order.push("publishDraft");
-      return true;
+    const path = "src/dirty.ts";
+    const opened = openFilesBuffer("p1", { rootId: "r1", rootLabel: "repo", path, branchId: "", intent: "permanent" });
+    const key = applyFilesBufferLoad("p1", opened, {
+      root_id: "r1", path, file_id: "file-1", version_id: "v1", workspace_id: "ws", workspace_kind: "project",
+      content: "base", sha256: "base-sha", encoding: "utf-8", size_bytes: 4, over_limit: false, writable: true, binary: false,
     });
-    const { setFilesBufferDirty } = await import("../documents/project-files-buffer-io.ts");
-    const { createFilesTabDrag } = await import("./files-tab-drag.ts");
-    const key = openFilesBuffer("p1", { rootId: "r1", rootLabel: "repo", path: "src/dirty.ts", branchId: "", intent: "permanent" });
-    setFilesBufferDirty("p1", key, true);
-    const openSpy = vi.fn(async () => { order.push("openInNewWindow"); });
-    const closeSpy = vi.fn(async () => { order.push("releaseSource"); return "released" as const; });
+    expect(projectFilesState("p1").byKey[key]?.dirty).toBe(false);
+    scheduleFilesDraftSync("p1", key, () => applyFilesBufferDraft("p1", key, "latest edit"));
+    let publish!: (accepted: boolean) => void;
+    const publication = new Promise<boolean>(resolve => { publish = resolve; });
+    const publishSpy = vi.spyOn(editorDoc, "publishEditorDocumentDraft").mockReturnValue(publication);
+    const openSpy = vi.fn(async () => undefined);
+    const closeSpy = vi.fn(async () => "released" as const);
     const drag = createFilesTabDrag({
       projectId: () => "p1",
       state: () => projectFilesState("p1"),
@@ -344,8 +356,19 @@ describe("reopen checkout scope and tab transfer guards", () => {
       onFileTabMovedOut: () => undefined,
       closeBuffer: closeSpy,
     });
-    drag.pullOffWithoutNativeDrag(key, { x: 20, y: 30 });
-    await vi.waitFor(() => expect(order).toEqual(["publishDraft", "openInNewWindow", "releaseSource"]));
-    publishSpy.mockRestore();
+    const position = { x: 20, y: 30 };
+    try {
+      drag.pullOffWithoutNativeDrag(key, position);
+      await vi.waitFor(() => expect(publishSpy).toHaveBeenCalledExactlyOnceWith("p1", expect.objectContaining({ key, dirty: true })));
+      expect(filesBufferText(projectFilesState("p1").byKey[key]!)).toBe("latest edit");
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
+      publish(true);
+      await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledExactlyOnceWith(key));
+      expect(openSpy).toHaveBeenCalledExactlyOnceWith(key, position);
+      expect(openSpy).toHaveBeenCalledBefore(closeSpy);
+    } finally {
+      publishSpy.mockRestore();
+    }
   });
 });

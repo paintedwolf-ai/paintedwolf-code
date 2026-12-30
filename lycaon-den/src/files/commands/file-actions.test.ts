@@ -1,6 +1,8 @@
+import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { describe, expect, it, vi } from "vitest";
-import { LycaonApiError } from "../../api/http.ts";
+import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
 import type { SourceComparison } from "../../api/types.ts";
 import { computeDiffHunks } from "../review/line-diff.ts";
 import {
@@ -51,6 +53,9 @@ function endpoints(diff: SourceComparison): ComparisonEndpoints {
 }
 
 describe("file actions", () => {
+  beforeEach(() => publishProjectFolders("p1", "r1", "r"));
+  afterEach(resetProjectFilesForTests);
+
   it("maps 409 to conflict without blind retry", async () => {
     const client = stubClient({
       replaceProjectSource: vi.fn().mockRejectedValue(
@@ -222,6 +227,7 @@ describe("file actions", () => {
         encoding: "utf-8",
       }),
       undefined,
+      { checkoutTarget: "project" },
     );
     expect(client.getProjectSource).not.toHaveBeenCalled();
     expect(client.replaceProjectSource).not.toHaveBeenCalled();
@@ -504,6 +510,7 @@ describe("file actions", () => {
         base: { state: "content", sha256: "after-sha" },
       }),
       "session-1",
+      { checkoutTarget: "project" },
     );
     expect(res).toMatchObject({
       ok: true,
@@ -538,10 +545,10 @@ describe("file actions", () => {
       async (
         _projectId: string,
         req: { content: string; base_sha256: string },
-        _sessionId?: string,
-        worktreeId?: string | readonly string[],
+        _sessionId: string | undefined,
+        target: CheckoutWriteTarget,
       ) => {
-        const k = keyOf(worktreeId);
+        const k = keyOf(target.worktreeId);
         const current = checkouts[k];
         if (!current || current.sha256 !== req.base_sha256) {
           throw new Error(`sha mismatch on ${k}: got ${req.base_sha256}, want ${current?.sha256}`);
@@ -555,10 +562,10 @@ describe("file actions", () => {
       async (
         _projectId: string,
         req: { content?: string },
-        _sessionId?: string,
-        worktreeId?: string | readonly string[],
+        _sessionId: string | undefined,
+        target: CheckoutWriteTarget,
       ) => {
-        const k = keyOf(worktreeId);
+        const k = keyOf(target.worktreeId);
         const content = req.content ?? "";
         const sha256 = `sha-${k}-created`;
         checkouts[k] = { content, sha256 };

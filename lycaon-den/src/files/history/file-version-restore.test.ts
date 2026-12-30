@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { CheckoutWriteTarget } from "../../api/http.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,7 +74,7 @@ describe("file version restore", () => {
   });
 
   it("restores through the version endpoint and returns exact version Undo", async () => {
-    const buffer = { ...loadedBuffer(), fileId: "file-main" };
+    const buffer = { ...loadedBuffer(), branchId: "", fileId: "file-main" };
     const restoreProjectSourceVersion = vi.fn().mockResolvedValue({
       version_id: "version-old",
       previous_version_id: "version-current",
@@ -115,6 +116,7 @@ describe("file version restore", () => {
         base: { state: "content", sha256: buffer.baseSha256 },
       }),
       "session-1",
+      { checkoutTarget: "project" },
     );
     expect(result).toMatchObject({
       ok: true,
@@ -129,6 +131,7 @@ describe("file version restore", () => {
   it("restores retained content over a deleted current file", async () => {
     const buffer = {
       ...loadedBuffer(),
+      branchId: "",
       fileId: "file-main",
       baseSha256: null,
       loadError: "Source file not found",
@@ -167,6 +170,7 @@ describe("file version restore", () => {
       "version-old",
       expect.objectContaining({ base: { state: "absent" } }),
       undefined,
+      { checkoutTarget: "project" },
     );
     expect(result).toMatchObject({
       ok: true,
@@ -177,6 +181,7 @@ describe("file version restore", () => {
   it("restores the state a deletion removed before history loads", async () => {
     const buffer = {
       ...loadedBuffer(),
+      branchId: "",
       fileId: "file-main",
       baseSha256: null,
       deleted: {
@@ -204,6 +209,7 @@ describe("file version restore", () => {
       "version-old",
       expect.objectContaining({ base: { state: "absent" } }),
       undefined,
+      { checkoutTarget: "project" },
     );
     expect(result).toMatchObject({ ok: true, undo: { kind: "delete", rootId: buffer.rootId, path: buffer.path } });
   });
@@ -223,7 +229,7 @@ describe("file version restore", () => {
       loadingMore: false,
     };
 
-    const noEncodingBuffer = { ...loadedBuffer(), fileId: "file-main", encoding: null };
+    const noEncodingBuffer = { ...loadedBuffer(), branchId: "", fileId: "file-main", encoding: null };
     const restoreNoEncoding = vi.fn().mockResolvedValue({
       version_id: "version-old",
       file_id: noEncodingBuffer.fileId,
@@ -242,7 +248,7 @@ describe("file version restore", () => {
     });
     expect(noEncodingResult).toMatchObject({ ok: true, undo: undefined });
 
-    const utf8Buffer = { ...loadedBuffer(), fileId: "file-main", encoding: "utf-8" as const };
+    const utf8Buffer = { ...loadedBuffer(), branchId: "", fileId: "file-main", encoding: "utf-8" as const };
     const putResult = await restoreRetainedVersion({
       client: stubClient({ restoreProjectSourceVersion: restoreNoEncoding }),
       projectId: "project-1",
@@ -333,13 +339,13 @@ describe("file version restore", () => {
         if (!entry) throw new Error(`missing in ${key}`);
         return { content: entry.content, sha256: entry.sha256, encoding: "utf-8" as const };
       }),
-      replaceProjectSource: vi.fn(async (_projectId, body, _sessionId, worktreeId) => {
-        const key = typeof worktreeId === "string" ? worktreeId : "main";
+      replaceProjectSource: vi.fn(async (_projectId, body, _sessionId, target: CheckoutWriteTarget) => {
+        const key = typeof target.worktreeId === "string" ? target.worktreeId : "main";
         files.set(key, { content: body.content, sha256: `sha-put-${key}` });
         return { sha256: `sha-put-${key}`, size_bytes: body.content.length };
       }),
-      createProjectSourceEntry: vi.fn(async (_projectId, body, _sessionId, worktreeId) => {
-        const key = typeof worktreeId === "string" ? worktreeId : "main";
+      createProjectSourceEntry: vi.fn(async (_projectId, body, _sessionId, target: CheckoutWriteTarget) => {
+        const key = typeof target.worktreeId === "string" ? target.worktreeId : "main";
         files.set(key, { content: body.content ?? "", sha256: `sha-created-${key}` });
         return { path: body.path, kind: "file" as const, sha256: `sha-created-${key}` };
       }),
@@ -354,6 +360,7 @@ describe("file version restore", () => {
     const wtPutBuffer = {
       ...loadedBuffer({ content: "wt-original\n", sha256: "sha-wt-before" }),
       fileId: "file-wt-b",
+      branchId: "worktree:wt-b",
       worktreeId: "wt-b",
       encoding: "utf-8" as const,
     };
@@ -411,6 +418,7 @@ describe("file version restore", () => {
     const wtAbsentBuffer = {
       ...loadedBuffer(),
       fileId: "file-wt-b",
+      branchId: "worktree:wt-b",
       worktreeId: "wt-b",
       baseSha256: null,
       loadError: "Source file not found",

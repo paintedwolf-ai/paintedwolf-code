@@ -1,5 +1,6 @@
+import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
@@ -13,6 +14,9 @@ import {
 } from "./project-files-lifecycle.ts";
 
 const PROJECT = "p1";
+
+beforeEach(() => publishProjectFolders(PROJECT, "r1"));
+afterEach(resetProjectFilesForTests);
 
 function clientMock() {
   return {
@@ -47,8 +51,6 @@ describe("trashConfirmBody", () => {
 });
 
 describe("renameSourcePath", () => {
-  beforeEach(() => resetProjectFilesForTests());
-
   it("retargets a dirty buffer to the canonical path", async () => {
     const key = openFilesBuffer(PROJECT, {
       intent: "permanent",
@@ -102,8 +104,6 @@ describe("renameSourcePath", () => {
 });
 
 describe("deleteSourcePath", () => {
-  beforeEach(() => resetProjectFilesForTests());
-
   it("cancels before the request when the guard returns cancel", async () => {
     const c = clientMock();
     const result = await deleteSourcePath(

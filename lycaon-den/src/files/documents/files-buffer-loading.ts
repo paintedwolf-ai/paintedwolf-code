@@ -139,7 +139,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           }
         } else if (!isWorker && !opened.document) {
           const displayedWs = filesWorkspaceId();
-          if ((displayedWs && res.workspace_id === displayedWs) || (buf.workspaceId && res.workspace_id !== buf.workspaceId)) {
+          if (displayedWs && res.workspace_id === displayedWs) {
             throw new Error("Source read returned a different checkout.");
           }
         }

@@ -75,7 +75,7 @@ export function resolvePeerOpenSubject(
       rootId: peer.rootId,
       path: peer.path,
       ...(peer.worktreeId ? { worktreeId: peer.worktreeId } : {}),
-      ...(peer.branchId ? { branchId: peer.branchId } : {}),
+      ...(peer.branchId !== undefined ? { branchId: peer.branchId } : {}),
       title: facts.activeFile?.title || peer.path.split("/").pop() || "File",
     };
   }
@@ -114,7 +114,7 @@ export function resolvePeerOpenSubject(
       rootId: facts.activeFile.rootId,
       path: facts.activeFile.path,
       ...(facts.activeFile.worktreeId ? { worktreeId: facts.activeFile.worktreeId } : {}),
-      ...(facts.activeFile.branchId ? { branchId: facts.activeFile.branchId } : {}),
+      ...(facts.activeFile.branchId !== undefined ? { branchId: facts.activeFile.branchId } : {}),
       title: facts.activeFile.title,
     };
   }

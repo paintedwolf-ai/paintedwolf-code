@@ -114,7 +114,7 @@ describe("complete Walk acquisition", () => {
     const inFlight = loadWalk(client, "p", "s");
     await vi.waitFor(() => expect(releaseFirstWalk).toBeTypeOf("function"));
 
-    await client.deleteProjectSource("p", "src/old.ts", { operationId: "op-walk-change-1" });
+    await client.deleteProjectSource("p", "src/old.ts", { operationId: "op-walk-change-1", checkoutTarget: "project" });
     invalidateWalkLoads("p");
 
     const freshPromise = loadWalk(client, "p", "s");

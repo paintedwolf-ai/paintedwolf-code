@@ -1,11 +1,25 @@
 package sourceapi
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/api/gitadmin"
+	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/textfile"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,14 +72,81 @@ func TestValidateSourceComparisonIntentAcceptsDeclaredModesAndRejectsUnknown(t *
 	}
 }
 
-func TestUnavailableWorkingSideNeverReadsMainCheckout(t *testing.T) {
-	sha := "deadbeef"
-	side := unavailableWorkingSide("root-nested", "a.txt", &sha)
-	if side.Availability != wire.SourceContentAvailabilityUnavailable || side.Content != "" {
-		t.Fatalf("unavailableWorkingSide = %+v, want unavailable empty content", side)
+func TestLoadCommitComparisonMissingRootNeverReadsMainCheckout(t *testing.T) {
+	ctx := t.Context()
+	base := gitrepo.CanonicalDir(t.TempDir())
+	primary := filepath.Join(base, "primary")
+	linked := filepath.Join(base, "linked")
+	testutil.FailErr(t, "create main checkout", os.Mkdir(primary, 0o755))
+	testutil.FailErr(t, "write initial file", os.WriteFile(filepath.Join(primary, "README"), []byte("base\n"), 0o644))
+	gittest.InitCommit(t, primary, "initial")
+	gittest.Run(t, primary, "worktree", "add", "-b", "linked", linked)
+
+	// The attached subfolder exists only on main. An independent repository
+	// occupies its path in the linked checkout, blocking projection there.
+	blocked := filepath.Join(linked, "nested")
+	testutil.FailErr(t, "create nested checkout", os.Mkdir(blocked, 0o755))
+	gittest.Init(t, blocked)
+	nested := filepath.Join(primary, "nested")
+	testutil.FailErr(t, "create attached folder", os.Mkdir(nested, 0o755))
+	const committed = "main commit\n"
+	const working = "main working copy\n"
+	path := filepath.Join(nested, "a.txt")
+	testutil.FailErr(t, "write main file", os.WriteFile(path, []byte(committed), 0o644))
+	gittest.CommitAll(t, primary, "add nested file on main")
+	oid := strings.TrimSpace(gittest.Run(t, primary, "rev-parse", "HEAD:nested/a.txt"))
+	testutil.FailErr(t, "edit main file", os.WriteFile(path, []byte(working), 0o644))
+
+	proj := &project.Project{
+		ID: testdbseed.DefaultProjectID,
+		Roots: []project.Root{
+			{ID: "root-main", Path: primary, IsPrimary: true},
+			{ID: "root-nested", Path: nested},
+		},
 	}
-	before := unavailableWorkingSide("root-nested", "a.txt", nil)
-	if before.Availability != wire.SourceContentAvailabilityUnavailable || before.Content != "" {
-		t.Fatalf("unavailable before side = %+v, want unavailable empty content", before)
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRootWithID(t, database, proj.ID, "root-main", primary)
+	inventory := worktrees.New(database, worktrees.Options{})
+	items, err := inventory.Read(ctx, worktrees.RepoSpec{
+		ProjectID: proj.ID, RepoID: git.DeriveRepoID(primary), Toplevel: primary,
+	})
+	testutil.FailErr(t, "read worktree inventory", err)
+	var linkedID string
+	for _, item := range items {
+		if item.WorktreePath == linked {
+			linkedID = item.ID
+		}
+	}
+	if linkedID == "" {
+		t.Fatalf("linked checkout %q missing from inventory %+v", linked, items)
+	}
+
+	comparisons := &Comparisons{Git: &gitadmin.Handler{
+		Board:     &board.SnapshotBuilder{Git: git.NewManager()},
+		Worktrees: inventory,
+	}}
+	digest := textfile.SHA256([]byte(working))
+	source := wire.CommitComparisonSource{
+		RootID: "root-nested", Path: "a.txt", BeforeBlobOID: oid, ExpectedAfterSHA256: &digest,
+	}
+	main, err := comparisons.loadCommitComparison(ctx, proj, source, nil)
+	testutil.FailErr(t, "compare on main", err)
+	if main.Before.Content != committed || main.After.Content != working {
+		t.Fatalf("main comparison did not expose both controls: %+v", main)
+	}
+
+	source.WorktreeID = linkedID
+	history, err := comparisons.loadCommitComparison(ctx, proj, source, nil)
+	testutil.FailErr(t, "compare historical linked file", err)
+	if history.Before.Availability != wire.SourceContentAvailabilityUnavailable || history.Before.Content != "" ||
+		history.After.Availability != wire.SourceContentAvailabilityUnavailable || history.After.Content != "" {
+		t.Errorf("comparison exposed a side from outside the selected checkout: %+v", history)
+	}
+
+	source.ExpectedAfterSHA256 = nil
+	live, err := comparisons.loadCommitComparison(ctx, proj, source, nil)
+	var failure *comparisonFailure
+	if !errors.As(err, &failure) || failure.code != wire.ApiErrorCodeWorktreeUnavailable || live.Before.Content != "" || live.After.Content != "" {
+		t.Fatalf("live comparison = %+v, error = %+v", live, err)
 	}
 }

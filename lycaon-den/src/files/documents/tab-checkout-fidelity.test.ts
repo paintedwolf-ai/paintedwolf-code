@@ -15,7 +15,7 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
-import { configureEditorDocuments, resetEditorDocumentsForTests } from "./editor-document.ts";
+import { configureEditorDocuments, resetEditorDocumentsForTests, resolveEditorDocument } from "./editor-document.ts";
 import { createBufferLoading } from "./files-buffer-loading.ts";
 import { filesBufferText } from "./files-buffer-state.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
@@ -119,8 +119,81 @@ it.each([["main", "linked"], ["linked", "main"]])("rejects a non-document read f
     openFilesBuffer(project, { ...address, branchId: branch(tab), worktreeId: tab });
     await f.load();
     expect(filesBufferText(f.buffer())).toBe("");
-    expect(f.buffer().loadError).toBe("Source read returned a different checkout.");
+    expect(f.buffer().loadError).toBeTruthy();
+    expect(f.getProjectSource.mock.calls.map(call => call[2]?.worktreeId)).toEqual([tab]);
     expect(f.refresh).not.toHaveBeenCalled();
+  } finally { f.dispose(); }
+});
+
+it("loads the original checkout when a two-repository tab falls back to a single-root read", async () => {
+  const shown = workspace("a1", "b1");
+  const f = fixture(shown);
+  try {
+    openFilesBuffer(project, { ...address, workspaceId: shown.workspace_id });
+    const next = workspace("a2", "b1");
+    adoptFilesWorkspaceRoots(project, next);
+    shown.workspace_id = next.workspace_id;
+    expect(f.buffer()).toMatchObject({ workspaceId: "a1+b1", worktreeId: "a1" });
+
+    f.openEditorDocument.mockRejectedValueOnce(new LycaonApiError("Large file", 422, "source_content_too_large"));
+    await f.load();
+    expect(f.getProjectSource.mock.calls.map(call => call[2]?.worktreeId)).toEqual(["a1"]);
+    expect(f.buffer().loadError).toBeNull();
+    expect(filesBufferText(f.buffer())).toBe("text in a1");
+    expect(f.refresh).not.toHaveBeenCalled();
+  } finally { f.dispose(); }
+});
+
+function restoreBranchlessTab(shown: SourceWorkspace, checkout: string, fileId: string) {
+  // A restored file ID prevents workspace publication from assigning the tab a branch.
+  openFilesBuffer(project, { ...address, fileId });
+  if (checkout === "linked") {
+    const next = workspace("linked");
+    adoptFilesWorkspaceRoots(project, next);
+    shown.workspace_id = next.workspace_id;
+  }
+}
+
+it.each(["unknown", "linked"])("opens a branchless tab by path only when its root is known (%s)", async checkout => {
+  const shown = workspace();
+  const f = fixture(shown);
+  try {
+    restoreBranchlessTab(shown, checkout, "stable-linked");
+    expect(f.buffer().branchId).toBeUndefined();
+    expect(f.buffer().worktreeId).toBeUndefined();
+    await f.load();
+    if (checkout === "unknown") {
+      expect(f.openEditorDocument).not.toHaveBeenCalled();
+      expect(f.getProjectSource).not.toHaveBeenCalled();
+      expect(f.buffer().loadError).toBeTruthy();
+      expect(filesBufferText(f.buffer())).toBe("");
+    } else {
+      expect(f.openEditorDocument).toHaveBeenCalledExactlyOnceWith(project,
+        expect.objectContaining({ root_id: address.rootId, path }), "chat", { worktreeId: "linked" });
+      expect(filesBufferText(f.buffer())).toBe("text in linked");
+    }
+  } finally { f.dispose(); }
+});
+
+it.each(["unknown", "linked"])("resolves an editor replica by the branchless tab's root (%s)", async checkout => {
+  const shown = workspace();
+  const host = new DocumentFixture("linked draft", {
+    project_id: project, root_id: address.rootId, path, workspace_id: "linked", branch_id: branch("linked"),
+  });
+  const f = fixture(shown, false, host);
+  try {
+    restoreBranchlessTab(shown, checkout, host.wire.file_id);
+    expect(f.buffer().branchId).toBeUndefined();
+    expect(f.buffer().worktreeId).toBeUndefined();
+    const opening = resolveEditorDocument(project, f.buffer());
+    if (checkout === "unknown") {
+      await expect(opening).rejects.toThrow();
+      expect(f.openEditorDocument).not.toHaveBeenCalled();
+    } else {
+      await expect(opening).resolves.toMatchObject({ documentId: host.wire.id, branchId: branch("linked") });
+      expect(f.openEditorDocument).toHaveBeenCalledExactlyOnceWith(project,
+        expect.objectContaining({ root_id: address.rootId, path }), "chat", { worktreeId: "linked" });
+    }
   } finally { f.dispose(); }
 });
 
@@ -287,7 +360,9 @@ it.each([
   try {
     openFilesBuffer(project, { ...address, documentId: host.wire.id, worktreeId: id, branchId: branch(id) });
     await f.load();
+    expect(f.openEditorDocument).toHaveBeenCalledOnce();
     expect(f.openEditorDocument.mock.calls[0]?.[1].document_id).toBe(host.wire.id);
+    expect(f.openEditorDocument.mock.calls[0]?.[3]).toBeUndefined();
     expect(f.getProjectSource).not.toHaveBeenCalled();
     if (outcome === "load") {
       expect(f.refresh).not.toHaveBeenCalled();

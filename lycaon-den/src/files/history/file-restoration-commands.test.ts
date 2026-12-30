@@ -51,7 +51,7 @@ describe("createFileRestoration undo toast handling", () => {
   beforeEach(resetProjectFilesViewTest);
 
   it("shows an undo toast when version restore returns undo and skips it when undo is omitted", async () => {
-    const bufferWithEncoding = { ...loadedBuffer(), fileId: "file-main", encoding: "utf-8" as const };
+    const bufferWithEncoding = { ...loadedBuffer(), branchId: "", fileId: "file-main", encoding: "utf-8" as const };
     const restoreWithVersion = vi.fn().mockResolvedValue({
       version_id: "version-old",
       previous_version_id: "version-prev",

@@ -1,5 +1,6 @@
+import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
 import { createRoot, flush } from "solid-js";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
@@ -73,6 +74,7 @@ function fixture() {
   return { ...models, deleteProjectSource, retrySourceOperation, confirmChange, noteLifecycleChange };
 }
 
+beforeEach(() => publishProjectFolders(project, root));
 afterEach(resetProjectFilesForTests);
 
 it("waits for every dirty file in the selected folder before deleting", async () => {
@@ -94,7 +96,7 @@ it("waits for every dirty file in the selected folder before deleting", async ()
   await moving;
   flush();
   expect(f.deleteProjectSource).toHaveBeenCalledExactlyOnceWith(project, "drafts", {
-    operationId: selection.operationId, rootId: root, recursive: true, sessionId: "chat",
+    operationId: selection.operationId, rootId: root, recursive: true, sessionId: "chat", checkoutTarget: "project",
   });
   expect(f.confirmChange).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: "drafts", op: "delete" }));
   expect(f.noteLifecycleChange).toHaveBeenCalledExactlyOnceWith("Moved drafts to trash");
@@ -267,7 +269,7 @@ it("revokes only the captured guard when an older save rejects after a replaceme
   models.confirmations.onConfirmDiscard();
   await replacementDelete;
   expect(deleteProjectSource).toHaveBeenCalledExactlyOnceWith(project, "other", {
-    operationId: otherSelection.operationId, rootId: root, recursive: true, sessionId: "chat",
+    operationId: otherSelection.operationId, rootId: root, recursive: true, sessionId: "chat", checkoutTarget: "project",
   });
 });
 

@@ -9,6 +9,7 @@ import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/projec
 import { filesBufferText, projectFilesState, suspendFilesBufferContent } from "../documents/files-buffer-state.ts";
 import { closeFilesBuffer, openFilesBuffer, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
+import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
 import { required } from "../../test/at.ts";
 
 const shell = vi.hoisted(() => {
@@ -76,6 +77,7 @@ function fixture() {
 beforeEach(() => {
   vi.clearAllMocks();
   resetProjectFilesForTests();
+  publishProjectFolders(PROJECT, "root");
   effects.publish.mockResolvedValue(true);
 });
 afterEach(() => {
@@ -215,6 +217,7 @@ describe("coordinate tab handoff", () => {
     expect(shell.beginTransfer).toHaveBeenCalledWith({
       projectId: PROJECT,
       rootId: "root",
+      branchId: "",
       path: "draft.txt",
       title: "draft.txt",
     });
