@@ -26,9 +26,11 @@ type databaseDrafts struct {
 	tools.EditorDocuments
 	drafts map[string]tools.EditorDocumentText
 	opened []string
+	visits int
 }
 
 func (d *databaseDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _ string, _ string, _ bool, visit func(tools.EditorDocumentState) error) error {
+	d.visits++
 	for _, doc := range d.drafts {
 		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, Revision: doc.Revision, DraftBytes: int64(len(doc.Text)), Absent: doc.Absent}); err != nil {
 			return err
