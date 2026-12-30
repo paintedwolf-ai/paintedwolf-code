@@ -51,8 +51,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait")).ImmediateNames(),
+		Plan:      plans["implement_investigate"].Promote("command_output", "held_result", "held_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("command_output", "held_result", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "fullCoord reader", err)
 	workerReader, err := prompts.NewReader(prompts.HostFacts{
@@ -82,7 +82,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		context.Background(), renderer, workerReader, processDoneWait, "sess-inject-test", jobs, nil, now, "worker",
 	)
 	for name, block := range map[string]string{"coordinator": coordinator, "worker": worker} {
-		if !strings.Contains(block, "handle=command-1") || !strings.Contains(block, "command_output(handle=") || !strings.Contains(block, "command_stop(handle=") {
+		if !strings.Contains(block, "handle=command-1") || !strings.Contains(block, "command_output(handle=") || !strings.Contains(block, "kill <handle>") {
 			t.Fatalf("%s ledger missing job controls: %q", name, block)
 		}
 		if !strings.Contains(block, `wait(until_complete=true,conditions=[{"kind":"process_done","handles":["<handle>"]}])`) {
@@ -114,7 +114,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	promotedBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, floorCoord, processDoneWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if !strings.Contains(promotedBlock, "command_output(handle=") || !strings.Contains(promotedBlock, "command_stop(handle=") || strings.Contains(promotedBlock, "request_tools") {
+	if !strings.Contains(promotedBlock, "command_output(handle=") || !strings.Contains(promotedBlock, "kill <handle>") || strings.Contains(promotedBlock, "request_tools") {
 		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
 	}
 
@@ -133,7 +133,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	parkBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, parkCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if !strings.Contains(parkBlock, "handle=command-1") || !strings.Contains(parkBlock, "command_output(handle=") || !strings.Contains(parkBlock, "command_stop(handle=") {
+	if !strings.Contains(parkBlock, "handle=command-1") || !strings.Contains(parkBlock, "command_output(handle=") || !strings.Contains(parkBlock, "kill <handle>") {
 		t.Fatalf("park ledger missing offered job controls:\n%s", parkBlock)
 	}
 	if strings.Contains(parkBlock, "request_tools") || strings.Contains(parkBlock, "process_done") {
@@ -148,7 +148,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	if !strings.Contains(waitOnlyBlock, "handle=command-1") {
 		t.Fatalf("wait-only park ledger lost the live job:\n%s", waitOnlyBlock)
 	}
-	if strings.Contains(waitOnlyBlock, "command_output") || strings.Contains(waitOnlyBlock, "command_stop") || strings.Contains(waitOnlyBlock, "request_tools") || strings.Contains(waitOnlyBlock, "process_done") {
+	if strings.Contains(waitOnlyBlock, "command_output") || strings.Contains(waitOnlyBlock, "kill") || strings.Contains(waitOnlyBlock, "request_tools") || strings.Contains(waitOnlyBlock, "process_done") {
 		t.Fatalf("wait-only park ledger leaked unavailable controls:\n%s", waitOnlyBlock)
 	}
 
@@ -166,7 +166,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	closedBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, closedCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	for _, name := range []string{"command_output", "command_stop", "request_tools", "process_done"} {
+	for _, name := range []string{"command_output", "kill <handle>", "request_tools", "process_done"} {
 		if strings.Contains(closedBlock, name) {
 			t.Fatalf("workflow compose ledger leaked unavailable %s:\n%s", name, closedBlock)
 		}
@@ -258,7 +258,7 @@ func TestRenderCommandJobsBlockBranchesOnWatchedJobs(t *testing.T) {
 	reader, err := prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
-		Offered:   []string{"command_output", "command_stop", "wait", "watch_control"},
+		Offered:   []string{"command_output", "wait", "watch_control"},
 	})
 	testutil.FailErr(t, "watched reader", err)
 	waitSchema := projectedWaitSchemaForTest(t, []string{"watch_match", "process_done"})

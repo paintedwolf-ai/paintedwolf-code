@@ -114,6 +114,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	if err := <-attached; err != nil {
 		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
 	}
+	supervisor.continueAs(programID, handle)
 	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
 	return handle, stamped, nil
 }

@@ -202,15 +202,15 @@
     {
       "tool": "command_stop",
       "owner": "processes",
-      "disposition": "retain-domain-structured",
-      "command": "",
+      "disposition": "replace-routine-schema",
+      "command": "kill",
       "lifecycle": "ephemeral_control",
       "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/command_stop.yaml",
+      "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/command_stop.yaml",
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
+      "cleanup": "Offered only through command. Operation identities retain their meaning in receipts and history.",
+      "selected_disposition": "Command operation",
+      "behavior_change_or_retention": "Use the native command forms with the same operation authority, outcomes, and recovery.",
       "existing_semantic_difference": "Host-owned processes state and lifecycle; see current description",
       "implementing_issues": [
         "P21",
@@ -219,7 +219,10 @@
         "P33"
       ],
       "existing_rejection_code": "",
-      "command_forms": []
+      "command_forms": [
+        "kill",
+        "pkill"
+      ]
     },
     {
       "tool": "complete_leg",

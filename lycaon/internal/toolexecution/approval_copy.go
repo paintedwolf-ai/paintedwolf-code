@@ -16,9 +16,9 @@ type ApprovalExplainer interface {
 	ExplainApproval(action hitl.ProposedAction) toolapproval.ApprovalExplanation
 }
 
-// BackgroundCommandResolver returns host-recorded command detail for an opaque
-// background handle. It is presentation-only and never changes approval args.
-type BackgroundCommandResolver func(sessionID, handle string) string
+// StoppedJobsResolver returns the recorded command line of each job a stop
+// command's words name. It is presentation-only and never changes approval args.
+type StoppedJobsResolver func(sessionID string, argv []string) []string
 
 // ApprovalOutcomeRenderer renders catalog copy for tool approvals that end without approval.
 type ApprovalOutcomeRenderer interface {

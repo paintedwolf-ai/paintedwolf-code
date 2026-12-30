@@ -5,7 +5,7 @@ steps:
       id: "paintedwolf.live_terminal_ids"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} for an existing terminal id."
   - when: "size(paintedwolf.live_command_handles) > 0"
-    tool: "command_stop"
+    program: ["kill", "HANDLE"]
     pick:
-      handle: "paintedwolf.live_command_handles"
+      "1": "paintedwolf.live_command_handles"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} for an existing command handle."

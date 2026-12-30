@@ -108,6 +108,7 @@ func atomRefs(atom string) []string {
 // offered command and the admitted command effects.
 var commandFacts = []string{
 	"profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress",
+	"token_session_owned_process_control",
 	"can_command_verify", "can_request_command_verify", "can_command_external_selector",
 	"profile_has_terminal_capture", "can_git_read", "can_any_git_read", "can_request_git_read", "can_git_commit",
 }

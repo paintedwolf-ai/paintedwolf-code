@@ -77,6 +77,7 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 		"grep", "find", "list_dir", "stat", "wc", "jq", "jq_edit", "http_request",
 		"git_status", "git_diff", "git_log", "git_show", "git_blame", "git_branches",
 		"git_ref", "git_compare", "git_stash_list", "git_commit", "git_checkout", "git_restore", "git_merge", "git_stash",
+		"process_signal",
 	}
 	base := programtest.New(t, programtest.Options{Tools: toolList})
 	state := t.TempDir()
@@ -91,7 +92,7 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 		allowedTools[name] = true
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
-		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects(),
+		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
 	}})
 	base.Boundary, base.Runtime.Boundary = boundary, boundary
 	base.Runtime.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), base.Runtime.Registry, "fixture")

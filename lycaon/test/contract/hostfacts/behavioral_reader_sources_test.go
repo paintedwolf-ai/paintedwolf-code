@@ -80,6 +80,8 @@ var readerScalarBehavioralFamily = map[string]string{
 	"session_records":               "derived_capability",
 	"coordination_records":          "derived_capability",
 
+	"token_session_owned_process_control": "catalog_and_runner",
+
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",
 	"surface_id":                       "catalog_and_runner",

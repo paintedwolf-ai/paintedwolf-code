@@ -67,7 +67,7 @@ func TestCoordinatorResourcePresenceImpliesCommandFamily(t *testing.T) {
 	for _, name := range compiled {
 		got[name] = struct{}{}
 	}
-	for _, name := range []string{"command_output", "command_stop"} {
+	for _, name := range []string{"command_output"} {
 		if _, ok := got[name]; !ok {
 			t.Fatalf("live command jobs must imply %s; got %v", name, compiled)
 		}
@@ -89,7 +89,7 @@ func TestCommandFamilyGrantedWhereverCommandIsGranted(t *testing.T) {
 			continue
 		}
 		granted++
-		for _, name := range []string{"command_output", "command_stop"} {
+		for _, name := range []string{"command_output"} {
 			if !prof.Tools[name] {
 				t.Errorf("profile %s grants command but does not grant %s", prof.ID, name)
 				continue

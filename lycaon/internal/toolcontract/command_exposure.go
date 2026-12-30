@@ -3,6 +3,7 @@ package toolcontract
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -88,6 +89,30 @@ var policyIdentitiesByCommand = sync.OnceValues(func() (map[string][]string, err
 	}
 	return links, nil
 })
+
+// OperationNames returns tool and every other name its command forms answer to:
+// a command form's operations, or an operation's forms' other operations. A
+// stored rule naming any of them speaks about the same action.
+func OperationNames(tool string) ([]string, error) {
+	index, err := policyIdentitiesByCommand()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{tool}
+	add := func(linked []string) {
+		for _, name := range linked {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	add(index[tool])
+	forms, _ := RetiredCommandForms(tool)
+	for _, form := range forms {
+		add(index[form])
+	}
+	return names, nil
+}
 
 // CommandIdentities contains the command name and its immutable catalog links.
 type CommandIdentities struct {

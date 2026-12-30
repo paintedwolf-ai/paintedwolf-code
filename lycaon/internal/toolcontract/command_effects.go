@@ -1,6 +1,9 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // CommandEffectClass is a compiled operation axis, independent of command names
 // and the confinement floor. Permission still requires the executing owner.
@@ -13,9 +16,79 @@ const (
 	CommandNetworkEgress CommandEffectClass = "network_egress"
 )
 
-// CommandEffects is a set, so a stage requiring both mutation and egress must
+// CommandToken is one named authority over the host's own services that a
+// profile allows apart from the effect classes: using it changes no project
+// file and starts no process.
+type CommandToken string
+
+// TokenSessionProcessControl stops the session's own jobs and their processes.
+const TokenSessionProcessControl CommandToken = "session-owned-process-control"
+
+var commandTokens = []CommandToken{TokenSessionProcessControl}
+
+// CommandEffects is the set of effect classes and tokens an operation requires
+// or a reader allows, so a stage requiring both mutation and egress must
 // satisfy both restrictions. Zero admits no operation.
-type CommandEffects uint8
+type CommandEffects uint16
+
+const (
+	commandClassBits      CommandEffects = 1<<4 - 1
+	firstCommandTokenBit  CommandEffects = 1 << 4
+	readOnlyCommandEffect CommandEffects = 1
+)
+
+func commandTokenBit(token CommandToken) CommandEffects {
+	index := slices.Index(commandTokens, token)
+	if index < 0 {
+		return 0
+	}
+	return firstCommandTokenBit << index
+}
+
+// AllCommandTokens returns the set holding every declared token.
+func AllCommandTokens() CommandEffects {
+	return firstCommandTokenBit<<len(commandTokens) - firstCommandTokenBit
+}
+
+// NewCommandTokens returns the set holding tokens, refusing an undeclared or
+// repeated name.
+func NewCommandTokens(tokens ...CommandToken) (CommandEffects, error) {
+	var set CommandEffects
+	for _, token := range tokens {
+		bit := commandTokenBit(token)
+		if bit == 0 {
+			return 0, fmt.Errorf("unknown command token %q", token)
+		}
+		if set&bit != 0 {
+			return 0, fmt.Errorf("duplicate command token %q", token)
+		}
+		set |= bit
+	}
+	return set, nil
+}
+
+// valid reports a nonempty set of declared classes and tokens.
+func (effects CommandEffects) valid() bool {
+	return effects != 0 && effects&^(commandClassBits|AllCommandTokens()) == 0
+}
+
+// withoutImpliedRead drops read_only from a set that requires anything more.
+func (effects CommandEffects) withoutImpliedRead() CommandEffects {
+	if effects&^readOnlyCommandEffect != 0 {
+		return effects &^ readOnlyCommandEffect
+	}
+	return effects
+}
+
+// RestrictClasses narrows the effect classes to allowed and keeps the tokens: a
+// posture, ask mode or read-only surface limits what a command may change, not
+// the reader's authority over its own jobs. Allowing no class allows nothing.
+func (effects CommandEffects) RestrictClasses(allowed CommandEffects) CommandEffects {
+	if allowed&commandClassBits == 0 {
+		return 0
+	}
+	return effects & (allowed | AllCommandTokens())
+}
 
 func commandEffectBit(class CommandEffectClass) CommandEffects {
 	switch class {
@@ -47,7 +120,8 @@ func NewCommandEffects(classes ...CommandEffectClass) (CommandEffects, error) {
 	return effects, nil
 }
 
-// AllCommandEffects returns the full four-axis command effect set.
+// AllCommandEffects returns the full four-axis command effect set. It holds no
+// token: each is allowed by name.
 func AllCommandEffects() CommandEffects {
 	return commandEffectBit(CommandReadOnly) |
 		commandEffectBit(CommandMutation) |
@@ -57,7 +131,7 @@ func AllCommandEffects() CommandEffects {
 
 // Allows requires every selected effect, not any matching class.
 func (allowed CommandEffects) Allows(required CommandEffects) bool {
-	return required != 0 && required & ^CommandEffects(15) == 0 && required & ^allowed == 0
+	return required.valid() && required&^allowed == 0
 }
 
 // Classes returns a detached canonical projection for prompts and rejections.
@@ -69,6 +143,29 @@ func (effects CommandEffects) Classes() []CommandEffectClass {
 		}
 	}
 	return classes
+}
+
+// Tokens returns the set's tokens in declaration order.
+func (effects CommandEffects) Tokens() []CommandToken {
+	var tokens []CommandToken
+	for _, token := range commandTokens {
+		if effects&commandTokenBit(token) != 0 {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
+// Names returns the set's classes, then its tokens, by name.
+func (effects CommandEffects) Names() []string {
+	names := []string{}
+	for _, class := range effects.Classes() {
+		names = append(names, string(class))
+	}
+	for _, token := range effects.Tokens() {
+		names = append(names, string(token))
+	}
+	return names
 }
 
 // CommandEffects compiles the selected catalog mode's requirements. Dynamic
@@ -87,27 +184,26 @@ func (r EffectRequirement) CommandEffects(child *CommandEffects) (CommandEffects
 		switch requirement {
 		case "pure", "child-dispatch", "read", "read-request-inputs", "platform-metadata-capability", "session-resource-read", "await-owned-job", "confinement", "recovery", "review", "revision", "secret-disclosure":
 			// These obligations remain with the existing execution/effect boundary.
-		case "write", "managed-jar-write", "session-owned-process-control":
+		case "write", "managed-jar-write":
 			effects |= commandEffectBit(CommandMutation)
 		case "external-exec":
 			effects |= commandEffectBit(CommandExternalExec)
 		case "egress":
 			effects |= commandEffectBit(CommandNetworkEgress)
 		case "bound-child-effect-set":
-			if child == nil || *child == 0 || *child & ^CommandEffects(15) != 0 {
+			if child == nil || !child.valid() {
 				return 0, fmt.Errorf("bound child effect set required")
 			}
 			effects |= *child
 		default:
-			return 0, fmt.Errorf("unknown catalog effect requirement %q", requirement)
+			token := commandTokenBit(CommandToken(requirement))
+			if token == 0 {
+				return 0, fmt.Errorf("unknown catalog effect requirement %q", requirement)
+			}
+			effects |= token
 		}
 	}
-	if effects & ^commandEffectBit(CommandReadOnly) != 0 {
-		effects &^= commandEffectBit(CommandReadOnly)
-	} else {
-		effects = commandEffectBit(CommandReadOnly)
-	}
-	return effects, nil
+	return (effects | readOnlyCommandEffect).withoutImpliedRead(), nil
 }
 
 // CompileEffectModes compiles every effect mode the command declares, with a

@@ -677,6 +677,9 @@
       "chown": [
         "command"
       ],
+      "command_stop": [
+        "command"
+      ],
       "copy": [
         "command"
       ],

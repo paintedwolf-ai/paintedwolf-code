@@ -41,7 +41,7 @@ func TestCompiledSurfaceOffersCommandOnInvestigateFloor(t *testing.T) {
 		}
 	}
 	// Job controls follow a live command job, not the command schema.
-	for _, control := range []string{"command_output", "command_stop"} {
+	for _, control := range []string{"command_output"} {
 		if slices.Contains(plan.AddressableNames(), control) && !plan.Deferred(control) {
 			t.Fatalf("%s offered without a live job: %v", control, plan.AddressableNames())
 		}
@@ -60,7 +60,7 @@ func TestCompiledSurfaceLiveResourceAddsWaitOnInvestigate(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
 	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), plan, toolcontract.SurfaceImplementInvestigate, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
-	for _, name := range []string{"command_output", "command_stop", "wait"} {
+	for _, name := range []string{"command_output", "wait"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("investigate + live jobs missing immediate %s: %v", name, plan.ImmediateNames())
 		}
@@ -84,7 +84,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
-	for _, name := range []string{"command_output", "command_stop"} {
+	for _, name := range []string{"command_output"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("park floor must offer %s without live jobs: %v", name, plan.ImmediateNames())
 		}
@@ -99,7 +99,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	if !closed.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
 	}
-	for _, name := range []string{"command_output", "command_stop"} {
+	for _, name := range []string{"command_output"} {
 		if closed.Addressable(name) {
 			t.Fatalf("workflow compose without jobs admits %s: %v", name, closed.AddressableNames())
 		}
@@ -153,7 +153,7 @@ func TestCoordinatorToolsForTurnPutsLiveJobControlsOnTheWire(t *testing.T) {
 		{Name: "request_tools"},
 		{Name: "command", Deferred: true},
 		{Name: "command_output", Deferred: true},
-		{Name: "command_stop", Deferred: true},
+
 		{Name: "wait", Deferred: true},
 	}
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
@@ -177,7 +177,7 @@ func TestCoordinatorToolsForTurnPutsLiveJobControlsOnTheWire(t *testing.T) {
 		},
 	})
 	got, _ = mustCoordinatorToolsForTurn(t, live, sess, inject.CoordinatorTurnFrame{})
-	for _, name := range []string{"command_output", "command_stop", "wait"} {
+	for _, name := range []string{"command_output", "wait"} {
 		if !containsMeta(got, name) {
 			t.Fatalf("a live job must put %s on the wire: %v", name, namesOf(got))
 		}
