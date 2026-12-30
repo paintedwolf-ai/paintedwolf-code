@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"maps"
 	"path"
@@ -24,7 +23,7 @@ const maxWorkspaceConnections = 16
 
 type workspaceConnection struct {
 	reader   *shell.Reader
-	cursor   *shell.Cursor
+	cursor   *workspaceCursor
 	cursorID string
 	// partial is the last cursor counted as incomplete.
 	partial *shell.Cursor
@@ -146,8 +145,7 @@ func (s *workspaceSession) closeConnection(id string) error {
 	s.discardedWrites += conn.reader.UncommittedWrites()
 	err := conn.reader.Close()
 	s.settle(err)
-	conn.cursor = nil
-	conn.cursorID = ""
+	conn.clearCursor()
 	if conn.many != nil {
 		conn.many.Close()
 		conn.many = nil
@@ -229,14 +227,14 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		}
 		guard = nil
 	}
-	data, err := json.Marshal(reply)
-	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
+	data, fits := reply.encode(s.replyLimit())
+	if !fits {
 		s.usage.Refused++
 		_ = s.closeConnections()
 		return []byte(limitReply), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
-		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
+		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+reply.page.count),
 	})
 	if !s.alive() {
 		s.failed = true
@@ -248,6 +246,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		return nil, nil, false
 	}
 	s.usage.Bytes += len(data)
+	s.usage.Rows += reply.page.count
 	return data, guard, isError
 }
 
@@ -449,7 +448,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			return out, c, closeErr
 		}
 		conn.cursorID = workspaceID()
-		conn.cursor = c
+		conn.cursor = &workspaceCursor{Cursor: c}
 		out.Cursor = conn.cursorID
 		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
@@ -459,70 +458,23 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	if c == nil || conn.cursorID != q.Cursor {
 		return out, nil, errWorkspace
 	}
-	return s.handleCursor(conn, c, q)
-}
-
-func (s *workspaceSession) handleCursor(conn *workspaceConnection, c *shell.Cursor, q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
-	var out workspaceReply
 	switch q.Action {
 	case "close_cursor":
-		conn.cursor = nil
-		conn.cursorID = ""
+		conn.clearCursor()
 		closeErr := c.Close()
 		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
-		return out, c, closeErr
+		return out, c.Cursor, closeErr
 	case "fetch":
-		if q.Count < 1 || q.Count > 32 {
+		if q.Count < 1 || q.Count > pythonruntime.WorkspaceFetchLimit {
 			return out, nil, errWorkspace
 		}
-		size := 0
-		for len(out.Rows) < q.Count && size < workspaceResponse/8 {
-			row, err := c.Next()
-			if err != nil || row == nil {
-				conn.cursor = nil
-				conn.cursorID = ""
-				out.Done = true
-				rc, lrid := c.RowCount, c.LastRowID
-				out.RowCount = &rc
-				out.LastRowID = &lrid
-				inTx := conn.reader.InTransaction()
-				out.InTransaction = &inTx
-				return out, c, err
-			}
-			values := make([]wireValue, len(row))
-			for i, v := range row {
-				enc, err := workspaceValue(v)
-				if err != nil {
-					_ = c.Close()
-					conn.cursor = nil
-					conn.cursorID = ""
-					return out, nil, err
-				}
-				values[i] = enc
-				size += len(enc.Data)*6 + 32
-				if size > workspaceResponse {
-					_ = c.Close()
-					conn.cursor = nil
-					conn.cursorID = ""
-					return out, nil, errWorkspaceLimit
-				}
-			}
-			out.Rows = append(out.Rows, values)
-			s.usage.Rows++
-			if c.Exhausted {
-				conn.cursor = nil
-				conn.cursorID = ""
-				out.Done = true
-				rc, lrid := c.RowCount, c.LastRowID
-				out.RowCount = &rc
-				out.LastRowID = &lrid
-				inTx := conn.reader.InTransaction()
-				out.InTransaction = &inTx
-				return out, c, nil
-			}
+		reply, err := s.fetch(conn, q.Count)
+		if err != nil {
+			conn.clearCursor()
+			_ = c.Close()
 		}
-		return out, c, nil
+		return reply, c.Cursor, err
 	}
 	return out, nil, errWorkspace
 }

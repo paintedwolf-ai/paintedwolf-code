@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -179,7 +180,15 @@ func openPythonHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) h
 						if err != nil {
 							return buf.String(), err
 						}
-						for _, row := range page.Rows {
+						data, ok := page.encode(workspaceResponse)
+						if !ok {
+							return buf.String(), errWorkspaceLimit
+						}
+						var fetched fetchedRows
+						if err := json.Unmarshal(data, &fetched); err != nil {
+							return buf.String(), err
+						}
+						for _, row := range fetched.Rows {
 							parts := make([]string, len(row))
 							for i, cell := range row {
 								parts[i] = cell.Data

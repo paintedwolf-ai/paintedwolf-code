@@ -231,8 +231,7 @@ func TestWorkspaceSessionProtocol(t *testing.T) {
 	if _, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: opened.Cursor, Count: 33}); err == nil {
 		t.Fatal("fetched past the page bound")
 	}
-	page, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: opened.Cursor, Count: 32})
-	testutil.FailErr(t, "fetch", err)
+	page := workspaceFetch(t, s, conn, pythonruntime.WorkspaceFetchLimit)
 	want := [][]wireValue{{{"i", "7"}, {"s", "a"}, {"n", ""}, {"f", "2.5"}, {"b", "AP8="}}}
 	if !page.Done || len(page.Rows) != 1 || !slices.Equal(page.Rows[0], want[0]) || s.connections[conn].cursor != nil {
 		t.Fatalf("page = %+v", page)

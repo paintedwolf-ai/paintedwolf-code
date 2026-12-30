@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 const (
@@ -53,7 +54,7 @@ type workspaceReply struct {
 	Connection    string        `json:"connection,omitempty"`
 	Cursor        string        `json:"cursor,omitempty"`
 	Columns       []string      `json:"columns,omitempty"`
-	Rows          [][]wireValue `json:"rows,omitempty"`
+	page          workspacePage
 	Done          bool          `json:"done,omitempty"`
 	RowCount      *int64        `json:"rowcount,omitempty"`
 	LastRowID     *int64        `json:"lastrowid,omitempty"`
@@ -183,7 +184,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		}
 		switch k {
 		case "count":
-			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > 32 {
+			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > pythonruntime.WorkspaceFetchLimit {
 				return errWorkspace
 			}
 			return nil
