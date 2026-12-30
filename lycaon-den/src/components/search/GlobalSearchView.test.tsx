@@ -158,7 +158,7 @@ describe("GlobalSearchView", () => {
     };
     searchMock.mockReset();
     searchMock.mockResolvedValue(partial);
-    render(() => (
+    const firstView = render(() => (
       <GlobalSearchView
         projects={[]}
         originProjectId="proj-a"
@@ -169,6 +169,45 @@ describe("GlobalSearchView", () => {
       />
     ));
     await waitFor(() => expect(screen.getAllByTestId("search-result-row").length).toBeGreaterThan(0));
+    expect(screen.getByTestId("search-stage-boundary").textContent?.trim()).not.toBe("");
+    firstView.unmount();
+
+    // A partial empty response and a failed search must each surface a boundary/error instead of claiming absence.
+    searchMock.mockReset();
+    searchMock.mockResolvedValue({
+      ...partial,
+      hits: [],
+      total_hits: 0,
+    });
+    const partialEmptyView = render(() => (
+      <GlobalSearchView
+        projects={[]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="needle"
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+    await waitFor(() => expect(screen.getByTestId("search-stage-boundary")).toBeTruthy());
+    expect(screen.queryAllByTestId("search-result-row")).toHaveLength(0);
+    partialEmptyView.unmount();
+
+    searchMock.mockReset();
+    searchMock.mockRejectedValue(new Error("search unavailable"));
+    const failedView = render(() => (
+      <GlobalSearchView
+        projects={[]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="needle"
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+    await waitFor(() => expect(screen.getByText(/search unavailable/i)).toBeTruthy());
+    expect(screen.queryAllByTestId("search-result-row")).toHaveLength(0);
+    failedView.unmount();
   });
 
   it("shows fast matches while the complete search is still pending", async () => {
