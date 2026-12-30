@@ -312,6 +312,26 @@ afterEach(() => {
   resetProjectFilesForTests();
 });
 
+function trackWorkflows(errors?: unknown[]) {
+  const pending: Promise<void>[] = [];
+  return {
+    withWorkflow: (fn: () => Promise<void>) => {
+      const task = Promise.resolve()
+        .then(fn)
+        .catch((err) => {
+          errors?.push(err);
+        });
+      pending.push(task);
+    },
+    settle: async () => {
+      while (pending.length > 0) {
+        const batch = pending.splice(0);
+        await Promise.all(batch);
+      }
+    },
+  };
+}
+
 describe("blueprint approval review binding", () => {
   it("rejects unseen replacement B written immediately before GET and requires renewed review", async () => {
     const host = new SyntheticBlueprintHost();
@@ -320,6 +340,7 @@ describe("blueprint approval review binding", () => {
     const { appStore } = statefulStore();
     const [run] = createSignal<WorkflowRun>(host.run);
     const errors: unknown[] = [];
+    const workflows = trackWorkflows(errors);
     let state!: ChatBlueprintState;
 
     render(() => {
@@ -332,7 +353,7 @@ describe("blueprint approval review binding", () => {
         catalog: () => PLAN_CATALOG,
         workflowsOpen: () => false,
         setWorkflowsOpen: () => {},
-        withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
+        withWorkflow: workflows.withWorkflow,
         clientOrThrow: () => client,
         onOpenFiles: () => {},
         exitWorkflow: () => {},
@@ -383,7 +404,8 @@ describe("blueprint approval review binding", () => {
 
     // Explicit renewed click after viewing B approves B and advances host.
     screen.getByTestId("blueprint-approve").click();
-    await waitFor(() => expect(host.approvedContent).toBe(PLAN_B));
+    await workflows.settle();
+    expect(host.approvedContent).toBe(PLAN_B);
     expect(host.approvedDigest).toBe(sha256(PLAN_B));
     expect(host.run.current_phase).toBe("execute");
   });
@@ -695,6 +717,7 @@ describe("blueprint approval review binding", () => {
 
     const { appStore, setCurrentProjectId } = statefulStore("project-1");
     const [run, setRun] = createSignal<WorkflowRun>(host.run);
+    const workflows = trackWorkflows();
 
     const { state, dispose } = createRoot((dispose) => ({
       state: createChatBlueprintState({
@@ -706,7 +729,7 @@ describe("blueprint approval review binding", () => {
         catalog: () => PLAN_CATALOG,
         workflowsOpen: () => false,
         setWorkflowsOpen: () => {},
-        withWorkflow: (fn) => void fn(),
+        withWorkflow: workflows.withWorkflow,
         clientOrThrow: () => client,
         onOpenFiles: () => {},
         exitWorkflow: () => {},
@@ -722,8 +745,7 @@ describe("blueprint approval review binding", () => {
       state.approve(BLUEPRINT_PATH, { reviewedContent: PLAN_A });
       setCurrentProjectId("project-2");
       digestGate.resolve(new Uint8Array(32).buffer);
-      await Promise.resolve();
-      await Promise.resolve();
+      await workflows.settle();
 
       // Scope changed during async hashing -> must NOT post approval.
       expect(client.approveBlueprint).not.toHaveBeenCalled();
@@ -738,8 +760,7 @@ describe("blueprint approval review binding", () => {
       // Newer review opened while first approve is still in flight.
       flush(() => state.openReview({ view: "code" }));
       approveGate.resolve(host.blueprint());
-      await Promise.resolve();
-      await Promise.resolve();
+      await workflows.settle();
 
       // Stale completion MUST NOT close the newer review.
       expect(state.reviewOpen()).toBe(true);
@@ -766,6 +787,7 @@ describe("blueprint approval review binding", () => {
     );
 
     const client = stubClient({
+      listBlueprints: vi.fn(async () => []),
       openEditorDocument: async () => docHost.snapshot(),
       syncEditorDocument: docHost.sync,
       submitEditorDocumentUpdate: docHost.submit,
@@ -801,6 +823,7 @@ describe("blueprint approval review binding", () => {
     await resolveEditorDocument("project-1", projectFilesState("project-1").byKey[key]!);
 
     const errors: unknown[] = [];
+    const workflows = trackWorkflows(errors);
     const { state, dispose } = createRoot((dispose) => ({
       state: createChatBlueprintState({
         appStore,
@@ -811,7 +834,7 @@ describe("blueprint approval review binding", () => {
         catalog: () => PLAN_CATALOG,
         workflowsOpen: () => false,
         setWorkflowsOpen: () => {},
-        withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
+        withWorkflow: workflows.withWorkflow,
         clientOrThrow: () => client,
         onOpenFiles: () => {},
         exitWorkflow: () => {},
@@ -826,13 +849,15 @@ describe("blueprint approval review binding", () => {
       editorReplica("document-1")!.replaceLocal(PLAN_EDITED);
       applyFilesBufferDraft("project-1", key, PLAN_EDITED);
       state.fireChoiceTransition("critique");
-      await waitFor(() => expect(state.error()).not.toBeNull());
+      await workflows.settle();
+      expect(state.error()).not.toBeNull();
       expect(fired).toEqual([]);
 
       // 2. Deliberate save bumps run revision: old choice intent must NOT carry into revision 2.
       saveMode = "bump-revision";
       state.fireChoiceTransition("critique");
-      await waitFor(() => expect(errors).toHaveLength(1));
+      await workflows.settle();
+      expect(errors).toHaveLength(1);
       expect(fired).toEqual([]);
       expect(state.reviewOpen()).toBe(true);
 
@@ -841,14 +866,15 @@ describe("blueprint approval review binding", () => {
       applyFilesBufferDraft("project-1", key, PLAN_A);
       saveMode = "switch-run";
       state.fireChoiceTransition("critique");
-      await waitFor(() => expect(run().id).toBe("run-2"));
-      await Promise.resolve();
+      await workflows.settle();
+      expect(run().id).toBe("run-2");
       expect(fired).toEqual([]);
 
       // 4. Explicit retry on run-2 succeeds with run-2's current revision.
       saveMode = "clean";
       state.fireChoiceTransition("critique");
-      await waitFor(() => expect(fired).toEqual([{ runId: "run-2", transitionId: "critique", revision: 1 }]));
+      await workflows.settle();
+      expect(fired).toEqual([{ runId: "run-2", transitionId: "critique", revision: 1 }]);
     } finally {
       dispose();
     }
@@ -1145,6 +1171,12 @@ describe("blueprint approval review binding", () => {
 
     const { appStore, setCurrentProjectId } = statefulStore("project-1");
     const [run] = createSignal<WorkflowRun>(host.run);
+    const workflows = trackWorkflows();
+    const saveStarted = deferred<void>();
+    const documentSessionSave = vi.fn(() => {
+      saveStarted.resolve();
+      return saveGate.promise;
+    });
 
     const { state, dispose } = createRoot((dispose) => ({
       state: createChatBlueprintState({
@@ -1156,7 +1188,7 @@ describe("blueprint approval review binding", () => {
         catalog: () => PLAN_CATALOG,
         workflowsOpen: () => false,
         setWorkflowsOpen: () => {},
-        withWorkflow: (fn) => void fn(),
+        withWorkflow: workflows.withWorkflow,
         clientOrThrow: () => client,
         onOpenFiles: () => {},
         exitWorkflow: () => {},
@@ -1166,13 +1198,16 @@ describe("blueprint approval review binding", () => {
 
     try {
       await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_A));
-      state.setDocumentSession({ save: () => saveGate.promise });
+      state.setDocumentSession({ save: documentSessionSave });
       const savePromise = state.savePendingEdits();
 
-      // Switch to project-2 while documentSession.save() is pending, then fail save (false).
+      // Confirm save actually started before switching scope, then fail save (false) and settle.
+      await saveStarted.promise;
+      expect(documentSessionSave).toHaveBeenCalledOnce();
       setCurrentProjectId("project-2");
       saveGate.resolve(false);
       expect(await savePromise).toBe(false);
+      await workflows.settle();
 
       // Switched scope MUST NOT save project-2's dirty buffer and MUST NOT approve.
       expect(saveCalls).toEqual([]);
