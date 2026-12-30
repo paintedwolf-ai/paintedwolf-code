@@ -17,6 +17,9 @@ func ReportTarget(tctx tools.ToolContext, resolved projectpaths.Resolved, kind a
 		return agentpresence.Target{}, false
 	}
 	target := agentpresence.Target{RootID: resolved.Root.ID, Path: filepath.ToSlash(resolved.ScopeRel)}
+	if branch, err := tctx.SourceBranch(resolved.Root.ID); err == nil {
+		target.BranchID = string(branch)
+	}
 	if tctx.Effects.Presence != nil {
 		tctx.Effects.Presence.Target(target, kind)
 	}

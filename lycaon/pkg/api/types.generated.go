@@ -296,8 +296,10 @@ type AgentActivity struct {
 	Tool     string `json:"tool"`
 	RootID   string `json:"root_id"`
 	// Root-relative path.
-	Path string            `json:"path"`
-	Kind AgentActivityKind `json:"kind"`
+	Path string `json:"path"`
+	// Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.
+	BranchID string            `json:"branch_id,omitempty"`
+	Kind     AgentActivityKind `json:"kind"`
 }
 
 // AgentContextInstruction
@@ -328,6 +330,8 @@ type AgentIntent struct {
 	RootID       string `json:"root_id"`
 	// Root-relative target path.
 	Path string `json:"path"`
+	// Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.
+	BranchID string `json:"branch_id,omitempty"`
 	// Root-relative destination for move and copy.
 	ToPath     string              `json:"to_path,omitempty"`
 	DocumentID string              `json:"document_id,omitempty"`
@@ -384,6 +388,8 @@ type AgentRead struct {
 	RootID     string `json:"root_id"`
 	// Root-relative path.
 	Path string `json:"path"`
+	// Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
+	BranchID string `json:"branch_id,omitempty"`
 	// Editor document the text came from; omitted when no document served the read.
 	DocumentID string `json:"document_id,omitempty"`
 	// Document epoch the anchors belong to.
@@ -526,7 +532,9 @@ type AgentWorkerDraft struct {
 	State    AgentWorkerDraftState `json:"state"`
 	RootID   string                `json:"root_id"`
 	// Root-relative path.
-	Path       string              `json:"path"`
+	Path string `json:"path"`
+	// Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
+	BranchID   string              `json:"branch_id,omitempty"`
 	DocumentID string              `json:"document_id,omitempty"`
 	Epoch      int64               `json:"epoch,omitempty"`
 	Insertions *int                `json:"insertions,omitempty"`

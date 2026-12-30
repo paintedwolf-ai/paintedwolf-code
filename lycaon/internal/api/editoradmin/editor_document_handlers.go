@@ -102,7 +102,7 @@ func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	p, ok := requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, baseProject)
+	p, ok := requestscope.MutationProjectForRequest(s.SessionStore, s.responses, w, r, baseProject)
 	if !ok {
 		return
 	}

@@ -21,7 +21,7 @@ func (a presenceAnchors) AnchorSpans(ctx context.Context, projectID, documentID 
 }
 
 func (a presenceAnchors) AnchorPathSpans(ctx context.Context, projectID string, target agentpresence.Target, spans []agentpresence.Span) (agentpresence.Anchored, bool, error) {
-	out, ok, err := a.service.AnchorPathSpans(ctx, projectID, target.RootID, target.Path, textSpans(spans))
+	out, ok, err := a.service.AnchorPathSpans(ctx, projectID, target.RootID, target.Path, target.BranchID, textSpans(spans))
 	if err != nil || !ok {
 		return agentpresence.Anchored{}, ok, err
 	}

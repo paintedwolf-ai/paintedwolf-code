@@ -449,8 +449,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             create_file(client, url, source)
             initial = "package example\nfunc Before() {}\n"
             def edit(before, after):
-                client.request(url + "/source", dict(**source, operation_id=str(uuid4()), encoding="utf-8",
-                               base_sha256=sha256(before.encode()).hexdigest(), content=after), method="PUT")
+                client.request(url + "/source?checkout_target=project", dict(
+                               **source, operation_id=str(uuid4()), encoding="utf-8", base_sha256=sha256(before.encode()).hexdigest(), content=after), method="PUT")
             edit("", initial)
             draft = Path(project["roots"][0]["path"])
             den = DenFeed(client, project["id"])

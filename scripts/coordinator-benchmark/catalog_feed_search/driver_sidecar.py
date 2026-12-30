@@ -330,7 +330,7 @@ class SidecarDriver:
     ) -> dict[str, object]:
         """Inject an editor draft with all required D1 PUT fields (`mixed_eol`, `history_vector`, `session_id`)."""
         opened = self._transport.request(
-            f"/v1/projects/{project_id}/editor-documents",
+            f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
             editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
             method="POST",
         )

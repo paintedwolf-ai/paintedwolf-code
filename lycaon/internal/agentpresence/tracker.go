@@ -81,7 +81,7 @@ func (t *Tracker) callStarted(ctx context.Context, call Call, target Target, kin
 	t.mutate(ctx, ref, func(c *chatPresence) bool {
 		c.running = true
 		c.activities = slices.DeleteFunc(c.activities, func(a api.AgentActivity) bool { return a.ToolCallID == call.ToolCallID })
-		c.activities = append(c.activities, api.AgentActivity{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: target.RootID, Path: target.Path, Kind: kind})
+		c.activities = append(c.activities, api.AgentActivity{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: target.RootID, Path: target.Path, BranchID: target.BranchID, Kind: kind})
 		c.activities = keepNewest(c.activities, maxActivities)
 		return true
 	})
@@ -119,7 +119,7 @@ func (t *Tracker) readsReturned(ctx context.Context, call Call, reads []Read) {
 		if !anchoredOK && read.Document.ID == "" && read.Extent == api.AgentPresenceExtentMatches && ref.JobID == "" {
 			anchored, anchoredOK = t.anchorPath(ctx, ref.ProjectID, read.Target, spans)
 		}
-		wire := api.AgentRead{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: read.RootID, Path: read.Path,
+		wire := api.AgentRead{ToolCallID: call.ToolCallID, WorkerID: ref.JobID, Tool: call.Tool, RootID: read.RootID, Path: read.Path, BranchID: read.BranchID,
 			Extent: read.Extent, Ranges: wireRanges(spans, anchored, anchoredOK)}
 		item := &anchoredRead{wire: wire}
 		if anchoredOK {
@@ -154,7 +154,7 @@ func (t *Tracker) intentsResolved(ctx context.Context, call Call, intents []Inte
 		spans := boundedSpans(intent.Spans, maxItemRanges)
 		anchored, anchoredOK := t.anchorDocument(ctx, ref.ProjectID, intent.Document, spans)
 		wire := api.AgentIntent{WorkerID: ref.JobID, ToolCallID: call.ToolCallID, Tool: call.Tool, Operation: intent.Operation,
-			State: api.AgentIntentStatePending, RootID: intent.RootID, Path: intent.Path, ToPath: intent.ToPath,
+			State: api.AgentIntentStatePending, RootID: intent.RootID, Path: intent.Path, BranchID: intent.BranchID, ToPath: intent.ToPath,
 			Extent: intent.Extent, Ranges: wireRanges(spans, anchored, anchoredOK)}
 		if anchoredOK {
 			wire.DocumentID, wire.Epoch = anchored.DocumentID, anchored.Epoch

@@ -26,6 +26,7 @@ async function writeSourceWithBusyRetry(
     .poll(async () => {
       const result = await request.put(url, {
         headers,
+        params: { checkout_target: "project" },
         data: { operation_id: operationId, ...payload, encoding: "utf-8" },
       });
       if (result.ok()) {
