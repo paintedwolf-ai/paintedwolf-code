@@ -370,13 +370,6 @@ func (s sessionRootResolver) RootSessionID(ctx context.Context, sessionID string
 	return root
 }
 
-// ReleaseAccounted lets the checklist latch release worker finishes whose
-// results an operation accounted for.
-func (r *Runtime) ReleaseAccounted(sessionID string, jobIDs []string) {
-	ctx := context.Background()
-	r.deps.Sessions.Manager.Coordinator.ProgressClosure.Release(r.rootSessionKey(ctx, sessionID), jobIDs)
-}
-
 func (r *Runtime) bindRoundCheckpoints() {
 	session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
 	if r.deps.Resources != nil {

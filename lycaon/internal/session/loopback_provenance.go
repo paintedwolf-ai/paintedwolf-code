@@ -481,16 +481,7 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 	if info, ok := p.resolveLineage(l.PID); ok && info.SessionID != "" {
 		meta := p.resolveHolderSessionMeta(ctx, info.SessionID, info.LineageID, info.Owner)
 		callerRoot := p.rootSessionID(ctx, sessionID)
-		sameSession := sessionID != "" && (info.SessionID == sessionID ||
-			(callerRoot != "" && (meta.RootSessionID == callerRoot || info.SessionID == callerRoot)))
-		kind := api.LoopbackHolderKindOtherSession
-		if sameSession {
-			kind = api.LoopbackHolderKindThisSession
-		}
-		targetSessionID := meta.RootSessionID
-		if targetSessionID == "" && !sameSession {
-			kind = api.LoopbackHolderKindUnknown
-		}
+		kind, targetSessionID := sessiontree.ListenerChat(sessionID, callerRoot, info.SessionID, meta.RootSessionID)
 		return LoopbackHolder{
 			Kind:         kind,
 			PID:          l.PID,

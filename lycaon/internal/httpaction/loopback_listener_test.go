@@ -308,10 +308,17 @@ func TestObserveLoopbackEndpointFallbackClassifiesSessionHolderKinds(t *testing.
 		t.Fatalf("same-session fallback fact = %+v, want kind %q", sameFact, api.LoopbackHolderKindThisSession)
 	}
 
-	otherFact := observeLoopbackEndpointFallback(tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "session-caller"},
-	}, addrPort)
-	if otherFact == nil || otherFact.Kind != api.LoopbackHolderKindOtherSession {
-		t.Fatalf("other-session fallback fact = %+v, want kind %q", otherFact, api.LoopbackHolderKindOtherSession)
+	child := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "nested", ParentSessionID: "worker", RootSessionID: "session-owner"},
+	}
+	own := observeLoopbackEndpointFallback(child, addrPort)
+	if own == nil || own.Kind != api.LoopbackHolderKindThisSession || own.SessionID != "session-owner" {
+		t.Fatalf("worker calling its chat's listener = %+v", own)
+	}
+	child.Identity.ParentSessionID = "session-owner"
+	child.Identity.RootSessionID = "chat"
+	unresolved := observeLoopbackEndpointFallback(child, addrPort)
+	if unresolved == nil || unresolved.Kind != api.LoopbackHolderKindUnknown || unresolved.SessionID != "" {
+		t.Fatalf("launch with unknown chat = %+v", unresolved)
 	}
 }

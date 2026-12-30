@@ -49,3 +49,18 @@ func RequireRoot(sess *api.Session) (string, error) {
 	}
 	return root, nil
 }
+
+// ListenerChat identifies a launch in this chat from direct lineage or a
+// shared root. Distinct session IDs alone can name workers in the same chat.
+func ListenerChat(caller, callerRoot, launcher, launcherRoot string) (api.LoopbackHolderKind, string) {
+	switch {
+	case callerRoot != "" && (callerRoot == launcher || callerRoot == launcherRoot || (caller != "" && caller == launcher)):
+		return api.LoopbackHolderKindThisSession, callerRoot
+	case caller != "" && (caller == launcher || caller == launcherRoot):
+		return api.LoopbackHolderKindThisSession, launcherRoot
+	case callerRoot != "" && launcherRoot != "":
+		return api.LoopbackHolderKindOtherSession, launcherRoot
+	default:
+		return api.LoopbackHolderKindUnknown, ""
+	}
+}
