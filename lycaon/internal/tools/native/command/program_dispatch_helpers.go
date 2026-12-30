@@ -273,9 +273,19 @@ func (d *ProgramDispatcher) Files() commandprogram.FrameFiles {
 			files.Sources = scopedSource{bound.Sources, paths, d.run}
 		}
 	}
-	forkPaths := d.paths.Fork()
-	in, out := d.redirections(forkPaths, d.publication.admission())
-	return d.publication.wrapInput(in, forkPaths), d.publication.wrapOutput(out, forkPaths)
+	return files
+}
+
+// Evaluator file operations bypass native command preparation.
+func (run *programRun) checkFile(ctx context.Context, paths *projectpaths.ProgramPaths, command, path string, write bool) error {
+	if !run.tc.Source.RecordsOnly() {
+		return nil
+	}
+	if write || paths == nil {
+		return recordaccess.OutsideRecords(run.tc, command)
+	}
+	_, err := paths.Bind(ctx, path, false)
+	return err
 }
 
 // checkRecordsForm refuses a prepared form that a reader of host records may
@@ -294,7 +304,8 @@ func (d *ProgramDispatcher) checkRecordsForm(ctx context.Context, spec toolcontr
 	}
 	if form.RequireQuietFlag {
 		bound, err := d.binder.Bind(spec, request.Argv)
-		if err != nil || len(bound.Options("-n")) == 0 {
+		if err != nil || len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
+			mode == "-i" || mode == "w-files" || mode == "w-command" {
 			return outside
 		}
 	}

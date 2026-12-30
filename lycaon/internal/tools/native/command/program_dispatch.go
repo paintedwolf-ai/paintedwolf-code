@@ -15,6 +15,7 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -267,8 +268,8 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		request.Process.Times.Unmeasured()
 	}
 	if d.run.tc.Source.RecordsOnly() {
-		if _, form := recordrelations.LookupRecordsCommandForm(spec.Name); !form {
-			return d.refuseArgv(ctx, spec, request, recordaccess.OutsideRecords(d.run.tc, request.Argv[0].Value), streams)
+		if _, form := recordrelations.LookupRecordsCommandForm(spec.Name); !native || !form || d.natives[spec.Name].Prepare == nil {
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordaccess.OutsideRecords(d.run.tc, request.Argv[0].Value), streams))
 		}
 	}
 	switch {
@@ -374,14 +375,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		d.writeStatementRefusal(streams, command, reject)
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
 	}
-	if d.run.tc.Source.RecordsOnly() {
-		reject := recordaccess.OutsideRecords(d.run.tc, request.Argv[0].Value)
-		d.writeStatementRefusal(streams, request.Argv[0].Value, reject)
-		return refusedResult(reject.Code), reject
-	}
 	spec := d.run.commands[external]
-	if reader, only := d.run.recordsOnly(ctx); only {
-		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(external, reader), streams))
+	if d.run.tc.Source.RecordsOnly() {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordaccess.OutsideRecords(d.run.tc, external), streams))
 	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
@@ -520,7 +516,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	mode = selectEffectMode(spec, mode)
 	if d.run.tc.Source.RecordsOnly() {
 		if err := d.checkRecordsForm(ctx, spec, mode, request, prepared); err != nil {
-			return d.refuseArgv(ctx, spec, request, err, streams)
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 		}
 	}
 	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
