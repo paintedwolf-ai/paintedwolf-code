@@ -209,8 +209,9 @@ func gitClone(ctx context.Context, source, dest, ref string) error {
 	if err := gitargv.ValidateRefArg(ref); err != nil {
 		return fmt.Errorf("extensions install: %w", err)
 	}
+	parent := filepath.Dir(dest)
 	// Lease source before destination.
-	releaseSource, err := gitlease.CloneSource(ctx, source)
+	resolvedSource, releaseSource, err := gitlease.CloneSource(ctx, parent, source)
 	if err != nil {
 		return err
 	}
@@ -222,24 +223,23 @@ func gitClone(ctx context.Context, source, dest, ref string) error {
 	defer releaseDest()
 	ctx, cancel := gitNetworkContext(ctx)
 	defer cancel()
-	parent := filepath.Dir(dest)
 	args := []string{"clone", "--depth", "1"}
 	if ref != "" && ref != "HEAD" {
 		args = append(args, "--branch", ref)
 	}
-	args = append(args, "--", source, dest)
+	args = append(args, "--", resolvedSource, dest)
 	if out, code, err := gitexec.Run(ctx, parent, args, gitexec.Opts{
 		Profile:   gitexec.ProfileNetwork,
-		RemoteURL: source,
+		RemoteURL: resolvedSource,
 		Timeout:   10 * time.Minute,
 	}); err != nil {
 		return fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
 	} else if code != 0 {
 		// Commit refs require a full clone.
 		_ = os.RemoveAll(dest)
-		out, code, err := gitexec.Run(ctx, parent, []string{"clone", "--", source, dest}, gitexec.Opts{
+		out, code, err := gitexec.Run(ctx, parent, []string{"clone", "--", resolvedSource, dest}, gitexec.Opts{
 			Profile:   gitexec.ProfileNetwork,
-			RemoteURL: source,
+			RemoteURL: resolvedSource,
 			Timeout:   10 * time.Minute,
 		})
 		if err != nil {

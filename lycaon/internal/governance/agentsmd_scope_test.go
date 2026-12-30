@@ -67,3 +67,37 @@ func TestResolvedPolicyKeepsExplicitOmissionAndExactRepresentation(t *testing.T)
 		t.Fatal("source revision was confused with the bounded representation")
 	}
 }
+
+func TestResolvedPolicyDigestCoversBytesBeyondReadCap(t *testing.T) {
+	root := t.TempDir()
+	prefix := strings.Repeat("a", AgentsMDReadMaxBytes+128)
+	body1 := prefix + "X"
+	body2 := prefix + "Y"
+	path := filepath.Join(root, "AGENTS.md")
+
+	testutil.FailErr(t, "write first oversized policy", os.WriteFile(path, []byte(body1), 0o600))
+	files1, err := ResolveScopes(t.Context(), []agentpolicy.Scope{{RootID: "root", RootPath: root, Path: "."}}, DefaultAgentsMDInjectMaxBodyBytes)
+	testutil.FailErr(t, "resolve first oversized policy", err)
+	if len(files1) != 1 {
+		t.Fatalf("resolved %d files, want 1", len(files1))
+	}
+
+	testutil.FailErr(t, "write second oversized policy", os.WriteFile(path, []byte(body2), 0o600))
+	files2, err := ResolveScopes(t.Context(), []agentpolicy.Scope{{RootID: "root", RootPath: root, Path: "."}}, DefaultAgentsMDInjectMaxBodyBytes)
+	testutil.FailErr(t, "resolve second oversized policy", err)
+	if len(files2) != 1 {
+		t.Fatalf("resolved %d files, want 1", len(files2))
+	}
+
+	want1 := sha256.Sum256([]byte(body1))
+	want2 := sha256.Sum256([]byte(body2))
+	if files1[0].Revision.Digest != hex.EncodeToString(want1[:]) {
+		t.Fatalf("digest1 = %s, want full-file sha256 %s", files1[0].Revision.Digest, hex.EncodeToString(want1[:]))
+	}
+	if files2[0].Revision.Digest != hex.EncodeToString(want2[:]) {
+		t.Fatalf("digest2 = %s, want full-file sha256 %s", files2[0].Revision.Digest, hex.EncodeToString(want2[:]))
+	}
+	if files1[0].Revision.Digest == files2[0].Revision.Digest {
+		t.Fatal("changing the last byte beyond the 4 MiB read cap produced the same digest")
+	}
+}
