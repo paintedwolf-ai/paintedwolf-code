@@ -230,4 +230,89 @@ describe("CostSourcesPanel", () => {
     await waitFor(() => expect(toggle.checked).toBe(false));
     expect(store.state.pricing?.cost_tracking_enabled).toBe(false);
   });
+
+  it("clears an earlier superseded failure when the latest save succeeds", async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (value: SettingsPricingResponse) => void;
+    const client = mockClient({
+      updatePricingSettings: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<SettingsPricingResponse>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+        )
+        .mockImplementationOnce(
+          (body: SettingsPricing) =>
+            new Promise<SettingsPricingResponse>((resolve) => {
+              resolveSecond = () => resolve(echo(body));
+            }),
+        ),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    fireEvent.click(getByTestId("cost-source-select-models-dev"));
+
+    await waitFor(() => expect(rejectFirst).toBeDefined());
+    rejectFirst(new Error("earlier save failed"));
+    await waitFor(() => expect(resolveSecond).toBeDefined());
+    resolveSecond(trackingOn);
+
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(store.state.error).toBeUndefined();
+    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+  });
+
+  it("reverts to the confirmed setting and records the error when a save fails after leaving the panel", async () => {
+    let rejectPut!: (reason?: unknown) => void;
+    const client = mockClient({
+      updatePricingSettings: vi.fn().mockImplementation(
+        () =>
+          new Promise<SettingsPricingResponse>((_resolve, reject) => {
+            rejectPut = reject;
+          }),
+      ),
+    });
+    const { getByTestId, store, unmount } = renderPanel(trackingOn, client);
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm");
+
+    await waitFor(() => expect(rejectPut).toBeDefined());
+    unmount();
+
+    rejectPut(new Error("save failed after leaving"));
+
+    await waitFor(() => expect(store.state.error).toContain("save failed after leaving"));
+    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+  });
+
+  it("does not clear an unrelated refresh error when a price save succeeds", async () => {
+    let resolvePut!: (value: SettingsPricingResponse) => void;
+    const client = mockClient({
+      updatePricingSettings: vi.fn().mockImplementation(
+        () => new Promise<SettingsPricingResponse>((resolve) => { resolvePut = resolve; }),
+      ),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    await waitFor(() => expect(resolvePut).toBeDefined());
+
+    // An unrelated error (e.g. a refresh failure) arrives while the save is in flight.
+    store.actions.setError("refresh failed in between");
+    resolvePut(echo({
+      cost_tracking_enabled: true,
+      sources: [
+        { id: "models-dev", enabled: false },
+        { id: "litellm", enabled: true },
+      ],
+    }));
+
+    await waitFor(() => expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm"));
+    expect(store.state.error).toBe("refresh failed in between");
+  });
 });

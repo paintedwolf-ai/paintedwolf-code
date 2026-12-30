@@ -1,5 +1,6 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { For, Show, createSignal, snapshot } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 import type {
@@ -44,6 +45,31 @@ function metaFor(
   );
 }
 
+type PricingSaveState = {
+  saves: Promise<void>;
+  saveOp: LatestOperation;
+  pendingSaves: number;
+  confirmed: SettingsPricingResponse | undefined;
+  lastError: string | undefined;
+};
+
+const pricingSaveStates = new WeakMap<SettingsStore, PricingSaveState>();
+
+function pricingSaveStateFor(store: SettingsStore): PricingSaveState {
+  let state = pricingSaveStates.get(store);
+  if (!state) {
+    state = {
+      saves: Promise.resolve(),
+      saveOp: new LatestOperation(),
+      pendingSaves: 0,
+      confirmed: undefined,
+      lastError: undefined,
+    };
+    pricingSaveStates.set(store, state);
+  }
+  return state;
+}
+
 /**
  * Settings → Cost. Main toggle plus one selected pricing feed; estimates only.
  * Choices apply immediately and save in order; the host fetches feeds in the
@@ -56,43 +82,56 @@ export function CostSourcesPanel(props: Props) {
 
   const pricing = () => props.settingsStore.state.pricing;
 
-  let saves: Promise<void> = Promise.resolve();
-  let latestSave = 0;
-  let pendingSaves = 0;
-  let confirmed: SettingsPricingResponse | undefined;
+  const clearOwnError = (saveState: PricingSaveState) => {
+    if (
+      saveState.lastError !== undefined &&
+      props.settingsStore.state.error === saveState.lastError
+    ) {
+      props.settingsStore.actions.setError(undefined);
+    }
+    saveState.lastError = undefined;
+  };
 
   const save = (next: SettingsPricing) => {
     const cur = pricing();
     if (!cur) return;
+    const saveState = pricingSaveStateFor(props.settingsStore);
     // The store reconciles in place, so a snapshot must not alias its objects.
-    if (pendingSaves === 0) confirmed = snapshot(cur);
-    pendingSaves++;
-    const mine = ++latestSave;
+    if (saveState.pendingSaves === 0) saveState.confirmed = snapshot(cur);
+    saveState.pendingSaves++;
+    const token = saveState.saveOp.begin();
     setNeedsSource(false);
-    props.settingsStore.actions.setError(undefined);
+    clearOwnError(saveState);
     props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
     const c = props.client;
-    saves = saves.then(async () => {
+    saveState.saves = saveState.saves.then(async () => {
       try {
         const updated = await c.updatePricingSettings(next);
-        confirmed = structuredClone(updated);
-        if (mine === latestSave) props.settingsStore.actions.setPricing(updated);
-      } catch (err) {
-        if (mine === latestSave && confirmed) {
-          props.settingsStore.actions.setPricing(confirmed);
+        saveState.confirmed = structuredClone(updated);
+        if (token.isCurrent()) {
+          props.settingsStore.actions.setPricing(updated);
+          clearOwnError(saveState);
         }
-        const msg = err instanceof Error ? err.message : C.saveError;
+      } catch (err) {
+        if (token.isCurrent() && saveState.confirmed) {
+          props.settingsStore.actions.setPricing(saveState.confirmed);
+        }
+        const message = err instanceof Error ? err.message : C.saveError;
         reportSettingsWriteError({
           setting: "Pricing source",
-          message: msg,
+          message,
           error: err,
           isVisible: isErrorVisible,
-          superseded: mine !== latestSave,
+          superseded: !token.isCurrent(),
           cancelled: props.client !== c,
-          showInline: (m) => props.settingsStore.actions.setError(m),
+          showInline: (m) => {
+            saveState.lastError = m;
+            props.settingsStore.actions.setError(m);
+          },
         });
       } finally {
-        pendingSaves--;
+        token.finish();
+        saveState.pendingSaves--;
       }
     });
   };
