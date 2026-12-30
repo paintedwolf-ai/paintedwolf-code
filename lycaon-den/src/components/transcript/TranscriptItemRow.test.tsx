@@ -198,3 +198,44 @@ it("keeps a conflicted preview read-only through a failed reload and a held retr
   await row.click();
   row.expectSubmission(2, revised);
 });
+
+async function expectShownBeforeApproval(text: string) {
+  await waitFor(() => expect(screen.getByTestId("blueprint-approve").matches(":enabled")).toBe(true));
+  expect(screen.queryByTestId("blueprint-card-body")?.textContent ?? "").toContain(text);
+}
+
+async function collapsePlan() {
+  screen.getByTestId("blueprint-card-toggle").click();
+  await waitFor(() => expect(screen.queryByTestId("blueprint-card-body")).toBeNull());
+}
+
+it("opens the first plan even if the loading card was collapsed, then permits approval while folded", async () => {
+  const row = mountPlan("");
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledOnce());
+  await collapsePlan();
+  await row.expectBlocked(0);
+  row.load.resolve({ ...row.plan });
+  await expectShownBeforeApproval("Alpha");
+  await collapsePlan();
+  await row.click();
+  row.expectSubmission(1, initial);
+});
+
+it("reopens a folded preview for the new bytes after a conflict before accepting another click", async () => {
+  const row = mountPlan(initial);
+  row.load.resolve({ ...row.plan });
+  await expectShownBeforeApproval("Alpha");
+  row.plan.content = revised;
+  const reload = deferred<Blueprint>();
+  row.getBlueprint.mockReturnValueOnce(reload.promise);
+  await expect(row.click()).rejects.toBeInstanceOf(Error);
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledTimes(2));
+  await collapsePlan();
+  await row.expectBlocked(1);
+  reload.resolve({ ...row.plan });
+  await expectShownBeforeApproval("Bravo");
+  expect(row.body()).not.toContain("Alpha");
+  row.expectSubmission(1, initial);
+  await row.click();
+  row.expectSubmission(2, revised);
+});

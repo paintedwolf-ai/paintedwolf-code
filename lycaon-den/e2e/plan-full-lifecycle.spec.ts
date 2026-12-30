@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
   PLAN_STUB_VALID_CONTENT,
@@ -6,6 +7,7 @@ import {
   apiConfig,
   apiFindHarnessProject,
   apiFireWorkflowTransition,
+  apiGetBlueprint,
   apiGetWorkflowRun,
   apiTryGetActiveWorkflowRun,
   apiJson,
@@ -32,7 +34,7 @@ async function setTextScale(page: Page, scale?: number): Promise<number> {
 
 /** Exercises plan writing, approval, critique, and execution with API-driven setup. */
 webE2e.describe("plan full lifecycle", () => {
-  async function preparePlan(page: Page, request: APIRequestContext) {
+  async function preparePlan(page: Page, request: APIRequestContext, content = PLAN_STUB_VALID_CONTENT) {
     test.setTimeout(180_000);
 
     await page.goto("/");
@@ -71,7 +73,7 @@ webE2e.describe("plan full lifecycle", () => {
         request,
         project.id,
         blueprintPath,
-        PLAN_STUB_VALID_CONTENT,
+        content,
       );
       planRunId = run.id;
     } finally {
@@ -91,26 +93,37 @@ webE2e.describe("plan full lifecycle", () => {
     let releaseConflict = () => {};
     const initial = new Promise<void>(resolve => { releaseInitial = resolve; });
     const conflict = new Promise<void>(resolve => { releaseConflict = resolve; });
-    let submissions = 0;
+    const draft = PLAN_STUB_VALID_CONTENT.replace("## Goal", "## Goal\n\nAlpha endpoint");
+    const revision = PLAN_STUB_VALID_CONTENT.replace("## Goal", "## Goal\n\nBravo endpoint");
+    const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+    const submissions: string[] = [];
     let heldReads = 0;
     let hold: Promise<void> | null = initial;
     await page.route("**/v1/projects/*/blueprints/*", async route => {
-      if (route.request().method() !== "GET" || !hold) return route.continue();
+      if (route.request().method() !== "GET") return route.continue();
+      if (!hold) {
+        // The first successful read is stale. Let the host reject its digest.
+        if (submissions.length) return route.continue();
+        const response = await route.fetch();
+        return route.fulfill({ response, json: { ...await response.json(), content: draft } });
+      }
       heldReads++;
       await hold;
       await route.fulfill({ status: 500, json: { code: "internal_error", message: "offline" } });
     });
     await page.route("**/v1/projects/*/blueprints/*/approve", async route => {
-      submissions++;
-      if (submissions !== 1) return route.continue();
-      hold = conflict;
-      await route.fulfill({ status: 409, json: { code: "blueprint_content_conflict", message: "changed" } });
+      submissions.push(route.request().postDataJSON().content_digest);
+      if (submissions.length === 1) hold = conflict;
+      await route.continue();
     });
 
     const chat = liveChatStage(page);
     const card = chat.getByTestId("blueprint-card");
     const approve = card.getByTestId("blueprint-approve");
     const retry = card.getByTestId("blueprint-retry");
+    const toggle = card.getByTestId("blueprint-card-toggle");
+    const preview = card.locator(".markdown-body");
+    const body = card.getByTestId("blueprint-card-body");
     const checkBlocked = async (previous: number) => {
       await expect(approve).toBeVisible();
       await approve.evaluate(button => {
@@ -121,13 +134,17 @@ webE2e.describe("plan full lifecycle", () => {
       await page.keyboard.press("Space");
       await expect(approve).not.toBeFocused();
       await expect(approve).toBeDisabled();
-      expect(submissions).toBe(previous);
+      expect(submissions).toHaveLength(previous);
     };
     try {
-      const { planRunId } = await preparePlan(page, request);
+      const { project, planRunId } = await preparePlan(page, request, revision);
+      const run = await apiGetWorkflowRun(request, planRunId);
+      const current = await apiGetBlueprint(request, project.id, run.blueprint_path!);
       await chat.getByTestId("blueprint-review-close").click();
       await expect.poll(() => heldReads).toBeGreaterThan(0);
-      await expect(card.locator(".markdown-body")).toHaveCount(0);
+      await expect(preview).toHaveCount(0);
+      await toggle.press("Enter");
+      await expect(body).toHaveCount(0);
       await checkBlocked(0);
       hold = null;
       releaseInitial();
@@ -135,11 +152,15 @@ webE2e.describe("plan full lifecycle", () => {
       await checkBlocked(0);
 
       await retry.click();
-      await expect(card.locator(".markdown-body")).toBeVisible();
       await expect(approve).toBeEnabled();
+      expect(await preview.getByText("Alpha endpoint", { exact: true }).isVisible()).toBe(true);
+      expect(submissions).toHaveLength(0);
       const before = heldReads;
       await approve.press("Enter");
       await expect.poll(() => heldReads).toBeGreaterThan(before);
+      expect(submissions).toEqual([digest(draft)]);
+      await toggle.press("Space");
+      await expect(body).toHaveCount(0);
       await checkBlocked(1);
       hold = null;
       releaseConflict();
@@ -148,10 +169,16 @@ webE2e.describe("plan full lifecycle", () => {
 
       await retry.click();
       await expect(approve).toBeEnabled();
+      expect(await preview.getByText("Bravo endpoint", { exact: true }).isVisible()).toBe(true);
+      await expect(preview).not.toContainText("Alpha endpoint");
+      expect(submissions).toHaveLength(1);
+      await toggle.press("Enter");
+      await expect(body).toHaveCount(0);
+      await expect(approve).toBeEnabled();
       await approve.press("Space");
       await expect.poll(async () => (await apiGetWorkflowRun(request, planRunId)).current_phase,
         { timeout: 30_000 }).toBe("execute");
-      expect(submissions).toBe(2);
+      expect(submissions).toEqual([digest(draft), digest(current.content)]);
     } finally {
       releaseInitial();
       releaseConflict();
