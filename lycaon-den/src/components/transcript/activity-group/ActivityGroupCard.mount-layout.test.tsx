@@ -8,6 +8,7 @@ import {
   createTranscriptViewportController,
 } from "../../../chat/stream/transcript-viewport.tsx";
 import { resetSharedResizeObserverForTests } from "../../../layout/shared-resize-observer.ts";
+import { bindScrollportMotion, unbindScrollportMotion } from "../../../platform/scrolling/scrollport-motion.ts";
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
 import { ActivityGroupCard } from "./ActivityGroupCard.tsx";
 
@@ -551,6 +552,99 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
     cleanup();
     disposeController?.();
     scroller.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("updates the real scroller position after an anchored section grows above the reading line", async () => {
+    resetSharedResizeObserverForTests();
+    const ro = installFakeResizeObserver();
+    const batch = generateCardBatch(777, 12);
+    const item = batch.find((entry) => entry.sectionOrder.length >= 3)!;
+    expect(item).toBeTruthy();
+
+    const host = document.createElement("div");
+    const scroller = document.createElement("div");
+    const content = document.createElement("div");
+    scroller.appendChild(content);
+    host.appendChild(scroller);
+    document.body.appendChild(host);
+    let scrollTopValue = 200;
+    Object.defineProperties(scroller, {
+      clientTop: { configurable: true, get: () => 1 },
+      clientHeight: { configurable: true, get: () => 600 },
+      scrollHeight: { configurable: true, get: () => 1600 },
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTopValue,
+        set: (value: number) => { scrollTopValue = value; },
+      },
+    });
+    scroller.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 700, left: 0, right: 600, width: 600, height: 600, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
+    scroller.scrollBy = (optionsOrX?: ScrollToOptions | number, y?: number) => {
+      const dy = typeof optionsOrX === "number" ? (y ?? 0) : (optionsOrX?.top ?? 0);
+      scrollTopValue = Math.max(0, Math.min(1000, scrollTopValue + dy));
+    };
+    scroller.scrollTo = (optionsOrX?: ScrollToOptions | number, y?: number) => {
+      const next = typeof optionsOrX === "number" ? (y ?? 0) : (optionsOrX?.top ?? scrollTopValue);
+      scrollTopValue = Math.max(0, Math.min(1000, next));
+    };
+    bindScrollportMotion(host, scroller, content);
+
+    let disposeController: (() => void) | undefined;
+    const controller = createRoot((dispose) => {
+      disposeController = dispose;
+      return createTranscriptViewportController({ sessionId: () => "sess-real-scroll" });
+    });
+    controller.attachStream(scroller);
+    controller.stopFollowing();
+
+    const { container } = render(() => (
+      <TranscriptViewportProvider value={controller}>
+        <ActivityGroupCard
+          item={item}
+          messages={[]}
+          sessionId="sess-real-scroll"
+          projectId="p1"
+        />
+      </TranscriptViewportProvider>
+    ));
+
+    const cardEl = container.querySelector<HTMLElement>('[data-testid="activity-group-card"]')!;
+    cardEl.getBoundingClientRect = () =>
+      ({ top: 40, bottom: 320, left: 0, right: 600, width: 600, height: 280, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
+
+    const order = item.sectionOrder;
+    const offsets = new Map<ActivityGroupSection, number>();
+    const nodes = new Map<ActivityGroupSection, HTMLElement>();
+    order.forEach((sec, idx) => {
+      const node = cardEl.querySelector<HTMLElement>(`[data-activity-group-section="${sec}"]`)!;
+      offsets.set(sec, idx === 0 ? 0 : idx === 1 ? 61 : 160 + (idx - 2) * 40);
+      Object.defineProperty(node, "offsetTop", { configurable: true, get: () => offsets.get(sec) ?? 0 });
+      nodes.set(sec, node);
+    });
+
+    ro.deliver(ro.observed, 600, 40);
+    await flushMicrotasks();
+    expect(scroller.scrollTop).toBe(200);
+
+    for (let i = 1; i < order.length; i++) {
+      const sec = order[i]!;
+      offsets.set(sec, (offsets.get(sec) ?? 0) + 48);
+    }
+    ro.deliver([nodes.get(order[0]!)!], 600, 88);
+    await flushMicrotasks();
+    expect(scroller.scrollTop).toBe(248);
+
+    ro.deliver([nodes.get(order[2]!)!], 600, 120);
+    await flushMicrotasks();
+    expect(scroller.scrollTop).toBe(248);
+
+    cleanup();
+    disposeController?.();
+    unbindScrollportMotion(host);
+    host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });

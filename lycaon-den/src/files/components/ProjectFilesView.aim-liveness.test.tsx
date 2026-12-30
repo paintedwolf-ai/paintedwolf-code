@@ -502,7 +502,7 @@ describe("ProjectFilesView tab commands follow the aim", () => {
     await opened.promise;
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(leaveEditorDocument).not.toHaveBeenCalledWith(
-      PROJECT, "document:r1:b.ts", expect.anything(),
+      PROJECT, `document:${PROJECT}:r1:b.ts`, expect.anything(),
     );
     expect(projectFilesState(PROJECT).order).toEqual([readKey("a.ts")]);
   });
@@ -527,8 +527,21 @@ describe("ProjectFilesView tab commands follow the aim", () => {
     opened.resolve(joinedDocument("b.ts"));
     await expectPresented(readKey("b.ts"));
     await waitFor(() => expect(projectFilesState(PROJECT).byKey[readKey("b.ts")]?.documentId)
-      .toBe("document:r1:b.ts"));
+      .toBe(`document:${PROJECT}:r1:b.ts`));
     expect(projectFilesState(PROJECT).byKey[readKey("b.ts")]?.loading).toBe(false);
+  });
+
+  it("isolates editor document fixtures across projects sharing root and path while reusing within one project", () => {
+    const projAFirst = editorDocumentFixtureFor("proj-a", "r1", "shared.ts");
+    projAFirst.replace("bytes-for-project-a");
+    const projAReopen = editorDocumentFixtureFor("proj-a", "r1", "shared.ts");
+    const projB = editorDocumentFixtureFor("proj-b", "r1", "shared.ts");
+    projB.replace("bytes-for-project-b");
+
+    expect(projAReopen).toBe(projAFirst);
+    expect(projB).not.toBe(projAFirst);
+    expect(projAFirst.text.toString()).toBe("bytes-for-project-a");
+    expect(projB.text.toString()).toBe("bytes-for-project-b");
   });
 });
 
