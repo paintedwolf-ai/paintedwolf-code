@@ -134,7 +134,11 @@ func TestSpentRunTimeEndsTheProgramAsTimedOut(t *testing.T) {
 
 func TestExecuteToolExcludesRuntimePreparationFromRunTimeLimit(t *testing.T) {
 	const limit = time.Minute
+	testGuestRunTimeAccounting(t, limit)
+	testPreparationStopsBeforeExecution(t, limit)
+}
 
+func testGuestRunTimeAccounting(t *testing.T, limit time.Duration) {
 	t.Run("preparation longer than run time limit does not cancel execution", func(t *testing.T) {
 		clock := &testWorkClock{now: time.Unix(0, 0), timers: map[int]testWorkTimer{}}
 		rt := &preparingRuntime{
@@ -194,7 +198,9 @@ func TestExecuteToolExcludesRuntimePreparationFromRunTimeLimit(t *testing.T) {
 			t.Fatalf("timed out response = clean:%v stop:%+v, want PYTHON_CANCELLED", resp.CleanCompletion, resp.Stop)
 		}
 	})
+}
 
+func testPreparationStopsBeforeExecution(t *testing.T, limit time.Duration) {
 	t.Run("caller cancellation during preparation stops without timing out", func(t *testing.T) {
 		clock := &testWorkClock{now: time.Unix(0, 0), timers: map[int]testWorkTimer{}}
 		callCtx, cancelCall := context.WithCancel(t.Context())
