@@ -2,6 +2,7 @@ package inject
 
 import (
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -32,9 +33,12 @@ type executionStateRow struct {
 	SourceRevision, SourceRootDigest                      string
 	ChecklistAfter, ToolRequestAfter                      bool
 
-	rawPath, rawCommand, rawCwd, rawRevision, rawRoot string
-	// priorRevision is the newest generation stamped on any earlier receipt.
-	priorRevision            string
+	rawPath, rawCommand, rawCwd, rawRoot string
+	startedAt, settledAt                 time.Time
+	// lastFileChangeSettledAt is the latest settled_at of any earlier
+	// successful file-changing receipt in the window.
+	lastFileChangeSettledAt  time.Time
+	missingFileChangeTime    bool
 	completed, failed, check bool
 	Age                      int
 	State                    reminderState
@@ -56,20 +60,25 @@ func projectExecutionState(window []api.Message, declared string) executionState
 	ages := executionBatchAges(messages)
 	var operations, executions []executionStateRow
 	var retired []executionStateRow
-	latestRevision := ""
+	var latestFileChangeSettledAt time.Time
+	missingFileChangeTime := false
 	for _, message := range messages {
 		result := message.ToolResult
 		if message.Role != api.MessageRoleTool || !pairedExecutionReceipt(result) {
 			continue
 		}
-		receipt := result.Invocation
 		row := newExecutionStateRow(result, ages[executionBatchID(result)], declared)
-		row.priorRevision = latestRevision
-		if receipt.SourceRevision != "" {
-			latestRevision = receipt.SourceRevision
-		}
+		row.lastFileChangeSettledAt = latestFileChangeSettledAt
+		row.missingFileChangeTime = missingFileChangeTime
 		if row.completed && row.Invoked {
 			notePrerequisite(operations, result.Tool)
+			if toolcontract.ChangesFiles(row.Tool) {
+				if row.settledAt.IsZero() {
+					missingFileChangeTime = true
+				} else if row.settledAt.After(latestFileChangeSettledAt) {
+					latestFileChangeSettledAt = row.settledAt
+				}
+			}
 		}
 		if rejectedChange(result) {
 			operations = append(refreshedOperations(operations, row), row)
@@ -118,8 +127,11 @@ func newExecutionStateRow(result *api.ToolResult, age int, declared string) exec
 		Tool: receipt.Tool, CallID: receipt.ToolCallID, Status: string(receipt.Status),
 		Invoked: receipt.Invoked, ArgsDigest: receipt.ArgsDigest, SourceVerdict: receipt.SourceVerdict,
 		SourceRevision: quotedExecutionValue(receipt.SourceRevision), SourceRootDigest: quotedExecutionValue(receipt.SourceRootDigest),
-		rawRevision: receipt.SourceRevision, rawRoot: receipt.SourceRootDigest, Age: age,
+		rawRoot: receipt.SourceRootDigest, startedAt: receipt.StartedAt, Age: age,
 		completed: receipt.Status == api.InvocationStatusCompleted,
+	}
+	if receipt.SettledAt != nil {
+		row.settledAt = *receipt.SettledAt
 	}
 	if receipt.Failure != nil {
 		row.Code = receipt.Failure.Code
@@ -212,7 +224,7 @@ func withoutRetiredOperations(operations []executionStateRow, completed executio
 		samePath := toolcontract.ChangesFiles(completed.Tool) && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
 		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
 		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
-			(row.Command != "" && row.Command == completed.Command || resolvesExecution(row, completed))
+			(row.rawCommand != "" && row.rawCommand == completed.rawCommand || resolvesExecution(row, completed))
 		if samePath || sameOperation || sameCommand {
 			row.State = reminderResolved
 			resolved = append(resolved, row)
@@ -224,10 +236,11 @@ func withoutRetiredOperations(operations []executionStateRow, completed executio
 }
 
 // resolveExecutions marks failed rows answered by an identical successful retry
-// or by a passing verification of the same check and root at the generation the
-// earlier receipts left in force. Any terminal command carries a verdict, so a
-// verdict alone proves nothing. The decision reads only stamped values, so a
-// later change or restart cannot bring the reminder back.
+// or by a passing verification of the same check, folder, and root that started
+// after the failed run settled and after the last successful file change before
+// it in the window settled. Any terminal command carries a verdict, so a verdict
+// alone proves nothing. The decision reads only stamped values, so a later
+// change or restart cannot bring the reminder back.
 func resolveExecutions(executions []executionStateRow) (resolved []executionStateRow) {
 	for i := range executions {
 		row := &executions[i]
@@ -265,6 +278,27 @@ func resolvesExecution(failed, later executionStateRow) bool {
 	if later.failed || !later.completed || !later.Invoked {
 		return false
 	}
+	if failed.check {
+		if !later.check || later.SourceVerdict != api.SourceVerdictPassed {
+			return false
+		}
+		if later.rawCommand == "" || later.rawCommand != failed.rawCommand || later.rawCwd != failed.rawCwd {
+			return false
+		}
+		if later.rawRoot == "" || (failed.rawRoot != "" && later.rawRoot != failed.rawRoot) {
+			return false
+		}
+		if failed.settledAt.IsZero() || later.startedAt.IsZero() || !later.startedAt.After(failed.settledAt) {
+			return false
+		}
+		if later.missingFileChangeTime {
+			return false
+		}
+		if !later.lastFileChangeSettledAt.IsZero() && !later.startedAt.After(later.lastFileChangeSettledAt) {
+			return false
+		}
+		return true
+	}
 	if failed.ArgsDigest != "" && later.Tool == failed.Tool && later.ArgsDigest == failed.ArgsDigest {
 		return true
 	}
@@ -272,10 +306,7 @@ func resolvesExecution(failed, later executionStateRow) bool {
 		failed.rawCommand != "" && later.rawCommand == failed.rawCommand {
 		return true
 	}
-	return failed.check && later.check && later.SourceVerdict == api.SourceVerdictPassed &&
-		later.rawCommand != "" && later.rawCommand == failed.rawCommand && later.rawCwd == failed.rawCwd &&
-		later.rawRevision != "" && later.rawRevision == later.priorRevision &&
-		later.rawRoot != "" && (failed.rawRoot == "" || later.rawRoot == failed.rawRoot)
+	return false
 }
 
 // boundedExecutionRows keeps the row cap, preferring live failures so a burst

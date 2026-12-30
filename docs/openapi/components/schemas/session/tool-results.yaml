@@ -301,8 +301,9 @@ components:
         source_revision:
           type: string
           description: >-
-            Host worktree generation after this invocation settled. Verification
-            evidence applies only while this exact generation remains current.
+            Source revision recorded when this invocation settled; a content
+            digest for verification checks, or a host worktree generation for
+            other tools.
         source_root_digest:
           type: string
           description: >-

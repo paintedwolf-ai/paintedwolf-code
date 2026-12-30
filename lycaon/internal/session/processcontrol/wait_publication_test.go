@@ -108,7 +108,13 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 			st, sErr := service.Held.Status("session", outcome.Handle)
 			return sErr == nil && st.Settled != nil
 		})
+		if !service.HandlesRunning("session", nil) || !service.HandlesRunning("session", []string{outcome.Handle}) {
+			t.Fatal("settled held call with unpublished report allowed wait to return before publication")
+		}
 		service.HandleHeldCallSettled("session", outcome.Handle)
+		if service.HandlesRunning("session", nil) || service.HandlesRunning("session", []string{outcome.Handle}) {
+			t.Fatal("published held call report kept HandlesRunning true")
+		}
 	}
 
 	mu.Lock()
