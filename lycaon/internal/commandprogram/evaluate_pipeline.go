@@ -103,7 +103,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}
 	}()
 	for i := range stages {
-		latches[i] = &OutcomeLatch{}
+		latches[i] = &OutcomeLatch{stage: true}
 		g, release, err := f.isolate(pctx, latches[i])
 		if err != nil {
 			return f.stateRefusal(pctx, s.SyntaxLocation, err)

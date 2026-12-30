@@ -44,6 +44,7 @@ type OutcomeLatch struct {
 	stop      *HostStop
 	parent    *OutcomeLatch
 	settled   *OutcomeLatch
+	stage     bool
 	recordErr error
 }
 
@@ -89,7 +90,7 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 			l.mu.Unlock()
 			return settled.RecordWithCause(executionID, result, requiredInputComplete, cause)
 		}
-		if kind == StopInterrupted {
+		if kind == StopInterrupted && (l.parent != nil || l.stage) {
 			stopCause = cause
 		}
 		first := l.stop == nil
