@@ -30,6 +30,12 @@ func (h *headerFixture) Validate(ctx context.Context) error {
 	}
 	return h.view.Validate(ctx)
 }
+func (h *headerFixture) PythonPackageMarker(ctx context.Context, dir string) (PackageMarker, error) {
+	if h.revoked {
+		return PackageMarkerUnknown, ErrRevoked
+	}
+	return h.view.PythonPackageMarker(ctx, dir)
+}
 func (h *headerFixture) Read(ctx context.Context, f File) ([]byte, error) {
 	if h.revoked {
 		return nil, ErrRevoked

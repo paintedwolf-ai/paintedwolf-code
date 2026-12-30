@@ -65,7 +65,7 @@ func TestRecheckFileBeforePublishRejectsSameMetadataContentEdit(t *testing.T) {
 	fixedStamp := func(info os.FileInfo) FileStamp {
 		return FileStamp{Modified: origInfo.ModTime().UnixNano(), Changed: origInfo.ModTime().UnixNano()}
 	}
-	u := scanOneFile(context.Background(), persistedRows{root: osRoot, opener: opener, stampOf: fixedStamp, maxBytes: MaxFileBytes}, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, 1)
+	u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: fixedStamp}, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, 1)
 	if u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty {
 		t.Fatalf("scanOneFile state = %q err=%q", u.state, u.errorMsg)
 	}
@@ -526,7 +526,7 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 				narrow: func(q Query) Query {
 					q.Boundary = Boundary{
 						Identity: "boundary-hide-secret",
-						Path: func(rel string, _ bool) string {
+						Path: func(rel string) string {
 							if rel == "secret" || rel == "secret/a.go" {
 								return "denied"
 							}
@@ -569,7 +569,7 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qA := baseQ
 	qA.Boundary = Boundary{
 		Identity: "boundary-a",
-		Path: func(rel string, _ bool) string {
+		Path: func(rel string) string {
 			if rel == "secret" || rel == "secret/a.go" {
 				return "denied"
 			}
@@ -584,7 +584,7 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qB := baseQ
 	qB.Boundary = Boundary{
 		Identity: "boundary-b",
-		Path: func(rel string, _ bool) string {
+		Path: func(rel string) string {
 			if rel == "keep.go" {
 				return "denied"
 			}
@@ -627,7 +627,7 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	if res.Incomplete || len(res.Rows) != 4 {
 		t.Fatalf("initial enumerate = incomplete:%v rows:%d, want 4", res.Incomplete, len(res.Rows))
 	}
-	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(ctx, Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "store", err)
 
 	// Dirty keep0.go once so a live file holds a verifiedPathSeq entry alongside
@@ -638,7 +638,6 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 
 	// 1. Many rounds of short-lived files (both never-indexed and indexed-then-deleted).
 	for round := range 40 {
-		unindexed := fmt.Sprintf("ephemeral_unindexed_%02d.go", round)
 		indexed := fmt.Sprintf("ephemeral_indexed_%02d.go", round)
 		mgr.Invalidate(func(string) bool { return true })
 
@@ -744,7 +743,7 @@ func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
 	if res.Incomplete || len(res.Rows) != 1 {
 		t.Fatalf("warm enumerate = incomplete:%v rows:%d", res.Incomplete, len(res.Rows))
 	}
-	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(ctx, Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "store", err)
 
 	// Populate both maps with 5,000 entries at seq <= verifiedSeq so coverage

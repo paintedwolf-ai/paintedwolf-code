@@ -42,7 +42,7 @@ func newLangFixture(entries map[string]struct{ lang, src string }) *langFixture 
 
 func (f *langFixture) Identity() Identity { return f.id }
 
-func (f *langFixture) Files(context.Context) ([]File, error) {
+func (f *langFixture) Files(context.Context, Reads) ([]File, error) {
 	if !f.allowFiles {
 		return nil, fmt.Errorf("unexpected full Files call")
 	}

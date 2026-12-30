@@ -41,7 +41,7 @@ func TestBorrowedTreeParity(t *testing.T) {
 			if page := bytes.Index(src, []byte("<script")); filekind.EmbedsScripts(fx.lang) && page >= 0 {
 				// The tree of a page has no declarations of its scripts.
 				script := page + bytes.IndexByte(src[page:], '>')
-				want.Definitions = slices.DeleteFunc(want.Definitions, func(d repomap.DefinitionSpan) bool {
+				want = slices.DeleteFunc(want, func(d repomap.DefinitionSpan) bool {
 					return d.StartByte > script && d.EndByte <= bytes.LastIndex(src, []byte("</script"))
 				})
 			}

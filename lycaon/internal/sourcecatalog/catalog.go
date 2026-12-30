@@ -277,12 +277,15 @@ type DeclarationQuery struct {
 	ProjectID      string
 	Root           Root
 	Scope          FileScope
+	SubtreePrefix  string
 	Name           string
 	Prefix         string
 	Subseq         string
 	FoldCase       bool
+	Drafts         declindex.DeclarationDraftOverlay
 	Extractor      declindex.DeclarationExtractor
 	Admits         func(relPath string) bool
+	AdmitsDir      func(relPath string) bool
 	WarmOnly       bool
 	Limit          int
 	backgroundWarm bool
@@ -405,9 +408,6 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context) ([]declindex.Discove
 			if e.IsDir || e.IsSymlink {
 				continue
 			}
-			if !declindex.PathInSubtree(e.Path, subtree) {
-				continue
-			}
 			// The structural index is not updated on in-place content edits, so
 			// it supplies file membership only and never offers size/mtime as
 			// freshness proof.
@@ -469,7 +469,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		Extractor:     req.Extractor,
 		Admits:        req.Admits,
 		AdmitsDir:     req.AdmitsDir,
-		Boundary:      declindex.Boundary{Identity: capturedIdentity, Path: policy.boundaryPath},
+		Boundary:      declindex.Boundary{Identity: capturedIdentity, Path: func(rel string) string { return policy.boundaryPath(rel, true) }},
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.

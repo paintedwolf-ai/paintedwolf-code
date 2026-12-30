@@ -213,7 +213,7 @@ func TestInterruptedEvidenceReadLeavesNoCachedDigest(t *testing.T) {
 		defer cancel()
 		m.Begin(ctx)
 		defer m.End()
-		if _, err := m.Load("main", []string{"files"}, evidence.Scope{}); err != nil {
+		if _, err := m.Load(ctx, "main", []string{"files"}, evidence.Scope{}); err != nil {
 			t.Fatalf("load files: %v", err)
 		}
 		if interrupt {
