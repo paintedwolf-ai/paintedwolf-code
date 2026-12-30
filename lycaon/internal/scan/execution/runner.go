@@ -113,8 +113,8 @@ func (r *Runner) Preempt(ctx context.Context, scanID, reason string) {
 	if execution != nil {
 		return
 	}
-	won, err := r.runs.FinalizePendingFailure(ctx, scanID, PreemptedCode, reason)
-	if err != nil || !won {
+	committed, err := r.runs.FinalizePendingFailure(ctx, scanID, PreemptedCode, reason)
+	if err != nil || !committed.Won {
 		if err != nil {
 			slog.WarnContext(ctx, "preempt pending scan", "scan_id", scanID, "error", err)
 		}

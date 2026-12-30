@@ -89,5 +89,10 @@ func (c *CoordinatorImpl) Summary(ctx context.Context, id string) (*api.CodeScan
 	if err := json.Unmarshal([]byte(raw), &summary); err != nil {
 		return nil, err
 	}
+	pruned, err := c.reads.tx.queries.GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: summary.ID})
+	if err != nil && !db.IsNoRows(err) {
+		return nil, err
+	}
+	summary.DetailPrunedAt = pruned
 	return &summary, nil
 }

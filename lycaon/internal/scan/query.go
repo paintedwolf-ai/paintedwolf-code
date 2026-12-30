@@ -121,6 +121,14 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 			},
 		}
 	}
+	if counts := (scanfindings.InventoryScope{}).Counts(*scan); counts.Unchecked {
+		out, err := paginateQueryResponse(scanID, nil, nil, req)
+		if err != nil {
+			return nil, err
+		}
+		out.DetailsUnavailable = true
+		return c.findings.attachFixedSince(ctx, scan, req, out)
+	}
 	if scan.FindingSetID != "" && scan.FindingsStored != nil && *scan.FindingsStored > 0 {
 		var out *api.ScanQueryResponse
 		if req.IntroducedSince != nil {
@@ -226,14 +234,14 @@ func (c *CoordinatorImpl) queryScoped(ctx context.Context, scanID string, req Qu
 		}
 	}
 	scoped, counts := req.Scope.ViewScan(*scan)
-	if !counts.Known {
+	if !counts.Known || counts.Unchecked {
 		scoped.Findings = nil
 		scoped.Guidance = nil
 	} else if len(scoped.Guidance) > 0 {
 		scoped.Guidance = narrowQueryGuidance(scoped.Guidance, scoped.Findings, *req.Scope, len(scan.Findings) > 0)
 	}
 	var out *api.ScanQueryResponse
-	if !counts.Known || scan.FindingSetID != "" || len(scan.Findings) > 0 || counts.Withheld {
+	if !counts.Known || counts.Unchecked || scan.FindingSetID != "" || len(scan.Findings) > 0 || counts.Withheld {
 		// Pass req without re-running Scope.Findings since ViewScan already narrowed scoped.Findings.
 		evalReq := req
 		evalReq.Scope = nil
@@ -248,6 +256,7 @@ func (c *CoordinatorImpl) queryScoped(ctx context.Context, scanID string, req Qu
 	if err != nil {
 		return nil, err
 	}
+	out.DetailsUnavailable = counts.Unchecked
 	return c.findings.attachFixedSince(ctx, scan, req, out)
 }
 

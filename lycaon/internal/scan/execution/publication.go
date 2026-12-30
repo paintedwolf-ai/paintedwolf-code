@@ -44,19 +44,20 @@ func (r *Runner) publishWarming(ctx context.Context) {
 			continue
 		}
 		message := fmt.Sprintf("publish source snapshot: %v", err)
-		won, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
-		if markErr != nil || !won {
+		committed, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
+		if markErr != nil || !committed.Won {
 			continue
 		}
 		if stored, readErr := r.readScan(ctx, id); readErr == nil && stored != nil {
 			r.notifyTerminal(ctx, stored)
 			continue
 		}
-		rec.Status = api.CodeScanStatusFailed
-		rec.FailureCode = scanbase.FailureSourceUnavailable
-		rec.Error = message
-		now := time.Now().UTC()
-		rec.CompletedAt = &now
+		completedAt := committed.CompletedAt
+		rec.Status = committed.Status
+		rec.FailureCode = committed.FailureCode
+		rec.Error = committed.Error
+		rec.CoverageStatus = committed.CoverageStatus
+		rec.CompletedAt = &completedAt
 		r.notifyTerminal(ctx, rec)
 	}
 }
