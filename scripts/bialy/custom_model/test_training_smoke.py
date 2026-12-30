@@ -79,6 +79,12 @@ class Smoke(unittest.TestCase):
             self.assertEqual(resumed_weights.keys(), full_weights.keys())
             for name in resumed_weights:
                 torch.testing.assert_close(resumed_weights[name], full_weights[name], rtol=0, atol=0)
+            lora_b_keys = [name for name in resumed_weights if "lora_B" in name]
+            self.assertTrue(lora_b_keys, "expected LoRA B adapter tensors")
+            self.assertTrue(
+                any(resumed_weights[name].abs().max().item() > 0 for name in lora_b_keys),
+                "training must update LoRA B weights away from their zero initialization",
+            )
             export(model_path,root/"sft",root/"merged")
             merged = json.loads((root/"merged/manifest.json").read_text())
             inputs = json.loads((root/"sft"/"inputs.json").read_text())
