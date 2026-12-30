@@ -28,6 +28,7 @@ type overlayNode struct {
 	data               []byte
 	dataShared         bool
 	mode               fs.FileMode
+	modeExplicit       bool
 	accessTime         time.Time
 	modTime            time.Time
 	atimeExplicit      bool

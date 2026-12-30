@@ -448,6 +448,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	if parentErrno := a.ensureParentDirLocked(ctx, target); parentErrno != pythonruntime.ErrnoSuccess {
 		return parentErrno
 	}
+	modeExplicit := perm != 0
 	if perm == 0 {
 		perm = 0o755
 	}
@@ -456,6 +457,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 		kind:             nodeDir,
 		target:           target,
 		mode:             perm | fs.ModeDir,
+		modeExplicit:     modeExplicit,
 		modTime:          a.now().UTC(),
 		inode:            a.allocInodeLocked(),
 		createdInOverlay: true,
