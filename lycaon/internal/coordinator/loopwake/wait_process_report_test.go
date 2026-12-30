@@ -160,3 +160,31 @@ func TestTimedProcessWaitReportsUnavailableHandle(t *testing.T) {
 		t.Fatalf("unknown handle presented as completion: %+v", result)
 	}
 }
+
+func TestCommandEndSurvivesARefusedLeaseWrite(t *testing.T) {
+	loop, store, _ := completionWaitFixture(t)
+	deps := loopDepsSnapshotForTest(loop)
+	deps.ProcessState = func(string, string) (bool, bool) { return true, false }
+	deps.ProcessReport = func(string, string) (string, bool) { return "first report", true }
+	loop.SetDeps(deps)
+	delivered := recordDeliveries(loop)
+	ctx := t.Context()
+	lease, err := store.Arm(ctx, awaitstore.Lease{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}}})
+	testutil.FailErr(t, "arm process wait", err)
+	_, err = store.DB.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON wait_leases BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse settlement", err)
+	monitorConditions(ctx, loop.Subscriptions, store, lease)
+	if len(delivered()) != 0 {
+		t.Fatal("delivered the command before recording the end")
+	}
+	deps.ProcessState = func(string, string) (bool, bool) { return false, false }
+	loop.SetDeps(deps)
+	_, err = store.DB.ExecContext(ctx, "DROP TRIGGER refuse")
+	testutil.FailErr(t, "permit settlement", err)
+	loop.Subscriptions.recordEndings(ctx)
+	loop.Turns.WaitForAsyncTurns(ctx)
+	if got := delivered(); len(got) != 1 || got[0].Report != "first report" {
+		t.Fatalf("recorded command end = %+v", got)
+	}
+}
