@@ -320,57 +320,85 @@ func relocateSameMountSubvolumeWithOps(from, to fseffect.Location, identity stri
 	stagedRel := filepath.Join(filepath.Dir(from.Rel), ".pw-trash-remove-"+uuid.NewString())
 	stagedLoc := fseffect.Location{Root: from.Root, Rel: stagedRel}
 	stagedPath := filepath.Join(from.Root, stagedRel)
+	rollback := func(cause, leftover error) error {
+		restored, restoreErr := restoreStagedSubvolumeSource(from, stagedLoc, identity)
+		if restored {
+			cleanupProvenDestination(to, dstTempID, manifest)
+			return errors.Join(cause, restoreErr)
+		}
+		return fmt.Errorf("%w (%s): %w", leftover, stagedPath, errors.Join(cause, restoreErr))
+	}
 	if err := ops.stageEntry(from, stagedLoc, identity); err != nil {
-		return rollbackStagedSubvolumeSource(from, to, dstTempID, manifest, stagedLoc, identity, err)
+		return rollback(err, ErrSubvolumeSourceLeftover)
 	}
 	if ops.afterStage != nil {
 		ops.afterStage()
 	}
 	stagedIdentity, err := fspath.EntryIdentity(stagedPath)
 	if err != nil {
-		return rollbackStagedSubvolumeSource(from, to, dstTempID, manifest, stagedLoc, identity, err)
+		return rollback(err, ErrSubvolumeSourceLeftover)
 	}
 	if err := verifyCopiedEntry(srcRoot, copied, stagedRel, true); err != nil {
-		return rollbackStagedSubvolumeSource(from, to, dstTempID, manifest, stagedLoc, identity, err)
+		return rollback(err, ErrSubvolumeSourceLeftover)
+	}
+	var copyFailed, preflightPassed bool
+	verify := func(rel string, entry fseffect.TreeEntry) error {
+		err := verifyDestinationEntry(dstRoot, to.Rel, rel, entry)
+		if err != nil {
+			copyFailed = true
+		}
+		return err
 	}
 	removal := fseffect.TreeRemoval{
 		Entries: manifest,
+		BeforeFirstUnlink: func() error {
+			for rel, entry := range manifest {
+				if err := verify(rel, entry); err != nil {
+					return err
+				}
+			}
+			preflightPassed = true
+			return nil
+		},
 		VerifyBeforeUnlink: func(rel string, entry fseffect.TreeEntry) error {
 			if ops.beforeEntryUnlink != nil {
 				ops.beforeEntryUnlink(rel)
 			}
-			return verifyDestinationEntry(dstRoot, to.Rel, rel, entry)
+			return verify(rel, entry)
 		},
 	}
 	if removeErr := removal.Remove(stagedLoc, stagedIdentity); removeErr != nil {
+		if copyFailed {
+			// RestoreWith must retain the trash record. Once unlinking
+			// begins, either tree may hold the only copy of a file.
+			leftover := errors.New("destination copy failed verification, check staged source")
+			if !preflightPassed {
+				return rollback(removeErr, leftover)
+			}
+			return fmt.Errorf("%w (%s): %w", leftover, stagedPath, removeErr)
+		}
 		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceCleanupIncomplete, stagedPath, removeErr)
 	}
 	return nil
 }
 
-// rollbackStagedSubvolumeSource deletes the cloned destination only when the
-// original entry is confirmed back at from with its original identity, and only
-// removes entries recorded in manifest while the destination still holds dstIdentity.
-// Otherwise it attempts a non-replacing rename back from stagedLoc; if that
-// cannot restore from, the destination copy is preserved and an error naming
-// the private staged path is returned.
-func rollbackStagedSubvolumeSource(from, to fseffect.Location, dstIdentity string, manifest map[string]fseffect.TreeEntry, stagedLoc fseffect.Location, originalIdentity string, cause error) error {
+// A guarded rename can report an error after moving the entry. Only the
+// original identity at from makes it safe to clean up the cloned destination.
+func restoreStagedSubvolumeSource(from, stagedLoc fseffect.Location, originalIdentity string) (bool, error) {
 	fromPath := filepath.Join(from.Root, from.Rel)
-	stagedPath := filepath.Join(stagedLoc.Root, stagedLoc.Rel)
-	if cur, err := fspath.EntryIdentity(fromPath); err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur) {
-		cleanupProvenDestination(to, dstIdentity, manifest)
-		return cause
+	restored := func() bool {
+		cur, err := fspath.EntryIdentity(fromPath)
+		return err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur)
 	}
-	stagedID, stagedIDErr := fspath.EntryIdentity(stagedPath)
-	if stagedIDErr == nil && fspath.SameEntryAcrossRestart(originalIdentity, stagedID) {
-		restoreErr := fseffect.RelocateGuarded(stagedLoc, from, stagedID)
-		if cur, err := fspath.EntryIdentity(fromPath); err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur) {
-			cleanupProvenDestination(to, dstIdentity, manifest)
-			return errors.Join(cause, restoreErr)
-		}
-		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceLeftover, stagedPath, errors.Join(cause, restoreErr))
+	if restored() {
+		return true, nil
 	}
-	return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceLeftover, stagedPath, errors.Join(cause, stagedIDErr))
+	stagedID, err := fspath.EntryIdentity(filepath.Join(stagedLoc.Root, stagedLoc.Rel))
+	if err != nil || !fspath.SameEntryAcrossRestart(originalIdentity, stagedID) {
+		return false, err
+	}
+	restoreErr := fseffect.RelocateGuarded(stagedLoc, from, stagedID)
+	return restored(), restoreErr
 }
 
 func verifyDestinationEntry(dstRoot *os.Root, toRel, rel string, entry fseffect.TreeEntry) error {

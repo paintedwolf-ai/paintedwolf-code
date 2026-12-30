@@ -420,6 +420,7 @@ func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
 	t.Run("rollback does not delete third-party file placed at destination", testSubvolumeRelocateRollbackPreservesThirdPartyDest)
 	t.Run("late write through open handle before removal preserves both copies", testSubvolumeRelocateLateWritePreservesBothCopies)
 	t.Run("rollback preserves unknown entry added inside published destination", testSubvolumeRollbackUnknownFile)
+	t.Run("missing destination entry stops before first unlink and keeps trash record on restore", testSubvolumeRestoreMissingDestinationEntry)
 	t.Run("source removal refuses to delete symlink or empty folder when destination copy is missing", testSubvolumeMissingDestinationLinks)
 }
 
@@ -540,14 +541,12 @@ func testSubvolumePlatformMoveMidRemovalFailure(t *testing.T) {
 	testutil.FailErr(t, "open b.txt handle", err)
 	t.Cleanup(func() { _ = openB.Close() })
 
-	seen := 0
 	ops := subvolumeRelocateOps{
 		relocate: func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV },
 		beforeEntryUnlink: func(rel string) {
-			seen++
-			if seen == 2 && rel != "." {
+			if rel == "b.txt" {
 				_, werr := openB.WriteString("-mutated")
-				testutil.FailErr(t, "mutate second file mid-removal", werr)
+				testutil.FailErr(t, "mutate b.txt mid-removal", werr)
 			}
 		},
 	}
@@ -556,8 +555,13 @@ func testSubvolumePlatformMoveMidRemovalFailure(t *testing.T) {
 	if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
 		t.Fatalf("platformMove = %v, want ErrSubvolumeSourceCleanupIncomplete", err)
 	}
-	if !strings.Contains(err.Error(), ".pw-trash-remove-") {
-		t.Fatalf("cleanup incomplete error must name private staged path, got: %v", err)
+	staged, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
+	testutil.FailErr(t, "find staged source", globErr)
+	if len(staged) != 1 || !strings.Contains(err.Error(), staged[0]) {
+		t.Fatalf("cleanup error %v, staged paths %v", err, staged)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(staged[0], "b.txt")); readErr != nil || string(body) != "beta-mutated" {
+		t.Fatalf("staged b.txt = %q, %v", body, readErr)
 	}
 	if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
 		t.Fatalf(".trashinfo was deleted after removal began: %v", statErr)
@@ -779,7 +783,62 @@ func testSubvolumeMissingDestinationLinks(t *testing.T) {
 	}
 
 	err = relocateSameMountSubvolumeWithOps(from, to, identity, ops)
-	if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
-		t.Fatalf("relocateSameMountSubvolume = %v, want ErrSubvolumeSourceCleanupIncomplete when destination symlink/empty dir disappeared", err)
+	if err == nil || HasSourceLeftover(err) {
+		t.Fatalf("missing destination entries should prevent removal: %v", err)
+	}
+	if target, linkErr := os.Readlink(filepath.Join(treeDir, "link")); linkErr != nil || target != "target-name" {
+		t.Fatalf("original symlink target = %q, %v", target, linkErr)
+	}
+	if entries, dirErr := os.ReadDir(emptyDir); dirErr != nil || len(entries) != 0 {
+		t.Fatalf("original empty directory = %v, %v", entries, dirErr)
+	}
+}
+
+func testSubvolumeRestoreMissingDestinationEntry(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+	dst := fseffect.Location{Root: filepath.Join(base, "src"), Rel: "tree"}
+	tree := filepath.Join(dst.Root, dst.Rel)
+	testutil.FailErr(t, "create tree", os.MkdirAll(tree, 0o700))
+	files := map[string]string{"a.txt": "alpha", "b.txt": "beta"}
+	for name, body := range files {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(tree, name), []byte(body), 0o600))
+	}
+	receipt, err := Move(t.Context(), tree)
+	testutil.FailErr(t, "trash tree", err)
+	metadata, err := os.ReadFile(receipt.Metadata)
+	testutil.FailErr(t, "read trash record", err)
+
+	var missing string
+	ops := subvolumeRelocateOps{
+		relocate: func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV },
+		beforeEntryUnlink: func(rel string) {
+			if missing != "" {
+				return
+			}
+			// Whichever file is visited first still has a valid copy. Only
+			// checking the whole tree can save it before the first unlink.
+			for name := range files {
+				if name != rel {
+					missing = name
+					testutil.FailErr(t, "remove destination "+name, os.Remove(filepath.Join(tree, name)))
+					return
+				}
+			}
+		},
+	}
+	err = RestoreWith(t.Context(), receipt, dst, func(from, to fseffect.Location, id string) error {
+		return relocateLinuxEntryWithOps(from, to, id, ops)
+	})
+	if missing == "" || err == nil || HasSourceLeftover(err) {
+		t.Errorf("restore with missing destination %q returned %v", missing, err)
+	}
+	if got, readErr := os.ReadFile(receipt.Metadata); readErr != nil || string(got) != string(metadata) {
+		t.Errorf("trash record changed: %q, %v", got, readErr)
+	}
+	for name, want := range files {
+		if got, readErr := os.ReadFile(filepath.Join(receipt.Path, name)); readErr != nil || string(got) != want {
+			t.Errorf("original %s = %q, %v, want %q", name, got, readErr, want)
+		}
 	}
 }
