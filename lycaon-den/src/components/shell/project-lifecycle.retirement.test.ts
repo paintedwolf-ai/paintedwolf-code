@@ -152,6 +152,29 @@ describe("removing a folder", () => {
     }
   });
 
+  it("accounts for each changed file once across the question and the outcome", async () => {
+    const f = folders();
+    const files = Array.from({ length: 24 }, (_, index) => `@repo/part-${index}.txt`);
+    const interrupted = files.slice(0, 12);
+    seams.remove.mockResolvedValueOnce(busyFolder({ overlays: 1, merged_files: interrupted }))
+      .mockResolvedValueOnce(folderRemoval({ merged_files: files }));
+    await f.remove();
+    const [question] = f.questions();
+    const notice = seams.notify.mock.calls[0]?.[0];
+    expect(notice?.code).toBe("removal_left_merged_files");
+    for (const file of files) {
+      if (interrupted.includes(file)) {
+        expect(question).toContain(file);
+        expect(notice?.message).not.toContain(file);
+      } else {
+        expect(question).not.toContain(file);
+        expect(notice?.message).toContain(file);
+      }
+    }
+    expect(f.requests().map(({ force }) => force)).toEqual([false, true]);
+    expect(f.upsert).toHaveBeenCalledExactlyOnceWith(updated);
+  });
+
   it("names what a forced removal left and lets the person try again or stop", async () => {
     const f = folders();
     seams.remove.mockResolvedValueOnce(busyFolder({ workers: 2 }))
