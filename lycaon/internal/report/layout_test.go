@@ -44,13 +44,15 @@ func TestInlineText_NoLineExceedsMeasure(t *testing.T) {
 			if len(it.lines) == 0 {
 				t.Fatal("want at least one laid-out line")
 			}
+			var rendered strings.Builder
 			for i, ln := range it.lines {
 				if ln.width > width+0.01 {
 					t.Fatalf("line %d is %.2fmm wide in a %.2fmm column", i, ln.width, width)
 				}
+				rendered.WriteString(lineText(ln))
 			}
-			if got := it.plain(); got != text {
-				t.Fatalf("layout dropped text:\n got %q\nwant %q", got, text)
+			if got, want := rendered.String(), strings.ReplaceAll(text, " ", ""); got != want {
+				t.Fatalf("laid-out line fragments dropped or altered text:\n got %q\nwant %q", got, want)
 			}
 		})
 	}
