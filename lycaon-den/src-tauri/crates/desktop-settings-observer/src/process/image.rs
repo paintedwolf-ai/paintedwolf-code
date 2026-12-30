@@ -188,33 +188,54 @@ mod tests {
         sha256: String,
         size: usize,
         uid: u32,
+        owned: bool,
     }
     impl Fixture {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let raw = std::env::temp_dir().join(format!("pw-observer-image-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            std::fs::create_dir_all(&raw).unwrap();
-            let base = raw.canonicalize().unwrap();
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            for _ in 0..64 {
+                let raw = std::env::temp_dir().join(format!(
+                    "pw-observer-image-{}-{}-{}",
+                    std::process::id(),
+                    stamp,
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match Self::create_at(raw) {
+                    Ok(fixture) => return fixture,
+                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(err) => panic!("create exclusive fixture dir: {err}"),
+                }
+            }
+            panic!("could not allocate exclusive fixture directory");
+        }
+
+        fn create_at(raw: PathBuf) -> io::Result<Self> {
+            std::fs::create_dir(&raw)?;
+            let base = raw.canonicalize()?;
             let root = base.join("opt/painted-wolf-code");
             let bin = root.join("bin");
-            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&bin)?;
             for dir in [&base, &base.join("opt"), &root, &bin] {
-                std::fs::set_permissions(dir, Permissions::from_mode(0o755)).unwrap();
+                std::fs::set_permissions(dir, Permissions::from_mode(0o755))?;
             }
             let shell = bin.join("painted-wolf-code");
-            std::fs::write(&shell, b"shell").unwrap();
-            std::fs::set_permissions(&shell, Permissions::from_mode(0o755)).unwrap();
+            std::fs::write(&shell, b"shell")?;
+            std::fs::set_permissions(&shell, Permissions::from_mode(0o755))?;
             let mut elf = [0u8; 64];
             elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
             let machine: u16 = if std::env::consts::ARCH == "aarch64" { 183 } else { 62 };
             elf[18..20].copy_from_slice(&machine.to_le_bytes());
             let observer = bin.join(NAME);
-            std::fs::write(&observer, elf).unwrap();
-            std::fs::set_permissions(&observer, Permissions::from_mode(0o755)).unwrap();
+            std::fs::write(&observer, elf)?;
+            std::fs::set_permissions(&observer, Permissions::from_mode(0o755))?;
             let sha256 = Sha256::digest(elf).iter().map(|b| format!("{b:02x}")).collect();
-            let fixture = Self { base, root, shell, sha256, size: elf.len(), uid: unsafe { libc::geteuid() } };
+            let fixture = Self { base, root, shell, sha256, size: elf.len(), uid: unsafe { libc::geteuid() }, owned: true };
             fixture.write_manifest(&fixture.manifest_v2());
-            fixture
+            Ok(fixture)
         }
         fn manifest_v2(&self) -> Value {
             let observer_abs = self.root.join("bin").join(NAME);
@@ -242,9 +263,24 @@ mod tests {
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
+            if !self.owned {
+                return;
+            }
             let _ = std::fs::set_permissions(self.base.join("opt"), Permissions::from_mode(0o755));
             let _ = std::fs::remove_dir_all(&self.base);
         }
+    }
+
+    #[test]
+    fn fixture_refuses_preexisting_directory_and_preserves_its_contents() {
+        let holder = Fixture::new();
+        let existing = holder.base.join("preexisting");
+        std::fs::create_dir(&existing).unwrap();
+        let sentinel = existing.join("keep.txt");
+        std::fs::write(&sentinel, b"unrelated-data").unwrap();
+        let err = Fixture::create_at(existing.clone()).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"unrelated-data");
     }
 
     #[test]
