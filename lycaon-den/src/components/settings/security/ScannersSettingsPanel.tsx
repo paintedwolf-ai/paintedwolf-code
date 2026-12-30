@@ -19,6 +19,7 @@ import type {
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { reportSettingsWriteError } from "../settings-write-error.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import {
   SCANNER_SLOTS,
@@ -269,10 +270,18 @@ export function ScannersSettingsPanel(props: Props) {
         await client.deleteProjectScanners(projectId);
       }
       if (!isCurrent()) return;
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
+      const notice = catchNotice(err, C.saveError);
+      reportSettingsWriteError({
+        setting: "Project security scanners",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
       if (isCurrent()) {
-        setSaveError(catchNotice(err, C.saveError));
         await reload().catch(() => undefined);
       }
     } finally {
@@ -295,9 +304,17 @@ export function ScannersSettingsPanel(props: Props) {
       const current = scannerQuery.value();
       if (current) target.publish({ ...current, product: updated });
       props.onEnabledChange?.(updated.enabled);
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setSaveError(catchNotice(err, C.saveError));
+      const notice = catchNotice(err, C.saveError);
+      reportSettingsWriteError({
+        setting: "Security scanners",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -335,13 +352,19 @@ export function ScannersSettingsPanel(props: Props) {
       setPickerSlot(undefined);
       await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) {
-        if (created) recordUnresolved(client, candidate.id);
-        setSaveError(catchNotice(err, C.saveError));
-        if (created) {
-          void reload().catch(() => undefined);
-        }
+      if (isCurrent() && created) {
+        recordUnresolved(client, candidate.id);
+        void reload().catch(() => undefined);
       }
+      const notice = catchNotice(err, C.saveError);
+      reportSettingsWriteError({
+        setting: "Security scanner selection",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -357,9 +380,17 @@ export function ScannersSettingsPanel(props: Props) {
       await client.deleteScanner(id);
       clearUnresolved(client, id);
       if (!isCurrent()) return;
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setSaveError(catchNotice(err, C.deleteError));
+      const notice = catchNotice(err, C.deleteError);
+      reportSettingsWriteError({
+        setting: "Security scanner removal",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setSaveError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
@@ -435,7 +466,15 @@ export function ScannersSettingsPanel(props: Props) {
       setCommandText("");
       await reload().catch(() => undefined);
     } catch (err) {
-      if (isCurrent()) setAddError(catchNotice(err, C.createError));
+      const notice = catchNotice(err, C.createError);
+      reportSettingsWriteError({
+        setting: "Custom security scanner",
+        message: notice.message,
+        error: err,
+        isVisible: isCurrent,
+        cancelled: props.client !== client,
+        showInline: () => setAddError(notice),
+      });
     } finally {
       if (isCurrent()) setSaving(false);
     }
