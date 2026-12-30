@@ -129,7 +129,7 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
 	err = s.refuseUnreadableResult(ctx, jobID, err)
-	return out, err
+	return out, s.translateCheckpointError(ctx, jobID, err)
 }
 
 // refuseUnreadableResult says what is left of a result whose saved copy is gone.

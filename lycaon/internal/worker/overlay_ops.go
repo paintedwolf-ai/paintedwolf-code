@@ -17,8 +17,13 @@ import (
 )
 
 // PromoteOverlay lands an overlay's changes.
-func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
+func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
+	return out, s.translateCheckpointError(ctx, overlayID, err)
+}
+
+func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
