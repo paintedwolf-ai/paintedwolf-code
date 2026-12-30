@@ -60,5 +60,33 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 			t.Fatalf("%s must be reachable when command mutation is held", form)
 		}
 	}
+}
 
+func TestValidateDeclarationsRejectsNegativeWritesOperand(t *testing.T) {
+	makeCatalog := func(writesOperand *int) LanguageCatalog {
+		return LanguageCatalog{
+			Commands: []CommandSpecification{{
+				Name: "sample",
+				Effects: []CommandEffectRequirement{{
+					Mode:    "mutate",
+					Classes: []CommandEffectClass{CommandMutation},
+				}},
+				OperationModes: []OperationMode{{
+					Mode:          "create",
+					WritesOperand: writesOperand,
+				}},
+			}},
+		}
+	}
+	if err := makeCatalog(nil).ValidateDeclarations(); err != nil {
+		t.Fatalf("optional absent writes_operand refused: %v", err)
+	}
+	zero := 0
+	if err := makeCatalog(&zero).ValidateDeclarations(); err != nil {
+		t.Fatalf("writes_operand 0 refused: %v", err)
+	}
+	negative := -1
+	if err := makeCatalog(&negative).ValidateDeclarations(); err == nil {
+		t.Fatal("negative writes_operand accepted")
+	}
 }

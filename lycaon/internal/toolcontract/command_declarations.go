@@ -344,6 +344,9 @@ func (c CommandSpecification) validateDeclarations() error {
 			if len(mode.When) == 0 {
 				defaults++
 			}
+			if mode.WritesOperand != nil && *mode.WritesOperand < 0 {
+				return fmt.Errorf("command %q operation mode %q declares negative writes_operand %d", c.Name, mode.Mode, *mode.WritesOperand)
+			}
 		}
 		if defaults != 1 {
 			return fmt.Errorf("command %q declares %d unconditional operation modes; want exactly one", c.Name, defaults)
