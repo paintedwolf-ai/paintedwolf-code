@@ -117,6 +117,7 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		return "", err
 	}
 	s.indexMod = entry.mode
+	s.indexOID = entry.oid
 	switch {
 	case file.IsNew && entry.oid != "":
 		return "already exists in index", nil
@@ -136,6 +137,17 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 			return "", err
 		}
 		return "", &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": observed, "path": rel}}
+	}
+	if (file.IsRename || file.IsCopy) && s.newRel != "" && s.newRel != rel {
+		targetEntry, err := r.indexEntry(s.newRel)
+		if err != nil {
+			return "", err
+		}
+		s.targetIndexMod = targetEntry.mode
+		s.targetIndexOID = targetEntry.oid
+		if targetEntry.oid != "" {
+			return "already exists in index", nil
+		}
 	}
 	if r.cached {
 		s.before = content
@@ -250,16 +262,68 @@ func (r *applyRun) merge(s *applySection) (bool, error) {
 	return true, nil
 }
 
+// expectedIndex returns the captured index state for every path a section reads
+// or targets (including rename/copy destinations).
+func (r *applyRun) expectedIndex(sections []*applySection) map[string]trackedEntry {
+	expected := make(map[string]trackedEntry, len(sections))
+	for _, s := range sections {
+		if s.file.IsNew {
+			if s.newRel != "" {
+				expected[s.newRel] = trackedEntry{path: s.newRel, mode: s.indexMod, oid: s.indexOID}
+			}
+			continue
+		}
+		if s.oldRel != "" {
+			expected[s.oldRel] = trackedEntry{path: s.oldRel, mode: s.indexMod, oid: s.indexOID}
+		}
+		if (s.file.IsRename || s.file.IsCopy) && s.newRel != "" && s.newRel != s.oldRel {
+			expected[s.newRel] = trackedEntry{path: s.newRel, mode: s.targetIndexMod, oid: s.targetIndexOID}
+		}
+	}
+	return expected
+}
+
+func (r *applyRun) checkExpectedIndex(expected map[string]trackedEntry) (string, error) {
+	for path, want := range expected {
+		got, err := r.indexEntry(path)
+		if err != nil {
+			return "", err
+		}
+		if got.oid != want.oid || got.mode != want.mode {
+			return path, nil
+		}
+	}
+	return "", nil
+}
+
 // publish lands the work tree through the shared patch publication, then
 // makes the index changes in one reviewed Git operation.
 func (r *applyRun) publish(sections []*applySection) error {
+	var expected map[string]trackedEntry
+	if r.cached || r.index {
+		expected = r.expectedIndex(sections)
+		if changedPath, err := r.checkExpectedIndex(expected); err != nil {
+			return err
+		} else if changedPath != "" {
+			writeLine(r.stderr, "error: "+changedPath+": index changed while applying patch")
+			r.status = 1
+			return nil
+		}
+	}
 	if !r.cached {
+		publishTC := r.tc
+		if r.index {
+			publishTC = (&fileMutation{ctx: r.ctx, p: r.p, tc: r.tc, repo: r.repo}).reviewContext(expected, nil)
+		}
 		for _, s := range sections {
-			effect, err := r.p.filesystem.PublishPatchTarget(r.ctx, r.tc, s.target, s.change)
+			effect, err := r.p.filesystem.PublishPatchTarget(r.ctx, publishTC, s.target, s.change)
 			if effect.Wrote || effect.Removed {
 				r.effects++
 			}
 			if err != nil {
+				if r.index && r.effects > 0 {
+					writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+				}
 				return err
 			}
 			if has(r.p.Argv, "-v") && s.stages == nil {
@@ -268,7 +332,7 @@ func (r *applyRun) publish(sections []*applySection) error {
 		}
 	}
 	if r.cached || r.index {
-		if err := r.stage(sections); err != nil {
+		if err := r.stage(sections, expected); err != nil {
 			return err
 		}
 	}
@@ -283,8 +347,8 @@ func (r *applyRun) publish(sections []*applySection) error {
 
 // stage records the sections' results in the index: new content at stage 0,
 // removals, and a conflict's three stages. Its review and session staging
-// follow git add.
-func (r *applyRun) stage(sections []*applySection) error {
+// follow git add, verifying captured index entries across review.
+func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEntry) error {
 	var entries []git.IndexEntry
 	for _, s := range sections {
 		if s.change.RemoveOld && s.oldRel != "" {
@@ -303,11 +367,16 @@ func (r *applyRun) stage(sections []*applySection) error {
 		paths[i] = entry.Path
 	}
 	tc := withRepoRoot(r.tc, r.repo.Root)
-	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, tc, git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
+	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
+	worktreeWritten := !r.cached && r.effects > 0
+	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
 	if result.Attempted {
 		r.effects++
 	}
 	if err != nil {
+		if worktreeWritten {
+			writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+		}
 		return err
 	}
 	if result.Status == git.OperationFailed {

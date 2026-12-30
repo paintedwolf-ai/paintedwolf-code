@@ -39,8 +39,11 @@ type applySection struct {
 	before           []byte
 	change           mutation.PatchResult
 	// stages records a three-way conflict: base, ours and theirs.
-	stages   *[3][]byte
-	indexMod string
+	stages         *[3][]byte
+	indexMod       string
+	indexOID       string
+	targetIndexMod string
+	targetIndexOID string
 }
 
 // applyRun is one git apply invocation.

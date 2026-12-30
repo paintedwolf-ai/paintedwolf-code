@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -448,4 +450,160 @@ func TestSettleProjectsCancellationAsInterrupted(t *testing.T) {
 			t.Fatalf("%v: result = %+v", err, result)
 		}
 	}
+}
+
+func stageIndexBlob(t *testing.T, ctx context.Context, root, path, content string) {
+	t.Helper()
+	out, code, err := gitexec.Run(ctx, root, []string{"hash-object", "-w", "--stdin"}, gitexec.Opts{Input: []byte(content)})
+	testutil.FailErr(t, "hash-object", err)
+	if code != 0 {
+		t.Fatalf("hash-object code=%d out=%s", code, out)
+	}
+	oid := strings.TrimSpace(string(out))
+	out, code, err = gitexec.Run(ctx, root, []string{"update-index", "--add", "--cacheinfo", "100644," + oid + "," + path}, gitexec.Opts{})
+	testutil.FailErr(t, "update-index", err)
+	if code != 0 {
+		t.Fatalf("update-index code=%d out=%s", code, out)
+	}
+}
+
+func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
+	t.Run("before_files_written", func(t *testing.T) {
+		h := newApplyHarness(t)
+		testutil.FailErr(t, "seed c.txt", os.WriteFile(filepath.Join(h.root, "c.txt"), []byte("base\n"), 0o644))
+		cmd := exec.CommandContext(t.Context(), "git", "add", "c.txt")
+		cmd.Dir = h.root
+		testutil.FailErr(t, "git add c.txt", cmd.Run())
+
+		patch := "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-base\n+patched\n"
+		// Stage concurrently during worktree file review (before the file is written).
+		raced := false
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			if !raced {
+				raced = true
+				stageIndexBlob(t, ctx, h.root, "c.txt", "concurrently staged before write\n")
+			}
+			return nil
+		}
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		reject := toolrejection.AsToolReject(r.err)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
+			t.Fatalf("want repository_changed_during_review refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		}
+		if got := h.read("c.txt"); got != "base\n" {
+			t.Fatalf("worktree file modified despite pre-write index conflict: got %q, want %q", got, "base\n")
+		}
+		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":c.txt"}, gitexec.Opts{})
+		testutil.FailErr(t, "git show :c.txt", err)
+		if code != 0 || string(out) != "concurrently staged before write\n" {
+			t.Fatalf("concurrently staged index entry lost: code=%d content=%q", code, string(out))
+		}
+	})
+
+	t.Run("during_index_review", func(t *testing.T) {
+		h := newApplyHarness(t)
+		testutil.FailErr(t, "seed d.txt", os.WriteFile(filepath.Join(h.root, "d.txt"), []byte("base\n"), 0o644))
+		cmd := exec.CommandContext(t.Context(), "git", "add", "d.txt")
+		cmd.Dir = h.root
+		testutil.FailErr(t, "git add d.txt", cmd.Run())
+
+		patch := "diff --git a/d.txt b/d.txt\n--- a/d.txt\n+++ b/d.txt\n@@ -1 +1 @@\n-base\n+patched\n"
+		// Let the first review (worktree file) pass; stage concurrently during the second review (index stage).
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "d.txt", "concurrently staged during index review\n")
+			}
+			return nil
+		}
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		reject := toolrejection.AsToolReject(r.err)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
+			t.Fatalf("want repository_changed_during_review refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		}
+		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr %q does not state that working tree files were written while the index was not updated", r.stderr)
+		}
+		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":d.txt"}, gitexec.Opts{})
+		testutil.FailErr(t, "git show :d.txt", err)
+		if code != 0 || string(out) != "concurrently staged during index review\n" {
+			t.Fatalf("concurrently staged index entry lost: code=%d content=%q", code, string(out))
+		}
+	})
+
+	t.Run("rename_target_staged_concurrently", func(t *testing.T) {
+		h := newApplyHarness(t)
+		testutil.FailErr(t, "seed old.txt", os.WriteFile(filepath.Join(h.root, "old.txt"), []byte("base\n"), 0o644))
+		cmd := exec.CommandContext(t.Context(), "git", "add", "old.txt")
+		cmd.Dir = h.root
+		testutil.FailErr(t, "git add old.txt", cmd.Run())
+
+		patch := "diff --git a/old.txt b/renamed.txt\nsimilarity index 100%\nrename from old.txt\nrename to renamed.txt\n"
+		raced := false
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			if !raced {
+				raced = true
+				stageIndexBlob(t, ctx, h.root, "renamed.txt", "concurrently staged target\n")
+			}
+			return nil
+		}
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		reject := toolrejection.AsToolReject(r.err)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
+			t.Fatalf("want repository_changed_during_review refusal for rename target, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		}
+		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":renamed.txt"}, gitexec.Opts{})
+		testutil.FailErr(t, "git show :renamed.txt", err)
+		if code != 0 || string(out) != "concurrently staged target\n" {
+			t.Fatalf("concurrently staged rename target lost: code=%d content=%q", code, string(out))
+		}
+	})
+
+	t.Run("second_file_staged_during_review", func(t *testing.T) {
+		h := newApplyHarness(t)
+		testutil.FailErr(t, "seed f1.txt", os.WriteFile(filepath.Join(h.root, "f1.txt"), []byte("one\n"), 0o644))
+		testutil.FailErr(t, "seed f2.txt", os.WriteFile(filepath.Join(h.root, "f2.txt"), []byte("two\n"), 0o644))
+		cmd := exec.CommandContext(t.Context(), "git", "add", "f1.txt", "f2.txt")
+		cmd.Dir = h.root
+		testutil.FailErr(t, "git add f1.txt f2.txt", cmd.Run())
+
+		patch := "diff --git a/f1.txt b/f1.txt\n--- a/f1.txt\n+++ b/f1.txt\n@@ -1 +1 @@\n-one\n+ONE\n" +
+			"diff --git a/f2.txt b/f2.txt\n--- a/f2.txt\n+++ b/f2.txt\n@@ -1 +1 @@\n-two\n+TWO\n"
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "f2.txt", "concurrently staged second file\n")
+			}
+			return nil
+		}
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		reject := toolrejection.AsToolReject(r.err)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
+			t.Fatalf("want repository_changed_during_review refusal on second file, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		}
+		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr %q does not state that working tree files were written while the index was not updated", r.stderr)
+		}
+		if got := h.read("f1.txt"); got != "ONE\n" {
+			t.Fatalf("first file f1.txt = %q, want %q", got, "ONE\n")
+		}
+		if got := h.read("f2.txt"); got != "two\n" {
+			t.Fatalf("second file f2.txt = %q, want %q", got, "two\n")
+		}
+		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":f2.txt"}, gitexec.Opts{})
+		testutil.FailErr(t, "git show :f2.txt", err)
+		if code != 0 || string(out) != "concurrently staged second file\n" {
+			t.Fatalf("concurrently staged f2.txt lost: code=%d content=%q", code, string(out))
+		}
+	})
 }
