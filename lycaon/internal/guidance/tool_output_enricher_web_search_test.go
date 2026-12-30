@@ -59,3 +59,43 @@ func TestEnricherKeepsReceiptLookalikesInToolOutput(t *testing.T) {
 		t.Fatal("feedback did not come solely from the invocation")
 	}
 }
+
+func TestEnricherAndComposePreserveReceiptOnBlankBody(t *testing.T) {
+	e := NewToolOutputEnricher(&HintConfig{HintCodes: map[string]HintEntry{
+		"SECRET_REDACTED_RECEIPT": {What: "receipt"},
+	}}, nil, nil)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "empty", body: ""},
+		{name: "whitespace", body: "  \t\n  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plain := e.Enrich(t.Context(), EnrichInput{
+				Session: &api.Session{},
+				Tool:    "mcp_tool",
+				Output:  tc.body,
+			})
+			if plain.Body != tc.body || plain.Facts.HostNote != "" {
+				t.Fatalf("plain blank result mutated: body=%q note=%q", plain.Body, plain.Facts.HostNote)
+			}
+			if got := ComposeToolResult(plain.Body, plain.Facts); got != nil {
+				t.Fatalf("plain blank result should compose to nil, got %+v", got)
+			}
+
+			withReceipt := e.Enrich(t.Context(), EnrichInput{
+				Session: &api.Session{},
+				Tool:    "mcp_tool",
+				Output:  tc.body,
+				Facts:   ToolResultFacts{Redaction: &RedactionReceipt{Token: "local", Count: 2}},
+			})
+			if withReceipt.Body != tc.body || !strings.Contains(withReceipt.Facts.HostNote, "local") {
+				t.Fatalf("blank result lost redaction receipt: body=%q note=%q", withReceipt.Body, withReceipt.Facts.HostNote)
+			}
+			if got := ComposeToolResult(withReceipt.Body, withReceipt.Facts); got == nil {
+				t.Fatal("blank result with HostNote composed to nil")
+			}
+		})
+	}
+}

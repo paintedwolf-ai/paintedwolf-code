@@ -242,7 +242,6 @@ func recordSecretReceipt(ctx context.Context, out *tools.ToolInvocationOut) {
 	}
 }
 
-
 func intArg(args map[string]any, key string) int {
 	switch v := args[key].(type) {
 	case float64:

@@ -10,19 +10,19 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/naming"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
+	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
-	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
-	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 )
 
 type Tools struct {

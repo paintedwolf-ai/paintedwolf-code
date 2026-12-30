@@ -323,7 +323,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	testutil.FailErr(t, "near-cap committed wire cap", loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit, banner))
+	testutil.FailErr(t, "near-cap committed wire cap", enforceCommittedToolWireCap(loopFit.Batch.deliveryLimit(t.Context(), sess, "command"), &msgFit, banner))
 	if gotBytes := toolWireProjectionBytes(msgFit); gotBytes > 512 {
 		t.Fatalf("near-cap projected wire bytes = %d exceeds 512", gotBytes)
 	}
@@ -362,7 +362,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	testutil.FailErr(t, "mid-cap bounded refusal", loopMid.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgMid, banner))
+	testutil.FailErr(t, "mid-cap bounded refusal", enforceCommittedToolWireCap(loopMid.Batch.deliveryLimit(t.Context(), sess, "command"), &msgMid, banner))
 	if gotBytes := toolWireProjectionBytes(msgMid); gotBytes > 140 {
 		t.Fatalf("mid-cap bounded refusal wire bytes = %d exceeds 140", gotBytes)
 	}
@@ -387,7 +387,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	if err := loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny, banner); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
+	if err := enforceCommittedToolWireCap(loopTiny.Batch.deliveryLimit(t.Context(), sess, "command"), &msgTiny, banner); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
 		t.Fatalf("impossible cap expected explicit %s error, got %v", policycode.ToolResultTooLarge, err)
 	}
 }
@@ -427,7 +427,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 	metaOverhead := toolWireProjectionBytes(msgPreFit) - len(msgPreFit.Content)
 	fitCap := metaOverhead + len("[truncated] Code: "+policycode.ToolResultTooLarge.String()) + 8
 	loopPreFit, _ := newFramingBoundaryPromptLoop(t, fitCap)
-	testutil.FailErr(t, "pre-rejected fit within cap", loopPreFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreFit, ""))
+	testutil.FailErr(t, "pre-rejected fit within cap", enforceCommittedToolWireCap(loopPreFit.Batch.deliveryLimit(t.Context(), sess, "command"), &msgPreFit, ""))
 	if gotBytes := toolWireProjectionBytes(msgPreFit); gotBytes > fitCap {
 		t.Fatalf("pre-rejected projected wire bytes = %d exceeds cap %d", gotBytes, fitCap)
 	}
@@ -442,7 +442,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 	msgPreOver := makePreRejected("pre-over", strings.Repeat("r", 300))
 	overCap := 120
 	loopPreOver, _ := newFramingBoundaryPromptLoop(t, overCap)
-	if err := loopPreOver.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreOver, ""); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
+	if err := enforceCommittedToolWireCap(loopPreOver.Batch.deliveryLimit(t.Context(), sess, "command"), &msgPreOver, ""); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
 		t.Fatalf("pre-rejected oversized metadata must fail closed with %s, got %v (wire=%d cap=%d)",
 			policycode.ToolResultTooLarge, err, toolWireProjectionBytes(msgPreOver), overCap)
 	}
@@ -504,7 +504,7 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		msg.Content = tagged
 		msg.ToolResult.Content = tagged
 		msg.EvidenceHandles = []string{"command#9999"}
-		testutil.FailErr(t, "finalize command result", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, tc.Name, &msg, run.facts.HostNote))
+		testutil.FailErr(t, "finalize command result", enforceCommittedToolWireCap(loop.Batch.deliveryLimit(t.Context(), sess, tc.Name), &msg, run.facts.HostNote))
 		gotBytes := toolWireProjectionBytes(msg)
 		if gotBytes > capBytes {
 			t.Fatalf("cap=%d projected wire bytes = %d exceeds cap", capBytes, gotBytes)
@@ -641,7 +641,7 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 				}
 				wireLimit := limit + toolWireProjectionBytes(msg) - len(input)
 				loop, _ := newFramingBoundaryPromptLoop(t, wireLimit)
-				testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, want[len(tc.want):]))
+				testutil.FailErr(t, "committed wire cap", enforceCommittedToolWireCap(loop.Batch.deliveryLimit(t.Context(), sess, "command"), &msg, want[len(tc.want):]))
 				if msg.Content != want || msg.ToolResult.Content != want || msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
 					t.Fatalf("message = %q, result = %q (%v), want completed %q", msg.Content, msg.ToolResult.Content, msg.ToolResult.Outcome, want)
 				}
@@ -674,7 +674,7 @@ func TestEnforceCommittedToolWireCapKeepsOnlyHostBanner(t *testing.T) {
 				Content:    tc.content,
 				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc", Content: tc.content, Outcome: api.ToolResultOutcomeCompleted},
 			}
-			testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, tc.banner))
+			testutil.FailErr(t, "committed wire cap", enforceCommittedToolWireCap(loop.Batch.deliveryLimit(t.Context(), sess, "command"), &msg, tc.banner))
 			if got := toolWireProjectionBytes(msg); got > 400 {
 				t.Fatalf("projected wire bytes = %d exceed 400", got)
 			}
@@ -784,6 +784,12 @@ func TestEvidencePublicationChecksStampedAndTransientWire(t *testing.T) {
 			raw.ToolResult.Content = raw.Content
 			transient := &raw
 			published := false
+			loop.Batch.Context.Deps.Limits = func(context.Context, *api.Session) settings.SessionLimits {
+				if published {
+					return settings.SessionLimits{MaxToolResultBytes: 1}
+				}
+				return settings.SessionLimits{MaxToolResultBytes: limit}
+			}
 			loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, body, _ string, check evidence.DeliveryCheck) (string, string, error) {
 				if mode == "stamped" {
 					body += strings.Repeat("a", limit)
@@ -797,6 +803,9 @@ func TestEvidencePublicationChecksStampedAndTransientWire(t *testing.T) {
 			view := toolPresentation{note: "\n\nhost feedback"}
 			testutil.FailErr(t, "project delivery", loop.Batch.enrichToolRow(t.Context(), sess.ID, sess, "read", nil, &row, &transient, true, view, nil))
 			if mode == "fits" {
+				if loop.Batch.deliveryLimit(t.Context(), sess, "read") != 1 {
+					t.Fatal("a later result did not see the changed limit")
+				}
 				if !published || row.Content != "[read#1]\nobserved"+view.note || transient == nil || transient.Content != "original"+view.note {
 					t.Fatal("fitting observation lost its evidence or feedback")
 				}

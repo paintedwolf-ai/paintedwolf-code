@@ -277,11 +277,10 @@ func (l *toolBatch) deliveryLimit(ctx context.Context, sess *api.Session, toolNa
 // reporting completed, and never exits silently over-cap: if valid fitting
 // cannot fit, it emits a bounded TOOL_RESULT_TOO_LARGE refusal (or propagates
 // an explicit delivery error when even the minimal refusal exceeds the cap).
-func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message, hostNote string) error {
-	if l == nil || stored == nil {
+func enforceCommittedToolWireCap(effectiveMaxBytes int, stored *api.Message, hostNote string) error {
+	if stored == nil {
 		return nil
 	}
-	effectiveMaxBytes := l.deliveryLimit(ctx, sess, toolName)
 	body := stored.Content
 	if stored.ToolResult != nil && stored.ToolResult.Content != "" {
 		body = stored.ToolResult.Content
@@ -365,10 +364,8 @@ func refuseOversizedRow(stored *api.Message, effectiveMaxBytes int) error {
 // enforceTransientToolWireCap ensures a secret-storage transient overlay never
 // resurrects raw bytes for a delivery-rejected row and strictly fits the
 // effective wire cap after handle enrichment, preserving durable redaction.
-func (l *toolBatch) enforceTransientToolWireCap(
-	ctx context.Context,
-	sess *api.Session,
-	toolName string,
+func enforceTransientToolWireCap(
+	limit int,
 	stored *api.Message,
 	transient **api.Message,
 	hostNote string,
@@ -381,7 +378,7 @@ func (l *toolBatch) enforceTransientToolWireCap(
 		return nil
 	}
 	candidate := transientMessageFromStored(*stored, *transient)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate, hostNote); err != nil {
+	if err := enforceCommittedToolWireCap(limit, &candidate, hostNote); err != nil {
 		*transient = nil
 		return err
 	}

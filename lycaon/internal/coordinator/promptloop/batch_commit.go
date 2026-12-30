@@ -71,12 +71,12 @@ func (l *toolBatch) enrichToolRow(
 	}
 	st.stateDeliveryCoverage(stored)
 	l.compactToolWireOnCommit(ctx, sess, toolName, stored, limit, view.note)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, view.note); err != nil {
+	if err := enforceCommittedToolWireCap(limit, stored, view.note); err != nil {
 		return err
 	}
 	if transient != nil && *transient != nil {
 		view.frame(*transient)
-		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, view.note); err != nil {
+		if err := enforceTransientToolWireCap(limit, stored, transient, view.note); err != nil {
 			return err
 		}
 	}
