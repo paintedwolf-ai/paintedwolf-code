@@ -239,6 +239,20 @@ findings:
 	if !strings.Contains(string(body), "# Agreed with the platform team on 2026-08-01.") {
 		t.Fatalf("withdrawing took a hand-written comment with it:\n%s", body)
 	}
+	catalog, err := LoadIgnoreCatalog([]string{root})
+	testutil.FailErr(t, "reload ignore catalog after withdrawal", err)
+	if len(catalog.Invalid) != 0 {
+		t.Fatalf("reloaded catalog has invalid entries: %+v", catalog.Invalid)
+	}
+	var paths []string
+	for _, rule := range catalog.Rules {
+		if rule.Source == IgnoreSourceProject {
+			paths = append(paths, rule.Path)
+		}
+	}
+	if len(paths) != 1 || paths[0] != "vendor/**" {
+		t.Fatalf("reloaded project ignore paths = %v, want [vendor/**]", paths)
+	}
 }
 
 func TestRemoveIgnoreEntryReportsAnUnknownID(t *testing.T) {

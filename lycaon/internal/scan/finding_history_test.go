@@ -84,6 +84,16 @@ func TestFindingHistoryRecordsIntroductionsAndFixes(t *testing.T) {
 		t.Fatalf("introduced at or above high since t0 = %d, %v; want 1", n, err)
 	}
 
+	rootB := t.TempDir()
+	otherScan := authorityScan("scan-b-1", "assessment-b-1", rootB, "snapshot-b-1", "sast", api.ScanTargetPaths, nil)
+	testutil.FailErr(t, "insert rootB scan", store.Runs.Insert(t.Context(), otherScan, []string{"b.go"}, ""))
+	c := findingstest.Finding("rule-c", api.FindingLevelCritical, "c", "b.go", 3)
+	completedB := completeNextScan(t, store, c)
+	testutil.FailErr(t, "record rootB introduction", store.Findings.RecordFindingEvents(t.Context(), &completedB, []api.SecurityFinding{c}, nil, t0.Add(30*time.Second)))
+	if n, err := store.Findings.IntroducedSince(t.Context(), []string{root, rootB}, t0, api.FindingLevelHigh); err != nil || n != 2 {
+		t.Fatalf("introduced across distinct roots = %d, %v; want 2", n, err)
+	}
+
 	loaded, err := store.Reads.Get(t.Context(), completed.ID)
 	testutil.FailErr(t, "reload first scan", err)
 	if len(loaded.Findings) != 2 {
@@ -93,6 +103,12 @@ func TestFindingHistoryRecordsIntroductionsAndFixes(t *testing.T) {
 		if finding.History == nil || !finding.History.IntroducedAt.Equal(t0) || finding.History.IntroducedScanID != completed.ID {
 			t.Fatalf("finding %s history = %+v, want introduced at t0 by the first scan", finding.RuleID, finding.History)
 		}
+	}
+
+	_, err = store.DB().ExecContext(t.Context(), `UPDATE scan_finding_events SET finding_json = '{corrupt' WHERE canonical_path = ?`, rootB)
+	testutil.FailErr(t, "corrupt rootB event json", err)
+	if _, err := store.Findings.IntroducedSince(t.Context(), []string{root, rootB}, t0, api.FindingLevelHigh); err == nil {
+		t.Fatal("IntroducedSince silently ignored corrupt finding_json row")
 	}
 }
 
@@ -129,13 +145,24 @@ func TestFindingHistoryReintroductionAfterAFixIsANewIntroduction(t *testing.T) {
 	fixedScan := completed
 	fixedScan.SourceSnapshotID = "snapshot-2"
 	testutil.FailErr(t, "fix", store.Findings.RecordFindingEvents(t.Context(), &fixedScan, nil, []api.SecurityFinding{a}, t0.Add(time.Minute)))
+	reintroAt := t0.Add(2 * time.Minute)
 	againScan := completed
 	againScan.SourceSnapshotID = "snapshot-3"
-	testutil.FailErr(t, "reintroduce", store.Findings.RecordFindingEvents(t.Context(), &againScan, []api.SecurityFinding{a}, nil, t0.Add(2*time.Minute)))
+	testutil.FailErr(t, "reintroduce", store.Findings.RecordFindingEvents(t.Context(), &againScan, []api.SecurityFinding{a}, nil, reintroAt))
 	open, err := store.Findings.OpenFindings(t.Context(), root, "sast")
 	testutil.FailErr(t, "open", err)
 	if len(open) != 1 {
 		t.Fatalf("open after reintroduction = %d, want 1", len(open))
+	}
+	if n, err := store.Findings.IntroducedSince(t.Context(), []string{root}, t0.Add(90*time.Second), api.FindingLevelHigh); err != nil || n != 1 {
+		t.Fatalf("introduced since fix = %d, %v; want 1 reintroduction event", n, err)
+	}
+	reloaded, err := store.Reads.Get(t.Context(), completed.ID)
+	testutil.FailErr(t, "reload after reintroduction", err)
+	if len(reloaded.Findings) != 1 || reloaded.Findings[0].History == nil ||
+		!reloaded.Findings[0].History.IntroducedAt.Equal(reintroAt) ||
+		reloaded.Findings[0].History.IntroducedSnapshotID != "snapshot-3" {
+		t.Fatalf("reintroduced finding history = %+v, want IntroducedAt=%v snapshot-3", reloaded.Findings, reintroAt)
 	}
 }
 

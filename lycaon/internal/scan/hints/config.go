@@ -39,7 +39,14 @@ func LoadBundled() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parse(data)
+	cfg, err := parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.DefaultHint == "" {
+		cfg.DefaultHint = DefaultUnmappedHintCode
+	}
+	return cfg, nil
 }
 
 // Load reads one host or project overlay.
@@ -65,9 +72,6 @@ func parse(data []byte) (*Config, error) {
 	}
 	if cfg.RuleHints == nil {
 		cfg.RuleHints = map[string]string{}
-	}
-	if cfg.DefaultHint == "" {
-		cfg.DefaultHint = DefaultUnmappedHintCode
 	}
 	return &cfg, nil
 }
@@ -133,6 +137,9 @@ func LoadMergedForRoots(deviceConfigDir string, rootPaths []string) (*Config, er
 		if err != nil {
 			return nil, err
 		}
+	}
+	if merged.DefaultHint == "" {
+		merged.DefaultHint = DefaultUnmappedHintCode
 	}
 	return merged, nil
 }
