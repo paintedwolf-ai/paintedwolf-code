@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { Message } from "../src/api/types.ts";
+import type { Message } from "../../src/api/types.ts";
 import {
   activateProject,
   apiCreateProjectWithRoot,
@@ -16,14 +16,14 @@ import {
   settledChatSessionId,
   transcriptMessages,
   webE2e,
-} from "./helpers.ts";
-import { startTranscriptScrollTrace, stopTranscriptScrollTrace, transcriptScrollSample } from "./fixtures/transcript-scroll-trace.ts";
-import { settleFrames, settleTranscriptLayout } from "./fixtures/settle.ts";
+} from "../helpers.ts";
+import { startTranscriptScrollTrace, stopTranscriptScrollTrace, transcriptScrollSample } from "../fixtures/transcript-scroll-trace.ts";
+import { settleFrames, settleTranscriptLayout } from "../fixtures/settle.ts";
 import {
   forwardScrollReversal,
   type TranscriptScrollSample,
   type TranscriptScrollState,
-} from "./fixtures/transcript-scroll-invariants.ts";
+} from "../fixtures/transcript-scroll-invariants.ts";
 
 const SESSION_LEN = 500;
 const MAX_MOUNTED_TRANSCRIPT_ROWS = 80;

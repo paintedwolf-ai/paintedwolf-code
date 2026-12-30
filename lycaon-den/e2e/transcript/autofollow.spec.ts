@@ -6,8 +6,8 @@ import {
   modelIndependentWebE2e,
   settledChatSessionId,
   transcriptMessages,
-} from "./helpers.ts";
-import { directInputSettled, settleTranscriptLayout } from "./fixtures/settle.ts";
+} from "../helpers.ts";
+import { directInputSettled, settleTranscriptLayout } from "../fixtures/settle.ts";
 
 async function tailDistance(page: Page) {
   return liveChatStage(page).locator(".den-chat-stream").evaluate((stream) => {

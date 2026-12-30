@@ -7,11 +7,11 @@ import {
   modelIndependentWebE2e,
   settledChatSessionId,
   transcriptMessages,
-} from "./helpers.ts";
+} from "../helpers.ts";
 import {
   assertWheelObservationSettled,
   observeWheelSettlement,
-} from "./fixtures/transcript-scroll-invariants.ts";
+} from "../fixtures/transcript-scroll-invariants.ts";
 
 
 const SCROLLER = ".den-chat-stream";
@@ -239,9 +239,9 @@ modelIndependentWebE2e("PDF chips predict visible geometry and preserve cold-cac
     const geometry = await row.evaluate(async (element, message) => {
       const column = element.closest<HTMLElement>(".den-chat-stream-inner")!;
       const path = "/src/chat/transcript/layout/transcript-row-content-estimate.ts";
-      const estimates = await import(/* @vite-ignore */ path) as typeof import("../src/chat/transcript/layout/transcript-row-content-estimate.ts");
+      const estimates = await import(/* @vite-ignore */ path) as typeof import("../../src/chat/transcript/layout/transcript-row-content-estimate.ts");
       const spacingPath = "/src/chat/transcript/layout/transcript-spacing.ts";
-      const spacing = await import(/* @vite-ignore */ spacingPath) as typeof import("../src/chat/transcript/layout/transcript-spacing.ts");
+      const spacing = await import(/* @vite-ignore */ spacingPath) as typeof import("../../src/chat/transcript/layout/transcript-spacing.ts");
       const metrics = {
         widthPx: column.getBoundingClientRect().width,
         remPx: parseFloat(getComputedStyle(document.documentElement).fontSize),

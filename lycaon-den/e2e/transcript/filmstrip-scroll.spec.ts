@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
-import { buildTestFilmstripZip } from "../src/chat/visual/filmstrip-zip.fixture.ts";
-import { FILMSTRIP_MIME } from "../src/chat/visual/filmstrip-zip.ts";
-import { scrollSettled } from "./fixtures/settle.ts";
+import { buildTestFilmstripZip } from "../../src/chat/visual/filmstrip-zip.fixture.ts";
+import { FILMSTRIP_MIME } from "../../src/chat/visual/filmstrip-zip.ts";
+import { scrollSettled } from "../fixtures/settle.ts";
 import {
   apiSeedSessionTranscript,
   bootstrapChatSession,
@@ -9,7 +9,7 @@ import {
   modelIndependentWebE2e,
   settledChatSessionId,
   transcriptMessages,
-} from "./helpers.ts";
+} from "../helpers.ts";
 
 modelIndependentWebE2e("filmstrip thumbnails pass vertical scrolling through to chat", async ({ page, request }) => {
   await bootstrapChatSession(page, request);
@@ -85,7 +85,7 @@ modelIndependentWebE2e("filmstrip thumbnails pass vertical scrolling through to 
     const pastThreshold = await stream.evaluate(async (el: HTMLElement) => {
       const moduleUrl = "/src/chat/stream/stream-scroll.ts";
       const { streamTailOffset, STREAM_SCROLL_BOTTOM_THRESHOLD_PX } = await import(/* @vite-ignore */ moduleUrl) as
-        typeof import("../src/chat/stream/stream-scroll.ts");
+        typeof import("../../src/chat/stream/stream-scroll.ts");
       return streamTailOffset(el) - el.scrollTop > STREAM_SCROLL_BOTTOM_THRESHOLD_PX;
     });
     if (!pastThreshold) await page.mouse.wheel(0, -200);

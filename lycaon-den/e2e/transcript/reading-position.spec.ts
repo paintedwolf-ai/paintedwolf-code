@@ -8,7 +8,7 @@ import {
   openSessionRow,
   settledChatSessionId,
   transcriptMessages,
-} from "./helpers.ts";
+} from "../helpers.ts";
 
 const SCROLLER = ".den-chat-stream";
 

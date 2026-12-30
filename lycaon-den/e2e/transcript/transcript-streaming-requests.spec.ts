@@ -5,8 +5,8 @@ import {
   settledChatSessionId,
   transcriptMessages,
   webE2e,
-} from "./helpers.ts";
-import { settleTranscriptLayout } from "./fixtures/settle.ts";
+} from "../helpers.ts";
+import { settleTranscriptLayout } from "../fixtures/settle.ts";
 
 const SOURCE_VIEW_READ = /\/v1\/projects\/[^/]+\/source\/views\/[^/?]+(\?|$)/;
 
