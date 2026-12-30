@@ -184,11 +184,11 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		source = frozenSource
 	}
 	if err := refuseIgnored(); err != nil {
-		return err
+		return result, err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
-		return err
+		return result, err
 	}
 	defer finish()
 	args := []string{"--literal-pathspecs", "restore"}
