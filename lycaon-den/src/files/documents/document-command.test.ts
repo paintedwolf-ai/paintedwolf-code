@@ -72,4 +72,40 @@ describe("durable editor commands", () => {
     expect(await outbox.read(host.wire.id)).toEqual([]);
   });
 
+  it("stops replaying queued commands between commands when stopped while letting an in-flight command finish", async () => {
+    const outbox = memoryDocumentOutbox();
+    const fixture = new DocumentFixture();
+    const document = fixture.snapshot();
+    const first = {
+      ...documentCommand(document, {
+        action: "save",
+        request: { client_id: clientIdentity(), operation_id: "op-1", expected_revision: 2 },
+      }),
+      createdAt: "2026-01-01T00:00:01Z",
+    };
+    const second = {
+      ...documentCommand(document, {
+        action: "save",
+        request: { client_id: clientIdentity(), operation_id: "op-2", expected_revision: 3 },
+      }),
+      createdAt: "2026-01-01T00:00:02Z",
+    };
+    await outbox.put(first);
+    await outbox.put(second);
+
+    let stop = false;
+    const savedFirst = { ...document, revision: 3 };
+    const save = vi.fn(async () => {
+      stop = true;
+      return savedFirst;
+    });
+    const client = stubClient({ saveEditorDocument: save });
+
+    const resumed = await resumeDocumentCommands(client, document, outbox, undefined, undefined, () => stop);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(resumed.document).toEqual(savedFirst);
+    const remaining = await outbox.read(document.id);
+    expect(remaining.map((r) => (r.kind === "command" ? r.operationId : ""))).toEqual(["op-2"]);
+  });
+
 });

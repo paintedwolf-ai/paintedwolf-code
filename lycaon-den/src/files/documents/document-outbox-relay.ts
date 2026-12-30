@@ -73,7 +73,7 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       let document = await client.createEditorDocumentSnapshot(projectId, item.documentId, { client_id: clientIdentity() });
       if (relinquished()) return;
       attempt.revision = Math.max(attempt.revision ?? 0, document.revision);
-      document = (await resumeDocumentCommands(client, document, outbox, records, () => readReservedRecovery(outbox, item.documentId, reservation))).document;
+      document = (await resumeDocumentCommands(client, document, outbox, records, () => readReservedRecovery(outbox, item.documentId, reservation), relinquished)).document;
       if (relinquished()) return;
       if (isResident) { state.delete(item.documentId); continue; }
       for (const command of pending) {
