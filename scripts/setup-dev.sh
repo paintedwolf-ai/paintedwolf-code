@@ -11,6 +11,14 @@ fi
 
 verify_patched_dependencies() {
   local den_dir="$1"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "error: python3 is required to verify patched frontend dependencies." >&2
+    return 2
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    echo "error: git is required to verify patched frontend dependencies." >&2
+    return 2
+  fi
   python3 - "${den_dir}" <<'PY'
 import json
 import os
@@ -23,11 +31,20 @@ pkg_json = den_dir / "package.json"
 if not pkg_json.is_file():
     sys.exit(0)
 
-data = json.loads(pkg_json.read_text(encoding="utf-8"))
+try:
+    data = json.loads(pkg_json.read_text(encoding="utf-8"))
+except (OSError, ValueError) as exc:
+    print(f"error: could not read {pkg_json} to verify patched frontend dependencies: {exc}", file=sys.stderr)
+    sys.exit(2)
+
 patched = data.get("patchedDependencies") or {}
-if not isinstance(patched, dict) or not patched:
+if not isinstance(patched, dict):
+    print(f"error: patchedDependencies in {pkg_json} is not an object.", file=sys.stderr)
+    sys.exit(2)
+if not patched:
     sys.exit(0)
 
+ceiling = str((den_dir / "node_modules").resolve())
 mismatched = []
 for spec, patch_rel in patched.items():
     pkg_name = spec.rsplit("@", 1)[0] if "@" in spec[1:] else spec
@@ -41,14 +58,20 @@ for spec, patch_rel in patched.items():
         for k, v in os.environ.items()
         if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
     }
-    env["GIT_CEILING_DIRECTORIES"] = str(den_dir / "node_modules")
-    result = subprocess.run(
-        ["git", "apply", "--reverse", "--check", str(patch_path)],
-        cwd=pkg_dir,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    env["GIT_CEILING_DIRECTORIES"] = ceiling
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    try:
+        result = subprocess.run(
+            ["git", "apply", "--reverse", "--check", str(patch_path)],
+            cwd=pkg_dir,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        print(f"error: failed to run git apply for {spec}: {exc}", file=sys.stderr)
+        sys.exit(2)
     if result.returncode != 0:
         mismatched.append(spec)
 
@@ -61,23 +84,30 @@ PY
 install_frontend_dependencies() {
   local den_dir="${ROOT}/lycaon-den"
   (cd "${den_dir}" && bun install --frozen-lockfile)
-  local mismatched=""
-  if mismatched="$(verify_patched_dependencies "${den_dir}")"; then
+  local mismatched="" check_rc=0
+  mismatched="$(verify_patched_dependencies "${den_dir}")" || check_rc=$?
+  if (( check_rc == 0 )); then
     return 0
   fi
-  local isolated_cache
-  isolated_cache="$(mktemp -d "${TMPDIR:-/tmp}/pw-bun-cache.XXXXXX")"
-  rm -rf "${den_dir}/node_modules"
-  local rc=0
-  (cd "${den_dir}" && BUN_INSTALL_CACHE_DIR="${isolated_cache}" bun install --frozen-lockfile) || rc=$?
-  rm -rf "${isolated_cache}"
-  if (( rc != 0 )); then
-    return "${rc}"
+  if (( check_rc != 1 )); then
+    return "${check_rc}"
   fi
-  if ! mismatched="$(verify_patched_dependencies "${den_dir}")"; then
+  (
+    isolated_cache="$(mktemp -d "${den_dir}/.bun-isolated-cache.XXXXXX")"
+    trap 'rm -rf "${isolated_cache}"' EXIT INT TERM
+    rm -rf "${den_dir}/node_modules"
+    (cd "${den_dir}" && BUN_INSTALL_CACHE_DIR="${isolated_cache}" bun install --frozen-lockfile)
+  )
+  check_rc=0
+  mismatched="$(verify_patched_dependencies "${den_dir}")" || check_rc=$?
+  if (( check_rc == 0 )); then
+    return 0
+  fi
+  if (( check_rc == 1 )); then
     echo "error: installed patched dependencies still do not match their patch files after an isolated reinstall (${mismatched})." >&2
     return 1
   fi
+  return "${check_rc}"
 }
 
 if [[ $# -gt 0 ]]; then
