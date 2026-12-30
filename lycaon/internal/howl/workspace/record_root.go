@@ -25,7 +25,7 @@ func (d *Directory) HoldRoot(ctx context.Context, key string) (recordcommits.Hel
 		return nil, err
 	}
 	path := filepath.Join(d.dir, key+".sqlite")
-	release, err := d.acquireReader(ctx, key)
+	release, err := claimWrite(ctx, path)
 	if err != nil {
 		unpin()
 		if errors.Is(err, ErrBusy) {
@@ -39,7 +39,7 @@ func (d *Directory) HoldRoot(ctx context.Context, key string) (recordcommits.Hel
 		err = d.observeImage(key, info)
 	}
 	if err == nil {
-		err = privateSidecars(path, false)
+		_, err = sidecars(path)
 	}
 	if err != nil {
 		held.Release()

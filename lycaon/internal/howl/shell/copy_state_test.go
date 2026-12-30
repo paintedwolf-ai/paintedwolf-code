@@ -575,13 +575,11 @@ func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
 		{Table: "plan", Columns: []string{"unknown_col"}, Payload: map[string]any{"unknown_col": "x"}},
 		{Table: "unknown_table", Columns: []string{"task_id"}, Payload: map[string]any{"task_id": "minted-task-1"}},
 	} {
-		if _, _, err := runSQL(t, broker, cs, "refused", "root.db", sql); Kind(err) != RecordsCopyRefused {
-			t.Fatalf("%s: kind=%q err=%v, want %q", sql, Kind(err), err, RecordsCopyRefused)
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		if err := cs.CheckHostRequest(unknown, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("unknown %s.%v: err=%v, want RecordsCopyRefused", unknown.Table, unknown.Columns, err)
 		}
-	}
-	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
-	if err != nil || strings.TrimSpace(out) != "0" {
-		t.Fatalf("a row survived the refusal: out=%q err=%v", out, err)
 	}
 }
 

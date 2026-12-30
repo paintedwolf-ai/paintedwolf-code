@@ -111,8 +111,8 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if s.statements > MaxStatements {
 		return fail(BudgetExceeded, "statement count exceeded")
 	}
-	if s.store.unsettled != nil {
-		return classify(Uncertain, s.store.unsettled)
+	if err := s.store.usable(); err != nil {
+		return err
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err

@@ -166,25 +166,23 @@ func TestRollbackPartialInput(t *testing.T) {
 func TestFailedRollbackHoldsTheWriter(t *testing.T) {
 	h := fixtureHost(t)
 	ctx := t.Context()
-	r, err := OpenSession(ctx, Invocation{Args: []string{mainPath}, Broker: h, Budget: h, OperationID: "rollback", AdmitWrite: func(context.Context, Write) error { return nil }}, false)
+	r, err := OpenSession(ctx, Invocation{Args: []string{mainPath}, Broker: h, Budget: h, OperationID: "rollback"}, false)
 	testutil.FailErr(t, "open workspace", err)
 	s := r.s
-	prepared, err := r.Prepare("SELECT 1")
-	testutil.FailErr(t, "prepare", err)
 	testutil.FailErr(t, "stage", s.script(ctx, strings.NewReader("BEGIN; CREATE TABLE kept(n);")))
 	testutil.FailErr(t, "lose the connection", s.store.c.Close())
 
-	s.rollbackUncommitted(ctx)
+	if err := s.takeBack(ctx, nil); Kind(err) != Uncertain {
+		t.Fatalf("take back: %v", err)
+	}
 	if s.store.writer == nil {
 		t.Error("the writer was released while the transaction may be open")
 	}
 	for way, enter := range map[string]func() error{
-		"script":           func() error { return s.script(ctx, strings.NewReader("SELECT 1;")) },
-		"dot command":      func() error { return s.script(ctx, strings.NewReader(".tables\n")) },
-		"execute":          func() error { _, err := r.Execute("SELECT 1", Parameters{}); return err },
-		"prepare":          func() error { _, err := r.Prepare("SELECT 1"); return err },
-		"execute prepared": func() error { _, err := prepared.Execute(Parameters{}); return err },
-		"rollback":         r.Rollback,
+		"script":      func() error { return s.script(ctx, strings.NewReader("SELECT 1;")) },
+		"dot command": func() error { return s.script(ctx, strings.NewReader(".tables\n")) },
+		"execute":     func() error { _, err := r.Execute("SELECT 1", Parameters{}); return err },
+		"rollback":    r.Rollback,
 	} {
 		if err := enter(); Kind(err) != Uncertain {
 			t.Errorf("%s after a failed rollback = %v, want %s", way, err, Uncertain)

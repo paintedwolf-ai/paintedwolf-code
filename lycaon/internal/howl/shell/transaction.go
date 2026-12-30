@@ -68,7 +68,8 @@ func (s *session) settle(ctx context.Context, own bool, cause error) error {
 // takeBack ends the open transaction, the program's too, and returns the cause.
 func (s *session) takeBack(ctx context.Context, cause error) error {
 	if err := s.store.rollback(ctx); err != nil {
-		return errors.Join(cause, err)
+		s.store.unsettled = errors.Join(cause, err)
+		return s.store.usable()
 	}
 	s.forget()
 	return cause
