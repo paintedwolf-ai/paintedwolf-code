@@ -32,13 +32,14 @@ func linkedStorage(t *testing.T, f *repositoryFixture, count int) (string, []str
 }
 
 func TestLinkedStorageReportsPrivateChanges(t *testing.T) {
-	for _, delivery := range []string{"direct", "overflow", "reopen", "refused", "recursive"} {
+	for _, delivery := range []string{"direct", "overflow", "reopen", "refused", "recursive", "recursive refused"} {
 		t.Run(delivery, func(t *testing.T) {
 			f := newRepositoryFixture(t)
 			main, _ := linkedStorage(t, f, 0)
 			dir := filepath.Join(main, ".git")
-			f.watches.recursive = delivery == "recursive"
-			f.refuseFolders(func(folder string) bool { return delivery == "refused" && folder == dir })
+			f.watches.recursive = delivery == "recursive" || delivery == "recursive refused"
+			refused := delivery == "refused" || delivery == "recursive refused"
+			f.refuseFolders(func(folder string) bool { return refused && folder == dir })
 			reader := f.checkout(main)
 			repo := reader.repository
 			if repo == nil || repo.surfaces.commonDir == dir {
@@ -61,7 +62,7 @@ func TestLinkedStorageReportsPrivateChanges(t *testing.T) {
 				switch {
 				case i == 0 && delivery == "overflow":
 					repo.failed(t.Context(), fsnotify.ErrEventOverflow)
-				case i == 0 && delivery == "reopen", delivery == "refused", delivery == "recursive":
+				case i == 0 && delivery == "reopen", refused:
 					compareUnwatched(t.Context(), []*refObserver{reader})
 				default:
 					if !repo.follows(dir) {

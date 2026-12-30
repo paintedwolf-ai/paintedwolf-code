@@ -181,13 +181,9 @@ func (r *repositoryRefs) follows(folder string) bool {
 // lists the folder next. One that exists and gets no watch is refused: its files
 // are compared at the next read of Git state.
 func (r *repositoryRefs) follow(folder string) {
-	if r.watches.recursive {
-		// The stream speaks for the shared Git folder and no other.
-		if !pathWithin(r.surfaces.commonDir, folder) && isFolder(folder) {
-			r.mu.Lock()
-			r.refused[folder] = struct{}{}
-			r.mu.Unlock()
-		}
+	// Recursive streams already cover the shared tree. A checkout can
+	// keep its own Git directory outside that tree.
+	if r.watches.recursive && pathWithin(r.surfaces.commonDir, folder) {
 		return
 	}
 	cost, affordable := folderCost(folder)
