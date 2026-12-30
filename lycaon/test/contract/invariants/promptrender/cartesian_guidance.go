@@ -408,6 +408,7 @@ func renderStructuralGuidanceVariants(
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "clean"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "opaque", "actions": "keep_ours, drop, keep_theirs"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "large", "actions": "keep_ours, drop, keep_theirs"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "unavailable"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "unread", "actions": "keep_ours, drop"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "shared_target"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "reconciled"}},

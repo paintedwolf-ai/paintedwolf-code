@@ -169,16 +169,20 @@ func environmentEndpointValues(endpoint environmentEndpoint, program resolvedSta
 	if positionals := awsCommandPositionals(program.argv[1:]); len(positionals) > 0 {
 		service = serviceKey(positionals[0])
 	}
-	var others []string
+	var matching, others []string
 	for name, value := range env {
 		suffix, ok := strings.CutPrefix(name, endpoint.Variable+"_")
 		if !ok || value == "" {
 			continue
 		}
 		if service != "" && serviceKey(suffix) == service {
-			return []string{value}
+			matching = append(matching, value)
+			continue
 		}
 		others = append(others, value)
+	}
+	if len(matching) > 0 {
+		return matching
 	}
 	if general == "" && len(others) == 0 {
 		return nil

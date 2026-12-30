@@ -306,6 +306,11 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			continue
 		}
 		if verdict.isConflict {
+			if verdict.conflict.omitted == readyChoiceUnread {
+				if _, _, err := preserveProjectResolution(promote.PromoteRoots, task, rel, false); err != nil {
+					verdict.conflict.omitted = readyChoiceUnavailable
+				}
+			}
 			out.Conflicts = append(out.Conflicts, verdict.conflict)
 			continue
 		}
@@ -361,7 +366,7 @@ func encodingConflict(rel string, primary, branch promoteText) PromoteConflict {
 
 func promoteReadConflict(rel string, err error) promotePathVerdict {
 	if errors.Is(err, errNotRegular) {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact}}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact, omitted: readyChoiceUnread}}
 	}
 	return unreadableMerge(rel)
 }

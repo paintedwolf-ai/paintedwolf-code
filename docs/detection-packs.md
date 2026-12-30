@@ -69,7 +69,7 @@ Shell expansions and recalled history the host cannot observe stay unknown; they
 
 Before evaluation the host derives whether an effect is `local` (every resolved destination is inside the applied boundary), `remote` (a concrete destination is outside it), or `unproven` (the host cannot establish the destination). Rules may filter proven-local actions to reduce noise.
 
-**`unproven` is not silence.** Unresolved paths, shell expansions, variables, and ambiguous destinations stay unproven and keep asking. Explicit endpoint sources (`explicit_endpoints` in bundled `detection-action-semantics.yaml`) cannot be widened by device overlays. A program's name is never a destination: a wrapper that resolves its endpoint internally leaves the host nothing to observe, so it stays unproven; one whose endpoint is declared on the command line or in the action environment is local on the strength of that endpoint. Reach is resolved per process stage, so a contained `rm` cannot lend its local fact to a neighboring process.
+**`unproven` is not silence.** Unresolved paths, shell expansions, variables, and ambiguous destinations stay unproven and keep asking. Explicit endpoint sources (`explicit_endpoints` in bundled `detection-action-semantics.yaml`) cannot be widened by device overlays. An endpoint in the environment counts only for the program and service that use it. When several settings could apply, each possible destination must be local to classify the effect as local. For example, a package can specify a publishing registry that differs from the command-line option. Reach is resolved per process stage, so a contained `rm` cannot lend its local fact to a neighboring process.
 
 ## Severity and posture
 

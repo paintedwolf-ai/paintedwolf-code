@@ -70,6 +70,12 @@ An unknown surface id is refused rather than given a fallback meaning. Read base
 
 A path pattern covers the same files in every rule: review rules, workflow review policies, and approval rules share one path-matching contract.
 
+### `review.yaml` — edit review
+
+Project rules add to the bundled and device rules. The host reads the current rules before deciding whether a person must review an edit. If the project file cannot be read, the host requires review and refuses to overwrite the file in Settings.
+
+A review exception applies only to the file the person named. For a folder operation, any covered file without its own exception still requires review. If part of the folder cannot be inspected, the host asks for review. If the list of exceptions cannot be read, none apply. Workflow review takes precedence over exceptions. A change waits when the host cannot determine the workflow requirement.
+
 ### `approvals.yaml` — additive tightening
 
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.
