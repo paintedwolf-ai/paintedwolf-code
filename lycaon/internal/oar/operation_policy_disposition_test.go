@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -40,11 +41,11 @@ func TestBundledPolicyDispositionsForNativeOperations(t *testing.T) {
 				named = append(named, tool)
 			}
 		}
-		for op := range native {
-			for _, spelling := range []string{`tool == "` + op + `"`, `tool=="` + op + `"`} {
-				if strings.Contains(rule.When, spelling) {
-					t.Errorf("%s selects native operation %s by tool comparison; test paintedwolf.operation", rule.ID, op)
-				}
+		cmps, cmpErr := oarcore.ConditionFactComparisons(rule.When)
+		testutil.FailErr(t, "parse condition comparisons for "+rule.ID, cmpErr)
+		for _, c := range cmps {
+			if strings.TrimSpace(c.Fact) == "tool" && native[c.Value] {
+				t.Errorf("%s selects native operation %s by tool comparison (%s %s %q); test paintedwolf.operation", rule.ID, c.Value, c.Fact, c.Op, c.Value)
 			}
 		}
 		switch {
