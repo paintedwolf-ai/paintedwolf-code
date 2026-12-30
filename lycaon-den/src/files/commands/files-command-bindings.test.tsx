@@ -95,7 +95,7 @@ it("routes editor, history, and surface actions to their owning controller", () 
   expect(f.options.documents.performSave).toHaveBeenCalledExactlyOnceWith(f.key);
   f.options.restoration.runFileRevert.mockClear();
   expect(invokeCommand("files.revertFileChanges")).toBe("ran");
-  expect(f.options.restoration.runFileRevert).toHaveBeenCalledExactlyOnceWith("root", "file.ts");
+  expect(f.options.restoration.runFileRevert).toHaveBeenCalledExactlyOnceWith("root", "file.ts", f.options.scope.activeBuffer());
   invokeCommand("files.showSecretScreen"); expect(f.options.scope.setSaveError).toHaveBeenCalledWith("Secret report");
   invokeCommand("editor.goToLine"); expect(f.options.readerHandles.get(f.key)!.gotoLine).toHaveBeenCalledOnce();
   invokeCommand("files.openVersionHistory"); expect(f.clicked).toHaveBeenCalledOnce();

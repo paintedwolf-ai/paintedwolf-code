@@ -105,6 +105,10 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           releaseOpened();
           throw new Error("Source read returned the wrong workspace kind.");
         }
+        if (!isWorker && opened.document && buf.branchId !== undefined && (opened.document.branch_id ?? "") !== buf.branchId) {
+          releaseOpened();
+          throw new Error("The opened document belongs to a different checkout.");
+        }
         if (!isWorker && isDisplayedRootCheckout(projectId(), buf) && res.workspace_id !== filesWorkspaceId()) {
           refreshProjectWorkspace(res.workspace_id);
           releaseOpened();

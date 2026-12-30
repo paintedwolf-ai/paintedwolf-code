@@ -1,527 +1,229 @@
-// @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@solidjs/testing-library";
-import type { SourceComparison, SourceWorkspace } from "../../api/types.ts";
-import { LycaonApiError } from "../../api/http.ts";
-import { stubClient } from "../../test/client-fixture.ts";
-import { createAppStore } from "../../store/app-state.ts";
-import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
+import { PROJECT, ROOTS, resetProjectFilesViewTest, sourceWorkspace } from "../components/project-files-view-test-harness.ts";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createLycaonClient } from "../../api/client-impl.ts";
+import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
-import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
-import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
-import { projectFilesState } from "../documents/files-buffer-state.ts";
-import { resolveScope, resetScopeResolutionForTests } from "../tree/scope-resolution.ts";
-import { setSidebarScope, resetReviewPaneForTests } from "../review/review-pane.ts";
-import { createFileRestoration } from "./file-restoration-commands.ts";
-import { getFileUndoToast, dismissFileUndoToast } from "./file-undo-toast.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { required } from "../../test/at.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
+import { treeRow, treeViewFixture } from "../../test/source-tree-view-fixture.ts";
+import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { createFileContextActions } from "../commands/file-context-actions.ts";
 import { bindFilesCommands } from "../commands/files-command-bindings.ts";
+import { ProjectFilesView } from "../components/ProjectFilesView.tsx";
+import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
+import { setFilesStagePaneMode, setSidebarScope } from "../review/review-pane.ts";
+import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { resolveScope } from "../tree/scope-resolution.ts";
+import { createFileRestoration } from "./file-restoration-commands.ts";
+import { getFileUndoToast, resetFileUndoToastForTests } from "./file-undo-toast.ts";
+import { emptyFileVersionHistory } from "./file-version.ts";
 
-const PROJECT_ID = "proj-revert-checkout";
-const ROOT_ID = "root-main";
-const SHARED_PATH = "src/shared.ts";
-const PRIMARY_WT = "wt-primary-folder";
-const LINKED_WT = "wt-linked-branch";
-const PRIMARY_BRANCH = "";
-const LINKED_BRANCH = `worktree:${LINKED_WT}`;
+const rootId = "r1";
+const path = "same.ts";
+const workspace = (id: string) => {
+  const ws = sourceWorkspace("ws-" + id);
+  return { ...ws, roots: ws.roots.map(root => ({
+    ...root, branch_id: id === "a" ? "" : "worktree:b", worktree_id: id, repo_id: "repo",
+  })) };
+};
+const side = (content: string | undefined) => content === undefined
+  ? { state: "absent", availability: "absent", size_bytes: 0, content: "" }
+  : { state: "content", availability: "available", size_bytes: content.length, content, sha256: "sha-" + content };
 
-type FileEntry = { content: string; sha256: string };
+beforeEach(resetProjectFilesViewTest);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  resetDispatcherForTests();
+  resetFileUndoToastForTests();
+});
 
-function makeWorkspace(worktreeId: string, branchId: string, path: string, workspaceId: string): SourceWorkspace {
-  return {
-    workspace_id: workspaceId,
-    session_scoped: branchId !== "",
-    roots: [
-      {
-        id: ROOT_ID,
-        path,
-        branch_id: branchId,
-        repo_id: "repo-1",
-        worktree_id: worktreeId,
-        watch: { state: "live", recursive: true, unwatched_directories: 0 },
-      },
-    ],
-    outside_root_id: "outside",
-    inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
-  };
-}
+type Operation = "create" | "delete" | "change";
+type Start = "tree" | "editor";
 
-function createTwoCheckoutHarness(initialDisplayed: typeof PRIMARY_WT | typeof LINKED_WT) {
-  let displayed: string = initialDisplayed;
-  let seq = 0;
-  const nextSha = (wt: string, tag: string) => `sha-${wt}-${tag}-${++seq}`;
-
-  const files: Record<string, Map<string, FileEntry>> = {
-    [PRIMARY_WT]: new Map(),
-    [LINKED_WT]: new Map(),
-  };
-  const baselines: Record<string, Map<string, FileEntry | null>> = {
-    [PRIMARY_WT]: new Map(),
-    [LINKED_WT]: new Map(),
-  };
-
-  const resolveCheckout = (wt?: string | readonly string[]) => {
-    if (Array.isArray(wt)) return wt[0] ?? displayed;
-    return wt || displayed;
-  };
-
-  const setDisplayed = (wt: typeof PRIMARY_WT | typeof LINKED_WT) => {
-    displayed = wt;
-    adoptFilesWorkspaceRoots(
-      PROJECT_ID,
-      wt === PRIMARY_WT
-        ? makeWorkspace(PRIMARY_WT, PRIMARY_BRANCH, "/repos/project", "ws-primary")
-        : makeWorkspace(LINKED_WT, LINKED_BRANCH, "/repos/wt-linked", "ws-linked"),
-    );
-  };
-
-  setDisplayed(initialDisplayed);
-
-  const comparisonCalls: Array<{ target: unknown; opts: unknown }> = [];
-
-  const client = stubClient({
-    listProjectSourceWalk: vi.fn(async () => ({
-      baseline: "commit",
-      commit_available: true,
-      files: [
-        {
-          file_id: `file-${displayed}`,
-          root_id: ROOT_ID,
-          path: SHARED_PATH,
-          tip: files[displayed]!.has(SHARED_PATH)
-            ? { state: "content" as const, sha256: files[displayed]!.get(SHARED_PATH)!.sha256 }
-            : { state: "absent" as const },
-          commit: { head: `head-${displayed}`, op: "write" as const },
-          effects: [],
-        },
-      ],
-    })),
-    getProjectSourceComparison: vi.fn(async (_pid, target, opts?: { sessionId?: string; worktreeId?: string }): Promise<SourceComparison> => {
-      comparisonCalls.push({ target, opts });
-      const wt = resolveCheckout(opts?.worktreeId);
-      const before = baselines[wt]!.get(SHARED_PATH) ?? null;
-      const after = files[wt]!.get(SHARED_PATH) ?? null;
-      return {
-        in_range: true,
-        location_changed: false,
-        truncated: false,
-        before: before
-          ? { state: "content", availability: "available", content: before.content, sha256: before.sha256, size_bytes: before.content.length }
-          : { state: "absent", availability: "available", size_bytes: 0 },
-        after: after
-          ? { state: "content", availability: "available", content: after.content, sha256: after.sha256, size_bytes: after.content.length }
-          : { state: "absent", availability: "available", size_bytes: 0 },
-      };
-    }),
-    getProjectSource: vi.fn(async (_pid, path, opts?: { worktreeId?: string | readonly string[] }) => {
-      const wt = resolveCheckout(opts?.worktreeId);
-      const entry = files[wt]!.get(path);
-      if (!entry) throw new LycaonApiError("Not found", 404, "source_not_found");
-      return {
-        workspace_id: wt === PRIMARY_WT ? "ws-primary" : "ws-linked",
-        workspace_kind: "project" as const,
-        path,
-        content: entry.content,
-        sha256: entry.sha256,
-        encoding: "utf-8" as const,
-        size_bytes: entry.content.length,
-        binary: false,
-        over_limit: false,
-        writable: true,
-      };
-    }),
-    createProjectSourceEntry: vi.fn(async (_pid, req, _sessionId, worktreeId?: string | readonly string[]) => {
-      const wt = resolveCheckout(worktreeId);
-      if (files[wt]!.has(req.path)) {
-        throw new LycaonApiError("Already exists", 409, "source_already_exists");
-      }
-      const sha256 = nextSha(wt, "created");
-      const content = req.content ?? "";
-      files[wt]!.set(req.path, { content, sha256 });
-      return { root_id: ROOT_ID, path: req.path, kind: "file" as const, sha256, size_bytes: content.length };
-    }),
-    deleteProjectSource: vi.fn(async (_pid, path, opts?: { baseSha256?: string; worktreeId?: string | readonly string[] }) => {
-      const wt = resolveCheckout(opts?.worktreeId);
-      const entry = files[wt]!.get(path);
-      if (!entry || (opts?.baseSha256 && entry.sha256 !== opts.baseSha256)) {
-        throw new LycaonApiError("Conflict", 409, "source_write_conflict");
-      }
-      files[wt]!.delete(path);
-    }),
-    replaceProjectSource: vi.fn(async (_pid, req, _sessionId, worktreeId?: string | readonly string[]) => {
-      const wt = resolveCheckout(worktreeId);
-      const entry = files[wt]!.get(req.path);
-      if (!entry || entry.sha256 !== req.base_sha256) {
-        throw new LycaonApiError("Conflict", 409, "source_write_conflict");
-      }
-      const sha256 = nextSha(wt, "put");
-      files[wt]!.set(req.path, { content: req.content, sha256 });
-      return { path: req.path, sha256, size_bytes: req.content.length };
-    }),
-  });
-
-  const seedScenario = (
-    scenario: "create" | "delete" | "change",
-    targetWt: string,
-    otherWt: string,
-  ) => {
-    files[PRIMARY_WT]!.clear();
-    files[LINKED_WT]!.clear();
-    baselines[PRIMARY_WT]!.clear();
-    baselines[LINKED_WT]!.clear();
-
-    // Put a distinct, valid file in the OTHER checkout so any misdirected write/delete/create is caught immediately.
-    const otherBaseline = `// ${otherWt} baseline\n`;
-    const otherCurrent = `// ${otherWt} current\n`;
-    baselines[otherWt]!.set(SHARED_PATH, { content: otherBaseline, sha256: nextSha(otherWt, "base") });
-    files[otherWt]!.set(SHARED_PATH, { content: otherCurrent, sha256: nextSha(otherWt, "cur") });
-
-    if (scenario === "create") {
-      // File existed at baseline and was deleted in targetWt; revert must CREATE it back.
-      baselines[targetWt]!.set(SHARED_PATH, { content: `// ${targetWt} restored\n`, sha256: nextSha(targetWt, "base") });
-    } else if (scenario === "delete") {
-      // File was absent at baseline and added in targetWt; revert must DELETE it.
-      baselines[targetWt]!.set(SHARED_PATH, null);
-      files[targetWt]!.set(SHARED_PATH, { content: `// ${targetWt} added\n`, sha256: nextSha(targetWt, "added") });
-    } else {
-      // File was modified in targetWt; revert must PUT baseline content.
-      baselines[targetWt]!.set(SHARED_PATH, { content: `// ${targetWt} before\n`, sha256: nextSha(targetWt, "base") });
-      files[targetWt]!.set(SHARED_PATH, { content: `// ${targetWt} after\n`, sha256: nextSha(targetWt, "after") });
+function disk(operation: Operation, target: string, unknownCheckout = false) {
+  const current = operation === "create" ? undefined : "same bytes";
+  const files = new Map<string, string | undefined>([["a", current], ["b", current]]);
+  const before = new Map<string, string | undefined>([["a", "base-a"], ["b", "base-b"]]);
+  if (operation === "delete") before.set(target, undefined);
+  const comparisons: URLSearchParams[] = [];
+  const mutations: (string | null)[] = [];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const { pathname, searchParams: query } = new URL(url);
+    const id = query.get("worktree_id") ?? (query.get("session_id") === "linked-chat" ? "b" : "a");
+    const bytes = files.get(id);
+    if (pathname.endsWith("/workspace")) {
+      const ws = workspace(id);
+      return json(unknownCheckout ? { ...ws, roots: ws.roots.map(root => ({ ...root, worktree_id: undefined })) } : ws);
     }
-    return { otherCurrent };
-  };
-
-  return { client, files, baselines, comparisonCalls, setDisplayed, seedScenario };
+    if (pathname.endsWith("/walk")) {
+      const ledger = query.get("baseline") !== "commit";
+      const op = bytes === undefined ? "delete" : before.get(id) === undefined ? "create" : "write";
+      return json({
+        baseline: query.get("baseline"), commit_available: true, turns: [], commands: [], git_changes: [],
+        files: [{ file_id: ledger ? "file-a" : "", root_id: rootId, path, tip: side(bytes), changed_since_presented: true,
+          unpresented_agent_effects: 1, head_match: "differs",
+          ...(ledger ? { effects: [{ id: "effect", ordinal: 1, op, origin: "agent" }] }
+            : { effects: [], commit: { head: "head-a", op, status: ".M", availability: side(bytes).availability, history_truncated: false } }) }],
+      });
+    }
+    if (pathname.endsWith("/seen")) return json({ files: [] });
+    if (pathname.endsWith("/comparison")) {
+      comparisons.push(query);
+      if (query.has("expected_head") && query.get("expected_head") !== "head-" + id) return json({}, 409);
+      return json({ in_range: true, truncated: false, location_changed: false, before: side(before.get(id)), after: side(bytes) });
+    }
+    if (!pathname.endsWith("/source") || !files.has(id)) return json({}, 404);
+    if (!init.method || init.method === "GET") return json({ path, ...side(bytes), encoding: "utf-8" });
+    const body: { content?: string; base_sha256?: string; path?: string; root_id?: string } = JSON.parse(String(init.body ?? "{}"));
+    if ((body.path ?? query.get("path")) !== path || (body.root_id ?? query.get("root_id")) !== rootId) return json({}, 404);
+    if (init.method === "POST" ? bytes !== undefined : (body.base_sha256 ?? query.get("base_sha256")) !== side(bytes).sha256) {
+      return json({}, 409);
+    }
+    mutations.push(query.get("worktree_id"));
+    files.set(id, init.method === "DELETE" ? undefined : body.content);
+    return json({ path, root_id: rootId, ...side(files.get(id)) });
+  });
+  const client = createLycaonClient({ baseUrl: "http://fixture.invalid", apiToken: "fixture" });
+  return { client, files, current, before, comparisons, mutations };
 }
 
-describe("revert checkout scope across tree, review list, and editor", () => {
-  beforeEach(() => {
-    resetProjectFilesForTests();
-    resetScopeResolutionForTests();
-    resetReviewPaneForTests();
-    resetDispatcherForTests();
-    dismissFileUndoToast(PROJECT_ID);
-    setSidebarScope(PROJECT_ID, { kind: "commit" });
+async function fixture(start: Start, operation: Operation, ledger = false, tree = "a", unknownCheckout = false) {
+  const target = start === "editor" ? "b" : "a";
+  const d = disk(operation, target, unknownCheckout);
+  const { client } = d;
+  setSidebarScope(PROJECT, { kind: ledger ? "new" : "commit" });
+  const subject = ledger ? { sessionId: "review-chat", title: "Review", sessionScoped: true } : null;
+  expect((await resolveScope(PROJECT, client, subject)).status).toBe("ready");
+  adoptFilesWorkspaceRoots(PROJECT, workspace(tree));
+  const f = filesControllerFixture(PROJECT);
+  const key = openFilesBuffer(PROJECT, { rootId, path, rootLabel: "repo", branchId: "worktree:b", worktreeId: "b", intent: "permanent" });
+  let chat = ledger ? "linked-chat" : "project-chat";
+  const scope = { ...f.scope, client: () => client, activeBuffer: () => f.state().byKey[key] ?? null,
+    sourceSessionId: () => chat, aimedKey: () => key, versionForBuffer: () => null, setSaveError: vi.fn() };
+  const refreshScopeMarks = vi.fn(async () => undefined);
+  const restoration = createFileRestoration({
+    ...scope, refreshScopeMarks, versionHistoryForBuffer: emptyFileVersionHistory, restoringVersion: () => false,
+    setRestoringVersion: vi.fn(), returnToCurrent: vi.fn(), reloadBuffer: vi.fn(),
   });
-
-  afterEach(() => {
-    cleanup();
-    resetProjectFilesForTests();
-    resetScopeResolutionForTests();
-    resetReviewPaneForTests();
-    resetDispatcherForTests();
-    dismissFileUndoToast(PROJECT_ID);
-  });
-
-  it.each(["create", "delete", "change"] as const)(
-    "revert started from the file tree (%s + undo) acts on the tree's displayed checkout even when the active editor tab shows the other checkout",
-    async (scenario) => {
-      const h = createTwoCheckoutHarness(PRIMARY_WT);
-      const { otherCurrent } = h.seedScenario(scenario, PRIMARY_WT, LINKED_WT);
-      await resolveScope(PROJECT_ID, h.client, null);
-
-      // Active editor tab is on LINKED_WT for the exact same (rootId, path).
-      const linkedKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        branchId: LINKED_BRANCH,
-        worktreeId: LINKED_WT,
-        intent: "permanent",
-      });
-      const setSaveError = vi.fn();
-      const restoration = createFileRestoration({
-        projectId: () => PROJECT_ID,
-        client: () => h.client,
-        sourceSessionId: () => undefined,
-        activeBuffer: () => projectFilesState(PROJECT_ID).byKey[linkedKey] ?? null,
-        versionHistoryForBuffer: () => ({ status: "idle", gitStatus: "idle", current: null, versions: [], commits: [], arrivals: [], gitHistoryState: "available", trackedSince: null, nextVersionsCursor: null, nextGitCursor: null, loadingMore: false }),
-        restoringVersion: () => false,
-        setRestoringVersion: vi.fn(),
-        setSaveError,
-        returnToCurrent: vi.fn(),
-        reloadBuffer: vi.fn(),
-        refreshScopeMarks: vi.fn(async () => undefined),
-      });
-
-      const treeActions = createFileContextActions({
-        projectId: () => PROJECT_ID,
-        filesRoots: () => [{ id: ROOT_ID, label: "repo", path: "/repos/project", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" }],
-        state: () => projectFilesState(PROJECT_ID),
-        activeBuffer: () => projectFilesState(PROJECT_ID).byKey[linkedKey] ?? null,
-        client: () => h.client,
-        sourceSessionId: () => undefined,
-        openFile: vi.fn(),
-        runFileRevert: restoration.runFileRevert,
-        revealInTree: vi.fn(),
-        copyAbsolutePathRef: vi.fn(),
-        copyRelativePathRef: vi.fn(),
-        addPathToChat: vi.fn(),
-        openInExternalEditor: vi.fn(),
-        revealInFileManager: vi.fn(),
-        closeBuffer: vi.fn(),
-        requestCloseFamily: vi.fn(),
-        togglePinned: vi.fn(),
-        beginCreate: vi.fn(),
-        beginRename: vi.fn(),
-        openMoveDialog: vi.fn(),
-        openDeleteDialog: vi.fn(),
-        openMarkSecretDialog: vi.fn(),
-        setSaveError,
-      });
-
-      treeActions.revertChangedFile(ROOT_ID, SHARED_PATH);
-      await vi.waitFor(() => expect(getFileUndoToast(PROJECT_ID)).not.toBeNull());
-      expect(setSaveError).not.toHaveBeenCalled();
-
-      // Verify target checkout (PRIMARY_WT) was reverted and other checkout (LINKED_WT) was untouched.
-      expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(otherCurrent);
-      if (scenario === "create") {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} restored\n`);
-      } else if (scenario === "delete") {
-        expect(h.files[PRIMARY_WT]!.has(SHARED_PATH)).toBe(false);
-      } else {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} before\n`);
-      }
-
-      // Undo must also act on PRIMARY_WT and leave LINKED_WT untouched.
-      const toast = getFileUndoToast(PROJECT_ID)!;
-      await restoration.runFileUndo(toast.undo);
-      expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(otherCurrent);
-      if (scenario === "create") {
-        expect(h.files[PRIMARY_WT]!.has(SHARED_PATH)).toBe(false);
-      } else if (scenario === "delete") {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} added\n`);
-      } else {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} after\n`);
-      }
-    },
-  );
-
-  it.each(["create", "delete", "change"] as const)(
-    "revert started from the review list (%s + undo) acts on the review's displayed checkout even when the active editor tab shows the other checkout",
-    async (scenario) => {
-      const h = createTwoCheckoutHarness(LINKED_WT);
-      const { otherCurrent } = h.seedScenario(scenario, LINKED_WT, PRIMARY_WT);
-      await resolveScope(PROJECT_ID, h.client, null);
-
-      // Active editor tab is on PRIMARY_WT for the exact same (rootId, path).
-      const primaryKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        branchId: PRIMARY_BRANCH,
-        worktreeId: PRIMARY_WT,
-        intent: "permanent",
-      });
-      const setSaveError = vi.fn();
-      const restoration = createFileRestoration({
-        projectId: () => PROJECT_ID,
-        client: () => h.client,
-        sourceSessionId: () => undefined,
-        activeBuffer: () => projectFilesState(PROJECT_ID).byKey[primaryKey] ?? null,
-        versionHistoryForBuffer: () => ({ status: "idle", gitStatus: "idle", current: null, versions: [], commits: [], arrivals: [], gitHistoryState: "available", trackedSince: null, nextVersionsCursor: null, nextGitCursor: null, loadingMore: false }),
-        restoringVersion: () => false,
-        setRestoringVersion: vi.fn(),
-        setSaveError,
-        returnToCurrent: vi.fn(),
-        reloadBuffer: vi.fn(),
-        refreshScopeMarks: vi.fn(async () => undefined),
-      });
-
-      // Review list invokes runFileRevert for the displayed checkout without reading activeBuffer.
-      await restoration.runFileRevert(ROOT_ID, SHARED_PATH);
-      expect(setSaveError).not.toHaveBeenCalled();
-
-      // Verify target checkout (LINKED_WT) was reverted and other checkout (PRIMARY_WT) was untouched.
-      expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(otherCurrent);
-      if (scenario === "create") {
-        expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(`// ${LINKED_WT} restored\n`);
-      } else if (scenario === "delete") {
-        expect(h.files[LINKED_WT]!.has(SHARED_PATH)).toBe(false);
-      } else {
-        expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(`// ${LINKED_WT} before\n`);
-      }
-
-      // Undo must also act on LINKED_WT and leave PRIMARY_WT untouched.
-      const toast = getFileUndoToast(PROJECT_ID)!;
-      expect(toast).not.toBeNull();
-      await restoration.runFileUndo(toast.undo);
-      expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(otherCurrent);
-      if (scenario === "create") {
-        expect(h.files[LINKED_WT]!.has(SHARED_PATH)).toBe(false);
-      } else if (scenario === "delete") {
-        expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(`// ${LINKED_WT} added\n`);
-      } else {
-        expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(`// ${LINKED_WT} after\n`);
-      }
-    },
-  );
-
-  it.each(["create", "delete", "change"] as const)(
-    "revert started from the editor (%s + undo) loads the comparison and mutates/undoes in the editor tab's checkout even when another checkout is on display",
-    async (scenario) => {
-      // Tree/review displays LINKED_WT, while editor tab is open on PRIMARY_WT.
-      const h = createTwoCheckoutHarness(LINKED_WT);
-      const { otherCurrent } = h.seedScenario(scenario, PRIMARY_WT, LINKED_WT);
-      await resolveScope(PROJECT_ID, h.client, null);
-
-      const primaryKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        branchId: PRIMARY_BRANCH,
-        worktreeId: PRIMARY_WT,
-        intent: "permanent",
-      });
-      const setSaveError = vi.fn();
-      const restoration = createFileRestoration({
-        projectId: () => PROJECT_ID,
-        client: () => h.client,
-        sourceSessionId: () => undefined,
-        activeBuffer: () => projectFilesState(PROJECT_ID).byKey[primaryKey] ?? null,
-        versionHistoryForBuffer: () => ({ status: "idle", gitStatus: "idle", current: null, versions: [], commits: [], arrivals: [], gitHistoryState: "available", trackedSince: null, nextVersionsCursor: null, nextGitCursor: null, loadingMore: false }),
-        restoringVersion: () => false,
-        setRestoringVersion: vi.fn(),
-        setSaveError,
-        returnToCurrent: vi.fn(),
-        reloadBuffer: vi.fn(),
-        refreshScopeMarks: vi.fn(async () => undefined),
-      });
-
-      const options = {
-        scope: {
-          projectId: () => PROJECT_ID,
-          client: () => h.client,
-          sourceSessionId: () => undefined,
-          state: () => projectFilesState(PROJECT_ID),
-          activeBuffer: () => projectFilesState(PROJECT_ID).byKey[primaryKey] ?? null,
-          aimedKey: () => primaryKey,
-          filesRoots: () => [{ id: ROOT_ID, label: "repo", path: "/repos/project", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
-          versionForBuffer: () => null,
-          setSaveError,
-        },
-        appStore: createAppStore(),
-        tree: () => ({ startCreate: vi.fn(), collapseAll: vi.fn(), expandAll: vi.fn(), confirmChange: vi.fn(), revealPath: vi.fn() }),
-        createTargetDir: () => ({ rootId: ROOT_ID, dir: "." }),
-        showFilesTree: vi.fn(),
-        toggleFilesTree: vi.fn(),
-        onCloseTabIdle: vi.fn(),
-        treeReveal: { unavailable: () => null },
-        revealInTree: vi.fn(),
-        editorPaneEl: () => undefined,
-        readerHandles: new Map(),
+  if (start === "editor") {
+    function Commands() {
+      bindFilesCommands({
+        scope, appStore: createAppStore(), tree: () => undefined, createTargetDir: () => null,
+        showFilesTree: vi.fn(), toggleFilesTree: vi.fn(), treeReveal: { unavailable: () => null },
+        revealInTree: vi.fn(), editorPaneEl: () => undefined, readerHandles: new Map(),
         tabs: { moveTab: vi.fn(), cycleTab: vi.fn(), restoreJumpEntry: vi.fn(), openFilesList: vi.fn(), reopenClosedTab: vi.fn() },
-        requestCloseTab: vi.fn(),
-        documents: { performSave: vi.fn(), toggleLineEndings: vi.fn() },
-        versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
-        restoration,
-        editorActions: {
-          handoffSelectionToChat: vi.fn(),
-          secretScreenReport: vi.fn(() => ""),
-          openMarkSecretDialog: vi.fn(),
-          buildEditorActionContext: () => null,
-          abortEditorAction: vi.fn(),
-        },
-        runSourceHistory: vi.fn().mockResolvedValue(undefined),
-        runGoToDefinition: vi.fn().mockResolvedValue(undefined),
-      } as unknown as Parameters<typeof bindFilesCommands>[0];
+        requestCloseTab: vi.fn(), documents: { performSave: vi.fn(), toggleLineEndings: vi.fn() },
+        versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() }, restoration,
+        editorActions: { handoffSelectionToChat: vi.fn(), secretScreenReport: vi.fn(), openMarkSecretDialog: vi.fn(),
+          buildEditorActionContext: () => null, abortEditorAction: vi.fn() },
+        runSourceHistory: vi.fn(), runGoToDefinition: vi.fn(),
+      });
+      return null;
+    }
+    render(() => <ResidentPresenceProvider presence="active"><Commands /></ResidentPresenceProvider>);
+    expect(invokeCommand("files.revertFileChanges")).toBe("ran");
+  } else {
+    const actions = createFileContextActions({
+      ...scope, resolveRootId: id => id, startTreeCreate: () => undefined,
+      copyAbsolutePathRef: vi.fn(), copyRelativePathRef: vi.fn(), activeInfoActions: () => null,
+      setMoveError: vi.fn(), setMoveSource: vi.fn(), duplicateEntry: vi.fn(), setTrashConfirm: vi.fn(),
+      addPathToChat: vi.fn(), explainFileInReview: vi.fn(), setRenaming: vi.fn(),
+      collapseTreeAll: () => undefined, expandTreeAll: () => undefined, requestCloseTab: vi.fn(),
+      requestCloseFamily: vi.fn(), openFilesList: vi.fn(), onOpenInNewWindow: () => undefined,
+      onOpenFileInNewWindow: () => undefined, openFile: vi.fn(), runFileRevert: restoration.runFileRevert,
+      revealInTree: vi.fn(), treeReveal: { action: vi.fn() }, editorContextActions: vi.fn(), setCtxMenu: vi.fn(),
+    }).ctxActions();
+    required(actions.revertChangedFile)(rootId, path);
+  }
+  await vi.waitFor(() => expect(refreshScopeMarks.mock.calls.length + scope.setSaveError.mock.calls.length).toBeGreaterThan(0));
+  const undo = async () => {
+    chat = target === "a" ? "linked-chat" : "project-chat";
+    adoptFilesWorkspaceRoots(PROJECT, workspace(tree === "a" ? "b" : "a"));
+    await restoration.runFileUndo(required(getFileUndoToast(PROJECT)).undo);
+  };
+  return { ...d, undo, error: scope.setSaveError };
+}
 
-      function Probe() {
-        bindFilesCommands(options);
-        return null;
-      }
-      render(() => (
-        <ResidentPresenceProvider presence="active">
-          <Probe />
-        </ResidentPresenceProvider>
-      ));
-
-      expect(invokeCommand("files.revertFileChanges")).toBe("ran");
-      await vi.waitFor(() => expect(getFileUndoToast(PROJECT_ID)).not.toBeNull());
-      expect(setSaveError).not.toHaveBeenCalled();
-
-      // Comparison MUST have been requested for PRIMARY_WT (the tab's checkout), not LINKED_WT!
-      expect(h.comparisonCalls[0]?.opts).toEqual(expect.objectContaining({ worktreeId: PRIMARY_WT }));
-
-      // Verify PRIMARY_WT was reverted and LINKED_WT (on display) was untouched.
-      expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(otherCurrent);
-      if (scenario === "create") {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} restored\n`);
-      } else if (scenario === "delete") {
-        expect(h.files[PRIMARY_WT]!.has(SHARED_PATH)).toBe(false);
-      } else {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} before\n`);
-      }
-
-      // Undo must also act on PRIMARY_WT and leave LINKED_WT untouched.
-      const toast = getFileUndoToast(PROJECT_ID)!;
-      await restoration.runFileUndo(toast.undo);
-      expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(otherCurrent);
-      if (scenario === "create") {
-        expect(h.files[PRIMARY_WT]!.has(SHARED_PATH)).toBe(false);
-      } else if (scenario === "delete") {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} added\n`);
-      } else {
-        expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(`// ${PRIMARY_WT} after\n`);
-      }
-    },
-  );
-
-  it("refuses revert without touching either checkout when the comparison cannot be made for the target checkout", async () => {
-    const h = createTwoCheckoutHarness(LINKED_WT);
-    h.seedScenario("change", PRIMARY_WT, LINKED_WT);
-    const linkedBefore = h.files[LINKED_WT]!.get(SHARED_PATH)?.content;
-    const primaryBefore = h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content;
-
-    // Ledger ("new") comparison is scoped to the displayed checkout (LINKED_WT) and cannot compare PRIMARY_WT.
-    setSidebarScope(PROJECT_ID, { kind: "new" });
-    const ledgerClient = stubClient({
-      ...h.client,
-      listProjectSourceWalk: vi.fn(async () => ({
-        baseline: "presentation",
-        commit_available: true,
-        files: [
-          {
-            file_id: "file-linked",
-            root_id: ROOT_ID,
-            path: SHARED_PATH,
-            tip: { state: "content" as const, sha256: h.files[LINKED_WT]!.get(SHARED_PATH)!.sha256 },
-            effects: [{ id: "eff-1", ordinal: 1, op: "write" as const, origin: "agent" as const }],
-          },
-        ],
-      })),
-      listProjectSourceSeen: vi.fn(async () => ({ files: [] })),
-    });
-    await resolveScope(PROJECT_ID, ledgerClient, { sessionId: "sess-1", title: "Chat", sessionScoped: true });
-
-    const setSaveError = vi.fn();
-    const restoration = createFileRestoration({
-      projectId: () => PROJECT_ID,
-      client: () => ledgerClient,
-      sourceSessionId: () => "sess-1",
-      activeBuffer: () => null,
-      versionHistoryForBuffer: () => ({ status: "idle", gitStatus: "idle", current: null, versions: [], commits: [], arrivals: [], gitHistoryState: "available", trackedSince: null, nextVersionsCursor: null, nextGitCursor: null, loadingMore: false }),
-      restoringVersion: () => false,
-      setRestoringVersion: vi.fn(),
-      setSaveError,
-      returnToCurrent: vi.fn(),
-      reloadBuffer: vi.fn(),
-      refreshScopeMarks: vi.fn(async () => undefined),
-    });
-
-    await (restoration.runFileRevert as (r: string, p: string, wt?: string | readonly string[]) => Promise<void>)(
-      ROOT_ID,
-      SHARED_PATH,
-      PRIMARY_WT,
-    );
-
-    expect(setSaveError).toHaveBeenCalledTimes(1);
-    expect(h.client.getProjectSourceComparison).not.toHaveBeenCalled();
-    expect(h.client.replaceProjectSource).not.toHaveBeenCalled();
-    expect(h.client.createProjectSourceEntry).not.toHaveBeenCalled();
-    expect(h.client.deleteProjectSource).not.toHaveBeenCalled();
-    expect(h.files[LINKED_WT]!.get(SHARED_PATH)?.content).toBe(linkedBefore);
-    expect(h.files[PRIMARY_WT]!.get(SHARED_PATH)?.content).toBe(primaryBefore);
+for (const start of ["tree", "editor"] as const) {
+  it.each(["create", "delete", "change"] as const)(start + " revert and undo %s the file in the originating checkout", async operation => {
+    const f = await fixture(start, operation);
+    const target = start === "editor" ? "b" : "a";
+    const other = target === "a" ? "b" : "a";
+    expect(f.error).not.toHaveBeenCalled();
+    expect(f.files.get(other)).toBe(f.current);
+    expect(f.files.get(target)).toBe(f.before.get(target));
+    expect(f.comparisons.map(query => [query.get("root_id"), query.get("path"), query.get("worktree_id")])).toEqual([[rootId, path, target]]);
+    await f.undo();
+    expect(f.error).not.toHaveBeenCalled();
+    expect(f.files.get(other)).toBe(f.current);
+    expect(f.files.get(target)).toBe(f.current);
+    expect(f.mutations).toEqual([target, target]);
   });
+}
+
+it.each(["tree", "editor"] as const)("refuses a recorded comparison from another checkout even with identical %s bytes", async start => {
+  const f = await fixture(start, "change", true, "b");
+  expect(f.error).toHaveBeenCalledOnce();
+  expect(f.mutations).toEqual([]);
+  expect(f.files.get("a")).toBe(f.current);
+  expect(f.files.get("b")).toBe(f.current);
+});
+
+it("refuses a recorded file when its review checkout cannot be established", async () => {
+  const f = await fixture("tree", "change", true, "a", true);
+  expect(f.error).toHaveBeenCalledOnce();
+  expect(f.comparisons).toEqual([]);
+  expect(f.mutations).toEqual([]);
+  expect(f.files.get("a")).toBe(f.current);
+  expect(f.files.get("b")).toBe(f.current);
+});
+
+it("reverts a matching recorded file through its history and retains the checkout on undo", async () => {
+  const f = await fixture("tree", "change", true);
+  expect(f.error).not.toHaveBeenCalled();
+  expect(f.files.get("a")).toBe("base-a");
+  expect(f.comparisons.map(query => [query.get("file_id"), query.get("worktree_id"), query.get("session_id")]))
+    .toEqual([["file-a", null, "review-chat"]]);
+  await f.undo();
+  expect(f.mutations).toEqual(["a", "a"]);
+  expect(f.files.get("a")).toBe(f.current);
+});
+
+// Tree rows expose a restore control only for deleted files. Review exposes all three.
+it.each([
+  ["files", "create"], ["review", "create"], ["review", "delete"], ["review", "change"],
+] as const)("runs %s %s and undo through the mounted controls", async (pane, operation) => {
+  const d = disk(operation, "a");
+  const appStore = createAppStore();
+  appStore.actions.setSidecarStatus("connected");
+  setSidebarScope(PROJECT, { kind: "commit" });
+  const tree = treeViewFixture([treeRow(".", "directory", true), { ...treeRow(path), deleted: operation === "create" }]);
+  const client = stubClient({
+    ...required(getLycaonClient()), ...tree.client,
+    getSourceWorkspace: d.client.getSourceWorkspace,
+    browseProjectSource: vi.fn(async () => ({ workspace_id: "ws-a", root_id: rootId, dir: ".", watch_complete: true, entries: [] })),
+    listProjectSourceWalk: d.client.listProjectSourceWalk,
+    getProjectSourceComparison: d.client.getProjectSourceComparison,
+    getProjectSource: d.client.getProjectSource,
+    createProjectSourceEntry: d.client.createProjectSourceEntry,
+    deleteProjectSource: d.client.deleteProjectSource,
+    replaceProjectSource: d.client.replaceProjectSource,
+  });
+  render(() => <ProjectFilesView projectId={PROJECT} appStore={appStore} roots={ROOTS} client={client} />);
+  if (pane === "review") setFilesStagePaneMode(PROJECT, "review");
+  fireEvent.click(await screen.findByTestId(pane === "review" ? "changes-row-revert" : "files-tree-revert"));
+  const undo = await screen.findByTestId("file-undo-action");
+  expect(d.files.get("a")).toBe(d.before.get("a"));
+  expect(d.files.get("b")).toBe(d.current);
+  expect(d.comparisons.map(query => query.get("worktree_id"))).toContain("a");
+  adoptFilesWorkspaceRoots(PROJECT, workspace("b"));
+  fireEvent.click(undo);
+  await waitFor(() => expect(d.mutations).toEqual(["a", "a"]));
+  expect(d.files.get("a")).toBe(d.current);
+  expect(d.files.get("b")).toBe(d.current);
 });
