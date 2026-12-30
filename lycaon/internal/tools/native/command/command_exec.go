@@ -208,7 +208,11 @@ func runCommandForeground(
 		}
 		source = captureVerificationSource(ctx, tctx)
 		verifyStart = captureVerificationStart(ctx, tctx)
-		return hostcmd.SourceIdentity{Revision: source.Revision, RootDigest: source.Root}, nil
+		return hostcmd.SourceIdentity{
+			Revision:          source.Revision,
+			RootDigest:        source.Root,
+			VerificationStart: hostcmdVerificationStart(verifyStart),
+		}, nil
 	}
 	index := watchIndex(tctx, confinement)
 	releaseHistory := tctx.Effects.Secrets.HoldLaunchSettlement(ctx)

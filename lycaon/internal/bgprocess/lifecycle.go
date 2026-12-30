@@ -386,7 +386,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	completion := Completion{
 		ExitObservation: proc.exitObservationLocked(),
 		IsCheck:         proc.isCheck,
-		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
+		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, VerificationStart: proc.verificationStart, Cwd: proc.cwd,
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
 		UserIntentID: proc.userIntentID, WorkflowRunID: proc.workflowRunID,

@@ -134,16 +134,17 @@ type processIOState struct {
 }
 
 type processConfinementState struct {
-	isCheck          bool
-	sourceRevision   string
-	sourceRootDigest string
-	cwd              string
-	runID            string
-	userIntentID     string
-	workflowRunID    string
-	runKey           string
-	boundary         confine.Boundary
-	facts            confine.SpawnFacts
+	isCheck           bool
+	sourceRevision    string
+	sourceRootDigest  string
+	verificationStart hostcmd.VerificationStartSnapshot
+	cwd               string
+	runID             string
+	userIntentID      string
+	workflowRunID     string
+	runKey            string
+	boundary          confine.Boundary
+	facts             confine.SpawnFacts
 	// program holds a program job's stage confinement.
 	program            programStages
 	settledObservation *confine.Observation
