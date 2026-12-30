@@ -8,20 +8,89 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
+// prepareParsers loads one-time per-process parser state for the files this
+// load will actually parse. Queries on files, cached analyses, or cached
+// syntax entries load no extra parsers.
+func (s *Source) prepareParsers(ctx context.Context, tables []string, want demand, prefix string) error {
+	loader, ok := s.parser.(ParserLoader)
+	if !ok {
+		return nil
+	}
+	if prefix == "" && s.canProject(tables) {
+		if s.compact != nil {
+			return nil
+		}
+	} else if !s.willColdParse(want, prefix) {
+		return nil
+	}
+	var toParse []File
+	for _, f := range s.modules.known {
+		if prefix != "" && !relation.MatchesPrefix(f.Path, prefix) {
+			continue
+		}
+		if _, ok := providers[f.Lang]; !ok || f.Size > MaxFileBytes {
+			continue
+		}
+		if s.cache.has(key{s.id.RootID, s.id.Visibility, s.version, f}) {
+			continue
+		}
+		toParse = append(toParse, f)
+	}
+	if len(toParse) == 0 {
+		return nil
+	}
+	return loader.PrepareParsers(ctx, toParse)
+}
+
+type liveAction uint8
+
+const (
+	liveKeep liveAction = iota
+	liveTrim
+	liveDrop
+)
+
+// liveReuse decides whether the current live analysis can serve (want, prefix),
+// must be trimmed back to liveMark, or must be dropped without rollback.
+func (s *Source) liveReuse(want demand, prefix string) liveAction {
+	if s.live == nil || s.live.answers(want, prefix) {
+		return liveKeep
+	}
+	switch {
+	case s.trimmable():
+		return liveTrim
+	case s.live.prefix != prefix:
+		return liveDrop
+	default:
+		return liveKeep
+	}
+}
+
+func (s *Source) willColdParse(want demand, prefix string) bool {
+	if s.live != nil && s.liveReuse(want, prefix) == liveKeep {
+		return false
+	}
+	for _, rel := range semantic {
+		if want[rel] {
+			return true
+		}
+	}
+	return false
+}
+
 // A lease pins each unit once. Later statements derive only newly requested
 // rows from those units. Older exported slices are never reused as builders.
 func (s *Source) analyze(ctx context.Context, want demand, prefix string) error {
-	if s.live != nil && !s.live.answers(want, prefix) {
-		// A differently scoped analysis spends the budget differently, so
-		// reusing it would make one statement's rows depend on earlier ones.
-		switch {
-		case s.trimmable():
-			s.live = nil
-			s.rollback(s.liveMark)
-		case s.live.prefix != prefix:
-			// Later state holds charges past the mark; keep them until Close.
-			s.live = nil
-		}
+	// A differently scoped analysis spends the budget differently, so
+	// reusing it would make one statement's rows depend on earlier ones.
+	switch s.liveReuse(want, prefix) {
+	case liveKeep:
+	case liveTrim:
+		s.live = nil
+		s.rollback(s.liveMark)
+	case liveDrop:
+		// Later state holds charges past the mark; keep them until Close.
+		s.live = nil
 	}
 	missing := demand{}
 	for _, rel := range semantic {

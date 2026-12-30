@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 )
 
 // ProgramMemoryLimits sizes one program's aggregate admission accounts.
@@ -196,13 +197,13 @@ func (m *ProgramMemory) reserve(ctx context.Context, n int64, state bool) (func(
 	*used += n
 	m.reservations++
 	m.peak.Working, m.peak.State = max(m.peak.Working, m.working), max(m.peak.State, m.state)
-	var once sync.Once
+	var released atomic.Bool
 	return func() {
-		once.Do(func() {
+		if released.CompareAndSwap(false, true) {
 			m.mu.Lock()
 			*used -= n
 			m.mu.Unlock()
-		})
+		}
 	}, nil
 }
 
@@ -236,4 +237,26 @@ func WithMemoryPhase(ctx context.Context, phase MemoryPhase) context.Context {
 func memoryPhase(ctx context.Context) MemoryPhase {
 	phase, _ := ctx.Value(memoryPhaseKey{}).(MemoryPhase)
 	return phase
+}
+
+// CheckWorking admits a transient working-memory charge that is released
+// immediately without allocating a release closure.
+func (m *ProgramMemory) CheckWorking(ctx context.Context, n int64) error {
+	if m == nil || ctx == nil {
+		return fmt.Errorf("program memory admission requires a ledger and context")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if n < 0 {
+		return fmt.Errorf("program memory reservation must be nonnegative")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n > m.limits.Working-m.working {
+		return &ProgramMemoryLimitError{LimitID: MemoryAccountLimitID(MemoryAccountWorking), Maximum: m.limits.Working, Observed: m.working + n, Held: m.working, Requested: n, Phase: memoryPhase(ctx)}
+	}
+	m.reservations++
+	m.peak.Working = max(m.peak.Working, m.working+n)
+	return nil
 }

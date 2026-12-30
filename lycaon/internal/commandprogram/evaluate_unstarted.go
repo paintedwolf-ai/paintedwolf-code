@@ -3,7 +3,6 @@ package commandprogram
 import (
 	"cmp"
 	"context"
-	"errors"
 	"io"
 	"maps"
 	"slices"
@@ -64,7 +63,7 @@ type leftStatement struct {
 }
 
 func newStatementStarts(unit string, origin toolcontract.SourceSpan) *StatementStarts {
-	return &StatementStarts{unit: unit, origin: statementPlace{unit, origin}, begun: map[statementKey]bool{}, places: map[statementKey]statementPlace{}, handed: map[statementPlace]bool{}, behind: map[statementKey]leftStatement{}}
+	return &StatementStarts{unit: unit, origin: statementPlace{unit, origin}, begun: map[statementKey]bool{}, places: map[statementKey]statementPlace{}}
 }
 
 // statementStart is one run's arrival at a statement. The statement begins once
@@ -82,14 +81,59 @@ type statementStart struct {
 	begun     bool
 }
 
+func (s *StatementStarts) beginSettled(ctx context.Context, recorder ExecutionRecorder, key statementKey, place statementPlace) error {
+	s.mu.Lock()
+	first := !s.begun[key]
+	if first {
+		s.begun[key] = true
+		s.places[key] = place
+	}
+	s.mu.Unlock()
+	if !first || recorder == nil {
+		return nil
+	}
+	return recorder.ReachNode(ctx, key.node)
+}
+
+func (s *StatementStarts) reach(ctx context.Context, recorder ExecutionRecorder, key statementKey) error {
+	s.mu.Lock()
+	first := !s.begun[key]
+	s.begun[key] = true
+	s.mu.Unlock()
+	if !first || recorder == nil {
+		return nil
+	}
+	return recorder.ReachNode(ctx, key.node)
+}
+
+func (s *StatementStarts) recordUnstarted(unit string, left leftStatement, statements []commandsurface.Statement) {
+	if len(statements) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.behind == nil {
+		s.behind = map[statementKey]leftStatement{}
+	}
+	for _, stmt := range statements {
+		left.place = statementPlace{unit, stmt.Span}
+		left.UnstartedStatement = UnstartedStatement{SourceUnitID: unit, Span: stmt.HeaderSpan()}
+		s.behind[statementKey{unit, stmt.ID}] = left
+	}
+}
+
 func (f *frame) arrive(ctx context.Context, s commandsurface.Statement) (*statementStart, error) {
 	unit := f.parent.SourceUnitID
-	start := &statementStart{starts: f.starts, recorder: f.e.ports.Executions, around: f.io, key: statementKey{unit, s.ID}, place: statementPlace{unit, s.Span}, enclosing: f.start}
+	key, place := statementKey{unit, s.ID}, statementPlace{unit, s.Span}
 	if !f.io.settled() {
-		return start, nil
+		return &statementStart{starts: f.starts, recorder: f.e.ports.Executions, around: f.io, key: key, place: place, enclosing: f.start}, nil
 	}
-	err := start.begin(ctx)
-	return start, err
+	if f.start != nil {
+		if err := f.start.begin(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return nil, f.starts.beginSettled(ctx, f.e.ports.Executions, key, place)
 }
 
 // begin records the statement and those around it, once for their run however
@@ -137,21 +181,16 @@ func (f *frame) reachPart(ctx context.Context, part commandsurface.SyntaxLocatio
 	if err := f.start.begin(ctx); err != nil {
 		return err
 	}
-	key := statementKey{f.parent.SourceUnitID, part.ID}
-	f.starts.mu.Lock()
-	first := !f.starts.begun[key]
-	f.starts.begun[key] = true
-	f.starts.mu.Unlock()
-	if !first || f.e.ports.Executions == nil {
-		return nil
-	}
-	return f.e.ports.Executions.ReachNode(ctx, part.ID)
+	return f.starts.reach(ctx, f.e.ports.Executions, statementKey{f.parent.SourceUnitID, part.ID})
 }
 
 // handOver records that a background job runs the statement.
 func (s *StatementStarts) handOver(place statementPlace) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.handed == nil {
+		s.handed = map[statementPlace]bool{}
+	}
 	s.handed[place] = true
 }
 
@@ -206,34 +245,11 @@ func (o *operationStreams) effectiveInput() io.Reader {
 	return o.streams.Input
 }
 
-// halted reports that err ends this run here. A stream its reader closed ends
-// without stopping the run.
-func (f *frame) halted(err error) bool {
-	if err == nil || f.state.latch.Contained() {
-		return false
-	}
-	_, stopped := f.state.latch.Stop()
-	return stopped || !errors.Is(err, ErrConsumerClosed)
-}
-
 // leave records statements the halted run does not come to. Those of a statement
 // that was held back are left with it.
 func (f *frame) leave(statements ...commandsurface.Statement) {
-	if f.start.heldBack() {
-		return
-	}
-	f.leaveAs(leftStatement{shared: f.inSharedText()}, statements)
-}
-
-func (f *frame) inSharedText() bool { return f.functions > 0 || f.sources > 0 }
-
-func (f *frame) leaveAs(left leftStatement, statements []commandsurface.Statement) {
-	f.starts.mu.Lock()
-	defer f.starts.mu.Unlock()
-	for _, s := range statements {
-		left.place = statementPlace{f.parent.SourceUnitID, s.Span}
-		left.UnstartedStatement = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.HeaderSpan()}
-		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = left
+	if !f.start.heldBack() {
+		f.starts.recordUnstarted(f.parent.SourceUnitID, leftStatement{shared: f.functions > 0 || f.sources > 0}, statements)
 	}
 }
 
@@ -303,6 +319,14 @@ func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
 	if s == nil {
 		return nil
 	}
+	if len(jobs) == 0 {
+		s.mu.Lock()
+		empty := len(s.behind) == 0
+		s.mu.Unlock()
+		if empty {
+			return nil
+		}
+	}
 	behind, begun := map[statementPlace]leftStatement{}, map[statementPlace]bool{}
 	for _, left := range s.read(begun) {
 		behind[left.place] = left
@@ -356,6 +380,9 @@ func (s *StatementStarts) read(begun map[statementPlace]bool) []leftStatement {
 		if s.begun[key] {
 			begun[place] = true
 		}
+	}
+	if len(s.behind) == 0 {
+		return nil
 	}
 	return slices.DeleteFunc(slices.Collect(maps.Values(s.behind)), func(left leftStatement) bool { return s.handed[left.place] })
 }

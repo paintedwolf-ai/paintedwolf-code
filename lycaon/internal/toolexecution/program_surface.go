@@ -36,8 +36,8 @@ func (e *Metadata) SelectNativeOperations(ctx context.Context, filter platform.T
 	if !ok {
 		return NativeOperationSelection{}, fmt.Errorf("native operation profile policy required")
 	}
-	selected := NativeOperationSelection{denied: map[string]map[string]bool{}, identityDenied: map[string]bool{}}
-	seen := map[string]bool{}
+	selected := NativeOperationSelection{definitions: make([]toolcontract.OperationDefinition, 0, len(active))}
+	seen := make(map[string]bool, len(active))
 	surfaceTools, err := surfaceCommandFormTools(filter.SurfaceID)
 	if err != nil {
 		return NativeOperationSelection{}, err
@@ -58,8 +58,13 @@ func (e *Metadata) SelectNativeOperations(ctx context.Context, filter platform.T
 		if surfaceTools != nil && toolcontract.CommandFormTool(facts.Identity) && !surfaceTools[facts.Identity] {
 			identityAllowed = false
 		}
-		selected.identityDenied[facts.Identity] = !identityAllowed
-		denied := map[string]bool{}
+		if !identityAllowed {
+			if selected.identityDenied == nil {
+				selected.identityDenied = map[string]bool{}
+			}
+			selected.identityDenied[facts.Identity] = true
+		}
+		var denied map[string]bool
 		anyAllowed := false
 		for _, command := range facts.Commands {
 			allowed, err := policy.CommandOperationAllowed(ctx, filter.ProfileID, facts.Identity, command.Name)
@@ -69,13 +74,23 @@ func (e *Metadata) SelectNativeOperations(ctx context.Context, filter platform.T
 			if !identityAllowed || !surfaceAllowsCommandForm(surfaceTools, command.Name) {
 				allowed = false
 			}
-			denied[command.Name] = !allowed
-			anyAllowed = anyAllowed || allowed
+			if !allowed {
+				if denied == nil {
+					denied = map[string]bool{}
+				}
+				denied[command.Name] = true
+			} else {
+				anyAllowed = true
+			}
 		}
-		selected.denied[facts.Identity] = denied
+		if denied != nil {
+			if selected.denied == nil {
+				selected.denied = map[string]map[string]bool{}
+			}
+			selected.denied[facts.Identity] = denied
+		}
 		if anyAllowed {
 			selected.definitions = append(selected.definitions, definition)
-			selected.denied[facts.Identity] = denied
 		}
 	}
 	selected.known = commandprogram.Offer(active...)

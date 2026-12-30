@@ -91,13 +91,8 @@ type procSubstEntry struct {
 }
 
 type procSubstScope struct {
-	parent  *procSubstScope
 	mu      sync.Mutex
 	entries []*procSubstEntry
-}
-
-func newProcSubstScope(parent *procSubstScope) *procSubstScope {
-	return &procSubstScope{parent: parent}
 }
 
 func (s *procSubstScope) add(entry *procSubstEntry) {
@@ -112,9 +107,12 @@ func (s *procSubstScope) add(entry *procSubstEntry) {
 func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest) (*ProcessSubstitution, error) {
 	view, ok := scope.(frameScope)
 	f := view.frame
-	// Every statement owns a scope that settles its substitutions.
-	if !ok || f.e != e || f.procSubst == nil {
+	// Every statement settles its substitutions before returning.
+	if !ok || f.e != e || !f.inStatement {
 		return nil, errors.New("process substitution scope is not a statement frame of this evaluation")
+	}
+	if f.procSubst == nil {
+		f.procSubst = &procSubstScope{}
 	}
 	part := request.Unit
 	op := part.Operator
@@ -361,7 +359,7 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 }
 
 func runTrapCommand(f *frame, s commandsurface.Statement, c commandsurface.TrapCommand) error {
-	f.state.exitTrap = exitTrap{statements: c.Statements, unit: f.unit, sourceUnit: f.parent.SourceUnitID, shared: f.inSharedText()}
+	f.state.exitTrap = exitTrap{statements: c.Statements, unit: f.unit, sourceUnit: f.parent.SourceUnitID, shared: f.functions > 0 || f.sources > 0}
 	return f.builtinStatus(s.SyntaxLocation, "trap", 0)
 }
 
@@ -374,8 +372,8 @@ func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
 	g := *f
 	g.unit, g.parent.SourceUnitID = trap.unit, trap.sourceUnit
 	if _, stopped := f.state.latch.Stop(); stopped || bodyErr != nil {
-		if g.halted(bodyErr) {
-			g.leaveAs(leftStatement{shared: trap.shared, atExit: true}, trap.statements)
+		if g.state.latch.halted(bodyErr) {
+			g.starts.recordUnstarted(g.parent.SourceUnitID, leftStatement{shared: trap.shared, atExit: true}, trap.statements)
 		}
 		// Trap bodies do not run when the program body already failed with a host or syntax error.
 		return nil

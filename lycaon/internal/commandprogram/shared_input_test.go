@@ -1,12 +1,16 @@
 package commandprogram
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -350,5 +354,286 @@ func TestSharedInputWithActivityAndNonMappedSource(t *testing.T) {
 	testutil.FailErr(t, "read via activitySharedInput", err)
 	if string(data) != "bc" {
 		t.Fatalf("data = %q, want %q", string(data), "bc")
+	}
+}
+
+type guardedCloseSource struct {
+	data                   []byte
+	offset                 int
+	readEntered            chan struct{}
+	enterOnce              sync.Once
+	releaseRead            chan struct{}
+	inRead                 atomic.Int32
+	closed                 atomic.Bool
+	closeCount             atomic.Int32
+	readDuringOrAfterClose atomic.Bool
+}
+
+func (g *guardedCloseSource) Read(p []byte) (int, error) {
+	if g.closed.Load() {
+		g.readDuringOrAfterClose.Store(true)
+	}
+	g.inRead.Add(1)
+	defer g.inRead.Add(-1)
+	if g.readEntered != nil {
+		g.enterOnce.Do(func() { close(g.readEntered) })
+	}
+	if g.releaseRead != nil {
+		<-g.releaseRead
+	}
+	if g.closed.Load() {
+		g.readDuringOrAfterClose.Store(true)
+	}
+	if g.offset >= len(g.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, g.data[g.offset:])
+	g.offset += n
+	return n, nil
+}
+
+func (g *guardedCloseSource) Close() error {
+	if g.inRead.Load() > 0 {
+		g.readDuringOrAfterClose.Store(true)
+	}
+	g.closed.Store(true)
+	g.closeCount.Add(1)
+	g.data = nil
+	return nil
+}
+
+type guardedSilentContextSource struct {
+	readEntered            chan struct{}
+	enterOnce              sync.Once
+	never                  chan struct{}
+	inRead                 atomic.Int32
+	closed                 atomic.Bool
+	closeCount             atomic.Int32
+	readDuringOrAfterClose atomic.Bool
+	state                  int
+}
+
+func (g *guardedSilentContextSource) Read(p []byte) (int, error) {
+	return g.ReadContext(context.Background(), p)
+}
+
+func (g *guardedSilentContextSource) ReadContext(ctx context.Context, _ []byte) (int, error) {
+	if g.closed.Load() {
+		g.readDuringOrAfterClose.Store(true)
+	}
+	g.inRead.Add(1)
+	defer g.inRead.Add(-1)
+	if g.readEntered != nil {
+		g.enterOnce.Do(func() { close(g.readEntered) })
+	}
+	select {
+	case <-ctx.Done():
+		_ = g.state
+		if g.closed.Load() {
+			g.readDuringOrAfterClose.Store(true)
+		}
+		return 0, ctx.Err()
+	case <-g.never:
+		return 0, io.EOF
+	}
+}
+
+func (g *guardedSilentContextSource) Close() error {
+	if g.inRead.Load() > 0 {
+		g.readDuringOrAfterClose.Store(true)
+	}
+	g.closed.Store(true)
+	g.closeCount.Add(1)
+	g.state = 1
+	return nil
+}
+
+func TestSharedInputClosesSourceOnlyAfterAllReadsFinish(t *testing.T) {
+	t.Run("early_end", func(t *testing.T) {
+		src := &guardedCloseSource{
+			data:        []byte("payload\n"),
+			readEntered: make(chan struct{}),
+			releaseRead: make(chan struct{}),
+		}
+		in := newSharedInput(src, src.Close)
+		_, err := in.MaterializeOSFile()
+		testutil.FailErr(t, "materialize", err)
+		<-src.readEntered
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- in.closeScope() }()
+		<-in.scopeCtx.Done()
+
+		if src.closed.Load() {
+			close(src.releaseRead)
+			<-closeDone
+			t.Fatal("closeScope closed source while copier was still inside Read")
+		}
+		close(src.releaseRead)
+		testutil.FailErr(t, "closeScope", <-closeDone)
+
+		if !src.closed.Load() || src.closeCount.Load() != 1 {
+			t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
+		}
+		if src.readDuringOrAfterClose.Load() {
+			t.Fatal("detected read during or after source Close")
+		}
+	})
+
+	t.Run("silent_producer", func(t *testing.T) {
+		src := &guardedSilentContextSource{
+			readEntered: make(chan struct{}),
+			never:       make(chan struct{}),
+		}
+		in := newSharedInput(src, src.Close)
+		_, err := in.MaterializeOSFile()
+		testutil.FailErr(t, "materialize silent context source", err)
+		<-src.readEntered
+
+		testutil.FailErr(t, "closeScope on silent producer", in.closeScope())
+		if !src.closed.Load() || src.closeCount.Load() != 1 {
+			t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
+		}
+		if src.readDuringOrAfterClose.Load() {
+			t.Fatal("detected read during or after source Close on silent producer")
+		}
+
+		// A producer blocked on a BytePipe still learns immediately that its reader left.
+		budget, err := NewByteBudget("stream_bytes", 1<<20)
+		testutil.FailErr(t, "create budget", err)
+		pipe, err := NewBytePipe(t.Context(), budget, nil)
+		testutil.FailErr(t, "create pipe", err)
+		pipeIn := newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
+		_, err = pipeIn.MaterializeOSFile()
+		testutil.FailErr(t, "materialize pipe", err)
+
+		writeErr := make(chan error, 1)
+		go func() {
+			_, werr := pipe.Write([]byte("blocked-write"))
+			writeErr <- werr
+		}()
+		testutil.FailErr(t, "closeScope on pipe", pipeIn.closeScope())
+		if !pipe.ConsumerClosed() {
+			t.Fatal("closeScope did not close underlying BytePipe consumer")
+		}
+		if werr := <-writeErr; werr != nil && !errors.Is(werr, ErrConsumerClosed) && !errors.Is(werr, io.ErrClosedPipe) {
+			t.Fatalf("blocked pipe write err = %v, want consumer closed", werr)
+		}
+	})
+
+	t.Run("full_read", func(t *testing.T) {
+		src := &guardedCloseSource{data: []byte("complete\n")}
+		in := newSharedInput(src, src.Close)
+		_, err := in.MaterializeOSFile()
+		testutil.FailErr(t, "materialize full read", err)
+
+		data, err := io.ReadAll(in)
+		testutil.FailErr(t, "read all", err)
+		if string(data) != "complete\n" {
+			t.Fatalf("data = %q, want %q", string(data), "complete\n")
+		}
+		testutil.FailErr(t, "closeScope", in.closeScope())
+		if !src.closed.Load() || src.closeCount.Load() != 1 {
+			t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
+		}
+		if src.readDuringOrAfterClose.Load() {
+			t.Fatal("detected read during or after source Close on full read")
+		}
+	})
+
+	t.Run("native_read_during_close", func(t *testing.T) {
+		src := &guardedCloseSource{
+			data:        []byte("native\n"),
+			readEntered: make(chan struct{}),
+			releaseRead: make(chan struct{}),
+		}
+		in := newSharedInput(src, src.Close)
+
+		readDone := make(chan error, 1)
+		go func() {
+			var b [16]byte
+			_, rerr := in.Read(b[:])
+			readDone <- rerr
+		}()
+		<-src.readEntered
+
+		testutil.FailErr(t, "closeScope during native read", in.closeScope())
+		if src.closed.Load() {
+			close(src.releaseRead)
+			<-readDone
+			t.Fatal("closeScope closed source while native Read was still inside source")
+		}
+		close(src.releaseRead)
+		testutil.FailErr(t, "native read completion", <-readDone)
+
+		if !src.closed.Load() || src.closeCount.Load() != 1 {
+			t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
+		}
+		if src.readDuringOrAfterClose.Load() {
+			t.Fatal("detected read during or after source Close on native read")
+		}
+		if !in.InputReady() {
+			t.Fatal("closed sharedInput reported InputReady() = false, want true")
+		}
+	})
+}
+
+func TestSharedInputCloseScopeDoesNotHangWithSurvivingDescendant(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell descendant fixture")
+	}
+	// Larger than both Linux and macOS OS pipe buffers so the copier blocks in writeAll.
+	src := &guardedCloseSource{data: bytes.Repeat([]byte("a"), 1<<20)}
+	in := newSharedInput(src, src.Close)
+	f, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize large source", err)
+
+	readyR, readyW, err := os.Pipe()
+	testutil.FailErr(t, "create ready pipe", err)
+	defer func() { _ = readyR.Close() }()
+	holdR, holdW, err := os.Pipe()
+	testutil.FailErr(t, "create hold pipe", err)
+	t.Cleanup(func() { _ = holdW.Close() })
+
+	// The parent shell duplicates stdin onto fd 5 before spawning a background
+	// descendant that signals readiness on fd 3 and blocks on fd 4 until t.Cleanup closes holdW.
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `exec 5<&0; { echo ready >&3; exec 3>&-; cat <&4 >/dev/null; } &`)
+	cmd.Stdin = f
+	cmd.ExtraFiles = []*os.File{readyW, holdR}
+	testutil.FailErr(t, "start parent shell", cmd.Start())
+	_ = readyW.Close()
+	_ = holdR.Close()
+	testutil.FailErr(t, "wait parent shell exit", cmd.Wait())
+
+	ready, err := io.ReadAll(readyR)
+	testutil.FailErr(t, "read descendant ready signal", err)
+	if strings.TrimSpace(string(ready)) != "ready" {
+		t.Fatalf("descendant ready signal = %q, want ready", string(ready))
+	}
+
+	// Close the scope while the surviving descendant still holds the OS pipe read end open.
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- in.closeScope() }()
+	var closeErr error
+	testutil.WaitFor(t, "closeScope returns while surviving descendant holds stdin", func() bool {
+		select {
+		case closeErr = <-closeDone:
+			return true
+		default:
+			return false
+		}
+	})
+	testutil.FailErr(t, "closeScope with surviving descendant", closeErr)
+	if err := in.sourceErr(); err != nil {
+		t.Fatalf("sourceErr() = %v, want nil when write ended by closeScope", err)
+	}
+	if !in.InputReady() {
+		t.Fatal("closed sharedInput reported InputReady() = false, want true")
+	}
+	if !src.closed.Load() || src.closeCount.Load() != 1 {
+		t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
+	}
+	if src.readDuringOrAfterClose.Load() {
+		t.Fatal("detected read during or after source Close with surviving descendant")
 	}
 }

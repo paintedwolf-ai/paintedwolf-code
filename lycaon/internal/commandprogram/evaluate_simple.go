@@ -72,6 +72,9 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 }
 
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
+	if len(words) == 1 {
+		return f.state.expander.ExpandFields(ctx, f.scope(), words[0])
+	}
 	var out Fields
 	for _, word := range words {
 		fields, err := f.state.expander.ExpandFields(ctx, f.scope(), word)
@@ -125,19 +128,21 @@ func (f *frame) expansionRefusal(ctx context.Context, loc commandsurface.SyntaxL
 func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c commandsurface.SimpleCommand) (signal, error) {
 	var fields Fields
 	var assigns []assignment
-	expansion := f
+	savedIO, swappedIO := f.io, false
 	if scope := f.io.scope; scope != nil && scope.statementID == s.ID {
-		copied := *f
-		copied.io = scope.base
-		expansion = &copied
+		f.io = scope.base
+		swappedIO = true
 	}
-	prevented, err := expansion.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
 		if fields, err = g.expandWords(ctx, c.Words); err == nil {
 			assigns, err = expandAssignmentList(ctx, g, c.Assignments)
 		}
 		return err
 	})
+	if swappedIO {
+		f.io = savedIO
+	}
 	if prevented || err != nil {
 		if scope := f.io.scope; scope != nil && scope.statementID == s.ID {
 			scope.prevented = true
@@ -440,8 +445,7 @@ func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, e
 	}
 	call = call.Checked(err)
 	f.publish.mark(call.OutputPublishable())
-	f.state.pipeStatus = []int{result.Status}
-	f.state.vars.SetPipeStatus(f.state.pipeStatus)
+	f.state.setSinglePipeStatus(result.Status)
 	control := call.Control()
 	cause := interruptionCause(ctx, f.producerPipe, control, err)
 	// Preserve an interruption or refusal before closing a child whose receipt failed.

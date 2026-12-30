@@ -83,7 +83,10 @@ func (v *DatabaseView) HasGitRepository(context.Context) bool {
 
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
-	if err != nil || scope.Key != v.Scope.Key {
+	if err != nil {
+		return classifyViewError(ctx, err)
+	}
+	if scope.Key != v.Scope.Key {
 		return graph.ErrRevoked
 	}
 	return ctx.Err()
@@ -100,7 +103,10 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	// A new draft must invalidate a previously disk-only pin as well.
 	if v.draftsAtPin != nil {
 		current, blocked, err := v.drafts(ctx)
-		if err != nil || blocked != v.blockedAtPin || !maps.Equal(current, v.draftsAtPin) {
+		if err != nil {
+			return classifyViewError(ctx, err)
+		}
+		if blocked != v.blockedAtPin || !maps.Equal(current, v.draftsAtPin) {
 			return graph.ErrRevoked
 		}
 	}
@@ -164,7 +170,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	// delivery barrier, including when this scan supplied cached results.
 	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
 	if err != nil {
-		return nil, graph.ErrRevoked
+		return nil, classifyViewError(ctx, err)
 	}
 	if err := v.validateScope(ctx); err != nil {
 		return nil, err
@@ -172,14 +178,14 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	v.ensureScope()
 	initial := v.files == nil
 	if initial {
-		if err := v.pinRootIdentity(); err != nil {
+		if err := v.pinRootIdentity(ctx); err != nil {
 			return nil, err
 		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
 		v.watched = repochange.Coverage(v.Root.Path).Complete
 		drafts, blocked, err := v.drafts(ctx)
 		if err != nil {
-			return nil, graph.ErrRevoked
+			return nil, classifyViewError(ctx, err)
 		}
 		v.files = map[string]databaseCapture{}
 		v.markers = map[string]graph.PackageMarker{}
@@ -381,7 +387,26 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 		return databaseCapture{}, false, graph.ErrRevoked
 	}
 	source, err := v.capture(ctx, name, state)
-	return source, err == nil, err
+	if err != nil {
+		return databaseCapture{}, false, err
+	}
+	// Keep only the file's identity during listing; release its text at once
+	// so text memory never exceeds one file at a time.
+	if source.close != nil {
+		source.close()
+		source.close = nil
+	}
+	source.text = ""
+	release := func() {}
+	if v.Memory != nil {
+		var memErr error
+		release, memErr = v.Memory.ReserveProgramState(ctx, databaseIdentityBytes(source.file))
+		if memErr != nil {
+			return databaseCapture{}, false, classifyViewError(ctx, memErr)
+		}
+	}
+	source.close = release
+	return source, true, nil
 }
 
 // PythonPackageMarker reports whether dir contains an admitted __init__.py
@@ -425,7 +450,7 @@ func (v *DatabaseView) probePackageMarker(ctx context.Context, dir string) (grap
 	var root *os.Root
 	var err error
 	if v.rootIdentity != nil {
-		root, err = v.openVerifiedRoot()
+		root, err = v.openVerifiedRoot(ctx)
 		if errors.Is(err, graph.ErrRevoked) {
 			return graph.PackageMarkerUnknown, err
 		}
@@ -485,12 +510,23 @@ func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if err := v.ValidateCapture(ctx, f); err != nil {
 		return nil, err
 	}
-	return []byte(v.files[f.Path].text), nil
+	draft := v.draftsAtPin[f.Path]
+	fresh, err := v.capture(ctx, f.Path, draft)
+	if err != nil {
+		return nil, classifyViewError(ctx, err)
+	}
+	defer fresh.close()
+	if fresh.file != f {
+		return nil, graph.ErrRevoked
+	}
+	return []byte(fresh.text), nil
 }
 
 func (v *DatabaseView) Close() {
 	for _, s := range v.files {
-		s.close()
+		if s.close != nil {
+			s.close()
+		}
 	}
 	v.module.close()
 	v.files = nil

@@ -7,7 +7,11 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -152,6 +156,26 @@ func TestReaderCloseBeforeHeader(t *testing.T) {
 	if b.holds != 0 || b.bytes != 0 {
 		t.Fatalf("leases %d bytes %d", b.holds, b.bytes)
 	}
+}
+
+func TestReaderClosePreservesTimeLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := graphHost(t)
+		r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
+		testutil.FailErr(t, "open reader", err)
+		c, err := r.Execute("SELECT * FROM calls", Parameters{})
+		testutil.FailErr(t, "execute", err)
+		// Advance the bubble clock past StatementDeadline while the cursor is
+		// open so the statement's own clock expires before Reader.Close.
+		time.Sleep(sqlconn.StatementDeadline + time.Second)
+		synctest.Wait()
+		_ = c
+		err = r.Close()
+		var limit *hardening.Limit
+		if !errors.As(err, &limit) || *limit != (hardening.Limit{Time: sqlconn.StatementDeadline}) {
+			t.Fatalf("Reader.Close after time limit = %v, want hardening.Limit{Time: %v}", err, sqlconn.StatementDeadline)
+		}
+	})
 }
 func TestReaderRevokeAcrossDelivery(t *testing.T) {
 	for _, boundary := range []string{"header", "first", "tail", "buffered"} {

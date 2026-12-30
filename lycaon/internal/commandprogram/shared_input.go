@@ -25,14 +25,19 @@ type OSFileInput interface {
 // copier goroutine so every subsequent reader in the scope shares the same
 // kernel read offset.
 type sharedInput struct {
-	mu       sync.Mutex
-	src      io.Reader
-	closeSrc func() error
-	osRead   *os.File
-	scopeCtx context.Context
-	cancel   context.CancelFunc
-	copyErr  error
-	closed   bool
+	mu          sync.Mutex
+	src         io.Reader
+	closeSrc    func() error
+	osRead      *os.File
+	osWrite     *os.File
+	scopeCtx    context.Context
+	cancel      context.CancelFunc
+	copierDone  chan struct{}
+	copyErr     error
+	closed      bool
+	activeReads int
+	srcClosed   bool
+	srcCloseErr error
 }
 
 func newSharedInput(src io.Reader, closeSrc func() error) *sharedInput {
@@ -40,6 +45,36 @@ func newSharedInput(src io.Reader, closeSrc func() error) *sharedInput {
 		src = NullInput()
 	}
 	return &sharedInput{src: src, closeSrc: closeSrc}
+}
+
+func (s *sharedInput) closeOSWrite() {
+	s.mu.Lock()
+	w := s.osWrite
+	s.osWrite = nil
+	s.mu.Unlock()
+	if w != nil {
+		_ = w.Close()
+	}
+}
+
+func (s *sharedInput) releaseSourceRead() {
+	s.mu.Lock()
+	s.activeReads--
+	var closeSrc func() error
+	if s.activeReads == 0 && s.closed && !s.srcClosed {
+		s.srcClosed = true
+		closeSrc = s.closeSrc
+		s.closeSrc = nil
+	}
+	s.mu.Unlock()
+	if closeSrc == nil {
+		return
+	}
+	if err := closeSrc(); err != nil {
+		s.mu.Lock()
+		s.srcCloseErr = err
+		s.mu.Unlock()
+	}
 }
 
 func (s *sharedInput) Read(p []byte) (int, error) {
@@ -54,10 +89,8 @@ func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (
 	s.mu.Lock()
 	osRead := s.osRead
 	scopeCtx := s.scopeCtx
-	closed := s.closed
-	src := s.src
-	s.mu.Unlock()
 	if osRead != nil {
+		s.mu.Unlock()
 		n, err := descriptors.ReadFileContext(ctx, scopeCtx, osRead, p)
 		if errors.Is(err, io.EOF) {
 			s.mu.Lock()
@@ -69,9 +102,14 @@ func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (
 		}
 		return n, err
 	}
-	if closed {
+	if s.closed {
+		s.mu.Unlock()
 		return 0, io.EOF
 	}
+	s.activeReads++
+	src := s.src
+	s.mu.Unlock()
+	defer s.releaseSourceRead()
 	if wait != nil {
 		if pc, ok := src.(pipeConsumer); ok {
 			pc.wait = wait
@@ -83,12 +121,19 @@ func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (
 
 func (s *sharedInput) InputReady() bool {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return true
+	}
 	osRead := s.osRead
-	src := s.src
-	s.mu.Unlock()
 	if osRead != nil {
+		s.mu.Unlock()
 		return descriptors.FileReady(osRead)
 	}
+	s.activeReads++
+	src := s.src
+	s.mu.Unlock()
+	defer s.releaseSourceRead()
 	return inputReady(src)
 }
 
@@ -96,12 +141,14 @@ func (s *sharedInput) InputReady() bool {
 // promoted to an OS pipe, after which no mappings are reported.
 func (s *sharedInput) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
 	s.mu.Lock()
-	materialized := s.osRead != nil
-	src := s.src
-	s.mu.Unlock()
-	if materialized {
+	if s.osRead != nil || s.closed {
+		s.mu.Unlock()
 		return nil, nil
 	}
+	s.activeReads++
+	src := s.src
+	s.mu.Unlock()
+	defer s.releaseSourceRead()
 	mapped, ok := src.(MappedInput)
 	if !ok {
 		return nil, nil
@@ -113,12 +160,12 @@ func (s *sharedInput) SettledSourceMappings(ctx context.Context) ([]toolcontract
 // an OS pipe.
 func (s *sharedInput) PipeIdentity() any {
 	s.mu.Lock()
-	materialized := s.osRead != nil
-	src := s.src
-	s.mu.Unlock()
-	if materialized {
+	if s.osRead != nil || s.closed {
+		s.mu.Unlock()
 		return nil
 	}
+	src := s.src
+	s.mu.Unlock()
 	if p, ok := src.(StreamPipeIdentity); ok {
 		return p.PipeIdentity()
 	}
@@ -141,9 +188,13 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 		return nil, err
 	}
 	copyCtx, cancel := context.WithCancel(context.Background())
+	copierDone := make(chan struct{})
 	s.osRead = r
+	s.osWrite = w
 	s.scopeCtx = copyCtx
 	s.cancel = cancel
+	s.copierDone = copierDone
+	s.activeReads++
 	src := s.src
 	go func() {
 		var sourceErr error
@@ -155,14 +206,19 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 				}
 				s.mu.Unlock()
 			}
-			_ = w.Close()
+			s.closeOSWrite()
+			s.releaseSourceRead()
+			close(copierDone)
 		}()
 		var buf [32 << 10]byte
 		for {
+			if copyCtx.Err() != nil {
+				return
+			}
 			n, rerr := readContext(copyCtx, src, buf[:])
 			if n > 0 {
 				if _, werr := writeAll(w, buf[:n]); werr != nil {
-					// Early consumer closure (EPIPE) is not a source error.
+					// Early consumer closure (EPIPE) or scope close (os.ErrClosed) is not a source error.
 					return
 				}
 			}
@@ -188,9 +244,10 @@ func (s *sharedInput) sourceErr() error {
 	return err
 }
 
-// closeScope ends the scope's input: cancels any copier, closes the OS pipe
-// read end (waking any blocked write with EPIPE), and closes the underlying
-// source. It never waits on a silent producer.
+// closeScope ends the scope's input: cancels any copier, closes both ends of
+// the OS pipe (waking any blocked write even if a surviving descendant holds
+// the read end open), and closes the underlying source only once no active
+// reader remains. It never waits on a silent producer.
 func (s *sharedInput) closeScope() error {
 	s.mu.Lock()
 	if s.closed {
@@ -200,19 +257,37 @@ func (s *sharedInput) closeScope() error {
 	s.closed = true
 	osRead := s.osRead
 	cancel := s.cancel
-	closeSrc := s.closeSrc
+	copierDone := s.copierDone
+	closeNow := s.activeReads == 0 && !s.srcClosed
+	var closeSrc func() error
+	if closeNow {
+		s.srcClosed = true
+		closeSrc = s.closeSrc
+		s.closeSrc = nil
+	}
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+	s.closeOSWrite()
 	var err error
 	if osRead != nil {
 		err = errors.Join(err, osRead.Close())
 	}
-	if closeSrc != nil {
-		err = errors.Join(err, closeSrc())
+	if closeNow {
+		if closeSrc != nil {
+			err = errors.Join(err, closeSrc())
+		}
+		return err
 	}
-	return err
+	if copierDone != nil {
+		<-copierDone
+	}
+	s.mu.Lock()
+	srcErr := s.srcCloseErr
+	s.srcCloseErr = nil
+	s.mu.Unlock()
+	return errors.Join(err, srcErr)
 }
 
 type activitySharedInput struct {

@@ -66,7 +66,7 @@ func (r *Reader) Close() error {
 	if r.active != nil {
 		<-r.active.done
 		err = r.active.err
-		if errors.Is(err, context.Canceled) && r.parent.Err() == nil {
+		if Kind(err) == Interrupted && r.parent.Err() == nil {
 			err = nil
 		}
 		r.active = nil

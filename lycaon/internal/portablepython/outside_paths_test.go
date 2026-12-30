@@ -48,7 +48,7 @@ func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 		},
 	}
 
-	svc.finalizeResponse(context.Background(), ToolRequest{SessionID: "sess-1"}, resp, svc.clock.Now(), nil, nil)
+	svc.finalizeResponse(context.Background(), settledRun{req: ToolRequest{SessionID: "sess-1"}}, resp, svc.clock.Now())
 
 	if resp.OutsidePaths.Empty() {
 		t.Fatal("expected outside paths to be preserved")
@@ -88,7 +88,7 @@ func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 			},
 		},
 	}
-	svc.finalizeResponse(context.Background(), ToolRequest{SessionID: "sess-1"}, resp2, svc.clock.Now(), nil, nil)
+	svc.finalizeResponse(context.Background(), settledRun{req: ToolRequest{SessionID: "sess-1"}}, resp2, svc.clock.Now())
 	if strings.Contains(resp2.OutsidePaths.Samples[0].Path, secret[:12]) || strings.Contains(resp2.OutsidePaths.Samples[0].Path, secret[12:]) {
 		t.Fatalf("secret fragment survived screening: %q", resp2.OutsidePaths.Samples[0].Path)
 	}

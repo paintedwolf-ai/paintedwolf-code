@@ -225,6 +225,15 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	return result
 }
 
+// PrepareGrammar loads a language grammar and compiles its tags query once per
+// process without parsing any source bytes.
+func PrepareGrammar(entry grammars.LangEntry) {
+	if entry.Language == nil {
+		return
+	}
+	_ = defaultTaggerCache.slot(entry)
+}
+
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	key := taggerKey{entry.Name, entry.TagsQuery, entry.Language()}
 	c.mu.RLock()

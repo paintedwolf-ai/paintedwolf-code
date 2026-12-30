@@ -82,6 +82,20 @@ func TestDatabaseDraftInventory(t *testing.T) {
 		if len(files) != 2 || len(docs.opened) != 2 || !slices.Contains(docs.opened, "saved.py") || !slices.Contains(docs.opened, "draft.py") {
 			t.Fatalf("unexpected inventory %v opens %v", files, docs.opened)
 		}
+		again, err := view.Files(t.Context())
+		testutil.FailErr(t, "repeat inventory", err)
+		if !slices.Equal(files, again) || len(docs.opened) != 2 {
+			t.Fatal("repeat inventory did not preserve pinned revisions")
+		}
+		// While the draft revision is unchanged, Read delivers its exact text.
+		for _, f := range again {
+			got, err := view.Read(t.Context(), f)
+			testutil.FailErr(t, "read unchanged draft", err)
+			if string(got) != text || f != databaseFile(f.Path, text) {
+				t.Fatalf("unchanged draft mismatch %s=%q", f.Path, got)
+			}
+		}
+		// Once the draft advances, Read must reject the stale revision with no text.
 		for name, doc := range docs.drafts {
 			doc.Revision++
 			doc.Text = "one"
@@ -90,16 +104,9 @@ func TestDatabaseDraftInventory(t *testing.T) {
 			}
 			docs.drafts[name] = doc
 		}
-		again, err := view.Files(t.Context())
-		testutil.FailErr(t, "repeat inventory", err)
-		if !slices.Equal(files, again) || len(docs.opened) != 2 {
-			t.Fatal("repeat inventory did not preserve pinned revisions")
-		}
 		for _, f := range again {
-			got, err := view.Read(t.Context(), f)
-			testutil.FailErr(t, "read", err)
-			if string(got) != text || f != databaseFile(f.Path, text) {
-				t.Fatalf("mixed draft revisions %s=%q", f.Path, got)
+			if got, err := view.Read(t.Context(), f); !errors.Is(err, graph.ErrRevoked) || got != nil {
+				t.Fatalf("advanced draft %s = (%q, %v), want (nil, graph.ErrRevoked)", f.Path, got, err)
 			}
 		}
 		// Same pathname, language and size cannot authorize a different revision.

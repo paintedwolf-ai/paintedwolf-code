@@ -34,6 +34,27 @@ func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	return entry, nil
 }
 
+// PrepareParsers loads one-time per-process grammar state for the distinct
+// languages of files that are about to be parsed, checking ctx between parsers.
+func (p *Parser) PrepareParsers(ctx context.Context, files []graph.File) error {
+	seen := make(map[string]struct{})
+	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, ok := seen[f.Lang]; ok {
+			continue
+		}
+		seen[f.Lang] = struct{}{}
+		entry, err := grammarFor(f, nil)
+		if err != nil {
+			continue
+		}
+		repomap.PrepareGrammar(*entry)
+	}
+	return ctx.Err()
+}
+
 func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syntax, error) {
 	entry, err := grammarFor(f, src)
 	if err != nil {

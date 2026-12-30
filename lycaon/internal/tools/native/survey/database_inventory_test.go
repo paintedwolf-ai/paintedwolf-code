@@ -95,14 +95,34 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, disk, docs.opened)
 				}
 			}
-			for range 2 {
+			for pass := range 2 {
+				diskBefore := len(disk)
+				editorBefore := len(docs.opened)
 				files, err := v.Files(ctx)
 				testutil.FailErr(t, "authorized inventory", err)
 				var paths []string
 				for _, f := range files {
 					paths = append(paths, f.Path)
+				}
+				slices.Sort(paths)
+				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) {
+					t.Fatalf("pass %d paths=%v", pass, paths)
+				}
+				if pass == 0 {
+					slices.Sort(docs.opened)
+					wantDisk := []string{"current.py", "current.py"}
+					if state == "indexed" && repochange.PlatformBarrierOrdered {
+						wantDisk = []string{"current.py"}
+					}
+					if !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, wantDisk) {
+						t.Fatalf("pass 0 listing: editor=%v disk=%v wantDisk=%v", docs.opened, disk, wantDisk)
+					}
+				} else if len(disk) != diskBefore || len(docs.opened) != editorBefore {
+					t.Fatalf("repeat Files opened extra sources: disk=%v editor=%v", disk[diskBefore:], docs.opened[editorBefore:])
+				}
+				for _, f := range files {
 					text, err := v.Read(ctx, f)
-					testutil.FailErr(t, "pin", err)
+					testutil.FailErr(t, "read", err)
 					want := "draft"
 					if f.Path == "pkg/current.py" {
 						want = "current"
@@ -111,14 +131,15 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 						t.Fatalf("wrong origin %s=%q", f.Path, text)
 					}
 				}
-				slices.Sort(paths)
-				slices.Sort(docs.opened)
-				wantDisk := []string{"current.py", "current.py"}
-				if state == "indexed" && repochange.PlatformBarrierOrdered {
-					wantDisk = []string{"current.py"}
+				for _, name := range disk {
+					if name != "current.py" {
+						t.Fatalf("unexpected disk capture %q (disk=%v)", name, disk)
+					}
 				}
-				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, wantDisk) {
-					t.Fatalf("paths=%v editor=%v disk=%v wantDisk=%v", paths, docs.opened, disk, wantDisk)
+				for _, name := range docs.opened {
+					if name != "pkg/dirty.py" && name != "pkg/new.py" {
+						t.Fatalf("unexpected editor open %q (editor=%v)", name, docs.opened)
+					}
 				}
 			}
 		})

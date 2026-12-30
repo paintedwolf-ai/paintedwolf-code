@@ -94,7 +94,10 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 
 func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
-	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+	if err != nil {
+		return classifyViewError(ctx, err)
+	}
+	if currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
 	return ctx.Err()
@@ -169,10 +172,13 @@ func (v *DatabaseView) checkMarkerConsistency(addedMarkers map[string]graph.Pack
 // this view with the disk.
 func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
-	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+	if err != nil {
+		return classifyViewError(ctx, err)
+	}
+	if currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
-	root, err := v.openVerifiedRoot()
+	root, err := v.openVerifiedRoot(ctx)
 	if err != nil {
 		return err
 	}
@@ -228,10 +234,7 @@ func (v *DatabaseView) verifyMarkers(ctx context.Context, root *os.Root, addedMa
 			}
 			present, err := lookupRegularFileCached(ctx, root, marker, cache)
 			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return graph.ErrRevoked
+				return classifyViewError(ctx, err)
 			}
 			if (state == graph.PackageMarkerPresent) != present {
 				return graph.ErrRevoked
@@ -247,7 +250,7 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned dat
 	}
 	fresh, err := v.capture(ctx, name, tools.EditorDocumentState{})
 	if err != nil {
-		return graph.ErrRevoked
+		return classifyViewError(ctx, err)
 	}
 	defer fresh.close()
 	if fresh.file != pinned.file {
@@ -308,10 +311,13 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 		joined = true
 		return sandbox.SurveyStop, nil
 	})
+	if err != nil {
+		return classifyViewError(ctx, err)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil || joined || seen != manifests {
+	if joined || seen != manifests {
 		return graph.ErrRevoked
 	}
 	for _, pinned := range []map[string]graph.PackageMarker{v.markers, addedMarkers} {
@@ -494,14 +500,11 @@ func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
 			return nil
 		}
 		if err != nil {
-			return graph.ErrRevoked
+			return classifyViewError(ctx, err)
 		}
 		listed, err := listedName(ctx, dir, part)
 		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return graph.ErrRevoked
+			return classifyViewError(ctx, err)
 		}
 		if !listed {
 			return nil
@@ -517,7 +520,7 @@ func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
 		}
 		next, err := openSameDirectory(dir.OpenRoot, part, info)
 		if err != nil {
-			return graph.ErrRevoked
+			return classifyViewError(ctx, err)
 		}
 		if dir != root {
 			_ = dir.Close()
@@ -529,15 +532,15 @@ func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
 
 // pinRootIdentity records which directory was admitted as the root without
 // holding it open between statements.
-func (v *DatabaseView) pinRootIdentity() error {
+func (v *DatabaseView) pinRootIdentity(ctx context.Context) error {
 	root, err := os.OpenRoot(v.Root.Path)
 	if err != nil {
-		return graph.ErrRevoked
+		return classifyViewError(ctx, err)
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Stat(".")
 	if err != nil {
-		return graph.ErrRevoked
+		return classifyViewError(ctx, err)
 	}
 	v.rootIdentity = info
 	return nil
@@ -545,13 +548,13 @@ func (v *DatabaseView) pinRootIdentity() error {
 
 // openVerifiedRoot opens the root only while its path still names the
 // directory that was admitted.
-func (v *DatabaseView) openVerifiedRoot() (*os.Root, error) {
+func (v *DatabaseView) openVerifiedRoot(ctx context.Context) (*os.Root, error) {
 	if v.rootIdentity == nil {
 		return nil, graph.ErrRevoked
 	}
 	root, err := openSameDirectory(os.OpenRoot, v.Root.Path, v.rootIdentity)
 	if err != nil {
-		return nil, graph.ErrRevoked
+		return nil, classifyViewError(ctx, err)
 	}
 	return root, nil
 }

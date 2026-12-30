@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
@@ -81,11 +82,15 @@ func Meter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) err
 }
 
 func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Context) error) (err error) {
+	return meterWithClock(ctx, c, ticks, StatementDeadline, realClock{}, fn)
+}
+
+func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, clk meterClock, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	limited, cancel := context.WithTimeout(ctx, StatementDeadline)
-	defer cancel()
+	limited, sc := newStatementClock(ctx, limit, clk)
+	defer sc.stop()
 	var spent atomic.Int32
 	spent.Store(1)
 	if err := Access(c, func(raw Control) error {
@@ -104,8 +109,8 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Contex
 				err = errors.Join(&hardening.Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
 			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
-			} else if limited.Err() != nil {
-				err = errors.Join(&hardening.Limit{Time: StatementDeadline}, err)
+			} else if sc.timedOut() {
+				err = errors.Join(&hardening.Limit{Time: limit}, err)
 			}
 		}
 		if clearErr != nil {
