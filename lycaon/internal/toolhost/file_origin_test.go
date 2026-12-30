@@ -119,6 +119,33 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 	}
 }
 
+func TestNativeWritersPreserveOriginsAcrossTheirPublicationPaths(t *testing.T) {
+	for script, want := range map[string]map[string]string{
+		`tee new.txt < page.txt`:                   {"new.txt": pageURL},
+		`cat page.txt | tee a.txt b.txt`:           {"a.txt": pageURL, "b.txt": pageURL},
+		`tee -a other.txt < page.txt`:              {"other.txt": otherURL + " " + pageURL},
+		`tee page.txt < local.txt`:                 {"page.txt": ""},
+		`sort -o sorted.txt page.txt`:              {"sorted.txt": pageURL},
+		`uniq page.txt unique.txt`:                 {"unique.txt": pageURL},
+		`cp page.txt repo/extra; cp -r repo shelf`: {"shelf/repo/extra": pageURL, "shelf/repo/code.txt": repoURL},
+	} {
+		t.Run(script, func(t *testing.T) {
+			f := originFixture(t)
+			raw, err := f.Call(t, t.Context(), script)
+			testutil.FailErr(t, "write native destinations", err)
+			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+			}
+			for path := range want {
+				if data, err := os.ReadFile(filepath.Join(f.Dir, path)); err != nil || len(data) == 0 {
+					t.Fatalf("read %s: %d bytes, %v", path, len(data), err)
+				}
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
 // What an archive is made from gives it its origin, and what is unpacked has
 // the origin of the archive, also when the archive breaks off.
 func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
@@ -481,6 +508,7 @@ func (unreadableOrigins) EvidenceVersion(context.Context, string) (evidence.Cust
 // reads why.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
 	for _, source := range []string{
+		`tee other.txt < page.txt`, `sort -o other.txt page.txt`, `cat page.txt > other.txt`,
 		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar -cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,
 		`tar -xf a.tar -C shelf`, `unzip -q a.zip -d out`, `gunzip a.gz`, `git checkout -q -- page.txt`,
 	} {

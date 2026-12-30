@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -27,6 +28,8 @@ import (
 // are staged outside the destination and published only through the pinned
 // write door at that capture. Nothing is truncated early and nothing reruns.
 type Publication struct {
+	// Direct destinations take their input from the operation itself. Shell redirects track each contributing stream.
+	Direct     bool
 	Owners     *Owners
 	Program    Program
 	Tools      tools.ToolContext
@@ -114,7 +117,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target,
+	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target,
 		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
@@ -247,14 +250,38 @@ func (o *Owners) captureDestination(ctx context.Context, tc tools.ToolContext, e
 // publish lands content byte for byte at the captured revision through the
 // shared write operation. A moved destination is COMMAND_REVISION_CONFLICT;
 // nothing is refreshed or retried.
-func (o *Owners) publish(ctx context.Context, tc tools.ToolContext, target pinnedTarget, content []byte) (native.WriteResult, error) {
+func (o *Owners) publish(ctx context.Context, tc tools.ToolContext, target pinnedTarget, content []byte, change evidence.FileChange) (native.WriteResult, error) {
 	appendBytes := target.append && target.pin.Mode != toolcontract.AbsentRevision
-	return o.applyWrite(ctx, tc, native.WriteInput{Path: target.abs, Exact: true, Bytes: content, Append: appendBytes, Memory: o.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: target.pin, Mode: target.mode})
+	return o.applyWrite(ctx, tc, native.WriteInput{Path: target.abs, Exact: true, Bytes: content, Append: appendBytes, Memory: o.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: target.pin, Mode: target.mode}, &change)
+}
+
+func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input native.WriteInput, origin *evidence.FileChange) (native.WriteResult, error) {
+	var record func(...evidence.FileChange)
+	if origin != nil {
+		origin.Path = input.Path
+		if input.Append {
+			origin.Kind = evidence.FileJoined
+		}
+		var err error
+		record, err = evidence.BeginFileChanges(ctx, *origin)
+		if err != nil {
+			return native.WriteResult{}, err
+		}
+	}
+	result, err := o.Operations.Write.Apply(ctx, input, tc)
+	if record != nil && (result.Accepted || result.Saved) {
+		record(*origin)
+	}
+	if err == nil && o.ManagedTemps != nil {
+		o.ManagedTemps.Record(ctx, tc, o.Revisions, input.Path)
+	}
+	return result, err
 }
 
 // fileStage holds one destination's bytes until the evaluator publishes or
 // abandons them. Staging is bounded by stream_bytes and never touches the file.
 type fileStage struct {
+	direct    bool
 	owners    *Owners
 	target    pinnedTarget
 	operator  string
@@ -306,7 +333,11 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 	}
 	published, err := s.admission.Publish(ctx, func(ctx context.Context, tc tools.ToolContext) (commandprogram.OutputPublished, error) {
 		appendBytes := s.target.append && s.target.pin.Mode != toolcontract.AbsentRevision
-		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin})
+		var origin *evidence.FileChange
+		if s.direct {
+			origin = &evidence.FileChange{Kind: evidence.FileJoined, Program: true}
+		}
+		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin}, origin)
 		published := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
 			published.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)

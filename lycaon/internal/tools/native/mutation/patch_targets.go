@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -107,12 +108,14 @@ type PatchEffect struct {
 func (o *Owners) PublishPatchTarget(ctx context.Context, tc tools.ToolContext, target PatchTarget, change PatchResult) (PatchEffect, error) {
 	var effect PatchEffect
 	if change.Write {
+		origin := evidence.FileChange{Kind: evidence.FileWritten, Program: true}
 		var sources []toolcontract.ExecutionRevision
 		if target.Exists {
 			sources = []toolcontract.ExecutionRevision{target.source}
+			origin.From = []string{target.OldAbs}
 		}
-		result, err := o.Operations.Write.Apply(ctx, native.WriteInput{Path: target.NewAbs, Exact: true, Bytes: change.After, Memory: o.Revisions.Memory,
-			Admission: native.WriteExecutionPinned, Destination: target.destination, Sources: sources}, tc)
+		result, err := o.applyWrite(ctx, tc, native.WriteInput{Path: target.NewAbs, Exact: true, Bytes: change.After, Memory: o.Revisions.Memory,
+			Admission: native.WriteExecutionPinned, Destination: target.destination, Sources: sources}, &origin)
 		if err != nil {
 			return effect, err
 		}

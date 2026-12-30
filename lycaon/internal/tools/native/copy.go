@@ -54,8 +54,6 @@ type CopyResult struct {
 	Effects int
 	Copied  []copyResult
 	Skipped []FilePair
-	// folders are the folders created for source folders, parents first.
-	folders []FilePair
 }
 
 // CopyOperation keeps recursive admission across every source in one utility
@@ -123,15 +121,6 @@ func (t *CopyTool) Copy(ctx context.Context, in CopyInput, tctx tools.ToolContex
 
 // CopyPair retains operation use while the caller handles utility diagnostics.
 func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools.ToolContext) (result CopyResult, resultErr error) {
-	recordOrigins, err := evidence.BeginFileChanges(ctx)
-	if err != nil {
-		return result, fmt.Errorf("copy %s -> %s: %w", pair.From, pair.To, err)
-	}
-	defer func() {
-		for _, folder := range result.folders {
-			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: folder.To, From: []string{folder.From}, Folder: true})
-		}
-	}()
 	defer func() {
 		resultErr = errors.Join(resultErr, op.settlePending(ctx, tctx))
 	}()
@@ -161,7 +150,7 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 		}
 		limit = min(limit, op.caps.Bytes-op.used.Bytes)
 	}
-	err = op.copyFile(ctx, tctx, pair, limit, &result)
+	err := op.copyFile(ctx, tctx, pair, limit, &result)
 	if in.Recursive && len(result.Copied) > 0 {
 		op.used.Bytes += result.Copied[len(result.Copied)-1].Bytes
 	}

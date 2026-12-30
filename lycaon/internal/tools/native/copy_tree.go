@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -110,14 +111,15 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		return err
 	}
 	makeFolder := func(rel string, target projectpaths.Resolved) error {
-		folder := FilePair{From: filepath.Join(pair.From, rel), To: filepath.Join(pair.To, rel)}
-		if err := op.retainResult(ctx, folder); err != nil {
+		change := evidence.FileChange{Kind: evidence.FileWritten, Folder: true, Path: target.Abs, From: []string{filepath.Join(source.Abs, rel)}}
+		record, err := evidence.BeginFileChanges(ctx, change)
+		if err != nil {
 			return err
 		}
 		created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
 		result.Effects += created
 		if created > 0 {
-			result.folders = append(result.folders, folder)
+			record(change)
 		}
 		return err
 	}
