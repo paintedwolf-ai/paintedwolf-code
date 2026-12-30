@@ -925,7 +925,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				gc := oar.NewGuardContext()
 				gc.Session.SessionID = t.Name()
 				gc.Invocation = oar.InvocationFacts{Tool: "command"}
-				policyfacts.ObserveConfine(gc, confine.Observation{
+				policyfacts.ObserveConfine(gc, "", confine.Observation{
 					Applied:      true,
 					FailedStages: []string{"fixture"},
 					Refusals: confine.SandboxRefusals{
@@ -983,7 +983,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				TrustTier: api.ContentTrustTierUntrusted,
 				Source:    "command",
 			}})
-			policyfacts.ObserveConfine(gc, confine.Observation{
+			policyfacts.ObserveConfine(gc, "", confine.Observation{
 				Applied:      true,
 				FailedStages: []string{"fixture"},
 				Refusals: confine.SandboxRefusals{

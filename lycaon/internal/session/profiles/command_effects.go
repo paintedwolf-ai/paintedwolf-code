@@ -47,7 +47,7 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 	}
 	output := slices.Clone(input)
 	for index := range output {
-		output[index].CommandEffects &= allowed
+		output[index].CommandEffects = output[index].CommandEffects.RestrictClasses(allowed)
 	}
 	return output
 }

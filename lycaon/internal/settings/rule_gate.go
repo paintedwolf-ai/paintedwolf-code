@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -342,8 +344,7 @@ func matchHostResourceRules(rules []ApprovalRule, ids, families []string) (Appro
 func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
-		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return matchedToolName(r.Pattern, action.Invocation) != ""
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false
@@ -369,6 +370,33 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	default:
 		return false
 	}
+}
+
+// A form-specific rule follows only the bound command. Other forms of
+// the operation may have different effects.
+func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
+	if ruleNamesTool(pattern, invocation.Tool) {
+		return invocation.Tool
+	}
+	for _, name := range []string{invocation.NativeCommand, invocation.EntryTool} {
+		if name != "" && matchToolPattern(pattern, name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// ruleNamesTool reports whether a tool rule names tool or another name of the
+// same operation, so a rule stored for a retired tool still judges the command
+// that does its work.
+func ruleNamesTool(pattern, tool string) bool {
+	if matchToolPattern(pattern, tool) {
+		return true
+	}
+	names, err := toolcontract.OperationNames(strings.TrimSpace(tool))
+	return err == nil && slices.ContainsFunc(names, func(name string) bool {
+		return strings.TrimSpace(pattern) == name || matchGlob(pattern, name)
+	})
 }
 
 func matchToolPattern(pattern, tool string) bool {

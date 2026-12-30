@@ -1,10 +1,14 @@
 steps:
   - tool: "command_output"
+    args:
+      cursor: 0
+    complete: true
     pick:
       handle: "paintedwolf.live_command_handles"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to inspect an existing handle."
     otherwise: "Wait for an active command to finish before starting another."
-  - tool: "command_stop"
+  - program: ["kill", "HANDLE"]
+    complete: true
     pick:
-      handle: "paintedwolf.live_command_handles"
+      "1": "paintedwolf.live_command_handles"
     say: "Stop only work that is no longer needed with {% if load %}{{ load }}, then {% endif %}{{ call }}, then observe its exit before replacement work."

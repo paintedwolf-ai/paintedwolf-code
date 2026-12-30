@@ -201,6 +201,9 @@ func mergeWidestUnitBlocks(t *testing.T, engine prompts.PromptTemplateEngine, su
 	if vars["profile_command_network_egress"] == true {
 		held[toolcontract.ReachCommandNetworkEgress] = true
 	}
+	if vars["token_session_owned_process_control"] == true {
+		held[toolcontract.ReachCommandTokenPrefix+string(toolcontract.TokenSessionProcessControl)] = true
+	}
 	sel := promptunit.Selection{Host: promptunit.HostCoordinator, Mode: surfacecatalog.ExecutionMode(surfaceID), Held: held}
 	blocks, err := prompts.RenderUnitSlots(context.Background(), prompts.UnitRendererFor(engine), catalog, sel, vars)
 	contractcheck.FailErr(t, "render unit slots", err)

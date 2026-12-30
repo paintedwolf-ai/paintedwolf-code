@@ -39,7 +39,7 @@ func TestAskCatalogHasOnlyReadAndReviewedCoordinationTools(t *testing.T) {
 			t.Errorf("%s has a protected effect in Ask", row.Tool)
 		}
 	}
-	for _, allowed := range []string{"command", "python", "command_output", "command_stop", "recall"} {
+	for _, allowed := range []string{"command", "python", "command_output", "recall"} {
 		if !tools.AllowedInAsk(tools.ToolMeta{Name: allowed}) {
 			t.Errorf("AllowedInAsk(%q) = false, want true", allowed)
 		}
@@ -54,7 +54,7 @@ func TestAskCatalogHasOnlyReadAndReviewedCoordinationTools(t *testing.T) {
 func TestAskRegistryStopsProtectedToolsBeforeHandler(t *testing.T) {
 	registry := tools.NewDefaultRegistry()
 	var calls []string
-	for _, name := range []string{"verify", "secret_generate", "promote_overlay", "code_rewrite", "command", "python", "command_output", "command_stop", "recall"} {
+	for _, name := range []string{"verify", "secret_generate", "promote_overlay", "code_rewrite", "command", "python", "command_output", "recall"} {
 		testutil.FailErr(t, "register "+name, registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			calls = append(calls, name)
 			return "", nil
@@ -67,7 +67,7 @@ func TestAskRegistryStopsProtectedToolsBeforeHandler(t *testing.T) {
 			t.Errorf("%s reject = %v", name, err)
 		}
 	}
-	wantAllowed := []string{"command", "python", "command_output", "command_stop", "recall"}
+	wantAllowed := []string{"command", "python", "command_output", "recall"}
 	for _, name := range wantAllowed {
 		_, err := registry.Run(t.Context(), name, nil, tc)
 		testutil.FailErr(t, name, err)

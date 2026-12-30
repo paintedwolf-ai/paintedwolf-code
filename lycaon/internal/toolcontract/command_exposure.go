@@ -3,6 +3,7 @@ package toolcontract
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -88,6 +89,66 @@ var policyIdentitiesByCommand = sync.OnceValues(func() (map[string][]string, err
 	}
 	return links, nil
 })
+
+var retiredJobOperations = sync.OnceValues(func() (map[string]string, error) {
+	catalog, err := operationLanguage()
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string)
+	for _, disposition := range catalog.Tools {
+		for _, name := range disposition.RetiredJobNames {
+			if _, ok := Retired(name); !ok || names[name] != "" {
+				return nil, fmt.Errorf("invalid or repeated retired job control %q", name)
+			}
+			names[name] = disposition.Tool
+		}
+	}
+	return names, nil
+})
+
+// IsRetiredJob reports whether an observation came from a retired job control.
+func IsRetiredJob(name string) bool {
+	names, err := retiredJobOperations()
+	return err == nil && names[name] != ""
+}
+
+// OperationNames returns tool and every other name its command forms answer to:
+// a command form's operations, or an operation's forms' other operations. A
+// stored rule naming any of them speaks about the same action.
+func OperationNames(tool string) ([]string, error) {
+	index, err := policyIdentitiesByCommand()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{tool}
+	add := func(linked []string) {
+		for _, name := range linked {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	retired, err := retiredJobOperations()
+	if err != nil {
+		return nil, err
+	}
+	if replacement := retired[tool]; replacement != "" {
+		tool = replacement
+		add([]string{tool})
+	}
+	add(index[tool])
+	forms, _ := RetiredCommandForms(tool)
+	for _, form := range forms {
+		add(index[form])
+	}
+	for name, operation := range retired {
+		if slices.Contains(names, operation) {
+			add([]string{name})
+		}
+	}
+	return names, nil
+}
 
 // CommandIdentities contains the command name and its immutable catalog links.
 type CommandIdentities struct {

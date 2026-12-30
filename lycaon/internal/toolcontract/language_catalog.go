@@ -154,6 +154,7 @@ type ReuseReference struct {
 
 // ToolDisposition closes the cutover inventory over the stock manifest.
 type ToolDisposition struct {
+	RetiredJobNames            []string `json:"retired_job_names,omitempty"`
 	CommandForms               []string `json:"command_forms"`
 	Tool                       string   `json:"tool"`
 	Owner                      string   `json:"owner"`
@@ -435,6 +436,7 @@ func cloneLanguageCatalog(c LanguageCatalog) LanguageCatalog {
 		tools := make([]ToolDisposition, len(c.Tools))
 		for i, t := range c.Tools {
 			t.CommandForms = cloneStringSlice(t.CommandForms)
+			t.RetiredJobNames = cloneStringSlice(t.RetiredJobNames)
 			t.ImplementingIssues = cloneStringSlice(t.ImplementingIssues)
 			tools[i] = t
 		}

@@ -200,28 +200,6 @@
       "command_forms": []
     },
     {
-      "tool": "command_stop",
-      "owner": "processes",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "ephemeral_control",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/command_stop.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned processes state and lifecycle; see current description",
-      "implementing_issues": [
-        "P21",
-        "P22",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "complete_leg",
       "owner": "workers",
       "disposition": "retain-domain-structured",
@@ -1277,6 +1255,7 @@
     },
     {
       "tool": "process_signal",
+      "retired_job_names": ["command_stop"],
       "owner": "processes",
       "disposition": "replace-routine-schema",
       "command": "kill",

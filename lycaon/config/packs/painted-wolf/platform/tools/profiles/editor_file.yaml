@@ -4,13 +4,13 @@ description: >
   bounded readiness probes. No external programs, network content fetch, MCP,
   or spawn/delegate. Used by inline edit and the seven selection verbs.
 command_effects: [read_only, mutation]
+command_tokens: [session-owned-process-control]
 tools:
   code_rewrite: sticky
   summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
-  command_stop: sticky
   recall: sticky
   restore_version: sticky
   scan_query: sticky

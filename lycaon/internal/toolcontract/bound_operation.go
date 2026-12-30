@@ -65,14 +65,10 @@ func composeChildEffects(effects CommandEffects, child *CommandEffects) (Command
 	if child == nil {
 		return effects, nil
 	}
-	if *child == 0 || *child & ^CommandEffects(15) != 0 {
+	if !child.valid() {
 		return 0, fmt.Errorf("valid composed effect set required")
 	}
-	effects |= *child
-	if effects & ^commandEffectBit(CommandReadOnly) != 0 {
-		effects &^= commandEffectBit(CommandReadOnly)
-	}
-	return effects, nil
+	return (effects | *child).withoutImpliedRead(), nil
 }
 
 // BindRefusedStage attributes a reached stage the host refused before its

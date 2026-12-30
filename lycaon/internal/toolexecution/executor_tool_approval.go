@@ -360,9 +360,10 @@ func (e *Approvals) SetApprovalExplainer(explainer ApprovalExplainer) {
 	}
 }
 
-func (e *Approvals) SetBackgroundCommandResolver(resolver BackgroundCommandResolver) {
+// SetStoppedJobsResolver wires the job detail a stop's approval card shows.
+func (e *Approvals) SetStoppedJobsResolver(resolver StoppedJobsResolver) {
 	if e != nil {
-		e.backgroundCommand = resolver
+		e.stoppedJobs = resolver
 	}
 }
 

@@ -200,12 +200,6 @@ export const TOOL_STRUCTURED_OUTPUT_FIXTURES: Record<string, string> = {
     ],
     running: true,
   }),
-  command_stop: JSON.stringify({
-    handle: "handle-1",
-    stop_requested: true,
-    running: false,
-    exit_code: 0,
-  }),
   held_result: JSON.stringify({
     handle: "held-1",
     tool: "grep",

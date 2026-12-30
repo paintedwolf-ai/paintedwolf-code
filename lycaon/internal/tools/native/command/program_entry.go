@@ -522,7 +522,17 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		natives[name] = bind(run, listeners, run.commands[name])
+		native := bind(run, listeners, run.commands[name])
+		// Bind catalog operations under the same identity as preflight so
+		// the reached stage keeps both the decision and its reviewed inputs.
+		tool, err := commandprogram.StageTool(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if native.Tool == "" && tool != "" {
+			native.Tool = r.Registry.ProgramStageTool(tool, name)
+		}
+		natives[name] = native
 	}
 	for name, native := range owners.Natives {
 		if _, taken := natives[name]; taken || builtins[name] != nil {

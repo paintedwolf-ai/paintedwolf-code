@@ -7,7 +7,7 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_write_root, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.ordinary_write_paths, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.live_command_handles, paintedwolf.missing_capability_write_root, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.ordinary_write_paths, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
 when: >-
   paintedwolf.confine_applied && size(paintedwolf.ordinary_write_grants) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
 effect: warn
@@ -35,7 +35,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       process_running: true
-      can_command_stop: true
       can_command_output: true
       ordinary_write_paths:
         - /Users/person/.colima/default/colima.yaml

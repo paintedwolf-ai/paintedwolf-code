@@ -1,6 +1,7 @@
 id: coordinator
 description: Coordinator tools that run commands but deliver no file contents
 command_effects: [read_only, mutation, external_exec, network_egress]
+command_tokens: [session-owned-process-control]
 tools:
   recall: sticky
   pack_board: sticky
@@ -42,7 +43,6 @@ tools:
   command: sticky
   python: sticky
   command_output: true
-  command_stop: true
   held_result: true
   held_stop: true
   verify: sticky

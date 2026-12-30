@@ -16,7 +16,7 @@ import (
 
 func TestSessionOccurrencesPreserveOfferedRecoverySnapshot(t *testing.T) {
 	manager := New(nil)
-	for _, name := range []string{"ask_user", "secret_generate", "terminal_read", "command_stop", "view_image"} {
+	for _, name := range []string{"ask_user", "secret_generate", "terminal_read", "command_output", "view_image"} {
 		for _, offered := range []bool{false, true} {
 			names := []string{}
 			if offered {
@@ -40,7 +40,7 @@ func TestSessionOccurrencesPreserveOfferedRecoverySnapshot(t *testing.T) {
 
 func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+	ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
 		Witness: confine.WitnessIncomplete,
 		Refusals: []confine.SandboxRefusal{
 			{Operation: "file-read-data", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
@@ -77,7 +77,7 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 
 func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+	ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
 		Witness: confine.WitnessKernel,
 		Refusals: []confine.SandboxRefusal{
 			{Operation: "file-read-metadata", Target: "/Users/person/Library/Keychains", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath, Grant: "/Users/person/Library/Keychains"},
@@ -99,7 +99,7 @@ func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
-	ObserveConfine(gc, confine.Observation{Applied: true, Destination: "service.test:8443", Port: 8443})
+	ObserveConfine(gc, "", confine.Observation{Applied: true, Destination: "service.test:8443", Port: 8443})
 	want := map[string]any{"tool": "command", "destination": "service.test:8443", "port": "8443"}
 	for _, code := range []string{policycode.SandboxBoundaryRefused.String(), policycode.RemotePackageExecutionDestinationDenied.String(), policycode.VerifyUnverifiable.String()} {
 		if got := gc.RejectData[code]; !reflect.DeepEqual(got, want) {
@@ -107,7 +107,7 @@ func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 		}
 	}
 	unapplied := oar.NewGuardContext()
-	ObserveConfine(unapplied, confine.Observation{Destination: "service.test"})
+	ObserveConfine(unapplied, "", confine.Observation{Destination: "service.test"})
 	if len(unapplied.RejectData) != 0 {
 		t.Fatalf("unapplied boundary published reject data: %v", unapplied.RejectData)
 	}
@@ -135,7 +135,7 @@ func TestTemporaryPathRefusalsPreserveOtherCapabilities(t *testing.T) {
 			}
 		}
 		gc := oar.NewGuardContext()
-		ObserveConfine(gc, confine.Observation{Applied: true, Refusals: subset})
+		ObserveConfine(gc, "", confine.Observation{Applied: true, Refusals: subset})
 		groups := [][]string{gc.Refusals.RefusedReadGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.RefusedTerminalWritePaths, gc.Refusals.RefusedCredentialStorePaths, gc.Refusals.RefusedSocketPaths, gc.Refusals.RefusedSignals, gc.Refusals.UnsandboxedRefusals, gc.Refusals.RefusedListenPorts, gc.Refusals.RefusedConnectPorts, gc.Refusals.RefusedTerminalReadPaths}
 		for i, group := range groups {
 			want := mask&(1<<i) != 0
@@ -159,7 +159,7 @@ func TestTemporaryPathRefusalsPreserveOtherCapabilities(t *testing.T) {
 func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
-	ObserveConfine(gc, confine.Observation{
+	ObserveConfine(gc, "", confine.Observation{
 		Applied:         true,
 		FailedStages:    []string{"GH_HOST=github.com external -- /usr/local/bin/gh api user"},
 		SucceededStages: []string{"git status"},
@@ -214,7 +214,7 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 
 func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
 	gc := oar.NewGuardContext()
-	ObserveConfine(gc, confine.Observation{Applied: true, SettledProcesses: 2})
+	ObserveConfine(gc, "", confine.Observation{Applied: true, SettledProcesses: 2})
 	if gc.Execution.SettledProcesses != 2 {
 		t.Fatalf("SettledProcesses = %d, want 2", gc.Execution.SettledProcesses)
 	}
@@ -222,7 +222,7 @@ func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
 		t.Fatalf("reject data settled_processes = %v, want 2", got)
 	}
 	unapplied := oar.NewGuardContext()
-	ObserveConfine(unapplied, confine.Observation{Applied: false, SettledProcesses: 2})
+	ObserveConfine(unapplied, "", confine.Observation{Applied: false, SettledProcesses: 2})
 	if unapplied.Execution.SettledProcesses != 0 {
 		t.Fatalf("unapplied SettledProcesses = %d, want 0", unapplied.Execution.SettledProcesses)
 	}

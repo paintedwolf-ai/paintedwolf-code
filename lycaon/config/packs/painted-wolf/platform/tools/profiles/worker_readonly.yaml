@@ -3,12 +3,12 @@ description: >
   Read-only review surface with no leg tools. A workflow binds it by declaring
   `coordinator_profile`.
 command_effects: [read_only]
+command_tokens: [session-owned-process-control]
 tools:
   summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
-  command_stop: sticky
   recall: sticky
   view_image: sticky
   view_video: sticky

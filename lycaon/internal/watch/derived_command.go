@@ -79,14 +79,10 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 		return nil
 	}
 	joinReceipt := "shell_wait:" + commandHandle
-	if fact, done, err := lookupProcess(s, ctx, owner.SessionID, commandHandle); err == nil && done && fact.OccurrenceID != "" {
-		dec, cErr := ClaimPresentation(ctx, s, owner, fact.OccurrenceID, ClaimDirectWait, true, joinReceipt)
-		if cErr == nil && dec.TransferredKick {
-			notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
-		}
+	fact, done, err := lookupProcess(s, ctx, owner.SessionID, commandHandle)
+	if err != nil {
+		return err
 	}
-	notifyProcessObserve(s, owner.SessionID, commandHandle)
-
 	now := s.clock.Now()
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -95,9 +91,29 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var decision PresentationDecision
+	if done && fact.OccurrenceID != "" {
+		decision, err = claimPresentationTx(ctx, tx, now, owner, fact.OccurrenceID, ClaimDirectWait, true, joinReceipt)
+		if err != nil {
+			return err
+		}
+	}
+	commit := func() error {
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		if decision.TransferredKick {
+			notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
+		}
+		notifyProcessObserve(s, owner.SessionID, commandHandle)
+		return nil
+	}
 	reg, found, err := findByDerivedCommandTx(ctx, tx, owner, commandHandle)
-	if err != nil || !found {
+	if err != nil {
 		return err
+	}
+	if !found {
+		return commit()
 	}
 	pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
 	if err != nil {
@@ -147,7 +163,7 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 	if err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commit(); err != nil {
 		return err
 	}
 	s.heap.Remove(KindWatchExpiry, reg.WatchID)

@@ -20,7 +20,7 @@ var surfaceTools = map[string]toolExpectation{
 		requires: []string{"command", "scan_query", "promote_overlay", "task"},
 	},
 	"implement_dispatch": {
-		requires: []string{"command", "command_output", "command_stop", "task", "promote_overlay", "reject_overlay", "ask_user"},
+		requires: []string{"command", "command_output", "task", "promote_overlay", "reject_overlay", "ask_user"},
 		forbids:  []string{"pack_board"},
 	},
 	"implement_overlay_promote": {
@@ -28,7 +28,7 @@ var surfaceTools = map[string]toolExpectation{
 	},
 	"implement_overlay_review": {
 		// Sibling workers are still running, so nothing more loads here.
-		requires: []string{"command", "command_output", "command_stop", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
+		requires: []string{"command", "command_output", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
 		forbids:  []string{"request_tools"},
 	},
 	"implement_synthesis": {
@@ -37,7 +37,7 @@ var surfaceTools = map[string]toolExpectation{
 	},
 	"implement_park": {
 		// Every worker event re-enters this surface, so it stays closed.
-		requires: []string{"command", "command_output", "command_stop", "task", "pack_board"},
+		requires: []string{"command", "command_output", "task", "pack_board"},
 		forbids:  []string{"promote_overlay", "request_tools"},
 	},
 	"implement_investigate": {
@@ -83,6 +83,7 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 			plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
 			contractcheck.FailErr(t, "compile the tool plan", err)
 			tools := plan.ImmediateNames()
+			want.forbids = append(slices.Clone(want.forbids), "command_stop")
 			if row.Exit == surfacecatalog.ExitReport {
 				want.forbids = append(slices.Clone(want.forbids), "task")
 			}

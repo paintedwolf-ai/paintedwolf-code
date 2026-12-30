@@ -1,6 +1,7 @@
 id: coordinator
 description: Coordinator that restores files and dispatches workers without verify or mutating command
 command_effects: [read_only]
+command_tokens: [session-owned-process-control]
 tools:
   survey_repo: sticky
   summarize: sticky
@@ -23,7 +24,6 @@ tools:
   fetch_url: sticky
   command: sticky
   command_output: true
-  command_stop: true
   skills_read: sticky
 deny_tools:
 read_scope: coordinator_product_read

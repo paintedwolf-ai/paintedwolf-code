@@ -1203,3 +1203,43 @@ func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
 		t.Fatalf("expected non-empty WW04 evidence bundle at %s: err=%v", outPath, err)
 	}
 }
+
+func TestShellJoinKeepsDeliveryOnFailure(t *testing.T) {
+	store, _, owner := openWW04ManualStore(t, time.Now().UTC())
+	ctx := t.Context()
+	const handle = "joined"
+	handoff, err := store.HandoffDerivedCommand(ctx, owner, Authority{RootSessionID: owner.SessionID}, handle, 0)
+	testutil.FailErr(t, "register job", err)
+	var observed atomic.Int32
+	store.SetProcessObserver(func(string, string) { observed.Add(1) })
+	unavailable := errors.New("completion read failed")
+	store.SetProcessLookup(func(context.Context, string, string) (ProcessCompletionFact, bool, error) {
+		return ProcessCompletionFact{}, false, unavailable
+	})
+	if err := store.ReconcileShellJoin(ctx, owner, handle); !errors.Is(err, unavailable) {
+		t.Fatalf("completion read failed but join returned %v", err)
+	}
+	store.SetProcessLookup(func(context.Context, string, string) (ProcessCompletionFact, bool, error) {
+		return ProcessCompletionFact{Handle: handle, OccurrenceID: "joined-exit"}, true, nil
+	})
+	_, err = store.db.ExecContext(ctx, `CREATE TRIGGER fail_join BEFORE INSERT ON watch_deliveries
+		BEGIN SELECT RAISE(ABORT, 'fixture'); END`)
+	testutil.FailErr(t, "block delivery write", err)
+	if err := store.ReconcileShellJoin(ctx, owner, handle); err == nil {
+		t.Fatal("failed delivery was acknowledged")
+	}
+	var claims int
+	testutil.FailErr(t, "read claims", store.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM watch_presentation_claims WHERE producer_occurrence_id = 'joined-exit'`).Scan(&claims))
+	view, err := store.Inspect(ctx, owner, handoff.WatchHandle)
+	testutil.FailErr(t, "inspect retained job", err)
+	if claims != 0 || observed.Load() != 0 || view.State != StateLive {
+		t.Fatalf("failed join leaked effects: claims=%d observed=%d watch=%+v", claims, observed.Load(), view)
+	}
+	_, err = store.db.ExecContext(ctx, "DROP TRIGGER fail_join")
+	testutil.FailErr(t, "allow delivery", err)
+	testutil.FailErr(t, "join retained job", store.ReconcileShellJoin(ctx, owner, handle))
+	if observed.Load() != 1 {
+		t.Fatalf("successful observation count %d", observed.Load())
+	}
+}

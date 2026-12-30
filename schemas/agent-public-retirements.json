@@ -304,6 +304,9 @@
   },
   "vocabularies": {
     "host_facts": {
+      "paintedwolf.can_command_stop": [
+        "paintedwolf.next_steps"
+      ],
       "paintedwolf.fetch_url_deferred": [
         "paintedwolf.next_steps"
       ],
@@ -675,6 +678,9 @@
         "command"
       ],
       "chown": [
+        "command"
+      ],
+      "command_stop": [
         "command"
       ],
       "copy": [

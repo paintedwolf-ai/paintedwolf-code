@@ -314,7 +314,6 @@ func configureCoordinatorTestProfiles(base []sandbox.ToolProfile, waitConds []st
 				clonedTools[k] = v
 			}
 			delete(clonedTools, "command_output")
-			delete(clonedTools, "command_stop")
 			profiles[i].Tools = clonedTools
 		}
 	}
@@ -342,9 +341,6 @@ func assertCommandJobsInjectMatchesTarget(
 	if strings.Contains(liveBlock, "command_output(handle=") != slices.Contains(targetOffered, "command_output") ||
 		strings.Contains(liveBlock, "command_output(handle=") != wantPromoted {
 		t.Fatalf("rendered command_output mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
-	}
-	if strings.Contains(liveBlock, "command_stop(handle=") != slices.Contains(targetOffered, "command_stop") {
-		t.Fatalf("rendered command_stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
 	}
 	wantWaitLine := slices.Contains(targetOffered, "wait") && inject.WaitSchemaAllowsProcessDone(targetWaitSchema)
 	if strings.Contains(liveBlock, `"kind":"process_done"`) != wantWaitLine {
@@ -609,6 +605,9 @@ func runCommandJobsAxisCase(
 	testutil.FailErr(t, "commandJobsReader", err)
 	if !slices.Equal(gotReader.Offered(), targetOffered) {
 		t.Fatalf("commandJobsReader offered = %v, want target request %v", gotReader.Offered(), targetOffered)
+	}
+	if gotReader.Facts()["token_session_owned_process_control"] != gotReader.CanReachProgram("kill") {
+		t.Fatalf("job control differs from the executable programs on %v", targetOffered)
 	}
 	if gotReader.Facts()["has_git"] != false || gotReader.WebSearch() != tc.webSearch {
 		t.Fatalf("reader host facts mismatch: has_git=%v web_search=%v", gotReader.Facts()["has_git"], gotReader.WebSearch())

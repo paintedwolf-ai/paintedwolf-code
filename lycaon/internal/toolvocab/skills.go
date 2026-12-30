@@ -166,7 +166,7 @@ func (c *Catalog) profileReader(profileID string) (prompts.Reader, error) {
 	}
 	sort.Strings(visible)
 	if prof.CommandEffects == 0 && prof.ToolAllowed("command") {
-		prof.CommandEffects = toolcontract.AllCommandEffects()
+		prof.CommandEffects = toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		Profiles:  []sandbox.ToolProfile{prof},

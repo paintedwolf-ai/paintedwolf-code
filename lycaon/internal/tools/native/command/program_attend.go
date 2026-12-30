@@ -474,7 +474,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		sourceWindow:   run.window.fact(),
 		drafts:         run.drafts.Unsaved(),
 		verified:       run.tc.Execution.VerificationCheck,
-		backgroundJobs: reserveBackgroundJobs(r.Supervisor, r.DerivedWatches, e),
+		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}

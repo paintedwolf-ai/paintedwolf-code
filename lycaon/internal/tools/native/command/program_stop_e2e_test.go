@@ -32,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,17 +48,14 @@ func (s stubProjects) Get(_ context.Context, id string) (*project.Project, error
 	return p, nil
 }
 
-func runCommandStopTool(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) (toolkit.ProcessStopResult, error) {
+// killJob stops a job of the fixture's session from a program of its own.
+func killJob(t *testing.T, f *programtest.Fixture, handle string) {
 	t.Helper()
-	tool := &command.CommandStopTool{Registry: reg}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
-	raw, err := tool.Run(t.Context(), map[string]any{"handle": handle}, tc)
-	if err != nil {
-		return toolkit.ProcessStopResult{}, err
+	raw, err := f.Call(t, t.Context(), "kill "+handle)
+	testutil.FailErr(t, "run kill", err)
+	if out := decodeOutcome(t, raw); out.Status != 0 || out.Refusal != nil {
+		t.Fatalf("kill %s outcome = %+v", handle, out)
 	}
-	var out toolkit.ProcessStopResult
-	testutil.FailErr(t, "decode command_stop result", json.Unmarshal([]byte(raw), &out))
-	return out, nil
 }
 
 func runCommandOutputTool(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) map[string]any {
@@ -74,12 +70,12 @@ func runCommandOutputTool(t *testing.T, reg *bgprocess.Registry, sessionID, hand
 }
 
 // TestProgramStopWinsAdmissionAndAllowsSubsequentCommand verifies that at the
-// instant Stop acknowledges (both via command_stop and processcontrol),
+// instant Stop acknowledges (both via kill and processcontrol),
 // AdmitChild and Hold are refused, no subsequent statement runs, and another
 // command in the same session completes normally.
 func TestProgramStopWinsAdmissionAndAllowsSubsequentCommand(t *testing.T) {
 	for _, viaUser := range []bool{false, true} {
-		name := "agent_command_stop"
+		name := "agent_kill"
 		wantReason := bgprocess.TerminationStoppedByAgent
 		if viaUser {
 			name = "user_processcontrol"
@@ -136,11 +132,7 @@ func TestProgramStopWinsAdmissionAndAllowsSubsequentCommand(t *testing.T) {
 					t.Fatalf("user stop ack = %+v", res)
 				}
 			} else {
-				res, err := runCommandStopTool(t, registry, f.Session, running.Handle)
-				testutil.FailErr(t, "agent command_stop", err)
-				if !res.StopRequested || !res.Running || res.TerminationReason != string(wantReason) {
-					t.Fatalf("agent stop ack = %+v", res)
-				}
+				killJob(t, f, running.Handle)
 			}
 
 			// Immediately at acknowledgment (while cleanup is still held), AdmitChild and Hold must be refused.
@@ -332,8 +324,7 @@ func TestProgramStopIsolationAndAccessChecks(t *testing.T) {
 	}
 
 	// Stop P1 via agent control; P2 (sibling in same session) and other (unrelated session) remain running.
-	_, err := runCommandStopTool(t, registry, f1.Session, p1.Handle)
-	testutil.FailErr(t, "stop p1", err)
+	killJob(t, f1, p1.Handle)
 	_, stopped, err := registry.Lifecycle.Wait(t.Context(), f1.Session, p1.Handle)
 	testutil.FailErr(t, "wait p1", err)
 	if !stopped {
@@ -397,9 +388,8 @@ func TestProgramIndividualJobStopPreservesSiblingAndParent(t *testing.T) {
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "decode parent", json.Unmarshal([]byte(got.content), &running))
 
-	// Stop ONLY the first & job via command_stop; sibling & job and parent program keep authority.
-	_, err := runCommandStopTool(t, reg, f.Session, jobHandles[0])
-	testutil.FailErr(t, "stop first job", err)
+	// Stop ONLY the first & job; sibling & job and parent program keep authority.
+	killJob(t, f, jobHandles[0])
 	_, stoppedFirst, err := reg.Lifecycle.Wait(t.Context(), f.Session, jobHandles[0])
 	testutil.FailErr(t, "wait first job", err)
 	if !stoppedFirst {
@@ -536,8 +526,7 @@ func TestProgramInterruptKeepsBackgroundJobAndStopCancelsApproval(t *testing.T) 
 		close(ask)
 		waitCtx := testutil.Receive(t, "approval entered", approval.entered)
 
-		_, err := runCommandStopTool(t, f.Background, f.Session, running.Handle)
-		testutil.FailErr(t, "stop during approval", err)
+		killJob(t, f, running.Handle)
 		testutil.AwaitClosed(t, "approval wait released", waitCtx.Done())
 		// Subsequent approval arrives after Stop; operation must not launch.
 		close(approval.answer)
@@ -648,8 +637,7 @@ func TestProgramStopExternalTreeAndNativeJob(t *testing.T) {
 				_, err := pc.StopBackgroundProcess(f.Session, running.Handle)
 				testutil.FailErr(t, "user stop program", err)
 			} else {
-				_, err := runCommandStopTool(t, registry, f.Session, running.Handle)
-				testutil.FailErr(t, "agent command_stop program", err)
+				killJob(t, f, running.Handle)
 			}
 
 			// Wait for the continued program and every held job handle to settle.

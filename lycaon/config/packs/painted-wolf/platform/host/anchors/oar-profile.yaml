@@ -1581,8 +1581,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_terminal_read
    type: bool
- - name: paintedwolf.can_command_stop
-   type: bool
  - name: paintedwolf.can_command_output
    type: bool
  - name: paintedwolf.grounding_verdict

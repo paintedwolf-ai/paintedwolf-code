@@ -227,11 +227,15 @@ func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) 
 		showCmd := len(bound.Options("-l")) > 0
 		var out strings.Builder
 		for _, job := range statuses {
-			if showCmd && job.CommandLine != "" {
-				fmt.Fprintf(&out, "[%d] %d running %s\n", jobs.Number(job.Handle), jobs.publicID(job.Handle), job.CommandLine)
+			if job.Number > 0 && job.PublicID > 0 {
+				fmt.Fprintf(&out, "[%d] %d running", job.Number, job.PublicID)
 			} else {
-				fmt.Fprintf(&out, "[%d] %d running\n", jobs.Number(job.Handle), jobs.publicID(job.Handle))
+				fmt.Fprintf(&out, "%s running", job.Handle)
 			}
+			if showCmd && job.CommandLine != "" {
+				fmt.Fprintf(&out, " %s", job.CommandLine)
+			}
+			out.WriteByte('\n')
 		}
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
@@ -244,20 +248,16 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		handles := request.Argv.Values()[1:]
 		named := len(handles) > 0
-		if !named {
-			var err error
-			handles, err = jobs.Unwaited(ctx)
-			if err != nil {
-				return ownerFailure(err), err
+		exact := jobs.UnjoinedFromCall(ctx)
+		if named {
+			exact = make([]string, len(handles))
+			for i, reference := range handles {
+				handle, err := jobs.Resolve(reference)
+				if err != nil {
+					return ownerFailure(err), err
+				}
+				exact[i] = handle
 			}
-		}
-		exact := make([]string, len(handles))
-		for i, reference := range handles {
-			handle, err := jobs.Resolve(reference)
-			if err != nil {
-				return ownerFailure(err), err
-			}
-			exact[i] = handle
 		}
 		last := readResult(0)
 		for _, handle := range exact {
