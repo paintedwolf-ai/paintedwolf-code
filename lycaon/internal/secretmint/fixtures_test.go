@@ -27,6 +27,15 @@ func TestCatalogFixturesMintUseAttack(t *testing.T) {
 	testutil.FailErr(t, "read fixtures", err)
 	var file fixtureFile
 	testutil.FailErr(t, "parse fixtures", yaml.Unmarshal(raw, &file))
+	if len(file.Mint) == 0 {
+		t.Fatal("mint fixture group is empty")
+	}
+	if len(file.Use) == 0 {
+		t.Fatal("use fixture group is empty")
+	}
+	if len(file.Attack) == 0 {
+		t.Fatal("attack fixture group is empty")
+	}
 	for i, c := range file.Mint {
 		hits := ins.Inspect(c.Tool, c.Args)
 		if c.Assignment != "" && !hasAssignment(hits, c.Assignment) {
