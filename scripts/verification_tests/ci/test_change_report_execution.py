@@ -209,7 +209,8 @@ class ChangedCoverageTests(unittest.TestCase):
             profile = Path(root) / "cover.out"
             for header in ("", "mode: atomic", "mode: atomic\r\n"):
                 profile.write_text(header)
-                self.assertEqual(coverage_changes.read_go_profile(profile, "m"), {})
+                with self.assertRaises(ValueError):
+                    coverage_changes.read_go_profile(profile, "m")
             for first, last in ((0, 1), (1, 0), (0, 0)):
                 with self.subTest(first=first, last=last):
                     rows = ["mode: atomic", f"m/a.go:1.1,1.4 1 {first}"]

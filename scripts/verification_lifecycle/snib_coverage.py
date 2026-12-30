@@ -57,7 +57,9 @@ def snib_contract_binaries(packages, *, plan=None, module=None):
     """Tested contract binaries (from verification-plan.json) that link github.com/paintedwolf-ai/snib."""
     catalog = plan if plan is not None else verification_plan.catalog()
     mod = module or verification_plan.module_path()
-    recipe = catalog["go"]["test:contract"]
+    recipe = catalog.get("go", {}).get("test:contract")
+    if not recipe:
+        return []
     prefixes = _contract_prefixes(recipe, mod)
     exclude_re = re.compile(recipe["exclude"]) if recipe.get("exclude") else None
     binaries = []
