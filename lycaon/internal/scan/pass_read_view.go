@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -17,12 +16,11 @@ import (
 // lookup observes the exact same database moment without opening a second
 // reader connection. Callers must call Close when the statement ends.
 type PassReadView struct {
-	store *FullPassStore
-	mu    sync.Mutex
-	tx    *sql.Tx
-	owned bool
-	qtx   *db.Queries
-	roots map[string]fullPassRoot
+	store    *FullPassStore
+	mu       sync.Mutex
+	snapshot db.ReadSnapshot
+	qtx      *db.Queries
+	roots    map[string]fullPassRoot
 }
 
 // OpenReadView begins one read-only SQLite snapshot transaction on s, or reuses
@@ -31,16 +29,15 @@ func (s *FullPassStore) OpenReadView(ctx context.Context) (*PassReadView, error)
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	tx, owned, err := db.PinReadSnapshot(ctx, s.tx.db)
+	snapshot, err := db.OpenReadSnapshot(ctx, s.tx.db)
 	if err != nil {
 		return nil, err
 	}
 	return &PassReadView{
-		store: s,
-		tx:    tx,
-		owned: owned,
-		qtx:   s.tx.queries.WithTx(tx),
-		roots: make(map[string]fullPassRoot),
+		store:    s,
+		snapshot: snapshot,
+		qtx:      s.tx.queries.WithTx(snapshot.Tx),
+		roots:    make(map[string]fullPassRoot),
 	}, nil
 }
 
@@ -51,15 +48,11 @@ func (v *PassReadView) Close() {
 		return
 	}
 	v.mu.Lock()
-	tx := v.tx
-	owned := v.owned
-	v.tx = nil
-	v.owned = false
+	snapshot := v.snapshot
+	v.snapshot = db.ReadSnapshot{}
 	v.qtx = nil
 	v.mu.Unlock()
-	if owned && tx != nil {
-		_ = tx.Rollback()
-	}
+	_ = snapshot.Release()
 }
 
 func (v *PassReadView) queries() (*db.Queries, error) {
