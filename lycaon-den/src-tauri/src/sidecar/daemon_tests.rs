@@ -131,6 +131,17 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
 }
 
 #[cfg(unix)]
+struct KillOnDrop(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
 /// Returns once the process is gone; a process that never exits holds the test until the run's backstop names it.
 fn wait_for_pid_exit(pid: i32) {
     while is_pid_alive(pid) {
@@ -142,13 +153,16 @@ fn wait_for_pid_exit(pid: i32) {
 #[test]
 fn external_daemon_token_print_pipe_inheriting_descendant_does_not_hang_and_preserves_bystanders() {
     let dir = TempDir::new("token-print-pipe-inherit");
-    let mut bystander = Command::new("sleep")
-        .arg("30")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn bystander");
+    let mut bystander_guard = KillOnDrop(
+        Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn bystander"),
+    );
+    let bystander = &mut bystander_guard.0;
     let bystander_pid = bystander.id() as i32;
 
     // Descendants never exit on their own: only the helper's cleanup ends them.

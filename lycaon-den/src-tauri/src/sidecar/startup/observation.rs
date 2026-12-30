@@ -139,11 +139,28 @@ mod tests {
 
     #[test]
     fn failed_terminal_serializes_only_the_exact_public_schema_and_known_codes() {
-        for kind in EngineStartupFailureCode::ALL {
-            let code = kind.as_str();
-            assert_eq!(EngineStartupFailureCode::from_wire(code), Some(kind));
-            let err = kind.to_start_error(StartupPhase::Credentials);
-            let matched = match kind {
+        // Read literal wire codes directly from the contract JSON rather than deriving them from as_str().
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../../../lycaon/internal/shellcontract/contract.json"
+        ))
+        .unwrap();
+        let codes = contract["startup_failure_codes"].as_object().unwrap();
+        let cases: [(&str, EngineStartupFailureCode); 7] = [
+            ("store_locked", EngineStartupFailureCode::StoreLocked),
+            ("credential_vault_custodian_absent", EngineStartupFailureCode::CredentialVaultCustodianAbsent),
+            ("credential_vault_custodian_unavailable", EngineStartupFailureCode::CredentialVaultCustodianUnavailable),
+            ("credential_vault_launcher_refused", EngineStartupFailureCode::CredentialVaultLauncherRefused),
+            ("credential_vault_identity_missing", EngineStartupFailureCode::CredentialVaultIdentityMissing),
+            ("credential_vault_corrupt", EngineStartupFailureCode::CredentialVaultCorrupt),
+            ("build_failed", EngineStartupFailureCode::BuildFailed),
+        ];
+        assert_eq!(codes.len(), cases.len());
+        for (field, expected_kind) in cases {
+            let code = codes[field].as_str().unwrap();
+            assert_eq!(EngineStartupFailureCode::from_wire(code), Some(expected_kind));
+            assert_eq!(expected_kind.as_str(), code);
+            let err = expected_kind.to_start_error(StartupPhase::Credentials);
+            let matched = match expected_kind {
                 EngineStartupFailureCode::StoreLocked => {
                     matches!(err, SidecarStartError::StoreLocked(_))
                 }
@@ -178,6 +195,8 @@ mod tests {
             assert!(output.starts_with(PREFIX));
             assert_eq!(serde_json::from_str::<Value>(output.trim_end().strip_prefix(PREFIX).unwrap()).unwrap(), row);
         }
+        // Unknown wire codes return None and are never serialized as known codes.
+        assert_eq!(EngineStartupFailureCode::from_wire("unknown_wire_code"), None);
     }
 
     #[test]

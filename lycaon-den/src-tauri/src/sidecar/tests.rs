@@ -406,11 +406,14 @@ fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
     *state.process.lock().unwrap() = Some(child);
 
     let done = std::sync::Arc::new(AtomicBool::new(false));
+    let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let reader_state = state.clone();
     let reader_done = done.clone();
+    let reader_observed = observed.clone();
     let reader = std::thread::spawn(move || {
         while !reader_done.load(Ordering::Acquire) {
             if let Some(info) = reader_state.cached_info() {
+                reader_observed.fetch_add(1, Ordering::Relaxed);
                 let expected_port = 40_000u16.wrapping_add((info.generation % 10_000) as u16);
                 let expected_token = format!("tok-{}", info.generation);
                 assert_eq!(
@@ -432,10 +435,19 @@ fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
         assert_eq!(published.generation, next_gen);
     }
 
+    // Ensure the reader observes at least one published connection before stopping;
+    // stop waiting if the reader panicked so join() surfaces its error.
+    while observed.load(Ordering::Acquire) == 0 && !reader.is_finished() {
+        std::thread::yield_now();
+    }
     done.store(true, Ordering::Release);
     let join_result = reader.join();
     stop_sidecar(&state);
     join_result.expect("reader observed a consistent connection snapshot");
+    assert!(
+        observed.load(Ordering::Acquire) > 0,
+        "reader must observe at least one published connection snapshot"
+    );
 }
 
 #[test]
