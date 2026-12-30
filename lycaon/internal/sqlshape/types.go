@@ -353,8 +353,8 @@ type SavedObject struct {
 	Database string `json:"database"` // the key of the database that holds it
 	View     bool   `json:"view,omitempty"`
 	// Digest identifies a view's definition. It is empty for a table.
-	Digest string     `json:"digest,omitempty"`
-	Keys   [][]string `json:"keys,omitempty"`
+	Digest  string            `json:"digest,omitempty"`
+	Keys    [][]string        `json:"keys,omitempty"`
 	Columns map[string]string `json:"columns,omitempty"`
 	// Earlier databases can acquire a table that shadows an attached one.
 	Earlier []string `json:"earlier,omitempty"`
@@ -406,13 +406,13 @@ type AnalyzeRequest struct {
 	Destination    string
 	ReAdmission    bool
 	ExpectedParams int // if > 0, overrides placeholder count check when already counted
-	Saved SavedStatement
+	Saved          SavedStatement
 }
 
 // SavedStatement pins how a statement resolved its saved objects and wakes.
 type SavedStatement struct {
-	Objects []SavedObject `json:"objects,omitempty"`
-	Inputs []RevisionInput `json:"inputs,omitempty"`
+	Objects []SavedObject   `json:"objects,omitempty"`
+	Inputs  []RevisionInput `json:"inputs,omitempty"`
 }
 
 // Analysis is the typed result of an admitted subscription statement.

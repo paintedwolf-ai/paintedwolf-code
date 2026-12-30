@@ -21,7 +21,7 @@ type SavedObject struct {
 	// Digest identifies a view's definition. It is empty for a table.
 	Digest string
 	// Keys are the column sets that identify one row of a table.
-	Keys [][]string
+	Keys    [][]string
 	Columns map[string]string
 }
 

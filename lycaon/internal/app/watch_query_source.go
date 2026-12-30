@@ -88,7 +88,7 @@ type watchReader struct {
 	// attachments maps each operand to the identity it was opened under.
 	attachments map[string]string
 	// keys maps each schema to the same database identity used by writers.
-	keys map[string]string
+	keys   map[string]string
 	search []string
 	// roots maps each operand of a root database to its project root.
 	roots map[string]string
