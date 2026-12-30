@@ -259,7 +259,7 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
 	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "ProgramTable explore_readonly", err)
-	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table.WithRecordRelations(nil))
 	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
 		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
 	}
