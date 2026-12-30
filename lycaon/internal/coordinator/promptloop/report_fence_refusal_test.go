@@ -236,14 +236,26 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("narrowed reader reject data = %+v, want reason only without query", narrowedData)
 	}
 
-	// Unrelated command#999999, same-kind recall#99, and file read#9 omit citation_uncredited_reason.
+	// Unrelated command#999999, same-kind recall#99, and file read#9 retain refusal without reason or query.
 	for _, h := range []string{"command#999999", "recall#99", "read#9"} {
 		readOther := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed ["+h+"].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
 		obsOther, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readOther, false, authReach)
 		testutil.FailErr(t, "observe closeout with "+h, err)
+		if obsOther.facts == nil || obsOther.facts.RejectData == nil {
+			t.Fatalf("unrelated %s missing reject data: %+v", h, obsOther.facts)
+		}
 		otherData := obsOther.facts.RejectData[policycode.InvestHandleNotObserved.String()]
+		if otherData == nil {
+			t.Fatalf("unrelated %s missing %s reject data: %+v", h, policycode.InvestHandleNotObserved, obsOther.facts.RejectData)
+		}
+		if offenders, _ := otherData["offenders"].(string); !strings.Contains(offenders, h) {
+			t.Fatalf("unrelated %s offenders = %q, want %s", h, offenders, h)
+		}
 		if _, hasReason := otherData["citation_uncredited_reason"]; hasReason {
 			t.Fatalf("unrelated %s should omit citation_uncredited_reason: %+v", h, otherData)
+		}
+		if _, hasQuery := otherData["citation_uncredited_query"]; hasQuery {
+			t.Fatalf("unrelated %s should omit citation_uncredited_query: %+v", h, otherData)
 		}
 	}
 
@@ -256,6 +268,53 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	}
 	if _, hasQuery := laterData["citation_uncredited_query"]; hasQuery {
 		t.Fatalf("later turn should omit prior turn citation_uncredited_query: %+v", laterData)
+	}
+}
+
+func TestCloseoutObservationUnverifiableCommandCoordinateAttachesUncreditedFacts(t *testing.T) {
+	const sessID = "closeout-uncredited-coordinate"
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "aggregated",
+		DirectQuery:  directQuery,
+		ProgramID:    "prog-4",
+		Turn:         1,
+	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-4", "command#4")
+
+	ledger := &midTurnLedgerStub{records: []evidence.Record{{
+		Handle: "command#4",
+		Kind:   "command",
+		Shape:  evidence.ShapeOpaque,
+	}}}
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Closeout: CloseoutDeps{EvidenceLedger: ledger},
+	})
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true }))
+	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }))
+	turn1Sess := &api.Session{ID: sessID, CurrentTurn: 1}
+
+	readCoord := guidance.CloseoutRead{Draft: guidance.ParseCloseoutDraft("Observed [command#4:3].", guidance.DraftParseOptions(evidence.CitationRoots{}, evidence.InitLedger()))}
+	obsAuth, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readCoord, false, authReach)
+	testutil.FailErr(t, "observe closeout with [command#4:3]", err)
+	if obsAuth.facts == nil || obsAuth.facts.RejectData == nil {
+		t.Fatalf("missing reject data: %+v", obsAuth.facts)
+	}
+	data := obsAuth.facts.RejectData[policycode.InvestCitationUnverifiable.String()]
+	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
+		t.Fatalf("decorated command coordinate reject data = %+v, want aggregated + directQuery", data)
+	}
+
+	obsNarrowed, err := loop.Closeout.observeCloseoutReport(t.Context(), turn1Sess, nil, "implement_investigate", readCoord, false, narrowedReach)
+	testutil.FailErr(t, "observe closeout narrowed with [command#4:3]", err)
+	narrowedData := obsNarrowed.facts.RejectData[policycode.InvestCitationUnverifiable.String()]
+	if narrowedData["citation_uncredited_reason"] != "aggregated" || narrowedData["citation_uncredited_query"] != nil {
+		t.Fatalf("narrowed decorated command coordinate reject data = %+v, want reason only without query", narrowedData)
 	}
 }
 

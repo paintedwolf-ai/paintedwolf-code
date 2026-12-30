@@ -22,6 +22,7 @@ type CloseoutGroundingVerdict struct {
 	UnobservedURLs         []string
 	CitationUnverifiable   bool
 	Offenders              []string
+	RejectedHandles        []string
 	UnavailableBodyHandles []string
 	HintData               map[string]any
 	Grounding              *api.CitationGrounding
@@ -72,10 +73,38 @@ func EvaluateCoordinatorCloseoutGrounding(
 	}
 	grounding := guidance.BuildCloseoutCitationGrounding(roots, surfaceID, report, ev, eval)
 	verdict := closeoutVerdictFromEval(eval, ev.Ledger, grounding)
+	verdict.RejectedHandles = rejectedCitationHandles(draft, resolved)
 	verdict.UnavailableBodyHandles = unavailable
 	verdict.Resolved = resolved
 	verdict.HintData = guidance.CloseoutRepairHintData(roots, draft, resolved, ev, verdict.Offenders)
 	return verdict, nil
+}
+
+func rejectedCitationHandles(draft guidance.CloseoutDraft, resolved guidance.DraftCitationResolution) []string {
+	byIndex := make(map[int]guidance.DraftOccurrence, len(draft.Occurrences))
+	for _, occ := range draft.Occurrences {
+		byIndex[occ.Index] = occ
+	}
+	var handles []string
+	seen := map[string]struct{}{}
+	for _, outcome := range resolved.Occurrences {
+		if !outcome.Rejected() {
+			continue
+		}
+		occ, ok := byIndex[outcome.OccurrenceIndex]
+		if !ok || occ.Citation == nil {
+			continue
+		}
+		handle := strings.TrimSpace(occ.Citation.Handle)
+		if handle == "" {
+			continue
+		}
+		if _, dup := seen[handle]; !dup {
+			seen[handle] = struct{}{}
+			handles = append(handles, handle)
+		}
+	}
+	return handles
 }
 
 func closeoutVerdictFromEval(eval guidance.CloseoutGroundingEval, ev evidence.Ledger, grounding *api.CitationGrounding) CloseoutGroundingVerdict {
