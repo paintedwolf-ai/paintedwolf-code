@@ -11,14 +11,14 @@ x-paintedwolf-audience:
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
 x-paintedwolf-families: [host_block, spec_posture]
-message: Delegation/implement tools are forbidden until the plan workflow is complete
-what: Delegation/implement tools are forbidden until the plan workflow is complete
-cause: Delegation/implement tools are forbidden until the plan workflow is complete
-why: Complete plan phases before task or instruct_worker
-fix: Complete plan phases before task or instruct_worker
-instead: Finish plan workflow before delegation tools
+message: Delegation waits for the handoff of the approved plan
+what: Delegation waits for the handoff of the approved plan
+cause: Delegation waits for the handoff of the approved plan
+why: Planned work and further instructions to workers start from the approved plan
+fix: Complete the plan, obtain approval and hand it off
+instead: While planning, start a new worker for each research question or critique
 x-paintedwolf-scenarios:
   - id: spec_posture_delegation_smoke
-    tool: task
+    tool: instruct_worker
     vars:
-      tool: task
+      tool: instruct_worker

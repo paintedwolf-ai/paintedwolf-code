@@ -115,30 +115,39 @@ func (s *ReadScope) pin(ctx context.Context, database Handle) (*sql.Tx, bool, er
 	return tx, false, nil
 }
 
-// PinReadSnapshot returns the read-only snapshot transaction pinned to ctx's
-// ReadScope for database, or opens a standalone snapshot when ctx has no
-// active ReadScope. Callers must roll back tx if and only if owned is true.
-func PinReadSnapshot(ctx context.Context, database Handle) (tx *sql.Tx, owned bool, err error) {
-	if database == nil {
-		return nil, false, nil
-	}
-	if scope := readScopeFrom(ctx); scope != nil {
-		return scope.pin(ctx, database)
-	}
-	tx, err = BeginReadSnapshot(ctx, database)
-	return tx, err == nil, err
+// ReadSnapshot releases only a standalone read. A statement keeps its
+// borrowed transaction until the entire statement finishes.
+type ReadSnapshot struct {
+	Tx    *sql.Tx
+	owned bool
 }
 
-// InReadSnapshot runs fn inside a read-only snapshot on database, reusing ctx's
-// pinned ReadScope transaction when present so nested reads never acquire a
-// second connection from the reader pool.
+func (s ReadSnapshot) Release() error {
+	if s.owned && s.Tx != nil {
+		return s.Tx.Rollback()
+	}
+	return nil
+}
+
+// OpenReadSnapshot gives a reader that outlives a callback its own release.
+func OpenReadSnapshot(ctx context.Context, database Handle) (ReadSnapshot, error) {
+	if database == nil {
+		return ReadSnapshot{}, nil
+	}
+	if scope := readScopeFrom(ctx); scope != nil {
+		tx, owned, err := scope.pin(ctx, database)
+		return ReadSnapshot{Tx: tx, owned: owned}, err
+	}
+	tx, err := BeginReadSnapshot(ctx, database)
+	return ReadSnapshot{Tx: tx, owned: err == nil}, err
+}
+
+// InReadSnapshot runs fn in the statement's snapshot or a standalone read.
 func InReadSnapshot(ctx context.Context, database Handle, fn func(*sql.Tx) error) error {
-	tx, owned, err := PinReadSnapshot(ctx, database)
+	view, err := OpenReadSnapshot(ctx, database)
 	if err != nil {
 		return err
 	}
-	if owned && tx != nil {
-		defer func() { _ = tx.Rollback() }()
-	}
-	return fn(tx)
+	defer func() { _ = view.Release() }()
+	return fn(view.Tx)
 }

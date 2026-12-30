@@ -65,7 +65,7 @@ func composeChildEffects(effects CommandEffects, child *CommandEffects) (Command
 	if child == nil {
 		return effects, nil
 	}
-	if *child == 0 || *child & ^CommandEffects(15) != 0 {
+	if *child == 0 || *child & ^AllCommandEffects() != 0 {
 		return 0, fmt.Errorf("valid composed effect set required")
 	}
 	effects |= *child
