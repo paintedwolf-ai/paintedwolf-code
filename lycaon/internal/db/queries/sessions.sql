@@ -697,8 +697,9 @@ WHERE id = ? AND status = 'running';
 
 -- name: RequeueRunningUserPromptSubmissions :exec
 UPDATE prompt_submissions
-SET status = 'queued', claim_token = NULL, started_at = NULL
-WHERE id = ? AND status = 'running';
+SET status = 'queued', claim_token = NULL, started_at = NULL,
+    error = '', completed_at = NULL
+WHERE status = 'running' AND origin = 'user';
 
 -- The prompts of a turn that recovery left to the person do not run again.
 -- name: InterruptLostTurnSubmissions :exec
