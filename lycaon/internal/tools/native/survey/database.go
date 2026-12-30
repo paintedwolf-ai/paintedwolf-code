@@ -85,7 +85,7 @@ func (v *DatabaseView) HasGitRepository(context.Context) bool {
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
 	if err != nil {
-		return classifyViewError(ctx, err)
+		return classifyAccessError(ctx, err)
 	}
 	if scope.Key != v.Scope.Key {
 		return graph.ErrRevoked
@@ -171,7 +171,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	// delivery barrier, including when this scan supplied cached results.
 	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
 	if err != nil {
-		return nil, classifyViewError(ctx, err)
+		return nil, classifyAccessError(ctx, err)
 	}
 	if err := v.validateScope(ctx); err != nil {
 		return nil, err

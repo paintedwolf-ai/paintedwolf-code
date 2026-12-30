@@ -62,6 +62,28 @@ func classifyViewError(ctx context.Context, err error) error {
 	return workspace.ErrUnreadable
 }
 
+// classifyAccessError keeps reached limits and caller cancellation as their own
+// reasons; any profile or scope error reports graph.ErrRevoked.
+func classifyAccessError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.Is(err, graph.ErrLimit) {
+		return err
+	}
+	var memLimit *toolcontract.ProgramMemoryLimitError
+	if errors.As(err, &memLimit) {
+		return errors.Join(graph.ErrLimit, err)
+	}
+	return graph.ErrRevoked
+}
+
 // Route every draft through the same attached-root and branch checks as an
 // explicit read. Capture metadata before opening text so enumeration never
 // holds an editor lock across a second document operation.
