@@ -1281,7 +1281,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 		key := hoststate.RenderCacheKey("fuzz-winj:"+kind+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
 			"auth":    auth.Digest,
 			"has_git": st.HasGit,
-			"elide":   itemSel%2 == 1,
+			"elide":   (itemSel/len(kinds))%2 == 1,
 		})
 		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
 			mode := api.TaskScopeModeRead
@@ -1305,7 +1305,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					{Filename: "brief.pdf", MIME: "application/pdf", Path: "prompt-attachments/brief.pdf", SizeBytes: 1024, Kind: promptattach.ForwardedPayload},
 					{Filename: "shot.png", MIME: "image/png", Path: "prompt-attachments/shot.png", SizeBytes: 2048, Kind: promptattach.ForwardedPayload},
 				}
-				if itemSel%2 == 1 {
+				if (itemSel/len(kinds))%2 == 1 {
 					for i := len(atts); i < inject.MaxForwardedAttachments+3; i++ {
 						atts = append(atts, promptattach.ForwardedAttachment{
 							Filename: fmt.Sprintf("extra-%d.txt", i), MIME: "text/plain",

@@ -514,12 +514,15 @@ func (r *renderSuite) rejectCopyNamesOnlySchemaFields(t *testing.T) {
 			}
 			checked++
 			texts := []string{entry.What, entry.Cause, entry.Why, entry.Fix, entry.Instead}
-			for _, sc := range entry.Scenarios {
+			for i, sc := range entry.Scenarios {
 				vars := guidance.ScenarioVars(entry, sc)
 				vars["tool"] = tool
-				if rendered, err := formatter.Format(code, vars); err == nil {
-					texts = append(texts, rendered)
+				rendered, err := formatter.Format(code, vars)
+				if err != nil {
+					t.Errorf("%s scenario %d for %s failed to format: %v", code, i, tool, err)
+					continue
 				}
+				texts = append(texts, rendered)
 			}
 			for _, claim := range toolvocabtest.UnacceptedArgs(s.Names, strings.Join(texts, "\n"), schemaOf) {
 				t.Errorf("%s rendered for %s gives %s argument `%s`, which %s does not accept", code, tool, claim.Tool, claim.Arg, claim.Tool)

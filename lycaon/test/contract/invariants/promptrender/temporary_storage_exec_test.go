@@ -103,6 +103,25 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 			code := map[string]any{"code": printTemporary}
 			resp := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: code}, nil)
 			requireTemporary(t, "read-only python tool", resp, sessionTemp, false)
+			// Verify private temporary folders are isolated across consecutive runs.
+			markerWrite := map[string]any{"code": `import os, pathlib
+p = pathlib.Path(os.environ["TMPDIR"]) / "private-run-marker.txt"
+p.write_text("from-run-1", encoding="utf-8")
+print("pw-temp " + os.environ["TMPDIR"])
+`}
+			respRun1 := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: markerWrite}, nil)
+			if !respRun1.CleanCompletion || respRun1.ExitCode != 0 {
+				t.Fatalf("private temp run 1 failed: exit=%d stderr=%q", respRun1.ExitCode, respRun1.Stderr)
+			}
+			markerCheck := map[string]any{"code": `import os, pathlib
+p = pathlib.Path(os.environ["TMPDIR"]) / "private-run-marker.txt"
+assert not p.exists(), f"leaked private temp marker: {p}"
+print("pw-temp " + os.environ["TMPDIR"])
+`}
+			respRun2 := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: markerCheck}, nil)
+			if !respRun2.CleanCompletion || respRun2.ExitCode != 0 {
+				t.Fatalf("private temp isolation run 2 failed: exit=%d stderr=%q", respRun2.ExitCode, respRun2.Stderr)
+			}
 			resp = runGuest(t, svc, portablepython.ToolRequest{
 				RawArgs:    code,
 				TempLayout: portablepython.TempLayoutConfig{AllowSharedTemp: true, SharedTempDir: filepath.ToSlash(sessionTemp)},
@@ -158,16 +177,28 @@ func requireEmptyProgramListOmitted(t *testing.T, stock *Stock) {
 	emptyText, err := engine.Render(ctx, "partials/temporary-storage.md", emptyVars)
 	contractcheck.FailErr(t, "render empty private_tmp_programs", err)
 
-	const probe = "__private_tmp_probe__"
+	actualNames := make([]string, 0, len(privateTemporaryProbes))
+	for name := range privateTemporaryProbes {
+		actualNames = append(actualNames, name)
+	}
+	slices.Sort(actualNames)
 	oneVars := maps.Clone(base)
-	oneVars["private_tmp_programs"] = []string{probe}
+	oneVars["private_tmp_programs"] = actualNames
 	oneText, err := engine.Render(ctx, "partials/temporary-storage.md", oneVars)
 	contractcheck.FailErr(t, "render populated private_tmp_programs", err)
 
 	if emptyText == oneText {
 		t.Fatalf("private_tmp_programs had no effect on temporary-storage.md render: %q", emptyText)
 	}
-	if strings.ReplaceAll(oneText, "`"+probe+"`", "") == emptyText || strings.ReplaceAll(oneText, probe, "") == emptyText {
+	stripped := oneText
+	for _, name := range actualNames {
+		if !strings.Contains(oneText, name) {
+			t.Fatalf("populated temporary-storage.md omitted program %q: %q", name, oneText)
+		}
+		stripped = strings.ReplaceAll(stripped, "`"+name+"`", "")
+		stripped = strings.ReplaceAll(stripped, name, "")
+	}
+	if stripped == emptyText {
 		t.Fatalf("temporary-storage.md rendered the private-temporary-folder sentence with an empty list: %q", emptyText)
 	}
 }
