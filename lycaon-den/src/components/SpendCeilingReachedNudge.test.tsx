@@ -1238,7 +1238,6 @@ describe("SpendCeilingReachedNudge", () => {
     // New occurrence must stay locked while the first raise runs; clicking must not start a second raise.
     expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("system-nudge-primary"));
-    await new Promise((r) => setTimeout(r, 10));
     expect(updateLimitsSettings).toHaveBeenCalledTimes(1);
 
     // Release the first raise -> lock clears, new occurrence shows its own unraised state and works.
@@ -1248,9 +1247,12 @@ describe("SpendCeilingReachedNudge", () => {
       expect(btn.disabled).toBe(false);
       expect(btn.textContent).toBe("Raise ceiling & resume");
     });
+    expect(updateLimitsSettings).toHaveBeenCalledTimes(1);
+    expect(onResume).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("system-nudge-primary"));
     await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(spendCeilingReachedNotice(notices, "sess-inflight-repeat")).toBeUndefined());
   });
 });

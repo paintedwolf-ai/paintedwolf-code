@@ -6,6 +6,7 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { createShellStore } from "../../store/shell-store.ts";
 import { loaded } from "../../store/load-state.ts";
 import { startAppBoot } from "./app-boot.ts";
+import { appBootPreparation } from "./app-boot-readiness.ts";
 import { connectAppBackend, followEngineState } from "./app-connection.ts";
 import { dismissBootFallback } from "./boot-fallback.ts";
 
@@ -13,6 +14,7 @@ vi.mock("./app-connection.ts", () => ({
   connectAppBackend: vi.fn().mockResolvedValue({}),
   disconnectAppBackend: vi.fn(),
   captureConnectionGuard: () => () => true,
+  captureConnectionAttempt: () => () => true,
   followEngineState: vi.fn().mockResolvedValue(() => {}),
   getLycaonClient: vi.fn().mockReturnValue({}),
   attachKnownBackend: vi.fn(),
@@ -201,6 +203,7 @@ describe("startAppBoot persisted snapshot resilience", () => {
 
     const { stores, seedFromSnapshot } = makeBootStores();
     await startAppBoot(stores, new AbortController().signal);
+    await vi.waitFor(() => expect(appBootPreparation.ready()).toBe(true));
 
     expect(seedFromSnapshot).toHaveBeenCalledWith(parsed.cachedProjects);
     expect(getSessionChatCache({ projectId: "p1", sessionId: "s1" })).toBeUndefined();
@@ -221,6 +224,7 @@ describe("startAppBoot persisted snapshot resilience", () => {
 
     const { stores } = makeBootStores();
     await startAppBoot(stores, new AbortController().signal);
+    await vi.waitFor(() => expect(appBootPreparation.ready()).toBe(true));
 
     expect(getSessionChatCache({ projectId: "p1", sessionId: "s1" })?.messages.map((m) => m.id)).toEqual(["m1"]);
     expect(dismissBootFallback).toHaveBeenCalledOnce();

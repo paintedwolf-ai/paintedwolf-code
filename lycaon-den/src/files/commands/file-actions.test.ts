@@ -360,6 +360,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "a.ts",
       baseSha256: "",
+      worktreeId: undefined,
     });
     expect(missingBase.ok).toBe(false);
     expect(deleteProjectSource).not.toHaveBeenCalled();
@@ -369,6 +370,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "a.ts",
       baseSha256: "sha-original",
+      worktreeId: undefined,
     });
     expect(diverged).toEqual({ ok: false, conflict: true });
     expect(deleteProjectSource).not.toHaveBeenCalled();
@@ -625,7 +627,7 @@ describe("file actions", () => {
     expect(rejected.ok).toBe(true);
     expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
     expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
-    if (!rejected.ok || !rejected.undo) throw new Error("expected reject undo");
+    if (!rejected.ok || rejected.undo?.kind !== "put") throw new Error("expected reject undo");
     expect(rejected.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
 
     // 3. Delete in wt-2 without undoCreate (forces getProjectSource to prepare undo), then undo recreate.
@@ -633,6 +635,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "app.ts",
+      baseSha256: rejected.undo.baseSha256,
       worktreeId: "wt-2",
     });
     expect(deleted.ok).toBe(true);

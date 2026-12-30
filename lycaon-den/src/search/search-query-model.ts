@@ -391,12 +391,6 @@ function queryHasKindFilter(query: string): boolean {
   );
 }
 
-/** project:current alone does not walk the live tree. */
-function ensureCodeKind(query: string): string {
-  if (queryHasKindFilter(query)) return query;
-  return toggleQueryFilter(query, "kind", "code");
-}
-
 export function projectScopedCodeQuery(freeText: string): string {
   const trimmed = freeText.trim();
   const stripped = stripPositiveProjectScopeTokens(trimmed).trim();
@@ -413,7 +407,8 @@ export function projectScopedCodeQuery(freeText: string): string {
       occurrence.negated &&
       occurrence.field === "kind" &&
       sameValue(occurrence.value, "code"),
-  );
+  ).trim();
+  if (!cleared) return "kind:code project:current";
   const grouped = hasTopLevelOr(cleared) ? `(${cleared})` : cleared;
   return `${grouped} kind:code project:current`;
 }
