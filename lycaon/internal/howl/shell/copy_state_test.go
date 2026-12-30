@@ -475,6 +475,10 @@ func TestSavedCopyPersistabilityCatalogInvariant(t *testing.T) {
 			if runErr != nil {
 				t.Errorf("%s (persistable=true) SQLite copy failed: %v", name, runErr)
 			}
+			_, cnt, cntErr := runSQL(t, broker, nil, fmt.Sprintf("cat-cnt-ok-%d", i), "root.db", "SELECT count(*) FROM notes")
+			if cntErr != nil || strings.TrimSpace(cnt) == "0" || strings.TrimSpace(cnt) == "" {
+				t.Errorf("%s (persistable=true) saved 0 rows in notes: out=%q err=%v", name, cnt, cntErr)
+			}
 			_, _, _ = runSQL(t, broker, nil, fmt.Sprintf("cat-clr-%d", i), "root.db", "DELETE FROM notes")
 		}
 	}
