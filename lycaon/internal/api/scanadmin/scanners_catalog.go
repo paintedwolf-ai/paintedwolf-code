@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -175,6 +176,7 @@ func (s *Handler) HandleUpdateScanner(w http.ResponseWriter, r *http.Request) {
 		s.writeScannerStoreError(w, r, err)
 		return
 	}
+	s.applyScannerSelection(r.Context())
 	sum, ok := s.lookupScannerSummary(w, r, id, "", homeDir)
 	if !ok {
 		return
@@ -294,7 +296,15 @@ func (s *Handler) HandleDeleteScanner(w http.ResponseWriter, r *http.Request) {
 		s.writeScannerStoreError(w, r, err)
 		return
 	}
+	s.applyScannerSelection(r.Context())
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// applyScannerSelection brings the scan schedule up to a saved selection.
+func (s *Handler) applyScannerSelection(ctx context.Context) {
+	if err := s.Cadence.ApplySelection(ctx); err != nil {
+		slog.WarnContext(ctx, "apply scanner selection", "component", "scan_api", "error", err)
+	}
 }
 
 func (s *Handler) reloadScannerRegistry() error {
@@ -338,6 +348,7 @@ func (s *Handler) HandleUpdateProjectScanner(w http.ResponseWriter, r *http.Requ
 		s.writeScannerStoreError(w, r, err)
 		return
 	}
+	s.applyScannerSelection(r.Context())
 	sum, ok := s.lookupScannerSummary(w, r, scannerID, projectDir, homeDir)
 	if !ok {
 		return

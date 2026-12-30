@@ -11,43 +11,10 @@ import (
 // Host facts the scan handlers and their rejections need. Descriptions and
 // argument schemas live in config/packs/painted-wolf/platform/tools/schemas/.
 
-type visibleScannerLister interface {
-	ListVisible(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error)
-}
-
-func listVisibleScanners(reg scanbase.CodeScannerRegistry) ([]scanbase.ScannerMeta, error) {
-	if reg == nil {
-		return nil, nil
-	}
-	if lister, ok := reg.(visibleScannerLister); ok {
-		return lister.ListVisible()
-	}
-	return reg.List(), nil
-}
-
-func filterMetasByCategories(metas []scanbase.ScannerMeta, categories []api.ScanCategory) []scanbase.ScannerMeta {
-	if len(categories) == 0 {
-		return metas
-	}
-	want := make(map[api.ScanCategory]bool, len(categories))
-	for _, c := range categories {
-		want[c] = true
-	}
-	var out []scanbase.ScannerMeta
-	for _, m := range metas {
-		for _, c := range m.Categories {
-			if want[c] {
-				out = append(out, m)
-				break
-			}
-		}
-	}
-	return out
-}
-
-func scannerIDsFromMetas(metas []scanbase.ScannerMeta) []string {
-	ids := make([]string, 0, len(metas))
-	for _, m := range metas {
+// ScannerIDs returns the sorted IDs of the scanners.
+func ScannerIDs(scanners []scanbase.ScannerMeta) []string {
+	ids := make([]string, 0, len(scanners))
+	for _, m := range scanners {
 		if id := strings.TrimSpace(m.ID); id != "" {
 			ids = append(ids, id)
 		}
@@ -56,9 +23,10 @@ func scannerIDsFromMetas(metas []scanbase.ScannerMeta) []string {
 	return ids
 }
 
-func packCategoriesFromMetas(metas []scanbase.ScannerMeta) []string {
+// PackCategories returns the sorted category names the scanners cover.
+func PackCategories(scanners []scanbase.ScannerMeta) []string {
 	seen := make(map[api.ScanCategory]bool)
-	for _, meta := range metas {
+	for _, meta := range scanners {
 		for _, c := range meta.Categories {
 			seen[c] = true
 		}
@@ -71,8 +39,8 @@ func packCategoriesFromMetas(metas []scanbase.ScannerMeta) []string {
 	return out
 }
 
-func packCategoryHintListFromMetas(metas []scanbase.ScannerMeta) string {
-	cats := packCategoriesFromMetas(metas)
+func packCategoryHintList(scanners []scanbase.ScannerMeta) string {
+	cats := PackCategories(scanners)
 	cats = append(cats, scanbase.CategoryAll)
 	sort.Strings(cats)
 	return strings.Join(cats, ", ")
@@ -83,5 +51,9 @@ func RegistryPackCategories(reg scanbase.CodeScannerRegistry) []string {
 	if reg == nil {
 		return nil
 	}
-	return packCategoriesFromMetas(reg.List())
+	scanners, err := reg.List()
+	if err != nil {
+		return nil
+	}
+	return PackCategories(scanners)
 }

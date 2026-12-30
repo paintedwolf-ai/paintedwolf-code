@@ -39,7 +39,12 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.CanonicalPath, job.ScannerID, job.Categories...)
 	if err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+		code := scanbase.FailureDefinitionChanged
+		var unread *scancatalog.UnreadSelectionError
+		if errors.As(err, &unread) {
+			code = scanbase.FailureSelectionUnread
+		}
+		r.failWithCode(ctx, job, code, err)
 		return
 	}
 	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)
@@ -106,13 +111,16 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	r.reconcileSoftRuntime(ctx, job, policy, startedAt)
 	if ctx.Err() != nil || errors.Is(scanCtx.Err(), context.Canceled) {
 		reason := "scan interrupted"
+		code := scanbase.FailureInterrupted
 		if preempted := r.preemptionReason(job.ID); preempted != "" {
 			reason = preempted
+			code = "SCAN_CANCELED"
 		}
 		if r.Settings != nil && !r.Settings.Effective().Enabled {
 			reason = scannersDisabledReason
+			code = "SCAN_CANCELED"
 		}
-		r.cancel(ctx, job, reason)
+		r.cancelWithCode(ctx, job, code, reason)
 		return
 	}
 	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {

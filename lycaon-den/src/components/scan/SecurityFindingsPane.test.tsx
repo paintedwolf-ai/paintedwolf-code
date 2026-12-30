@@ -1242,4 +1242,30 @@ describe("SecurityFindingsPane", () => {
     await waitFor(() => expect(setTimeoutSpy.mock.calls.some((call) => call[1] === SCANS_LIVE_REFRESH_MS)).toBe(true));
     setTimeoutSpy.mockRestore();
   });
+
+  it("shows a secondary folder's unread selection reason from startFullScan passes", async () => {
+    const unreadReason = "could not read second/.paintedwolf/scanners.yaml: line 2";
+    const primaryPass = {
+      assessment_id: "pass-primary",
+      requested_at: "2026-01-03T10:00:00Z",
+      trigger: "manual" as const,
+      members: [],
+    };
+    const secondaryPass = {
+      assessment_id: "pass-secondary",
+      requested_at: "2026-01-03T10:00:00Z",
+      trigger: "manual" as const,
+      selection_unread_reason: unreadReason,
+      members: [],
+    };
+    await renderPane();
+    await waitFor(() => expect(screen.getByTestId("scans-coverage-line").textContent).toMatch(/^Complete as of /));
+    click(screen.getByTestId("scans-full-scan-toggle"));
+    client.startFullScan.mockResolvedValueOnce({
+      passes: [primaryPass, secondaryPass],
+      overview: { ...completeOverview, running: primaryPass },
+    });
+    click(screen.getByTestId("scans-full-scan-start"));
+    await waitFor(() => expect(screen.getByTestId("scans-selection-unread").textContent).toContain(unreadReason));
+  });
 });

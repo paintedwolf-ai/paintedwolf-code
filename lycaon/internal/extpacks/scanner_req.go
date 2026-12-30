@@ -2,7 +2,15 @@ package extpacks
 
 import "context"
 
-// ScannerRequirementChecker reports scanner availability for a scope.
+// ScannerRequirementChecker says why a required scanner is not there for a
+// scope, or nothing when it is.
 type ScannerRequirementChecker interface {
-	ScannerEnabled(ctx context.Context, projectID, scannerID string) bool
+	UnmetScanner(ctx context.Context, projectID, scannerID string) string
+}
+
+func unmetScanner(ctx context.Context, scanners ScannerRequirementChecker, projectID, scannerID string) string {
+	if scanners == nil {
+		return "this host has no scanners"
+	}
+	return scanners.UnmetScanner(ctx, projectID, scannerID)
 }

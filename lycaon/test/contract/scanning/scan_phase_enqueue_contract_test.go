@@ -112,8 +112,9 @@ type bundledIdentityRegistry struct {
 	*registry.Impl
 }
 
-func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir string, categories ...wire.ScanCategory) []scan.ScannerMeta {
-	metas := r.Impl.ListForProject(ctx, projectDir, categories...)
+func (r bundledIdentityRegistry) SelectForProject(ctx context.Context, projectDir string, categories ...wire.ScanCategory) scan.Selection {
+	sel := r.Impl.SelectForProject(ctx, projectDir, categories...)
+	metas := sel.Scanners(scan.LogUnreadSelection(ctx, projectDir))
 	for i := range metas {
 		c := &metas[i].Contract
 		if c.Driver == scancatalog.DriverBundled && c.EngineSHA256 == "" {
@@ -128,5 +129,8 @@ func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir 
 			}
 		}
 	}
-	return metas
+	if unread := sel.Unread(); unread != nil {
+		return scan.UnreadSelection(metas, unread)
+	}
+	return scan.ReadSelection(metas)
 }

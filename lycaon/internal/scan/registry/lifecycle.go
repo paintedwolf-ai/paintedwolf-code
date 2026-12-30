@@ -22,7 +22,7 @@ func (r *Impl) Reload() error {
 		return err
 	}
 	defer finish()
-	cfg, err := scancatalog.LoadMergedScannerConfig(r.opts.ModuleRoot, "", r.home)
+	cfg, err := scancatalog.LoadMergedScannerConfig(r.opts.ModuleRoot, "", r.selection.HomeDir)
 	if err != nil {
 		return err
 	}
@@ -33,7 +33,7 @@ func (r *Impl) Reload() error {
 	if err := bundled.ValidateManifest(manifest); err != nil {
 		return err
 	}
-	values, err := buildScannerGeneration(ctx, cfg, r.opts, r.home, manifest)
+	values, err := buildScannerGeneration(ctx, cfg, r.opts, r.selection.HomeDir, manifest)
 	if err != nil {
 		return err
 	}

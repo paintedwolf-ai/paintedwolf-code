@@ -172,35 +172,35 @@ func TestCadenceLongRunningGenerationCoalescesOneSuccessor(t *testing.T) {
 	}
 }
 
-func TestCadenceRetiresDeselectedSeriesWithoutCancelingActiveGeneration(t *testing.T) {
-	clock := newTestClock()
-	cadence, store := newTestCadence(t, clock)
+func TestDeselectedScannerLeavesTheScheduleAndItsRunningScanCompletes(t *testing.T) {
+	cadence, store := newTestCadence(t, newTestClock())
 	dir := t.TempDir()
 	seedNonEmptyProject(t, dir)
-
-	testutil.FailErr(t, "BaselineRoot", cadence.BaselineRoot(context.Background(), dir))
-	_, err := cadence.RequestFull(context.Background(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	testutil.FailErr(t, "BaselineRoot", cadence.BaselineRoot(t.Context(), dir))
+	pass, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
 	testutil.FailErr(t, "RequestFull", err)
 	registry := cadence.Registry.(*scantest.MockRegistry)
 	registry.Scanners = registry.Scanners[1:]
-	testutil.FailErr(t, "NoteWrites after deselection", noteCadenceWrites(context.Background(), cadence, dir, []string{"main.go"}))
+	testutil.FailErr(t, "NoteWrites after deselection", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
 
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "CanonicalPath", err)
-	active, err := store.Series.GetSeries(context.Background(), canonical, "lycaon-sca")
-	testutil.FailErr(t, "GetSeries active deselected scanner", err)
-	if active == nil || active.ActiveScanID == "" {
-		t.Fatalf("deselected active series was removed early: %#v", active)
+	requireNoSeries := func(when string) {
+		t.Helper()
+		row, err := store.Series.GetSeries(t.Context(), canonical, "lycaon-sca")
+		testutil.FailErr(t, "read deselected scanner", err)
+		if row != nil {
+			t.Fatalf("the deselected scanner is scheduled %s: %+v", when, row)
+		}
 	}
+	requireNoSeries("while its scan runs")
 	completeCadenceScans(t, cadence, store)
-	retired, err := store.Series.GetSeries(context.Background(), canonical, "lycaon-sca")
-	testutil.FailErr(t, "GetSeries retired scanner", err)
-	if retired != nil {
-		t.Fatalf("deselected terminal series remains: %#v", retired)
-	}
-	completed, err := store.Reads.Get(context.Background(), active.ActiveScanID)
-	testutil.FailErr(t, "Get completed deselected scan", err)
-	if completed == nil || completed.Status != api.CodeScanStatusComplete {
-		t.Fatalf("deselected in-flight scan did not complete immutably: %#v", completed)
+	requireNoSeries("after its scan")
+	for _, id := range pass.ScanIDs() {
+		scan, err := store.Reads.Get(t.Context(), id)
+		testutil.FailErr(t, "read scan", err)
+		if scan == nil || scan.Status != api.CodeScanStatusComplete {
+			t.Fatalf("scan %s = %+v, want it complete", id, scan)
+		}
 	}
 }

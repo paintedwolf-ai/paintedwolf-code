@@ -436,7 +436,12 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
       const started = await c.startFullScan(projectId, { kind: "full", scanner_ids: scannerIds });
       if (!target.current()) return;
       // Publish immediately so pass displays before next read.
-      target.publish(started.overview);
+      const passUnread = started.passes.find((p) => p.selection_unread_reason)?.selection_unread_reason;
+      const publishedOverview =
+        started.overview.selection_unread_reason || !passUnread
+          ? started.overview
+          : { ...started.overview, selection_unread_reason: passUnread };
+      target.publish(publishedOverview);
       await Promise.all([refreshScans(), ledger.query.refresh()]);
     } catch (err) {
       if (target.current()) setError(String(err));

@@ -62,6 +62,8 @@ type ScanPackToolResult struct {
 	DetailsUnavailable bool                    `json:"details_unavailable,omitempty"`
 	Message            string                  `json:"message,omitempty"`
 	WaitTimedOut       bool                    `json:"wait_timed_out,omitempty"`
+	// SelectionUnread says why the scanners are the last known selection.
+	SelectionUnread string `json:"selection_unread_reason,omitempty"`
 }
 
 type ReceiptOptions struct {
@@ -69,6 +71,8 @@ type ReceiptOptions struct {
 	waitTimedOut bool
 	scope        CallerScope
 	scanPaths    map[string][]string
+	// selectionFault says why the project's scanner selection could not be read.
+	selectionFault string
 }
 
 // ResultViews reads scan and full pass results for tool responses.
@@ -83,6 +87,7 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 	if err != nil {
 		return "", err
 	}
+	out.SelectionUnread = options.selectionFault
 	return encodeScanPackResult(out)
 }
 
@@ -215,6 +220,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 		out.Message = finishedPackCompleteMessage(out, out.CoverageStatus != api.ScanCoverageComplete, len(out.ScanIDs))
 	}
+	out.SelectionUnread = options.selectionFault
 	return encodeScanPackResult(out)
 }
 

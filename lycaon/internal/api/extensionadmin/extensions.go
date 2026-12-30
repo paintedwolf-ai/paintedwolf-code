@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -110,7 +111,9 @@ func (s *Mutations) resolveExtensionsCatalog(r *http.Request) (*extpacks.Effecti
 		return nil, "", err
 	}
 	// An empty root selects embedded stock content.
-	scanners := scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir}
+	scanners := scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir, ProjectApplies: (&settings.ProjectSurfaceGate{
+		Surface: projectcontrib.SurfaceScanConfig, Surfaces: s.Settings.TrustSurfaces, Projects: s.Projects,
+	}).PathApplies}
 	resolved, err := extpacks.ResolveCatalog(r.Context(), []string{projectDir}, scanners)
 	if err != nil {
 		return nil, "", err
