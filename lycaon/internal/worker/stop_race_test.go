@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -261,14 +262,21 @@ func (c *unreadChats) Get(_ context.Context, id string) (*api.Session, error) {
 // chat is stopping.
 func TestARoundWaitsUntilItsChatIsKnown(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	chats := &unreadChats{}
-	id, err := queue.Enqueue(t.Context(), api.WorkerTask{
-		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
-		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue worker", err)
+	chats := &unreadChats{err: errors.New("chat unavailable")}
 	gate := lifecycle.New(chats)
 	queue.SetSessionAdmission(gate.WithSessionTreeAdmission)
+	task := api.WorkerTask{
+		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	}
+	var held *runstate.NotWrittenError
+	if _, err := queue.Enqueue(t.Context(), task); !errors.As(err, &held) || !errors.Is(err, chats.err) {
+		t.Fatalf("enqueue with unreadable chat = %v", err)
+	}
+	chats.err = nil
+	id, err := queue.Enqueue(t.Context(), task)
+	testutil.FailErr(t, "enqueue worker", err)
+	gate.Forget("parent")
 	executor := &countingStartExecutor{}
 	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	pass := func(when string, starts int32, attempts int) {

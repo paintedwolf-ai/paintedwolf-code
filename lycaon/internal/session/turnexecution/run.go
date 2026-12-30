@@ -435,6 +435,7 @@ func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr erro
 		Visibility: api.MessageVisibilityTranscript, Content: blocked.Notice, CreatedAt: time.Now().UTC(),
 	}
 	if err := m.Transcript.AppendPlain(ctx, sess.ID, notice); err != nil {
+		notice.ID = ""
 		slog.WarnContext(ctx, "write notice of held turn", "session_id", sess.ID, "error", err)
 	}
 	return &promptresult.Result{MessageID: notice.ID, Outcome: promptresult.OutcomeCloseoutBlocked, CloseoutBlocked: blocked}

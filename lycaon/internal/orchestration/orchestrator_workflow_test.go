@@ -3,7 +3,6 @@ package orchestration_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 
@@ -280,8 +279,7 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 // once the workflow is resumed.
 func TestPausedWorkflowHoldsItsTopologyRun(t *testing.T) {
 	ctx := t.Context()
-	settled := make(chan struct{}, 2)
-	rec := &recordingWorkers{order: make([]string, 0, 8), settled: settled}
+	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	refused := make(chan struct{})
 	spy := &spyWorkflowRuns{refused: sync.OnceFunc(func() { close(refused) })}
 	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
@@ -333,8 +331,11 @@ func TestPausedWorkflowHoldsItsTopologyRun(t *testing.T) {
 	case err := <-finished:
 		t.Fatalf("the run ended while its workflow was paused: %v", err)
 	}
-	if len(settled) != 1 {
-		t.Fatalf("%d workers ran while the workflow was paused, want the one before it", len(settled))
+	rec.mu.Lock()
+	before := len(rec.order)
+	rec.mu.Unlock()
+	if before != 1 {
+		t.Fatalf("%d workers ran while the workflow was paused, want the one before it", before)
 	}
 	paused, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
 	testutil.FailErr(t, "read paused workflow", err)
@@ -344,8 +345,8 @@ func TestPausedWorkflowHoldsItsTopologyRun(t *testing.T) {
 	_, err = wfMgr.Controls.Resume(ctx, wfRun.ID)
 	testutil.FailErr(t, "resume workflow", err)
 	testutil.FailErr(t, "finish the topology", <-finished)
-	if len(settled) != 2 {
-		t.Fatalf("%d workers ran, want both", len(settled))
+	if len(rec.order) != 2 {
+		t.Fatalf("%d workers ran, want both", len(rec.order))
 	}
 }
 

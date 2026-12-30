@@ -102,7 +102,7 @@ func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 
 	t.Run("coordinator uses active workflow profile", func(t *testing.T) {
 		profSvc := profiles.New(repos.Sessions, nil, workspace)
-		profSvc.SetCoordinatorProfile(func(context.Context, string) string { return "workflow_coord" })
+		profSvc.SetCoordinatorProfile(func(context.Context, string) (string, error) { return "workflow_coord", nil })
 		r := scanRoots{
 			projects: projects,
 			sessions: repos.Sessions,

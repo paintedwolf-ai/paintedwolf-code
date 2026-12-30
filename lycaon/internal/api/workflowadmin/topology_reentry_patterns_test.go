@@ -382,6 +382,17 @@ func TestRecordTopologyStagesRequiresWorkerIDsAndRejectsClosedWorkers(t *testing
 
 	before, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "get run before", err)
+	for _, table := range []string{"sessions", "workers"} {
+		_, err := sqlDB.ExecContext(ctx, "ALTER TABLE "+table+" RENAME TO unreadable")
+		testutil.FailErr(t, "hide "+table, err)
+		err = wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"hunt_races": "result"}, map[string][]string{"hunt_races": {w1.WorkerID}}, "")
+		var held *runstate.NotWrittenError
+		if !errors.As(err, &held) {
+			t.Fatalf("stage with unreadable %s = %v", table, err)
+		}
+		_, err = sqlDB.ExecContext(ctx, "ALTER TABLE unreadable RENAME TO "+table)
+		testutil.FailErr(t, "restore "+table, err)
+	}
 	testutil.FailErr(t, "record with one closed worker", wfMgr.Phases.RecordTopologyStages(
 		ctx, run.ID,
 		map[string]string{"hunt_races": "stale"},

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,14 +37,14 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	if !ok || !foundUnit {
 		return nil, fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 	}
-	if batchCopy.Status == orchestration.TopologyBatchAborted {
-		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
-	}
 
 	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
 	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp.ID); err != nil {
-		return nil, err
+		if errors.Is(err, workerrecords.ErrOperationConflict) || errors.Is(err, workerrecords.ErrInvalidActor) {
+			return nil, err
+		}
+		return nil, runstate.NotWritten(err)
 	} else if exists {
 		if kind != "admit_round" {
 			return nil, workerrecords.ErrOperationConflict
@@ -155,56 +156,6 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 	}
 }
 
-func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error {
-	units, err := r.ListUnits(ctx, batchID)
-	if err != nil {
-		return err
-	}
-	r.mu.Lock()
-	b, ok := r.batches[strings.TrimSpace(batchID)]
-	if !ok {
-		r.mu.Unlock()
-		return fmt.Errorf("%w: batch %q", orchestration.ErrTopologyUnitNotFound, batchID)
-	}
-	b.Status = computeBatchStatus(units, b.Status)
-	if b.Status != orchestration.TopologyBatchActive {
-		r.mu.Unlock()
-		return nil
-	}
-	sessionID := b.SessionID
-	r.mu.Unlock()
-
-	if strings.TrimSpace(reason) == "" {
-		reason = "aborted"
-	}
-	actor := coordinatorActorForSession(sessionID)
-	for _, u := range units {
-		if u.Status.IsTerminal() {
-			continue
-		}
-		if u.JobID != "" && r.Queue != nil {
-			if err := r.Queue.Cancel(ctx, u.JobID, nil); err != nil {
-				return err
-			}
-			continue
-		}
-		if u.WorkerID != "" {
-			op := workerrecords.Op{ID: "topology:" + batchID + ":abort:" + u.ID}
-			if _, err := r.Records.Close(ctx, actor, op, u.WorkerID, reason); err != nil && !errors.Is(err, workerrecords.ErrRoundUnsettled) {
-				return err
-			}
-		}
-	}
-
-	r.mu.Lock()
-	if cur, exists := r.batches[batchID]; exists && cur.Status == orchestration.TopologyBatchActive {
-		cur.Status = orchestration.TopologyBatchAborted
-		cur.Reason = strings.TrimSpace(reason)
-	}
-	r.mu.Unlock()
-	return nil
-}
-
 func (r *Runtime) WorkflowWorkStatuses(
 	ctx context.Context,
 	workflowRunID string,
@@ -251,7 +202,7 @@ func (r *Runtime) projectWorkerUnit(
 	}
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
-	if r.Tasks != nil && jobID != "" {
+	if jobID != "" {
 		task, ok, err := r.Tasks.ReadTask(ctx, jobID)
 		if err != nil {
 			return "", "", "", "", "", err
