@@ -20,6 +20,9 @@ func TestSpendSoftStopResolvesOARHintAndRejectsUnregisteredBareCode(t *testing.T
 	reader := surfaceReader(t, "implement_investigate", api.SessionModeAgent)
 
 	// Stock hint binding resolves the full OAR hint message with its host marker.
+	if invalid := s.SpendSoftStop(t.Context(), sess, prompts.Reader{}); !invalid.Empty() {
+		t.Fatalf("SpendSoftStop with invalid reader returned %+v, want empty nudge", invalid)
+	}
 	nudge := s.SpendSoftStop(t.Context(), sess, reader)
 	if nudge.Empty() {
 		t.Fatal("expected stock spend soft-stop hint nudge")
