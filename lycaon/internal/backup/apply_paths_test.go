@@ -55,7 +55,7 @@ func TestRetainedLinksAreStoredAsTextAndNeverWrittenThrough(t *testing.T) {
 		ReplaceRelPaths:     []string{storeRelPath},
 		ReplaceRelDirs:      []string{enginepaths.WorkerBranchesDirName},
 		RetainedBranchTrees: []string{tree},
-		Files: []ManifestFile{
+		Files: []FileEntry{
 			{RelPath: storeRelPath, Size: 16, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
 			{RelPath: tree + "/alias", Size: 10, SHA256: sha, Kind: fileKindSymlink, Mode: 0o777},
 			{RelPath: tree + "/sibling", Size: 4, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
@@ -70,7 +70,7 @@ func TestRetainedLinksAreStoredAsTextAndNeverWrittenThrough(t *testing.T) {
 		t.Fatalf("valid sibling inventory rejected by manifest admission: %v", err)
 	}
 	conflictManifest := validManifest
-	conflictManifest.Files = []ManifestFile{
+	conflictManifest.Files = []FileEntry{
 		{RelPath: storeRelPath, Size: 16, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
 		{RelPath: tree + "/alias", Size: 10, SHA256: sha, Kind: fileKindSymlink, Mode: 0o777},
 		{RelPath: tree + "/alias/file", Size: 4, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
