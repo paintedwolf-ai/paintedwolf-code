@@ -314,12 +314,19 @@ afterEach(() => {
 
 function trackWorkflows(errors?: unknown[]) {
   const pending: Promise<void>[] = [];
+  let unhandled: unknown = undefined;
+  let hasUnhandled = false;
   return {
     withWorkflow: (fn: () => Promise<void>) => {
       const task = Promise.resolve()
         .then(fn)
         .catch((err) => {
-          errors?.push(err);
+          if (errors) {
+            errors.push(err);
+          } else if (!hasUnhandled) {
+            hasUnhandled = true;
+            unhandled = err;
+          }
         });
       pending.push(task);
     },
@@ -327,6 +334,12 @@ function trackWorkflows(errors?: unknown[]) {
       while (pending.length > 0) {
         const batch = pending.splice(0);
         await Promise.all(batch);
+      }
+      if (hasUnhandled) {
+        const err = unhandled;
+        hasUnhandled = false;
+        unhandled = undefined;
+        throw err;
       }
     },
   };
