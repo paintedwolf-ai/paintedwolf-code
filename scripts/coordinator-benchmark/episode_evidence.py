@@ -13,17 +13,6 @@ from grounding.delivery_log import GROUNDED_VERDICTS
 VERSION = 1
 
 
-def _verification_methods(source):
-    path = pathlib.Path(source) / 'docs/openapi/components/schemas/session/worker-reports.yaml'
-    if not path.is_file():
-        raise ValueError('worker-reports schema is unavailable for source: ' + str(path))
-    doc = yaml.safe_load(path.read_text()) or {}
-    methods = doc['components']['schemas']['CitationVerification']['properties']['method']['enum']
-    if not methods or not all(isinstance(m, str) and m for m in methods):
-        raise ValueError('worker-reports schema defines no verification methods')
-    return frozenset(methods)
-
-
 def _boundary_reasons(source):
     path = pathlib.Path(source) / 'docs/openapi/vocab/SourceWindowBoundaryReason.yaml'
     if not path.is_file():
@@ -394,15 +383,6 @@ def final_grounding(db, session_id):
     execution = db['execution'] or {}
     closeout = execution.get('closeout') or {}
     return (closeout.get('grounding') or {}) if execution.get('status') == 'complete' and closeout.get('model_authored') else {}
-
-
-def method_checks(capture, case, expected, source=ROOT):
-    grounding = final_grounding(read(capture, case['session_id']), case['session_id'])
-    declared = grounding.get('verification') or {}
-    method = declared.get('method') if isinstance(declared, dict) else None
-    valid = grounding.get('traced') is True and not grounding.get('host_assembled', False)
-    methods = _verification_methods(source)
-    return [{'id': 'declared-verification-' + expected, 'passed': valid and method in methods and method == expected}]
 
 
 def cited_finding_checks(capture, case, findings):
