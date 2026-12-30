@@ -92,7 +92,11 @@ export function DeviceTrustPanel(props: Props) {
                   checked={surface.enabled}
                   disabled={savingId() === surface.id}
                   data-testid={`device-trust-toggle-${surface.id}`}
-                  onChange={(e) => toggle(surface, e.currentTarget.checked)}
+                  onChange={(e) => {
+                    const next = e.currentTarget.checked;
+                    e.currentTarget.checked = surface.enabled;
+                    toggle(surface, next);
+                  }}
                 >
                   <span class="sr-only">{surface.label}</span>
                 </DenCheckbox>

@@ -266,7 +266,11 @@ export function WebResearchProvidersPanel(props: Props) {
     try {
       await c.replaceWebResearchCredential(meta.id, key);
       invalidateCredentialTests(meta.id);
-      await refreshStatus().catch(() => undefined);
+      try {
+        await refreshStatus();
+      } catch {
+        // Save already succeeded; keep credential cleared on reload failure.
+      }
       patchCard(meta.id, { apiKey: "", savingKey: false });
     } catch (err) {
       const msg = err instanceof Error
@@ -291,7 +295,11 @@ export function WebResearchProvidersPanel(props: Props) {
     try {
       await c.deleteWebResearchCredential(meta.id);
       invalidateCredentialTests(meta.id);
-      await refreshStatus().catch(() => undefined);
+      try {
+        await refreshStatus();
+      } catch {
+        // Clear already succeeded; avoid misreporting reload failure as a failed save.
+      }
       patchCard(meta.id, { savingKey: false });
     } catch (err) {
       const msg = err instanceof Error
@@ -325,7 +333,12 @@ export function WebResearchProvidersPanel(props: Props) {
         config,
       });
       invalidateTest(meta.id);
-      const next = await refreshStatus().catch(() => undefined);
+      let next: WebResearchProvidersResponse | undefined;
+      try {
+        next = await refreshStatus();
+      } catch {
+        // Save already succeeded; keep submitted draft values on reload failure.
+      }
       const saved = next?.providers.find((provider) => provider.id === meta.id);
       const savedDraft = saved ? cardFromMeta(saved) : undefined;
       patchCard(meta.id, {
