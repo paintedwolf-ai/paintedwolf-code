@@ -1,13 +1,16 @@
 package workflowadmin_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -86,6 +89,40 @@ func TestApproveBlueprintRequiresTheBoundRunAndCurrentContent(t *testing.T) {
 	testutil.FailErr(t, "reload blueprint", err)
 	if still.Status != wire.BlueprintStatusDraft {
 		t.Fatalf("refused approval changed blueprint status to %s", still.Status)
+	}
+}
+
+func TestApproveBlueprintRefusesInvalidTasksWithStructuredDetails(t *testing.T) {
+	f := newRoutesFixture(t, nil)
+	content := "# Overlapping tasks\n\n<!-- lycaon:tasks " +
+		`[{"id":"a","title":"Task A","files":["pkg/shared.go"]},{"id":"b","title":"Task B","files":["pkg/shared.go"]}]` +
+		" -->\n"
+	bp, err := f.blueprints.Create(t.Context(), f.project.ID, "Overlapping tasks", "", "", content)
+	testutil.FailErr(t, "create blueprint", err)
+	bound := f.seedRun(t, bp.Path)
+	approve := "/v1/projects/" + f.project.ID + "/blueprints/" + bp.ID + "/approve"
+	reqBody := fmt.Sprintf(
+		`{"workflow_run_id":%q,"expected_revision":%d,"content_digest":%q}`,
+		bound.ID,
+		bound.Revision,
+		blueprint.ContentDigest(bp.Content),
+	)
+
+	rec := f.postJSON(t, approve, reqBody)
+	wantError(t, rec, wire.ApiErrorCodeHumanApprovalNotReady)
+	var resp wire.ErrorResponse
+	testutil.FailErr(t, "decode error response", json.Unmarshal(rec.Body.Bytes(), &resp))
+	if !strings.Contains(resp.Message, "overlapping write paths") {
+		t.Fatalf("message = %q, want overlapping write paths reason", resp.Message)
+	}
+	if resp.Details["reason"] != "write_paths_overlap" {
+		t.Fatalf("details.reason = %#v, want write_paths_overlap", resp.Details["reason"])
+	}
+	if resp.Details["task"] != "a" {
+		t.Fatalf("details.task = %#v, want a", resp.Details["task"])
+	}
+	if resp.Details["other_task"] != "b" {
+		t.Fatalf("details.other_task = %#v, want b", resp.Details["other_task"])
 	}
 }
 

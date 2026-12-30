@@ -83,8 +83,11 @@ export type ChatBlueprintStateDeps = {
   exitWorkflow: (reason?: string) => void;
 };
 
+export const BLUEPRINT_TASKS_UNSAVED_MESSAGE =
+  "Tasks do not match your unsaved edits. Save before approving.";
+
 export const BLUEPRINT_TASKS_STALE_MESSAGE =
-  "Tasks do not match the current blueprint text. Save or reload before approving.";
+  "Tasks do not match the current blueprint text. Reload before approving.";
 
 export const BLUEPRINT_TASKS_MISSING_MESSAGE =
   "Blueprint tasks are unavailable from the server. Reload before approving.";
@@ -151,6 +154,7 @@ export type ChatBlueprintState = {
   reviewTasksMissing: Accessor<boolean>;
   reviewTasksLoading: Accessor<boolean>;
   reviewTasksStale: Accessor<boolean>;
+  reviewTasksStaleMessage: Accessor<string | null>;
   reviewApprovalDecision: Accessor<BlueprintApprovalDecision>;
   reviewCanApprove: Accessor<boolean>;
 };
@@ -314,11 +318,6 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     return read?.status === "ready" ? (read.value.tasks_error ?? null) : null;
   };
 
-  const blueprintTasksMissingFor = (path: string): boolean => {
-    const read = readFor(path);
-    return read?.status === "ready" && !read.value.tasks_error && !read.value.tasks?.length;
-  };
-
   // One rule decides whether a read carries server-parsed tasks that can be approved.
   const readTasksApprovalDecision = (
     read: BlueprintRead | undefined,
@@ -377,6 +376,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     }
     return readTasksApprovalDecision(readFor(path));
   };
+  const blueprintTasksMissingFor = (path: string): boolean => {
+    const decision = inlineApprovalDecisionFor(path);
+    return !decision.allowed && decision.reason === "tasks_missing";
+  };
   const inlineApprovalFor: ChatBlueprintState["inlineApprovalFor"] = (path) => {
     const decision = inlineApprovalDecisionFor(path);
     if (decision.allowed) return "ready";
@@ -402,6 +405,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const base = readBufferBaseContent(projectId(), documentBufferKey());
     return base !== null && base !== read.value.content;
   };
+  const reviewTasksStaleMessage = (): string | null => {
+    if (openReviewBuffer()?.dirty) return BLUEPRINT_TASKS_UNSAVED_MESSAGE;
+    return reviewTasksStale() ? BLUEPRINT_TASKS_STALE_MESSAGE : null;
+  };
   const reviewTasks = (): readonly BlueprintTask[] | null => {
     const read = activeRead();
     if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return null;
@@ -411,11 +418,6 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const read = activeRead();
     if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return null;
     return read.value.tasks_error ?? null;
-  };
-  const reviewTasksMissing = (): boolean => {
-    const read = activeRead();
-    if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return false;
-    return !read.value.tasks_error && !read.value.tasks?.length;
   };
   const reviewApprovalDecision = (): BlueprintApprovalDecision => {
     if (!canApprove()) {
@@ -444,7 +446,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       return {
         allowed: false,
         reason: "unsaved_draft",
-        message: BLUEPRINT_TASKS_STALE_MESSAGE,
+        message: BLUEPRINT_TASKS_UNSAVED_MESSAGE,
       };
     }
     const read = activeRead();
@@ -461,6 +463,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       }
     }
     return { allowed: true };
+  };
+  const reviewTasksMissing = (): boolean => {
+    const decision = reviewApprovalDecision();
+    return !decision.allowed && decision.reason === "tasks_missing";
   };
   const reviewCanApprove = () => reviewApprovalDecision().allowed;
 
@@ -736,7 +742,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
           ? projectFilesState(clickedProjectId).byKey[clickedBufferKey]
           : undefined;
         if (latestBuffer?.dirty) {
-          throw new Error(BLUEPRINT_TASKS_STALE_MESSAGE);
+          throw new Error(BLUEPRINT_TASKS_UNSAVED_MESSAGE);
         }
         const currentBase = readBufferBaseContent(clickedProjectId, clickedBufferKey);
         if (currentBase != null && currentBase !== displayedContent) {
@@ -909,6 +915,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     reviewTasksMissing,
     reviewTasksLoading,
     reviewTasksStale,
+    reviewTasksStaleMessage,
     reviewApprovalDecision,
     reviewCanApprove,
   };
