@@ -3,6 +3,7 @@ package toolapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,8 +103,17 @@ func TestScanPackToolReturnsEnqueueReceipt(t *testing.T) {
 	}, scanToolContext("sess-1", projectDir))
 	testutil.FailErr(t, "timed path scan_pack", err)
 	testutil.FailErr(t, "decode timed path scan_pack", json.Unmarshal([]byte(out), &payload))
-	if !payload.WaitTimedOut {
+	if payload.Status != api.CodeScanStatusPending || !payload.WaitTimedOut {
 		t.Fatalf("timed path receipt = %#v", payload)
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = toolReg.Run(canceledCtx, "scan_pack", map[string]any{
+		"categories": []any{"all"}, "paths": []any{"main.go"}, "completion": "summary", "timeout_ms": 250,
+	}, scanToolContext("sess-1", projectDir))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled path scan_pack err = %v, want context.Canceled", err)
 	}
 }
 
@@ -224,8 +234,15 @@ func TestWaitForScanIDTimesOutWhilePending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := scanbase.WaitForScanID(ctx, store.Reads, "pending-1", 0)
-	if err == nil {
-		t.Fatal("expected timeout")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitForScanID timeout err = %v, want context.DeadlineExceeded", err)
+	}
+
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	_, err = scanbase.WaitForScanID(cancelCtx, store.Reads, "pending-1", 0)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("WaitForScanID cancel err = %v, want context.Canceled", err)
 	}
 }
 
