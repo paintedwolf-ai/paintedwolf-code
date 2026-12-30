@@ -2146,6 +2146,13 @@ func TestOmissionsExcludeRewoundMessagesAcrossCuts(t *testing.T) {
 	fitted, err := restoreRequestOmissions(ctx, requestOmission{}, all, all[4:], true)
 	testutil.FailErr(t, "restore fitted omissions", err)
 	check("fit", fitted, want)
+	first, err := restoreRequestOmissions(ctx, requestOmission{}, all, all[2:], true)
+	testutil.FailErr(t, "cut the first exchange", err)
+	check("first cut", first, want[:1])
+	retained := append([]api.Message{first[0]}, all[4:]...)
+	second, err := restoreRequestOmissions(ctx, requestOmission{}, first, retained, true)
+	testutil.FailErr(t, "keep the first notice across a second cut", err)
+	check("retained notice", second, want)
 	next, err := restoreRequestOmissions(ctx, requestOmission{}, fitted, fitted[len(fitted)-1:], true)
 	testutil.FailErr(t, "cut the previous fit", err)
 	want[1].Through = 7

@@ -91,11 +91,10 @@ func restoreRequestOmissions(ctx context.Context, omission requestOmission, sour
 			cuts = append(cuts, omittedIntervalsInRange(from-1, through+1, rows)...)
 		}
 	} else {
-		if slices.ContainsFunc(rows, isCompactionSummaryOrCheckpoint) {
-			return rows, nil
-		}
 		kept = rows
-		cuts = disjointOmissionIntervals(source, rows)
+	}
+	if !slices.ContainsFunc(kept, isCompactionSummaryOrCheckpoint) {
+		cuts = append(cuts, disjointOmissionIntervals(source, kept)...)
 		for _, row := range source {
 			if from, through, ok := coverageNoticeInterval(row); ok {
 				cuts = append(cuts, omittedIntervalsInRange(from-1, through+1, rows)...)
