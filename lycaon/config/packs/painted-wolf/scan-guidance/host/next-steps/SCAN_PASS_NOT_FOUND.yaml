@@ -1,6 +1,6 @@
 steps:
   - when: 'paintedwolf.database_discovery != ""'
-    program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", "SELECT pass_id, state FROM scan_passes ORDER BY created_at DESC LIMIT 20"]
+    program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", "SELECT pass_id, state FROM scan_passes ORDER BY started_at DESC, pass_id LIMIT 20"]
     operands: [2]
     complete: true
     say: "Otherwise list recorded passes in the root database with {% if load %}{{ load }}, then {% endif %}{{ call }}."
