@@ -189,8 +189,10 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	}
 	for _, update := range updates {
 		s.reviews.replace(update.JobID, nil, nil)
+		if s.Reconcile != nil {
+			s.Reconcile.SetMergeReconcilePaths(sessionID, update.JobID, nil)
+		}
 	}
-	s.registerReconcilePaths(sessionID, task, nil, PromoteAssessment{})
 	for _, update := range updates {
 		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
 			out.CleanupPending = true

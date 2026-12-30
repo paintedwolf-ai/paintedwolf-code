@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -42,7 +43,11 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
 	mgr.Promotion.SetMergeReconcilePaths("sess-1", "job", []sandbox.ReconcilePath{{Root: root, Rel: "src/main.go"}})
-	boundary.SetMergeReconcileAllowlister(mgr.Promotion)
+	task := &api.WorkerTask{ID: "job", ParentSessionID: "sess-1", MergeStatus: api.WorkerMergeStatusPending, ResultDisposition: api.WorkerResultOpen, WorkerRecordID: "writer"}
+	var readErr error
+	boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: mgr.Promotion, ReadTask: func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+		return task, id == task.ID, readErr
+	}})
 
 	ctx := sandbox.WithSessionID(context.Background(), "sess-1")
 	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err != nil {
@@ -58,6 +63,20 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	if err := boundary.AssertWriteScope(ctx, root, "src/other.go", "coordinator"); err == nil {
 		t.Fatal("expected write outside reconcile set to fail")
 	}
+	readErr = errors.New("result lookup failed")
+	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); !errors.Is(err, readErr) {
+		t.Fatalf("unreadable result returned %v", err)
+	}
+	readErr = nil
+	task.ResultDisposition = api.WorkerResultShelved
+	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err == nil {
+		t.Fatal("a shelved result allowed a write")
+	}
+	task.ResultDisposition = api.WorkerResultOpen
+	task.MergeStatus = api.WorkerMergeStatusMerged
+	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err == nil {
+		t.Fatal("a landed result allowed a write")
+	}
 }
 
 func TestMergeReconcilePathsNotRegisteredForInvestigateProductWrite(t *testing.T) {
@@ -66,7 +85,7 @@ func TestMergeReconcilePathsNotRegisteredForInvestigateProductWrite(t *testing.T
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(filepath.Dir(src), 0o755))
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	if mgr.Promotion.Allowed("sess-investigate", root, "src/foo.go") {
+	if len(mgr.Promotion.Conflicts("sess-investigate", root, "src/foo.go")) != 0 {
 		t.Fatal("investigate product path must not be reconcile-allowed without SetMergeReconcilePaths")
 	}
 }

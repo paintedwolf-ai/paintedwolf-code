@@ -242,7 +242,9 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	}
 	postCtx := context.WithoutCancel(ctx)
 	in.facts.documents.release(postCtx, true)
-	s.registerReconcilePaths(in.sessionID, in.task, nil, PromoteAssessment{})
+	if s.Reconcile != nil {
+		s.Reconcile.SetMergeReconcilePaths(in.sessionID, in.jobID, nil)
+	}
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
 	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, s.taskRootRefs(postCtx, in.task)); refreshErr != nil {
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)

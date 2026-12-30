@@ -19,13 +19,13 @@ var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 // ReconcilePath is the recorded destination of one contested change.
 type ReconcilePath struct {
 	Root string
-	Rel string
+	Rel  string
 }
 
 // MergeReconcileAllowlister permits writes on active overlay-promote conflict
 // paths by a profile that declares merge_reconcile_writes.
 type MergeReconcileAllowlister interface {
-	Allowed(sessionID, projectDir, relPath string) bool
+	Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error)
 }
 
 // ProfileSource resolves tool profiles for one session evaluation.
@@ -243,7 +243,14 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	if !scope.allows(relPath) {
 		sid := SessionIDFromContext(ctx)
 		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil ||
-			sid == "" || !b.mergeReconcile.Allowed(sid, projectDir, relPath) {
+			sid == "" {
+			return newOutsideWriteScope(relPath, profileID)
+		}
+		allowed, err := b.mergeReconcile.Allowed(ctx, sid, projectDir, relPath)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return newOutsideWriteScope(relPath, profileID)
 		}
 	}

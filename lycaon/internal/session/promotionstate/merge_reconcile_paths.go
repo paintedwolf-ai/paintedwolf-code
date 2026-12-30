@@ -1,9 +1,13 @@
 package promotionstate
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type conflictPaths map[sandbox.ReconcilePath]struct{}
@@ -37,18 +41,42 @@ func (m *Service) SetMergeReconcilePaths(sessionID, jobID string, paths []sandbo
 	m.mergeReconcile.Store(sessionID, jobs)
 }
 
-func (m *Service) Allowed(sessionID, projectDir, relPath string) bool {
-	if m == nil {
-		return false
-	}
+func (m *Service) Conflicts(sessionID, projectDir, relPath string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	jobs, _ := m.mergeReconcile.Load(sessionID)
 	path := sandbox.ReconcilePath{Root: projectDir, Rel: relPath}
-	for _, set := range jobs {
+	var ids []string
+	for id, set := range jobs {
 		if _, ok := set[path]; ok {
-			return true
+			ids = append(ids, id)
 		}
 	}
-	return false
+	slices.Sort(ids)
+	return ids
+}
+
+// A later round can settle an earlier result. A preview alone never
+// authorizes a write after the result was landed, rejected or shelved.
+type ConflictWrites struct {
+	Previews *Service
+	ReadTask func(context.Context, string) (*api.WorkerTask, bool, error)
+}
+
+func (w ConflictWrites) Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error) {
+	var readErr error
+	for _, id := range w.Previews.Conflicts(sessionID, projectDir, relPath) {
+		task, ok, err := w.ReadTask(ctx, id)
+		if err != nil {
+			readErr = errors.Join(readErr, err)
+			continue
+		}
+		if !ok || task == nil || task.ParentSessionID != sessionID || task.MergeStatus != api.WorkerMergeStatusPending {
+			continue
+		}
+		if task.ResultDisposition == api.WorkerResultOpen || (task.WorkerRecordID == "" && task.ResultHandle == "") {
+			return true, nil
+		}
+	}
+	return false, readErr
 }

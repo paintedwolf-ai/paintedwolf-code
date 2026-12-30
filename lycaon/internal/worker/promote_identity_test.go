@@ -171,6 +171,7 @@ func TestConflictWritesFollowTheirResultAndRecordedRoot(t *testing.T) {
 		{ID: "lib", Label: "library", Path: library},
 	}
 	state := promotionstate.New()
+	registered := func(sid, dir, name string) bool { return len(state.Conflicts(sid, dir, name)) > 0 }
 	svc := MergeService{Reconcile: state}
 	preview := func(job string, files ...string) {
 		task := &api.WorkerTask{ID: job, WorkspacePath: main, WorkerFolders: testbaseline.Folders(t, t.TempDir())}
@@ -182,13 +183,13 @@ func TestConflictWritesFollowTheirResultAndRecordedRoot(t *testing.T) {
 	}
 	preview("one", "@library/a.go", "./@library/name ")
 	preview("two", "b.go")
-	if !state.Allowed("session", library, "a.go") || state.Allowed("session", main, "a.go") ||
-		!state.Allowed("session", main, "@library/name ") || state.Allowed("session", library, "name ") ||
-		state.Allowed("session", main, "@library/name") || !state.Allowed("session", main, "b.go") {
+	if !registered("session", library, "a.go") || registered("session", main, "a.go") ||
+		!registered("session", main, "@library/name ") || registered("session", library, "name ") ||
+		registered("session", main, "@library/name") || !registered("session", main, "b.go") {
 		t.Fatal("conflicting paths lost their recorded root, spelling or result")
 	}
 	preview("one")
-	if state.Allowed("session", library, "a.go") || !state.Allowed("session", main, "b.go") {
+	if registered("session", library, "a.go") || !registered("session", main, "b.go") {
 		t.Fatal("settling one result changed another result's conflict permissions")
 	}
 }

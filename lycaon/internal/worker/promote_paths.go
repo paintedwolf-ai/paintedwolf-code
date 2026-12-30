@@ -276,7 +276,7 @@ func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 }
 
 type promoteFileLock struct {
-	dir string
+	dir  string
 	file *os.File
 }
 

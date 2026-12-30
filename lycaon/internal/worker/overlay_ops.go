@@ -485,7 +485,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 }
 
 type promoteWork struct {
-	hostDir string
+	hostDir      string
 	sessionID    string
 	overlayID    string
 	task         *api.WorkerTask
