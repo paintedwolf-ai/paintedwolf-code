@@ -975,7 +975,7 @@ func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
 	testutil.FailErr(t, "admit r1", err)
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: writeJobID})
 	testutil.FailErr(t, "settle r1", err)
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundStart{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundSpec{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
 	testutil.FailErr(t, "start r2", err)
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{
