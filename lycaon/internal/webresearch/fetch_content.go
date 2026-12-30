@@ -2,6 +2,7 @@ package webresearch
 
 import (
 	"bytes"
+	"net/http"
 	"path"
 	"strings"
 )
@@ -144,11 +145,7 @@ func shouldExtractHTML(contentType, body string) bool {
 	if ct != "" && ct != "application/octet-stream" {
 		return false
 	}
-	trimmed := strings.ToLower(strings.TrimSpace(body))
-	return strings.HasPrefix(trimmed, "<!doctype html") ||
-		strings.HasPrefix(trimmed, "<html") ||
-		strings.HasPrefix(trimmed, "<head") ||
-		strings.HasPrefix(trimmed, "<body")
+	return mediaTypeOnly(http.DetectContentType([]byte(body))) == "text/html"
 }
 
 const researchAcceptHeader = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8"

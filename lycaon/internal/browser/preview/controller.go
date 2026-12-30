@@ -210,7 +210,7 @@ func (c *Controller) Attach(ctx context.Context, opts AttachOpts) {
 	c.pages[key] = st
 	projectID, eventSessionID, event := c.stampEventLocked(st, api.PreviewEvent{
 		Op:              api.PreviewEventOpAttach,
-		URL:             opts.Held.TargetURL,
+		URL:             opts.Held.CurrentURL(),
 		Title:           title,
 		Width:           opts.Held.Width,
 		Height:          opts.Held.Height,
@@ -279,7 +279,7 @@ func (c *Controller) Detach(ctx context.Context, sessionID, pageID string) {
 	c.emit(ctx, st, api.PreviewEvent{
 		Op:              api.PreviewEventOpDetach,
 		ParentSessionID: st.parentSessionID,
-		URL:             st.held.TargetURL,
+		URL:             st.held.CurrentURL(),
 	})
 }
 
@@ -356,7 +356,7 @@ func (c *Controller) SnapshotForSession(ctx context.Context, sessionID string) [
 			Idle:               &idle,
 		}
 		if st.held != nil {
-			attachment.URL = st.held.TargetURL
+			attachment.URL = st.held.CurrentURL()
 			attachment.Width = st.held.Width
 			attachment.Height = st.held.Height
 			attachment.Title = pageTitle(st.held.Page)
@@ -442,7 +442,7 @@ func (c *Controller) PublishAction(ctx context.Context, sessionID, pageID string
 	projectID, eventSessionID, event := c.stampEventLocked(st, api.PreviewEvent{
 		Op:              api.PreviewEventOpAction,
 		ParentSessionID: st.parentSessionID,
-		URL:             held.TargetURL,
+		URL:             held.CurrentURL(),
 		Title:           title,
 		Idle:            &idle,
 		Action:          overlay,
@@ -719,7 +719,7 @@ func (c *Controller) offerFrame(
 		return
 	}
 	if url == "" && st.held != nil {
-		url = st.held.TargetURL
+		url = st.held.CurrentURL()
 	}
 	idle := !st.driving
 	st.pending = &pendingFrame{

@@ -401,6 +401,9 @@ func TestShouldExtractHTMLRespectsExplicitContentType(t *testing.T) {
 		{"svg body", "image/svg+xml", "<svg><text>diagram</text></svg>", false},
 		{"explicit html", "text/html; charset=utf-8", "plain words", true},
 		{"undeclared html doctype", "", "<!DOCTYPE html><html><body>hi</body></html>", true},
+		{"undeclared html comment", "", "<!-- banner --><div>hi</div>", true},
+		{"undeclared html div", "", "<div><p>hi</p></div>", true},
+		{"octet-stream html div", "application/octet-stream", "<div><p>hi</p></div>", true},
 		{"undeclared non-html angle bracket", "", "<note>not html</note>", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

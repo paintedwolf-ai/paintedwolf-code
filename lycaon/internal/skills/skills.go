@@ -33,12 +33,10 @@ type Skill struct {
 	ResourcesOmitted int // regular resources beyond the listing bound
 	Project          bool
 	// UserProvided marks project skills and skills from non-stock packs.
-	UserProvided       bool
-	resourceFS         fs.FS
-	resourceRoot       string
-	resourceHostRoot   string
-	readableResources  map[string]struct{}
-	resourcesTruncated bool
+	UserProvided     bool
+	resourceFS       fs.FS
+	resourceRoot     string
+	resourceHostRoot string
 }
 
 const (
@@ -176,11 +174,6 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 	s.resourceFS = fsys
 	s.resourceRoot = root
 	s.resourceHostRoot = hostRoot
-	s.resourcesTruncated = catalog.WalkTruncated
-	s.readableResources = make(map[string]struct{}, len(catalog.Readable))
-	for _, name := range catalog.Readable {
-		s.readableResources[name] = struct{}{}
-	}
 }
 
 // AnyOfTools returns the disjunctive tool requirement from
@@ -205,7 +198,7 @@ func (s Skill) AnyOfTools() []string {
 	return out
 }
 
-// SourcePath returns the host-backed location of the skill or a catalog resource.
+// SourcePath returns the host-backed location of the skill or a readable resource.
 // An empty resource selects SKILL.md; virtual resources have no host path.
 func (s Skill) SourcePath(resource string) string {
 	if s.resourceHostRoot == "" {
@@ -214,73 +207,69 @@ func (s Skill) SourcePath(resource string) string {
 	if resource == "" {
 		return filepath.Join(s.resourceHostRoot, "SKILL.md")
 	}
-	if !fs.ValidPath(resource) || resource == "." || path.Base(resource) == "SKILL.md" {
+	f, err := s.openResource(resource)
+	if err != nil {
 		return ""
 	}
-	if _, ok := s.readableResources[resource]; !ok {
-		if !s.resourcesTruncated || !s.hostResourceRegular(resource) {
-			return ""
-		}
-	}
-	return filepath.Join(s.resourceHostRoot, filepath.FromSlash(resource))
+	_ = f.Close()
+	return filepath.Join(s.resourceHostRoot, filepath.FromSlash(strings.TrimSpace(resource)))
 }
 
-func (s Skill) hostResourceRegular(name string) bool {
-	root, err := os.OpenRoot(s.resourceHostRoot)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(name)
-	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
-}
-
-// ReadResource reads one approved skill resource.
-func (s Skill) ReadResource(name string) ([]byte, error) {
+// openResource enforces one open-time rule for listed and unlisted resources
+// across both host directories and packs: valid name, not SKILL.md, no symlink
+// on any path component, regular file, and within ResourceMax.
+func (s Skill) openResource(name string) (fs.File, error) {
 	name = strings.TrimSpace(name)
 	if !fs.ValidPath(name) || name == "." || path.Base(name) == "SKILL.md" {
 		return nil, fmt.Errorf("resource path is not valid")
 	}
-	_, listed := s.readableResources[name]
-	if s.resourceFS == nil || (!listed && !s.resourcesTruncated) {
-		return nil, fs.ErrNotExist
-	}
 	var f fs.File
 	var err error
 	if s.resourceHostRoot != "" {
-		root, openErr := os.OpenRoot(s.resourceHostRoot)
-		if openErr != nil {
-			return nil, openErr
-		}
-		defer func() { _ = root.Close() }()
-		if !listed {
-			linfo, statErr := root.Lstat(name)
-			if statErr != nil {
-				return nil, statErr
-			}
-			if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
-				return nil, fmt.Errorf("resource is not a readable regular file")
-			}
-		}
-		f, err = root.Open(name)
+		f, err = HostDirFS(s.resourceHostRoot).Open(name)
 	} else {
+		if s.resourceFS == nil {
+			return nil, fs.ErrNotExist
+		}
 		full := name
-		if s.resourceRoot != "." {
+		if s.resourceRoot != "" && s.resourceRoot != "." {
 			full = path.Join(s.resourceRoot, name)
+		}
+		if rl, ok := s.resourceFS.(fs.ReadLinkFS); ok {
+			if err := rejectSymlinkComponents(name, func(rel string) (fs.FileInfo, error) {
+				target := rel
+				if s.resourceRoot != "" && s.resourceRoot != "." {
+					target = path.Join(s.resourceRoot, rel)
+				}
+				return rl.Lstat(target)
+			}); err != nil {
+				return nil, err
+			}
 		}
 		f, err = s.resourceFS.Open(full)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > ResourceMax {
-		if err != nil {
-			return nil, err
-		}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > ResourceMax {
+		_ = f.Close()
 		return nil, fmt.Errorf("resource is not a readable regular file")
 	}
+	return f, nil
+}
+
+// ReadResource reads one approved skill resource.
+func (s Skill) ReadResource(name string) ([]byte, error) {
+	f, err := s.openResource(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
 	body, err := io.ReadAll(io.LimitReader(f, ResourceMax+1))
 	if err != nil {
 		return nil, err

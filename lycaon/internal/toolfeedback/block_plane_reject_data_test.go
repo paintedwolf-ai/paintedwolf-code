@@ -304,4 +304,25 @@ func TestApplyToolRejectObservationsDoesNotClassifyMCPByNamePrefix(t *testing.T)
 	if serverCoded.MCP.MCPErrorCode != "MCP_SERVER_DENIED" || serverCoded.ObservedRejectCode != policycode.McpCallFailed {
 		t.Fatalf("server-coded reject got mcpCode=%q rejectCode=%q", serverCoded.MCP.MCPErrorCode, serverCoded.ObservedRejectCode)
 	}
+
+	serverIdentified := oar.NewGuardContext()
+	serverIdentified.ObserveToolCall("custom_alias", nil)
+	ApplyToolRejectObservations(serverIdentified, &toolrejection.ToolReject{
+		Code:        policycode.McpTransportUnavailable,
+		MCPServerID: "fixture",
+		Data:        map[string]any{"detail": "breaker open"},
+	})
+	if serverIdentified.MCP.MCPServerID != "fixture" || serverIdentified.MCP.MCPErrorCode != policycode.McpTransportUnavailable.String() || serverIdentified.MCP.MCPCallOK {
+		t.Fatalf("server-identified reject got server=%q code=%q ok=%v", serverIdentified.MCP.MCPServerID, serverIdentified.MCP.MCPErrorCode, serverIdentified.MCP.MCPCallOK)
+	}
+
+	prefixOnly := oar.NewGuardContext()
+	prefixOnly.ObserveToolCall("read", nil)
+	ApplyToolRejectObservations(prefixOnly, &toolrejection.ToolReject{
+		Code: policycode.McpTransportUnavailable,
+		Data: map[string]any{"detail": "not from mcp"},
+	})
+	if prefixOnly.MCP.MCPErrorCode != "" {
+		t.Fatalf("MCP_ prefix without structured MCP identity set MCPErrorCode = %q, want empty", prefixOnly.MCP.MCPErrorCode)
+	}
 }

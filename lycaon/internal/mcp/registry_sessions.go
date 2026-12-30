@@ -11,8 +11,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,7 +30,9 @@ type pooledSession struct {
 	sess                  ProviderSession
 	connectionFingerprint string
 	// stop ends the session lifetime.
-	stop context.CancelFunc
+	stop           context.CancelFunc
+	connected      atomic.Bool
+	sessionUnknown atomic.Bool
 }
 
 // ensureSession returns the pooled session for entry under scope, connecting if needed.
@@ -63,17 +67,26 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 
 	// A local process shares the registry lifetime, while ctx bounds the handshake.
 	lifetime, stop := context.WithCancel(r.lifeCtx)
+	pooledEntry := &pooledSession{connectionFingerprint: wantFingerprint, stop: stop}
+	authObserver := r.Credentials.httpStatusObserver(entry.ID)
 	sess, err := r.connector.Connect(ctx, entry, ConnectOpts{
 		ExtraEnv:          r.spawnEnv(entry),
 		Roots:             r.rootsFor(scope),
 		Lifetime:          lifetime,
 		OnToolListChanged: r.Tools.toolListChangedNotifier(entry.ID),
-		OnHTTPStatus:      r.Credentials.httpStatusObserver(entry.ID),
+		OnHTTPStatus: func(code int) {
+			authObserver(code)
+			if code == http.StatusNotFound && pooledEntry.connected.Load() {
+				pooledEntry.sessionUnknown.Store(true)
+			}
+		},
 	})
 	if err != nil {
 		stop()
 		return nil, err
 	}
+	pooledEntry.sess = sess
+	pooledEntry.connected.Store(true)
 
 	r.mu.Lock()
 	if existing, raced := r.sessions[ref]; raced {
@@ -89,7 +102,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 		stop()
 		return nil, errors.New("mcp registry is closed")
 	}
-	r.sessions[ref] = &pooledSession{sess: sess, stop: stop, connectionFingerprint: wantFingerprint}
+	r.sessions[ref] = pooledEntry
 	delete(r.Credentials.authRequired, entry.ID)
 	r.mu.Unlock()
 	return sess, nil
@@ -160,11 +173,12 @@ func (r *ConnectionPool) spawnEnv(entry MCPProviderEntry) []string {
 // trip, so the next ensureSession re-authenticates rather than replaying the
 // stale bearer. Eviction spans every scope because the bearer is provider-wide.
 func (r *ConnectionPool) evictDeadSession(scope CallScope, providerID string, err error) {
+	ref := sessionRef{scope: scope.sessionKey(), providerID: providerID}
 	switch {
-	case transportDead(err):
+	case transportDead(err) || r.sessionUnknownNow(ref, nil):
 		slog.Warn("mcp session transport closed; evicting so the next call reconnects",
 			"provider_id", providerID, "error", err)
-		r.closeSessionRef(sessionRef{scope: scope.sessionKey(), providerID: providerID})
+		r.closeSessionRef(ref)
 	case r.Credentials.authRequiredNow(providerID):
 		slog.Warn("mcp provider rejected its bearer with 401/403; evicting pooled sessions so the next call re-authenticates",
 			"provider_id", providerID, "error", err)
@@ -172,17 +186,49 @@ func (r *ConnectionPool) evictDeadSession(scope CallScope, providerID string, er
 	}
 }
 
+// canReconnectBeforeExecution reports whether err proves the request did not
+// run on the tool server: either the server rejected an unknown session (HTTP
+// 404) or the local connection was already closed before writing.
+func (r *ConnectionPool) canReconnectBeforeExecution(scope CallScope, providerID string, sess ProviderSession, err error) bool {
+	if err == nil || toolrejection.AsToolReject(err) != nil {
+		return false
+	}
+	if closedBeforeWrite(err) {
+		return true
+	}
+	return r.sessionUnknownNow(sessionRef{scope: scope.sessionKey(), providerID: providerID}, sess)
+}
+
+func (r *ConnectionPool) sessionUnknownNow(ref sessionRef, sess ProviderSession) bool {
+	r.mu.RLock()
+	pooled := r.sessions[ref]
+	r.mu.RUnlock()
+	if pooled == nil {
+		return false
+	}
+	if sess != nil && pooled.sess != sess {
+		return false
+	}
+	return pooled.sessionUnknown.Load()
+}
+
+// closedBeforeWrite reports errors where the local session or stream was
+// already closed before a request could be written to the server.
+func closedBeforeWrite(err error) bool {
+	return errors.Is(err, sdkmcp.ErrConnectionClosed) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, os.ErrClosed) ||
+		errors.Is(err, io.ErrClosedPipe)
+}
+
 // transportDead distinguishes closed transports from declared tool errors.
 func transportDead(err error) bool {
 	if err == nil || toolrejection.AsToolReject(err) != nil {
 		return false
 	}
-	return errors.Is(err, sdkmcp.ErrConnectionClosed) ||
+	return closedBeforeWrite(err) ||
 		errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, io.ErrClosedPipe) ||
-		errors.Is(err, net.ErrClosed) ||
-		errors.Is(err, os.ErrClosed) ||
 		errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, syscall.ECONNRESET)
 }

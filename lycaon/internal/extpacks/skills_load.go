@@ -57,6 +57,9 @@ func LoadEffectiveSkills(eff *EffectiveCatalog) ([]skills.Skill, []Diagnostic) {
 			dir := at.Parent()
 			sk.Dir = dir.String()
 			fsys, root := dir.FS()
+			if !dir.IsBundled() {
+				fsys, root = skills.HostDirFS(dir.String()), "."
+			}
 			sk.BindResources(fsys, root, skills.DiscoverBundledResources(fsys, root), "")
 		}
 		out = append(out, sk)

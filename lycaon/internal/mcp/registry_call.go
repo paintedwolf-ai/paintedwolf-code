@@ -146,15 +146,30 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		}
 		res, err := sess.CallTool(ctx, toolName, args)
 		if err != nil {
-			// Evict failed transports before the next call.
-			r.Connections.evictDeadSession(scope, providerID, err)
-			return "", err
+			if r.Connections.canReconnectBeforeExecution(scope, providerID, sess, err) {
+				r.Connections.closeSessionRef(sessionRef{scope: scope.sessionKey(), providerID: providerID})
+				if scope.AskMode {
+					sess, err = r.verifyAskDefinition(ctx, scope, entry, toolName)
+				} else {
+					sess, err = r.Connections.ensureSession(ctx, scope, entry)
+				}
+				if err != nil {
+					return "", err
+				}
+				res, err = sess.CallTool(ctx, toolName, args)
+			}
+			if err != nil {
+				// Evict failed transports before the next call.
+				r.Connections.evictDeadSession(scope, providerID, err)
+				return "", err
+			}
 		}
 		if res.IsError {
 			text := ExtractToolResultText(res)
 			code, serverCode := declaredMCPRejectCode(res.StructuredContent)
 			return "", &toolrejection.ToolReject{
 				Code:          code,
+				MCPServerID:   providerID,
 				MCPServerCode: serverCode,
 				Data: map[string]any{
 					"provider":    providerID,
@@ -190,7 +205,8 @@ func breakerReject(providerID, toolName string, err error) error {
 		return err
 	}
 	return &toolrejection.ToolReject{
-		Code: policycode.McpTransportUnavailable,
+		Code:        policycode.McpTransportUnavailable,
+		MCPServerID: providerID,
 		Data: map[string]any{
 			"provider":            providerID,
 			"tool":                toolName,
@@ -213,7 +229,7 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 	r.mu.RUnlock()
 	known, knownErr := secretcap.ResolutionFrom(ctx).Matches(matcher, mcpOutboundArgument)
 	if knownErr != nil {
-		return nil, mcpRedactionReceipt{}, mcpSecretFaultReject("", mcpArgHit{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, knownErr))
+		return nil, mcpRedactionReceipt{}, mcpSecretFaultReject(entry.ID, "", mcpArgHit{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, knownErr))
 	}
 	classification := matcher.ClassificationSnapshot(ctx)
 	ctx = matcher.WithClassifications(ctx, classification)
@@ -238,7 +254,7 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 	sourceTool := matcher.RedactString(ctx, strings.TrimSpace(toolName))
 	if ask == nil {
 		return args, mcpRedactionReceipt{}, mcpSecretFaultReject(
-			destination, primary, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, nil))
+			entry.ID, destination, primary, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, nil))
 	}
 	resolution, askErr := ask(ctx, secretmatch.Alert{
 		ReviewValue:      primary.value,
@@ -260,10 +276,10 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 		ContestToken:     contestToken,
 	})
 	if askErr != nil {
-		return nil, mcpRedactionReceipt{}, mcpSecretFaultReject(destination, primary, askErr)
+		return nil, mcpRedactionReceipt{}, mcpSecretFaultReject(entry.ID, destination, primary, askErr)
 	}
 	if err := matcher.CheckClassification(ctx, classification); err != nil {
-		return nil, mcpRedactionReceipt{}, mcpSecretFaultReject(destination, primary, err)
+		return nil, mcpRedactionReceipt{}, mcpSecretFaultReject(entry.ID, destination, primary, err)
 	}
 	if !resolution.Decision.Blocks() {
 		if resolution.Decision == secretmatch.SendRedacted {
@@ -276,7 +292,8 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 	secretcap.ResolutionFrom(ctx).Withhold(ctx)
 	// Blocking outcomes return redaction-safe reject data.
 	reject := &toolrejection.ToolReject{
-		Code: policycode.OutboundSecretDenied,
+		Code:        policycode.OutboundSecretDenied,
+		MCPServerID: entry.ID,
 		Data: map[string]any{
 			"surface": string(secretmatch.SurfaceMCP),
 			"rule_id": strings.TrimSpace(primary.match.RuleID),
@@ -289,13 +306,14 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 }
 
 // Screen failures carry no user guidance.
-func mcpSecretFaultReject(destination string, primary mcpArgHit, err error) *toolrejection.ToolReject {
+func mcpSecretFaultReject(providerID, destination string, primary mcpArgHit, err error) *toolrejection.ToolReject {
 	stage := secretmatch.FaultStageRaise
 	if fault, ok := secretmatch.Faulted(err); ok {
 		stage = fault.Stage
 	}
 	return &toolrejection.ToolReject{
-		Code: policycode.OutboundSecretScreenFailed,
+		Code:        policycode.OutboundSecretScreenFailed,
+		MCPServerID: providerID,
 		Data: map[string]any{
 			"surface":     string(secretmatch.SurfaceMCP),
 			"rule_id":     strings.TrimSpace(primary.match.RuleID),
