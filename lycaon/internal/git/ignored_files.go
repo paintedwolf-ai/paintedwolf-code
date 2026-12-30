@@ -297,7 +297,7 @@ func mergeWrites(ctx context.Context, dir, source string) (folderWrites, error) 
 	case code == 0 && validObjectID(tree):
 		return switchWrites(ctx, dir, tree)
 	case code == 1 && validObjectID(tree):
-		return folderWrites{}, &MergeConflictError{Paths: strings.Split(strings.TrimSuffix(conflicts, "\x00"), "\x00")}
+		return folderWrites{}, &MergeConflictError{Paths: splitNullTerminatedPaths([]byte(conflicts))}
 	}
 	// Git says itself why it cannot merge these.
 	paths, err := switchedPaths(ctx, dir, source)

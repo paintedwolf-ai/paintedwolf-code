@@ -202,7 +202,9 @@ func TestRefWatchReportsWorktreesOfLinkedStorage(t *testing.T) {
 	ensureLiveRoot(t, root)
 	repochange.ResetDebouncerForTest(t.Context())
 	before := headMoved.Load()
-	testutil.FailErr(t, "register a worktree", os.Mkdir(filepath.Join(worktrees, "work"), 0o755))
+	workDir := filepath.Join(worktrees, "work")
+	testutil.FailErr(t, "register a worktree", os.Mkdir(workDir, 0o755))
+	testutil.FailErr(t, "write worktree HEAD", os.WriteFile(filepath.Join(workDir, "HEAD"), []byte("ref: refs/heads/work\n"), 0o644))
 	waitForRefEvent(t, "the new worktree is reported", 15*time.Second,
 		func() bool { return headMoved.Load() > before },
 		func() string {

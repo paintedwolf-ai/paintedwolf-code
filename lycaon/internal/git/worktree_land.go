@@ -149,6 +149,21 @@ func mergeCommit(effect gitstate.Effect, dir, source, message string) error {
 	return abortFailedMerge(effect, dir, err)
 }
 
+func splitNullTerminatedPaths(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	parts := strings.Split(string(raw), "\x00")
+	paths := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
 // abortFailedMerge takes back a merge that Git left open and reports its
 // conflicts, or the failure when there are none. A merge Git had not recorded
 // yet has nothing to take back.

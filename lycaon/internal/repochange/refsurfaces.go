@@ -31,8 +31,8 @@ func (s refSurfaces) single() []string {
 	}
 }
 
-func (s refSurfaces) heads() string     { return filepath.Join(s.commonDir, "refs", "heads") }
-func (s refSurfaces) logs() string      { return filepath.Join(s.gitDir, "logs") }
+func (s refSurfaces) heads() string { return filepath.Join(s.commonDir, "refs", "heads") }
+func (s refSurfaces) logs() string  { return filepath.Join(s.gitDir, "logs") }
 func (s refSurfaces) checkouts() string {
 	if s.worktreesDir != "" {
 		return s.worktreesDir
