@@ -3,6 +3,7 @@
 package launchguard
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -232,20 +233,69 @@ func TestBrokerEndsAbandonedNonDetachedCallAndSupervisesEmptyTree(t *testing.T) 
 	testutil.FailErr(t, "send sleeper", err)
 	started, err := launchbroker.ReadEvent(sleeper)
 	testutil.FailErr(t, "read sleeper started", err)
+	if started.Started <= 0 || started.Error != "" {
+		t.Fatalf("sleeper started event = %+v, want positive Started PID without error", started)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-started.Started, syscall.SIGKILL) })
 	_ = sleeper.Close()
-	for i := 0; i < 200; i++ {
-		if _, err := os.Stat("/proc/" + strconv.Itoa(started.Started)); err != nil {
+	deadline := time.Now().Add(5 * time.Second)
+	exited := false
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat("/proc/" + strconv.Itoa(started.Started)); errors.Is(err, os.ErrNotExist) {
+			exited = true
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	_ = client.Close()
-	<-done
+	if !exited {
+		t.Fatalf("abandoned non-detached sleeper pid %d remained alive after channel close", started.Started)
+	}
+	// The broker stays live for subsequent calls after ending an abandoned call.
+	followUp, err := launchbroker.Send(client, launchbroker.Request{
+		Argv:        []string{"true"},
+		Environment: []string{"PATH=/usr/bin:/bin"},
+		Dir:         "/",
+	}, null, null, null)
+	testutil.FailErr(t, "send follow-up after abandoned call", err)
+	followStarted, err := launchbroker.ReadEvent(followUp)
+	testutil.FailErr(t, "read follow-up started", err)
+	followExited, err := launchbroker.ReadEvent(followUp)
+	testutil.FailErr(t, "read follow-up exited", err)
+	_ = followUp.Close()
+	if followStarted.Started <= 0 || !followExited.Exited || followExited.Code != 0 || followExited.Error != "" {
+		t.Fatalf("follow-up after abandoned call = (%+v, %+v), want clean exit 0", followStarted, followExited)
+	}
+	testutil.FailErr(t, "close client", client.Close())
+	testutil.AwaitClosed(t, "broker agent exits after client closes", done)
 
-	// Malformed/oversized broker messages and start-while-closing.
+	// Malformed/oversized broker messages leave the broker live, and start-while-closing is refused.
 	agent2, client2, done2 := startTestBrokerAgent(t)
-	_, _ = unix.Write(int(client2.Fd()), []byte("{invalid"))
-	_, _ = unix.Write(int(client2.Fd()), []byte(strings.Repeat("x", launchbroker.MaxRequest+2)))
+	malformed := []byte("{invalid")
+	n, err := unix.Write(int(client2.Fd()), malformed)
+	testutil.FailErr(t, "write malformed broker message", err)
+	if n != len(malformed) {
+		t.Fatalf("short malformed write = %d, want %d", n, len(malformed))
+	}
+	oversized := []byte(strings.Repeat("x", launchbroker.MaxRequest+2))
+	if n, err := unix.Write(int(client2.Fd()), oversized); err != nil && !errors.Is(err, unix.EMSGSIZE) {
+		testutil.FailErr(t, "write oversized broker message", err)
+	} else if err == nil && n != len(oversized) {
+		t.Fatalf("short oversized write = %d, want %d", n, len(oversized))
+	}
+	aliveChan, err := launchbroker.Send(client2, launchbroker.Request{
+		Argv:        []string{"true"},
+		Environment: []string{"PATH=/usr/bin:/bin"},
+		Dir:         "/",
+	}, null, null, null)
+	testutil.FailErr(t, "send call after malformed messages", err)
+	aliveStarted, err := launchbroker.ReadEvent(aliveChan)
+	testutil.FailErr(t, "read alive started", err)
+	aliveExited, err := launchbroker.ReadEvent(aliveChan)
+	testutil.FailErr(t, "read alive exited", err)
+	_ = aliveChan.Close()
+	if aliveStarted.Started <= 0 || !aliveExited.Exited || aliveExited.Code != 0 || aliveExited.Error != "" {
+		t.Fatalf("broker call after malformed messages = (%+v, %+v), want clean exit 0", aliveStarted, aliveExited)
+	}
 	agent2.mu.Lock()
 	agent2.closing = true
 	agent2.mu.Unlock()
@@ -261,8 +311,8 @@ func TestBrokerEndsAbandonedNonDetachedCallAndSupervisesEmptyTree(t *testing.T) 
 	if !strings.Contains(closingEvt.Error, "broker is closing") {
 		t.Fatalf("expected broker is closing error, got %+v", closingEvt)
 	}
-	_ = client2.Close()
-	<-done2
+	testutil.FailErr(t, "close second client", client2.Close())
+	testutil.AwaitClosed(t, "second broker agent exits after client closes", done2)
 }
 
 func TestBrokerAgentIdentityAndBootstrapHelpers(t *testing.T) {
