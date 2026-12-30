@@ -202,7 +202,7 @@ func (h *lineageHistory) checkBase(t *testing.T, name string, first bool) {
 	if !first {
 		return // The board then tells what became of the worker's own changes.
 	}
-	board, err := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.queue}}.Board(t.Context(), "coord")
+	board, err := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.queue.reads}}.Board(t.Context(), "coord")
 	h.must(t, "board", err)
 	i := slices.IndexFunc(board, func(w api.BoardWorker) bool { return w.WorkerID == h.workers[name] })
 	if i < 0 || (board[i].WorkspaceState == api.WorkerRosterWorkspaceStateReset) != leftOut {
