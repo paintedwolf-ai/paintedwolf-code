@@ -330,6 +330,7 @@ type History struct {
 	sqlDB           db.Handle
 	readTx          *sql.Tx
 	commands        historyCommandsPort
+	viewCommands    *Commands
 	comparisons     historyComparisonsPort
 	viewComparisons *Comparisons
 	git             historyGitPort
@@ -337,6 +338,7 @@ type History struct {
 	retention       historyRetentionPort
 	viewRetention   *Retention
 	walk            historyWalkPort
+	viewWalk        *Walk
 }
 
 type historyCommandsPort interface {
