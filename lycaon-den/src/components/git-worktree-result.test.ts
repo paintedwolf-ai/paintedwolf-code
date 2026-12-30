@@ -73,10 +73,38 @@ describe("worktree merge outcomes", () => {
         base_branch: "main",
         commits: 0,
         reason: "conflict",
-        conflicts: ["a.txt", "b.txt"],
+        conflicts: ['dir/a "quoted" file.txt', "b.txt"],
       },
       branch,
     );
-    expect(conflict.conflicts).toEqual(["a.txt", "b.txt"]);
+    expect(conflict.conflicts).toEqual(['dir/a "quoted" file.txt', "b.txt"]);
+    expect(conflict.conflictsUnavailable).toBeUndefined();
+
+    const emptyConflict = formatWorktreeLandResult(
+      {
+        landed: false,
+        base_branch: "main",
+        commits: 0,
+        reason: "conflict",
+        conflicts: [],
+      },
+      branch,
+    );
+    expect(emptyConflict.conflicts).toEqual([]);
+    expect(emptyConflict.conflictsUnavailable).toBeUndefined();
+
+    const unavailable = formatWorktreeLandResult(
+      {
+        landed: false,
+        base_branch: "main",
+        commits: 0,
+        reason: "conflict",
+        conflicts: [],
+        conflicts_unavailable: true,
+      },
+      branch,
+    );
+    expect(unavailable.conflicts).toEqual([]);
+    expect(unavailable.conflictsUnavailable).toBe(true);
   });
 });
