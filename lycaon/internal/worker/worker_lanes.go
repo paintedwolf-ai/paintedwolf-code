@@ -111,8 +111,8 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 	if err != nil || !ok {
 		return false, err
 	}
-	if _, reviewer := round.Subject(); reviewer {
-		return false, nil
+	if _, reviewer, err := round.Subject(); err != nil || reviewer {
+		return false, err
 	}
 	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
 	lineage, err := l.lineage(ctx, task.ProjectID, task.ParentSessionID)
@@ -143,7 +143,10 @@ func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) (bool, er
 	if err != nil || !ok {
 		return false, err
 	}
-	_, reviewer := round.Subject()
+	_, reviewer, err := round.Subject()
+	if err != nil {
+		return false, err
+	}
 	return task.EffectiveScope().IsWrite() || reviewer, nil
 }
 
@@ -159,7 +162,9 @@ func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) (bool, 
 // assignment is a round's lane assignment: a reviewer reads its sealed
 // subject; a stacked worker's first lane starts on its base job's settled result.
 func (l *WorkerLanes) assignment(ctx context.Context, actor workerrecords.Actor, round workerrecords.Round) (workerlane.Assignment, error) {
-	if subject, ok := round.Subject(); ok {
+	if subject, ok, err := round.Subject(); err != nil {
+		return workerlane.Assignment{}, err
+	} else if ok {
 		return workerlane.Assignment{Reviewer: true, SubjectResultID: subject.ResultID}, nil
 	}
 	a := workerlane.Assignment{Write: true}

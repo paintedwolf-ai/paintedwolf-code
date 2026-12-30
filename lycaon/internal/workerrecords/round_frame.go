@@ -405,3 +405,24 @@ func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, erro
 	slices.Reverse(ids)
 	return ids, nil
 }
+
+// StartBase identifies the settled job a stacked worker's first lane starts from.
+type StartBase struct {
+	JobID string
+}
+
+// StartBase returns the base job recorded for workerID's start, if any.
+func (s *Store) StartBase(ctx context.Context, actor Actor, workerID string) (StartBase, bool, error) {
+	if err := actor.check(); err != nil {
+		return StartBase{}, false, err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return StartBase{}, false, err
+	}
+	jobID, err := s.q.GetWorkerStartBase(ctx, w.ID)
+	if db.IsNoRows(err) {
+		return StartBase{}, false, nil
+	}
+	return StartBase{JobID: jobID}, err == nil, err
+}
