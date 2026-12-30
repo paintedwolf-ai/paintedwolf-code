@@ -33,11 +33,10 @@ type Record struct {
 	UntrustedContent bool        // true when this record delivered untrusted external content to the model
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
-	grepLines         map[string]map[int]string // grep kind: path → line → content
-	paths             recordPaths               // indexed paths and their identity
-	urls              recordURLs                // addresses beyond the primary URL
-	sourceRowIndex    int                       // 0-based position in source highlights/anchors array when minted
-	hasSourceRowIndex bool
+	grepLines      map[string]map[int]string // grep kind: path → line → content
+	paths          recordPaths               // indexed paths and their identity
+	urls           recordURLs                // addresses beyond the primary URL
+	sourceRowIndex *int
 
 	// Gate/inspector fields — populated when GateType != "" (scan verify/security rows).
 	GateType       string         `json:"type,omitempty"`
@@ -116,13 +115,15 @@ func (r *Record) SetCustodySeq(seq int) {
 
 // SourceRowIndex returns the original 0-based row position in a highlight or anchor array.
 func (r Record) SourceRowIndex() (int, bool) {
-	return r.sourceRowIndex, r.hasSourceRowIndex
+	if r.sourceRowIndex == nil {
+		return 0, false
+	}
+	return *r.sourceRowIndex, true
 }
 
 func (r *Record) setSourceRowIndex(idx int) {
 	if r != nil && idx >= 0 {
-		r.sourceRowIndex = idx
-		r.hasSourceRowIndex = true
+		r.sourceRowIndex = &idx
 	}
 }
 

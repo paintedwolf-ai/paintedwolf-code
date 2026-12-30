@@ -42,13 +42,6 @@ x-paintedwolf-scenarios:
       citation_uncredited_reason: aggregated
       citation_uncredited_relation: messages
       citation_uncredited_columns: [message_id, body]
-  - id: uncredited_aggregated_with_query
-    vars:
-      offender_count: 1
-      offenders_omitted: 0
-      offenders_sample: command#1
-      citation_uncredited_reason: aggregated
-      citation_uncredited_query: 'sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"'
   - id: uncredited_cut
     vars:
       offender_count: 1

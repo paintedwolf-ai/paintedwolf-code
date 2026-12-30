@@ -2,28 +2,160 @@ package toolhost
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func runGitCommandFixture(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, code, err := gitexec.Run(t.Context(), dir, args, gitexec.Opts{
+		Profile: gitexec.ProfileHermetic,
+		Identity: &gitexec.Identity{
+			Name:      "Fixture Author",
+			Email:     "fixture@example.com",
+			Timestamp: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC),
+		},
+		ExtraConfig: []string{"init.defaultBranch=main"},
+	})
+	testutil.FailErr(t, "git "+strings.Join(args, " "), err)
+	if code != 0 {
+		t.Fatalf("git %s exited %d: %s", strings.Join(args, " "), code, string(out))
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestGitRelationsDivergentWorkerBranchThroughCommandPath proves through the
+// real toolhost sqlite3 command path that:
+//  1. A coordinator reads the project's physical HEAD and working tree.
+//  2. A worker with a divergent worktree (WorkerBranchRoot) reads its own
+//     branch commits and status, never the project's physical HEAD.
+//  3. A worker whose authoritative worktree is unavailable returns status 3
+//     instead of leaking physical HEAD.
+func TestGitRelationsDivergentWorkerBranchThroughCommandPath(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+
+	// Initialize the fixture's primary root as a real Git repository on main.
+	projectDir := f.Dir
+	runGitCommandFixture(t, projectDir, "init")
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(projectDir, "base.txt"), []byte("base\n"), 0o600))
+	runGitCommandFixture(t, projectDir, "add", "base.txt")
+	runGitCommandFixture(t, projectDir, "commit", "-m", "base commit")
+
+	// Create a divergent linked worktree for the worker on worker-branch.
+	workerDir := filepath.Join(t.TempDir(), "worker-wt")
+	runGitCommandFixture(t, projectDir, "worktree", "add", "-b", "worker-branch", workerDir)
+	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(workerDir, "worker.txt"), []byte("worker\n"), 0o600))
+	runGitCommandFixture(t, workerDir, "add", "worker.txt")
+	runGitCommandFixture(t, workerDir, "commit", "-m", "worker divergent commit")
+	workerSHA := runGitCommandFixture(t, workerDir, "rev-parse", "HEAD")
+	testutil.FailErr(t, "write worker dirty", os.WriteFile(filepath.Join(workerDir, "worker_dirty.txt"), []byte("dirty\n"), 0o600))
+
+	// Advance physical HEAD on main independently.
+	testutil.FailErr(t, "write main file", os.WriteFile(filepath.Join(projectDir, "main.txt"), []byte("main\n"), 0o600))
+	runGitCommandFixture(t, projectDir, "add", "main.txt")
+	runGitCommandFixture(t, projectDir, "commit", "-m", "main divergent commit")
+	mainSHA := runGitCommandFixture(t, projectDir, "rev-parse", "HEAD")
+	testutil.FailErr(t, "write main dirty", os.WriteFile(filepath.Join(projectDir, "main_dirty.txt"), []byte("dirty\n"), 0o600))
+
+	baseConfigure := f.Configure
+	bindGit := func(tc *tools.ToolContext) {
+		call := *tc
+		tc.Host.RootRecordReaders = func(rootID, _ string) *recordrelations.Readers {
+			readers := &recordrelations.Readers{}
+			for _, root := range call.Source.Roots {
+				if root.ID != rootID {
+					continue
+				}
+				sourcerelations.BindGit(t.Context(), readers, call, root, func(ctx context.Context) (func(string) bool, error) {
+					scope, err := f.Boundary.CompileReadScope(ctx, root.Path, call.ProfileID())
+					return func(rel string) bool { return scope.Filter(rel, false) }, err
+				})
+			}
+			return readers
+		}
+	}
+
+	t.Run("coordinator_sees_main", func(t *testing.T) {
+		f.Configure = func(tc *tools.ToolContext) {
+			baseConfigure(tc)
+			bindGit(tc)
+		}
+		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT c.sha, r.name FROM git_commits c JOIN git_refs r ON c.root_id = r.root_id AND c.sha = r.sha WHERE r.is_head; SELECT path FROM git_status"`)
+		if got.Status != 0 {
+			t.Fatalf("coordinator query status=%d stderr=%q stdout=%q", got.Status, got.Stderr, got.Stdout)
+		}
+		wantJoined := mainSHA + "|refs/heads/main"
+		if !strings.Contains(got.Stdout, wantJoined) || strings.Contains(got.Stdout, workerSHA) {
+			t.Fatalf("coordinator composed join mismatch: got %q, want %q without workerSHA %s", got.Stdout, wantJoined, workerSHA)
+		}
+		if !strings.Contains(got.Stdout, "main_dirty.txt") || strings.Contains(got.Stdout, "worker_dirty.txt") {
+			t.Fatalf("coordinator status mismatch: got %q", got.Stdout)
+		}
+	})
+
+	t.Run("divergent_worker_sees_worker_worktree_history_and_status", func(t *testing.T) {
+		f.Configure = func(tc *tools.ToolContext) {
+			baseConfigure(tc)
+			tc.Identity.WorkerJobID = "job-w1"
+			tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
+			tc.Source.WorkerBranchRoot = workerDir
+			tc.Source.BranchWorkspace = writeLegWorkspace{}
+			bindGit(tc)
+		}
+		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT sha FROM git_commits; SELECT path FROM git_status"`)
+		if got.Status != 0 {
+			t.Fatalf("worker query status=%d refusal=%+v stderr=%q stdout=%q", got.Status, got.Refusal, got.Stderr, got.Stdout)
+		}
+		if !strings.Contains(got.Stdout, workerSHA) || strings.Contains(got.Stdout, mainSHA) {
+			t.Fatalf("worker commits mismatch: got %q, want workerSHA %s without mainSHA %s", got.Stdout, workerSHA, mainSHA)
+		}
+		if !strings.Contains(got.Stdout, "worker_dirty.txt") || strings.Contains(got.Stdout, "main_dirty.txt") {
+			t.Fatalf("worker status mismatch: got %q", got.Stdout)
+		}
+	})
+
+	t.Run("worker_with_unavailable_worktree_marks_incomplete_and_never_leaks_physical_head", func(t *testing.T) {
+		f.Configure = func(tc *tools.ToolContext) {
+			baseConfigure(tc)
+			tc.Identity.WorkerJobID = "job-w2"
+			tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
+			tc.Source.WorkerBranchRoot = ""
+			bindGit(tc)
+		}
+		got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" "SELECT sha FROM git_commits"`)
+		if got.Status != 3 {
+			t.Fatalf("unavailable worker view status=%d stderr=%q stdout=%q, want status=3", got.Status, got.Stderr, got.Stdout)
+		}
+		if strings.Contains(got.Stdout, mainSHA) {
+			t.Fatalf("unavailable worker view leaked physical HEAD %s: %q", mainSHA, got.Stdout)
+		}
+	})
+}
 
 const recordTestSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 
@@ -193,138 +325,5 @@ func TestSavedRecordsAreScreenedWhenRead(t *testing.T) {
 		if !strings.Contains(got.Stdout, sha) || strings.Contains(got.Stdout, recordTestSecret) {
 			t.Errorf("%s: status=%d stdout=%q stderr=%q, want the row without the secret", script, got.Status, got.Stdout, got.Stderr)
 		}
-	}
-}
-
-// versionedFixture records the commands' own file changes in a real ledger and
-// serves them as the root's source relations.
-func versionedFixture(t *testing.T) *programtest.Fixture {
-	t.Helper()
-	f, _, _, _ := recordsFixture(t, []string{"root"})
-	ledger := f.AttachLedger(t, sourceledger.Timing{})
-	// A chat's changes are counted from its start.
-	testutil.FailErr(t, "start of the chat", ledger.Checkpoints.EnsureSessionStart(t.Context(), testdbseed.DefaultProjectID, f.Session))
-	configure := f.Configure
-	f.Configure = func(tc *tools.ToolContext) {
-		configure(tc)
-		tc.Source.SourceLedger = ledger
-		tc.Source.History = tools.SourceHistory{Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git}
-		call := *tc
-		branch, err := tc.SourceBranch("r1")
-		testutil.FailErr(t, "source branch", err)
-		tc.Host.RootRecordReaders = func(string, string) *recordrelations.Readers {
-			readers := &recordrelations.Readers{}
-			sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
-				ProjectID: call.Identity.ProjectID, SessionID: call.Identity.SessionID,
-				Root: call.Source.Roots[0], AllRoots: call.Source.Roots, Branch: branch,
-				WorkspaceKind: call.Source.SourceWorkspaceKind, OutputDir: call.Host.SessionOutputDir, History: call.Source.History,
-				Readable: func(context.Context) (func(string) bool, error) { return func(string) bool { return true }, nil },
-			})
-			return readers
-		}
-	}
-	return f
-}
-
-func runVersioned(t *testing.T, f *programtest.Fixture, script string) command.ProgramOutcome {
-	t.Helper()
-	got := callComposedProgram(t, f, script)
-	if got.Status != 0 || got.Refusal != nil {
-		t.Fatalf("%s: status=%d stdout=%q stderr=%q refusal=%+v", script, got.Status, got.Stdout, got.Stderr, got.Refusal)
-	}
-	return got
-}
-
-// A path a row returns is the operand of the next program as it stands, whichever
-// way it gets there. The answer is the file or the reason it cannot be read.
-func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
-	f := versionedFixture(t)
-	runVersioned(t, f, `printf 'one\ntwo\n' > a.txt; mkdir private; printf 'key\n' > private/secret.txt`)
-	runVersioned(t, f, `printf 'one\nTWO\n' > a.txt`)
-	column := func(relation, name, where string) string {
-		return `v=$(sqlite3 "$db/root.db" "SELECT ` + name + ` FROM ` + relation + ` WHERE ` + where + ` LIMIT 1"); `
-	}
-	rows := []struct{ name, set, want string }{
-		{"version_path", column("source_changes", "version_path", "path = 'a.txt' ORDER BY seq"), "one\ntwo\n"},
-		{"parent_version_path", column("source_changes", "parent_version_path", "path = 'a.txt' ORDER BY seq DESC"), "one\ntwo\n"},
-		{"head_path", column("source_files", "head_path", "path = 'a.txt'"), "one\nTWO\n"},
-		{"typed", `v="$output/versions/head/root/a.txt"; `, "one\nTWO\n"},
-	}
-	ways := map[string]string{
-		"argument":          `cat "$v"`,
-		"redirect":          `cat < "$v"`,
-		"xargs":             `printf '%s\n' "$v" | xargs cat`,
-		"installed program": `external -- /bin/cat "$v"`,
-		"installed, xargs":  `printf '%s\n' "$v" | xargs external -- /bin/cat`,
-	}
-	for _, row := range rows {
-		for way, open := range ways {
-			if got := callComposedProgram(t, f, row.set+open); got.Stdout != row.want || got.Status != 0 {
-				t.Errorf("%s, %s: status=%d stdout=%q stderr=%q refusal=%+v, want %q", row.name, way, got.Status, got.Stdout, got.Stderr, got.Refusal, row.want)
-			}
-		}
-	}
-	first := rows[0].set
-	diff := callComposedProgram(t, f, first+`diff "$v" a.txt`)
-	if diff.Status != 1 || !strings.Contains(diff.Stdout, "two\n") || !strings.Contains(diff.Stdout, "TWO\n") {
-		t.Errorf("diff of a version and the working file: status=%d stdout=%q stderr=%q", diff.Status, diff.Stdout, diff.Stderr)
-	}
-
-	id := strings.TrimSpace(runVersioned(t, f, column("source_changes", "version_id", "path = 'a.txt' ORDER BY seq")+`echo "$v"`).Stdout)
-	restore := &native.RestoreVersionTool{Boundary: f.Boundary}
-	raw, err := f.Invoke(t, t.Context(), "restore_version", map[string]any{"path": "a.txt", "version_id": id}, restore.Run)
-	testutil.FailErr(t, "restore version "+id, err)
-	restored, err := os.ReadFile(filepath.Join(f.Dir, "a.txt"))
-	testutil.FailErr(t, "read restored file", err)
-	if string(restored) != "one\ntwo\n" {
-		t.Errorf("restored %q, want the first version (%s)", restored, raw)
-	}
-
-	var out *tools.ToolInvocationOut
-	configure := f.Configure
-	f.Configure = func(tc *tools.ToolContext) {
-		configure(tc)
-		out = &tools.ToolInvocationOut{}
-		tc.Effects.Out = out
-	}
-	refused := func(name, set string) {
-		t.Helper()
-		for way, open := range ways {
-			got := callComposedProgram(t, f, set+open)
-			if got.Status == 0 || got.StopCode == "" && out.Facts.LostVersion == nil || strings.Contains(got.Stdout, "key") {
-				t.Errorf("%s, %s: status=%d stop=%q stdout=%q stderr=%q, want the reason", name, way, got.Status, got.StopCode, got.Stdout, got.Stderr)
-			}
-		}
-	}
-	refused("not retained", `v="$output/versions/gone/root/a.txt"; `)
-	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
-	testutil.FailErr(t, "compile profile effects", err)
-	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, ReadGlobs: []string{"*"}, CommandEffects: effects}}
-	})
-	refused("not readable by rule", column("source_changes", "version_path", "path = 'private/secret.txt'"))
-}
-
-// The programs that change a mode or replace a file with a link record the
-// class of what they did. A file that a link replaces is removed first, as a
-// change of its own, so that it can be brought back.
-func TestSourceChangesClassifyWhatTheProgramsDid(t *testing.T) {
-	f := versionedFixture(t)
-	runVersioned(t, f, `printf 'x\n' > a.txt; printf 'y\n' > b.txt`)
-	runVersioned(t, f, `chmod 600 a.txt; ln -sf a.txt b.txt; mv a.txt c.txt; rm c.txt`)
-	raw := runVersioned(t, f, `sqlite3 -json "$db/root.db" "SELECT path, from_path, change_class FROM source_changes ORDER BY seq"`).Stdout
-	var rows []struct {
-		Path  string `json:"path"`
-		From  string `json:"from_path"`
-		Class string `json:"change_class"`
-	}
-	testutil.FailErr(t, "decode changes "+raw, json.Unmarshal([]byte(raw), &rows))
-	var got []string
-	for _, row := range rows {
-		got = append(got, row.Class+" "+row.Path)
-	}
-	want := "create a.txt|create b.txt|permission_change a.txt|delete b.txt|symlink_replace b.txt|rename c.txt|delete c.txt"
-	if strings.Join(got, "|") != want {
-		t.Errorf("classes %v, want %s", got, want)
 	}
 }

@@ -85,6 +85,12 @@ type SourceRunCapture struct {
 	VerificationStart VerificationStartSnapshot
 }
 
+// Retrieval identifies the source and visible protocol fields of an external result.
+type Retrieval struct {
+	Source string
+	MCP    *evidence.MCPContent
+}
+
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -145,12 +151,9 @@ type ToolInvocationOut struct {
 	CardFacts []api.ActionFact
 	// SourceRun is nil until a command or verify run exits.
 	SourceRun *SourceRunCapture
-	// RetrievedFrom is the final retrieval host after redirects.
-	RetrievedFrom string
+	Retrieval Retrieval
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
-	// MCPEvidence holds structured protocol parts from an MCP server's tool result.
-	MCPEvidence *evidence.MCPContent
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.

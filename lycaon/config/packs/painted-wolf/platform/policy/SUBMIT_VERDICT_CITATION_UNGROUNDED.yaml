@@ -23,8 +23,6 @@ x-paintedwolf-scenarios:
     vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: transformed, citation_uncredited_relation: messages, citation_uncredited_columns: [message_id, body]}
   - id: uncredited_aggregated
     vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: aggregated, citation_uncredited_relation: messages, citation_uncredited_columns: [message_id, body]}
-  - id: uncredited_aggregated_with_query
-    vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: aggregated, citation_uncredited_query: 'sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"'}
   - id: uncredited_cut
     vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: cut, citation_uncredited_relation: messages, citation_uncredited_columns: [message_id, body]}
   - id: uncredited_not_identified

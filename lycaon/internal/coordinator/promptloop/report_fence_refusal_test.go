@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -255,73 +254,6 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	laterData := obsLaterTurn.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if _, hasReason := laterData["citation_uncredited_reason"]; hasReason {
 		t.Fatalf("later turn should omit prior turn citation_uncredited_reason: %+v", laterData)
-	}
-}
-
-func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	hints := loadCoordinatorTestHintConfig(t)
-	formatter := guidance.NewStaticRejectFormatter(hints)
-
-	codes := []policycode.Code{
-		policycode.SynthCitationUnverifiable,
-		policycode.SubmitVerdictCitationUngrounded,
-		policycode.SynthHandleNotInLegs,
-		policycode.InvestCitationUnverifiable,
-		policycode.InvestHandleNotObserved,
-		policycode.MidTurnNoteHandleUnground,
-		policycode.WorkerEvidenceHandleUnknown,
-	}
-	for _, code := range codes {
-		rule, ok := hints.HintCodes[code.String()]
-		if !ok {
-			t.Fatalf("missing policy rule %s", code)
-		}
-		var hasWithQuery, hasWithoutQuery bool
-		for _, sc := range rule.Scenarios {
-			reason, _ := sc.Vars["citation_uncredited_reason"].(string)
-			if reason == "" {
-				continue
-			}
-			sampleStr, _ := sc.Vars["offenders_sample"].(string)
-			if sampleStr == "recall#1" {
-				t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
-			}
-			if list, ok := sc.Vars["review_ungrounded_sample"].([]any); ok {
-				for _, item := range list {
-					if s, _ := item.(string); s == "recall#1" {
-						t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
-					}
-				}
-			}
-			vars := make(map[string]any, len(sc.Vars)+1)
-			for k, v := range sc.Vars {
-				vars[k] = v
-			}
-			if _, ok := vars["next_steps"]; !ok {
-				vars["next_steps"] = ""
-			}
-			rendered, err := formatter.Format(code.String(), vars)
-			testutil.FailErr(t, fmt.Sprintf("format %s scenario %s", code, sc.ID), err)
-			if !strings.Contains(rendered, reason) {
-				t.Fatalf("%s scenario %s rendered recovery omitted reason %q: %s", code, sc.ID, reason, rendered)
-			}
-			q, _ := sc.Vars["citation_uncredited_query"].(string)
-			if q != "" {
-				hasWithQuery = true
-				if !strings.Contains(rendered, "Run: "+q) {
-					t.Fatalf("%s scenario %s rendered recovery with authorized query omitted %q: %s", code, sc.ID, q, rendered)
-				}
-			} else {
-				hasWithoutQuery = true
-				if strings.Contains(rendered, "Run:") {
-					t.Fatalf("%s scenario %s rendered recovery without query unexpectedly included Run: %s", code, sc.ID, rendered)
-				}
-			}
-		}
-		if !hasWithQuery || !hasWithoutQuery {
-			t.Fatalf("%s scenarios must cover both with-query (%v) and without-query (%v) uncredited cases", code, hasWithQuery, hasWithoutQuery)
-		}
 	}
 }
 

@@ -484,9 +484,9 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
-		retrievedFrom: out.RetrievedFrom,
+		retrievedFrom: out.Retrieval.Source,
 		sourceReads:   out.SourceReads,
-		mcpEvidence:   out.MCPEvidence,
+		mcpEvidence:   out.Retrieval.MCP,
 	}
 }
 
