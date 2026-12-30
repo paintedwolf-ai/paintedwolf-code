@@ -32,11 +32,29 @@ func (l *modelTurn) recoverFromContextOverflow(
 	callProvider, callModel string,
 	transcriptEstimate int,
 	tooSmall *failure.ProviderContextTooSmallError,
-) []api.Message {
+) ([]api.Message, error) {
 	if tooSmall == nil {
-		return history
+		return history, nil
 	}
 	reportedWindow := tooSmall.MaxContext
+	var cfg compaction.CompactionConfig
+	if l.Deps.CompactionConfig != nil {
+		var err error
+		cfg, err = l.Deps.CompactionConfig(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		cfg = compaction.DefaultCompactionConfig()
+		if reportedWindow > 0 {
+			cfg.ModelContextWindow = reportedWindow
+		}
+		cfg.HardCeilingTokens = 0
+		cfg.TargetTokens = 0
+		if normalized, err := compaction.NormalizeConfig(cfg); err == nil {
+			cfg = normalized
+		}
+	}
 	providerID := strings.TrimSpace(tooSmall.ProviderID)
 	if providerID == "" {
 		providerID = strings.TrimSpace(callProvider)
@@ -63,11 +81,11 @@ func (l *modelTurn) recoverFromContextOverflow(
 		}
 	}
 	compacted = messageview.PreserveRequestIntent(compacted, history)
-	compacted = l.compactHistoryToWindow(ctx, sess, sessionID, compacted, reportedWindow)
+	compacted = l.compactHistoryToWindow(ctx, sess, sessionID, compacted, reportedWindow, cfg)
 	if st != nil {
 		st.history = compacted
 	}
-	return compacted
+	return compacted, nil
 }
 
 func (l *modelTurn) compactHistoryToWindow(
@@ -76,21 +94,10 @@ func (l *modelTurn) compactHistoryToWindow(
 	sessionID string,
 	history []api.Message,
 	reportedWindow int,
+	cfg compaction.CompactionConfig,
 ) []api.Message {
 	if len(history) == 0 {
 		return history
-	}
-	cfg, ok := l.effectiveCompactionConfig(ctx, sess)
-	if !ok {
-		cfg = compaction.DefaultCompactionConfig()
-		if reportedWindow > 0 {
-			cfg.ModelContextWindow = reportedWindow
-		}
-		cfg.HardCeilingTokens = 0
-		cfg.TargetTokens = 0
-		if normalized, err := compaction.NormalizeConfig(cfg); err == nil {
-			cfg = normalized
-		}
 	}
 	targetTokens := cfg.TargetTokens
 	if reportedWindow > 0 && (targetTokens <= 0 || targetTokens >= reportedWindow) {
