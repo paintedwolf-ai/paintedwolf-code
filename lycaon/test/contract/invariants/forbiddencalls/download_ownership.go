@@ -85,7 +85,7 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 						continue
 					}
 					if !res.Object.Is(httpClientPkg.Path, downloadFn.Name()) && !res.Object.Is(httpClientPkg.Path, fixedDownloadFn.Name()) {
-						r.ReportAt(call.Pos(), pkg.Files[i].Site(call.Pos()), "HTTPDownload class %q must use httpclient.Download or FixedPublicDownload, not httpclient.%s", classID, res.Object.Name)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: pkg.Files[i].Site(call.Pos())}, "HTTPDownload class %q must use httpclient.Download or FixedPublicDownload, not httpclient.%s", classID, res.Object.Name)
 						continue
 					}
 					constructions++
@@ -99,7 +99,7 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 	r.Expect(constructions, "httpclient download constructions for declared HTTPDownload classes")
 	for c, id := range downloadConsts {
 		if !constructedClasses[id] {
-			r.ReportAt(c.Pos(), c.Name(), "declared egressclass.HTTPDownload class %q has no httpclient.Download or FixedPublicDownload construction", id)
+			r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: c.Name()}, "declared egressclass.HTTPDownload class %q has no httpclient.Download or FixedPublicDownload construction", id)
 		}
 	}
 }

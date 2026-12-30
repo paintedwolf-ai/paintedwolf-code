@@ -134,7 +134,11 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(forcedGCTree, tc.overrides)), gcRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, tc.wantFile+":"+tc.wantKey)
+				col := res.Violations[0].Column
+				if col <= 0 {
+					t.Fatalf("expected non-zero column for %s:%d", tc.wantFile, tc.wantLine)
+				}
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/"+tc.wantFile, tc.wantLine, col, invariants.ID{Call: "check", Finding: "violation", Key: tc.wantFile + ":" + tc.wantKey})
 			}
 		})
 	}
@@ -168,7 +172,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/invariants/release.go",
 			wantLine: 4,
-			wantKey:  "Release",
+			wantKey:  "(*Corpus).Release",
 		},
 		"seeded write to direct onceValue field in clear method": {
 			overrides: map[string]string{
@@ -177,7 +181,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/invariants/clear.go",
 			wantLine: 5,
-			wantKey:  "Clear",
+			wantKey:  "(*onceValue).Clear",
 		},
 		"unguarded sync.Once reset in branch does not exempt write": {
 			overrides: map[string]string{
@@ -186,7 +190,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/invariants/unsafe_reset.go",
 			wantLine: 10,
-			wantKey:  "UnsafeReset",
+			wantKey:  "(*onceValue).UnsafeReset",
 		},
 		"renamed fields and distinct result type with aliased sync import": {
 			overrides: map[string]string{
@@ -195,7 +199,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/internal/cache/memo.go",
 			wantLine: 18,
-			wantKey:  "Drop",
+			wantKey:  "(*indexMemo).Drop",
 		},
 		"distinct receiver written inside another instance once.Do": {
 			overrides: map[string]string{
@@ -204,7 +208,7 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			want:     invariantstest.Violates,
 			wantFile: "test/contract/internal/cache/distinct.go",
 			wantLine: 15,
-			wantKey:  "Corrupt",
+			wantKey:  "(*indexMemo).Corrupt",
 		},
 		"legitimate caller-local release": {
 			overrides: map[string]string{
@@ -230,7 +234,11 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(onceMemoTree, tc.overrides)), memoRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, tc.wantFile+":"+tc.wantKey)
+				col := res.Violations[0].Column
+				if col <= 0 {
+					t.Fatalf("expected non-zero column for %s:%d", tc.wantFile, tc.wantLine)
+				}
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/"+tc.wantFile, tc.wantLine, col, invariants.ID{Call: "check", Finding: "violation", Key: tc.wantFile + ":" + tc.wantKey})
 			}
 		})
 	}

@@ -2,6 +2,13 @@
 
 /** Declared JSON Schema bounds of the schemas marked x-export-bounds, by schema and property. */
 export const SCHEMA_BOUNDS = {
+  UpdateBlueprintRequest: {
+    title: { minLength: 1, maxLength: 120 },
+  },
+  UpdateProviderRequest: {
+    label: { maxLength: 64 },
+    max_concurrent_requests: { minimum: 1 },
+  },
   WatchCalendarSchedule: {
     days: { minItems: 1, maxItems: 7 },
     times: { minItems: 1, maxItems: 8 },
@@ -32,6 +39,13 @@ export const SCHEMA_BOUNDS = {
     run_spend_limit_nano_usd: { minimum: 100000000, maximum: 100000000000 },
     daily_run_cap: { minimum: 1, maximum: 96 },
     time_zone: { minLength: 1 },
+  },
+  UpdateSessionRequest: {
+    title: { minLength: 1, maxLength: 80 },
+    pin_position: { minimum: 1 },
+  },
+  UpdateProjectRootRequest: {
+    label: { minLength: 1, maxLength: 64 },
   },
 } as const;
 

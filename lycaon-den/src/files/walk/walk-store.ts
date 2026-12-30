@@ -410,8 +410,8 @@ export async function refreshWalk(
       } catch (err) {
         const afterFailure = walkState(id);
         if (epochs.get(id) !== epoch || !afterFailure.active) return afterFailure;
-        const latestFailedStep = walkStepAt(afterFailure.walk, afterFailure.at);
-        if (selectionRequests.get(id) !== selectionRequest && latestFailedStep?.key !== step.key) {
+        const latestTargetStep = walkStepAt(afterFailure.walk, afterFailure.targetAt);
+        if (selectionRequests.get(id) !== selectionRequest && latestTargetStep?.key !== step.key) {
           loadedComparison = null;
         } else {
           throw err;

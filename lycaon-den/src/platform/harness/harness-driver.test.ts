@@ -46,12 +46,12 @@ function messagePage(
 function makeClient(overrides: ClientStubs = {}) {
   return stubClient({
     listSessionMessages: vi.fn().mockResolvedValue(messagePage([], 0)),
-    sendPrompt: vi.fn().mockResolvedValue({
+    sendPrompt: vi.fn(async (_sessionId: string, req: { operation_id: string }) => ({
       status: "queued" as const,
-      operation_id: "op-1",
+      operation_id: req.operation_id,
       message_id: "message-1",
       session_revision: 7,
-    }),
+    })),
     getSession: vi.fn().mockResolvedValue(idleSession),
     getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
     listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),

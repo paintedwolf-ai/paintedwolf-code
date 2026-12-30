@@ -11,7 +11,6 @@ type Record struct {
 	SourceDelivery *SourceDelivery // exact delivered native window; never execution input
 	RecordID       string          `json:"record_id,omitempty"`
 	Handle         string          // kind#ordinal, e.g. read#3
-	Origin         Origin          `json:"-"`
 	Kind           string
 	Shape          string // evidence shape id (file_region, url, …)
 	// Fidelity describes capture quality, independent of content trust.
@@ -33,10 +32,9 @@ type Record struct {
 	UntrustedContent bool        // true when this record delivered untrusted external content to the model
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
-	grepLines         map[string]map[int]string // grep kind: path → line → content
-	paths             recordPaths               // indexed paths and their identity
-	urls              recordURLs                // addresses beyond the primary URL
-	sourceRowIndex    int                       // 0-based position in source highlights/anchors array when minted
+	recordPathIndex
+	urls              recordURLs // addresses beyond the primary URL
+	sourceRowIndex    int        // 0-based position in source highlights/anchors array when minted
 	hasSourceRowIndex bool
 
 	// Gate/inspector fields — populated when GateType != "" (scan verify/security rows).
@@ -53,20 +51,16 @@ type Record struct {
 	RecordedAt     string         `json:"at,omitempty"` // RFC3339 in gate JSONL
 }
 
-// Origin names the call that made a record whose handle no message lists.
-type Origin struct {
-	// Handle is the one the call's message lists.
-	Handle string `json:",omitempty"`
-	// SessionID is set when that message is in another session.
-	SessionID string `json:",omitempty"`
-	// ProgramID is the command program that recorded this while it ran.
-	ProgramID string `json:",omitempty"`
+// recordPathIndex holds the paths and line matches used to look up this record.
+type recordPathIndex struct {
+	grepLines    map[string]map[int]string // grep kind: path → line → content
+	pathsTouched []string                  // additional normalized paths for ByPath index
+	pathTiers    map[string]string         // normalized path → trust tier at capture
+	rooted       recordPathRoots           // root identity of indexed paths beyond RootID
 }
 
-// recordPaths holds the paths a record is indexed under.
-type recordPaths struct {
-	touched []string          // additional normalized paths for ByPath index
-	tiers   map[string]string // normalized path → trust tier at capture
+// recordPathRoots is the root identity of a record's indexed paths.
+type recordPathRoots struct {
 	// owners maps a stored key to its root when that differs from RootID;
 	// absent entries share RootID and empty values mark unrooted tokens.
 	owners map[string]string

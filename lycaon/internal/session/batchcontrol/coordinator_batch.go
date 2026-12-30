@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,13 +23,6 @@ func (m *Service) Apply(ctx context.Context, sessionID string, ev batch.Event, e
 
 func (m *Service) Sequence(state surface.ImplementSessionState) int {
 	return state.BatchSeq
-}
-
-func (m *Service) VisibleUser(ctx context.Context, sessionID string, msg api.Message) {
-	if m == nil || !promptinput.VisibleIntent(msg) {
-		return
-	}
-	m.Apply(ctx, sessionID, batch.EventVisibleUserMessage, 0)
 }
 
 func (m *Service) TaskEnqueued(ctx context.Context, sessionID, agentType string) {
@@ -48,8 +40,6 @@ func (m *Service) TaskEnqueued(ctx context.Context, sessionID, agentType string)
 		m.Apply(ctx, sessionID, batch.EventWriterTaskEnqueued, seq)
 	}
 }
-
-// ReconcileCoordinatorBatchFromLedgerForTest drives batch reconcile for unit tests.
 
 // Reconcile is the single host path for batch phase and
 // overlay-integrate completion derived from the worker job ledger.

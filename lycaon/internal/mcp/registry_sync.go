@@ -100,6 +100,13 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 				registered = false
 				break
 			}
+			if prev, duplicate := toolRefs[def.Meta.Name]; duplicate {
+				err := fmt.Errorf("duplicate tool definition %q (conflicts with provider %q)", def.Meta.Name, prev.ProviderID)
+				logSyncFailure(d.entry.ID, "register_tool", err)
+				syncErrors[d.entry.ID] = SyncFailureCode(err)
+				registered = false
+				break
+			}
 			if declaration != nil {
 				finalKind := evidence.NamespaceMCPServerKind(declaration.Kind)
 				if prevShape, ok := providerKindShapes[finalKind]; ok && prevShape != declaration.Shape {

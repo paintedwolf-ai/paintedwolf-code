@@ -56,10 +56,9 @@ type Workspace interface {
 	DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error)
 }
 type WorkflowDomains struct {
-	Ambient    WorkflowAmbient
-	Blueprints WorkflowBlueprints
-	Policy     WorkflowPolicy
-	Runs       WorkflowRuns
+	Ambient WorkflowAmbient
+	Policy  WorkflowPolicy
+	Runs    WorkflowRuns
 }
 type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
@@ -70,16 +69,12 @@ type WorkflowPolicy interface {
 	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
 	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
-	AllowedAgents(ctx context.Context, sessionID string) []string
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
 type WorkflowAmbient interface {
 	ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int
 	ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int
 	ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int
-}
-type WorkflowBlueprints interface {
-	ActivePlan(ctx context.Context, sessionID string) (planID, content string, ok bool)
 }
 type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)

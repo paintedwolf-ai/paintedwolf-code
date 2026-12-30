@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,7 +15,6 @@ import (
 type Bus struct {
 	kicks    *kick.KickEngine
 	registry *Registry
-	inject   *prompts.InjectRenderer
 }
 
 // NewBus creates an inform bus.

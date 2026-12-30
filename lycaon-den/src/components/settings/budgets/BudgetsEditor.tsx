@@ -4,6 +4,7 @@ import type { LycaonClient } from "../../../api/client.ts";
 import type { SettingsLimitsPatch } from "../../../api/types.ts";
 import { createLimitsDraft } from "../../../settings/budgets/limits-model.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
+import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import {
   SPEND_CEILING_WARN_RATIO,
@@ -32,6 +33,7 @@ type Props = {
 };
 
 export function BudgetsEditor(props: Props) {
+  const isErrorVisible = useSettingsErrorVisible();
   const draftState = createLimitsDraft(() => props.settingsStore.state.limits);
   const draft = draftState.value;
   const rejected = () => props.settingsStore.state.limits?.rejected ?? [];
@@ -40,17 +42,24 @@ export function BudgetsEditor(props: Props) {
     isReady: () => draft() != null && rejected().length === 0,
     isDirty: draftState.dirty,
     save: async () => {
+      const c = props.client;
       const body = draftState.beginSave();
       props.settingsStore.actions.setError(undefined);
       try {
-        const updated = await props.client.updateLimitsSettings(body);
+        const updated = await c.updateLimitsSettings(body);
         // Acknowledging alone would briefly render the stale host value.
         draftState.acknowledge(body);
         props.settingsStore.actions.setLimits(updated);
       } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        reportSettingsWriteError({
+          setting: "Spend limits",
+          message: msg,
+          error: err,
+          isVisible: isErrorVisible,
+          cancelled: props.client !== c,
+          showInline: (m) => props.settingsStore.actions.setError(m),
+        });
       } finally {
         draftState.finishSave();
       }

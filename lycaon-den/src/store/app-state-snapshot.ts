@@ -191,6 +191,7 @@ export function flushAppState(): Promise<void> {
   flushTimer = undefined;
   firstQueuedAt = 0;
   if (flushing) return flushing;
+  retryBlocked = false;
   flushing = Promise.resolve()
     .then(() => drainPendingPatches())
     .catch((error) => {

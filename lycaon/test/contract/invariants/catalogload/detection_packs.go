@@ -119,7 +119,7 @@ var detectionPacks = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			if !rule.Supported {
-				r.ReportInput(ruleSite(r, p, rule, ""), "%s/%s is unsupported: %s", p.ID, rule.Slug, rule.UnsupportedReason)
+				r.ReportInput(ruleSite(r, p, rule, ""), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "").Key}, "%s/%s is unsupported: %s", p.ID, rule.Slug, rule.UnsupportedReason)
 			}
 		})
 	},
@@ -142,7 +142,7 @@ var detectionPacks = []invariants.Invariant{{
 						uses[key]++
 						if uses[key] > 1 {
 							node := invariants.YAML(r, name).Child(r, "detection", key)
-							r.ReportInput(snib.InputSite{File: name, Line: node.Node.Line, Key: key}, "%s: %d rules share the %s axis", pack, uses[key], key)
+							r.ReportInput(snib.InputSite{File: name, Line: node.Node.Line, Key: key}, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s: %d rules share the %s axis", pack, uses[key], key)
 						}
 					}
 				}
@@ -162,7 +162,7 @@ var detectionPacks = []invariants.Invariant{{
 			mint := detectionpack.EffectFromTags(rule.Tags).MintsCredential
 			low := rule.Level == detectionpack.LevelLow || rule.Level == detectionpack.LevelInformational
 			if mint && rule.Level != detectionpack.LevelInformational || !mint && low {
-				r.ReportInput(ruleSite(r, p, rule, "level"), "%s/%s level %s is inert for its effect", p.ID, rule.Slug, rule.Level)
+				r.ReportInput(ruleSite(r, p, rule, "level"), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "level").Key}, "%s/%s level %s is inert for its effect", p.ID, rule.Slug, rule.Level)
 			}
 		})
 	},
@@ -174,7 +174,7 @@ var detectionPacks = []invariants.Invariant{{
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			effect := detectionpack.EffectFromTags(rule.Tags)
 			if effect.Tagged && !effect.MintsCredential && effect.External == effect.Local {
-				r.ReportInput(ruleSite(r, p, rule, "tags"), "%s/%s must declare exactly one of %s and %s", p.ID, rule.Slug, detectionpack.TagEffectExternal, detectionpack.TagEffectLocal)
+				r.ReportInput(ruleSite(r, p, rule, "tags"), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "tags").Key}, "%s/%s must declare exactly one of %s and %s", p.ID, rule.Slug, detectionpack.TagEffectExternal, detectionpack.TagEffectLocal)
 			}
 		})
 	},
@@ -192,11 +192,11 @@ var detectionPacks = []invariants.Invariant{{
 			switch rule.Level {
 			case detectionpack.LevelCritical, detectionpack.LevelHigh:
 				if !effect.Unrecoverable {
-					r.ReportInput(ruleSite(r, p, rule, "level"), "%s/%s is %s but not unrecoverable", p.ID, rule.Slug, rule.Level)
+					r.ReportInput(ruleSite(r, p, rule, "level"), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "level").Key}, "%s/%s is %s but not unrecoverable", p.ID, rule.Slug, rule.Level)
 				}
 			case detectionpack.LevelMedium, detectionpack.LevelLow, detectionpack.LevelInformational:
 				if effect.Unrecoverable {
-					r.ReportInput(ruleSite(r, p, rule, "level"), "%s/%s is %s but unrecoverable; it belongs at high or critical", p.ID, rule.Slug, rule.Level)
+					r.ReportInput(ruleSite(r, p, rule, "level"), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "level").Key}, "%s/%s is %s but unrecoverable; it belongs at high or critical", p.ID, rule.Slug, rule.Level)
 				}
 			}
 		})
@@ -210,7 +210,7 @@ var detectionPacks = []invariants.Invariant{{
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			for _, img := range ruleImages(r, p.ID, rule.Slug) {
 				if contains(wrappers, img) {
-					r.ReportInput(ruleSite(r, p, rule, "detection"), "%s/%s Image lists the wrapper %s", p.ID, rule.Slug, img)
+					r.ReportInput(ruleSite(r, p, rule, "detection"), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "detection").Key}, "%s/%s Image lists the wrapper %s", p.ID, rule.Slug, img)
 				}
 			}
 		})
@@ -233,7 +233,7 @@ var detectionPacks = []invariants.Invariant{{
 				}
 				for _, m := range members {
 					if named && !contains(images, m) {
-						r.ReportInput(ruleSite(r, p, rule, "detection"), "%s/%s Image list names the %s class but not %s", p.ID, rule.Slug, canon, m)
+						r.ReportInput(ruleSite(r, p, rule, "detection"), invariants.ID{Call: "check", Finding: "violation", Key: ruleSite(r, p, rule, "detection").Key}, "%s/%s Image list names the %s class but not %s", p.ID, rule.Slug, canon, m)
 					}
 				}
 			}
@@ -254,7 +254,7 @@ var detectionPacks = []invariants.Invariant{{
 		}
 		for _, code := range codes {
 			if !present[code] {
-				r.ReportInput(snib.InputSite{File: packRoot, Key: code}, "sandbox code %s has no policy copy", code)
+				r.ReportInput(snib.InputSite{File: packRoot, Key: code}, invariants.ID{Call: "check", Finding: "violation", Key: code}, "sandbox code %s has no policy copy", code)
 			}
 		}
 	},

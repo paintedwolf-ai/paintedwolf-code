@@ -13,6 +13,8 @@ import (
 	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
+var suiteEvidence *invariants.EvidenceRecorder
+
 func TestMain(m *testing.M) {
 	gittestsetup.Enable()
 	// Production readers consult the process's active catalog. The invariants judge
@@ -23,6 +25,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	extpacks.SetActive(stock.Catalog)
+	suiteEvidence = invariants.NewEvidenceRecorder("invariants", "github.com/lycaon/lycaon/test/contract/invariants", families...)
 	code := snibtest.Run(m, families...)
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 0 {
@@ -33,6 +36,10 @@ func TestMain(m *testing.M) {
 			println("invariants:", err.Error())
 			code = 1
 		}
+	}
+	if err := suiteEvidence.WriteIfEnabled(code, true); err != nil {
+		println("invariants: write evidence:", err.Error())
+		code = 1
 	}
 	os.Exit(code)
 }
@@ -45,7 +52,31 @@ func TestInvariants(t *testing.T) {
 	corpus, err := invariants.Open()
 	contractcheck.FailErr(t, "open the repository", err)
 	t.Cleanup(func() { contractcheck.FailErr(t, "close the repository", corpus.Close()) })
-	snibtest.Check(t, corpus, families...)
+	runFamily := func(family invariants.Family) {
+		t.Run(family.Name, func(t *testing.T) {
+			if len(family.Invariants) == 0 {
+				t.Fatal("family has no rules")
+			}
+			seen := map[string]bool{}
+			for _, rule := range family.Invariants {
+				if seen[rule.Name] {
+					t.Errorf("rule %s is declared twice", rule.Name)
+					continue
+				}
+				seen[rule.Name] = true
+				t.Run(rule.Name, func(t *testing.T) {
+					res := invariants.Evaluate(corpus, snibtest.Rule(t, family, rule.Name))
+					suiteEvidence.RecordResult(family.Name, rule.Name, res)
+					if res.Failed() {
+						t.Error(res.String())
+					}
+				})
+			}
+		})
+	}
+	for _, family := range families {
+		runFamily(family)
+	}
 	if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 		t.Errorf("the Go tree loaded more than once: %d parses, %d type-checks", stats.GoParses, stats.TypeChecks)
 	}

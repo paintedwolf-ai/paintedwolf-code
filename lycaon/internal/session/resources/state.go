@@ -9,7 +9,7 @@ import (
 type Forgetter interface{ Forget(string) }
 type ContextForgetter interface{ Forget(context.Context, string) }
 type Capture interface{ Reset(string) }
-type Streams interface{ Finish(context.Context, string) }
+type Streams interface{ Finish(sessionID string) }
 type Batch interface{ BeginTurn(string) }
 type History interface{ ForgetSessionState(string) }
 
@@ -34,7 +34,7 @@ func (s *TurnState) Forget(ctx context.Context, id string) {
 		s.Capture.Reset(id)
 	}
 	if s.Streams != nil {
-		s.Streams.Finish(ctx, id)
+		s.Streams.Finish(id)
 	}
 	if s.ProgressClosure != nil {
 		s.ProgressClosure.Forget(id)

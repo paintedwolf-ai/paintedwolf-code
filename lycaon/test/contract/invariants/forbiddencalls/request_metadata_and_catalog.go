@@ -54,13 +54,13 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 						foundOwner = true
 						return true
 					}
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "direct modelinfo.StoreCatalogSnapshot call in production (%s); publish through providerprofile.PublishCatalogSnapshot", f.Rel)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "direct modelinfo.StoreCatalogSnapshot call in production (%s); publish through providerprofile.PublishCatalogSnapshot", f.Rel)
 					return true
 				})
 			}
 		}
 		if !foundOwner {
-			r.ReportAt(r.FuncDecl("internal/llm/providerprofile", "PublishCatalogSnapshot").Pos(), "PublishCatalogSnapshot", "providerprofile.PublishCatalogSnapshot did not call modelinfo.StoreCatalogSnapshot")
+			r.ReportAt(r.FuncDecl("internal/llm/providerprofile", "PublishCatalogSnapshot").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "PublishCatalogSnapshot"}, "providerprofile.PublishCatalogSnapshot did not call modelinfo.StoreCatalogSnapshot")
 		}
 	},
 }, {
@@ -74,9 +74,9 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 		invariants.Func("internal/llm/modelinfo", "StoreCatalogSnapshot"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/llm/discovery/ollama_thinking_test.go", Reason: "providerprofile imports discovery (import cycle with providerprofiletest); captures and restores exact prior modelinfo snapshot"},
-		{Key: "internal/llm/modelinfo/model_match_test.go", Reason: "package-internal unit test for modelinfo.StoreCatalogSnapshot (cannot import providerprofiletest); captures and restores exact prior snapshot"},
-		{Key: "internal/llm/providerprofile/prompt_cache_test.go", Reason: "package-internal unit test for providerprofile.PublishCatalogRules (cannot import providerprofiletest); captures and restores exact prior snapshot"},
+		{Call: "check", Finding: "violation", Key: "internal/llm/discovery/ollama_thinking_test.go", Reason: "providerprofile imports discovery (import cycle with providerprofiletest); captures and restores exact prior modelinfo snapshot"},
+		{Call: "check", Finding: "violation", Key: "internal/llm/modelinfo/model_match_test.go", Reason: "package-internal unit test for modelinfo.StoreCatalogSnapshot (cannot import providerprofiletest); captures and restores exact prior snapshot"},
+		{Call: "check", Finding: "violation", Key: "internal/llm/providerprofile/prompt_cache_test.go", Reason: "package-internal unit test for providerprofile.PublishCatalogRules (cannot import providerprofiletest); captures and restores exact prior snapshot"},
 	},
 	Check: func(r *invariants.Run) {
 		files := r.GoFiles(invariants.Tests, testDirs...)
@@ -86,7 +86,7 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Rel, "direct %s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "direct %s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", ref.Object)
 			}, invariants.Identity{Pkg: providerprofilePkgPath, Name: "PublishCatalogRules"},
 				invariants.Identity{Pkg: providerprofilePkgPath, Name: "PublishCatalogSnapshot"},
 				invariants.Identity{Pkg: modelinfoPkgPath, Name: "StoreCatalogSnapshot"})

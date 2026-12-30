@@ -1,7 +1,35 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - reason
+    - lock_file
+    - process_id
 title: Could not commit changes
 message: >-
+  {% if reason == "index_locked" -%}
+  Another Git program is changing this repository, or one that ended left its lock behind: {{ lock_file }}
+  {%- elif reason == "commit_unfinished" -%}
+  A commit begun before the app was closed is not finished. Git still runs as process {{ process_id }} and may be waiting for your signing key.
+  {%- else -%}
   Git could not create the commit. Check the changed files, commit message, Git identity, and any repository hooks.
+  {%- endif %}
 suggested_action: >-
+  {% if reason == "index_locked" -%}
+  Wait for the other Git program. If none is running, delete that file, then commit again.
+  {%- elif reason == "commit_unfinished" -%}
+  Answer the request for your signing key, or end process {{ process_id }} if there is none. Then commit again.
+  {%- else -%}
   Resolve the repository issue, then retry the commit.
+  {%- endif %}
+scenarios:
+  - id: index_locked
+    vars:
+      reason: index_locked
+      lock_file: /work/project/.git/index.lock
+  - id: commit_unfinished
+    vars:
+      reason: commit_unfinished
+      process_id: 4711
+  - id: other
+    vars: {}
