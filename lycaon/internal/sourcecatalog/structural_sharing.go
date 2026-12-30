@@ -106,7 +106,7 @@ func (p walkPolicy) followsRootPolicy() bool {
 	return !p.includeDependencies && len(p.selectedPaths) == 0 && (p.base == "" || p.base == ".")
 }
 
-func (c *sharedStructureCoordinator) shareKey(ctx context.Context, s *indexStore) (string, walkPolicy, bool) {
+func (s *indexStore) structureShareKey(ctx context.Context) (string, walkPolicy, bool) {
 	if s == nil || s.stores == nil || s.root.OnDemand || s.root.DirectoryIdentity != "" || s.root.Only != "" {
 		return "", walkPolicy{}, false
 	}
@@ -140,16 +140,6 @@ func (c *TreeStores) peerIndexStores(exclude *indexStore) []*indexStore {
 	return peers
 }
 
-func (s *indexStore) cloneShareableCompleted(id int64) (*structuralGeneration, uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.pins.drained || s.navigation.Retired() || s.completed == nil || !s.completed.complete ||
-		s.inventory.full || len(s.inventory.dirty) != 0 || len(s.invalidation.paths) != 0 || len(s.invalidation.parents) != 0 {
-		return nil, 0
-	}
-	return cloneStructuralGeneration(s.completed, id), s.invalidation.full
-}
-
 func (s *indexStore) restorePeerStructure(ctx context.Context) bool {
 	s.mu.Lock()
 	s.initializeStructureLocked()
@@ -159,24 +149,32 @@ func (s *indexStore) restorePeerStructure(ctx context.Context) bool {
 	if !empty || !repochange.DirWatched(s.root.Path, ".") {
 		return false
 	}
-	adopted, err := s.stores.sharedStructure.adoptPeerCompleted(ctx, s, expected)
+	adopted, err := s.adoptPeerCompletedStructure(ctx, expected)
 	return err == nil && adopted
 }
 
-func (c *sharedStructureCoordinator) adoptPeerCompleted(ctx context.Context, s *indexStore, expected int64) (bool, error) {
+func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected int64) (bool, error) {
 	if !repochange.DirWatched(s.root.Path, ".") {
 		return false, nil
 	}
-	key, policy, ok := c.shareKey(ctx, s)
+	key, policy, ok := s.structureShareKey(ctx)
 	if !ok {
 		return false, nil
 	}
 	for _, peer := range s.stores.peerIndexStores(s) {
-		peerKey, _, peerOK := c.shareKey(ctx, peer)
+		peerKey, _, peerOK := peer.structureShareKey(ctx)
 		if !peerOK || peerKey != key {
 			continue
 		}
-		candidate, peerFullMark := peer.cloneShareableCompleted(expected + 1)
+		peer.mu.Lock()
+		var candidate *structuralGeneration
+		var peerFullMark uint64
+		if !peer.pins.drained && !peer.navigation.Retired() && peer.completed != nil && peer.completed.complete &&
+			!peer.inventory.full && len(peer.inventory.dirty) == 0 && len(peer.invalidation.paths) == 0 && len(peer.invalidation.parents) == 0 {
+			candidate = cloneStructuralGeneration(peer.completed, expected+1)
+			peerFullMark = peer.invalidation.full
+		}
+		peer.mu.Unlock()
 		if candidate == nil {
 			continue
 		}
@@ -184,8 +182,8 @@ func (c *sharedStructureCoordinator) adoptPeerCompleted(ctx context.Context, s *
 		currentEpoch := repochange.CurrentEpoch(s.root.Path)
 		epochVerified := rootDir.observation.Epoch == currentEpoch || (currentEpoch != (repochange.Epoch{}) && candidate.verifiedEpoch == currentEpoch)
 		if err != nil || !found || !rootDir.observation.Complete || rootDir.observation.Failure != "" ||
-			rootDir.observation.Invalidation < peerFullMark || !repochange.DirWatched(s.root.Path, ".") ||
-			(!epochVerified && !c.reverifyPeer(ctx, s, candidate)) {
+			rootDir.observation.Invalidation < peerFullMark || !epochVerified ||
+			!repochange.DirWatched(s.root.Path, ".") {
 			candidate.close()
 			continue
 		}
@@ -199,23 +197,6 @@ func (c *sharedStructureCoordinator) adoptPeerCompleted(ctx context.Context, s *
 		}
 	}
 	return false, nil
-}
-
-// reverifyPeer vouches for a peer head observed before the current epoch as
-// restoreStructure vouches for a checkpoint: every directory stamp must still
-// hold. The epoch is read before the stats, so an advance during them leaves
-// the head verified only at the earlier epoch.
-func (c *sharedStructureCoordinator) reverifyPeer(ctx context.Context, dst *indexStore, candidate *structuralGeneration) bool {
-	verifyEpoch := repochange.CurrentEpoch(dst.root.Path)
-	if verifyEpoch == (repochange.Epoch{}) {
-		return false
-	}
-	stale, err := dst.verifyStructuralStamps(ctx, candidate)
-	if err != nil || len(stale) != 0 || !repochange.DirWatched(dst.root.Path, ".") {
-		return false
-	}
-	candidate.verifiedEpoch = verifyEpoch
-	return true
 }
 
 func (s *indexStore) installAdoptedStructure(ctx context.Context, next *structuralGeneration, expected int64, baselineMark uint64, policy walkPolicy) (bool, error) {

@@ -204,18 +204,14 @@ func loadStructuralCheckpoint(ctx context.Context, store *indexStore, completeOn
 			return nil, err
 		}
 		observed := header.RootObservation
-		if !observed.Complete || observed.Failure != "" || !observed.Stamp.Known {
+		if !observed.Complete || observed.Failure != "" || !observed.Stamp.known() {
 			return nil, errObservationChanged
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
 	}
-	generation, err := readStructuralCheckpoint(ctx, bufio.NewReader(file), store)
-	if err != nil {
-		return nil, err
-	}
-	return generation, nil
+	return readStructuralCheckpoint(ctx, bufio.NewReader(file), store)
 }
 
 func readStructuralCheckpoint(ctx context.Context, reader io.Reader, store *indexStore) (*structuralGeneration, error) {

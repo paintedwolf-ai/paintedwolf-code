@@ -28,11 +28,9 @@ type DirectoryObservation struct {
 	Complete              bool
 	Observed              time.Time
 	Epoch                 repochange.Epoch
-	// Stamp is the directory as it was when its listing began.
-	Stamp fspath.FileObservation
-	// Settled means that any change since the listing began must have moved
-	// Stamp, so a directory that still carries it still has these entries.
-	Settled bool
+	// Stamp is the directory's own times when its listing began. A restored
+	// checkpoint trusts a listing only while the directory still carries it.
+	Stamp   DirectoryStamp
 	Failure string
 }
 type DirectoryRead struct {
@@ -246,21 +244,9 @@ type observationDirectory struct {
 	entries       *directoryKindReader
 	resolved      string
 	privateFilter *repochange.PrivateDirectoryFilter
-	// stamp and settled are taken before the first entry is read, so any change
-	// during the listing leaves the recorded stamp behind.
-	stamp   fspath.FileObservation
-	settled bool
-}
-
-// listingStamp describes an open directory whose entries are read next.
-func listingStamp(directory *os.File) (stamp fspath.FileObservation, settled bool, err error) {
-	floor := fspath.FolderChangeFloor(directory)
-	info, err := directory.Stat()
-	if err != nil {
-		return fspath.FileObservation{}, false, err
-	}
-	stamp = fspath.ObserveFile(info)
-	return stamp, floor.Settles(stamp), nil
+	// stamp is taken before the first entry is read, so any change during the
+	// listing leaves the recorded stamp behind.
+	stamp DirectoryStamp
 }
 
 func (d *observationDirectory) close() {
@@ -282,7 +268,7 @@ func openConfinedDirectory(root *os.Root, dir string) (*observationDirectory, er
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	stamp, settled, err := listingStamp(file)
+	info, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -294,8 +280,7 @@ func openConfinedDirectory(root *os.Root, dir string) (*observationDirectory, er
 		entries:       entries,
 		resolved:      resolved,
 		privateFilter: repochange.NewPrivateDirectoryFilter(filepath.Join(root.Name(), filepath.FromSlash(resolved))),
-		stamp:         stamp,
-		settled:       settled,
+		stamp:         directoryStampOf(info),
 	}, nil
 }
 

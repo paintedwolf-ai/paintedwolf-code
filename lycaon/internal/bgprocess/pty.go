@@ -162,7 +162,21 @@ func (r *Terminal) startPTY(
 		return "", err
 	}
 
-	session, err := r.launchPTY(ctx, runCtx, req, size, projectDir)
+	if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
+		cancel()
+		return "", r.jobs.failStart(proc, err)
+	}
+	stage := req.Stages[0]
+	session, err := lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
+		Dir:            projectDir,
+		NoTimeout:      true,
+		InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
+		PathExtra:      req.PathExtra,
+		ServiceEnv:     req.ServiceEnv,
+		Launch:         req.Launch,
+		WinSize:        size,
+		MaxOutputBytes: r.ringBufferBytes,
+	})
 	if err != nil {
 		cancel()
 		return "", r.jobs.failStart(proc, err)
@@ -192,59 +206,6 @@ func (r *Terminal) startPTY(
 	go r.pumpPTY(detached, proc)
 	go r.waitPTY(detached, proc)
 	return handle, nil
-}
-
-// launchPTY admits the start and opens the terminal for the request's single subprocess stage.
-func (r *Terminal) launchPTY(
-	ctx, runCtx context.Context,
-	req hostcmd.Request,
-	size lycexec.WinSize,
-	projectDir string,
-) (lycexec.PTY, error) {
-	if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
-		return nil, err
-	}
-	stage := req.Stages[0]
-	return lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
-		Dir:            projectDir,
-		NoTimeout:      true,
-		InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
-		PathExtra:      req.PathExtra,
-		ServiceEnv:     req.ServiceEnv,
-		Launch:         req.Launch,
-		WinSize:        size,
-		MaxOutputBytes: r.ringBufferBytes,
-	})
-}
-
-// ResizePTY resizes a live terminal and its VT screen emulator.
-func (r *Terminal) ResizePTY(sessionID, handle string, size lycexec.WinSize) error {
-	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil {
-		return err
-	}
-	r.jobs.mu.Lock()
-	running := proc.running
-	pty := proc.pty
-	screen := proc.screen
-	kind := proc.kind
-	r.jobs.mu.Unlock()
-	if kind != processKindPTY || pty == nil {
-		return fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
-	}
-	if !running {
-		return ErrProcessNotRunning
-	}
-	if size.Cols == 0 {
-		size.Cols = lycexec.DefaultPTYCols
-	}
-	if size.Rows == 0 {
-		size.Rows = lycexec.DefaultPTYRows
-	}
-	if screen != nil {
-		screen.Resize(int(size.Cols), int(size.Rows))
-	}
-	return pty.Resize(size)
 }
 
 // PTYReport returns the terminal's spawn report.

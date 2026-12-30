@@ -225,9 +225,6 @@ type Directories struct {
 	navigationObservers navigationObservers
 	metrics             structuralMetrics
 	onScanDirectory     func(rootPath, dir string)
-	// onInventoryWake runs after an inventory pass is admitted and before it starts.
-	onInventoryWake func(rootPath string)
-	onVerifyStamp   func(rootPath, dir string)
 }
 
 type navigationObservers struct {

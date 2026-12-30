@@ -204,9 +204,6 @@ func (s *indexStore) installPreparedStructure(ctx context.Context, next *structu
 		next.close()
 		return false, err
 	}
-	// Recheck after collection so an in-flight directory listing cannot
-	// become fresh across a registration gap.
-	s.pollWatchLocked()
 	// Newer invalidations remain queued; this generation records what was read.
 	releases := s.installStructureLocked(next)
 	s.mu.Unlock()
@@ -506,7 +503,7 @@ func (s *indexStore) buildStructure(ctx context.Context, dirty map[string]struct
 	if full {
 		base = nil
 		dirty = map[string]struct{}{".": {}}
-		handled, flight, shareErr := s.stores.sharedStructure.prepareFullBuild(ctx, s, expected)
+		handled, flight, shareErr := s.prepareSharedFullBuild(ctx, expected)
 		if handled {
 			return shareErr
 		}

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -665,7 +664,7 @@ func verifyGenerationConsistency(
 	s *indexStore,
 	pinnedStatus TreeStatus,
 	beforeEpoch repochange.Epoch,
-	dirStamps map[string]fspath.FileObservation,
+	dirStamps map[string]DirectoryStamp,
 ) bool {
 	if ctx.Err() != nil {
 		return false
@@ -698,15 +697,15 @@ func verifyGenerationConsistency(
 		if ctx.Err() != nil {
 			return false
 		}
-		if !beforeStamp.Known {
+		if !beforeStamp.known() {
 			return false
 		}
 		info, statErr := osRoot.Lstat(filepath.FromSlash(dir))
 		if statErr != nil {
 			return false
 		}
-		afterStamp := fspath.ObserveFile(info)
-		if !afterStamp.Known || afterStamp != beforeStamp {
+		afterStamp := directoryStampOf(info)
+		if !afterStamp.known() || afterStamp != beforeStamp {
 			return false
 		}
 	}

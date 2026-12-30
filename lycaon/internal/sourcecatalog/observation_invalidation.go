@@ -174,18 +174,12 @@ func (s *indexStore) observationMarkLocked(dir string) uint64 {
 }
 
 func (s *indexStore) observationFresh(observation DirectoryObservation) bool {
-	if !observation.Complete || observation.Failure != "" {
+	if !observation.Complete || observation.Failure != "" || observation.Invalidation < s.observationMark(observation.Path) {
 		return false
 	}
 	epoch := repochange.CurrentEpoch(s.root.Path)
 	if epoch.BootID != observation.Epoch.BootID {
 		return false
 	}
-	// A parent registration cannot certify a directory sampled on a separate stream.
-	if s.root.watchRoot() != s.root.Path || !repochange.DirWatched(s.root.Path, observation.Path) {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.pollWatchLocked() && s.lastWatch.Watching && observation.Invalidation >= s.observationMarkLocked(observation.Path)
+	return repochange.DirWatched(s.root.Path, observation.Path)
 }

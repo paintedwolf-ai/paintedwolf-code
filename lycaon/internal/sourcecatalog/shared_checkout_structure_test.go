@@ -13,18 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// watchCatalogRoot opens dir's watch and returns its delivery recorder.
-// Fixture writes begun from it are delivered before Await returns, so no late
-// watcher event moves the root's epoch under work the test counts.
-func watchCatalogRoot(t *testing.T, dir string) *repochangetest.Deliveries {
+func watchCatalogRoot(t *testing.T, dir string) {
 	t.Helper()
-	deliveries := repochangetest.RecordDeliveries(t, dir)
 	repochangetest.Watch(t, dir)
 	testutil.WaitFor(t, "catalog root watched", func() bool {
 		return repochange.DirWatched(dir, ".")
 	})
-	repochangetest.SettleWatch(t, dir)
-	return deliveries
 }
 
 func TestSharedCheckoutStructureCoalescesPreservesLanesAndReusesHeads(t *testing.T) {
@@ -33,13 +27,11 @@ func TestSharedCheckoutStructureCoalescesPreservesLanesAndReusesHeads(t *testing
 
 	second := Root{ID: "second-registration", Path: first.Path}
 	third := Root{ID: "third-registration", Path: first.Path}
-	deliveries := watchCatalogRoot(t, first.Path)
-	setup := deliveries.Begin()
-	setup.Write(t, ".gitignore", []byte("output/\n"))
+	writeIndexFile(t, first.Path, ".gitignore", "output/\n")
 	for _, dir := range []string{"src", "src/deep", "output", "output/nested"} {
-		setup.Write(t, dir+"/file.txt", []byte("content"))
+		writeIndexFile(t, first.Path, dir+"/file.txt", "content")
 	}
-	setup.Await(t)
+	watchCatalogRoot(t, first.Path)
 
 	dirs := []string{".", "src", "src/deep", "output", "output/nested"}
 	var statesA, statesB laneStates
@@ -162,9 +154,7 @@ func TestSharedCheckoutStructureCoalescesPreservesLanesAndReusesHeads(t *testing
 
 	// Genuine invalidation still advances all affected project views.
 	_ = storeB
-	added := deliveries.Begin()
-	added.Write(t, "src/added.txt", []byte("fresh"))
-	added.Await(t)
+	writeIndexFile(t, first.Path, "src/added.txt", "fresh")
 	c.InvalidateRoot(first.Path, "src/added.txt")
 	for _, v := range []struct {
 		project string
@@ -186,11 +176,10 @@ func TestStructureDeltaDuringInitialCaptureReconcilesBeforeReadyAndPolicyIsolati
 	c, root := indexFixture(t)
 	c.SetScopes(testScopes{plane: sourcescope.Plane{DeferIgnored: true}})
 
-	setup := watchCatalogRoot(t, root.Path).Begin()
-	setup.Write(t, ".gitignore", []byte("output/\n"))
-	setup.Write(t, "src/initial.txt", []byte("v1"))
-	setup.Write(t, "output/heavy.txt", []byte("v1"))
-	setup.Await(t)
+	writeIndexFile(t, root.Path, ".gitignore", "output/\n")
+	writeIndexFile(t, root.Path, "src/initial.txt", "v1")
+	writeIndexFile(t, root.Path, "output/heavy.txt", "v1")
+	watchCatalogRoot(t, root.Path)
 
 	hitCollapsed := make(chan struct{})
 	releaseCollapsed := make(chan struct{})

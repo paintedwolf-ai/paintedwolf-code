@@ -206,7 +206,7 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 	if options.onDirectoryScanned != nil {
 		options.onDirectoryScanned(dir)
 	}
-	observation.Stamp, observation.Settled = directory.stamp, directory.settled
+	observation.Stamp = directory.stamp
 	reader := directoryBatch{file: directory.entries}
 	cachedDirectory := false
 	for {
@@ -293,7 +293,7 @@ func openStructuralScanDirectoryUnadmitted(root *os.Root, dir string, cache *str
 			return nil, err
 		}
 	}
-	stamp, settled, err := listingStamp(file)
+	info, err := file.Stat()
 	if err != nil {
 		if entries.file != file {
 			_ = entries.file.Close()
@@ -307,8 +307,7 @@ func openStructuralScanDirectoryUnadmitted(root *os.Root, dir string, cache *str
 		entries:       entries,
 		resolved:      resolved,
 		privateFilter: repochange.NewPrivateDirectoryFilter(filepath.Join(root.Name(), filepath.FromSlash(resolved))),
-		stamp:         stamp,
-		settled:       settled,
+		stamp:         directoryStampOf(info),
 	}, nil
 }
 

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -75,7 +74,7 @@ func (w *indexWalk) visitDir(ctx context.Context, dir string) error {
 	if handled || err != nil {
 		return err
 	}
-	preStamp := fspath.ObserveFile(preInfo)
+	preStamp := directoryStampOf(preInfo)
 	if err := w.begin(ctx); err != nil {
 		return err
 	}
@@ -108,8 +107,8 @@ func (w *indexWalk) visitDir(ctx context.Context, dir string) error {
 	if handled || err != nil {
 		return err
 	}
-	postStamp := fspath.ObserveFile(info)
-	if dir != "." && observation.Stamp.Known && (observation.Stamp != postStamp || observation.Stamp != preStamp) {
+	postStamp := directoryStampOf(info)
+	if dir != "." && observation.Stamp.known() && (observation.Stamp != postStamp || observation.Stamp != preStamp) {
 		// Cached or concurrently observed directory stamp does not match the admitted
 		// lexical directory on disk (e.g. concurrent alias/replacement); invalidate and re-observe once.
 		w.store.mu.Lock()
@@ -123,7 +122,7 @@ func (w *indexWalk) visitDir(ctx context.Context, dir string) error {
 		if handled || err != nil {
 			return err
 		}
-		if observation.Stamp.Known && observation.Stamp != fspath.ObserveFile(info) {
+		if observation.Stamp.known() && observation.Stamp != directoryStampOf(info) {
 			return w.faultDir(ctx, dir, os.ErrInvalid)
 		}
 	}

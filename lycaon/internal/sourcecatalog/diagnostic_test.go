@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -1022,7 +1021,7 @@ func TestDiagnosticFailedOpenCountsAgainstMaxDirsAndMissingStampSuppressesAssert
 		pinned := store.status
 		pinned.Instance = store.instance
 		store.mu.Unlock()
-		if verifyGenerationConsistency(t.Context(), store, pinned, repochange.CurrentEpoch(root.Path), map[string]fspath.FileObservation{"src": {}}) {
+		if verifyGenerationConsistency(t.Context(), store, pinned, repochange.CurrentEpoch(root.Path), map[string]DirectoryStamp{"src": {}}) {
 			t.Fatal("verifyGenerationConsistency must reject an unknown/uncaptured directory stamp")
 		}
 	})

@@ -136,12 +136,7 @@ func (c *Catalog) SetScopes(scopes ScopeProvider) func(context.Context) error {
 	}
 }
 
-// New returns a catalog that keeps its generations in the engine's cache folder.
-func New() *Catalog { return NewIn("") }
-
-// NewIn returns a catalog that keeps its generations in dir; an empty dir is the
-// engine's cache folder.
-func NewIn(dir string) *Catalog {
+func New() *Catalog {
 	catalog := &Catalog{
 		records:     make(map[string]*record),
 		rootLimit:   defaultRootRecordLimit,
@@ -150,7 +145,7 @@ func NewIn(dir string) *Catalog {
 		now:         time.Now, build: buildSnapshot,
 		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
 	}
-	catalog.Trees = &TreeStores{treeDir: dir, broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
+	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
 	return catalog
@@ -270,7 +265,8 @@ const declarationStoreDirName = "declarations-v1"
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
-	return declindex.FormatRevisionKey(info, declindex.FileStampOf(info))
+	stamp := directoryStampOf(info)
+	return declindex.FormatRevisionKey(info, declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed})
 }
 
 // DeclarationQuery selects declarations from a root's declaration inventory.
@@ -324,7 +320,10 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 				}, c.volumesBelow(rootPath), rootPath)
 			},
-			YieldBackground: yieldProactiveBatch,
+			StampOf: func(info os.FileInfo) declindex.FileStamp {
+				stamp := directoryStampOf(info)
+				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
+			},
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false
@@ -426,15 +425,6 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
 	return out, nil
-}
-
-// Foreground marks one user-visible query until release, so background
-// declaration warming starts no batch beyond the broker's proactive share.
-func (c *TreeStores) Foreground() func() {
-	if c == nil || c.broker == nil {
-		return func() {}
-	}
-	return c.broker.Foreground(backgroundwork.ResourceCPU)
 }
 
 // WarmDeclarations starts or coalesces a lazy background declaration scan for
@@ -576,11 +566,11 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
-	c.declManager().Invalidate(func(storeRootPath string) bool {
-		_, affected := treeChangesForRoot(rootPath, storeRootPath, paths)
-		return affected
+	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
+		return treeChangesForRoot(rootPath, storeRootPath, paths)
 	})
 }
+
 func (c *TreeStores) drainDeclarations(ctx context.Context) error {
 	return c.declManager().Drain(ctx)
 }

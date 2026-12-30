@@ -67,38 +67,42 @@ func (a *arrivals) gate(ctx context.Context, key string) (func(), error) {
 	return func() { close(done) }, nil
 }
 
+func (d *arrivalDispatch) Files() FrameFiles {
+	return d.inner.Files()
+}
+
 func (d *arrivalDispatch) Fork(ctx context.Context) (Dispatch, func(), error) {
 	inner, release, err := d.inner.Fork(ctx)
 	return &arrivalDispatch{inner: inner, run: d.run}, release, err
 }
 
-func (d *arrivalDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *arrivalDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	finish, err := d.run.gate(ctx, strings.Join(request.Argv.Values(), " "))
 	defer finish()
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+		return CallOutcome{Producer: toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}}, err
 	}
 	return d.inner.Invoke(ctx, request, streams)
 }
 
-func (d *arrivalDispatch) Launch(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *arrivalDispatch) Launch(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	argv := request.Argv.Values()
 	key := strings.Join(argv, " ")
 	finish, err := d.run.gate(ctx, key)
 	defer finish()
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+		return CallOutcome{Producer: toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}}, err
 	}
 	if len(argv) == 2 && argv[0] == "refuse" {
 		d.run.mu.Lock()
 		d.run.dispatched[key] = request.Invocation.Identity.ExecutionID
 		d.run.mu.Unlock()
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: arrivalRefusals[argv[1]], EffectCertainty: toolcontract.EffectNone}, &codedError{arrivalRefusals[argv[1]]}
+		return CallOutcome{Producer: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: arrivalRefusals[argv[1]], EffectCertainty: toolcontract.EffectNone}}, &codedError{arrivalRefusals[argv[1]]}
 	}
 	return d.inner.Launch(ctx, request, streams)
 }
 
-func (d *arrivalDispatch) InvokeEvaluator(ctx context.Context, request OperationRequest, streams Streams, body func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d *arrivalDispatch) InvokeEvaluator(ctx context.Context, request OperationRequest, streams Streams, body func(context.Context, Streams) (toolcontract.ProducerResult, error)) (CallOutcome, error) {
 	return d.inner.InvokeEvaluator(ctx, request, streams, body)
 }
 
