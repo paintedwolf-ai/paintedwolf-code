@@ -99,6 +99,7 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 	testutil.FailErr(t, "publisher", err)
 	snapshot := PrivateGitSnapshot{Roots: map[string]RootGitRefs{
 		"second": {HeadRef: "refs/heads/feature", Refs: map[string]string{"refs/heads/feature": secondOID}},
+		"unused": {HeadRef: "refs/heads/initial"},
 		"plain":  {Refs: map[string]string{"refs/heads/feature": plainOID}},
 	}}
 	_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "checkpoint", Trigger: TriggerWorkerCompletion, PrivateGit: snapshot})
