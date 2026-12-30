@@ -318,7 +318,8 @@ func (p *outcomeDeliveryProbe) Terminal(context.Context, string, string) {
 	p.terminal.Add(1)
 }
 
-func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {}
+func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (p *outcomeDeliveryProbe) ShouldNudge(context.Context, string, string, string) bool {
 	return true
@@ -418,7 +419,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			poller := &LocalWorkerPoller{Queue: q, Tasks: q.reads, Outcomes: bridge}
 
 			// First attempt fails on task read: no card, no proof, no wake, outcome stays pending.
-			err := poller.deliverOutcome(ctx, task)
+			err := poller.Outcomes.deliver(ctx, task)
 			if !errors.Is(err, readErr) {
 				t.Fatalf("first deliverOutcome err = %v, want %v", err, readErr)
 			}
@@ -433,7 +434,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			}
 
 			// Second attempt succeeds: one card, one proof, expected wake count, and outcome acknowledged.
-			if err := poller.deliverOutcome(ctx, task); err != nil {
+			if err := poller.Outcomes.deliver(ctx, task); err != nil {
 				t.Fatalf("second deliverOutcome err = %v", err)
 			}
 			wantWakes := int32(1)

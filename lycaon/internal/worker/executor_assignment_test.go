@@ -862,7 +862,7 @@ func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
 
 func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	return &workerops.Service{
-		Reader: workerops.Reader{Records: f.records, Jobs: f.q.reads},
+		Reader:           workerops.Reader{Records: f.records, Jobs: f.q.reads},
 		ResumeReadyWaits: f.q.ResumeReadyWaits,
 	}
 }
