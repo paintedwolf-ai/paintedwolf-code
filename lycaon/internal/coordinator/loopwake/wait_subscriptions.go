@@ -197,7 +197,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						return true, true
 					}
 				}
-				interrupted, err := l.interruptParkedProgramResult(ctx, sessionID, true)
+				interrupted, err := l.interruptParkedProgramResult(ctx, sessionID, true, true)
 				if err != nil {
 					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 					return true, true

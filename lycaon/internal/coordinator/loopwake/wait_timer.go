@@ -128,7 +128,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		if hadLease {
 			l.publishWaitLease(wakeCtx, expired)
 		}
-		shouldWake, settleErr := l.settleExpiredTimer(wakeCtx, sessionID, armedLeaseID, leaseLookupFailed)
+		shouldWake, settleErr := l.settleExpiredTimer(wakeCtx, sessionID, armedLeaseID, leaseLookupFailed, until)
 		if settleErr != nil {
 			if l.Nudges != nil {
 				pending := pendingLoopWake{
@@ -155,7 +155,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 	})
 }
 
-func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID string, leaseLookupFailed bool) (bool, error) {
+func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID string, leaseLookupFailed bool, timerUntil time.Time) (bool, error) {
 	armedLeaseID = strings.TrimSpace(armedLeaseID)
 	store := l.Subscriptions.durableWaitStore()
 	if armedLeaseID == "" {
@@ -169,13 +169,16 @@ func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID 
 		if !active {
 			return true, nil
 		}
+		if timerUntil.IsZero() || !lease.Deadline.Equal(timerUntil) {
+			return false, nil
+		}
 		armedLeaseID = strings.TrimSpace(lease.ID)
 		if armedLeaseID == "" {
 			return true, nil
 		}
 	}
 	// Only interrupt a parked program or settle a durable lease owned by this timer.
-	interrupted, intErr := l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, armedLeaseID, true)
+	interrupted, intErr := l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, armedLeaseID, true, true)
 	if intErr != nil {
 		return false, intErr
 	}
