@@ -455,9 +455,8 @@ func TestWorkerDigestsUseScanToolScope(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, f.store, "run", "parent", f.proj.ID)
 	testutil.FailErr(t, "insert pending scan of withheld path", f.sqlStore.Runs.Insert(ctx, api.CodeScan{
 		ID: "hidden-path", CanonicalPath: f.canonA, ScannerID: "opengrep",
-		TargetKind: api.ScanTargetPaths, TargetPaths: []string{".paintedwolf/recovery/leak.go"},
 		Categories: []api.ScanCategory{api.ScanCategorySAST}, Status: api.CodeScanStatusPending, CreatedAt: f.t0.Add(time.Minute),
-	}, nil, ""))
+	}, []string{".paintedwolf/recovery/leak.go"}, ""))
 	for _, id := range []string{"scan-a", "scan-b", "scan-foreign", "hidden-path"} {
 		testutil.FailErr(t, "bind "+id, f.sqlStore.Runs.BindWorkflowRun(ctx, id, "run"))
 	}

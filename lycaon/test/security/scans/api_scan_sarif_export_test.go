@@ -8,7 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/security"
@@ -55,18 +55,26 @@ func TestAPIScanSARIFExportHappyPath(t *testing.T) {
 func TestAPIScanSARIFExportRejectsIncomplete(t *testing.T) {
 	for _, terminal := range []wire.CodeScanStatus{wire.CodeScanStatusComplete, wire.CodeScanStatusFailed} {
 		t.Run(string(terminal), func(t *testing.T) {
-			reg := &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{CategoryList: []wire.ScanCategory{wire.ScanCategorySecret}}}
-			h := wiring.BuildForTest(t, wiring.WithScanRegistry(reg))
-			created := security.EnqueueCodeScan(t, h.Server, security.ScanFixtureDir(t), []wire.ScanCategory{wire.ScanCategorySecret})
+			// Drive the durable claim directly so the runner cannot settle the scan between requests.
+			h := wiring.BuildForTest(t)
+			root, err := scan.CanonicalPath(t.TempDir())
+			testutil.FailErr(t, "resolve project folder", err)
+			const projectID = testdbseed.DefaultProjectID
+			testdbseed.InsertProjectRoot(t, h.DB, projectID, root)
 			store := scan.NewSQLStore(h.DB)
+			const scanID = "68a57d11-15e5-441e-90c2-99d76dde26bb"
+			testutil.FailErr(t, "enqueue scan", store.Runs.Insert(t.Context(), wire.CodeScan{
+				ID: scanID, CanonicalPath: root, ScannerID: "lycaon-secrets",
+				Categories: []wire.ScanCategory{wire.ScanCategorySecret}, Status: wire.CodeScanStatusPending,
+			}, nil, ""))
 			check := func(status wire.CodeScanStatus) {
 				t.Helper()
-				got, err := store.Reads.Get(t.Context(), created.ID)
+				got, err := store.Reads.Get(t.Context(), scanID)
 				testutil.FailErr(t, "read scan state", err)
 				if got == nil || got.Status != status {
 					t.Fatalf("scan = %+v, want %s", got, status)
 				}
-				req := security.AuthedRequest(t, http.MethodGet, security.ScanURL(created.ProjectID, created.ID)+"/sarif", nil)
+				req := security.AuthedRequest(t, http.MethodGet, security.ScanURL(projectID, scanID)+"/sarif", nil)
 				w := httptest.NewRecorder()
 				h.Server.ServeHTTP(w, req)
 				if status == wire.CodeScanStatusComplete {
@@ -78,7 +86,7 @@ func TestAPIScanSARIFExportRejectsIncomplete(t *testing.T) {
 				if w.Code != http.StatusConflict {
 					t.Fatalf("%s export = %d %s", status, w.Code, w.Body.String())
 				}
-				security.AssertResponseMatchesOpenAPI(t, w, http.MethodGet, "/v1/projects/{id}/scans/{scan_id}/sarif", map[string]string{"id": created.ProjectID, "scan_id": created.ID})
+				security.AssertResponseMatchesOpenAPI(t, w, http.MethodGet, "/v1/projects/{id}/scans/{scan_id}/sarif", map[string]string{"id": projectID, "scan_id": scanID})
 			}
 			check(wire.CodeScanStatusPending)
 			claimed, err := store.Runs.ClaimNext(t.Context())
