@@ -14,8 +14,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
+import { createRoot } from "solid-js";
 import {
   copyToClipboard,
+  createCopyFeedback,
   readClipboardImage,
   readClipboardText,
   writeClipboardText,
@@ -124,5 +126,35 @@ describe("clipboard", () => {
     await expect(readClipboardImage()).rejects.toThrow("The clipboard image is too large to paste.");
     invoke.mockRejectedValueOnce({ code: "timeout" });
     await expect(readClipboardImage()).rejects.toThrow("The clipboard image could not be read.");
+  });
+
+  it("binds createCopyFeedback to the newest press so a late success cannot light the tick after a newer failure", async () => {
+    let resolveFirst!: () => void;
+    let rejectSecond!: (err: Error) => void;
+    let calls = 0;
+    vi.stubGlobal("navigator", {
+      clipboard: {
+        writeText: vi.fn(() => {
+          calls += 1;
+          if (calls === 1) return new Promise<void>((r) => { resolveFirst = r; });
+          return new Promise<void>((_r, rej) => { rejectSecond = rej; });
+        }),
+      },
+    });
+
+    await createRoot(async (dispose) => {
+      const feedback = createCopyFeedback(1000);
+      const first = feedback.copy("first", { label: "path" });
+      const second = feedback.copy("second", { label: "path" });
+
+      rejectSecond(new Error("denied"));
+      await expect(second).resolves.toBe(false);
+      expect(feedback.copied()).toBe(false);
+
+      resolveFirst();
+      await expect(first).resolves.toBe(true);
+      expect(feedback.copied()).toBe(false);
+      dispose();
+    });
   });
 });
