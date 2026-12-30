@@ -34,7 +34,12 @@ class RehearsalOrigin:
         self.fail_readback: str | None = None
 
     def current(self, key: str, directory: Path | None = None):
-        return json.loads(self.objects[key]) if key in self.objects else None
+        if key not in self.objects:
+            return None
+        if directory is not None:
+            # The file transport leaves its response in the caller's scratch directory.
+            (directory / "remote-current.json").write_bytes(self.objects[key])
+        return json.loads(self.objects[key])
 
     def put(self, key: str, source: Path, mutable: bool = False):
         if self.fail_before_put and key.endswith(self.fail_before_put):
@@ -969,6 +974,57 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         (dest_dir / "generation.json").write_bytes(canonical_encoded(receipt))
         return receipt, dest_dir
 
+    def test_halt_after_interrupted_repository_recovery_or_rotation(self):
+        old_catalog = native_repository_fixtures.trust(self.work / "previous-trust")
+        old, old_dir = native_repository_fixtures.generation("rpm-0.0.1", self.work)
+        trust = json.loads(self.catalog.read_bytes())
+        trust["signing_generation"] = trust["generations"][0]["generation"] = 2
+        catalog = self.work / "rotated.json"
+        shutil.copyfile(self.catalog.parent / trust["generations"][0]["public_key"],
+                        self.work / trust["generations"][0]["public_key"])
+        catalog.write_bytes(encoded(trust))
+        offer_dir, empty_dir = self.work / "offer", self.work / "empty"
+        selected = manifest("rpm", self.inputs, version="1.2.3")
+        offer = native_repositories.assemble("rpm", selected, self.inputs, offer_dir, "preview",
+                                             catalog, self.private, rehearsal=True, package=PACKAGE)
+        empty = native_repositories.assemble("rpm", {**selected, "packages": []}, self.inputs,
+                                             empty_dir, "preview", catalog, self.private,
+                                             rehearsal=True, architectures=["amd64"])
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        state_key = f"{PREFIX}/channels/rpm/preview/current.json"
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        for operation in ("recover", "rotate"):
+            with self.subTest(operation=operation):
+                origin = RehearsalOrigin()
+                options = dict(rehearsal=True, catalog=catalog, storage_prefix=PREFIX, transport=origin)
+                repository_r2.publish_r2(old, old_dir, old_catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                release_repositories.retain_withdrawal(empty, offer, empty_dir, ORIGIN, lambda _: None, **options)
+                if operation == "recover":
+                    release_repositories.retain_generation(offer, offer_dir, ORIGIN, catalog, PREFIX, True,
+                                                           origin.put, origin.public_bytes)
+                origin.fail_after_put = state_key
+                with self.assertRaises(OSError):
+                    repository_r2.publish_r2(offer, offer_dir, catalog, PREFIX, ORIGIN, identity(old),
+                                              True, operation, transport=origin)
+                origin.fail_after_put = None
+                active, pending = origin.current(state_key), origin.current(pending_key)
+                self.assertEqual((active["operation"], active["generation"]), (operation, identity(offer)))
+                self.assertEqual((pending["state"], pending["plan"]["operation"]), ("pending", operation))
+                for field, value in (("operation", "publish"), ("activation_sha256", "0" * 64)):
+                    with self.subTest(foreign=field):
+                        origin.objects[pending_key] = encoded({**pending, "plan": {**pending["plan"], field: value}})
+                        before = dict(origin.objects)
+                        with self.assertRaises(ValueError):
+                            repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                        self.assertEqual(origin.objects, before)
+                origin.objects[pending_key] = encoded(pending)
+                rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+                self.assertEqual(origin.current(state_key)["generation"], identity(empty))
+                self.assertEqual(origin.current(pending_key)["state"], "completed")
+                self.assertEqual(origin.current(pending_key)["plan"]["operation"], "withdraw")
+                self._public_index_offers_version("rpm", origin, identity(empty), identity(offer))
+
     def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
         for family in ("deb", "rpm", "pacman"):
             with self.subTest(family=family):
@@ -1021,6 +1077,7 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                 self.assertEqual(origin.current(pending_key)["state"], "pending")
                 self.assertIsNone(origin.current(pending_key)["plan"]["expected"])
                 self.assertEqual(origin.current(pending_key)["plan"]["generation"], identity(offer))
+                self._public_index_offers_version(family, origin, identity(offer), identity(empty))
 
                 options = {"rehearsal": True, "catalog": catalog, "storage_prefix": PREFIX}
                 plan = halt_distribution(version, None, channels=("preview",))
@@ -1036,6 +1093,7 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                 self.assertEqual(active["operation"], "withdraw")
                 self.assertEqual(active["generation"], identity(empty))
                 self.assertEqual(active["packages"], [])
+                self._public_index_offers_version(family, origin, identity(empty), identity(offer))
                 self.assertEqual(origin.current(pending_key)["state"], "completed")
                 self.assertEqual(origin.current(pending_key)["plan"]["operation"], "withdraw")
                 self.assertIn(f"{PREFIX}/withdrawn/{identity(offer)}.json", origin.objects)

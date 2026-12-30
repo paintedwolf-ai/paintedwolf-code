@@ -27,7 +27,7 @@ from .r2_objects import current, public_bytes, public_optional_bytes, put
 from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, repository_publishers, retain_generation
 from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
 from .support_matrix import package_families
-from .repository_objects import encoded, marker as activation_marker_record
+from .repository_objects import activation_plan, encoded, marker as activation_marker_record
 from .repository_operations import version_marker
 from .repository_transaction import publish as publish_native_tree
 from .signing import CATALOG
@@ -118,18 +118,13 @@ def _pending_withdrawal(selected, family, channel, architecture, active,
 
 
 def _active_pending_publish(plan, active, storage_prefix, base_url) -> bool:
-    return (
-        isinstance(plan, dict)
-        and type(plan.get("format_version")) is int
-        and plan.get("format_version") == 1
-        and plan.get("operation") == "publish"
-        and plan.get("phase") == "activate"
-        and plan.get("generation") == active.get("generation")
-        and plan.get("expected") in {active.get("previous"), active.get("generation")}
-        and plan.get("storage_prefix") == storage_prefix
-        and plan.get("base_url") == base_url
-        and plan.get("activation_sha256") == hashlib.sha256(encoded(active)).hexdigest()
-    )
+    if (not isinstance(plan, dict) or type(plan.get("format_version")) is not int
+            or active.get("operation") not in ("publish", "recover", "rotate")):
+        return False
+    # A retry can name the already active generation instead of its predecessor.
+    expected = plan.get("expected")
+    return (expected in (active.get("previous"), active["generation"])
+            and plan == activation_plan(active, expected, storage_prefix, base_url, "activate", active, None))
 
 
 def _pending_publish_of_halted(selected, family, channel, architecture, active,
@@ -674,10 +669,10 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                 if row.get("finish_pending") is not None:
                     finish = row["finish_pending"]
                     with tempfile.TemporaryDirectory(prefix="paintedwolf-linux-pending-") as pending_tmp:
-                        pending_dir = Path(pending_tmp)
+                        scratch = Path(pending_tmp)
                         p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
-                        active_state = read(state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix), pending_dir)
-                        pending_state = read(p_key, pending_dir)
+                        active_state = read(state_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix), scratch)
+                        pending_state = read(p_key, scratch)
                         if active_state is None or active_state.get("generation") != finish["generation"]:
                             def authorize_pending(request, finish=finish):
                                 if (request["operation"] != finish["operation"]
@@ -687,6 +682,9 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                                         or request["storage_prefix"] != storage_prefix):
                                     raise ValueError("Linux pending publication differs from its prepared plan")
                                 return True
+                            # State reads may leave files. Only manifest objects belong in the admitted tree.
+                            pending_dir = scratch / "generation"
+                            pending_dir.mkdir()
                             fetch(base_url, {"replacement": finish["generation"], "receipt": finish["receipt"],
                                              "storage_prefix": storage_prefix}, pending_dir)
                             publishers[row["family"]](
@@ -697,7 +695,7 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                             )
                         elif (isinstance(pending_state, dict) and pending_state.get("state") == "pending"
                               and _active_pending_publish(pending_state.get("plan"), active_state, storage_prefix, base_url)):
-                            completed = pending_dir / "pending-completed.json"
+                            completed = scratch / "pending-completed.json"
                             completed.write_bytes(encoded(activation_marker_record(pending_state["plan"], "completed")))
                             upload(p_key, completed, True)
                             verify(f"{base_url.rstrip('/')}/{p_key}", completed, True)
