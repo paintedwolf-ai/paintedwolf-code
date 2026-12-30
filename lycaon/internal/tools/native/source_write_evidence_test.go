@@ -116,7 +116,7 @@ func TestExclusiveMoveRefusesAnOccupantAtRecapture(t *testing.T) {
 	to.noReplace = true
 	testutil.FailErr(t, "seed source", os.WriteFile(from.Abs, []byte("source"), 0o600))
 	testutil.FailErr(t, "create competing file", os.WriteFile(to.Abs, []byte("keep"), 0o600))
-	err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, deleteTreeSummary{}, programDoorMemory(t))
+	_, err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, deleteTreeSummary{}, programDoorMemory(t))
 	if !errors.Is(err, fseffect.ErrDestinationExists) {
 		t.Fatalf("move error = %v", err)
 	}

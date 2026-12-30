@@ -75,7 +75,7 @@ func RemoveCommandOutput(outputDir string, output CommandOutput) error {
 	if !ok || outputDir == "" {
 		return nil
 	}
-	err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.Location{Root: outputDir, Rel: filepath.FromSlash(path)}})
+	err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.Location{Root: outputDir, Rel: filepath.FromSlash(path)}})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
