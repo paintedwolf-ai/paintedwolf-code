@@ -102,7 +102,7 @@ func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 
 	t.Run("coordinator uses active workflow profile", func(t *testing.T) {
 		profSvc := profiles.New(repos.Sessions, nil, workspace)
-		profSvc.SetCoordinatorProfile(func(context.Context, string) string { return "workflow_coord" })
+		profSvc.SetCoordinatorProfile(func(context.Context, string) (string, error) { return "workflow_coord", nil })
 		r := scanRoots{
 			projects: projects,
 			sessions: repos.Sessions,
@@ -117,6 +117,11 @@ func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 		r.host = newBoundary("coordinator")
 		if ok, err := r.visible(ctx, coordSess.ID, rootID); err == nil || ok {
 			t.Fatalf("workflow coordinator with default boundary = (%v, %v), want error", ok, err)
+		}
+		unread := errors.New("workflow state unavailable")
+		profSvc.SetCoordinatorProfile(func(context.Context, string) (string, error) { return "", unread })
+		if ok, err := r.visible(ctx, coordSess.ID, rootID); ok || !errors.Is(err, unread) {
+			t.Fatalf("unread workflow with a usable default profile = (%v, %v)", ok, err)
 		}
 	})
 
