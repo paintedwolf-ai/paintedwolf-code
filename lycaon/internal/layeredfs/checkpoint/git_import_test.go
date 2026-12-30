@@ -260,3 +260,21 @@ func copyTestFile(src, dst string) error {
 	}
 	return os.WriteFile(dst, raw, 0o444)
 }
+
+func TestLinkedMetadataNamesSurviveResolution(t *testing.T) {
+	base := t.TempDir()
+	root, admin, common := filepath.Join(base, "worktree"), filepath.Join(base, "admin "), filepath.Join(base, "shared ")
+	for _, dir := range []string{root, admin, common, filepath.Join(base, "admin"), filepath.Join(base, "shared")} {
+		testutil.FailErr(t, "make folder", os.Mkdir(dir, 0o755))
+	}
+	testutil.FailErr(t, "link worktree", os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: ../admin \r\n"), 0o644))
+	testutil.FailErr(t, "link shared folder", os.WriteFile(filepath.Join(admin, "commondir"), []byte("../shared \n"), 0o644))
+	gotAdmin, gotCommon, err := ResolveGitDirs(root, admin, common)
+	testutil.FailErr(t, "resolve linked metadata", err)
+	if gotAdmin != admin || gotCommon != common {
+		t.Fatalf("resolved (%q, %q), want (%q, %q)", gotAdmin, gotCommon, admin, common)
+	}
+	if _, _, err := ResolveGitDirs(root, filepath.Join(base, "admin"), filepath.Join(base, "shared")); !errors.Is(err, ErrUnauthorizedGitDir) {
+		t.Fatalf("approval for different directories admitted the worktree: %v", err)
+	}
+}
