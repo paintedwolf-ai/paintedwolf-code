@@ -205,7 +205,7 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 	default:
 		return Disposition{}, ErrInvalidDisposition
 	}
-	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, tx *sql.Tx) (Disposition, error) {
+	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
 		w, owner, err := resultOwner(ctx, q, actor, resultID)
 		if err != nil {
 			return Disposition{}, err
@@ -270,7 +270,8 @@ type ResultRef struct {
 	LandedChangeID string `json:"landed_change_id,omitempty"`
 }
 
-// Result resolves a result for its worker's coordinator, also when the worker is closed.
+// Result resolves a result for its worker's coordinator, also when the worker is closed: what its
+// result still admits is derived from the worker's state.
 func (s *Store) Result(ctx context.Context, actor Actor, resultID string) (ResultRef, error) {
 	if err := actor.check(); err != nil {
 		return ResultRef{}, err

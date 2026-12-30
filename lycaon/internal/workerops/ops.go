@@ -146,6 +146,7 @@ type Service struct {
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
+
 	// WakeParked ends the wait of a round that is parked with an unread
 	// instruction; the worker resumes and reads it at its next model call. It
 	// decides from the stored state, so it is asked after every instruction.
@@ -264,11 +265,12 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, refusal(snap, workerstate.OpInstruct)
 		}
 	}
+	latest, _ := snap.Latest()
 	var (
 		receipt Receipt
 		wrote   bool
 	)
-	if _, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, hooks JobTxHooks) error {
+	if _, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope, LatestJobID: latest.JobID}, func(ctx context.Context, jobID, target string, hooks JobTxHooks) error {
 		res, err := s.Reader.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
 			Actor:            actor,
 			RoundOp:          op,
@@ -782,6 +784,7 @@ var ErrReviewNoChanges = errors.New("review subject has no changes")
 // landed or rejected: nothing is left to review.
 type ReviewSettledError struct {
 	Worker string
+	State  workerstate.State
 	Change string
 }
 
@@ -817,7 +820,7 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	}
 	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
 	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
+		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, State: snap.View.State, Change: change}
 	}
 	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
 	if err != nil {

@@ -207,11 +207,11 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	} else if bound {
 		return ErrSessionWorktreeBound
 	}
-	tree, err := m.sessionStore.SessionTreeIDs(ctx, id)
+	deleteSet, err := m.sessionStore.SessionDeleteSet(ctx, id)
 	if err != nil {
 		return err
 	}
-	scratchNames, err := m.scratchNames(ctx, tree)
+	scratchNames, err := m.scratchNames(ctx, deleteSet)
 	if err != nil {
 		return err
 	}
