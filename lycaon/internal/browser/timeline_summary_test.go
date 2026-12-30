@@ -1,9 +1,13 @@
 package browser
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"strings"
 	"testing"
@@ -148,16 +152,146 @@ func TestFramesInWindowStartsFromThePaintOnScreenWhenRecordingBegan(t *testing.T
 }
 
 func TestBracketingMaskCoversTextOnEitherSideOfAFrame(t *testing.T) {
+	const secret = "bracketing-mask-secret"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
+		}}
+	})
+	projector := captureprojection.New(matcher, nil)
+
+	rects := []captureprojection.Rect{
+		{X: 10, Y: 10, Width: 20, Height: 20},
+		{X: 50, Y: 10, Width: 20, Height: 20},
+		{X: 90, Y: 10, Width: 20, Height: 20},
+	}
 	samples := []regionSample{{wallMS: 100}, {wallMS: 200}, {wallMS: 300}}
-	masks := make([]captureprojection.RasterMask, 3)
+	masks := make([]captureprojection.RasterMask, len(rects))
+	for i, r := range rects {
+		mask, err := projector.ScreenRegions(
+			t.Context(),
+			captureprojection.Scope{},
+			120,
+			40,
+			[]captureprojection.Region{{
+				Text:  secret,
+				Spans: []captureprojection.TextSpan{{Start: 0, End: len(secret), Rects: []captureprojection.Rect{r}}},
+			}},
+			true,
+		)
+		testutil.FailErr(t, "screen sample region", err)
+		masks[i] = mask
+	}
+
 	if _, ok := bracketingMask(nil, nil, 150); ok {
 		t.Fatal("a frame with no screening samples was allowed")
 	}
-	for _, at := range []float64{50, 150, 250, 350} {
-		if _, ok := bracketingMask(samples, masks, at); !ok {
-			t.Fatalf("frame at %v had no mask", at)
+
+	base := image.NewRGBA(image.Rect(0, 0, 120, 40))
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	for y := range 40 {
+		for x := range 120 {
+			base.SetRGBA(x, y, white)
 		}
 	}
+	var rawPNG bytes.Buffer
+	testutil.FailErr(t, "encode white frame", png.Encode(&rawPNG, base))
+
+	points := [3]image.Point{{X: 20, Y: 20}, {X: 60, Y: 20}, {X: 100, Y: 20}}
+	untouched := image.Point{X: 5, Y: 5}
+	maskedColor := color.RGBA{R: 20, G: 24, B: 31, A: 255}
+	cases := []struct {
+		at     float64
+		masked [3]bool
+	}{
+		{at: 50, masked: [3]bool{true, false, false}},
+		{at: 150, masked: [3]bool{true, true, false}},
+		{at: 250, masked: [3]bool{false, true, true}},
+		{at: 350, masked: [3]bool{false, false, true}},
+	}
+	for _, tc := range cases {
+		mask, ok := bracketingMask(samples, masks, tc.at)
+		if !ok {
+			t.Fatalf("frame at %v had no mask", tc.at)
+		}
+		out, err := mask.Apply("image/png", rawPNG.Bytes())
+		testutil.FailErr(t, "apply bracketing mask", err)
+		img, err := png.Decode(bytes.NewReader(out))
+		testutil.FailErr(t, "decode masked frame", err)
+		if got := color.RGBAModel.Convert(img.At(untouched.X, untouched.Y)).(color.RGBA); got != white {
+			t.Fatalf("at %v: untouched pixel %v = %+v, want %+v", tc.at, untouched, got, white)
+		}
+		for i, pt := range points {
+			got := color.RGBAModel.Convert(img.At(pt.X, pt.Y)).(color.RGBA)
+			want := white
+			if tc.masked[i] {
+				want = maskedColor
+			}
+			if got != want {
+				t.Fatalf("at %v: sample %d pixel %v = %+v, want %+v", tc.at, i, pt, got, want)
+			}
+		}
+	}
+}
+
+func TestRecordFailureReturnsCompletedActionsAndContextError(t *testing.T) {
+	const countingPage = `<!doctype html>
+<button id="count" onclick="window.__clicks = (window.__clicks || 0) + 1; this.textContent = 'Clicks: ' + window.__clicks;">Clicks: 0</button>`
+
+	readClicks := func(t *testing.T, held *HeldPage) int {
+		t.Helper()
+		res, err := held.Page.Context(t.Context()).Eval(`() => window.__clicks || 0`)
+		testutil.FailErr(t, "read click count", err)
+		return res.Value.Int()
+	}
+
+	t.Run("screening failure returns completed actions without leaking raw results", func(t *testing.T) {
+		held := openHeldHTML(t, countingPage)
+		held.Projector = nil
+		zero := 0
+		rec, err := held.Record(
+			t.Context(),
+			[]CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#count"}}},
+			RecordOpts{TailMS: &zero},
+			nil,
+		)
+		if !errors.Is(err, captureprojection.ErrUnavailable) {
+			t.Fatalf("err = %v, want ErrUnavailable", err)
+		}
+		if len(rec.Actions) != 1 || !rec.Actions[0].OK {
+			t.Fatalf("completed actions lost on screening failure: %+v", rec.Actions)
+		}
+		if len(rec.Results) != 0 {
+			t.Fatalf("unscreened results must not be returned when screening fails: %+v", rec.Results)
+		}
+		if got := readClicks(t, held); got != 1 {
+			t.Fatalf("page clicks = %d, want 1", got)
+		}
+	})
+
+	t.Run("context canceled after last action returns context error and action report", func(t *testing.T) {
+		held := openHeldHTML(t, countingPage)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		tail := 500
+		rec, err := held.Record(
+			ctx,
+			[]CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#count"}}},
+			RecordOpts{TailMS: &tail},
+			func(CaptureAction, json.RawMessage) { cancel() },
+		)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if len(rec.Actions) != 1 || !rec.Actions[0].OK || len(rec.Results) != 1 {
+			t.Fatalf("completed action report lost on cancellation: actions=%+v results=%d", rec.Actions, len(rec.Results))
+		}
+		if got := readClicks(t, held); got != 1 {
+			t.Fatalf("page clicks = %d, want 1", got)
+		}
+	})
 }
 
 func TestTimelineManifestScreensEventTextAndPreservesActionLabels(t *testing.T) {
