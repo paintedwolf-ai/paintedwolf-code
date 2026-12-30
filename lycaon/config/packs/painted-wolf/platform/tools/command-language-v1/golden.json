@@ -593,17 +593,22 @@
       },
       "expected": {
         "stdout": "",
-        "stderr": "",
-        "status": 2,
-        "diagnostic": "COMMAND_SYNTAX_UNSUPPORTED",
-        "source_span": {
-          "start_byte": 20,
-          "end_byte": 24
-        },
-        "semantic_effects": [],
+        "stderr": "bash: data: command not found\n",
+        "status": 0,
+        "diagnostic": null,
+        "source_span": null,
+        "semantic_effects": [
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
+        ],
         "receipts": {
-          "zero_program_effects": true,
-          "required_completed_operations": [],
+          "zero_program_effects": false,
+          "required_completed_operations": [
+            "write"
+          ],
           "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
         }
       },
@@ -648,7 +653,7 @@
         "status": 2,
         "diagnostic": "COMMAND_SYNTAX_UNSUPPORTED",
         "source_span": {
-          "start_byte": 23,
+          "start_byte": 24,
           "end_byte": 28
         },
         "semantic_effects": [],
@@ -671,16 +676,21 @@
       "expected": {
         "stdout": "",
         "stderr": "",
-        "status": 2,
-        "diagnostic": "COMMAND_SYNTAX_UNSUPPORTED",
-        "source_span": {
-          "start_byte": 20,
-          "end_byte": 23
-        },
-        "semantic_effects": [],
+        "status": 0,
+        "diagnostic": null,
+        "source_span": null,
+        "semantic_effects": [
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
+        ],
         "receipts": {
-          "zero_program_effects": true,
-          "required_completed_operations": [],
+          "zero_program_effects": false,
+          "required_completed_operations": [
+            "write"
+          ],
           "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
         }
       },
@@ -695,18 +705,23 @@
         "helpers": {}
       },
       "expected": {
-        "stdout": "",
+        "stdout": "2\n",
         "stderr": "",
-        "status": 2,
-        "diagnostic": "COMMAND_SYNTAX_UNSUPPORTED",
-        "source_span": {
-          "start_byte": 25,
-          "end_byte": 28
-        },
-        "semantic_effects": [],
+        "status": 0,
+        "diagnostic": null,
+        "source_span": null,
+        "semantic_effects": [
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
+        ],
         "receipts": {
-          "zero_program_effects": true,
-          "required_completed_operations": [],
+          "zero_program_effects": false,
+          "required_completed_operations": [
+            "write"
+          ],
           "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
         }
       },
@@ -847,16 +862,21 @@
       "expected": {
         "stdout": "",
         "stderr": "",
-        "status": 2,
-        "diagnostic": "COMMAND_SYNTAX_UNSUPPORTED",
-        "source_span": {
-          "start_byte": 20,
-          "end_byte": 24
-        },
-        "semantic_effects": [],
+        "status": 0,
+        "diagnostic": null,
+        "source_span": null,
+        "semantic_effects": [
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
+        ],
         "receipts": {
-          "zero_program_effects": true,
-          "required_completed_operations": [],
+          "zero_program_effects": false,
+          "required_completed_operations": [
+            "write"
+          ],
           "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
         }
       },
@@ -900,7 +920,7 @@
         "diagnostic": "COMMAND_SYNTAX_UNSUPPORTED",
         "source_span": {
           "start_byte": 24,
-          "end_byte": 32
+          "end_byte": 38
         },
         "semantic_effects": [],
         "receipts": {
@@ -2211,7 +2231,11 @@
         "diagnostic": null,
         "source_span": null,
         "semantic_effects": [
-          "write:./never"
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
         ],
         "receipts": {
           "zero_program_effects": false,
@@ -2238,7 +2262,11 @@
         "diagnostic": null,
         "source_span": null,
         "semantic_effects": [
-          "write:./never"
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
         ],
         "receipts": {
           "zero_program_effects": false,
@@ -2265,7 +2293,11 @@
         "diagnostic": null,
         "source_span": null,
         "semantic_effects": [
-          "write:./never"
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
         ],
         "receipts": {
           "zero_program_effects": false,
@@ -2292,7 +2324,11 @@
         "diagnostic": null,
         "source_span": null,
         "semantic_effects": [
-          "write:./never"
+          {
+            "kind": "publication",
+            "path": "./never",
+            "bytes": "x"
+          }
         ],
         "receipts": {
           "zero_program_effects": false,

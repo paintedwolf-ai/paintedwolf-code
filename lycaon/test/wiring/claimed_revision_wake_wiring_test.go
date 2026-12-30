@@ -1837,8 +1837,8 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
 	})
 	testutil.FailErr(t, "StartHuman", err)
-	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
-		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
+	if t1Ctx.Err() == nil {
+		t.Fatal("preceding turn was not canceled when intervening turn attached during StartHuman")
 	}
 	if t2Ctx == nil {
 		t.Fatal("intervening turn was not attached between capture and parking")

@@ -53,8 +53,8 @@ func TestEveryGitFormBindsTheLaunchItsSelectedEffectDeclares(t *testing.T) {
 		{"git", "pull", "origin", "main"},
 		{"git", "push", "origin", "main"},
 		{"git", "ls-remote", "origin"},
-		{"git", "init", "fresh-repo"},
-		{"git", "clone", "REMOTE", "cloned"},
+		{"git", "init", "sub"},
+		{"git", "clone", "REMOTE", "sub/cloned"},
 	}
 	for _, name := range sortedForms(formInvocations) {
 		if form := formInvocations[name]; !form.unlaunched {
@@ -127,17 +127,24 @@ func TestEveryGitFormBindsTheLaunchItsSelectedEffectDeclares(t *testing.T) {
 				}
 			}
 			// Independent target expectations for init and clone so a dropped
-			// write target or extra write grant to a local clone source fails.
+			// write target, parent-project fallback, or extra write grant to a
+			// local clone source fails.
 			switch {
-			case len(argv) >= 3 && argv[1] == "init":
+			case len(argv) >= 3 && argv[1] == "init" && argv[2] == "sub":
 				wantTarget := filepath.Join(h.root, argv[2])
-				if !slices.Contains(launch.writes, wantTarget) && !slices.Contains(launch.writes, filepath.Dir(wantTarget)) {
-					t.Errorf("git init %q launch writes = %v, want %s", argv[2], launch.writes, wantTarget)
+				if !slices.Contains(launch.writes, wantTarget) {
+					t.Errorf("git init %q launch writes = %v, want exact target %s", argv[2], launch.writes, wantTarget)
 				}
-			case len(argv) >= 4 && argv[1] == "clone":
-				wantDest := filepath.Join(h.root, argv[3])
-				if !slices.Contains(launch.writes, wantDest) && !slices.Contains(launch.writes, filepath.Dir(wantDest)) {
-					t.Errorf("git clone launch writes = %v, want destination %s", launch.writes, wantDest)
+				if slices.Contains(launch.writes, h.root) {
+					t.Errorf("git init %q granted write access to parent project root %s: %v", argv[2], h.root, launch.writes)
+				}
+			case len(argv) >= 4 && argv[1] == "clone" && argv[3] == "sub/cloned":
+				wantDestDir := filepath.Dir(filepath.Join(h.root, argv[3]))
+				if !slices.Contains(launch.writes, wantDestDir) {
+					t.Errorf("git clone launch writes = %v, want destination parent %s", launch.writes, wantDestDir)
+				}
+				if slices.Contains(launch.writes, h.root) {
+					t.Errorf("git clone granted write access to parent project root %s: %v", h.root, launch.writes)
 				}
 				if slices.Contains(launch.writes, origin) {
 					t.Errorf("git clone granted write access to local source %s: %v", origin, launch.writes)

@@ -452,26 +452,47 @@ func (noOpObligation) HostObligationHoldKinds(context.Context, string) []string 
 func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	loop := loopwake.NewLoopEngine()
 	var (
-		mu         sync.Mutex
-		varsCalls  int
-		deliveries int
-		gotPhase   string
-		turnDone   = make(chan struct{})
+		mu                  sync.Mutex
+		admissionRunCalls   int
+		actionableRunCalls  int
+		actionableVarsCalls int
+		deliveries          int
+		gotPhase            string
+		turnDone            = make(chan struct{})
 	)
-	activeRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
-		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}, nil
-	}
-	activeRunVars := func(_ context.Context, _ string) (map[string]any, error) {
+	runningRun := &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}
+	stampedVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		EntryID: 3, Kind: runstate.PhaseWakeEntry, Phase: "hunt", WakeOwed: true,
+	})
+	admissionActiveRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
 		mu.Lock()
-		varsCalls++
-		call := varsCalls
+		admissionRunCalls++
+		call := admissionRunCalls
 		mu.Unlock()
 		if call == 1 {
-			return nil, errors.New("transient workflow vars read failure")
+			return nil, errors.New("transient admission workflow store read failure")
 		}
-		return runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
-			EntryID: 3, Kind: runstate.PhaseWakeEntry, Phase: "hunt", WakeOwed: true,
-		}), nil
+		return runningRun, nil
+	}
+	actionableActiveRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
+		mu.Lock()
+		actionableRunCalls++
+		call := actionableRunCalls
+		mu.Unlock()
+		if call == 1 {
+			return nil, errors.New("transient actionability workflow store read failure")
+		}
+		return runningRun, nil
+	}
+	actionableActiveRunVars := func(_ context.Context, _ string) (map[string]any, error) {
+		mu.Lock()
+		actionableVarsCalls++
+		call := actionableVarsCalls
+		mu.Unlock()
+		if call == 1 {
+			return nil, errors.New("transient actionability workflow vars read failure")
+		}
+		return stampedVars, nil
 	}
 	loop.SetDeps(loopwake.LoopDeps{
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
@@ -485,13 +506,16 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
 		},
 		WorkflowSource: &loopwake.WorkflowDomains{
-			Runs:        stubActiveRunSource{active: activeRun, vars: activeRunVars},
+			Runs: stubActiveRunSource{
+				active: admissionActiveRun,
+				vars:   func(context.Context, string) (map[string]any, error) { return stampedVars, nil },
+			},
 			Approvals:   noOpApproval{},
 			Obligations: noOpObligation{},
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			ActiveRun:     activeRun,
-			ActiveRunVars: activeRunVars,
+			ActiveRun:     actionableActiveRun,
+			ActiveRunVars: actionableActiveRunVars,
 		}),
 		RunPrompt: func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()
@@ -511,13 +535,19 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	select {
 	case <-turnDone:
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for retried advance_held_phase coordinator turn after ActiveRunVars failure")
+		t.Fatal("timed out waiting for retried advance_held_phase coordinator turn after lookup failures")
 	}
 	mu.Lock()
-	calls, gotDeliveries, phase := varsCalls, deliveries, gotPhase
+	admCalls, actRunCalls, actVarsCalls, gotDeliveries, phase := admissionRunCalls, actionableRunCalls, actionableVarsCalls, deliveries, gotPhase
 	mu.Unlock()
-	if calls < 2 {
-		t.Fatalf("ActiveRunVars calls = %d, want >= 2 (retry after initial vars failure)", calls)
+	if admCalls < 2 {
+		t.Fatalf("admission ActiveRun calls = %d, want >= 2 (retry after initial admission lookup failure)", admCalls)
+	}
+	if actRunCalls < 2 {
+		t.Fatalf("actionability ActiveRun calls = %d, want >= 2 (retry after initial actionability run failure)", actRunCalls)
+	}
+	if actVarsCalls < 2 {
+		t.Fatalf("actionability ActiveRunVars calls = %d, want >= 2 (retry after initial actionability vars failure)", actVarsCalls)
 	}
 	if gotDeliveries != 1 {
 		t.Fatalf("deliveries = %d, want 1", gotDeliveries)
@@ -528,7 +558,7 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 
 	// Control: when the retried ActiveRunVars lookup shows a newer entry, the stale wake is dropped.
 	stalePred := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-		ActiveRun: activeRun,
+		ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return runningRun, nil },
 		ActiveRunVars: func(_ context.Context, _ string) (map[string]any, error) {
 			return runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
 				EntryID: 4, Kind: runstate.PhaseWakeEntry, Phase: "hunt", WakeOwed: true,
