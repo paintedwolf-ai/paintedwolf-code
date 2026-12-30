@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -414,6 +415,7 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if err := mgr.ExportCheckpointObjects(ctx, viewID, state, checkpoint.CheckpointGitObjectsDir(storeDir, checkpointID, "")); err != nil {
 			return checkpoint.PrivateGitSnapshot{}, err
 		}
+		maps.Copy(state.Refs, state.Tags)
 		snapshot.HeadRef, snapshot.Refs, snapshot.RetainedObjects = state.HeadSymbolic, state.Refs, state.Artifact.ReachableOIDs
 	}
 	for _, secondary := range mgr.SecondaryViews(viewID) {
@@ -431,6 +433,7 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if snapshot.Roots == nil {
 			snapshot.Roots = map[string]checkpoint.RootGitRefs{}
 		}
+		maps.Copy(state.Refs, state.Tags)
 		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: state.HeadSymbolic, Refs: state.Refs}
 		snapshot.RetainedObjects = append(snapshot.RetainedObjects, state.Artifact.ReachableOIDs...)
 	}
