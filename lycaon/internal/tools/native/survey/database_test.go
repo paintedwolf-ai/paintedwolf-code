@@ -95,7 +95,8 @@ func TestDatabaseDraftInventory(t *testing.T) {
 				t.Fatalf("unchanged draft mismatch %s=%q", f.Path, got)
 			}
 		}
-		// Once the draft advances, Read must reject the stale revision with no text.
+		// Once the draft advances, repeat inventory still preserves the pinned revisions,
+		// and Read must reject the stale revision with no text.
 		for name, doc := range docs.drafts {
 			doc.Revision++
 			doc.Text = "one"
@@ -103,6 +104,12 @@ func TestDatabaseDraftInventory(t *testing.T) {
 				doc.Text = "two"
 			}
 			docs.drafts[name] = doc
+		}
+		opensBefore := len(docs.opened)
+		afterAdvance, err := view.Files(t.Context())
+		testutil.FailErr(t, "repeat inventory after advance", err)
+		if !slices.Equal(files, afterAdvance) || len(docs.opened) != opensBefore {
+			t.Fatalf("repeat inventory after advance did not preserve pinned revisions: opens %d -> %d", opensBefore, len(docs.opened))
 		}
 		for _, f := range again {
 			if got, err := view.Read(t.Context(), f); !errors.Is(err, graph.ErrRevoked) || got != nil {
@@ -323,5 +330,45 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDatabaseReadGrownFileReturnsRevoked(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "grow.py")
+	testutil.FailErr(t, "write initial file", os.WriteFile(path, []byte("x = 1\n"), 0o600))
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	boundary := testfixture.Boundary(t)
+	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
+	testutil.FailErr(t, "scope", err)
+	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+	testutil.FailErr(t, "budget", err)
+
+	grew := false
+	view := &DatabaseView{
+		Root:     tc.Source.Roots[0],
+		Tools:    tc,
+		Scope:    scope,
+		Boundary: boundary,
+		Memory:   m,
+		Capture: func(_ context.Context, _ string) (string, func(), error) {
+			if grew {
+				return "", nil, graph.ErrLimit
+			}
+			return "x = 1\n", func() {}, nil
+		},
+	}
+	defer view.Close()
+
+	files, err := view.Files(t.Context())
+	testutil.FailErr(t, "initial files", err)
+	if len(files) != 1 {
+		t.Fatalf("files = %v, want 1", files)
+	}
+	grew = true
+	got, err := view.Read(t.Context(), files[0])
+	if !errors.Is(err, graph.ErrRevoked) || errors.Is(err, graph.ErrLimit) || got != nil {
+		t.Fatalf("Read after file grew past limit = (%q, %v), want (nil, graph.ErrRevoked)", got, err)
 	}
 }
