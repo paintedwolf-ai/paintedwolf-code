@@ -220,6 +220,7 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 
 // epochTrustExemptions document checks whose callers own watch freshness.
 var epochTrustExemptions = []invariants.Exemption{
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/observation/types.go:WatchEpoch.Before", Reason: "orders an observation or binding epoch against an opening resync fail-closed; non-opening truncations invalidate via RecordWatcherOverflow"},
 	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
 	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
 	{Call: "check", Finding: "violation", Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
