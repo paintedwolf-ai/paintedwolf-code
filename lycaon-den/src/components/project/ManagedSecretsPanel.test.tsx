@@ -892,6 +892,21 @@ describe("ManagedSecretsPanel", () => {
     expect(screen.getAllByText("Revoked webhook key").length).toBeGreaterThan(0);
   });
 
+  it("cancels revocation when confirmation is declined", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const client = clientWith([secret], {
+      revokeProjectManagedSecret: vi.fn(),
+    });
+
+    renderPanel(client);
+    await openDetail(SECRET_ID);
+    const revokeBtn = await screen.findByTestId(`managed-secret-revoke-${SECRET_ID}`);
+    fireEvent.click(revokeBtn);
+
+    expect(client.revokeProjectManagedSecret).not.toHaveBeenCalled();
+    expect(screen.getByTestId(`managed-secret-revoke-${SECRET_ID}`)).toBeTruthy();
+  });
+
   it("shows what the host did with a reference, refusals included", async () => {
     const client = clientWith([secret], {
       listProjectManagedSecretUses: vi.fn(async () => ({
@@ -920,6 +935,8 @@ describe("ManagedSecretsPanel", () => {
 
     expect(await screen.findByText("http_request")).toBeTruthy();
     expect(screen.getByText("call-history")).toBeTruthy();
+    // Assert both history outcomes: the resolved delivery and the refused/expired attempt.
+    expect(screen.getByText("command")).toBeTruthy();
     expect(client.listProjectManagedSecretUses).toHaveBeenCalledWith(
       "project-1",
       SECRET_ID,
