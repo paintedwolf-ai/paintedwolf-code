@@ -31,7 +31,7 @@ import {
 import { applySessionTranscriptSnapshot } from "./session-transcript-hydrate.ts";
 import {
   applySessionBootstrapAuxiliaryChrome,
-  installSessionBootstrapChrome,
+  applySessionBootstrapWithReplay,
 } from "./session-chrome.ts";
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
@@ -188,59 +188,64 @@ export async function enrichCreatedSession(
   try {
     const continuationFetch = beginContinuationSnapshotFetch(sid);
     let bootstrap;
-    let installedSession;
     try {
       bootstrap = await client.getSessionBootstrap(sid);
-      if (!canApply() || !matchesCurrentSession()) return;
-
-      const live = appStore.state.currentSession;
-      const session = bootstrap.session;
-      const preserveLive = snapshotRead.hasAppliedUpdate();
-      installedSession = session;
-      if (live?.id?.trim() === session.id.trim()) {
-        installedSession = mergeCreatedSessionBootstrap(live, session, {
-          preserveLive,
-        });
-      }
-      const liveTurnClock = appStore.state.turnClock;
-      const effectiveBootstrap =
-        liveTurnClock &&
-        liveTurnClock.session_id.trim() === sid &&
-        (preserveLive || liveTurnClock !== initialTurnClock)
-          ? { ...bootstrap, turn_clock: liveTurnClock }
-          : bootstrap;
-      epoch = installSessionBootstrapChrome(
-        appStore,
-        effectiveBootstrap,
-        installedSession,
-        continuationFetch,
-      );
-    } finally {
+    } catch (err) {
       continuationFetch.finish();
+      throw err;
     }
-    if (recents) registerRecentTitle(recents, installedSession);
+    if (!canApply() || !matchesCurrentSession()) {
+      continuationFetch.finish();
+      return;
+    }
 
-    const { transcript } = bootstrap;
-    const projectDir = installedSession.workspace_path?.trim() ?? "";
-    await yieldUiThreadIfNeeded(transcript.messages);
-    if (!canApply() || !matchesCurrentSession()) return;
-    await applySessionTranscriptSnapshot(
-      appStore,
-      client,
-      sid,
-      projectDir,
-      transcript,
-      projects,
-    );
-    if (!canApply() || !matchesCurrentSession()) return;
-    const currentAfterTranscript = appStore.state.currentSession;
-    const auxiliarySession =
-      currentAfterTranscript?.id?.trim() === sid
-        ? currentAfterTranscript
-        : installedSession;
-    applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, auxiliarySession);
-    resumeProjectEventsAfter(bootstrap.event_cursor);
-    if (scope) rememberSessionChatFromStore(appStore, scope);
+    const live = appStore.state.currentSession;
+    const session = bootstrap.session;
+    const preserveLive = snapshotRead.hasAppliedUpdate();
+    const installedSession =
+      live?.id?.trim() === session.id.trim()
+        ? mergeCreatedSessionBootstrap(live, session, { preserveLive })
+        : session;
+    const liveTurnClock = appStore.state.turnClock;
+    const effectiveBootstrap =
+      liveTurnClock &&
+      liveTurnClock.session_id.trim() === sid &&
+      (preserveLive || liveTurnClock !== initialTurnClock)
+        ? { ...bootstrap, turn_clock: liveTurnClock }
+        : bootstrap;
+    await applySessionBootstrapWithReplay(appStore, effectiveBootstrap, {
+      session: installedSession,
+      continuationFetch,
+      resumeAfter: resumeProjectEventsAfter,
+      hydrate: async (nextEpoch) => {
+        epoch = nextEpoch;
+        if (recents) registerRecentTitle(recents, installedSession);
+        const { transcript } = bootstrap;
+        const projectDir = installedSession.workspace_path?.trim() ?? "";
+        await yieldUiThreadIfNeeded(transcript.messages);
+        if (!canApply() || !matchesCurrentSession()) return;
+        await applySessionTranscriptSnapshot(
+          appStore,
+          client,
+          sid,
+          projectDir,
+          transcript,
+          projects,
+        );
+        if (!canApply() || !matchesCurrentSession()) return;
+        const currentAfterTranscript = appStore.state.currentSession;
+        const auxiliarySession =
+          currentAfterTranscript?.id?.trim() === sid
+            ? currentAfterTranscript
+            : installedSession;
+        applySessionBootstrapAuxiliaryChrome(
+          appStore,
+          bootstrap,
+          auxiliarySession,
+        );
+        if (scope) rememberSessionChatFromStore(appStore, scope);
+      },
+    });
   } finally {
     snapshotRead.finish();
   }
@@ -403,7 +408,10 @@ export async function resumeChatSession(
   try {
     bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
     const { session } = bootstrap;
-    if (!isCurrent()) return;
+    if (!isCurrent()) {
+      continuationFetch.finish();
+      return;
+    }
     const actualSessionId = session.id?.trim();
     if (actualSessionId && actualSessionId !== sid) {
       throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
@@ -413,33 +421,35 @@ export async function resumeChatSession(
     if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
       throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
     }
-    epoch = installSessionBootstrapChrome(
-      appStore,
-      bootstrap,
-      session,
-      continuationFetch,
-    );
-  } finally {
+  } catch (err) {
     continuationFetch.finish();
+    throw err;
   }
   const { session, transcript } = bootstrap;
-  const projectDir = session.workspace_path?.trim() ?? "";
-  // Registration preserves recent ordering.
-  if (recents) registerRecentTitle(recents, session);
-  await yieldUiThreadIfNeeded(transcript.messages);
-  if (!isCurrent()) return;
-  await applySessionTranscriptSnapshot(
-    appStore,
-    client,
-    sessionId,
-    projectDir,
-    transcript,
-    projects,
-  );
-  if (!isCurrent()) return;
-  applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
-  resumeProjectEventsAfter(bootstrap.event_cursor);
-  if (scope) rememberSessionChatFromStore(appStore, scope);
+  await applySessionBootstrapWithReplay(appStore, bootstrap, {
+    session,
+    continuationFetch,
+    resumeAfter: resumeProjectEventsAfter,
+    hydrate: async (nextEpoch) => {
+      epoch = nextEpoch;
+      const projectDir = session.workspace_path?.trim() ?? "";
+      // Registration preserves recent ordering.
+      if (recents) registerRecentTitle(recents, session);
+      await yieldUiThreadIfNeeded(transcript.messages);
+      if (!isCurrent()) return;
+      await applySessionTranscriptSnapshot(
+        appStore,
+        client,
+        sessionId,
+        projectDir,
+        transcript,
+        projects,
+      );
+      if (!isCurrent()) return;
+      applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
+      if (scope) rememberSessionChatFromStore(appStore, scope);
+    },
+  });
 }
 
 type SendChatPromptOpts = {

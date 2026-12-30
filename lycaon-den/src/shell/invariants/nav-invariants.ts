@@ -10,7 +10,19 @@ import {
   type SessionSwitchDeps,
 } from "../../chat/session/session-switch.ts";
 import { createSessionCreation } from "../../components/shell/session-creation.ts";
-import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import {
+  bindCreatedSession,
+  enrichCreatedSession,
+} from "../../chat/session/session-lifecycle.ts";
+import {
+  bindAppConnection,
+  disconnectAppBackend,
+  setLycaonClientForTest,
+  subscribeProjectEvents,
+} from "../../platform/connection/app-connection.ts";
+import { setBackendConnection } from "../../platform/connection/backend.ts";
+import { createLycaonClient } from "../../api/client-impl.ts";
+import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -254,12 +266,7 @@ async function assertNav07(): Promise<void> {
   );
 }
 
-function assertNav08(): void {
-  const lifecycleAst = denTypeScriptFile("chat/session/session-lifecycle.ts").ast;
-  const enrichFn = findFunction(lifecycleAst, "enrichCreatedSession");
-  expect(enrichFn).toBeDefined();
-  expect(findCallExpressions(enrichFn!, "resumeProjectEventsAfter").length).toBeGreaterThan(0);
-
+async function assertNav08(): Promise<void> {
   // Session navigation builds the create flow from session-creation.ts.
   const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
   expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
@@ -274,6 +281,92 @@ function assertNav08(): void {
       expect(findCallExpressions(prop.initializer, "enrichCreatedSession").length).toBeGreaterThan(0);
       expect(findCallExpressions(prop.initializer, "resumeChatSession")).toHaveLength(0);
     }
+  }
+
+  // Created-chat enrichment replays events after the bootstrap cursor so newer state arrives.
+  const encoder = new TextEncoder();
+  const appStore = createAppStore();
+  const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok-nav08" };
+  const session = {
+    mode: "agent" as const,
+    started: true,
+    root_session_id: "sess-nav08",
+    id: "sess-nav08",
+    owner_person_id: "00000000-0000-4000-8000-000000000002",
+    project_id: "proj-nav08",
+    posture: "build" as const,
+    status: "idle" as const,
+    workspace_path: "/tmp/nav08",
+    created_at: "2026-12-26T00:00:00Z",
+    activity_at: "2026-12-26T00:00:00Z",
+    updated_at: "2026-12-26T00:00:00Z",
+  };
+  const afterCursorEvent = {
+    v: 1,
+    event_id: "evt-nav08-after",
+    cursor: "cur-nav08-2",
+    entity_revision: 2,
+    topic: "session",
+    published_at: "2026-12-26T00:00:02Z",
+    scope: { kind: "session", project_id: "proj-nav08", session_id: "sess-nav08" },
+    data: { id: "sess-nav08", project_id: "proj-nav08", action: "updated", status: "busy" },
+  };
+  const sseCursors: Array<string | null> = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v1/events") {
+      const after = url.searchParams.get("after");
+      sseCursors.push(after);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(": connected\n\n"));
+          if (after === "cur-nav08-1") {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(afterCursorEvent)}\n\n`));
+          }
+          init?.signal?.addEventListener("abort", () => {
+            try { controller.close(); } catch { /* closed */ }
+          }, { once: true });
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (url.pathname === "/v1/sessions/sess-nav08/bootstrap") {
+      return new Response(JSON.stringify({
+        event_cursor: "cur-nav08-1",
+        session,
+        transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+        progress: { steps: [], revision: 0 },
+        turn_clock: { session_id: "sess-nav08", active_ms: 0, work_ms: 0, running: false },
+        findings: { findings: [], revision: 0 },
+        queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+        coordinator: {},
+        background_outputs: [],
+        previews: [],
+        workers: [],
+        checkpoints: [],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname === "/v1/sessions/sess-nav08/workflow-runs") {
+      return new Response(JSON.stringify({ runs: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname === "/v1/sessions/sess-nav08/workflow/active") {
+      return new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 });
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  const binding = bindAppConnection(connectionServicesFixture({ app: appStore }));
+  setBackendConnection(conn);
+  const client = createLycaonClient(conn);
+  bindCreatedSession(appStore, session);
+  subscribeProjectEvents(appStore, "proj-nav08");
+  try {
+    await enrichCreatedSession(appStore, client, "sess-nav08", [], { projectId: "proj-nav08" });
+    await vi.waitFor(() => expect(sseCursors).toContain("cur-nav08-1"));
+    await vi.waitFor(() => expect(appStore.state.currentSession?.status).toBe("busy"));
+  } finally {
+    disconnectAppBackend();
+    binding.dispose();
+    vi.unstubAllGlobals();
   }
 }
 
@@ -410,7 +503,7 @@ export const NAV_INVARIANTS: InvariantEntry[] = [
     id: "INV-NAV-08",
     class: "required",
     structural: assertNav08,
-    note: "Create enrich uses enrichCreatedSession (no resumeProjectEventsAfter / resumeChatSession)",
+    note: "Create enrich uses enrichCreatedSession and replays live events after the bootstrap cursor",
   },
   {
     id: "INV-NAV-09",

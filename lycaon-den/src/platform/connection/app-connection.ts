@@ -8,7 +8,7 @@ import type { EntityRetire } from "../../lifecycle/entity-retire.ts";
 import { refreshPreflight, resetPreflightStore } from "../persistence/preflight-store.ts";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import type { NoticeScope } from "../../notices/notice-scope.ts";
-import { APP_SCOPE } from "../../notices/notice-scope.ts";
+import { APP_SCOPE, sessionScope } from "../../notices/notice-scope.ts";
 import { fileSummariesSettingKnown, refreshFileSummariesSetting, resetFileSummariesSetting } from "../../settings/editor/file-summary-settings.ts";
 import type { CostStore } from "../../store/cost-store.ts";
 import { cancelWorkerTranscriptCoalesce } from "../../chat/worker/worker-transcript-coalesce.ts";
@@ -199,7 +199,7 @@ export function attachKnownBackend(
   void invalidateContributionFrame();
   appStore.actions.setSidecarStatus("connecting");
   const generation = host.generation;
-  const verified = host.handshake(client, generation).then((hostInfo) => {
+  const verified = host.handshake(client, generation).then(async (hostInfo) => {
     host.assertCurrent(generation, client);
     if (!hostInfo.compatible) {
       appStore.actions.setSidecarStatus("connected");
@@ -207,12 +207,23 @@ export function attachKnownBackend(
     }
     markSidecarConnected(appStore);
     resubscribeForegroundProjectEvents(appStore);
-    if (appStore.state.currentSession?.id) {
-      void reconcileActiveScope(appStore, client, projectsRegistry(), {
-        onSessionGone: handleSessionGone,
-        resumeVisible: true,
-        shouldApply: () => generation === host.generation && host.client === client,
-      }).catch(() => undefined);
+    const current = appStore.state.currentSession;
+    if (current?.id) {
+      try {
+        await reconcileActiveScope(appStore, client, projectsRegistry(), {
+          onSessionGone: handleSessionGone,
+          resumeVisible: true,
+          shouldApply: () => generation === host.generation && host.client === client,
+        });
+      } catch (err) {
+        if (
+          generation === host.generation &&
+          host.client === client &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
+          noticeReporterFor(sessionScope(current.project_id, current.id)).reportError(err);
+        }
+      }
     }
     return true;
   }).catch(() => {

@@ -251,11 +251,43 @@ export function isHeartbeatComment(data: string): boolean {
   return data.startsWith(SSE_HEARTBEAT_PREFIX);
 }
 
+/** Host replay buffer is 4096 events; retain 2x per connection so replay never repeats one-time effects. */
+const SIDE_EFFECT_EVENT_ID_CAP = 8192;
+const connectionSideEffects = new WeakMap<
+  BackendConnection,
+  { ids: Set<string>; order: string[] }
+>();
+
+function sideEffectTracker(connection: BackendConnection): {
+  has: (eventId: string) => boolean;
+  mark: (eventId: string) => void;
+} {
+  let state = connectionSideEffects.get(connection);
+  if (!state) {
+    state = { ids: new Set(), order: [] };
+    connectionSideEffects.set(connection, state);
+  }
+  const bucket = state;
+  return {
+    has: (eventId: string) => eventId !== "" && bucket.ids.has(eventId),
+    mark: (eventId: string) => {
+      if (!eventId || bucket.ids.has(eventId)) return;
+      bucket.ids.add(eventId);
+      bucket.order.push(eventId);
+      if (bucket.order.length > SIDE_EFFECT_EVENT_ID_CAP) {
+        const expired = bucket.order.shift();
+        if (expired) bucket.ids.delete(expired);
+      }
+    },
+  };
+}
+
 function dispatchTopic(
   envelope: EventEnvelope,
   handlers: TopicHandlers,
   storeActions?: AppStoreActions,
   appStore?: AppStore,
+  firstEffect = true,
 ): void {
   const handler = handlers[envelope.topic];
   if (handler) {
@@ -276,10 +308,12 @@ function dispatchTopic(
       break;
     }
     case EVENT_TOPIC.WORKER:
-      storeActions.updateWorker(normalizeWorkerEvent(envelope.data, envelope.scope));
+      storeActions.updateWorker(normalizeWorkerEvent(envelope.data, envelope.scope), {
+        notifyRoundCompleted: firstEffect,
+      });
       break;
     case EVENT_TOPIC.SCAN:
-      storeActions.addCodeScan(envelope.data);
+      storeActions.addCodeScan(envelope.data, { notifyListeners: firstEffect });
       break;
     case EVENT_TOPIC.LLM:
       storeActions.setLLMCallStatus(envelope.data);
@@ -349,9 +383,7 @@ export function subscribeEvents(
   const snapshotReads = sessionSnapshotReadFence(revisionContext);
   const seenEventIds = new Set<string>();
   const seenEventOrder: string[] = [];
-  // One-shot side effects (notices, imperative opens) must not repeat on cursor replay.
-  const sideEffectEventIds = new Set<string>();
-  const sideEffectEventOrder: string[] = [];
+  const sideEffects = sideEffectTracker(connection);
   let controller = new AbortController();
   const streams = new Set<Promise<void>>();
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -385,16 +417,6 @@ export function subscribeEvents(
     if (seenEventOrder.length > 4096) {
       const expired = seenEventOrder.shift();
       if (expired) seenEventIds.delete(expired);
-    }
-  };
-
-  const markSideEffectDelivered = (eventId: string) => {
-    if (!eventId || sideEffectEventIds.has(eventId)) return;
-    sideEffectEventIds.add(eventId);
-    sideEffectEventOrder.push(eventId);
-    if (sideEffectEventOrder.length > 4096) {
-      const expired = sideEffectEventOrder.shift();
-      if (expired) sideEffectEventIds.delete(expired);
     }
   };
 
@@ -459,7 +481,7 @@ export function subscribeEvents(
 
   const applyEnvelope = (envelope: EventEnvelope) => {
     traceSourceViewDelivery(envelope, "applying");
-    const firstEffect = !envelope.event_id || !sideEffectEventIds.has(envelope.event_id);
+    const firstEffect = !envelope.event_id || !sideEffects.has(envelope.event_id);
     if (envelope.topic === EVENT_TOPIC.SESSION) {
       const session = envelope.data;
       // An error is independently useful even when its snapshot is superseded.
@@ -513,7 +535,7 @@ export function subscribeEvents(
       const handler = handlers.board;
       if (handler) handler(boardEvent, envelope.scope);
     } else if (envelope.topic !== EVENT_TOPIC.CLI_OPEN || firstEffect) {
-      dispatchTopic(envelope, handlers, options.storeActions, options.appStore);
+      dispatchTopic(envelope, handlers, options.storeActions, options.appStore, firstEffect);
     }
     if (envelope.topic === EVENT_TOPIC.SESSION && options.storeActions) {
       const session = envelope.data;
@@ -526,7 +548,9 @@ export function subscribeEvents(
       }
     }
     options.onInvalidate?.(TOPIC_STORE_INVALIDATION[envelope.topic], envelope.scope);
-    if (envelope.topic === EVENT_TOPIC.SOURCE_OPERATION) deliverSourceOperationCompletion(connection, envelope.data);
+    if (envelope.topic === EVENT_TOPIC.SOURCE_OPERATION && firstEffect) {
+      deliverSourceOperationCompletion(connection, envelope.data);
+    }
     traceSourceViewDelivery(envelope, "applied");
   };
 
@@ -535,7 +559,7 @@ export function subscribeEvents(
     onApplied: (envelopes) => {
       for (const envelope of envelopes) {
         markDelivered(envelope.event_id);
-        markSideEffectDelivered(envelope.event_id);
+        sideEffects.mark(envelope.event_id);
       }
       if (applyFailurePending && !closed) {
         applyFailurePending = false;

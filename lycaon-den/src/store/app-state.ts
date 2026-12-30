@@ -757,10 +757,10 @@ export function createAppStore(
         }
       });
     },
-    updateWorker(event) {
+    updateWorker(event, opts) {
       const taskId = event.worker_id?.trim();
       if (!taskId) return;
-      if (isWorkerStatusTerminal(event.status)) {
+      if (opts?.notifyRoundCompleted !== false && isWorkerStatusTerminal(event.status)) {
         notifyWorkerRoundCompleted(taskId);
       }
       let boundChildSessionId: string | undefined;
@@ -873,11 +873,13 @@ export function createAppStore(
         );
       }
     },
-    addCodeScan(event) {
+    addCodeScan(event, opts) {
       // Identical summaries can announce newly committed finding history.
       const occurrence = { ...event };
       setState((draft) => { draft.latestCodeScan = occurrence; });
-      for (const receive of scanListeners) receive(occurrence);
+      if (opts?.notifyListeners !== false) {
+        for (const receive of scanListeners) receive(occurrence);
+      }
     },
     clearLatestCodeScan() {
       setState((draft) => { delete draft.latestCodeScan; });

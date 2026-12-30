@@ -231,4 +231,37 @@ describe("command receipt access", () => {
     await oldRead;
     expect(access.revision()).toBe("r3".padEnd(64, "0"));
   });
+
+  it("orders adoption by when the unpinned retry request was sent, not when the refused pinned read started", async () => {
+    const { get, revisions } = host({ p1: 5 }, { settled: false });
+    const access = await open(get);
+
+    // Request A starts read(0) BEFORE refresh, but its pinned read pauses before returning 409.
+    revisions.p1 = "r2".padEnd(64, "0");
+    let releasePinnedRefusal!: () => void;
+    const pinnedGate = new Promise<void>((resolve) => { releasePinnedRefusal = resolve; });
+    const baseImpl = get.getMockImplementation()!;
+    let pausedPinned = false;
+    get.mockImplementation(async (session, segScopes, window) => {
+      if (!pausedPinned && window.revision !== undefined) {
+        pausedPinned = true;
+        await pinnedGate;
+        return baseImpl(session, segScopes, window);
+      }
+      return baseImpl(session, segScopes, window);
+    });
+
+    const readA = access.read(0, signal());
+    await vi.waitFor(() => expect(pausedPinned).toBe(true));
+
+    // Refresh starts and finishes with r2 while A's pinned read is still waiting.
+    await access.refresh(signal());
+    expect(access.revision()).toBe("r2".padEnd(64, "0"));
+
+    // Host advances to r3; A's pinned read is refused and A sends its unpinned retry AFTER refresh.
+    revisions.p1 = "r3".padEnd(64, "0");
+    releasePinnedRefusal();
+    await readA;
+    expect(access.revision()).toBe("r3".padEnd(64, "0"));
+  });
 });
