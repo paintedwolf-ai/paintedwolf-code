@@ -449,22 +449,23 @@ echo "stderr-after-release" >&2
             self.assertIn("stderr-after-release", res_rel.stderr)
 
             # Hold lock in a background process and verify stderr still arrives after a refused acquire.
-            held_ready = Path(tmp) / "held.ready"
             holder_proc = subprocess.Popen(
                 [
                     "bash",
                     "-c",
-                    f'set -euo pipefail; source "{SCRIPTS / "digest-run-lock.sh"}"; digest_acquire_lock "{lockdir}" 5; touch "{held_ready}"; sleep 30',
+                    f'set -euo pipefail; source "{SCRIPTS / "digest-run-lock.sh"}"; digest_acquire_lock "{lockdir}" 5; echo LOCK_HELD; cat',
                 ],
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
             )
             try:
-                deadline = time.monotonic() + 5.0
-                while not held_ready.exists() and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                self.assertTrue(held_ready.exists(), "holder failed to acquire lock")
+                assert holder_proc.stdout is not None
+                ready_line = holder_proc.stdout.readline().strip()
+                if ready_line != "LOCK_HELD":
+                    holder_err = holder_proc.stderr.read() if holder_proc.stderr is not None else ""
+                    self.fail(f"holder failed to acquire lock (got {ready_line!r}): {holder_err}")
                 after_refused = f"""
 set -uo pipefail
 source "{SCRIPTS / 'digest-run-lock.sh'}"
@@ -478,7 +479,7 @@ exit 0
                 self.assertIn("stderr-after-refused rc=1", res_ref.stderr)
             finally:
                 holder_proc.kill()
-                holder_proc.wait(timeout=5)
+                holder_proc.wait()
 
 
 class UpgradeRehearseAndPrepareTests(unittest.TestCase):
