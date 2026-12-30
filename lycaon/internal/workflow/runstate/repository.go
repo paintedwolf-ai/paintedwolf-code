@@ -101,7 +101,7 @@ type Transcript interface {
 type RunnableNotifier interface{ NotifyRunnable() }
 
 type AssignmentsRepository interface {
-	RecordReviewBinding(context.Context, *api.WorkflowRun, reviewcoverage.Binding) error
+	RecordReviewBindingTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error
 	ReviewBinding(context.Context, string) (*reviewcoverage.Binding, error)
 	ReviewBindings(context.Context, string, string, string, int) ([]reviewcoverage.Binding, error)
 	ReviewInputRevision(context.Context, string) (int64, error)

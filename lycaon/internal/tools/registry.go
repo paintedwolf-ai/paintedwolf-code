@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 
 	"sync"
@@ -460,6 +461,7 @@ type InvocationHost struct {
 	// RootRecordReaders returns the readers of one root's database, by logical
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
+	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
 	// BindRecordReadersForReach adds the relations whose rows depend on the
 	// invocation's pinned reach.
 	BindRecordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers) `json:"-"`

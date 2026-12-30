@@ -71,9 +71,9 @@ func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID strin
 // and topology authority for one invocation.
 type Reach struct {
 	// Nil admits all catalog kinds.
-	Kinds            map[Kind]bool
+	Kinds map[Kind]bool
 	// WriteOperations are the catalog operations that the profile grants.
-	WriteOperations map[string]bool
+	WriteOperations  map[string]bool
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool

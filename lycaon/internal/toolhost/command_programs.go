@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sshproxy"
@@ -148,10 +150,21 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
+		// The program's sqlite3 commands share one call, opened by the first.
+		records := sync.OnceValue(func() *shell.RecordRequests {
+			return tc.Host.RecordRequests.In(recordrelations.WriteContextForegroundSQLite).Begin(tc.Identity.ToolCallID)
+		})
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
-			Natives:         map[string]command.NativeOperation{},
+			SettleInvocation: func(ctx context.Context) error {
+				settled, err := records().End(ctx)
+				if err != nil {
+					return DatabaseStop(shell.Kind(err), err, shell.Result{Records: settled})
+				}
+				return nil
+			},
+			Natives: map[string]command.NativeOperation{},
 			Builtins: func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
@@ -170,7 +183,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			},
 		}
 		// Every sqlite3 of one command shares it: what one read, none may save.
-		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState())
+		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
 		for _, name := range pathsText {
 			owners.Natives[name] = command.NativeOperation{Tool: name, ClosedForms: name == "sed", SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)

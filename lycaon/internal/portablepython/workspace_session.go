@@ -28,6 +28,7 @@ type workspaceSession struct {
 	observer               pythonruntime.OperationObserver
 	reader                 *shell.Reader
 	copyState              *shell.CopyState
+	records                *shell.RecordRequests
 	connectionID, cursorID string
 	cursor                 *workspaceCursor
 	usage                  WorkspaceUsage
@@ -52,7 +53,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	if cs == nil {
 		cs = shell.NewCopyState()
 	}
-	return &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
+	return &workspaceSession{records: d.RecordRequests.Begin(d.ToolCallID), access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
 }
 
 // frozen reports whether d is a complete view of uniquely named databases.
@@ -250,7 +251,27 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget, CopyState: s.copyState})
+		inv := shell.Invocation{
+			Args:        []string{q.Root},
+			Broker:      guestBroker{s.access.Broker, s.access},
+			Budget:      s.access.Budget,
+			CopyState:   s.copyState,
+			OperationID: s.access.OperationID,
+		}
+		readOnly := true
+		if s.records != nil {
+			inv.Records = s.records
+			readOnly = !s.access.RecordRequests.AdmitsWrites() || !s.access.isRecordsPublicPath(q.Root)
+		}
+		var (
+			r   *shell.Reader
+			err error
+		)
+		if readOnly {
+			r, err = shell.OpenReader(s.ctx, inv)
+		} else {
+			r, err = shell.OpenSession(s.ctx, inv, false)
+		}
 		if err != nil {
 			return out, nil, err
 		}

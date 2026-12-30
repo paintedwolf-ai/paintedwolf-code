@@ -664,3 +664,29 @@ func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 		t.Fatalf("OverlayPaths = (%d rows, gaps=%+v), want 1 row and 1 unreadable gap", len(oRows), oGaps)
 	}
 }
+
+func TestWorkerAssignmentUsesTheLastRound(t *testing.T) {
+	src := &stubWorkerSource{
+		workers: []api.BoardWorker{{WorkerID: "worker"}},
+		records: []workerrecords.Worker{{ID: "worker", Files: []string{"plan.go"}}},
+	}
+	d := Deps{Workers: src}
+	check := func(want string) {
+		t.Helper()
+		rows, err := d.readWorkers(t.Context(), recordrelations.Request{})
+		if err != nil || len(rows) != 1 || rows[0].Files == nil || *rows[0].Files != want {
+			t.Fatalf("read %+v, %v, want files %s", rows, err, want)
+		}
+	}
+	check(`["plan.go"]`)
+	src.workers[0].LatestJobID = "last"
+	if rows, err := d.readWorkers(t.Context(), recordrelations.Request{}); err == nil || len(rows) != 0 {
+		t.Errorf("missing job supplied a worker assignment: %+v, %v", rows, err)
+	}
+	src.tasks = []api.WorkerTask{{ID: "last", Files: []string{"chosen.go"}}}
+	check(`["chosen.go"]`)
+	src.tasks[0].Files = []string{}
+	check(`[]`)
+	src.tasks[0].Files = nil
+	check(`[]`)
+}

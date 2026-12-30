@@ -281,14 +281,7 @@ func settleRoundRow(ctx context.Context, q *db.Queries, params db.SettleWorkerRo
 }
 
 func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.WorkerTask {
-	var scopeCopy *api.TaskScope
-	if settled.Scope != nil {
-		cp := *settled.Scope
-		cp.Paths = append([]string(nil), settled.Scope.Paths...)
-		// Only a worker's first round names what the worker starts on.
-		cp.BaseOverlayID = ""
-		scopeCopy = &cp
-	}
+	scope, files := roundFocus(api.TaskScope{Mode: settled.EffectiveScope().Mode}, nil, workerrecords.Worker{}, settled)
 	next := api.WorkerTask{
 		ID:              nextJobID,
 		ProjectID:       settled.ProjectID,
@@ -306,8 +299,8 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 		AgentType:       settled.AgentType,
 		Status:          api.WorkerStatusPending,
 		Brief:           settled.Brief,
-		Files:           append([]string(nil), settled.Files...),
-		Scope:           scopeCopy,
+		Files:           files,
+		Scope:           &scope,
 	}
 	if next.EffectiveScope().IsWrite() {
 		next.OverlayID = nextJobID

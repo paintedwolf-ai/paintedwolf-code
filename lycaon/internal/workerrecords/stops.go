@@ -141,3 +141,8 @@ func (s *Store) RequestedStop(ctx context.Context, childSessionID string) (reaso
 	}
 	return reason, err == nil, err
 }
+
+// JobStop returns the stop requests recorded for the job.
+func (s *Store) JobStop(ctx context.Context, jobID string) (*JobStop, error) {
+	return ReadJobStop(ctx, s.q, jobID)
+}

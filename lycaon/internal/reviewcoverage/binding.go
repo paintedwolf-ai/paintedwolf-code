@@ -34,6 +34,13 @@ type Binding struct {
 	InvestigationJobs []string   `json:"investigation_job_ids,omitempty"`
 }
 
+// Reservation is a binding to record in the transaction that adds its job. It
+// holds for the run revision it was worked out from.
+type Reservation struct {
+	Binding     Binding
+	RunRevision int64
+}
+
 // Scoped retains precisely the registered obligations and gaps affecting them.
 func Scoped(subject Assignment, obligations []string, claims ...string) Assignment {
 	out := Assignment{Claims: map[string]string{}}

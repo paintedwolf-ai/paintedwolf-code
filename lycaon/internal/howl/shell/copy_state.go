@@ -2,7 +2,9 @@ package shell
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +21,14 @@ type CopyRefusedError struct {
 
 func (e *CopyRefusedError) Error() string {
 	return fmt.Sprintf("refused persistent copy to %s after reading %s", e.Target, strings.Join(e.Relations, ", "))
+}
+
+// HostRequest is one row that a statement writes to a record relation, as the
+// saved-copy rule judges it.
+type HostRequest struct {
+	Table   string
+	Columns []string
+	Payload map[string]any
 }
 
 // CopyState tracks non-persistable record reads, untrusted row fetches, and
@@ -131,4 +141,260 @@ func (cs *CopyState) CheckWrite(target string, extraNonPersistable []string) err
 		cs.refusal = &CopyRefusedError{Relations: slices.Clone(rels), Target: target}
 	}
 	return &CopyRefusedError{Relations: rels, Target: target}
+}
+
+// CopyColumnDomain classifies whether a writable host column can carry
+// arbitrary copyable text or is restricted to a host-validated closed domain.
+// Unknown tables and unknown columns always default to CopyDomainProtected.
+type CopyColumnDomain int
+
+const (
+	CopyDomainProtected CopyColumnDomain = iota
+	CopyDomainClosedEnum
+	CopyDomainInteger
+	CopyDomainMintedID
+)
+
+// WritableColumnSpec is the single authoritative contract for each writable
+// host-request column's copy-protection domain and value rules.
+type WritableColumnSpec struct {
+	Table   string
+	Column  string
+	Domain  CopyColumnDomain
+	Allowed []string
+}
+
+var writableColumnRegistry = []WritableColumnSpec{
+	// result_acknowledgements
+	{Table: "result_acknowledgements", Column: "task_id", Domain: CopyDomainMintedID},
+	// plan
+	{Table: "plan", Column: "plan_id", Domain: CopyDomainMintedID},
+	{Table: "plan", Column: "position", Domain: CopyDomainInteger},
+	{Table: "plan", Column: "state", Domain: CopyDomainClosedEnum, Allowed: []string{"pending", "in_progress", "done", "skipped", "blocked"}},
+	{Table: "plan", Column: "label", Domain: CopyDomainProtected},
+	// plan_checks
+	{Table: "plan_checks", Column: "plan_id", Domain: CopyDomainMintedID},
+	{Table: "plan_checks", Column: "position", Domain: CopyDomainInteger},
+	{Table: "plan_checks", Column: "state", Domain: CopyDomainClosedEnum, Allowed: []string{"pending", "passed", "failed", "skipped"}},
+	{Table: "plan_checks", Column: "kind", Domain: CopyDomainClosedEnum, Allowed: []string{"command", "test", "build", "lint", "artifact"}},
+	{Table: "plan_checks", Column: "artifact_kind", Domain: CopyDomainClosedEnum, Allowed: []string{"file", "diff", "plan", "receipt"}},
+	{Table: "plan_checks", Column: "minimum", Domain: CopyDomainInteger},
+	{Table: "plan_checks", Column: "maximum", Domain: CopyDomainInteger},
+	{Table: "plan_checks", Column: "selector", Domain: CopyDomainProtected},
+}
+
+// LookupWritableColumn returns the authoritative copy-protection contract for
+// (table, column) using the shared SQLite ASCII fold. Unknown tables or
+// columns default to CopyDomainProtected. The returned Allowed slice is a
+// defensive copy.
+func LookupWritableColumn(table, column string) WritableColumnSpec {
+	t := admit.Fold(table)
+	c := admit.Fold(column)
+	for _, s := range writableColumnRegistry {
+		if s.Table == t && s.Column == c {
+			s.Allowed = slices.Clone(s.Allowed)
+			return s
+		}
+	}
+	return WritableColumnSpec{Table: t, Column: c, Domain: CopyDomainProtected}
+}
+
+func cloneScalarValue(v any) (any, bool) {
+	switch x := v.(type) {
+	case nil:
+		return nil, true
+	case string:
+		if !utf8.ValidString(x) {
+			return nil, false
+		}
+		return x, true
+	case bool:
+		return x, true
+	case int:
+		return int64(x), true
+	case int8:
+		return int64(x), true
+	case int16:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int64:
+		return x, true
+	case uint:
+		if uint64(x) > math.MaxInt64 {
+			return nil, false
+		}
+		return int64(x), true
+	case uint8:
+		return int64(x), true
+	case uint16:
+		return int64(x), true
+	case uint32:
+		return int64(x), true
+	case uint64:
+		if x > math.MaxInt64 {
+			return nil, false
+		}
+		return int64(x), true
+	case float32:
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, false
+		}
+		return f, true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
+		return x, true
+	case []byte:
+		if x == nil {
+			return nil, true
+		}
+		cp := make([]byte, len(x))
+		copy(cp, x)
+		return cp, true
+	default:
+		return nil, false
+	}
+}
+
+// freezeHostRequest validates 1-to-1 key identity between req.Columns and
+// req.Payload under the shared SQLite ASCII fold, rejects malformed UTF-8 in
+// identifiers and text values, constrains every payload value to the supported
+// SQLite scalar domain (with non-nil owned []byte copies distinct from NULL,
+// and typed nil []byte normalized to NULL), rejects duplicate folded keys or
+// unvalidated payload entries, and returns an immutable copy.
+func freezeHostRequest(req HostRequest) (HostRequest, bool) {
+	if req.Table == "" || !utf8.ValidString(req.Table) || len(req.Columns) == 0 || len(req.Payload) != len(req.Columns) {
+		return HostRequest{}, false
+	}
+	foldedCols := make([]string, 0, len(req.Columns))
+	seenCols := make(map[string]bool, len(req.Columns))
+	for _, col := range req.Columns {
+		if col == "" || !utf8.ValidString(col) {
+			return HostRequest{}, false
+		}
+		fc := admit.Fold(col)
+		if seenCols[fc] {
+			return HostRequest{}, false
+		}
+		seenCols[fc] = true
+		foldedCols = append(foldedCols, fc)
+	}
+	frozenPayload := make(map[string]any, len(req.Payload))
+	for k, v := range req.Payload {
+		if !utf8.ValidString(k) {
+			return HostRequest{}, false
+		}
+		fk := admit.Fold(k)
+		if !seenCols[fk] {
+			return HostRequest{}, false
+		}
+		if _, dup := frozenPayload[fk]; dup {
+			return HostRequest{}, false
+		}
+		cloned, ok := cloneScalarValue(v)
+		if !ok {
+			return HostRequest{}, false
+		}
+		frozenPayload[fk] = cloned
+	}
+	if len(frozenPayload) != len(foldedCols) {
+		return HostRequest{}, false
+	}
+	return HostRequest{
+		Table:   admit.Fold(req.Table),
+		Columns: foldedCols,
+		Payload: frozenPayload,
+	}, true
+}
+
+func validContentFreeValue(spec WritableColumnSpec, val any, isMintedID func(table, column, id string) bool) bool {
+	switch spec.Domain {
+	case CopyDomainClosedEnum:
+		s, ok := val.(string)
+		return ok && slices.Contains(spec.Allowed, s)
+	case CopyDomainInteger:
+		_, ok := val.(int64)
+		return ok
+	case CopyDomainMintedID:
+		id, ok := val.(string)
+		if !ok || id == "" || isMintedID == nil {
+			return false
+		}
+		return isMintedID(spec.Table, spec.Column, id)
+	default:
+		return false
+	}
+}
+
+func isContentFreeFrozenRequest(frozen HostRequest, isMintedID func(table, column, id string) bool) bool {
+	for _, col := range frozen.Columns {
+		spec := LookupWritableColumn(frozen.Table, col)
+		if spec.Domain == CopyDomainProtected {
+			return false
+		}
+		if !validContentFreeValue(spec, frozen.Payload[col], isMintedID) {
+			return false
+		}
+	}
+	return true
+}
+
+func (cs *CopyState) checkFrozenHostRequest(frozen HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
+	if cs == nil {
+		return nil
+	}
+	if isContentFreeFrozenRequest(frozen, isMintedID) {
+		if ref, ok := cs.Refused(); ok {
+			return ref
+		}
+		return nil
+	}
+	return cs.CheckWrite(frozen.Table, extraNonPersistable)
+}
+
+// CheckHostRequest enforces the saved-copy rule for a host request write
+// using the authoritative WritableColumnSpecs contract and value/ID
+// validation. Content-free writes whose values validate are permitted after a
+// protected read unless a refusal has already latched; protected, unknown, or
+// invalid writes are refused and discard all uncommitted work.
+func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
+	if cs == nil {
+		return nil
+	}
+	frozen, ok := freezeHostRequest(req)
+	if !ok {
+		return cs.CheckWrite(admit.Fold(req.Table), extraNonPersistable)
+	}
+	return cs.checkFrozenHostRequest(frozen, isMintedID, extraNonPersistable)
+}
+
+func (cs *CopyState) HasNonPersistable() bool {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return len(cs.nonPersistable) > 0
+}
+
+// checkRequest refuses to write what must not be saved into a column that
+// keeps it.
+func (cs *CopyState) checkRequest(p *admit.Plan, sources []string) error {
+	if !cs.HasNonPersistable() && len(sources) == 0 {
+		return nil
+	}
+	if ref, ok := cs.Refused(); ok {
+		return classify(RecordsCopyRefused, ref)
+	}
+	for o, cols := range p.RequestWriteCols {
+		for col := range cols {
+			if LookupWritableColumn(o.Name, col).Domain != CopyDomainProtected {
+				continue
+			}
+			if err := cs.CheckWrite(o.Name, sources); err != nil {
+				return classify(RecordsCopyRefused, err)
+			}
+		}
+	}
+	return nil
 }

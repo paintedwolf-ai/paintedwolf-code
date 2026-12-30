@@ -50,6 +50,12 @@ type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
 	EnqueueWithTx(ctx context.Context, projectID string, task api.WorkerTask, write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error)) (api.WorkerTask, error)
+	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
+	PublishEnqueued(ctx context.Context, jobID string)
+	// CommitStart runs write in one transaction behind the session's admission
+	// gate and wakes claimers after it commits.
+	CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error
+	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.

@@ -47,7 +47,7 @@ type WriteRefusalReason string
 
 const (
 	ReasonReadOnlyRelation   WriteRefusalReason = "read_only_relation"
-	ReasonWriteKindWithheld       WriteRefusalReason = "withheld_kind"
+	ReasonWriteKindWithheld  WriteRefusalReason = "withheld_kind"
 	ReasonOperationDenied    WriteRefusalReason = "operation_denied"
 	ReasonUnknownOperation   WriteRefusalReason = "unknown_operation"
 	ReasonOperationAmbiguous WriteRefusalReason = "operation_ambiguous"

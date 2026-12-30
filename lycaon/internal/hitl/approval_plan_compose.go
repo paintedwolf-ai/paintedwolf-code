@@ -26,12 +26,28 @@ func ComposedApprovalAction(action ProposedAction, reviews []*PreparedApproval) 
 // ComposeCapabilityApprovals intersects durations and preserves each plan’s
 // authority. Publish the plan with ComposedApprovalAction.
 func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApproval) (*ApprovalPlan, *gate.Decision, error) {
+	return composeApprovals(action, reviews, "Allow command capabilities", "Use the listed capabilities")
+}
+
+// ComposeActionApprovals makes one card of several actions that are accepted or
+// declined together, each a target with its own arguments.
+func ComposeActionApprovals(action ProposedAction, reviews []*PreparedApproval) (*ApprovalPlan, *gate.Decision, error) {
+	var titles, actions []string
+	for _, review := range reviews {
+		if plan := review.Request.ApprovalPlan; plan != nil {
+			titles, actions = append(titles, plan.Subject.Title), append(actions, plan.Presentation.Action)
+		}
+	}
+	return composeApprovals(action, reviews, strings.Join(uniqueCopy(titles), ", "), strings.Join(uniqueCopy(actions), ", "))
+}
+
+func composeApprovals(action ProposedAction, reviews []*PreparedApproval, title, act string) (*ApprovalPlan, *gate.Decision, error) {
 	if len(reviews) == 0 {
 		return nil, nil, fmt.Errorf("capability review has no plans")
 	}
 	decision := &gate.Decision{Posture: gate.PostureLight}
-	subject := ApprovalSubject{Kind: ApprovalSubjectActionSet, Title: "Allow command capabilities"}
-	presentation := ApprovalPresentation{Action: "Use the listed capabilities", Tool: action.Invocation.Tool, Command: action.Presentation.Command}
+	subject := ApprovalSubject{Kind: ApprovalSubjectActionSet, Title: title}
+	presentation := ApprovalPresentation{Action: act, Tool: action.Invocation.Tool, Command: action.Presentation.Command}
 	var reasons []api.ApprovalGate
 	var reasonKeys []string
 	var held *HeldRelease

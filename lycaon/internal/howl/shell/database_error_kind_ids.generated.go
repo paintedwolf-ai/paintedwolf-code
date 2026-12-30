@@ -49,6 +49,14 @@ const (
 	// RecordsCoded is a refusal that a record reader raises with a code of its
 	// own.
 	RecordsCoded ErrorKind = "records_coded"
+	// DatabaseHostOwned is a write naming a column filled by the host.
+	DatabaseHostOwned ErrorKind = "database_host_owned"
+	// PlanInvalid is a record change that did not meet the relation's
+	// requirements.
+	PlanInvalid ErrorKind = "plan_invalid"
+	// RecordsHeld is a write that stopped while waiting for an earlier commit to
+	// settle.
+	RecordsHeld ErrorKind = "records_held"
 )
 
 var allErrorKindValues = []ErrorKind{
@@ -75,6 +83,9 @@ var allErrorKindValues = []ErrorKind{
 	RecordsNotAvailable,
 	RecordsCopyRefused,
 	RecordsCoded,
+	DatabaseHostOwned,
+	PlanInvalid,
+	RecordsHeld,
 }
 
 // AllErrorKindValues returns every ErrorKind in vocab order.
@@ -87,7 +98,7 @@ func AllErrorKindValues() []ErrorKind {
 // committed.
 func (v ErrorKind) IsRecoverySafe() bool {
 	switch v {
-	case UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
+	case UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded, DatabaseHostOwned, PlanInvalid:
 		return true
 	}
 	return false
@@ -95,7 +106,7 @@ func (v ErrorKind) IsRecoverySafe() bool {
 
 // ErrorKindRecoverySafeValues returns the recovery_safe group in vocab order.
 func ErrorKindRecoverySafeValues() []ErrorKind {
-	return []ErrorKind{UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded}
+	return []ErrorKind{UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded, DatabaseHostOwned, PlanInvalid}
 }
 
 // IsRequest reports whether the value is in the request group: The answer is
@@ -134,7 +145,7 @@ func ErrorKindStateUnverifiedValues() []ErrorKind {
 // known.
 func (v ErrorKind) IsStopped() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, RecordsHeld:
 		return true
 	}
 	return false
@@ -142,7 +153,7 @@ func (v ErrorKind) IsStopped() bool {
 
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, RecordsHeld}
 }
 
 // IsUndecided reports whether the value is in the undecided group: The host

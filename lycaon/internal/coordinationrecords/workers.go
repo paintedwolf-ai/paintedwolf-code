@@ -2,6 +2,8 @@ package coordinationrecords
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -25,6 +27,14 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
 	if err != nil {
 		return nil, nil, err
+	}
+	tasks, err := d.Workers.WorkerTasks(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	taskByID := make(map[string]api.WorkerTask, len(tasks))
+	for _, task := range tasks {
+		taskByID[task.ID] = task
 	}
 	recByID := make(map[string]workerrecords.Worker, len(recs))
 	recByChild := make(map[string]workerrecords.Worker, len(recs))
@@ -101,13 +111,55 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			StartedAt:      rec.CreatedAt,
 			UpdatedAt:      bw.UpdatedAt,
 			EndedAt:        endedAt,
-			RowUntrusted:   about != "" || bw.ParkedReason != "",
+			// An assignment is in the words of the session that reads it, unless it
+			// was copied. The reason for a wait is the worker's.
+			RowUntrusted: rec.TextCopied || bw.ParkedReason != "",
 		}
+		latest, found := taskByID[bw.LatestJobID]
+		if bw.LatestJobID != "" && !found || bw.LatestJobID == "" && rec.NextRoundOrdinal > 1 {
+			return nil, fmt.Errorf("worker %s has no job for its last round", wid)
+		}
+		workerAssignment(&row, rec, latest, taskByID)
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
 	gaps := append(d.gap(recordrelations.ReasonWithheld, hidden), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
+}
+
+// workerAssignment fills the columns a worker is started and stopped by. latest
+// is its latest round's job, empty for a worker that has none.
+func workerAssignment(row *recordrelations.WorkersRow, rec workerrecords.Worker, latest api.WorkerTask, tasks map[string]api.WorkerTask) {
+	brief := rec.Charter
+	row.SharedContext, brief.SharedContext = strPtr(brief.SharedContext), ""
+	if brief.Goal != "" {
+		row.Brief = jsonPtr(brief)
+	}
+	row.WorkflowWorkId = strPtr(rec.WorkflowWorkID)
+	if latest.ID == "" {
+		row.Scope = jsonPtr(api.TaskScope{Mode: api.TaskScopeMode(rec.ScopeMode)})
+		row.Files = jsonPtr(rec.Files)
+		return
+	}
+	row.Scope = jsonPtr(latest.EffectiveScope())
+	row.Files = jsonPtr(append([]string{}, latest.Files...))
+	var after []string
+	for _, id := range latest.AfterWorkers {
+		if name := tasks[id].WorkerName; name != "" {
+			after = append(after, name)
+		}
+	}
+	if len(after) > 0 {
+		row.AfterWorkers = jsonPtr(after)
+	}
+	row.ReviewOf = strPtr(latest.ReviewOf)
+	row.Outcome = strPtr("started")
+	if row.State == string(api.WorkerStateWaiting) {
+		row.Outcome = strPtr("queued")
+	}
+	if rec.NextRoundOrdinal > 1 {
+		row.Round = int64Ptr(rec.NextRoundOrdinal - 1)
+	}
 }
 
 // readerRole is the side of a worker's messages this invocation reads as.

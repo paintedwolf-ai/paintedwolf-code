@@ -54,6 +54,7 @@ type Worker struct {
 	ClosedReason      string                `json:"closed_reason,omitempty"`
 	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
+	TextCopied        bool                  `json:"text_copied,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
@@ -69,8 +70,8 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead,
-		CreatedAt:    w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		TextCopied: w.TextCopied != 0, ResultsAhead: w.ResultsAhead,
+		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
@@ -726,4 +727,13 @@ func decodeCharter(raw string) api.WorkerTaskCharter {
 	var charter api.WorkerTaskCharter
 	_ = json.Unmarshal([]byte(raw), &charter)
 	return normalizeCharter(charter)
+}
+
+// TextCopied reports whether the worker that jobID runs holds copied text.
+func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
+	copied, err := s.q.WorkerTextCopied(ctx, jobID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	return copied != 0, err
 }

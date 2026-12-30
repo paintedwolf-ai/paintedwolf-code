@@ -38,13 +38,18 @@ type Parameters struct {
 	Named      map[string]any
 }
 
-func OpenReader(ctx context.Context, in Invocation) (_ *Reader, err error) {
+func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
+	return OpenSession(ctx, in, true)
+}
+
+// OpenSession opens a bounded SQL connection with the given access.
+func OpenSession(ctx context.Context, in Invocation, readonly bool) (_ *Reader, err error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
 	defer report(ctx, &err)
 	in.Stdout, in.Stderr = io.Discard, io.Discard
-	s, err := openWorkspace(ctx, in, in.Args[0], true)
+	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +58,17 @@ func OpenReader(ctx context.Context, in Invocation) (_ *Reader, err error) {
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
+}
+
+// available reports whether the connection can take an operation now.
+func (r *Reader) available() error {
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
+	}
+	if err := r.s.store.usable(); err != nil {
+		return &diagnostic{err}
+	}
+	return nil
 }
 
 func (r *Reader) Close() error {
@@ -82,8 +98,8 @@ func (r *Reader) Close() error {
 func (r *Reader) Rollback() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	defer report(r.ctx, &err)
 	if r.s.store.autocommit() {
@@ -162,8 +178,8 @@ type Cursor struct {
 func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	if len(text) > sqlconn.MaxSQL {
 		return nil, fail(BudgetExceeded, "oversized SQL")

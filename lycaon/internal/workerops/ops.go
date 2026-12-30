@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -581,11 +582,37 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	if snap, err = s.resolve(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
+	out, err := recordStop(ctx, s.Reader.Records, actor, op, snap, reason)
+	if err != nil || out.JobID == "" {
+		return out, err
+	}
+	if err := cancel(ctx, out.JobID); err != nil {
+		return Stop{}, err
+	}
+	return out, nil
+}
+
+// StopTx records the same stop in the caller's transaction.
+func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
+	reader := s.Reader
+	reader.Records = reader.Records.Within(tx)
+	w, err := reader.Records.Worker(ctx, actor, workerID)
+	if err != nil {
+		return Stop{}, err
+	}
+	snap, err := reader.Read(ctx, actor, w)
+	if err != nil {
+		return Stop{}, err
+	}
+	return recordStop(ctx, reader.Records, actor, op, snap, reason)
+}
+
+func recordStop(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot, reason string) (Stop, error) {
 	out := Stop{Worker: snap.Worker.Name}
 	latest, hasRound := snap.Latest()
 	switch {
 	case snap.View.Admits(workerstate.OpCancel):
-		jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+		jobID, err := records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
 		if err != nil {
 			return Stop{}, err
 		}
@@ -593,24 +620,23 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 			return out, nil
 		}
 		out.JobID = jobID
-		return out, cancel(ctx, jobID)
+		return out, nil
 	case snap.View.Admits(workerstate.OpWithdraw):
 		if hasRound && latest.SettledAt == "" {
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+			jobID, err := records.RequestWithdrawStop(ctx, actor, op, snap.Worker.ID, reason)
 			if err != nil {
 				return Stop{}, err
 			}
 			if jobID != "" {
 				out.JobID = jobID
-				if err := cancel(ctx, jobID); err != nil {
-					return Stop{}, err
-				}
+				out.Withdrawn = true
+				return out, nil
 			}
 		}
 		if strings.TrimSpace(reason) == "" {
 			reason = "withdrawn"
 		}
-		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+		if _, err := records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
 			return Stop{}, err
 		}
 		out.Withdrawn = true

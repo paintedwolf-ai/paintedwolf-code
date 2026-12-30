@@ -95,6 +95,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		err = fail(UncommittedTransaction, "input ended before commit")
 	}
 	if err != nil {
+		err = s.store.in.Records.statementFailure(s.statements, s.store.policy.Reach, err)
 		err = s.stopped(ctx, err)
 	}
 	return s.result, err
@@ -109,6 +110,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	s.statements++
 	if s.statements > MaxStatements {
 		return fail(BudgetExceeded, "statement count exceeded")
+	}
+	if s.store.unsettled != nil {
+		return classify(Uncertain, s.store.unsettled)
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
@@ -182,12 +186,17 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
 	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
+	var deferredRecordReads []string
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
 			return s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
+			if _, writable := s.store.policy.WritableRecords[rel]; writable {
+				deferredRecordReads = append(deferredRecordReads, rel)
+				continue
+			}
 			s.copyState.RecordRead(rel)
 		}
 	}
@@ -201,7 +210,10 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if err := s.executeReporting(ctx, p, deps); err != nil {
+		if err := s.beginRequests(p, nonPersistable); err != nil {
+			return err
+		}
+		if err := s.endRequests(ctx, p, own, s.executeReporting(ctx, p, deps, deferredRecordReads)); err != nil {
 			return err
 		}
 		if p.Persistent() {
@@ -237,8 +249,16 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 
 // executeReporting runs p and adds what its record reads reported to deps and
 // to the result.
-func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof) error {
-	err := s.execute(ctx, p, deps)
+func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof, deferredRecordReads []string) error {
+	returnsRows, err := s.execute(ctx, p, deps)
+	if !returnsRows {
+		deferredRecordReads = nonPersistableExcludingTargets(deferredRecordReads, p.RequestWrites)
+	}
+	for _, rel := range deferredRecordReads {
+		if s.records.ReadSavedRows(rel) {
+			s.copyState.RecordRead(rel)
+		}
+	}
 	if s.records.Untrusted() {
 		s.result.Untrusted = true
 		s.copyState.MarkUntrusted()
@@ -313,6 +333,23 @@ func nonPersistableRelations(policy admit.Policy, p *admit.Plan, deps proof) []s
 	return out
 }
 
+func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {
+	if len(rels) == 0 || len(targets) == 0 {
+		return rels
+	}
+	targetNames := make(map[string]bool, len(targets))
+	for o := range targets {
+		targetNames[o.Name] = true
+	}
+	var out []string
+	for _, r := range rels {
+		if !targetNames[r] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func persistentTarget(p *admit.Plan) string {
 	var names []string
 	for o := range p.Writes {
@@ -324,9 +361,11 @@ func persistentTarget(p *admit.Plan) string {
 	return strings.Join(names, ", ")
 }
 
-func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
+// execute runs one statement and reports whether it hands rows to the program,
+// as a SELECT and a RETURNING list do.
+func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (returnsRows bool, err error) {
 	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
-		return err
+		return false, err
 	}
 	defer func() { err = errors.Join(err, sqlconn.Authorize(s.store.c, nil)) }()
 	// Catalog writes and receipt inserts share this connection. Restore
@@ -338,7 +377,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		raw.SetStatementColumns(func(info []sqlite.ColumnInfo) { colInfo = info })
 		return nil
 	}); err != nil {
-		return err
+		return false, err
 	}
 	defer func() {
 		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
@@ -350,11 +389,12 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	s.result.Ran = true
 	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
+	returnsRows = len(colInfo) > 0
 	if s.reader != nil {
-		return s.reader.consume(ctx, rows, deps)
+		return returnsRows, s.reader.consume(ctx, rows, deps)
 	}
 	plans := planRows(p, colInfo, s.records.BoundTableAliases)
 	credit := &plans.credit
@@ -371,13 +411,13 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		if len(credit.uncredited) > 0 {
 			s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
 		}
-		return streamErr
+		return returnsRows, streamErr
 	}
 	s.countRows(out.rows)
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
-			return errors.New("truncated write output")
+			return returnsRows, errors.New("truncated write output")
 		}
 		credit.noteCut()
 		s.result.OutputTruncated = true
@@ -387,7 +427,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if len(credit.uncredited) > 0 {
 		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
 	}
-	return nil
+	return returnsRows, nil
 }
 func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	if len(b) == 0 {

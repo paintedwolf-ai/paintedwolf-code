@@ -85,9 +85,14 @@ func (p *programHost) programWithoutProgress(t *testing.T, program, approvals st
 
 // programModel answers "run the program" with one command call.
 func programModel(args map[string]any) modelcall.LLMClient {
+	return programModelCall("program-1", args)
+}
+
+// programModelCall is programModel for a call with that ID.
+func programModelCall(id string, args map[string]any) modelcall.LLMClient {
 	return llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern:      "run the program",
-		ToolCalls:    []llm.MockToolCall{{ID: "program-1", Name: "command", Args: args}},
+		ToolCalls:    []llm.MockToolCall{{ID: id, Name: "command", Args: args}},
 		FollowUpText: "Program finished.",
 	}}})
 }
@@ -122,10 +127,13 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
 	testutil.FailErr(t, "active run", err)
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "get scaffold vars", err)
-	delete(vars, "content_review")
-	testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, dir, vars))
+	// An Ask session binds no workflow run.
+	if run != nil {
+		vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "get scaffold vars", err)
+		delete(vars, "content_review")
+		testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, dir, vars))
+	}
 	h.Server.Admin.Capabilities.Access.Gate.PutAskQuiet(hitl.AskQuiet{
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
@@ -143,6 +151,15 @@ func (s *commandProgramSession) prompt(ctx context.Context) error {
 // approval the host announces for this session, with the prompt's result.
 func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 	t.Helper()
+	checkpoint, done := s.promptOrApproval(t)
+	if checkpoint.ID == "" {
+		t.Fatalf("prompt ended before an approval was announced: %v", <-done)
+	}
+	return checkpoint, done
+}
+
+func (s *commandProgramSession) promptOrApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
+	t.Helper()
 	stream, unsubscribe, err := s.h.Events.Subscribe(t.Context(), events.Subscription{Project: s.project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to checkpoints", err)
 	defer unsubscribe()
@@ -151,7 +168,8 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("prompt ended before an approval was announced: %v", err)
+			done <- err
+			return wire.CheckpointEvent{}, done
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue

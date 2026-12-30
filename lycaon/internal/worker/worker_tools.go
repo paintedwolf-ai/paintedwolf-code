@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -31,13 +33,13 @@ const (
 
 // WorkerToolDeps wires the worker tools.
 type WorkerToolDeps struct {
-	Ops              *workerops.Service
-	Queue            WorkerQueue
-	Tasks            WorkerTasks
-	Workers          WorkersConfig
-	Plan             *workerplan.Service
-	BindWorkflowTask func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
-	ComposePrompt    func(context.Context, tools.ToolContext, string, api.WorkerTaskCharter, *api.WorkerTask) (string, error)
+	Ops           *workerops.Service
+	Queue         WorkerQueue
+	Tasks         WorkerTasks
+	Workers       WorkersConfig
+	Plan          *workerplan.Service
+	Workflow      WorkflowTasks
+	ComposePrompt ComposePrompt
 }
 
 // RegisterWorkerTools registers instruct_worker, shelve_overlay and
@@ -59,7 +61,11 @@ func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error 
 }
 
 func coordinatorActor(tctx tools.ToolContext) workerrecords.Actor {
-	id := strings.TrimSpace(tctx.Identity.SessionID)
+	return sessionCoordinator(tctx.Identity.SessionID)
+}
+
+func sessionCoordinator(sessionID string) workerrecords.Actor {
+	id := strings.TrimSpace(sessionID)
 	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleCoordinator, PrincipalID: id}
 }
 
@@ -133,12 +139,26 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
-func latestRoundJob(ctx context.Context, deps WorkerToolDeps, tctx tools.ToolContext, w workerrecords.Worker) (*api.WorkerTask, bool, error) {
-	rounds, err := deps.Ops.Reader.Records.RoundsBefore(ctx, coordinatorActor(tctx), w.ID, 0, 1)
-	if err != nil || len(rounds) == 0 {
-		return nil, false, err
+// latestRoundJob returns nil without error only before the first round.
+func latestRoundJob(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, w workerrecords.Worker, readTask func(context.Context, string) (*api.WorkerTask, bool, error)) (*api.WorkerTask, error) {
+	rounds, err := records.RoundsBefore(ctx, actor, w.ID, 0, 1)
+	if err != nil {
+		return nil, err
 	}
-	return deps.Tasks.ReadTask(ctx, rounds[0].JobID)
+	if len(rounds) == 0 && w.NextRoundOrdinal == 1 {
+		return nil, nil
+	}
+	if len(rounds) == 0 || rounds[0].Ordinal != w.NextRoundOrdinal-1 {
+		return nil, fmt.Errorf("worker %s has no matching last round", w.ID)
+	}
+	task, found, err := readTask(ctx, rounds[0].JobID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || task == nil {
+		return nil, fmt.Errorf("worker %s has no job for its last round", w.ID)
+	}
+	return task, nil
 }
 
 // roundEnqueuer enqueues a new round's job on the worker's own child session
@@ -164,19 +184,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return "", "", err
 		}
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		// The paths a worker was scoped to carry over while its mode holds.
-		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		prior, ok, err := latestRoundJob(ctx, deps, tctx, w)
+		prior, err := latestRoundJob(ctx, deps.Ops.Reader.Records, coordinatorActor(tctx), w, deps.Tasks.ReadTask)
 		if err != nil {
-			return "", "", fmt.Errorf("read the paths of the worker's last round: %w", err)
+			return "", "", fmt.Errorf("read the worker's last round: %w", err)
 		}
-		if ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			priorScope := prior.EffectiveScope()
-			taskScope.Paths = append([]string(nil), priorScope.Paths...)
-			taskScope.BaseOverlayID = priorScope.BaseOverlayID
-		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
-			taskScope.Paths = append([]string(nil), w.Files...)
-		}
+		taskScope, files := roundFocus(api.TaskScope{Mode: api.TaskScopeMode(mode)}, nil, w, prior)
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
 			Tool:       InstructWorkerTool,
@@ -192,22 +204,22 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return "", "", outcome.ToolError()
 		}
 		task := api.WorkerTask{
-			ID:               uuid.NewString(),
-			ParentSessionID:  w.SessionID,
-			ChildSessionID:   w.ChildSessionID,
-			AgentType:        agent,
-			Prompt:           job.Instructions,
-			Brief:            charter.Goal,
-			Scope:            taskScope,
-			Files:            append([]string(nil), w.Files...),
-			WorkflowRunID:    w.WorkflowRunID,
-			WorkflowPhase:    w.WorkflowPhase,
-			WorkflowWorkID:   w.WorkflowWorkID,
-			ProjectID:        scope.ProjectID,
-			WorkspaceRootID:  scope.WorkspaceRootID,
-			WorkspacePath:    scope.WorkspacePath,
-			SpawnReason:      api.SpawnReasonHumanRequest,
-			Status:           api.WorkerStatusHeld,
+			ID:              uuid.NewString(),
+			ParentSessionID: w.SessionID,
+			ChildSessionID:  w.ChildSessionID,
+			AgentType:       agent,
+			Prompt:          job.Instructions,
+			Brief:           charter.Goal,
+			Scope:           &taskScope,
+			Files:           files,
+			WorkflowRunID:   w.WorkflowRunID,
+			WorkflowPhase:   w.WorkflowPhase,
+			WorkflowWorkID:  w.WorkflowWorkID,
+			ProjectID:       scope.ProjectID,
+			WorkspaceRootID: scope.WorkspaceRootID,
+			WorkspacePath:   scope.WorkspacePath,
+			SpawnReason:     api.SpawnReasonHumanRequest,
+			Status:          api.WorkerStatusHeld,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 			SourceCall: api.WorkerSourceCall{
 				ID:         strings.TrimSpace(tctx.Identity.ToolCallID),
@@ -217,18 +229,25 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
 			return "", "", err
 		}
-		if deps.BindWorkflowTask != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
-			if err := deps.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task); err != nil {
+		var review *reviewcoverage.Binding
+		record := func(*sql.Tx) error { return nil }
+		if deps.Workflow != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
+			reservation, err := deps.Workflow.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task)
+			if err != nil {
 				return "", "", err
+			}
+			if reservation != nil {
+				review = &reservation.Binding
+				record = func(tx *sql.Tx) error { return deps.Workflow.RecordReviewTx(ctx, tx, *reservation) }
 			}
 		}
 		task.Prompt = job.Instructions
-		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
+		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task, review)
 		if err != nil {
 			return "", "", err
 		}
 		task.Prompt = composed
-		id, err := deps.Queue.Enqueue(ctx, task)
+		id, err := deps.Queue.EnqueueWith(ctx, task, record)
 		if err != nil {
 			return "", "", err
 		}

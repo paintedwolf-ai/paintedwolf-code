@@ -76,6 +76,9 @@ func (s *session) takeBack(ctx context.Context, cause error) error {
 
 // forget drops what the host kept for a transaction that did not commit.
 func (s *session) forget() {
+	if s.records != nil {
+		s.records.DiscardStaged()
+	}
 	s.discard(0)
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
@@ -121,6 +124,16 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 	return nil
 }
 
+// savepoint returns the position of the innermost savepoint of that name, or -1.
+func (tx *transaction) savepoint(name string) int {
+	for i := len(tx.marks) - 1; i >= 0; i-- {
+		if tx.marks[i].name == name {
+			return i
+		}
+	}
+	return -1
+}
+
 func (tx *transaction) mark(deps proof) {
 	if tx.deps == nil {
 		tx.deps = proof{}
@@ -129,15 +142,33 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
+// usable refuses work on a connection whose last transaction has no known end.
+func (s *workspaceStore) usable() error {
+	if s.unsettled == nil {
+		return nil
+	}
+	return classify(Uncertain, s.unsettled)
+}
+
 func (s *session) finish(ctx context.Context, sql string) error {
+	if ref, refused := s.copyState.Refused(); refused {
+		return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
+	}
+	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
+	if err != nil {
+		return s.takeBack(ctx, err)
+	}
 	if !s.store.tx.dirty {
 		if err := sqlconn.Change(ctx, s.store.c, sql); err != nil {
 			return err
 		}
 		s.connected.tempFilled = s.store.tx.tempFilled
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return nil
+		return s.keepRecord(s.store.commitRequests(ctx, proposal))
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -163,29 +194,39 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return err
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	pending, err := s.store.prepareRequests(ctx, commit.Generation, proposal)
+	if err != nil {
+		return s.takeBack(ctx, err)
+	}
+	defer pending.Release()
+	committed := false
 	err = s.store.publish(ctx, ids, func() error {
 		err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) })
 		if err == nil {
+			committed = true
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.connected.tempFilled = s.store.tx.tempFilled
 			s.store.tx = transaction{}
+			s.records.DiscardStaged()
 			return nil
 		}
 		return commitFailure(err)
 	})
-	if Kind(err) == RecordsCopyRefused {
-		return s.takeBack(ctx, err)
-	}
+	requestErr := s.keepRecord(s.store.finishRequests(ctx, pending, committed, commit.Generation))
 	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
+		failed := errors.Join(requestErr, fmt.Errorf("workspace publication: %w", err))
+		if pending != nil || Kind(err) == RecordsCopyRefused {
+			return s.takeBack(ctx, failed)
+		}
+		return failed
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.settleTemp(context.WithoutCancel(ctx)))
+	return errors.Join(requestErr, s.flush(ctx), s.settleTemp(context.WithoutCancel(ctx)))
 }
 
 // commitFailure separates a commit that did not happen from one whose result
@@ -212,13 +253,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	}
 	index := -1
 	if p.Control == "SAVEPOINT RELEASE" || p.Control == "SAVEPOINT ROLLBACK" {
-		for i := len(tx.marks) - 1; i >= 0; i-- {
-			if tx.marks[i].name == p.Savepoint {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
+		if index = tx.savepoint(p.Savepoint); index < 0 {
 			return errors.New("unknown savepoint")
 		}
 		if tx.outer && index == 0 && p.Control == "SAVEPOINT RELEASE" {
@@ -238,6 +273,9 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		saved := proof{}
 		saved.merge(tx.deps)
 		tx.marks = append(tx.marks, mark{tempFilled: tx.tempFilled, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		if s.records != nil {
+			s.records.PushSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		s.discard(m.output)
@@ -246,8 +284,14 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.marks = tx.marks[:index+1]
+		if s.records != nil {
+			s.records.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
+		if s.records != nil {
+			s.records.ReleaseSavepoint(p.Savepoint)
+		}
 	case "ROLLBACK":
 		s.forget()
 	case "BEGIN":
@@ -276,8 +320,8 @@ func (s *session) checkDelivery(ctx context.Context) error {
 	return &AlreadyCommittedError{s.store.in.OperationID}
 }
 
-// priorCommits returns what this operation already committed, once the caller
-// may still read every root those commits rest on.
+// recordCommit writes a commit's receipt with it.
+// priorCommits reads the receipt back.
 func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	if s.in.OperationID == "" {
 		return nil, nil

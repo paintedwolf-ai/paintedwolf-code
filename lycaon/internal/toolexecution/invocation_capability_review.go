@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -114,7 +113,7 @@ func reviewPreInvokeApprovals(
 	e.Capabilities.recordComposedSocketDecisions(ctx, tc, tool, collected.reviews, hitl.CheckpointAuthorizes(final))
 	if !hitl.CheckpointAuthorizes(final) {
 		if len(collected.reviews) > 0 && len(collected.reviews) == len(collected.toolPolicyReviews) {
-			return ctx, toolPolicyDeclineErr(e, final)
+			return ctx, e.Approvals.declineErr(final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		var reject *toolrejection.ToolReject

@@ -479,3 +479,192 @@ func TestSavedCopyPersistabilityCatalogInvariant(t *testing.T) {
 		}
 	}
 }
+
+func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
+	minted := func(table, col, id string) bool {
+		return id == "minted-task-1" || id == "minted-plan-1"
+	}
+	// Findings: summary, body, and ref are each refused after reading messages.
+	for _, col := range []string{"summary", "body", "ref"} {
+		t.Run("shared_findings-"+col, func(t *testing.T) {
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			err := cs.CheckHostRequest(HostRequest{Table: "shared_findings", Columns: []string{col}, Payload: map[string]any{col: "val"}}, minted, nil)
+			if Kind(err) != RecordsCopyRefused {
+				t.Fatalf("shared_findings.%s: kind=%q err=%v, want %q", col, Kind(err), err, RecordsCopyRefused)
+			}
+			copyErr, ok := RecordsCopy(err)
+			if !ok || copyErr.Target != "shared_findings" || !slices.Contains(copyErr.Relations, "messages") {
+				t.Fatalf("copyErr = %+v", copyErr)
+			}
+		})
+	}
+
+	// Enumerate every writable column from the authoritative
+	// writableColumnRegistry (no parallel list), verifying valid
+	// closed-domain values and genuinely minted IDs are accepted while
+	// protected, invalid, unminted, and unknown columns are refused.
+	specs := writableColumnRegistry
+	if len(specs) == 0 {
+		t.Fatal("writableColumnRegistry is empty")
+	}
+	for _, spec := range specs {
+		switch spec.Domain {
+		case CopyDomainProtected:
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "protected-text"}}
+			if err := cs.CheckHostRequest(req, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (protected): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		case CopyDomainClosedEnum:
+			for _, allowed := range spec.Allowed {
+				cs := NewCopyState()
+				cs.RecordRead("messages")
+				req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: allowed}}
+				if err := cs.CheckHostRequest(req, minted, nil); err != nil {
+					t.Errorf("%s.%s=%q (closed enum): refused %v", spec.Table, spec.Column, allowed, err)
+				}
+			}
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			bad := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "smuggled-free-text"}}
+			if err := cs.CheckHostRequest(bad, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (invalid enum value): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		case CopyDomainInteger:
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			okReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: int64(1)}}
+			if err := cs.CheckHostRequest(okReq, minted, nil); err != nil {
+				t.Errorf("%s.%s=1 (integer): refused %v", spec.Table, spec.Column, err)
+			}
+			cs2 := NewCopyState()
+			cs2.RecordRead("messages")
+			badReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "smuggled-text"}}
+			if err := cs2.CheckHostRequest(badReq, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (non-integer): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		case CopyDomainMintedID:
+			goodID := "minted-plan-1"
+			if spec.Column == "task_id" {
+				goodID = "minted-task-1"
+			}
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			okReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: goodID}}
+			if err := cs.CheckHostRequest(okReq, minted, nil); err != nil {
+				t.Errorf("%s.%s (minted ID): refused %v", spec.Table, spec.Column, err)
+			}
+			csBad := NewCopyState()
+			csBad.RecordRead("messages")
+			badReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "forged-secret-id"}}
+			if err := csBad.CheckHostRequest(badReq, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (unminted ID): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+			csNil := NewCopyState()
+			csNil.RecordRead("messages")
+			if err := csNil.CheckHostRequest(okReq, nil, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (nil isMintedID validator): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		}
+	}
+
+	// Unknown columns and unknown tables default to CopyDomainProtected.
+	for _, unknown := range []HostRequest{
+		{Table: "plan", Columns: []string{"unknown_col"}, Payload: map[string]any{"unknown_col": "x"}},
+		{Table: "unknown_table", Columns: []string{"task_id"}, Payload: map[string]any{"task_id": "minted-task-1"}},
+	} {
+		if _, _, err := runSQL(t, broker, cs, "refused", "root.db", sql); Kind(err) != RecordsCopyRefused {
+			t.Fatalf("%s: kind=%q err=%v, want %q", sql, Kind(err), err, RecordsCopyRefused)
+		}
+	}
+	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
+	if err != nil || strings.TrimSpace(out) != "0" {
+		t.Fatalf("a row survived the refusal: out=%q err=%v", out, err)
+	}
+}
+
+func TestHostRequestIdentityAndFreezing(t *testing.T) {
+	minted := func(_, _, id string) bool { return id == "minted-1" }
+
+	// 1. Duplicate folded keys in payload across every non-protected registry column.
+	for _, spec := range writableColumnRegistry {
+		var validVal any
+		switch spec.Domain {
+		case CopyDomainProtected:
+			continue
+		case CopyDomainClosedEnum:
+			validVal = spec.Allowed[0]
+		case CopyDomainInteger:
+			validVal = int64(1)
+		case CopyDomainMintedID:
+			validVal = "minted-1"
+		}
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		dup := HostRequest{
+			Table:   spec.Table,
+			Columns: []string{spec.Column},
+			Payload: map[string]any{
+				spec.Column:                  validVal,
+				strings.ToUpper(spec.Column): "smuggled arbitrary text",
+			},
+		}
+		if err := cs.CheckHostRequest(dup, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("%s.%s duplicate folded key: err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+		}
+	}
+
+	// 2. Unicode lookalike identifiers (Kelvin U+212A) must NOT fold to ASCII SQLite names.
+	for _, lookalike := range []HostRequest{
+		{Table: "plan_chec\u212as", Columns: []string{"state"}, Payload: map[string]any{"state": "passed"}},
+		{Table: "result_acknowledgements", Columns: []string{"tas\u212a_id"}, Payload: map[string]any{"tas\u212a_id": "minted-1"}},
+	} {
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		if err := cs.CheckHostRequest(lookalike, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("unicode lookalike %s.%v: err=%v, want RecordsCopyRefused", lookalike.Table, lookalike.Columns, err)
+		}
+	}
+
+	// 3. LookupWritableColumn must return a defensive copy of Allowed.
+	spec := LookupWritableColumn("plan", "state")
+	if len(spec.Allowed) == 0 {
+		t.Fatal("plan.state Allowed empty")
+	}
+	spec.Allowed[0] = "tampered-enum"
+	csEnum := NewCopyState()
+	csEnum.RecordRead("messages")
+	tampered := HostRequest{Table: "plan", Columns: []string{"state"}, Payload: map[string]any{"state": "tampered-enum"}}
+	if err := csEnum.CheckHostRequest(tampered, minted, nil); Kind(err) != RecordsCopyRefused {
+		t.Fatalf("mutating LookupWritableColumn.Allowed admitted tampered value: err=%v", err)
+	}
+
+	// 3b. Unsupported reference types (maps, slices, pointers) must be rejected;
+	// owned []byte copies must isolate post-staging caller mutation.
+	sVal := "ptr"
+	for _, badVal := range []any{map[string]any{"k": "v"}, []string{"a"}, &sVal} {
+		if _, ok := freezeHostRequest(HostRequest{
+			Table:   "plan",
+			Columns: []string{"label"},
+			Payload: map[string]any{"label": badVal},
+		}); ok {
+			t.Errorf("freezeHostRequest unexpectedly accepted reference type %T", badVal)
+		}
+	}
+	blob := []byte("original-blob")
+	frozenBlob, ok := freezeHostRequest(HostRequest{
+		Table:   "plan",
+		Columns: []string{"label"},
+		Payload: map[string]any{"label": blob},
+	})
+	if !ok {
+		t.Fatal("freezeHostRequest rejected []byte scalar")
+	}
+	blob[0] = 'X'
+	if string(frozenBlob.Payload["label"].([]byte)) != "original-blob" {
+		t.Fatalf("[]byte payload mutated through caller slice: %q", frozenBlob.Payload["label"])
+	}
+
+}

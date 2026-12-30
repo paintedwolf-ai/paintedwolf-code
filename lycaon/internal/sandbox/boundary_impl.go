@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -110,6 +111,10 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
+	prof.Records = slices.Clone(prof.Records)
+	prof.RecordWriteOperations = slices.Clone(prof.RecordWriteOperations)
+	prof.DenyRecordWriteOperations = slices.Clone(prof.DenyRecordWriteOperations)
+	prof.RootRelations = append([]string(nil), prof.RootRelations...)
 	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof}), nil
 }
 

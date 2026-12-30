@@ -32,6 +32,9 @@ type Plan struct {
 	Writes  map[Object]bool
 	// ThroughView holds the objects a view read on the statement's behalf.
 	ThroughView        map[Object]bool
+	RequestWrites      map[Object]bool
+	RequestWriteCols   map[Object]map[string]bool
+	RequestForm        recordrelations.WriteFormKind
 	Control, Savepoint string
 	DDL                bool
 	actions            map[Action]bool
@@ -105,10 +108,12 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records      bool
-	Target       string
-	Database     string
-	NotAvailable *recordrelations.NotAvailableError
+	Records        bool
+	Target         string
+	Database       string
+	NotAvailable   *recordrelations.NotAvailableError
+	HostOwned      *recordrelations.HostOwnedError
+	RequestInvalid *recordrelations.RequestInvalidError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -143,6 +148,11 @@ type Policy struct {
 	// saved maps a name only the records database declares to the schema whose
 	// own table or view of that name an unqualified use means.
 	saved map[string]string
+	// WritableRecords holds the record relations this invocation may write, by
+	// folded name. Every other relation is read-only.
+	WritableRecords map[string]recordrelations.Relation
+	// RecordsSchemas tracks attached schema aliases bound to the records database.
+	RecordsSchemas map[string]bool
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -321,8 +331,10 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	if a.saved, err = a.findSaved(ctx, c); err != nil {
 		return nil, err
 	}
-	if code, target, ok := a.recordTarget(tokens); ok {
-		return nil, &Refusal{Code: code, Records: true, Target: target}
+	if ref, err := a.checkRecordTargetDDL(tokens); err != nil {
+		return nil, err
+	} else if ref != nil {
+		return nil, ref
 	}
 	var denied error
 	err = sqlconn.Access(c, func(raw sqlconn.Control) error {
@@ -338,6 +350,10 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			}
 			if denyErr := a.reachRefusal(resolved); denyErr != nil {
 				denied = &Refusal{Code: code, Database: resolved.Database, NotAvailable: denyErr}
+				return sqlite.AuthorizerDeny
+			}
+			if ref := a.checkRecordWriteRefusal(p, resolved); ref != nil {
+				denied = ref
 				return sqlite.AuthorizerDeny
 			}
 			if !a.record(p, resolved) {
@@ -385,6 +401,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	})
 	if err != nil {
 		return nil, err
+	}
+	if ref := a.checkRequestUpdates(p); ref != nil {
+		return nil, ref
 	}
 	return p, nil
 }
@@ -476,6 +495,9 @@ func (a Policy) record(p *Plan, v Action) bool {
 	case sqlite.AuthInsert, sqlite.AuthDelete, sqlite.AuthUpdate:
 		if isSchema(x) || x == "sqlite_sequence" {
 			return p.DDL && (db == "temp" || db == "main")
+		}
+		if a.recordRequestWrite(p, v) {
+			return true
 		}
 	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthDropTable, sqlite.AuthDropTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthDropView, sqlite.AuthDropTempView:
 		if x == "sqlite_sequence" && v.Code == sqlite.AuthCreateTable {
