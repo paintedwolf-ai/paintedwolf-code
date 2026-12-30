@@ -177,8 +177,8 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 		t.Fatalf("shell.Kind = %q, want %q (err=%v)", kind, shell.BudgetExceeded, runErr)
 	}
 	stop := projectpaths.DatabaseStop(kind, runErr, res)
-	if stop.Code != policycode.CommandDatabaseStopped.String() || stop.Details["database_reason"] != string(shell.BudgetExceeded) {
-		t.Fatalf("DatabaseStop = code=%q details=%v, want %q / %q", stop.Code, stop.Details, policycode.CommandDatabaseStopped.String(), shell.BudgetExceeded)
+	if stop.Code != policycode.CommandDatabaseStopped || stop.Data["database_reason"] != string(shell.BudgetExceeded) {
+		t.Fatalf("DatabaseStop = code=%q data=%v, want %q / %q", stop.Code, stop.Data, policycode.CommandDatabaseStopped, shell.BudgetExceeded)
 	}
 }
 
