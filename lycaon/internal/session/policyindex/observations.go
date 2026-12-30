@@ -114,7 +114,11 @@ func (m *Service) ResolveCurrent(ctx context.Context, sess *api.Session, history
 	scopes = append(scopes, state.scopes...)
 	limit := state.limit
 	state.mu.Unlock()
-	scopes = append(scopes, observedScopes(sess.ProjectID, roots, history)...)
+	observed, observedLimit := observedScopes(sess.ProjectID, roots, history)
+	scopes = append(scopes, observed...)
+	if limit == nil && observedLimit != nil {
+		limit = observedLimit
+	}
 	scopes = append(scopes, agentpolicy.Scope{RootID: active.ID, RootPath: active.Path, Path: "."})
 	delivery, err := m.Resolve(ctx, sess, uniqueScopes(scopes))
 	if delivery.ActiveRootID == "" {
@@ -165,9 +169,10 @@ func (m *Service) ProjectRoot(ctx context.Context, sess *api.Session) Delivery {
 	return delivery
 }
 
-func observedScopes(projectID string, roots []projectroot.RootRef, history []api.Message) []agentpolicy.Scope {
+func observedScopes(projectID string, roots []projectroot.RootRef, history []api.Message) ([]agentpolicy.Scope, *scopeLimitError) {
+	seen := map[agentpolicy.Scope]bool{}
 	var scopes []agentpolicy.Scope
-	for i, boundary := len(history)-1, api.UserIntentBoundary(history); i >= boundary && len(scopes) < maxObservedScopes; i-- {
+	for i, boundary := len(history)-1, api.UserIntentBoundary(history); i >= boundary; i-- {
 		message := history[i]
 		if message.Role != api.MessageRoleTool || message.Origin != api.MessageOriginTool || message.SourceContext == nil || message.ToolResult == nil {
 			continue
@@ -178,13 +183,23 @@ func observedScopes(projectID string, roots []projectroot.RootRef, history []api
 		}
 		for _, location := range message.SourceContext.Locations {
 			root, ok := projectroot.RootRefByID(roots, location.RootID)
-			if !ok || location.ProjectID != projectID || !sourceref.Valid(location) || len(scopes) >= maxObservedScopes {
+			if !ok || location.ProjectID != projectID || !sourceref.Valid(location) {
 				continue
 			}
-			scopes = append(scopes, agentpolicy.Scope{RootID: root.ID, RootPath: root.Path, Path: filepath.FromSlash(location.Path)})
+			scope := agentpolicy.Scope{RootID: root.ID, RootPath: root.Path, Path: filepath.FromSlash(location.Path)}
+			if seen[scope] {
+				continue
+			}
+			seen[scope] = true
+			if len(scopes) < maxObservedScopes {
+				scopes = append(scopes, scope)
+			}
 		}
 	}
-	return scopes
+	if len(seen) > maxObservedScopes {
+		return scopes, &scopeLimitError{Count: len(seen), Limit: maxObservedScopes}
+	}
+	return scopes, nil
 }
 
 func uniqueScopes(scopes []agentpolicy.Scope) []agentpolicy.Scope {
