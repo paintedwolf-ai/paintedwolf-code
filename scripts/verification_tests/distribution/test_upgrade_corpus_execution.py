@@ -98,13 +98,16 @@ class CorpusIntegrityTests(unittest.TestCase):
             fixture_files.main(["release-static", *args, "--published-versions", '["1.0.1"]'])
             (lock.parent / "released-baselines.json").write_text(json.dumps([{**released, "shape": "b" * 64}]))
             with self.assertRaisesRegex(ValueError, "retained baseline"):
-                fixture_files.main(["release-static", *args])
+                fixture_files.main(["release-static", *args, "--published-versions", '["1.0.1"]'])
             with self.assertRaisesRegex(ValueError, "retained baseline"):
                 fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [])
             with self.assertRaisesRegex(ValueError, "missing"):
                 fixture_files.released_corpus(target.parent, ["1.0.2"])
+            (lock.parent / "released-baselines.json").write_text(json.dumps([released]))
             (self.fixture / "SEMANTICS.json").write_text('{"rewritten":true}')
             self.write_archive()
+            with self.assertRaisesRegex(ValueError, "bytes differ"):
+                fixture_files.main(["release-static", *args, "--published-versions", '["1.0.1"]'])
             with self.assertRaisesRegex(ValueError, "bytes differ"):
                 fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [self.identity])
 
