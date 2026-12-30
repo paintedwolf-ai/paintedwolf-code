@@ -202,9 +202,18 @@ func TestCommandLanguageContracts(t *testing.T) {
 	secrets := runner.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
 	generation := secrets.ScreeningGeneration()
 	for _, c := range contractCases {
-		passed := t.Run(c.ID, func(t *testing.T) {
+		t.Run(c.ID, func(t *testing.T) {
 			if !c.MutatesManagedSecrets {
 				t.Parallel()
+			} else {
+				before := secrets.ScreeningGeneration()
+				defer func() {
+					current := secrets.ScreeningGeneration()
+					generation = current
+					if !t.Failed() && current <= before {
+						t.Errorf("%s left screening generation at %d in its serial slot", c.ID, current)
+					}
+				}()
 			}
 			input := c.Case
 			if c.Prepare != nil {
@@ -212,13 +221,6 @@ func TestCommandLanguageContracts(t *testing.T) {
 			}
 			verifyContract(t, c, runner.runCase(t, input, c.ReadBefore...))
 		})
-		if c.MutatesManagedSecrets {
-			current := secrets.ScreeningGeneration()
-			if passed && current <= generation {
-				t.Errorf("%s left screening generation at %d in its serial slot", c.ID, current)
-			}
-			generation = current
-		}
 	}
 	t.Cleanup(func() {
 		if current := secrets.ScreeningGeneration(); current != generation {
