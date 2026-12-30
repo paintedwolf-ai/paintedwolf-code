@@ -39,23 +39,37 @@ export function ExtensionsConfigurationPanel(props: Props) {
   >({});
   const [acceptedPacksRevision, setAcceptedPacksRevision] = createSignal("");
   const [acceptedRevision, setAcceptedRevision] = createSignal("");
+  const [reloadRevision, setReloadRevision] = createSignal(untrack(() => props.expectedRevision()));
   const supersededRevisions = new Set<string>();
   let saveSeq = 0;
   const [saving, setSaving] = createSignal(false);
 
   createEffect(
-    () => ({ rev: props.expectedRevision(), accepted: acceptedRevision() }),
-    ({ rev, accepted }) => {
-      if (accepted && (rev === accepted || !supersededRevisions.has(rev))) {
+    () => props.expectedRevision(),
+    (rev) => {
+      const accepted = untrack(() => acceptedRevision());
+      const packsRev = untrack(() => acceptedPacksRevision());
+      if (accepted && rev === accepted) {
         supersededRevisions.clear();
         setAcceptedRevision("");
+        return;
+      }
+      if ((accepted && supersededRevisions.has(rev)) || (packsRev && rev === packsRev)) {
+        return;
+      }
+      if (rev !== untrack(() => reloadRevision())) {
+        supersededRevisions.clear();
+        setAcceptedRevision("");
+        setAcceptedPacks({});
+        setAcceptedPacksRevision("");
+        setReloadRevision(rev);
       }
     },
   );
 
   const query = createSurfaceQuery({
     name: "extension-configuration",
-    source: () => ({ client: props.client, key: "device" }),
+    source: () => ({ client: props.client, key: "device", revision: reloadRevision() }),
     load: async ({ client }) => {
       const revision = untrack(() => currentRevision());
       return {

@@ -558,7 +558,97 @@ describe("ExtensionsConfigurationPanel", () => {
     expect(onError).not.toHaveBeenCalled();
     expect(updateExtensionConfiguration).toHaveBeenLastCalledWith({
       expected_revision: "A",
-      packs: { "acme/a": { one: true, two: true } },
+      packs: { "acme/a": { two: true } },
     });
+  });
+
+  it("reloads and shows a foreign revision arriving while the panel is open", async () => {
+    let remoteOne = false;
+    const [catalogRevision, setCatalogRevision] = createSignal("rev-1");
+    const getContributions = vi.fn(async () =>
+      frameWith([
+        property({ id: "acme/a:one", value: remoteOne, is_default: !remoteOne }),
+      ]),
+    );
+    const client = stubClient({ getContributions });
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => {},
+      onError: vi.fn(),
+    });
+
+    const checkbox = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+
+    // Another window saves one=true and advances the catalog to a foreign revision.
+    remoteOne = true;
+    setCatalogRevision("rev-2");
+    flush();
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement)
+          .checked,
+      ).toBe(true),
+    );
+    expect(getContributions).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads and shows a foreign revision after an earlier own post-save reload failed", async () => {
+    let remoteOne = false;
+    let calls = 0;
+    const [catalogRevision, setCatalogRevision] = createSignal("rev-1");
+    const getContributions = vi.fn(async () => {
+      calls++;
+      if (calls === 2) {
+        throw new Error("transient post-save reload failure");
+      }
+      return frameWith([
+        property({ id: "acme/a:one", value: remoteOne, is_default: !remoteOne }),
+      ]);
+    });
+    const updateExtensionConfiguration = vi.fn(async () => {
+      remoteOne = true;
+      return { view: { revision: "rev-2" } };
+    });
+    const client = stubClient({ getContributions, updateExtensionConfiguration });
+    mount(client, {
+      expectedRevision: catalogRevision,
+      onCommitted: () => {},
+      onError: vi.fn(),
+    });
+
+    const checkbox = (await screen.findByTestId(
+      "extensions-configuration-input-acme/a:one",
+    )) as HTMLInputElement;
+    checkbox.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(2));
+    // Own catalog catch-up to rev-2 must keep accepted value (true) without reloading.
+    setCatalogRevision("rev-2");
+    flush();
+    expect(
+      (screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+
+    // A foreign window now reverts one=false at rev-3: panel must reload and show false.
+    remoteOne = false;
+    setCatalogRevision("rev-3");
+    flush();
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement)
+          .checked,
+      ).toBe(false),
+    );
+    expect(getContributions).toHaveBeenCalledTimes(3);
   });
 });
