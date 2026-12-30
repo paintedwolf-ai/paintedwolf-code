@@ -254,3 +254,73 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		t.Fatalf("later turn should omit prior turn citation_uncredited_reason: %+v", laterData)
 	}
 }
+
+func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	hints := loadCoordinatorTestHintConfig(t)
+	const hostQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+
+	codes := []policycode.Code{
+		policycode.SynthCitationUnverifiable,
+		policycode.SubmitVerdictCitationUngrounded,
+		policycode.SynthHandleNotInLegs,
+	}
+	for _, code := range codes {
+		rule, ok := hints.HintCodes[code.String()]
+		if !ok {
+			t.Fatalf("missing policy rule %s", code)
+		}
+		var hasWithQuery, hasWithoutQuery bool
+		for _, sc := range rule.Scenarios {
+			reason, _ := sc.Vars["citation_uncredited_reason"].(string)
+			if reason == "" {
+				continue
+			}
+			sampleStr, _ := sc.Vars["offenders_sample"].(string)
+			if sampleStr == "recall#1" {
+				t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
+			}
+			if list, ok := sc.Vars["review_ungrounded_sample"].([]any); ok {
+				for _, item := range list {
+					if s, _ := item.(string); s == "recall#1" {
+						t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
+					}
+				}
+			}
+			q, _ := sc.Vars["citation_uncredited_query"].(string)
+			if q != "" {
+				hasWithQuery = true
+			} else {
+				hasWithoutQuery = true
+			}
+		}
+		if !hasWithQuery || !hasWithoutQuery {
+			t.Fatalf("%s scenarios must cover both with-query (%v) and without-query (%v) uncredited cases", code, hasWithQuery, hasWithoutQuery)
+		}
+	}
+
+	formatter := guidance.NewStaticRejectFormatter(hints)
+	withQuery, err := formatter.Format(policycode.SynthCitationUnverifiable.String(), map[string]any{
+		"offender_count":             1,
+		"offenders_omitted":          0,
+		"offenders_sample":           "command#1",
+		"citation_uncredited_reason": "aggregated",
+		"citation_uncredited_query":  hostQuery,
+		"next_steps":                 "",
+	})
+	testutil.FailErr(t, "format with query", err)
+	if !strings.Contains(withQuery, hostQuery) {
+		t.Fatalf("rendered recovery with authorized query omitted %q: %s", hostQuery, withQuery)
+	}
+	withoutQuery, err := formatter.Format(policycode.SynthCitationUnverifiable.String(), map[string]any{
+		"offender_count":             1,
+		"offenders_omitted":          0,
+		"offenders_sample":           "command#1",
+		"citation_uncredited_reason": "aggregated",
+		"next_steps":                 "",
+	})
+	testutil.FailErr(t, "format without query", err)
+	if strings.Contains(withoutQuery, "Run:") {
+		t.Fatalf("rendered recovery without query unexpectedly included Run: %s", withoutQuery)
+	}
+}
